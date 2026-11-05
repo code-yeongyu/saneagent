@@ -1,11 +1,14 @@
-import type { JsonValue } from "@earendil-works/pi-ai";
+import type { JsonObject, JsonValue } from "@earendil-works/pi-ai";
 import type { HandEpochFence } from "./remote-epoch.ts";
 import type { Transport, TransportFrame } from "../transport/transport.ts";
 import {
 	decodeLoopHookMessage,
 	encodeLoopHookMessage,
 	type LoopHookCall,
+	type LoopHookFailed,
 	type LoopHookMessage,
+	type LoopHookRefused,
+	type LoopHookReply,
 } from "./loop-hook-host-protocol.ts";
 
 /** Runs the user's hooks for one loop event on this machine and returns what they produced. */
@@ -13,6 +16,13 @@ export type LoopHookRunner = (event: string, payload: JsonValue) => Promise<Json
 
 /** The points of one hook call on the hand, in order; a kill-point probe may stop the process at any of them. */
 export type LoopHookPoint = "received" | "started" | "ran" | "replied";
+
+/** What the hand knows of one call it admitted: who presented it, which process started it, and its answer once run. */
+export interface LoopHookRecord {
+	readonly sender: string;
+	readonly starter: string;
+	readonly answer?: LoopHookReply | LoopHookFailed;
+}
 
 export interface LoopHookHandOptions {
 	/**
@@ -29,6 +39,10 @@ export interface LoopHookHandOptions {
 	 */
 	readonly fence?: HandEpochFence;
 	readonly sender?: string;
+	/** The scope's current owner (the embedder's placement record): it may read any known call's answer (senpi#5916). */
+	readonly ownerOf?: (scope: string) => string | undefined;
+	/** Where call records live; one that outlives the process lets a replacement answer `hook.restarted`. Default: per process. */
+	readonly records?: Map<string, LoopHookRecord>;
 	/** This process's identity; a new one per process start. */
 	readonly instance?: string;
 	/** Test-only probe: throwing here stops this process at that point, as a kill does. */
@@ -47,12 +61,19 @@ export interface LoopHookHand {
  * from its stored answer. It announces itself first, and says `started` before any hook runs, so the loop host can tell
  * a call this process never began (safe to send again) from one it may have run (never sent again).
  */
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+function scopeOf(call: LoopHookCall): string | undefined {
+	const scope = isJsonObject(call.payload) ? call.payload.scope : undefined;
+	return isJsonObject(scope) && typeof scope.id === "string" ? scope.id : undefined;
+}
+
 export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 	const { transport, lane } = options;
 	const instance = options.instance ?? crypto.randomUUID();
-	const answers = new Map<string, LoopHookMessage | undefined>();
-	/** The epoch each known call was admitted at: a re-send below it is a stale owner reusing the id (senpi#5916). */
-	const admittedAt = new Map<string, number>();
+	const records = options.records ?? new Map<string, LoopHookRecord>();
+	const sender = options.sender ?? "";
 	let dead = false;
 
 	const send = (message: LoopHookMessage): Promise<void> => transport.send(lane, encodeLoopHookMessage(message));
@@ -66,39 +87,49 @@ export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 		}
 	};
 
-	// A known call id was answered above, before this check, so a re-send after a floor rise still gets its answer.
-	const fenceRefusal = (call: LoopHookCall): string | undefined => {
-		const { fence, sender } = options;
-		if (fence === undefined || call.epoch === undefined) return undefined;
-		const payload = call.payload;
-		const scope =
-			typeof payload === "object" && payload !== null && !Array.isArray(payload) ? payload.scope : undefined;
-		const scopeId =
-			typeof scope === "object" && scope !== null && !Array.isArray(scope) && typeof scope.id === "string"
-				? scope.id
-				: undefined;
-		if (scopeId === undefined || fence.floorOf(scopeId) === undefined) return "floor_missing";
-		return fence.admits(scopeId, call.epoch, sender ?? "") ? undefined : "epoch_fenced";
+	/** The fence's verdict on an epoch-bearing call; `taken`: the id is known to another sender, so an admitted call is refused too. */
+	const refusalFor = (call: LoopHookCall, taken: boolean): LoopHookRefused | undefined => {
+		const { fence } = options;
+		const { callId, epoch } = call;
+		if (fence === undefined || epoch === undefined) return undefined;
+		const scopeId = scopeOf(call);
+		const floor = scopeId === undefined ? undefined : fence.floorOf(scopeId);
+		if (scopeId === undefined || floor === undefined)
+			return { kind: "hook.refused", callId, reason: "floor_missing", epoch };
+		if (!fence.admits(scopeId, epoch, sender))
+			return { kind: "hook.refused", callId, reason: "epoch_fenced", epoch, floor };
+		return taken ? { kind: "hook.refused", callId, reason: "callId_taken", epoch, floor } : undefined;
+	};
+
+	const replay = async (record: LoopHookRecord, callId: string): Promise<void> => {
+		if (record.answer !== undefined) await send(record.answer);
+		else if (record.starter !== instance) await send({ kind: "hook.restarted", callId, instance });
+		// A repeat of a call this process started and has not answered (a fresh loop host joining it by its durable key)
+		// is told it was started, so that host never sends it again to a replacement process (senpi#6032 review).
+		else await send({ kind: "hook.started", callId, instance });
+	};
+
+	// A known call is replayed before the fence, so a re-send after a floor rise still gets its answer, but only to the
+	// sender that presented it or the scope's owner: anyone else falls through to the fence and is never answered.
+	const serveKnown = async (call: LoopHookCall, record: LoopHookRecord): Promise<void> => {
+		const scopeId = scopeOf(call);
+		const owner = scopeId === undefined ? undefined : options.ownerOf?.(scopeId);
+		if (record.sender === sender || owner === sender) return replay(record, call.callId);
+		const refused = refusalFor(call, true);
+		return refused === undefined ? replay(record, call.callId) : send(refused);
 	};
 
 	const serve = async (call: LoopHookCall): Promise<void> => {
-		if (answers.has(call.callId)) {
-			const at = admittedAt.get(call.callId);
-			if (at !== undefined && (call.epoch ?? 0) < at)
-				return send({ kind: "hook.failed", callId: call.callId, error: "epoch_fenced" });
-			// A repeat of a call this process started and has not answered (a fresh loop host joining it by its durable key)
-			// is told it was started, so that host never sends it again to a replacement process (senpi#6032 review).
-			await send(answers.get(call.callId) ?? { kind: "hook.started", callId: call.callId, instance });
-			return;
-		}
-		const refusal = fenceRefusal(call);
-		if (refusal !== undefined) return send({ kind: "hook.failed", callId: call.callId, error: refusal });
+		const known = records.get(call.callId);
+		if (known !== undefined) return serveKnown(call, known);
+		const refused = refusalFor(call, false);
+		if (refused !== undefined) return send(refused);
 		point("received", call.callId);
-		answers.set(call.callId, undefined);
-		if (call.epoch !== undefined) admittedAt.set(call.callId, call.epoch);
+		const record: LoopHookRecord = { sender, starter: instance };
+		records.set(call.callId, record);
 		await send({ kind: "hook.started", callId: call.callId, instance });
 		point("started", call.callId);
-		let answer: LoopHookMessage;
+		let answer: LoopHookReply | LoopHookFailed;
 		try {
 			answer = { kind: "hook.reply", callId: call.callId, result: await options.run(call.event, call.payload) };
 		} catch (error) {
@@ -109,7 +140,7 @@ export function serveLoopHooks(options: LoopHookHandOptions): LoopHookHand {
 			};
 		}
 		point("ran", call.callId);
-		answers.set(call.callId, answer);
+		records.set(call.callId, { ...record, answer });
 		await send(answer);
 		point("replied", call.callId);
 	};
