@@ -128,7 +128,7 @@ import { handleModelCommand } from "./handlers-model.ts";
 import { SET_PERMISSION_PRESET_CAPABILITY } from "./host-capabilities.ts";
 import { runSetPermissionPreset } from "./permission-preset-command.ts";
 import { createRpcEventOutputBuffer } from "./event-output-buffer.ts";
-import { extensionUiProgressReply, refusedExtensionUiResponse } from "./extension-ui-response.ts";
+import { answeredUiRequestId, extensionUiProgressReply, refusedExtensionUiResponse } from "./extension-ui-response.ts";
 import { answerExtensionUiResponse } from "./handlers-answer.ts";
 import { SecretInputRequests, type SecretInputRoute } from "./secret-input-requests.ts";
 import { answerGetEntries } from "./get-entries-command.ts";
@@ -185,7 +185,11 @@ import {
 import { SESSION_MODEL_SCOPE_CAPABILITY } from "./rpc-session-command-types.ts";
 import { runPauseForRun, runResumeForRun } from "./run-hold-commands.ts";
 import { interruptRunningTurn } from "./session-control-actions-data.ts";
-import { SessionExtensionUiRequests, sessionDialogRequests } from "./session-extension-ui-requests.ts";
+import {
+	registerSessionDialogBinding,
+	SessionExtensionUiRequests,
+	sessionDialogRequests,
+} from "./session-extension-ui-requests.ts";
 import { subscribeSessionRecords } from "./session-record-stream.ts";
 import { subscribeStructuredSessionRecords } from "./structured-session-records.ts";
 import { RpcSessionRelocation } from "./session-relocation.ts";
@@ -609,7 +613,8 @@ export function createRpcConnectionHandler(
 	};
 	const pendingExtensionRequests = new SessionExtensionUiRequests(uiRequestChanged);
 	const grantRequests = new Map<string, string | undefined>();
-	sessionDialogRequests.set(session, pendingExtensionRequests);
+	const dialogBinding = { dialogs: pendingExtensionRequests, grantRequests };
+	let unregisterDialogBinding: (() => void) | undefined;
 	const raiserOrigin = () => connectionRoles.originOf(options.clientInfo?.connectionId());
 	const questions = new ConnectionQuestionBridge(
 		output,
@@ -1045,6 +1050,8 @@ export function createRpcConnectionHandler(
 		unsubscribeExtensionEvents?.();
 		const replacedSession = session !== runtimeHost.session;
 		session = runtimeHost.session;
+		unregisterDialogBinding?.();
+		unregisterDialogBinding = registerSessionDialogBinding(session, dialogBinding);
 		const hostedSecurity = options.bindSecurityPresentation?.(session, {
 			...createExtensionUIContext(),
 			select: selectGrantDialog,
@@ -1064,7 +1071,6 @@ export function createRpcConnectionHandler(
 					});
 			});
 		sessionQuestionBridges.set(session, questions);
-		sessionDialogRequests.set(session, pendingExtensionRequests);
 		// Installed before the bind below: extensions register their control endpoint on session_start.
 		sessionControl?.dispose();
 		sessionControl = new HostSessionControl(
@@ -2617,10 +2623,15 @@ export function createRpcConnectionHandler(
 			"type" in parsed &&
 			parsed.type === "extension_ui_response"
 		) {
+			const response = parsed as RpcExtensionUIResponse;
+			const requestId = answeredUiRequestId(response);
+			const owner =
+				(requestId === undefined ? undefined : sessionDialogRequests.get(session)?.find(requestId)) ??
+				dialogBinding;
 			const sender = options.clientInfo?.connectionId();
-			const reply = answerExtensionUiResponse(parsed as RpcExtensionUIResponse, {
+			const reply = answerExtensionUiResponse(response, {
 				secretInputs,
-				grantRequests,
+				grantRequests: owner.grantRequests,
 				workerSecurityBridge: options.workerSecurityBridge === true,
 				sender,
 				grantCapable: () =>
@@ -2628,7 +2639,7 @@ export function createRpcConnectionHandler(
 						? clientCapabilities?.includes("grant_select") === true
 						: options.clientInfo?.hasCapability?.(sender, "grant_select") === true,
 				questions,
-				dialogs: pendingExtensionRequests,
+				dialogs: owner.dialogs,
 				routed: routingSessionId !== undefined,
 				ledger: sessionUiAnswerLedger(session),
 				// An answer is a person's input by its entry point, whatever the connection role.
@@ -2690,6 +2701,8 @@ export function createRpcConnectionHandler(
 		questions.cancelAll();
 		secretInputs.dispose();
 		pendingExtensionRequests.close();
+		unregisterDialogBinding?.();
+		unregisterDialogBinding = undefined;
 		unsubscribeProviderAccountEvents();
 		unsubscribe?.();
 		unsubscribeStructured?.();
