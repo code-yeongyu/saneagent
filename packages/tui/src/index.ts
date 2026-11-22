@@ -162,6 +162,7 @@ export {
 	isWarpWslSession,
 	ProcessTerminal,
 	type ProcessTerminalOptions,
+	supportsWslBitmapPaste,
 	type Terminal,
 } from "./terminal.ts";
 // Terminal colors

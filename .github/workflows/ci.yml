@@ -671,8 +671,8 @@ jobs:
         run: node ../../scripts/run-tests.mjs node --test --import tsx --import ./test/setup-multiplexer-env.mjs test/tui-main-screen-mouse.test.ts
         working-directory: packages/tui
 
-      - name: Run ask-user widget mouse tests
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts
+      - name: Run widget mouse and clipboard input tests
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts test/interactive-mode-clipboard-paste.test.ts
         working-directory: packages/coding-agent
 
       - name: Check OS temp after tests

@@ -446,15 +446,24 @@ describe("InteractiveMode image-marker reconciliation", () => {
 	});
 });
 
-describe("Warp-on-WSL empty bracketed image paste", () => {
+describe("local WSL empty bracketed image paste", () => {
 	const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
 
 	it.each([
 		["direct Warp on WSL", "linux", {}, true, true, "default"],
 		["rebound paste shortcut", "linux", {}, true, true, "rebound"],
 		["disabled paste shortcut", "linux", {}, true, true, "disabled"],
+		// Windows Terminal consumes Ctrl+V and sends only the empty paste envelope (#619).
 		[
-			"Windows Terminal on WSL",
+			"direct Windows Terminal on WSL",
+			"linux",
+			{ WARP_SESSION_ID: "", WT_SESSION: "wt-session" },
+			true,
+			true,
+			"default",
+		],
+		[
+			"Windows Terminal name without a session marker",
 			"linux",
 			{ WARP_SESSION_ID: "", TERM_PROGRAM: "Windows_Terminal" },
 			true,
@@ -489,6 +498,7 @@ describe("Warp-on-WSL empty bracketed image paste", () => {
 				for (const [name, value] of Object.entries({
 					WARP_SESSION_ID: "warp-session",
 					WARP_TERMINAL_SESSION_UUID: "",
+					WT_SESSION: "",
 					TERM_PROGRAM: "WarpTerminal",
 					WSL_INTEROP: "/run/WSL/123_interop",
 					WSL_DISTRO_NAME: "Ubuntu",
