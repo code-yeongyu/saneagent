@@ -8719,9 +8719,12 @@ requests. A client may still fire and forget: the reply is an ordinary `response
 
 #### Designated answerer (`prompt_answerer`)
 
-On a multi-session host that advertises `prompt_answerer`, only a run's designated answerer resolves its dialogs
-and questions (`extension_ui_response`, `extension_ui_progress`). Any other answer is refused before the session or
-its worker sees it, with `error: "prompt_answerer_required"`, and the request stays pending.
+On a multi-session host that advertises `prompt_answerer`, an opener asks for the rule with
+`open_session.designatedAnswerer: true`; without it (the default) a run takes answers from any attached client, as
+before. In a run that asked, only its designated answerer resolves its dialogs and questions
+(`extension_ui_response`, `extension_ui_progress`). Any other answer is refused before the session or its worker sees
+it, with `error: "prompt_answerer_required"` and `errorData.reason` `not_answerer` (or `host_handover`, below), and the
+request stays pending.
 
 - An `open_session` that creates a run answers `answerer: true` and `answerKey`, a random 32-byte key encoded as
   base64url, sent once in that reply only. The opener's connection answers the run while it stays attached.
@@ -8732,10 +8735,10 @@ its worker sees it, with `error: "prompt_answerer_required"`, and the request st
   argv, a log, a list row, `get_state`, an error or a message to a worker isolate, and the host strips it from an
   answer before dispatch. A client must keep it the same way: a process the session's own tools start can read any
   file, environment variable or argument of the user.
-- `open_session.designatedAnswerer: false` opens a run that takes answers from any attached client, as before.
-  Without it the host's default applies.
-- A run the host reopens on its own (a handover restore) has no answerer: no key survives a generation change, so
-  none of its prompts can be answered until a client closes and reopens it.
+- A run that asked and that the host reopens on its own (a handover restore) has no answerer: no key survives a
+  generation change. Every open and attach reply on it says `answerer: false, answererUnavailable: "host_handover"`,
+  and every answer is refused with `errorData.reason: "host_handover"`, so a client can close it, open it again and
+  take a new key without a person.
 - Secret inputs keep their own raiser route and are not checked here.
 
 What this protects: the prompts of a **live** run, against every client but the one that opened it, including a
@@ -8743,8 +8746,10 @@ program that run itself started with the user's RPC keys. It does not bind the s
 session that is not running becomes that new run's answerer, so a client that expects to answer and receives
 `answerer: false` should tell the person instead of driving the session. Closing, releasing, unloading or replacing a
 run is not limited to its answerer. What it cannot stop: a same-user process that can read the opener's or the host's
-memory (ptrace allowed, root, a debugger entitlement), or that changes the client's own files or the user's shell
-configuration so that the next opener is a program it controls.
+memory (ptrace allowed, root, a debugger entitlement), that can kill the host and open the session as a run of its
+own, or that changes the client's own files or the user's shell configuration so that the next opener is a program it
+controls. An opener whose session tools run as another OS user or in a container that cannot reach the user's files
+and processes is not exposed to these.
 
 ```json
 {"type": "extension_ui_response", "id": "answer-1", "uiRequestId": "uuid-1", "value": "Allow"}
