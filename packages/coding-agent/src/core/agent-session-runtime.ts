@@ -85,7 +85,7 @@ export interface AgentSessionLaunchProfile {
 	/** `none` (`open_session.persistence`, senpi#7567): memory only; no switch, import or persist ever gives it a file. */
 	persistence?: SessionPersistence;
 	/** The opener asked that only the run's designated answerer resolve its prompts (senpi#7572); never the key. */
-	designatedAnswerer?: true;
+	designatedAnswerer?: boolean;
 	/**
 	 * Per-session caller env (`open_session.env`, senpi#4381): the variables THIS session's tool
 	 * subprocesses see on top of the process environment. Never the host's own, never another session's.
