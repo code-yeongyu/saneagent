@@ -38,7 +38,12 @@ import {
 } from "./compaction-settings-access.ts";
 import { type ResolvedCompactionSettings, resolveCompactionSettings } from "./compaction-settings-resolver.ts";
 import type { ContextFileLimits } from "./context-files.ts";
-import { type InstructionScope, type InstructionScopeSettings, resolveInstructionScope } from "./instruction-scope.ts";
+import {
+	type InstructionScope,
+	type InstructionScopeSettings,
+	resolveInstructionScope,
+	resolveInstructionScopeFromAgentDir,
+} from "./instruction-scope.ts";
 import {
 	MAX_ENGINE_TURNS_PER_RESUME_WINDOW,
 	MAX_ENGINE_TURNS_PER_USER_INPUT,
@@ -472,7 +477,12 @@ export function __setSelfWriteTrackerClockForTests(clock: (() => number) | undef
 function getSettingsDirectory(cwd: string, agentDir: string, scope: SettingsScope, homeDir: string): string {
 	if (scope === "global") return resolvePath(agentDir);
 	const resolvedCwd = resolvePath(cwd);
-	return findNearestParentConfigDir(resolvedCwd, homeDir, CONFIG_DIR_NAME) ?? join(resolvedCwd, CONFIG_DIR_NAME);
+	// omo#15455: `contextFiles.stopAt` bounds the project-settings walk like every other upward walk.
+	const { stopAt } = resolveInstructionScopeFromAgentDir(resolvePath(agentDir), process.env, homeDir);
+	return (
+		findNearestParentConfigDir(resolvedCwd, homeDir, CONFIG_DIR_NAME, undefined, undefined, stopAt) ??
+		join(resolvedCwd, CONFIG_DIR_NAME)
+	);
 }
 
 /** Resolve the existing settings source, preferring JSONC when both formats exist. */
