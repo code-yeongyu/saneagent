@@ -51,6 +51,9 @@ const ID_KEYS = new Set([
 const BLOB_ID_FIELDS = new Set(["conversationState.rootPromptMessagesJson", "conversationState.turns"]);
 /** Ids shorter than this are only tokenized under their key, never searched for inside other text. */
 const EMBEDDED_ID_MIN = 6;
+// A random hex id with no digit (about 1 in 2600 of 8-hex ids, senpi#7409) still looks generated at this length; shorter
+// all-hex strings are real words (`facade`, `decade`) and stay prose.
+const DIGITLESS_HEX_ID = /^[a-f]{8,}$/;
 const TIME_KEY = /^(ts|at|since|time|timestamp|date)$|(Time|At|Timestamp|Since)(Ms)?$/;
 // `wall_time_seconds` is the bash tool's structured result field (packages/coding-agent/src/core/tools/bash.ts), the
 // command's wall time rounded to 0.1 s (P0-05e: E28 runs bash through the sandbox example).
@@ -140,10 +143,10 @@ export function createNormalizer({ roots = [], hostFacts = [] } = {}) {
 		};
 		// An id seen under an id key is the same id wherever else it is embedded (`turnKey: "1:<entry id>"`): it gets the
 		// same token there. Tokens are numbered by first keyed occurrence. Only generated-looking values (a digit, at least
-		// EMBEDDED_ID_MIN characters) are searched for in text, so a word-like id never masks prose.
+		// EMBEDDED_ID_MIN characters, or a digit-less hex id of 8+) are searched for in text, so a word-like id never masks prose.
 		for (const raw of keyedIds) token("id", raw);
 		const embedded = [...maps.id.keys()]
-			.filter((raw) => raw.length >= EMBEDDED_ID_MIN && /\d/.test(raw))
+			.filter((raw) => raw.length >= EMBEDDED_ID_MIN && (/\d/.test(raw) || DIGITLESS_HEX_ID.test(raw)))
 			.sort((a, b) => b.length - a.length);
 		const replaceIds = (text) =>
 			embedded.reduce((out, raw) => (out.includes(raw) ? out.split(raw).join(maps.id.get(raw)) : out), text);
