@@ -1,0 +1,11 @@
+{
+	"extends": "./tsconfig.json",
+	"include": [
+		"packages/*/src/**/*.d.ts",
+		"packages/coding-agent/src/core/extensions/builtin/goal/continuation.ts",
+		"packages/coding-agent/src/core/extensions/builtin/goal/lifecycle-helpers.ts",
+		"packages/coding-agent/src/core/extensions/builtin/goal/monitor-continuation.ts",
+		"packages/coding-agent/test/suite/regressions/5325-goal-live-wait-probes.test.ts",
+		"packages/coding-agent/test/suite/regressions/issue-506-monitor-delayed-cap.test.ts"
+	]
+}
