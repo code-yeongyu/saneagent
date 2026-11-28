@@ -223,8 +223,6 @@ function applyContextFileLimits(files: ContextFile[], limits: ContextFileLimits)
 	return Object.assign(kept, { diagnostics });
 }
 
-const pathKey = instructionPathKey;
-
 /**
  * `instructionScope` (omo#15455) bounds the ancestor walk: with `agentDirOnly` the home directory's
  * file is never read and a walk from inside the home directory stops below it; with `stopAt` the
@@ -241,7 +239,7 @@ export function loadProjectContextFiles(
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
 	const scope = options.instructionScope ?? defaultInstructionScope(options.homeDir ?? homedir());
-	const homeKey = pathKey(scope.homeDir);
+	const homeKey = instructionPathKey(scope.homeDir);
 	const walkStep = instructionWalkStep(scope);
 
 	const contextFiles: ContextFile[] = [];
@@ -251,7 +249,7 @@ export function loadProjectContextFiles(
 	const globalContext = loadGlobalContextFile(resolvedAgentDir, options.globalPath);
 	if (globalContext.file) {
 		contextFiles.push({ ...globalContext.file, scope: "user" });
-		seenPaths.add(pathKey(globalContext.file.path));
+		seenPaths.add(instructionPathKey(globalContext.file.path));
 	}
 
 	const ancestorContextFiles: ContextFile[] = [];
@@ -265,10 +263,10 @@ export function loadProjectContextFiles(
 		const contextFile = loadContextFileFromDir(currentDir);
 		const isShadowed =
 			shadowedContextFile !== undefined && canonicalizePath(contextFile?.path ?? "") === shadowedContextFile;
-		const contextFileKey = contextFile ? pathKey(contextFile.path) : undefined;
+		const contextFileKey = contextFile ? instructionPathKey(contextFile.path) : undefined;
 		if (contextFile && contextFileKey !== undefined && !isShadowed && !seenPaths.has(contextFileKey)) {
 			ancestorContextFiles.unshift(
-				pathKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
+				instructionPathKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
 			);
 			seenPaths.add(contextFileKey);
 		}
