@@ -32,8 +32,8 @@ export interface InstructionScope {
 /** What one directory of an upward walk does: read it and go on, read it and stop, or stop before it. */
 export type InstructionWalkStep = "continue" | "last" | "stop";
 
-export const AGENT_DIR_ONLY_ENV_SUFFIX = "CONTEXT_FILES_AGENT_DIR_ONLY";
-export const STOP_AT_ENV_SUFFIX = "CONTEXT_FILES_STOP_AT";
+const AGENT_DIR_ONLY_ENV_SUFFIX = "CONTEXT_FILES_AGENT_DIR_ONLY";
+const STOP_AT_ENV_SUFFIX = "CONTEXT_FILES_STOP_AT";
 
 /** Compares directories by their real path, ignoring case where the filesystem does (Windows). */
 export function instructionPathKey(path: string): string {
