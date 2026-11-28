@@ -1,3 +1,22 @@
+## 2026-11-26 - A manual publish-only run is refused while another publisher handles the tag (senpi#7469)
+
+### What changed
+
+- `.github/workflows/publish-npm.yml`: the release job of a manual publish-only run (`build_run_id` empty, not a dry run) first refuses, before checkout and before any publish, while a Build Binaries run for `v<version>` is queued or running, or while another publish-only run of the version (not a dry run, not this run) is running or has published it, naming those runs. When Build Binaries succeeded but its publish-only run failed, it refuses and names the recovery: `gh run rerun <that run> --failed`. A manual run stays available when Build Binaries itself failed. The run title carries the version and marks publish-only and dry runs (`run-name: Release <version>[ publish-only][ dry-run]`), which the guard and the draft cleanup read.
+- `.github/workflows/build-binaries.yml`: the run title carries the tag (`run-name: Build Binaries <tag or ref>`), so a dispatched recovery run, which runs on main, is still matched to its tag by the guard.
+
+### Why
+
+- Two publish-only runs of one tag raced in 2026.11.25, and the second run's finalize deleted the draft GitHub Release.
+
+### Why an extension could not handle it
+
+- This is a release workflow; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the top of `publish-npm.yml` (the `run-name` line) and the first step of its release job; the top of `build-binaries.yml` (its new `run-name` line).
+
 ## 2026-11-27 - CI runs the equivalence status-settings guard (senpi#7536)
 
 ### What changed

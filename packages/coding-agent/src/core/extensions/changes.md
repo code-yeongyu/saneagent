@@ -1,3 +1,148 @@
+## 2026-11-28 - ctx.instructionScope (omo#15455, #7665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.instructionScope?` (read-only) and `ExtensionContextActions.getInstructionScope?`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the context getter returns the bound action's value; absent where no session backs the runner (meaning the default scope).
+
+### Why
+
+- The rules, nested-agents-md and TTSR builtins read instruction files from disk and must honour `contextFiles.agentDirOnly` / `contextFiles.stopAt` exactly as the context-file loader does.
+
+### Why an extension could not handle it
+
+- The value is resolved from the user's settings layer, which extensions cannot tell apart from a project's through `pi.getSettings()`.
+
+### Expected merge conflict zones
+
+- LOW: the `ExtensionContext` field list and the runner's context getters.
+
+## 2026-11-28 - The extension loader's served-module table is exported for the bundle manifest (senpi#7662)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/loader.ts`: `VIRTUAL_MODULES` is exported. Its entries are unchanged.
+
+### Why
+
+- The bundle build reads the compiled table's keys to write `extensionModules` into `dist/bundle/runtime-manifest.json`, so an embedder (oh-my-openagent's compiled binary) learns which modules the loader serves without parsing `loader.js`. senpi stops shipping that file once its exports point at the bundle.
+
+### Why an extension could not handle it
+
+- The table is the loader's own; only the loader module can expose it.
+
+### Expected merge conflict zones
+
+- LOW: the `VIRTUAL_MODULES` declaration line in `loader.ts`.
+
+## 2026-11-28 - Extensions get the host's own instance of every library subpath (senpi#7657)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/senpi-subpath-modules.ts` (new): `SENPI_SUBPATH_MODULES`, the host's namespace for every `@code-yeongyu/senpi/<subpath>` library export (`config`, `engine`, `engine-trust`, `host-probe`, `kill-guard`, `mcp-env-grants`, `model-coverage`, `pending-input`, `presenter-authority`, `private-fds`, `prompt-presets`, `session-worker-data`, `subscription-egress`, `supervisor-route`, `tools-core`). The programs and launcher entries (`rpc-entry`, `program-resume-startup`, `cli`, `valid-cwd`, `private-fd-startup-release`, `session-worker`, `kill-guard-command`, `bun-runtime`), the unpublished `client` and the `runtime-manifest.json` data export are not listed.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `VIRTUAL_MODULES` spreads `SENPI_SUBPATH_MODULES` in place of its single `session-worker-data` entry.
+
+### Why
+
+- Inside a bundled or compiled senpi, an extension importing any other subpath resolved the package's per-file `dist/` copy. On an installed 2026.11.28-1, an extension importing the library subpaths made the bundled Node CLI read 2070 per-file modules, a second engine graph with its own module state and classes beside the bundle's.
+
+### Why an extension could not handle it
+
+- Which module instance an extension import resolves to is decided by the loader's virtual-module table.
+
+### Expected merge conflict zones
+
+- LOW: the end of the `VIRTUAL_MODULES` table and the import block of `loader.ts`.
+
+## 2026-11-28 - Correction: the runner's project-trust function still defaults to true (senpi#7633)
+
+### What changed
+
+- No code change. Correction to "2026-11-27 - The runner's project-trust function defaults to false (senpi#6362)": as merged, `isProjectTrustedFn` in `packages/coding-agent/src/core/extensions/runner.ts` still defaults to `() => true` until the runtime binds the real decision; the last commit of #7595 restored it.
+
+### Why
+
+- That entry described an earlier revision of #7595 and does not match the merged code.
+
+### Why an extension could not handle it
+
+- This corrects the tracker's record; nothing an extension sees changes.
+
+### Expected merge conflict zones
+
+- None: no code changes.
+
+## 2026-11-28 - admitExternalMessage refuses a full held set; folded entries name their deliveries (senpi#7628)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `SessionControlDeliveryDetails` gains `folded_delivery_ids`; `admitExternalMessage` documents that it throws an error whose `code` is `held_deliveries_full` while the session holds `MAX_HELD_PEER_DELIVERIES` peer deliveries. `ExternalAdmissionKind` is unchanged.
+
+### Why
+
+- `pi.session.admitExternalMessage` was not bounded by the held cap, and a folded entry could not say which deliveries it carries.
+
+### Why an extension could not handle it
+
+- These are the types of the engine's own admission call and transcript entry.
+
+### Expected merge conflict zones
+
+- LOW: the `admitExternalMessage` declaration in `SessionControlActions`; the `SessionControlDeliveryDetails` interface.
+
+## 2026-11-28 - external_message_admitted extension event (senpi#7610)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalMessageAdmittedEvent` (`type: "external_message_admitted"`, `delivery_id`, `text`).
+- `packages/coding-agent/src/core/extensions/types.ts`: the event joins the extension event union, with its `pi.on("external_message_admitted", ...)` overload.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: placed `loop`, as `session_control_wake`.
+
+### Why
+
+- Lets an extension act on a delivery another session sent the moment it is admitted, before any turn takes it (oh-my-openagent#15221 row 25).
+
+### Why an extension could not handle it
+
+- The event is the extension-facing contract itself; it carries only the delivery's id and the text the model reads.
+
+### Expected merge conflict zones
+
+- LOW: the `session_control_wake` neighbours in the event union, the `on()` overloads and the placement table.
+
+## 2026-11-27 - Distinguish queue position from queue depth (senpi#7590)
+
+### What changed
+- `session-control-types.ts`: `ExternalAdmissionResult` includes `queue_position` and the safe hold on pending admission receipts.
+
+### Why
+- A target's total backlog is not evidence of one caller's place in line.
+
+### Why an extension could not handle it
+- The runtime owns these return types.
+
+### Expected merge conflict zones
+- LOW: additive result fields.
+
+## 2026-11-27 - Filesystem policies can prune walked entries; late registration is refused (senpi#7576)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `FilesystemPolicy` gains optional `excludesEntry(canonicalPath, toolName)` and `prunesBelow(canonicalRoot, toolName)`; `FilesystemPolicyChecker` exposes `entryExclusionBelow(root, toolName)`; `registerFilesystemPolicy` returns `FilesystemPolicyRegistration` (`{ applied: true, entryPruning: true }` or `{ applied: false, reason }`); `ExtensionRuntimeState.filesystemPoliciesComposed`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `registerFilesystemPolicy` refuses, with a warning, a policy registered after the runtime's policies were composed, and answers the registration result.
+
+### Why
+
+- omo#12466: an extension guarding memory identities needs listing and search walks to leave other identities out at the source, including ones created while the walk runs. omo#15251: a policy registered after composition must not look applied.
+
+### Why an extension could not handle it
+
+- The walks run inside the built-in `find`, `ls` and `grep` tools; an extension sees only their finished results.
+
+### Expected merge conflict zones
+
+- MEDIUM: the `FilesystemPolicy` / `FilesystemPolicyChecker` block and `registerFilesystemPolicy` in `types.ts`; `registerFilesystemPolicy` in `loader.ts`.
+
 ## 2026-11-28 - The public extension loader resolves generated default shims (#7597)
 
 ### What changed

@@ -1,3 +1,35 @@
+## 2026-11-28 - The terminal control endpoint refuses a full held set (senpi#7628)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-input-commands.ts`: an admission answered `held_deliveries_full` is refused with that code, like `held_draft` and `turn_conflict`.
+
+### Why
+
+- The endpoint shares the admission's cap.
+
+### Why an extension could not handle it
+
+- The endpoint answers the engine's admission directly.
+
+### Expected merge conflict zones
+
+- LOW: the `switch` on the admission kind.
+
+## 2026-11-27 - Terminal input reports the receiver's pending position (senpi#7590)
+
+### What changed
+- `session-control-input-commands.ts` includes the admission's position and bounded hold; an input replay reads its own current position.
+
+### Why
+- An old receipt is not evidence that the same delivery is still pending.
+
+### Why an extension could not handle it
+- The interactive control endpoint owns the receipt.
+
+### Expected merge conflict zones
+- LOW: the input command's receipt projection.
+
 ## 2026-11-27 - /resume claims the session before it checks for holders (senpi#5988)
 
 ### What changed
