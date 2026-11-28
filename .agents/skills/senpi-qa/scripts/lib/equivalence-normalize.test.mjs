@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { childRuntimeFacts } from "../../scenarios/fused-equivalence/cases/support/host.mjs";
 import { createNormalizer, diffNormalized, directoryRoots } from "./equivalence-normalize.mjs";
 
 const U1 = "01a18140-5eea-72cf-aab6-4bbe9aa427cc";
@@ -189,6 +190,22 @@ test("roots and host facts are replaced longest first; other text is never maske
 		os: "- OS: darwin (kernel <host:kernel>)",
 		hex: "deadbeef cafe0001",
 	});
+});
+
+// senpi#7672: the codemode eval description names the child runtime as `Bun <version>`, so a golden recorded on one Bun
+// patch failed 24 cases on a host with another.
+test("the child runtime is masked in both the CLI's and the eval description's spelling; other text stays", () => {
+	const description = (version) => `JS runs in-process on Bun ${version}: top-level await work; bun ${version} child`;
+	const normalizeFor = (version) => createNormalizer({ hostFacts: childRuntimeFacts(`bun@${version}`) });
+	assert.equal(normalizeFor("1.4.4")(description("1.4.4")), normalizeFor("1.4.5")(description("1.4.5")));
+	assert.equal(
+		normalizeFor("1.4.5")(description("1.4.5")),
+		"JS runs in-process on <child-runtime>: top-level await work; <child-runtime> child",
+	);
+	assert.notEqual(
+		normalizeFor("1.4.4")("JS runs in-process on Bun 1.4.4: top-level await work"),
+		normalizeFor("1.4.4")("JS runs out-of-process on Bun 1.4.4: top-level await work"),
+	);
 });
 
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {
