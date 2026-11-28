@@ -6,7 +6,7 @@
  * the engine's own entrypoint without its trust.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -117,6 +117,33 @@ describe("bundled bun shim of an adopted generation (POSIX)", () => {
 		} finally {
 			chmodSync(dir, 0o755);
 		}
+	});
+});
+
+// senpi#7668: every start under a trust generation writes its own directory; one whose generation file is gone (the
+// start ended) serves no live engine and is removed at the next start, so N starts leave only the live ones.
+describe("bundled bun shim directories of finished generations", () => {
+	it("keeps the live generations and the no-trust directory, and removes finished and legacy ones", () => {
+		const base = host();
+		const root = base.shimRoots[0] ?? "";
+		const generationFile = (name: string) => {
+			const file = join(root, `${name}.pem`);
+			writeFileSync(file, "pem");
+			return file;
+		};
+		const start = (file: string) => bundledBunDir({ ...base, execPath: `/opt/omo/bin/omo-${file.length}`, trust: { ...serverMarker, file } });
+		const none = bundledBunDir(base);
+		const finished = [generationFile("a"), generationFile("bb"), generationFile("ccc")];
+		const finishedDirs = finished.map(start);
+		const legacy = join(root, "legacy0000000000");
+		mkdirSync(legacy);
+		writeFileSync(join(legacy, "bun"), `#!/bin/sh\nBUN_BE_BUN=1 NODE_EXTRA_CA_CERTS='${join(root, "gone'x.pem")}' exec '/opt/omo/bin/omo' "$@"\n`);
+		for (const file of finished) rmSync(file);
+		const live = start(generationFile("dddd"));
+
+		const remaining = new Set(readdirSync(root).map((name) => join(root, name)).filter((path) => !path.endsWith(".pem")));
+		expect(remaining).toEqual(new Set([none, live]));
+		for (const dir of [...finishedDirs, legacy]) expect(remaining.has(dir ?? "")).toBe(false);
 	});
 });
 

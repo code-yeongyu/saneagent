@@ -13,7 +13,7 @@
  * its shims set that generation for their own exec only (`bundled-bun-shim.ts`).
  */
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getAgentDir } from "../config.ts";
@@ -79,11 +79,61 @@ function writeIfChanged(path: string, content: string): void {
 	chmodSync(path, 0o755);
 }
 
+/** The generation file a shim directory was written for, so a later start can tell whether it is still in use. */
+const GENERATION_RECORD = ".generation";
+const LEGACY_POSIX_GENERATION = /NODE_EXTRA_CA_CERTS='((?:[^']|'\\'')*)'/u;
+const LEGACY_CMD_GENERATION = /set "NODE_EXTRA_CA_CERTS=([^"\r\n]*)"/u;
+
+function readText(path: string): string | undefined {
+	try {
+		return readFileSync(path, "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+/** The generation file a shim directory serves: its record, or (written before the record existed) its launcher's text. */
+function generationOf(dir: string): string | undefined {
+	const recorded = readText(join(dir, GENERATION_RECORD));
+	if (recorded !== undefined) return recorded;
+	const posix = readText(join(dir, "bun"))?.match(LEGACY_POSIX_GENERATION)?.[1];
+	if (posix !== undefined) return posix.replaceAll(`'\\''`, "'");
+	return readText(join(dir, "bun.cmd"))?.match(LEGACY_CMD_GENERATION)?.[1]?.replaceAll("%%", "%");
+}
+
+/**
+ * senpi#7668: each start under a trust generation writes its own directory, keyed by that start's generation file,
+ * which the generation's owner deletes when the start ends. A directory whose generation file is gone serves no
+ * live engine, so it is removed; a live engine's generation file exists, and a directory without a generation
+ * (no adopted trust) is keyed by the executable alone and is never swept.
+ */
+function sweepFinishedGenerations(root: string, keep: string): void {
+	let names: string[];
+	try {
+		names = readdirSync(root);
+	} catch {
+		return;
+	}
+	for (const name of names) {
+		const dir = join(root, name);
+		if (dir === keep) continue;
+		const generation = generationOf(dir);
+		if (generation === undefined || generation === "" || existsSync(generation)) continue;
+		try {
+			rmSync(dir, { recursive: true, force: true });
+		} catch {}
+	}
+}
+
 function materialize(root: string, host: BundledBunHost): string | undefined {
 	const dir = join(root, createHash("sha256").update(shimKey(host)).digest("hex").slice(0, 16));
 	try {
 		mkdirSync(dir, { recursive: true });
 		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content);
+		if (host.trust !== undefined) {
+			writeFileSync(join(dir, GENERATION_RECORD), host.trust.file, { mode: 0o600 });
+			sweepFinishedGenerations(root, dir);
+		}
 		return dir;
 	} catch {
 		return undefined;

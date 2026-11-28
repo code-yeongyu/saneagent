@@ -35,6 +35,41 @@
 			"symbol": "runExtractionCommand",
 			"count": 1,
 			"note": "archive extraction for an on-demand tool download, 60s timeout, off the hot path (first use of a missing bundled tool). Pre-existing."
+		},
+		{
+			"file": "src/utils/bundled-bun.ts",
+			"api": "existsSync",
+			"symbol": "sweepFinishedGenerations",
+			"count": 1,
+			"note": "senpi#7668: at most once per process, only inside a compiled executable under an adopted trust generation (bundledBunDir memoizes): records this start's generation file and removes sibling shim directories whose generation file is gone; a handful of tiny files under <agent dir>/bundled-bun"
+		},
+		{
+			"file": "src/utils/bundled-bun.ts",
+			"api": "readdirSync",
+			"symbol": "sweepFinishedGenerations",
+			"count": 1,
+			"note": "senpi#7668: at most once per process, only inside a compiled executable under an adopted trust generation (bundledBunDir memoizes): records this start's generation file and removes sibling shim directories whose generation file is gone; a handful of tiny files under <agent dir>/bundled-bun"
+		},
+		{
+			"file": "src/utils/bundled-bun.ts",
+			"api": "rmSync",
+			"symbol": "sweepFinishedGenerations",
+			"count": 1,
+			"note": "senpi#7668: at most once per process, only inside a compiled executable under an adopted trust generation (bundledBunDir memoizes): records this start's generation file and removes sibling shim directories whose generation file is gone; a handful of tiny files under <agent dir>/bundled-bun"
+		},
+		{
+			"file": "src/utils/bundled-bun.ts",
+			"api": "readFileSync",
+			"symbol": "readText",
+			"count": 1,
+			"note": "senpi#7668: at most once per process, only inside a compiled executable under an adopted trust generation (bundledBunDir memoizes): records this start's generation file and removes sibling shim directories whose generation file is gone; a handful of tiny files under <agent dir>/bundled-bun"
+		},
+		{
+			"file": "src/utils/bundled-bun.ts",
+			"api": "writeFileSync",
+			"symbol": "materialize",
+			"count": 1,
+			"note": "senpi#7668: at most once per process, only inside a compiled executable under an adopted trust generation (bundledBunDir memoizes): records this start's generation file and removes sibling shim directories whose generation file is gone; a handful of tiny files under <agent dir>/bundled-bun"
 		}
 	],
 	"syncFs": [
