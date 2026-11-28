@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { PermissionEventEmitter } from "../../src/core/extensions/builtin/permission-system/events.ts";
 import { handleNoUI } from "../../src/core/extensions/builtin/permission-system/non-interactive.ts";
+import { PendingRequests } from "../../src/core/extensions/builtin/permission-system/pending-requests.ts";
 import {
 	CorrectedError,
 	DeniedError,
@@ -43,4 +45,23 @@ describe("every refusal tells the model not to reach the refused result another 
 			),
 		).toBe(true);
 	});
+});
+
+// senpi#4401: no user was asked, so the model must receive the system's refusal once, not framed as user feedback.
+it("delivers the no-UI refusal as a system refusal, stated once", async () => {
+	const pending = new PendingRequests({
+		emitter: { emitReplied: () => {} } as unknown as PermissionEventEmitter,
+		approve: () => {},
+		decide: () => "ask",
+	});
+	const asked = pending.register(request, {} as never);
+	const reply = handleNoUI(request, { emitEvent: () => {} });
+	pending.reply(reply);
+	const delivered = await asked.then(
+		() => "",
+		(error: unknown) => (error instanceof Error ? error.message : String(error)),
+	);
+	expect(delivered).toBe(reply.refusal);
+	expect(delivered).not.toContain("The user rejected");
+	expect(delivered.split(NO_OTHER_ROUTE)).toHaveLength(2);
 });
