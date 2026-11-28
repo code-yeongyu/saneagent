@@ -38,6 +38,7 @@ import {
 } from "./compaction-settings-access.ts";
 import { type ResolvedCompactionSettings, resolveCompactionSettings } from "./compaction-settings-resolver.ts";
 import type { ContextFileLimits } from "./context-files.ts";
+import { type InstructionScope, type InstructionScopeSettings, resolveInstructionScope } from "./instruction-scope.ts";
 import {
 	MAX_ENGINE_TURNS_PER_RESUME_WINDOW,
 	MAX_ENGINE_TURNS_PER_USER_INPUT,
@@ -219,7 +220,7 @@ export interface Settings {
 	followUpMode?: "all" | "one-at-a-time";
 	theme?: string;
 	compaction?: CompactionSettings & { model?: string };
-	contextFiles?: ContextFileLimits;
+	contextFiles?: ContextFileLimits & InstructionScopeSettings;
 	branchSummary?: BranchSummarySettings;
 	retry?: RetrySettingsConfig;
 	fallback?: FallbackCircuitSettings;
@@ -1137,6 +1138,27 @@ export class SettingsManager {
 	 */
 	getGlobalContextFilePath(): string | undefined {
 		return this.runtimeOverrides.contextFiles?.globalPath ?? this.globalSettings.contextFiles?.globalPath;
+	}
+
+	/**
+	 * Where instruction files may come from (omo#15455): the environment first, then
+	 * `contextFiles.agentDirOnly` / `contextFiles.stopAt` from session overrides and global settings. A
+	 * project's settings are skipped, like `globalPath`: a project never decides where the user's own
+	 * instructions come from.
+	 */
+	getInstructionScope(agentDir: string, env: NodeJS.ProcessEnv = process.env): InstructionScope {
+		const overrides = this.runtimeOverrides.contextFiles;
+		const global = this.globalSettings.contextFiles;
+		const agentDirOnly = overrides?.agentDirOnly ?? global?.agentDirOnly;
+		const stopAt = overrides?.stopAt ?? global?.stopAt;
+		return resolveInstructionScope({
+			settings: {
+				...(agentDirOnly === undefined ? {} : { agentDirOnly }),
+				...(stopAt === undefined ? {} : { stopAt }),
+			},
+			agentDir,
+			env,
+		});
 	}
 
 	/** The project settings file at `path` as stored: parsed and migrated like a load, but never gated by trust. */
