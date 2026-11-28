@@ -32,6 +32,9 @@ it.skipIf(process.platform === "win32").each(["park", "exit"] as const)(
 		}
 		try {
 			writeRpcModelsJson(qa.agentDir, model.origin);
+			// senpi#7075: no builtin extension takes part in routing, and loading them (codemode is transpiled from
+			// source per session) made the first open cost 8.5 s, pushing this two-host test past its bound.
+			await writeFile(join(qa.agentDir, "settings.json"), JSON.stringify({ enabledBuiltinExtensions: [] }));
 			const launch = {
 				socket: qa.socket,
 				agentDir: qa.agentDir,
