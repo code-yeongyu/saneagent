@@ -48,7 +48,7 @@ it("hands a hosted session the home directory's instructions by default", async 
 	expect(prompt).toContain("MARKER_AGENT_FILE");
 	expect(prompt).toContain("MARKER_HOME_FILE");
 	expect(prompt).toContain("MARKER_HOME_RULE");
-}, 120_000);
+});
 
 it("keeps every home instruction out of a hosted session with agentDirOnly in the agent dir's settings", async () => {
 	const prompt = await hostedPrompt({ contextFiles: { agentDirOnly: true } });
@@ -56,7 +56,7 @@ it("keeps every home instruction out of a hosted session with agentDirOnly in th
 	expect(prompt).toContain("MARKER_AGENT_FILE");
 	expect(prompt).not.toContain("MARKER_HOME_FILE");
 	expect(prompt).not.toContain("MARKER_HOME_RULE");
-}, 120_000);
+});
 
 it("keeps every home instruction out of a hosted session with the switch in the daemon's environment", async () => {
 	vi.stubEnv("SENPI_CONTEXT_FILES_AGENT_DIR_ONLY", "1");
@@ -66,4 +66,4 @@ it("keeps every home instruction out of a hosted session with the switch in the 
 	expect(prompt).toContain("MARKER_AGENT_FILE");
 	expect(prompt).not.toContain("MARKER_HOME_FILE");
 	expect(prompt).not.toContain("MARKER_HOME_RULE");
-}, 120_000);
+});
