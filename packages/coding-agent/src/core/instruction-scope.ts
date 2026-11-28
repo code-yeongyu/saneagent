@@ -94,7 +94,9 @@ export function resolveInstructionScopeFromAgentDir(
 	env: NodeJS.ProcessEnv = process.env,
 	homeDir?: string,
 ): InstructionScope {
-	const file = ["settings.jsonc", "settings.json"].map((name) => join(agentDir, name)).find((path) => existsSync(path));
+	const file = ["settings.jsonc", "settings.json"]
+		.map((name) => join(agentDir, name))
+		.find((path) => existsSync(path));
 	let settings: InstructionScopeSettings = {};
 	try {
 		const contextFiles = file === undefined ? undefined : parseSettingsJson(readFileSync(file, "utf8")).contextFiles;
