@@ -1662,9 +1662,12 @@ The supervisor closes admission synchronously when shutdown or a drain begins,
 including owner-expiry shutdown. It keeps answering protocol probes while waiting
 for its child to exit, even if the child no longer responds. `senpi host status`
 and `status --all` expose the same `lifecycle` field (`null` for an older or
-unreachable host). Session counts during stopping are unobserved and represented
-by the existing empty listing, not a claim that the child has already exited.
-Shutdown signals the child immediately, then waits for its observed exit and any
+unreachable host). A connection made after stopping began is answered two reads:
+`get_protocol_info` (`lifecycle: "stopping"`) and `list_sessions`, which the
+supervisor reads from its child over the link it opened at startup, so a stop
+decision sees the sessions a draining host still holds (senpi#7132). Every other
+request on such a connection is refused `host_stopping`, and so is the listing
+when the child no longer answers it. Shutdown signals the child immediately, then waits for its observed exit and any
 pending startup publication before removing the generation's ownership state.
 
 A ready probe does not reserve an open: a later `open_session` can fail with
@@ -2270,9 +2273,11 @@ which prints the bare socket path).
   `refusal` is `null` unless the host answered but could not be proven from the key root
   (`{ code, detail }`, `code` one of the endpoint auth codes, such as `host_identity_unproven`): `reachable` is then
   `true`, and nothing else is read from that host.
-  `status --all` carries the same field and values on each endpoint row. While stopping, session listing
-  is not queried and its empty counts are unobserved, not proof that all sessions have finished.
-  Otherwise, `sessions` is what `list_sessions`
+  `status --all` carries the same field and values on each endpoint row. A stopping host still answers
+  `list_sessions` (its supervisor reads the listing over its own link to the host), so a draining host's
+  `sessions` are what it still holds. That listing is given at most 2 s: a live host answers over a link its
+  supervisor already holds, so only a hung one runs into the bound, and its listing reads as empty counts here.
+  `sessions` is what `list_sessions`
   reports under the same flag, so `worker` stays `0` without `--include-workers`; `foreign_*` is the same
   count from the point of view of a client holding none of those sessions itself. `rss_mb`, `open_fds` and
   `zombies` describe the daemon's whole process tree (supervisor, host, and every tool, kernel and server its
@@ -2416,8 +2421,13 @@ which prints the bare socket path).
   connection - whatever `--policy`, `--drain` or `--force` says. A terminal owns its endpoint; `gc` reaps a dead
   one on the same evidence as a host's.
 - `stop` is the I1 carve-out: a plain stop needs a validated pidfile AND `foreign_attached +
-  foreign_retained == 0`, or it refuses with exit 3 and prints the counts it refused on; `--force`
-  overrides after printing the same counts; `--drain` is always permitted, because it ends no work. It
+  foreign_retained == 0`, or it refuses `sessions_live` with exit 3 and prints the counts it refused on.
+  A host that answers `get_protocol_info` (ready or stopping) but not its session count is refused
+  `sessions_unknown`: an unanswered count is never an empty host (senpi#7132). Only a socket where nothing
+  answers `get_protocol_info` counts as nobody serving it, and stays stoppable. In every `host stop` answer -
+  refused, `stopped` or `drained`, `--force` included - `sessions` is `null` when the count went unanswered,
+  never zero counts.
+  `--force` overrides after printing the same counts (or `null`); `--drain` is always permitted, because it ends no work. It
   asks through the generation's drain request (SIGUSR1 only for a generation from before it), `--instance <id>`
   names a generation other than the current one, and `--wait-ms <n>` waits for it to exit and adds `exited` to
   the answer; both need `--drain`.
@@ -6522,6 +6532,7 @@ Response:
 
 - `deliveryId` (1-256 chars), `text` (non-empty) and `deliverAs` (`steer` | `followUp`) are required. `sender` is `{ kind: "agent", session_id, name? }`, `{ kind: "command_line", user? }` or `{ kind: "external", platform, author? }` with no other field.
 - `whenIdle`: `start` (default) starts a turn on an idle session; `queue` holds it for the next turn.
+- With capability `external_admission_position`, a `held`, `queued` or `already_admitted` receipt includes `queuePosition`: the one-based index of **this ID** among the receiver's distinct pending admissions at reply time. Held deliveries count first, in admission order, and keep their place across a host restart; then come the queued ones. A replay of an ID no longer pending reports `null`. A receipt for a pending delivery behind a session hold also carries the same bounded `hold` projection as `session_row_hold`. Its `queueDepth` is a total, not a position. Without the capability the position is unknown: consumers must not substitute 1 or the length of another queue.
 - `expectedTurnId` is `get_state.currentTurnId` (a string). A steer whose `expectedTurnId` is not the current turn, or a mid-turn steer that names none, answers `kind: "turn_conflict"` and admits nothing. The reply's `turnId` is the session's turn at admission, in the same form.
 - `chainCount` is a thread call's hop count, checked against `threads.chainCountLimit` before anything is admitted (refused with `chain_count_limit` / `invalid_chain_count`, as on `prompt`/`steer`/`follow_up`); the admitted hop is written as `details.chain_count`.
 - `kind` is the same outcome `wake` reports (`held_draft`: retry; nothing was queued). `held` (senpi#6490): the session is idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run hold); the delivery is kept as a held notice and starts once that hold is released, and `holds` lists the hold kinds, for example `{ "kind": "held", "turnId": "0", "holds": ["session_hold"] }`. An `unattended` hold alone is released by the delivery, which answers `started`. `held` with `engineTurnCap` instead of `holds` (senpi#7138): the engine-turn cap stops the turn the delivery would start, for example `{ "kind": "held", "turnId": "8", "engineTurnCap": { "reason": "cap-per-resume-window", "count": 8 } }`; the delivery is recorded without a turn and is answered by the turn a person's message or `resume_session` starts (`get_state.engineTurnCap` shows the cap until then). A caller that predates `held` must treat it as neither success nor a refusal to retry: the delivery is admitted and waits on that device for its person. The ledger keys a local connection's `deliveryId` as `rpc:local/<deliveryId>` and a remote device's as `device:<deviceId>/<deliveryId>`, so RPC ids never collide with in-process deliveries or with another device's. An id the runtime already holds, or that the transcript already holds an entry for (after a restart too), answers `already_admitted`. A delivery held while paused counts as such an entry, so its resend after a restart answers `already_admitted` and is not held twice (senpi#7588). A paused session holds at most 64 distinct peer deliveries (`MAX_HELD_PEER_DELIVERIES`); past that a new `deliveryId` is refused with `held_deliveries_full`, nothing is written and the delivery stays with its sender until the session is resumed. When an unattended session resumes, consecutive held deliveries from one sender under one origin reach the model as one turn, in admission order. A delivery from another sender, or admitted under another turn origin (for example a remote device's delegated connection beside a local one), keeps its own turn: one turn carries one origin, and folding a delegated delivery into another turn would run it under that turn's approval-mode rule instead of its own.

@@ -809,6 +809,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 						...this.settingsManager.getSettings().contextFiles,
 						// senpi#5567: user settings only; a project's settings never redirect the global file.
 						globalPath: this.settingsManager.getGlobalContextFilePath(),
+						// omo#15455: user layer and environment only, like globalPath.
+						instructionScope: this.settingsManager.getInstructionScope(this.agentDir),
 					}),
 		};
 		const resolvedAgentsFiles = this.agentsFilesOverride ? this.agentsFilesOverride(agentsFiles) : agentsFiles;

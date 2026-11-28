@@ -141,6 +141,7 @@ import type {
 import type { SessionDialogApi } from "./session-dialog-api.ts";
 import type { UserActivityKind } from "./user-activity.ts";
 import type { RunBackgroundJob } from "../run-background-jobs.ts";
+import type { InstructionScope } from "../instruction-scope.ts";
 
 export type { ExecOptions, ExecResult } from "../exec.ts";
 export type { AppKeybinding, KeybindingsManager } from "../keybindings.ts";
@@ -594,6 +595,12 @@ export interface ExtensionContext {
 	cwd: string;
 	/** Agent state directory (settings, logs, sessions) resolved for this session. */
 	agentDir: string;
+	/**
+	 * Where instruction files may come from (omo#15455): `contextFiles.agentDirOnly` / `contextFiles.stopAt`
+	 * from the environment and the user's own settings. Every builtin that reads instruction files from disk
+	 * applies it; absent where no session backs the runner, which means the default (every walk to the root).
+	 */
+	readonly instructionScope?: InstructionScope;
 	/** Resolved paths of loaded extensions, including synthetic builtin/inline identifiers. */
 	readonly loadedExtensionPaths?: readonly string[];
 	/** Session manager (read-only) */
@@ -3975,6 +3982,7 @@ export interface ExtensionContextActions {
 	getEffectiveServiceTier?: () => ServiceTier | undefined;
 	getScopedModels: () => readonly ScopedModel[];
 	getAgentDir?: () => string;
+	getInstructionScope?: () => InstructionScope;
 	isIdle: () => boolean;
 	engineTurnsHeld?: () => boolean;
 	noteHeldWake?: (source: string) => void;

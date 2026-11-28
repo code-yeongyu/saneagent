@@ -112,6 +112,8 @@ export async function contextHost(
 		additionalProviders?: readonly Provider[];
 		/** Global settings written to `<agentDir>/settings.json` before the host starts. */
 		globalSettings?: Record<string, unknown>;
+		/** Load AGENTS.md / CLAUDE.md context files as a default host does (off: `--no-context-files`). */
+		contextFiles?: boolean;
 		/** Observes the host's telemetry containment last resort instead of exiting (senpi#7446). */
 		onTelemetryContainmentLost?: (sessionId: string) => void;
 	} = {},
@@ -154,7 +156,7 @@ export async function contextHost(
 		"--multi-session",
 		"--no-extensions",
 		"--no-skills",
-		"--no-context-files",
+		...(options.contextFiles === true ? [] : ["--no-context-files"]),
 		"--extension",
 		probe,
 		...(options.browserStateExtension === true ? ["--extension", browserState] : []),

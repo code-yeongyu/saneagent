@@ -136,7 +136,6 @@
 		"dist/core/extensions/builtin/imagegen/skill/SKILL.md",
 		"docs",
 		"!docs/images",
-		"!docs/engine-socket/fixtures",
 		"examples",
 		"native/socket-secret",
 		"containerization.md",
