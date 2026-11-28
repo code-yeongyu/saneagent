@@ -31,6 +31,13 @@ test("an id seen under an id key gets the same token where it is embedded in oth
 	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "the reader" }]);
 });
 
+// senpi#7409: entry ids are random hex, so about 1 in 2600 has no digit and stayed raw inside turnKey.
+test("a digit-less hex id seen under an id key is masked where it is embedded; short hex words stay prose", () => {
+	const normalize = createNormalizer();
+	const out = normalize([{ id: "dbddbabc" }, { turnKey: "1:dbddbabc" }, { id: "facade" }, { text: "a facade" }]);
+	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "a facade" }]);
+});
+
 test("a value under an id key that is not a bare uuid is one id, owner ids with a pid prefix included", () => {
 	const normalize = createNormalizer();
 	const out = normalize([{ ownerId: `47635:${U1}` }, { ownerId: `55542:${U1}` }, { sessionId: U1 }]);
