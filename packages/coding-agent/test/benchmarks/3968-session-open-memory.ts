@@ -95,19 +95,58 @@ function reading() {
 	};
 }
 
+/** Linux only: the process's peak resident set (VmHWM) in bytes, or undefined elsewhere. */
+function peakResidentBytes(): number | undefined {
+	try {
+		const line = readFileSync("/proc/self/status", "utf8").match(/^VmHWM:\s+(\d+) kB$/m);
+		return line?.[1] === undefined ? undefined : Number(line[1]) * 1024;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Milliseconds one call takes, the minimum of `runs` calls (the first call included when runs is 1). */
+function timed(runs: number, call: () => unknown): number {
+	let best = Number.POSITIVE_INFINITY;
+	for (let run = 0; run < runs; run++) {
+		const start = performance.now();
+		call();
+		best = Math.min(best, performance.now() - start);
+	}
+	return Math.round(best * 10) / 10;
+}
+
 async function child(file: string, idleSeconds: number): Promise<void> {
 	const before = reading();
-	const manager = SessionManager.open(file);
+	let manager: SessionManager | undefined;
+	const openMs = timed(1, () => {
+		manager = SessionManager.open(file);
+	});
+	if (manager === undefined) throw new Error("the session did not open");
+	const session = manager;
 	const afterOpen = reading();
-	const entries = manager.getEntries().length;
+	let entries = 0;
+	// The first full read, then what a turn does on a resident session: the branch and the context it builds.
+	const firstReadMs = timed(1, () => {
+		entries = session.getEntries().length;
+	});
 	const afterRead = reading();
-	const stats = manager.getResidentStoreStats();
-	if ((stats.evictedCount ?? 0) > 0 || (stats.pagedCount ?? 0) > 0) manager.dropMaterializedCaches();
+	const branchMs = timed(5, () => session.getBranch());
+	const contextMs = timed(5, () => session.buildSessionContext());
+	const stats = session.getResidentStoreStats();
+	const settles = (stats.evictedCount ?? 0) > 0 || (stats.pagedCount ?? 0) > 0;
+	if (settles) session.dropMaterializedCaches();
+	// The first turn after an idle settle: the context is built again from what the settle left.
+	const resumedContextMs = timed(1, () => session.buildSessionContext());
+	const resumedBranchMs = timed(1, () => session.getBranch());
+	if (settles) session.dropMaterializedCaches();
 	await sleep(idleSeconds * 1000);
 	const afterIdle = reading();
 	// Keeps the session reachable through every reading, so nothing measured is collectable.
-	if (manager.getEntries().length !== entries) throw new Error("the session changed while idle");
-	process.stdout.write(`${JSON.stringify({ entries, before, afterOpen, afterRead, afterIdle })}\n`);
+	if (session.getEntries().length !== entries) throw new Error("the session changed while idle");
+	const timings = { openMs, firstReadMs, branchMs, contextMs, resumedContextMs, resumedBranchMs, settles };
+	const peak = { vmHwm: peakResidentBytes() };
+	process.stdout.write(`${JSON.stringify({ entries, before, afterOpen, afterRead, afterIdle, timings, peak })}\n`);
 }
 
 const childFile = values("child")[0];
