@@ -13,7 +13,8 @@
  * its shims set that generation for their own exec only (`bundled-bun-shim.ts`).
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { access, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getAgentDir } from "../config.ts";
@@ -84,44 +85,52 @@ const GENERATION_RECORD = ".generation";
 const LEGACY_POSIX_GENERATION = /NODE_EXTRA_CA_CERTS='((?:[^']|'\\'')*)'/u;
 const LEGACY_CMD_GENERATION = /set "NODE_EXTRA_CA_CERTS=([^"\r\n]*)"/u;
 
-function readText(path: string): string | undefined {
+async function readText(path: string): Promise<string | undefined> {
 	try {
-		return readFileSync(path, "utf8");
+		return await readFile(path, "utf8");
 	} catch {
 		return undefined;
 	}
 }
 
 /** The generation file a shim directory serves: its record, or (written before the record existed) its launcher's text. */
-function generationOf(dir: string): string | undefined {
-	const recorded = readText(join(dir, GENERATION_RECORD));
+async function generationOf(dir: string): Promise<string | undefined> {
+	const recorded = await readText(join(dir, GENERATION_RECORD));
 	if (recorded !== undefined) return recorded;
-	const posix = readText(join(dir, "bun"))?.match(LEGACY_POSIX_GENERATION)?.[1];
+	const posix = (await readText(join(dir, "bun")))?.match(LEGACY_POSIX_GENERATION)?.[1];
 	if (posix !== undefined) return posix.replaceAll(`'\\''`, "'");
-	return readText(join(dir, "bun.cmd"))?.match(LEGACY_CMD_GENERATION)?.[1]?.replaceAll("%%", "%");
+	return (await readText(join(dir, "bun.cmd")))?.match(LEGACY_CMD_GENERATION)?.[1]?.replaceAll("%%", "%");
+}
+
+async function exists(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
  * senpi#7668: each start under a trust generation writes its own directory, keyed by that start's generation file,
  * which the generation's owner deletes when the start ends. A directory whose generation file is gone serves no
  * live engine, so it is removed; a live engine's generation file exists, and a directory without a generation
- * (no adopted trust) is keyed by the executable alone and is never swept.
+ * (no adopted trust) is keyed by the executable alone and is never swept. It runs in the background: nothing waits
+ * for cleanup, and the session path stays free of synchronous work.
  */
-function sweepFinishedGenerations(root: string, keep: string): void {
+export async function sweepFinishedGenerations(root: string, keep: string): Promise<void> {
 	let names: string[];
 	try {
-		names = readdirSync(root);
+		names = await readdir(root);
 	} catch {
 		return;
 	}
 	for (const name of names) {
 		const dir = join(root, name);
 		if (dir === keep) continue;
-		const generation = generationOf(dir);
-		if (generation === undefined || generation === "" || existsSync(generation)) continue;
-		try {
-			rmSync(dir, { recursive: true, force: true });
-		} catch {}
+		const generation = await generationOf(dir);
+		if (generation === undefined || generation === "" || (await exists(generation))) continue;
+		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
 	}
 }
 
@@ -131,8 +140,8 @@ function materialize(root: string, host: BundledBunHost): string | undefined {
 		mkdirSync(dir, { recursive: true });
 		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content);
 		if (host.trust !== undefined) {
-			writeFileSync(join(dir, GENERATION_RECORD), host.trust.file, { mode: 0o600 });
-			sweepFinishedGenerations(root, dir);
+			writeIfChanged(join(dir, GENERATION_RECORD), host.trust.file);
+			void sweepFinishedGenerations(root, dir);
 		}
 		return dir;
 	} catch {

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { engineTrustAction } from "../../src/engine-trust/index.ts";
-import { type BundledBunHost, bundledBunDir } from "../../src/utils/bundled-bun.ts";
+import { type BundledBunHost, bundledBunDir, sweepFinishedGenerations } from "../../src/utils/bundled-bun.ts";
 import { serverMarker, standaloneMarker } from "./engine-trust-fixtures.ts";
 
 const roots: string[] = [];
@@ -123,7 +123,7 @@ describe("bundled bun shim of an adopted generation (POSIX)", () => {
 // senpi#7668: every start under a trust generation writes its own directory; one whose generation file is gone (the
 // start ended) serves no live engine and is removed at the next start, so N starts leave only the live ones.
 describe("bundled bun shim directories of finished generations", () => {
-	it("keeps the live generations and the no-trust directory, and removes finished and legacy ones", () => {
+	it("keeps the live generations and the no-trust directory, and removes finished and legacy ones", async () => {
 		const base = host();
 		const root = base.shimRoots[0] ?? "";
 		const generationFile = (name: string) => {
@@ -140,6 +140,7 @@ describe("bundled bun shim directories of finished generations", () => {
 		writeFileSync(join(legacy, "bun"), `#!/bin/sh\nBUN_BE_BUN=1 NODE_EXTRA_CA_CERTS='${join(root, "gone'x.pem")}' exec '/opt/omo/bin/omo' "$@"\n`);
 		for (const file of finished) rmSync(file);
 		const live = start(generationFile("dddd"));
+		await sweepFinishedGenerations(root, live ?? "");
 
 		const remaining = new Set(readdirSync(root).map((name) => join(root, name)).filter((path) => !path.endsWith(".pem")));
 		expect(remaining).toEqual(new Set([none, live]));
