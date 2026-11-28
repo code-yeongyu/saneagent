@@ -131,18 +131,26 @@ describe("bundled bun shim directories of finished generations", () => {
 			writeFileSync(file, "pem");
 			return file;
 		};
-		const start = (file: string) => bundledBunDir({ ...base, execPath: `/opt/omo/bin/omo-${file.length}`, trust: { ...serverMarker, file } });
+		const start = (file: string) =>
+			bundledBunDir({ ...base, execPath: `/opt/omo/bin/omo-${file.length}`, trust: { ...serverMarker, file } });
 		const none = bundledBunDir(base);
 		const finished = [generationFile("a"), generationFile("bb"), generationFile("ccc")];
 		const finishedDirs = finished.map(start);
 		const legacy = join(root, "legacy0000000000");
 		mkdirSync(legacy);
-		writeFileSync(join(legacy, "bun"), `#!/bin/sh\nBUN_BE_BUN=1 NODE_EXTRA_CA_CERTS='${join(root, "gone'x.pem")}' exec '/opt/omo/bin/omo' "$@"\n`);
+		writeFileSync(
+			join(legacy, "bun"),
+			`#!/bin/sh\nBUN_BE_BUN=1 NODE_EXTRA_CA_CERTS='${join(root, "gone'x.pem")}' exec '/opt/omo/bin/omo' "$@"\n`,
+		);
 		for (const file of finished) rmSync(file);
 		const live = start(generationFile("dddd"));
 		await sweepFinishedGenerations(root, live ?? "");
 
-		const remaining = new Set(readdirSync(root).map((name) => join(root, name)).filter((path) => !path.endsWith(".pem")));
+		const remaining = new Set(
+			readdirSync(root)
+				.map((name) => join(root, name))
+				.filter((path) => !path.endsWith(".pem")),
+		);
 		expect(remaining).toEqual(new Set([none, live]));
 		for (const dir of [...finishedDirs, legacy]) expect(remaining.has(dir ?? "")).toBe(false);
 	});
