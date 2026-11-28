@@ -12926,6 +12926,7 @@ export class AgentSession {
 					});
 				},
 				getAgentDir: () => this._agentDir,
+				getInstructionScope: () => this.settingsManager.getInstructionScope(this._agentDir),
 				isProjectTrusted: () => this.settingsManager.isProjectTrusted(),
 				getSignal: () => this._extensionEventSignal ?? this.agent.signal,
 				abort: (source = "user") => {
