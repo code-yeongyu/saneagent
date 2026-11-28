@@ -123,7 +123,7 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		for (const rule of BUILTIN_TTSR_RULES) {
 			manager.addRule(rule);
 		}
-		const discovered = discoverTtsrRulesSync(ctx.cwd);
+		const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
 		for (const rule of discovered.rules) {
 			manager.addRule(rule);
 		}
