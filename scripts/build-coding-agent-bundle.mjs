@@ -165,7 +165,7 @@ export function collectExternalPackages(metafiles) {
  * The module specifiers the extension loader serves to extensions as the host's own instances: the keys of its
  * `VIRTUAL_MODULES` table, read from the compiled loader itself so the manifest cannot drift from it.
  */
-export async function readExtensionModules(distDir = codingAgentDistDir) {
+async function readExtensionModules(distDir = codingAgentDistDir) {
 	const loaderUrl = pathToFileURL(join(distDir, "core", "extensions", "loader.js")).href;
 	const { VIRTUAL_MODULES } = await import(loaderUrl);
 	return Object.keys(VIRTUAL_MODULES).sort();
