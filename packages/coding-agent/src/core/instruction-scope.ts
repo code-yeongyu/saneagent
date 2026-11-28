@@ -35,9 +35,6 @@ export type InstructionWalkStep = "continue" | "last" | "stop";
 export const AGENT_DIR_ONLY_ENV_SUFFIX = "CONTEXT_FILES_AGENT_DIR_ONLY";
 export const STOP_AT_ENV_SUFFIX = "CONTEXT_FILES_STOP_AT";
 
-const TRUE_VALUES = new Set(["1", "true", "yes", "on"]);
-const FALSE_VALUES = new Set(["0", "false", "no", "off"]);
-
 /** Compares directories by their real path, ignoring case where the filesystem does (Windows). */
 export function instructionPathKey(path: string): string {
 	const real = canonicalizePath(resolvePath(path));
@@ -45,11 +42,20 @@ export function instructionPathKey(path: string): string {
 }
 
 function envFlag(value: string | undefined): boolean | undefined {
-	const normalized = value?.trim().toLowerCase();
-	if (normalized === undefined || normalized === "") return undefined;
-	if (TRUE_VALUES.has(normalized)) return true;
-	if (FALSE_VALUES.has(normalized)) return false;
-	return undefined;
+	switch (value?.trim().toLowerCase()) {
+		case "1":
+		case "true":
+		case "yes":
+		case "on":
+			return true;
+		case "0":
+		case "false":
+		case "no":
+		case "off":
+			return false;
+		default:
+			return undefined;
+	}
 }
 
 /**
