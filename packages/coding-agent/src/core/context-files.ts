@@ -231,7 +231,12 @@ const pathKey = instructionPathKey;
  * boundary directory is the last one read. Unset keeps the walk to the filesystem root.
  */
 export function loadProjectContextFiles(
-	options: { cwd: string; agentDir: string; homeDir?: string; instructionScope?: InstructionScope } & ContextFileLimits,
+	options: {
+		cwd: string;
+		agentDir: string;
+		homeDir?: string;
+		instructionScope?: InstructionScope;
+	} & ContextFileLimits,
 ): ContextFiles {
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
