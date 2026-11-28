@@ -130,6 +130,25 @@ This routing remains configurable through the ordinary action bindings. For exam
 | `app.clipboard.pasteImage` | `ctrl+v` (`alt+v` on Windows and WSL) | Paste image or text from clipboard |
 | `app.history.search` | `ctrl+r` | Search prompt history across sessions |
 
+#### What `app.interrupt` does in each context
+
+The first matching context wins:
+
+| Context | Effect |
+|---------|--------|
+| A dialog, selector, or extension input is open | Cancels that dialog only and returns focus to the editor; a running turn keeps running |
+| The editor's autocomplete list is open | Closes the list |
+| Compaction is running | Aborts the compaction; messages typed during it are restored to the editor |
+| A branch summary is being generated for `/tree` | Aborts the summary and reopens the tree |
+| A turn is running or waiting to retry | Stops the turn; messages still queued for it return to the editor unsent, ahead of any draft |
+| A turn resumed by queued messages after compaction | Same as a running turn |
+| A `!` bash command is running | Cancels the command |
+| The editor holds a `!` command (bash mode) | Clears it and leaves bash mode |
+| Idle, editor empty | A second press within 500 ms runs `doubleEscapeAction` (`tree` by default, `fork`, or `none`) |
+| Idle, editor holds a draft | Nothing; the draft stays |
+
+A message sent while a turn runs is queued, not delivered: it is shown below the transcript as `Steering:` or `Follow-up:` until the turn takes it, and only then appears as a sent message.
+
 Direct local Warp-on-WSL sessions accept both `ctrl+v` and `alt+v` for clipboard paste. Other Windows/WSL terminals keep `alt+v`; SSH and multiplexer sessions do not enable the Warp-specific default. Explicit user bindings replace the shortcut defaults, but do not disable terminal-native bracketed-paste events.
 
 When Warp sends an empty bracketed-paste event for a Windows clipboard image, the direct Warp-on-WSL composer reads the system clipboard through the same image/text paste handler. Non-empty bracketed text pastes and other terminal sessions keep their existing behavior.

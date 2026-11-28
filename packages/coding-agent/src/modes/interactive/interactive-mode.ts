@@ -1033,6 +1033,13 @@ export class InteractiveMode {
 	private isInitialized = false;
 	private onInputCallback?: (input: InteractiveUserInput) => void;
 	private pendingUserInputs: InteractiveUserInput[] = [];
+	/**
+	 * True while run() awaits a prompt it sent. `session.prompt()` returns only after the turn's retries, idle wait and
+	 * settle-time work, so the loop stays busy past the turn itself; a submission meanwhile goes straight to the
+	 * session like one made during a turn (senpi#6425), never into `pendingUserInputs`, where it showed as a sent
+	 * bubble and waited out slow `agent_settled` handlers the session would have yielded.
+	 */
+	private mainLoopPromptActive = false;
 	private agentIdle = false;
 	// One unsaved-turn notice per run, however many of its messages the session file refused.
 	private transcriptWriteNoticeShown = false;
@@ -2059,10 +2066,13 @@ export class InteractiveMode {
 		if (initialMessages) {
 			for (const message of initialMessages) {
 				try {
+					this.mainLoopPromptActive = true;
 					await this.session.prompt(message);
 				} catch (error: unknown) {
 					const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 					this.showError(errorMessage);
+				} finally {
+					this.mainLoopPromptActive = false;
 				}
 			}
 		}
@@ -2071,6 +2081,7 @@ export class InteractiveMode {
 		while (true) {
 			const userInput = await this.getUserInput();
 			try {
+				this.mainLoopPromptActive = true;
 				await this.session.prompt(userInput.text, this.buildMainLoopPromptOptions(userInput));
 			} catch (error: unknown) {
 				this.optimisticUserEchoes.reject(userInput.pendingEchoId);
@@ -2080,6 +2091,7 @@ export class InteractiveMode {
 				const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
 				this.showError(errorMessage);
 			} finally {
+				this.mainLoopPromptActive = false;
 				userInput.ticket?.release();
 			}
 		}
@@ -3065,6 +3077,8 @@ export class InteractiveMode {
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
 		this.renderInitialMessages();
+		// Input the session still holds queued stays visible as queued, not lost from view (senpi#6425).
+		this.updatePendingMessagesDisplay();
 	}
 
 	/**
@@ -5304,7 +5318,7 @@ export class InteractiveMode {
 				// (short-circuited at the isExtensionCommand branch above); the steer
 				// behavior here applies only to ordinary text, prompt template expansion,
 				// and queueing.
-				if (this.session.isStreaming) {
+				if (this.session.isStreaming || this.mainLoopPromptActive) {
 					const ticket = this.sessionControlHost?.claimHandoff();
 					// Resolve BEFORE setText(""): the editor's prune chain fires
 					// onImageMarkersChanged([]) and destroys pendingImages.
@@ -7284,7 +7298,7 @@ export class InteractiveMode {
 		// immediately and renders its own UI (e.g. the /btw panel), so an echo
 		// bubble would duplicate it. The followUp echo applies only to ordinary
 		// text, prompt template expansion, and queueing.
-		if (this.session.isStreaming) {
+		if (this.session.isStreaming || this.mainLoopPromptActive) {
 			this.editor.addToHistory?.(text);
 			this.editor.setText("");
 			if (this.isExtensionCommand(text)) {
