@@ -1,9 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import { canonicalizePath, resolvePath } from "../utils/paths.ts";
 import { envValue } from "./brand.ts";
-import { parseSettingsJson } from "./settings-json.ts";
 
 /**
  * Where a session's instruction files may come from (omo#15455). Every loader that reads instruction
@@ -82,35 +79,6 @@ export function resolveInstructionScope(input: {
 		...(configuredStopAt ? { stopAt: instructionPathKey(resolvePath(configuredStopAt, input.agentDir)) } : {}),
 		homeDir,
 	};
-}
-
-/**
- * The scope before a settings manager exists, for the walk that decides where project settings come from:
- * the environment, then the agent dir's own `settings.jsonc` / `settings.json`. An unreadable file counts
- * as unset here; the settings manager reports it when it loads.
- */
-export function resolveInstructionScopeFromAgentDir(
-	agentDir: string,
-	env: NodeJS.ProcessEnv = process.env,
-	homeDir?: string,
-): InstructionScope {
-	const file = ["settings.jsonc", "settings.json"]
-		.map((name) => join(agentDir, name))
-		.find((path) => existsSync(path));
-	let settings: InstructionScopeSettings = {};
-	try {
-		const contextFiles = file === undefined ? undefined : parseSettingsJson(readFileSync(file, "utf8")).contextFiles;
-		if (typeof contextFiles === "object" && contextFiles !== null) {
-			const { agentDirOnly, stopAt } = contextFiles as Record<string, unknown>;
-			settings = {
-				...(typeof agentDirOnly === "boolean" ? { agentDirOnly } : {}),
-				...(typeof stopAt === "string" ? { stopAt } : {}),
-			};
-		}
-	} catch {
-		settings = {};
-	}
-	return resolveInstructionScope({ settings, agentDir, env, ...(homeDir === undefined ? {} : { homeDir }) });
 }
 
 /** Today's behaviour: every walk reaches the filesystem root and the home directory is read like any other. */

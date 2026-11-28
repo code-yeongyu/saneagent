@@ -42,7 +42,6 @@ import {
 	type InstructionScope,
 	type InstructionScopeSettings,
 	resolveInstructionScope,
-	resolveInstructionScopeFromAgentDir,
 } from "./instruction-scope.ts";
 import {
 	MAX_ENGINE_TURNS_PER_RESUME_WINDOW,
@@ -474,11 +473,23 @@ export function __setSelfWriteTrackerClockForTests(clock: (() => number) | undef
 	selfWriteClock = clock ?? Date.now;
 }
 
-function getSettingsDirectory(cwd: string, agentDir: string, scope: SettingsScope, homeDir: string): string {
+/**
+ * omo#15455: `contextFiles.stopAt` bounds the project-settings walk like every other upward walk. A caller without
+ * loaded settings gets the environment's boundary; the settings manager passes the one its global settings name.
+ */
+function environmentStopAt(agentDir: string, homeDir: string): string | undefined {
+	return resolveInstructionScope({ agentDir, env: process.env, homeDir }).stopAt;
+}
+
+function getSettingsDirectory(
+	cwd: string,
+	agentDir: string,
+	scope: SettingsScope,
+	homeDir: string,
+	stopAt: string | undefined = environmentStopAt(agentDir, homeDir),
+): string {
 	if (scope === "global") return resolvePath(agentDir);
 	const resolvedCwd = resolvePath(cwd);
-	// omo#15455: `contextFiles.stopAt` bounds the project-settings walk like every other upward walk.
-	const { stopAt } = resolveInstructionScopeFromAgentDir(resolvePath(agentDir), process.env, homeDir);
 	return (
 		findNearestParentConfigDir(resolvedCwd, homeDir, CONFIG_DIR_NAME, undefined, undefined, stopAt) ??
 		join(resolvedCwd, CONFIG_DIR_NAME)
@@ -491,8 +502,12 @@ export function resolveSettingsSource(
 	agentDir: string,
 	scope: SettingsScope,
 	homeDir: string = homedir(),
+	stopAt?: string,
 ): SettingsSourceSelection | undefined {
-	const directory = getSettingsDirectory(cwd, agentDir, scope, homeDir);
+	const directory =
+		stopAt === undefined
+			? getSettingsDirectory(cwd, agentDir, scope, homeDir)
+			: getSettingsDirectory(cwd, agentDir, scope, homeDir, stopAt);
 	const jsoncPath = join(directory, "settings.jsonc");
 	if (existsSync(jsoncPath)) {
 		return {
@@ -549,6 +564,8 @@ export interface SettingsStorage {
 	withStateLock?(fn: (current: string | undefined) => string | undefined): void;
 	withStateLockAsync?(fn: (current: string | undefined) => string | undefined): Promise<void>;
 	tryWithStateLock?(fn: (current: string | undefined) => string | undefined): boolean;
+	/** omo#15455: the global settings' `contextFiles`, read before the project source is chosen. */
+	useInstructionSettings?(settings: InstructionScopeSettings | undefined): void;
 	/**
 	 * The same locked read-modify-write without blocking the caller's thread while another writer
 	 * holds the lock. Queued saves use it when present; `withLock` stays for synchronous callers.
@@ -587,6 +604,7 @@ export class FileSettingsStorage implements SettingsStorage {
 	private readonly cwd: string;
 	private readonly agentDir: string;
 	private readonly homeDir: string;
+	private projectStopAt: string | undefined;
 
 	constructor(cwd: string, agentDir: string, homeDir: string = homedir()) {
 		this.cwd = cwd;
@@ -594,12 +612,24 @@ export class FileSettingsStorage implements SettingsStorage {
 		this.homeDir = homeDir;
 		this.globalSettingsPath = getSettingsPath(cwd, agentDir, "global", homeDir);
 		this.projectSettingsPath = getSettingsPath(cwd, agentDir, "project", homeDir);
+		this.projectStopAt = environmentStopAt(agentDir, homeDir);
+	}
+
+	useInstructionSettings(settings: InstructionScopeSettings | undefined): void {
+		this.projectStopAt = resolveInstructionScope({
+			...(settings === undefined ? {} : { settings }),
+			agentDir: this.agentDir,
+			env: process.env,
+			homeDir: this.homeDir,
+		}).stopAt;
 	}
 
 	selectSource(scope: SettingsScope): SettingsSourceSelection | undefined {
-		const source = resolveSettingsSource(this.cwd, this.agentDir, scope, this.homeDir);
+		const stopAt = scope === "project" ? this.projectStopAt : undefined;
+		const source = resolveSettingsSource(this.cwd, this.agentDir, scope, this.homeDir, stopAt);
 		const path =
-			source?.path ?? join(getSettingsDirectory(this.cwd, this.agentDir, scope, this.homeDir), "settings.json");
+			source?.path ??
+			join(getSettingsDirectory(this.cwd, this.agentDir, scope, this.homeDir, stopAt), "settings.json");
 		if (scope === "global") this.globalSettingsPath = path;
 		else this.projectSettingsPath = path;
 		return source;
@@ -898,6 +928,7 @@ export class SettingsManager {
 			settingsPaths.global = globalSource.path;
 		}
 		const globalLoad = SettingsManager.tryLoadFromStorage(storage, "global");
+		storage.useInstructionSettings?.(globalLoad.settings.contextFiles);
 		const projectSource = projectTrusted ? storage.selectSource?.("project") : undefined;
 		if (projectSource) {
 			initialSources.push(projectSource);

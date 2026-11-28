@@ -94,17 +94,24 @@ describe("omo#15455: skills and project settings under the instruction scope", (
 		expect(await skillNames(t)).toEqual(["agent-skill", "home-skill", "workspace-skill"]);
 	});
 
-	it("stops the project-settings walk at stopAt, inclusive", () => {
+	it("stops the project-settings walk at stopAt, inclusive, from settings and from the environment", () => {
 		const t = tree();
 		mkdirSync(join(t.outer, ".senpi"), { recursive: true });
-		writeFileSync(join(t.outer, ".senpi", "settings.json"), "{}");
+		writeFileSync(join(t.outer, ".senpi", "settings.json"), JSON.stringify({ defaultModel: "outer-model" }));
+		const projectModel = () =>
+			SettingsManager.create(t.cwd, t.agentDir, { projectTrusted: true }).getProjectSettings().defaultModel;
 
-		expect(getSettingsPath(t.cwd, t.agentDir, "project", t.home)).toBe(join(t.outer, ".senpi", "settings.json"));
+		expect(projectModel()).toBe("outer-model");
 
 		settings(t.agentDir, { stopAt: t.outer });
-		expect(getSettingsPath(t.cwd, t.agentDir, "project", t.home)).toBe(join(t.outer, ".senpi", "settings.json"));
+		expect(projectModel()).toBe("outer-model");
 
 		settings(t.agentDir, { stopAt: t.cwd });
+		expect(projectModel()).toBeUndefined();
+
+		settings(t.agentDir, {});
+		vi.stubEnv("SENPI_CONTEXT_FILES_STOP_AT", t.cwd);
+		expect(projectModel()).toBeUndefined();
 		expect(getSettingsPath(t.cwd, t.agentDir, "project", t.home)).toBe(join(t.cwd, ".senpi", "settings.json"));
 	});
 });
