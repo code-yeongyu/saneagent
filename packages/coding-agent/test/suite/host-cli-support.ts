@@ -14,9 +14,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { Socket } from "node:net";
 import { join } from "node:path";
+import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
+import { readHostRegistration } from "../../src/modes/rpc/host-daemon-registration.ts";
 import { probeHost } from "../../src/modes/rpc/host-probe.ts";
 import { stopHost } from "../../src/modes/rpc/host-stop.ts";
-import { reapProcessesUnder, waitForPidGone } from "../helpers/spawned-host-reaper.ts";
+import { waitForPidGone } from "../helpers/spawned-host-reaper.ts";
 import { waitForWindowsDaemonExit } from "../helpers/windows-daemon-exit.ts";
 
 const cliEntry = join(import.meta.dirname, "..", "..", "src", "cli.ts");
@@ -32,6 +34,7 @@ export interface HostCliSandbox {
 	readonly socket: string;
 	/** Receipts from this sandbox's successful ensure --json starts, independent of identity probes. */
 	readonly ownedPids: Set<number>;
+	readonly startedInstances: Map<number, string>;
 }
 
 export interface HostCliResult {
@@ -48,6 +51,7 @@ export async function hostCliSandbox(label: string): Promise<HostCliSandbox> {
 		specDir: join(root, "spec"),
 		socket: join(root, "r.sock"),
 		ownedPids: new Set<number>(),
+		startedInstances: new Map<number, string>(),
 	};
 	sandboxes.push(sandbox);
 	// The host refuses a key root writable by group or others, so the fixture owns its mode (senpi#4541).
@@ -61,7 +65,7 @@ export async function hostCliSandbox(label: string): Promise<HostCliSandbox> {
  *
  * Windows uses the successful ensure receipt, not a registration identity that CIM may not prove.
  * Open the owned supervisor/descendant handles before stopping it and await every exit.
- * POSIX stops through registration first, then reaps sandbox argv/descendants as the backstop.
+ * POSIX stops only a registered generation matching a start receipt. Never select a PID by its argv.
  * One failed sandbox never prevents the others from being stopped.
  */
 export async function sweepHostCliSandboxes(): Promise<void> {
@@ -83,12 +87,25 @@ export async function sweepHostCliSandboxes(): Promise<void> {
 					}
 				}
 			} else {
-				try {
-					const stopped = await stopHost({ socket: sandbox.socket, agentDir: sandbox.agentDir, force: true });
+				const target = { socket: sandbox.socket, agentDir: sandbox.agentDir };
+				const registered = await readHostRegistration(createHostDaemonPaths(target));
+				if (registered && sandbox.startedInstances.get(registered.record.pid) === registered.instanceId) {
+					const stopped = await stopHost({
+						...target,
+						force: true,
+						expectedGeneration: {
+							pid: registered.record.pid,
+							instanceId: registered.instanceId,
+							generation: registered.generation,
+							processStartTime: registered.record.processStartTime,
+						},
+					});
 					if (stopped.action === "stopped" && !(await waitForPidGone(stopped.pid, 30_000)))
 						throw new Error(`host ${stopped.pid} did not exit`);
-				} finally {
-					await reapProcessesUnder(sandbox.root);
+					if (stopped.action === "refuse") throw new Error(`owned host cleanup refused: ${stopped.reason}`);
+				}
+				for (const pid of sandbox.ownedPids) {
+					if (!(await waitForPidGone(pid, 5_000))) throw new Error(`owned host ${pid} still present after teardown`);
 				}
 			}
 			await rm(sandbox.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -145,12 +162,13 @@ export function runHostCli(
 		child.once("close", (code) => {
 			const result = { exitCode: code ?? -1, stdout, stderr };
 			try {
-				if (args[0] === "ensure" && code === 0) {
+				if ((args[0] === "ensure" || args[0] === "handoff") && code === 0) {
 					const json = onlyJsonLine(result);
-					if (json.action === "start") {
+					if (json.action === "start" || json.action === "handoff") {
 						if (typeof json.pid !== "number" || !Number.isSafeInteger(json.pid) || json.pid <= 0)
 							throw new Error("successful host start did not report an owned pid");
 						sandbox.ownedPids.add(json.pid);
+						if (typeof json.instanceId === "string") sandbox.startedInstances.set(json.pid, json.instanceId);
 					}
 				}
 				resolve(result);

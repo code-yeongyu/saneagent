@@ -1,5 +1,6 @@
 /** The options and result of `ensureHost`, kept apart so the ensure's helpers can name them without a cycle. */
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
+import type { PresenterRelayResult } from "./mcp-presenter-bootstrap.ts";
 import type { Duplex } from "node:stream";
 
 /**
@@ -61,6 +62,8 @@ export interface EnsureHostOptions {
 }
 
 export interface EnsuredHost {
+	/** Present only when the caller supplied a presenter channel for this fresh launch. */
+	readonly presenterEnrollment?: PresenterRelayResult;
 	readonly pid: number;
 	readonly socket: string;
 	readonly reused: boolean;

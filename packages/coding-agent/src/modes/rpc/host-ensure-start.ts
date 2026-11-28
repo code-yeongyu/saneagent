@@ -34,7 +34,7 @@ import { initialHostEnvironment } from "./host-spawn-environment.ts";
 import { placeHostLaunch } from "./host-unit-placement.ts";
 import { hostLaunchProfile } from "./protocol-identity.ts";
 import { ensureSocketSecret, socketSecretPath } from "./socket-transport.ts";
-import { relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
+import { type PresenterRelayResult, relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
 
 export { DEFAULT_STOP_TIMEOUT_MS };
 
@@ -82,7 +82,7 @@ export async function startHost(
 	let child: ReturnType<typeof spawn> | undefined;
 	let exitedEarly: ChildExit | undefined;
 	let childExit: Promise<ChildExit> | undefined;
-	let presenterEnrollment: Promise<unknown> | undefined;
+	let presenterEnrollment: Promise<PresenterRelayResult> | undefined;
 	let attempt: StartupAttempt | undefined;
 	try {
 		const supervisorArgs = [
@@ -222,7 +222,13 @@ export async function startHost(
 	const result = await driveStartupToReady({ attempt, socket, childExit, presenterEnrollment, isCompatible });
 	if (result.ready) {
 		await clearStartupIntent(paths.dir);
-		return { pid: pidFile.pid, socket, reused: false, release: result.hold.release };
+		return {
+			pid: pidFile.pid,
+			socket,
+			reused: false,
+			release: result.hold.release,
+			...(result.presenterEnrollment !== undefined && { presenterEnrollment: result.presenterEnrollment }),
+		};
 	}
 	await testOptions?.beforeReadinessTeardown?.();
 	// Teardown runs for the diagnostic's sake, so it must never replace it: the finalizer keeps the original

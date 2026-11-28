@@ -210,6 +210,7 @@ async function ensureOutcome(
 			...(await hostUnitPayload(ensured.pid, host?.instanceId)),
 			clientRuntimeBuildId: await clientRuntimeBuildId(spec),
 			reused: ensured.reused,
+			...(ensured.presenterEnrollment !== undefined && { presenterEnrollment: ensured.presenterEnrollment }),
 		},
 	};
 }
