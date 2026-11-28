@@ -38,11 +38,7 @@ import {
 } from "./compaction-settings-access.ts";
 import { type ResolvedCompactionSettings, resolveCompactionSettings } from "./compaction-settings-resolver.ts";
 import type { ContextFileLimits } from "./context-files.ts";
-import {
-	type InstructionScope,
-	type InstructionScopeSettings,
-	resolveInstructionScope,
-} from "./instruction-scope.ts";
+import { type InstructionScope, type InstructionScopeSettings, resolveInstructionScope } from "./instruction-scope.ts";
 import {
 	MAX_ENGINE_TURNS_PER_RESUME_WINDOW,
 	MAX_ENGINE_TURNS_PER_USER_INPUT,
