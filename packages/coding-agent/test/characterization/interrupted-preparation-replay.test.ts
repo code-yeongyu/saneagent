@@ -11,10 +11,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { type AssistantMessage, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
+import {
+	type AssistantMessage,
+	fauxAssistantMessage,
+	fauxToolCall,
+	type Message,
+	TOOL_RESULT_PLACEHOLDER,
+} from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import compactionExtension from "../../src/core/extensions/builtin/compaction/index.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import {
 	PREP_BARRIER_LINE_PREFIX,

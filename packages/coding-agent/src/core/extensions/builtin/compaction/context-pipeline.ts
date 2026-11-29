@@ -1,3 +1,4 @@
+import { repairOrphanedToolResults } from "@earendil-works/pi-ai";
 import { convertToLlm } from "../../../messages.ts";
 import type { SessionEntry } from "../../../session-manager.ts";
 import type { ContextEvent, ExtensionContext } from "../../types.ts";
@@ -8,7 +9,6 @@ import { markOpenAiRemoteReplayBoundary } from "./openai-remote.ts";
 import { isOpenAiRemoteCompactionModel } from "./openai-remote-model.ts";
 import { admitContextToolResults } from "./orchestration.ts";
 import { estimateTotalTokens } from "./overflow-retry.ts";
-import { repairOrphanedToolResults } from "./repair-tool-pairs.ts";
 import { type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./speculative.ts";
 
 export { createContextReductionState, readContextReductionState } from "./context-reduction-state.ts";

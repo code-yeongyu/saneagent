@@ -9,14 +9,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type Message, TOOL_RESULT_PLACEHOLDER } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEventBus } from "../../src/core/event-bus.ts";
 import askUserExtension from "../../src/core/extensions/builtin/ask-user/index.ts";
 import { ASK_USER_SETTLEMENT_ENTRY } from "../../src/core/extensions/builtin/ask-user/notify.ts";
 import type { QuestionResponse } from "../../src/core/extensions/builtin/ask-user/schema.ts";
 import compactionExtension from "../../src/core/extensions/builtin/compaction/index.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import {

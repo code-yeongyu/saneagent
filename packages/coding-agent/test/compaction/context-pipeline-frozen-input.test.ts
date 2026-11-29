@@ -4,11 +4,10 @@
  * place. Each case below drives one branch on deep-frozen input, where an in-place write throws.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { type Api, type Model, registerFauxProvider } from "@earendil-works/pi-ai";
+import { type Api, type Model, registerFauxProvider, TOOL_RESULT_PLACEHOLDER } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildCompactionContext } from "../../src/core/extensions/builtin/compaction/context-pipeline.ts";
 import { createEmergencyPruneLatch } from "../../src/core/extensions/builtin/compaction/emergency-prune.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import type { ContextEvent, ExtensionContext } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 
