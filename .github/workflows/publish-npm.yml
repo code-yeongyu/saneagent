@@ -488,9 +488,11 @@ jobs:
   # the release tags. None of these jobs can write or publish; preflight reads checks and runs, and only learns whether
   # the push token is set, never its value.
   preflight:
+    # preflight and the forced test shards hold no secret (read-only contents, a set/unset check only) and run on this
+    # repository's own ephemeral InstaBox runners; the `release` job keeps a GitHub-hosted runner for npm provenance (OIDC).
     name: Release preflight
     if: ${{ inputs.publish-only != true }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -549,7 +551,7 @@ jobs:
     name: Forced suite (rest)
     needs: preflight
     if: ${{ inputs.force_tests == true && inputs.publish-only != true }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -640,7 +642,7 @@ jobs:
     name: Forced suite (coding-agent ${{ matrix.shard }}/6)
     needs: preflight
     if: ${{ inputs.force_tests == true && inputs.publish-only != true }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: read
