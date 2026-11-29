@@ -671,9 +671,8 @@ export class McpService {
 	}
 
 	#rehydrateFromSessionHistory(binding: McpSessionBinding): void {
-		const entries = binding.context.sessionManager?.getEntries() ?? [];
-		if (entries.length === 0) return;
-		this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(entries);
+		const manager = binding.context.sessionManager;
+		if (manager) this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
 	}
 
 	async handleSessionShutdown(event: SessionShutdownEvent): Promise<void> {
@@ -722,13 +721,73 @@ export class McpService {
 	}
 
 	async reconnectServer(name: string): Promise<void> {
+		// senpi#6538: a credentials re-key (another holder's refresh rotated the grant) retires the connection a manual
+		// reconnect acts on, and a reconnect on a retired connection returns quietly. Re-key first, let every re-key already
+		// queued land, then reconnect the connection that is current.
+		const stale = this.#entryForName(name);
+		if (stale?.credentialsCurrent?.() === false) await stale.onCredentialsChanged?.();
+		await this.#attachQueue;
+		// A service disposed while the re-key landed reconnects nothing.
+		if (this.#disposed) return;
 		const entry = this.#entryForName(name);
 		if (entry === undefined) throw new Error(`Unknown MCP server: ${name || "<missing>"}`);
 		if (await entry.generationChanged?.()) {
 			await entry.onCredentialsChanged?.();
 			return;
 		}
-		await reconnectMcpNow(entry.connection);
+		// senpi#7655 review: the connection that was current all along takes the same path as a re-keyed one, so a re-key
+		// or a removal that lands during its reconnect is followed and reported, never answered with the retired state.
+		await this.#reconnectCurrent(entry);
+	}
+
+	/**
+	 * Reconnects the server's current connection. A connection a credentials re-key just built runs its own startup
+	 * connect, and that connect publishes the sessions'
+	 * tools once its catalog lands. Its catalog read holds only while the connection's generation is unchanged, so
+	 * reconnecting it now renews the transport under that read: the catalog is dropped and the sessions keep the offers
+	 * of the retired connection, which refuse every call (senpi#2597 regression 2514). Let the startup connect settle and
+	 * publish first, then reconnect: the reconnect still applies the saved-sign-in rule the startup connect does not
+	 * (senpi#6538), so a manual reconnect reports needs_auth. That startup connect may itself meet a rotated grant and
+	 * re-key again; follow the connection that is current, up to a bound, and reconnect it only once it is settled and
+	 * current. A re-key can also land during that reconnect and retire the connection it acts on (senpi#7650 review L1);
+	 * that outcome describes a retired connection, so follow the current one again. Past the bound the reconnect throws,
+	 * naming the way back, instead of acting on a moving target.
+	 */
+	async #reconnectCurrent(start: McpConnectionEntry): Promise<void> {
+		let entry = start;
+		for (let hop = 1; ; hop++) {
+			await entry.startupCatalogClaim?.settled().catch(() => undefined);
+			await this.#attachQueue;
+			if (this.#disposed) return;
+			let next = this.#entryForName(entry.name);
+			if (next === undefined) throw noLongerConfigured(entry.name);
+			if (next === entry) {
+				let failure: unknown;
+				try {
+					await reconnectMcpNow(entry.connection);
+				} catch (error) {
+					failure = error;
+				}
+				await this.#attachQueue;
+				if (this.#disposed) return;
+				next = this.#entryForName(entry.name);
+				// senpi#7653: a server removed from the config while it reconnected has nothing left to reconnect; say so
+				// instead of resolving quietly or reporting the retired connection's state.
+				if (next === undefined) throw noLongerConfigured(entry.name);
+				if (next === entry) {
+					if (failure !== undefined) throw failure;
+					return;
+				}
+			}
+			// senpi#7648: past the bound, reconnecting would act on a connection whose startup has not settled (or that the
+			// next re-key retires) and could resolve quietly; say what happened and name the way back instead.
+			if (hop >= MAX_REKEY_HOPS) {
+				throw new Error(
+					`MCP server ${entry.name} kept re-keying its credentials during the reconnect (${hop} times in a row); run /mcp reconnect ${entry.name} again.`,
+				);
+			}
+			entry = next;
+		}
 	}
 
 	/**
@@ -1469,6 +1528,13 @@ export function resetMcpServiceForTests(): void {
 
 export const MCP_DEFERRED_DISPOSE_TIMEOUT_ENV = "SENPI_MCP_DEFERRED_DISPOSE_TIMEOUT_MS";
 const MCP_DEFERRED_DISPOSE_TIMEOUT_MS = 15_000;
+
+/** How many credential re-keys a manual reconnect follows before it reconnects the connection it holds. */
+const MAX_REKEY_HOPS = 3;
+
+function noLongerConfigured(name: string): Error {
+	return new Error(`MCP server ${name} is no longer configured; there is nothing to reconnect.`);
+}
 
 /** How long a release waits for pending attaches before it disposes anyway. */
 function resolveMcpDeferredDisposeTimeoutMs(): number {

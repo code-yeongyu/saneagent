@@ -21,12 +21,19 @@ import { OBSERVE_REQUEST_FIELD } from "./host-observe-request.ts";
 import { electPointer, type HostPointerState } from "./host-pointer-election.ts";
 import type { PathIdentityResolverStatus } from "./path-identity-status.ts";
 import { observeProtocolInfo, requestOnSocket } from "./host-probe.ts";
+import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { type HostProcessMetrics, readHostProcessMetrics } from "./host-process-metrics.ts";
 import { type HostPathClaimRow, type HostSessionRow, parseSessionRows, readClaimRows } from "./host-status-rows.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { RpcLaunchProfile } from "./rpc-types.ts";
+import type { RpcEndpointAuthErrorCode } from "./rpc-auth-proof.ts";
 
 const STATUS_PROBE_TIMEOUT_MS = 10_000;
+/**
+ * A stopping host's listing comes from its supervisor's link to the child, which a live child answers within
+ * milliseconds; only a hung child reaches this bound, and `status` must not spend a second full budget on it.
+ */
+const STOPPING_LISTING_TIMEOUT_MS = 2_000;
 
 /**
  * Sessions the host reports. `foreign_*` is the same count from the point of view of a client that
@@ -53,6 +60,8 @@ export type { HostPathClaimRow, HostSessionRow } from "./host-status-rows.ts";
 
 export interface HostStatusReport {
 	readonly reachable: boolean;
+	/** The host answered but could not be proven from the key root: nothing else was read from it (omo#15197). */
+	readonly refusal: { readonly code: RpcEndpointAuthErrorCode; readonly detail: string } | null;
 	readonly lifecycle: "ready" | "stopping" | null;
 	readonly socket: string;
 	readonly pid: number | null;
@@ -157,7 +166,9 @@ async function probeHostStatusInKeyRoot(
 	const includeWorkers = options.includeWorkers === true;
 	// Both reads observe: looking at a host must never be what keeps it from idling out.
 	const timeoutMs = read.timeoutMs ?? STATUS_PROBE_TIMEOUT_MS;
-	const host = await observeProtocolInfo(options.socket, timeoutMs);
+	const observed = await probeOrIdentityRefusal(() => observeProtocolInfo(options.socket, timeoutMs));
+	const refused = isIdentityRefusal(observed) ? observed : undefined;
+	const host = refused === undefined && !isIdentityRefusal(observed) ? observed : undefined;
 	// Reading the directory is also when it is cleaned: an operator asking what runs here must not
 	// be shown generations that ended, and the next reader must get the same answer.
 	if (prune) await pruneDeadGenerations(paths);
@@ -167,14 +178,15 @@ async function probeHostStatusInKeyRoot(
 	const registered = await readHostRegistration(paths);
 	const metrics = current ? await readHostProcessMetrics(current.pid) : UNOBSERVED_METRICS;
 	// A socket that did not answer who it is will not answer what it holds: asking again would only
-	// spend a second budget on a hung endpoint.
+	// spend a second budget on a hung endpoint. A draining host still answers its listing (senpi#7132), on a short
+	// budget: its supervisor answers protocol probes itself even when the child behind it hangs.
+	const listingMs = host?.lifecycle === "stopping" ? Math.min(timeoutMs, STOPPING_LISTING_TIMEOUT_MS) : timeoutMs;
 	const listing: readonly HostSessionRow[] =
-		host === undefined || host.lifecycle === "stopping"
-			? []
-			: await readSessionListing(options.socket, includeWorkers, timeoutMs);
+		host === undefined ? [] : ((await readSessionListing(options.socket, includeWorkers, listingMs)) ?? []);
 	const claims = await readClaimRows(paths, generations);
 	const report: HostStatusReport = {
-		reachable: host !== undefined,
+		reachable: host !== undefined || refused !== undefined,
+		refusal: refused === undefined ? null : { code: refused.refused, detail: refused.detail },
 		lifecycle: host?.lifecycle ?? null,
 		socket: options.socket,
 		pid: current?.pid ?? null,
@@ -210,18 +222,23 @@ async function probeHostStatusInKeyRoot(
 }
 
 /**
- * The occupancy a stop decision is made on. A host that does not answer holds nothing a client can
- * see, and an empty count is what lets a stop proceed against a socket nobody serves.
+ * The occupancy a stop decision is made on, or `undefined` when the host did not answer it. An unanswered
+ * count is never an empty one (senpi#7132): whether it may be stopped anyway is the caller's decision, made
+ * on whether anything answers `get_protocol_info` at all.
  */
-export async function readSessionCounts(socket: string, includeWorkers: boolean): Promise<HostSessionCounts> {
-	return countSessions(await readSessionListing(socket, includeWorkers));
+export async function readSessionCounts(
+	socket: string,
+	includeWorkers: boolean,
+): Promise<HostSessionCounts | undefined> {
+	const listing = await readSessionListing(socket, includeWorkers);
+	return listing === undefined ? undefined : countSessions(listing);
 }
 
 async function readSessionListing(
 	socket: string,
 	includeWorkers: boolean,
 	timeoutMs = STATUS_PROBE_TIMEOUT_MS,
-): Promise<readonly HostSessionRow[]> {
+): Promise<readonly HostSessionRow[] | undefined> {
 	const reply = await requestOnSocket(
 		socket,
 		{ type: "list_sessions", [OBSERVE_REQUEST_FIELD]: true, ...(includeWorkers ? { include_workers: true } : {}) },

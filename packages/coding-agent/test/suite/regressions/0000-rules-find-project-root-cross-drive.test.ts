@@ -28,7 +28,7 @@ describe("rules findProjectRoot cross-drive termination", () => {
 		expect(win32.dirname("C:\\")).toBe("C:\\");
 
 		// when
-		const result = findProjectRoot(startPath, [".nonexistent-marker-senpi"]);
+		const result = findProjectRoot(startPath, { markers: [".nonexistent-marker-senpi"] });
 
 		// then
 		expect(result).toBeNull();

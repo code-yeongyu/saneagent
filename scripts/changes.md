@@ -1,3 +1,98 @@
+## 2026-11-28 - readExtensionModules is module-private (senpi#7671)
+
+### What changed
+
+- `scripts/build-coding-agent-bundle.mjs`: `readExtensionModules()` is no longer exported; its only caller is `writeRuntimeManifest` in the same file.
+
+### Why
+
+- knip failed main's static checks with an unused export after senpi#7662 exported the function without an outside consumer.
+
+### Why an extension could not handle it
+
+- The function belongs to the bundle build script; nothing outside the script uses it.
+
+### Expected merge conflict zones
+
+- LOW: the `readExtensionModules` declaration line in `build-coding-agent-bundle.mjs`.
+
+## 2026-11-28 - runtime-manifest.json lists the extension loader's served modules (senpi#7662)
+
+### What changed
+
+- `scripts/build-coding-agent-bundle.mjs`: `readExtensionModules()` imports the compiled `dist/core/extensions/loader.js` and returns the sorted keys of its `VIRTUAL_MODULES`; `writeRuntimeManifest` writes them as `extensionModules` beside `buildId` and `externals`.
+- `scripts/build-coding-agent-bundle.test.mjs`: the built manifest's `extensionModules` must equal the compiled loader's table keys.
+
+### Why
+
+- oh-my-openagent parsed the installed `loader.js` for this set. That parse refuses the `...SENPI_SUBPATH_MODULES` spread added in senpi#7657, and the file goes away when the per-file tree stops shipping.
+
+### Why an extension could not handle it
+
+- The manifest is a build artifact.
+
+### Expected merge conflict zones
+
+- LOW: `writeRuntimeManifest` in `build-coding-agent-bundle.mjs`.
+
+## 2026-11-28 - The release bundle emits an entry for every exports subpath (senpi#7657)
+
+### What changed
+
+- `scripts/bundle-entry-points.mjs`: `exportEntryPoints()` reads the coding-agent manifest's `exports` and returns one entry per subpath whose `import` condition names a compiled module, named for it (`.` is `index`). The `runtime-manifest.json` data export has no entry. `bundleRequiredInputs()` lists them in place of the hand-written `index`, `rpc-entry` and `client` inputs.
+- `scripts/build-coding-agent-bundle.test.mjs`: the built bundle carries an entry for every exports subpath and the file each data export names.
+- `scripts/build-coding-agent-bundle.mjs`: the main split build takes `cli` plus every export entry, so each subpath shares the CLI's module instances. The plugin that empties `bun/runtime-modules` for Node no longer applies to that module's own entry, so `dist/bundle/bun-runtime.js` keeps its real contents.
+- `scripts/node-bundle-smoke.test.ts`: under Node and Bun, an extension importing every library subpath gets, export for export, the running bundle's own entry for it.
+
+### Why
+
+- First stage (S2a) of shipping one copy of the code: the bundle must serve every subpath before `exports` can point at it. `exports` and the per-file tree stay unchanged in this stage.
+
+### Why an extension could not handle it
+
+- The bundle layout is release build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the main `build()` call's `entryPoints` and `bunRuntimeModulesPlugin` in `build-coding-agent-bundle.mjs`; `bundleRequiredInputs()`.
+
+## 2026-11-26 - One publisher per release tag; the draft cleanup keeps a draft another run published (senpi#7469)
+
+### What changed
+
+- `scripts/release.mjs`: after preparing a version, the closing line says the tag's Build Binaries run publishes it (it dispatches `publish-npm.yml` publish-only itself). It no longer prints a `gh workflow run publish-npm.yml ... -f publish-only=true` command for a person to run. If that publish-only run fails, it says to re-run it (`gh run rerun <its run id> --failed`, which keeps `build_run_id` so finalize runs again) and to dispatch publish-only by hand only when Build Binaries itself failed.
+- `scripts/release-draft-cleanup.sh`: before deleting a draft GitHub Release because npm lacks the version, it lists the `publish-npm.yml` dispatch runs. It keeps the draft (exit 1, with the recovery steps) while a run that really published the version succeeded: a dispatched run whose title has the version and `publish-only` and not `dry-run`. The stamp run and dry runs carry the version in their titles too and do not count. It also keeps the draft when the runs cannot be listed.
+
+### Why
+
+- For 2026.11.25 the printed hand dispatch and the tag's Build Binaries dispatch both published. The hand run published every package. Build Binaries' run met the registry's lag on the main package and failed, and its finalize deleted the draft even though npm had the release.
+
+### Why an extension could not handle it
+
+- This is release tooling, which runs in GitHub Actions; no extension runs there.
+
+### Expected merge conflict zones
+
+- LOW: the closing log line of `scripts/release.mjs`; the end of `scripts/release-draft-cleanup.sh`, before its final delete.
+
+## 2026-11-25 - The Windows zip is written without Info-ZIP when it is absent (senpi#7473)
+
+### What changed
+
+- `scripts/build-binaries.sh`: `zip_current_dir` writes `pi-windows-*.zip`. Where `zip` is installed (the release runners) it still runs `zip -r <archive> .`. Without `zip` it uses the bsdtar Windows ships as `%SystemRoot%\System32\tar.exe` (`tar -a -c -f`), naming the entries so they carry no `./` prefix, and it fails with a named error when neither is present.
+
+### Why
+
+- On a Windows runner, the only way to get `zip` was to install it from the Chocolatey community feed. On main at 58c99669b0 the feed answered with 504s after about 3.3 min per attempt, and the `Compiled extensions (Windows)` job hit its time limit and was cancelled. bsdtar writes the same archive for its consumers: the same entries, including directory entries and dotfiles, and the same sizes and CRCs.
+
+### Why an extension could not handle it
+
+- This is release and CI build tooling. Extensions do not run while binaries are archived.
+
+### Expected merge conflict zones
+
+- LOW: the "Create archives" block of `scripts/build-binaries.sh`.
+
 ## 2026-11-21 - The release ships the committed model catalog and never regenerates it (senpi#2287)
 
 ### What changed
