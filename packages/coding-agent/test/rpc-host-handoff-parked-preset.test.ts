@@ -236,33 +236,39 @@ async function parkSessionAndHandOver(
 }
 
 describe.skipIf(process.platform === "win32")("a parked session reopened by the successor keeps its preset", () => {
-	it("ask still asks when a client attaches without naming a preset", async () => {
-		const { qa, sessionPath } = await parkSessionAndHandOver("hpp-ask", "ask");
-		const attacher = await JsonlPeer.connect(qa.legacy);
-		tracked.peers.push(attacher);
-		const attached = await openSession(attacher, { cwd: qa.cwd, sessionPath });
-		const after = await probeTurn(attacher, attached.sessionId);
-		expect(after.toolCallsMade).toBe(1);
-		expect(after.prompts, "the reopened ask session ran a gated tool without asking").toBe(1);
-	}, 300_000);
-
-	it("full-access never asks when a client attaches without naming a preset", async () => {
-		const { qa, sessionPath } = await parkSessionAndHandOver("hpp-full", "full-access");
-		const attacher = await JsonlPeer.connect(qa.legacy);
-		tracked.peers.push(attacher);
-		const attached = await openSession(attacher, { cwd: qa.cwd, sessionPath });
-		const after = await probeTurn(attacher, attached.sessionId);
-		expect(after.toolCallsMade).toBe(1);
-		expect(after.prompts).toBe(0);
-	}, 300_000);
-
-	it("ask still asks when the client re-names ask on attach", async () => {
-		const { qa, sessionPath } = await parkSessionAndHandOver("hpp-named", "ask");
-		const attacher = await JsonlPeer.connect(qa.legacy);
-		tracked.peers.push(attacher);
-		const attached = await openSession(attacher, { cwd: qa.cwd, sessionPath, permissionPreset: "ask" });
-		const after = await probeTurn(attacher, attached.sessionId);
-		expect(after.toolCallsMade).toBe(1);
-		expect(after.prompts).toBe(1);
-	}, 300_000);
+	it.each([
+		{
+			label: "ask still asks when a client attaches without naming a preset",
+			scratch: "hpp-ask",
+			parked: "ask",
+			attach: {},
+			prompts: 1,
+		},
+		{
+			label: "full-access never asks when a client attaches without naming a preset",
+			scratch: "hpp-full",
+			parked: "full-access",
+			attach: {},
+			prompts: 0,
+		},
+		{
+			label: "ask still asks when the client re-names ask on attach",
+			scratch: "hpp-named",
+			parked: "ask",
+			attach: { permissionPreset: "ask" },
+			prompts: 1,
+		},
+	] as const)(
+		"$label",
+		async ({ scratch, parked, attach, prompts }) => {
+			const { qa, sessionPath } = await parkSessionAndHandOver(scratch, parked);
+			const attacher = await JsonlPeer.connect(qa.legacy);
+			tracked.peers.push(attacher);
+			const attached = await openSession(attacher, { cwd: qa.cwd, sessionPath, ...attach });
+			const after = await probeTurn(attacher, attached.sessionId);
+			expect(after.toolCallsMade).toBe(1);
+			expect(after.prompts, `the reopened ${parked} session asked the wrong number of times`).toBe(prompts);
+		},
+		300_000,
+	);
 });
