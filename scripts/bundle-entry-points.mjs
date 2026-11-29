@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
  * The compiled module an `exports` entry is built from: its `types` declaration's `.js` sibling. Its `import` condition
  * names the bundle's output for it (`./dist/bundle/<name>.js`), which the bundle build writes, so it cannot be the input.
  */
-export function compiledModuleOf(conditions) {
+function compiledModuleOf(conditions) {
 	return conditions.types.replace(/\.d\.ts$/, ".js");
 }
 
