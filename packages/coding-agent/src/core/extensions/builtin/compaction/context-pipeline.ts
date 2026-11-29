@@ -1,4 +1,5 @@
 import { convertToLlm } from "../../../messages.ts";
+import type { SessionEntry } from "../../../session-manager.ts";
 import type { ContextEvent, ExtensionContext } from "../../types.ts";
 import { BUILTIN_CONTEXT_REDUCTION_OPTIONS, reduceContextMessages } from "./context-reduction.ts";
 import { reduceContextWithFrontier } from "./context-reduction-frontier.ts";
@@ -12,9 +13,11 @@ import { type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./speculative
 
 export { createContextReductionState, readContextReductionState } from "./context-reduction-state.ts";
 
-export async function buildCompactionContext(input: {
+export function buildCompactionContext(input: {
 	event: ContextEvent;
 	ctx: ExtensionContext;
+	/** The branch the remote-compaction replay boundary is marked against; only that model reads it. */
+	branchEntries?: SessionEntry[];
 	contextWindow: number;
 	/**
 	 * Context window minus the model's output reserve. The emergency prune budgets against the
@@ -85,7 +88,7 @@ export async function buildCompactionContext(input: {
 	}
 	const marked = markOpenAiRemoteReplayBoundary(emergency.messages, {
 		model: input.ctx.model,
-		branchEntries: await input.ctx.sessionManager.getBranch(),
+		branchEntries: input.branchEntries ?? [],
 	});
 	const outgoing = repairOrphanedToolResults(convertToLlm(marked));
 	const overhead = input.contextOverheadTokens ?? 0;

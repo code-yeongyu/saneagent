@@ -3,6 +3,7 @@ import type { CompactionResult } from "../../../compaction/index.ts";
 import { createWarmAnchorSnapshot, isWarmSummaryAnchorValid } from "../../../compaction/warm-anchor.ts";
 import { formatCompactionFailure } from "../../../compaction-failure-text.ts";
 import { AccountUsageLimitError } from "../../../retry-fallback/usage-limit.ts";
+import type { SessionEntry } from "../../../session-manager.ts";
 import { SessionDisposedError } from "../../../session-read-errors.ts";
 import type {
 	BeforeAgentStartEvent,
@@ -583,11 +584,14 @@ export default function compactionExtension(
 		return { compaction };
 	}
 
+	/** `branch`, when the caller already read it, lets admission and feedback begin before this call first yields. */
 	async function applyBlockingCompaction(
 		ctx: ExtensionContext,
 		customInstructions: string,
+		branch?: readonly SessionEntry[],
 	): Promise<SpeculativeCompactionResult> {
-		if (isAutomaticCompactionBlocked(await ctx.sessionManager.getBranch(), ctx.model, ctx.getCompactionSettings())) {
+		const branchEntries = branch ?? (await ctx.sessionManager.getBranch());
+		if (isAutomaticCompactionBlocked(branchEntries, ctx.model, ctx.getCompactionSettings())) {
 			return { applied: false, reason: "rejected" };
 		}
 		const provider = ctx.model?.provider;
@@ -1190,7 +1194,9 @@ export default function compactionExtension(
 			handleTurnEnd(degradationState);
 			if (degradationState.recoveryTriggeredThisCycle) return;
 			if (state.lastYield && state.lastYield.savedTokens <= 0) {
-				void applyBlockingCompaction(ctx, RECOVERY_INSTRUCTIONS).catch(() => {});
+				// The recovery runs on after turn_end; reading its branch here starts its admission within this turn_end.
+				const branch = await ctx.sessionManager.getBranch();
+				void applyBlockingCompaction(ctx, RECOVERY_INSTRUCTIONS, branch).catch(() => {});
 			}
 		} finally {
 			state = resetTurnCounter(state, "");

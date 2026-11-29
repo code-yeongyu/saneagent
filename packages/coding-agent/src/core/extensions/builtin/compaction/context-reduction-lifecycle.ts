@@ -1,5 +1,6 @@
 import type { Tool } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
+import type { SessionEntry } from "../../../session-manager.ts";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "../../types.ts";
 import { buildCompactionContext } from "./context-pipeline.ts";
 import { createReductionHandoff } from "./context-reduction-handoff.ts";
 import {
@@ -38,22 +39,21 @@ export function registerContextReductionLifecycle(
 	let state = createContextReductionState();
 	let sessionId: string | undefined;
 	let pending: (ContextReductionRequest & { leaf: string | null }) | undefined;
-	// One branch read restores a session's record; a reset retires a read still pending.
-	let restoring: Promise<void> | undefined;
+	// A navigation retires a restore still reading the branch it left.
 	let resets = 0;
 	const handoff = createReductionHandoff(pi, options.emergencyInstructions);
 	const reset = () => {
 		state = createContextReductionState();
 		sessionId = undefined;
 		pending = undefined;
-		restoring = undefined;
 		resets++;
 	};
 	const persist = (before: string) => {
 		const saved = snapshotReductionState(state);
 		if (JSON.stringify(saved) !== before) pi.appendEntry(CONTEXT_REDUCTION_ENTRY_TYPE, saved);
 	};
-	const restoreFromBranch = async (ctx: ExtensionContext, generation: number) => {
+	const restore = async (ctx: ExtensionContext) => {
+		const generation = resets;
 		const restoringSessionId = ctx.sessionManager.getSessionId();
 		const branch = await ctx.sessionManager.getBranch();
 		if (generation !== resets) return;
@@ -68,24 +68,20 @@ export function registerContextReductionLifecycle(
 		}
 		sessionId = restoringSessionId;
 	};
-	const restore = async (ctx: ExtensionContext) => {
-		if (sessionId === ctx.sessionManager.getSessionId()) return;
-		const generation = resets;
-		restoring ??= restoreFromBranch(ctx, generation).finally(() => {
-			if (generation === resets) restoring = undefined;
-		});
-		await restoring;
-	};
 
-	// Navigation reloads the destination branch's own record; the frontier
-	// validates its fingerprint against the live projection before reusing it.
-	const resetForNavigation = () => {
+	// Navigation reloads the destination branch's own record, read once when the session or branch is entered so every
+	// `context` pass stays synchronous; the frontier validates its fingerprint against the live projection before reuse.
+	const enterBranch = async (_event: unknown, ctx: ExtensionContext) => {
 		handoff.reset();
 		reset();
+		await restore(ctx);
 	};
-	pi.on("session_start", resetForNavigation);
-	pi.on("session_tree", resetForNavigation);
-	pi.on("session_shutdown", resetForNavigation);
+	pi.on("session_start", enterBranch);
+	pi.on("session_tree", enterBranch);
+	pi.on("session_shutdown", () => {
+		handoff.reset();
+		reset();
+	});
 	pi.on("message_end", async (event, ctx) => {
 		const request = pending;
 		if (!request || sessionId !== ctx.sessionManager.getSessionId() || event.message.role !== "assistant") return;
@@ -105,75 +101,85 @@ export function registerContextReductionLifecycle(
 		pending = undefined;
 		persist(before);
 	});
+	const reduceContext = (event: ContextEvent, ctx: ExtensionContext, branchEntries: SessionEntry[] | undefined) => {
+		// The journal may not yet contain the current user/tool message.
+		// The dispatcher, not transcript equality, owns request provenance.
+		const live = event.source !== "projection";
+		const working = live ? state : { ...state };
+		if (!live) clearReductionAnchor(working);
+		if (!live || !handoff.isPending()) delete working.compactionRequired;
+		const before = JSON.stringify(snapshotReductionState(state));
+		const usage = ctx.getContextUsage();
+		const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? 200_000;
+		const settings = ctx.getCompactionSettings();
+		const policy = options.getPolicy(ctx);
+		const overheadTokens = estimateTotalTokens([
+			{ role: "user", content: `${ctx.getSystemPrompt()}\n${JSON.stringify(options.getTools())}`, timestamp: 0 },
+		]);
+		const promptContextWindow = getPromptContextWindow(contextWindow, ctx.model?.maxTokens);
+		const { thresholdTokens, reserveTokens } = resolveCompactionGeometry({
+			contextWindow,
+			settings,
+			lastYield: policy.lastYield,
+		});
+		const breakerFallback =
+			!policy.laneOwnsCompaction &&
+			policy.breakerTripped &&
+			usage?.tokens !== null &&
+			usage !== undefined &&
+			usage.tokens >= contextWindow * computeEffectiveThreshold(contextWindow, policy.lastYield);
+		if (breakerFallback) options.logBreakerFallback(ctx, usage.tokens ?? 0);
+		const messages = buildCompactionContext({
+			event,
+			ctx,
+			branchEntries,
+			contextWindow,
+			promptContextWindow,
+			contextReductionState: working,
+			contextOverheadTokens: overheadTokens,
+			reductionCeilingTokens: Math.min(promptContextWindow, contextWindow - reserveTokens, thresholdTokens),
+			toolAdmissionEnabled: settings.toolAdmissionEnabled !== false,
+			breakerFallback,
+			laneOwnsCompaction: policy.laneOwnsCompaction,
+			appendOnlyTranscript: policy.appendOnlyTranscript,
+			emergencyPruneLatch: live ? options.emergencyPruneLatch : { ...options.emergencyPruneLatch },
+			logEmergencyPrune: (fields) => options.logEmergencyPrune(ctx, fields),
+		});
+		const managed =
+			!policy.laneOwnsCompaction && !policy.appendOnlyTranscript && !isOpenAiRemoteCompactionModel(ctx.model);
+		if (!live) return { messages };
+		if (!managed) {
+			pending = undefined;
+			return { messages };
+		}
+		if (state.compactionRequired) {
+			pending = undefined;
+			persist(before);
+			// Never dispatch a prompt that is legal only because pruning changed
+			// its lineage. Only an accepted, current handoff can resume work.
+			handoff.request(ctx);
+		} else {
+			persist(before);
+			pending = {
+				count: event.messages.length,
+				cut: state.cutIndex,
+				hash: state.prefixHash,
+				leaf: ctx.sessionManager.getLeafId(),
+			};
+		}
+		return { messages };
+	};
 	pi.on(
 		"context",
-		async (event, ctx) => {
-			await restore(ctx);
-			// The journal may not yet contain the current user/tool message.
-			// The dispatcher, not transcript equality, owns request provenance.
-			const live = event.source !== "projection";
-			const working = live ? state : { ...state };
-			if (!live) clearReductionAnchor(working);
-			if (!live || !handoff.isPending()) delete working.compactionRequired;
-			const before = JSON.stringify(snapshotReductionState(state));
-			const usage = ctx.getContextUsage();
-			const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? 200_000;
-			const settings = ctx.getCompactionSettings();
-			const policy = options.getPolicy(ctx);
-			const overheadTokens = estimateTotalTokens([
-				{ role: "user", content: `${ctx.getSystemPrompt()}\n${JSON.stringify(options.getTools())}`, timestamp: 0 },
-			]);
-			const promptContextWindow = getPromptContextWindow(contextWindow, ctx.model?.maxTokens);
-			const { thresholdTokens, reserveTokens } = resolveCompactionGeometry({
-				contextWindow,
-				settings,
-				lastYield: policy.lastYield,
-			});
-			const breakerFallback =
-				!policy.laneOwnsCompaction &&
-				policy.breakerTripped &&
-				usage?.tokens !== null &&
-				usage !== undefined &&
-				usage.tokens >= contextWindow * computeEffectiveThreshold(contextWindow, policy.lastYield);
-			if (breakerFallback) options.logBreakerFallback(ctx, usage.tokens ?? 0);
-			const messages = await buildCompactionContext({
-				event,
-				ctx,
-				contextWindow,
-				promptContextWindow,
-				contextReductionState: working,
-				contextOverheadTokens: overheadTokens,
-				reductionCeilingTokens: Math.min(promptContextWindow, contextWindow - reserveTokens, thresholdTokens),
-				toolAdmissionEnabled: settings.toolAdmissionEnabled !== false,
-				breakerFallback,
-				laneOwnsCompaction: policy.laneOwnsCompaction,
-				appendOnlyTranscript: policy.appendOnlyTranscript,
-				emergencyPruneLatch: live ? options.emergencyPruneLatch : { ...options.emergencyPruneLatch },
-				logEmergencyPrune: (fields) => options.logEmergencyPrune(ctx, fields),
-			});
-			const managed =
-				!policy.laneOwnsCompaction && !policy.appendOnlyTranscript && !isOpenAiRemoteCompactionModel(ctx.model);
-			if (!live) return { messages };
-			if (!managed) {
-				pending = undefined;
-				return { messages };
+		(event, ctx) => {
+			// A session whose start this lifecycle never saw begins from a fresh record.
+			if (sessionId !== ctx.sessionManager.getSessionId()) {
+				state = createContextReductionState();
+				sessionId = ctx.sessionManager.getSessionId();
 			}
-			if (state.compactionRequired) {
-				pending = undefined;
-				persist(before);
-				// Never dispatch a prompt that is legal only because pruning changed
-				// its lineage. Only an accepted, current handoff can resume work.
-				handoff.request(ctx);
-			} else {
-				persist(before);
-				pending = {
-					count: event.messages.length,
-					cut: state.cutIndex,
-					hash: state.prefixHash,
-					leaf: ctx.sessionManager.getLeafId(),
-				};
-			}
-			return { messages };
+			// Only the remote-compaction replay boundary needs the branch bodies; every other pass stays synchronous.
+			if (!isOpenAiRemoteCompactionModel(ctx.model)) return reduceContext(event, ctx, undefined);
+			return ctx.sessionManager.getBranch().then((branchEntries) => reduceContext(event, ctx, branchEntries));
 		},
 		{ mutatesMessages: false },
 	);
