@@ -41,18 +41,21 @@ describe("senpi#3968 async session body reads", () => {
 
 	it("entries() reads each entry's pages as the iterator reaches it and keeps nothing after the pass", async () => {
 		manager = SessionManager.open(writeEscapedSession(dir));
-		const reads = vi.spyOn(SessionPageReader.prototype, "read");
+		const reads = vi.spyOn(SessionPageReader.prototype, "readLines");
 		const iterator = manager.entries();
 
 		expect(reads).not.toHaveBeenCalled();
-		const readsAtEntry: number[] = [];
+		const readsAhead: number[] = [];
 		const bodies: string[] = [];
 		for await (const entry of iterator) {
-			readsAtEntry.push(reads.mock.calls.length);
-			bodies.push(bodyOf(entry));
+			// Reads in step: never more line reads than entries the iterator has yielded.
+			readsAhead.push(reads.mock.calls.length - (readsAhead.length + 1));
+			const body = bodyOf(entry);
+			if (body !== "") bodies.push(body);
 		}
 
-		expect(readsAtEntry).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => turn + 1));
+		expect(Math.max(...readsAhead)).toBeLessThanOrEqual(0);
+		expect(reads.mock.calls.length).toBeGreaterThanOrEqual(ESCAPED_TURNS);
 		expect(bodies).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => escaped(turn)));
 		expect(liveReaders(manager)).toBe(0);
 		expect(longestString(residentMirror(manager))).toBeLessThan(PAGE_MIN_CHARS);

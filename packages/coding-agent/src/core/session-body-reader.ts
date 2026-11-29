@@ -1,13 +1,14 @@
 /**
- * One awaited read of session entry bodies (senpi#3968). The session keeps entries in their token-bearing form: long
- * strings of a loaded file are page tokens, long strings appended since are resident-store tokens. A read takes the
- * token-bearing entries it answers with and materializes them here: every page token of the batch is read through one
- * file handle per index, in file order, and resident tokens resolve as they always did. Nothing is kept once the read
- * returns; the caller owns what it gets.
+ * One awaited read of session entry bodies (senpi#3968, senpi#7746). The session keeps entries in their token-bearing
+ * form: a loaded entry is a skeleton whose bodies are its line's page token, long strings appended since are
+ * resident-store tokens. A read takes the token-bearing entries it answers with and materializes them here: every line
+ * the batch needs is read through one file handle per index, in file order, each skeleton is filled from its line, and
+ * resident tokens resolve as they always did. Nothing is kept once the read returns; the caller owns what it gets.
  */
 import { PAGE_ID_MARK, RESIDENT_STRING_PREFIX, type ResidentStringStore } from "./session-resident-store.ts";
+import { overlaySkeleton } from "./session-entry-skeleton.ts";
 import { pageTokenOf, type SessionFilePages, type SessionPageFile } from "./session-file-pages.ts";
-import type { SessionEntry } from "./session-manager.ts";
+import type { FileEntry, SessionEntry } from "./session-manager.ts";
 import { SessionTranscriptUnreadableError } from "./session-read-errors.ts";
 
 export interface SessionBodySource {
@@ -16,6 +17,8 @@ export interface SessionBodySource {
 	readonly pagers: readonly SessionFilePages[];
 	/** The persisted entries for `ids`, parsed from the file whole: the recovery for a string gone from the store. */
 	readonly recover: (ids: ReadonlySet<string>, signal: AbortSignal) => Promise<ReadonlyMap<string, SessionEntry>>;
+	/** A line parsed from the file, with what loading takes out of every entry taken out (its call keys). */
+	readonly strip: (entry: FileEntry) => FileEntry;
 	/** Records a materialized entry's runtime identity (its message's append position). */
 	readonly bind: (entry: SessionEntry) => void;
 }
@@ -39,22 +42,21 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
-/** Records the page tokens `value` holds; returns whether it holds any token at all (a page or a resident string). */
-function collectTokens(value: unknown, into: Map<string, Set<number>>): boolean {
+/** What a token-bearing entry holds: its line's page token (a loaded skeleton) and whether it holds resident tokens. */
+interface EntryTokens {
+	page: string | undefined;
+	resident: boolean;
+}
+
+function collectTokens(value: unknown, into: EntryTokens): void {
 	if (typeof value === "string") {
-		if (!value.startsWith(RESIDENT_STRING_PREFIX)) return false;
-		const token = pageTokenOf(value);
-		if (token !== undefined) {
-			const indexes = into.get(token.pager) ?? new Set<number>();
-			indexes.add(token.index);
-			into.set(token.pager, indexes);
-		}
-		return true;
+		if (!value.startsWith(RESIDENT_STRING_PREFIX)) return;
+		if (pageTokenOf(value) !== undefined) into.page = value;
+		else into.resident = true;
+		return;
 	}
-	if (typeof value !== "object" || value === null) return false;
-	let tokened = false;
-	for (const item of Object.values(value)) tokened = collectTokens(item, into) || tokened;
-	return tokened;
+	if (typeof value !== "object" || value === null) return;
+	for (const item of Object.values(value)) collectTokens(item, into);
 }
 
 export class SessionBodyReader {
@@ -90,21 +92,35 @@ export class SessionBodyReader {
 	async materialize<T extends SessionEntry>(entries: readonly T[]): Promise<T[]> {
 		this.signal.throwIfAborted();
 		const wanted = new Map<string, Set<number>>();
-		const tokened = new Set<SessionEntry>();
-		for (const entry of entries) if (collectTokens(entry, wanted)) tokened.add(entry);
-		const bodies = await this.readPages(wanted, entries[0]?.id ?? "unknown");
+		const held = entries.map((entry) => {
+			const tokens: EntryTokens = { page: undefined, resident: false };
+			collectTokens(entry, tokens);
+			const page = tokens.page === undefined ? undefined : pageTokenOf(tokens.page);
+			if (page !== undefined) wanted.set(page.pager, (wanted.get(page.pager) ?? new Set<number>()).add(page.index));
+			return tokens;
+		});
+		const lines = await this.readPages(wanted, entries[0]?.id ?? "unknown");
 		const missing = new Set<string>();
 		// An entry without any token is returned as loaded, never copied: a copy would drop what JSON cannot carry
 		// (a v1 array line's migration ids) and costs a walk of the whole entry.
-		const materialized = entries.map((entry) =>
-			!tokened.has(entry)
-				? entry
-				: this.source.residentStore.materialize(entry, (id) => {
-						if (id.startsWith(PAGE_ID_MARK)) return bodies.get(`${RESIDENT_STRING_PREFIX}${id}`);
-						missing.add(entry.id);
-						return undefined;
-					}),
-		);
+		const materialized = entries.map((entry, index) => {
+			const tokens = held[index];
+			if (tokens === undefined || (tokens.page === undefined && !tokens.resident)) return entry;
+			const line = tokens.page === undefined ? undefined : lines.get(tokens.page);
+			if (tokens.page !== undefined && line === undefined) {
+				missing.add(entry.id);
+				return entry;
+			}
+			const filled =
+				tokens.page === undefined || line === undefined
+					? entry
+					: overlaySkeleton(entry, this.source.strip(line), tokens.page);
+			if (!tokens.resident) return filled;
+			return this.source.residentStore.materialize(filled, () => {
+				missing.add(entry.id);
+				return undefined;
+			});
+		});
 		const recovered =
 			missing.size > 0 ? await abortable(this.source.recover(missing, this.signal), this.signal) : undefined;
 		this.signal.throwIfAborted();
@@ -123,17 +139,17 @@ export class SessionBodyReader {
 		await Promise.all(files.map((file) => file.then((opened) => opened.close()).catch(() => undefined)));
 	}
 
-	private async readPages(wanted: ReadonlyMap<string, Set<number>>, firstId: string): Promise<Map<string, string>> {
-		const bodies = new Map<string, string>();
+	private async readPages(wanted: ReadonlyMap<string, Set<number>>, firstId: string): Promise<Map<string, FileEntry>> {
+		const lines = new Map<string, FileEntry>();
 		for (const [key, indexes] of wanted) {
 			const pager = this.pagers.find((candidate) => candidate.key === key);
 			if (pager === undefined) throw new SessionTranscriptUnreadableError(firstId);
 			this.signal.throwIfAborted();
 			const file = await abortable(this.fileOf(pager, firstId), this.signal);
 			const read = await abortable(file.read([...indexes]), this.signal);
-			for (const [index, body] of read) bodies.set(`${RESIDENT_STRING_PREFIX}${PAGE_ID_MARK}${key}.${index}`, body);
+			for (const [index, line] of read) lines.set(`${RESIDENT_STRING_PREFIX}${PAGE_ID_MARK}${key}.${index}`, line);
 		}
-		return bodies;
+		return lines;
 	}
 
 	private fileOf(pager: SessionFilePages, entryId: string): Promise<SessionPageFile> {

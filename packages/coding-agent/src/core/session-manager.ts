@@ -61,6 +61,7 @@ import {
 	terminateFinalSessionLine,
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
+import { historyStub } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
 import { SessionDisposedError } from "./session-read-errors.ts";
 import {
@@ -1687,7 +1688,10 @@ export class SessionManager {
 		this.mirrorTrimmed = true;
 		this.fileEntries = tail.retained;
 		this.verbatimFromCount = history.length - tail.windowLength;
-		return history;
+		// Entries outside the window are read only through a whole-history read, which fills them from the file.
+		return this.pages?.paging
+			? history.map((entry) => (this.trimmedIds.has(entry.id) ? historyStub(entry) : entry))
+			: history;
 	}
 
 	private _buildIndex(): void {
@@ -3205,6 +3209,7 @@ export class SessionManager {
 					}
 					return found;
 				},
+				strip: (entry) => this.callKeys.strip(entry),
 				bind: (entry) => this._bindMessagePositions([entry]),
 			},
 			signal === undefined ? this.disposal.signal : AbortSignal.any([this.disposal.signal, signal]),
