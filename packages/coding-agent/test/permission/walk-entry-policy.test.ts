@@ -34,10 +34,12 @@ describe("the walk-entry policy", () => {
 		expect(policy.excludesEntry?.(join(root, "vault", "secret.txt"), "grep")).toBe(false);
 	});
 
-	it("#given a deny answered at runtime, not in settings #when a walk asks #then it prunes and leaves the denied entry out", () => {
+	it("#given a deny added while the session runs (settings reload or --permission) #when a walk asks #then it holds at once", () => {
 		const root = tree();
-		const service = new PermissionService([], [deny("grep", join(root, "vault", "**"))]);
-		const policy = createWalkEntryPolicy({ service: () => service, cwd: () => root });
+		let current = new PermissionService([], []);
+		const policy = createWalkEntryPolicy({ service: () => current, cwd: () => root });
+		expect(policy.prunesBelow?.(root, "grep")).toBe(false);
+		current = new PermissionService([deny("grep", join(root, "vault", "**"))], []);
 		expect(policy.prunesBelow?.(root, "grep")).toBe(true);
 		expect(policy.excludesEntry?.(join(root, "vault", "secret.txt"), "grep")).toBe(true);
 		expect(policy.excludesEntry?.(join(root, "plain.txt"), "grep")).toBe(false);
