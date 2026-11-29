@@ -39,9 +39,9 @@ describe("senpi#3968 async session body reads", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("entries() reads each entry's pages as the iterator reaches it and keeps nothing after the pass", async () => {
+	it("entries() reads each entry's line as the iterator reaches it and keeps nothing after the pass", async () => {
 		manager = SessionManager.open(writeEscapedSession(dir));
-		const reads = vi.spyOn(SessionPageReader.prototype, "read");
+		const reads = vi.spyOn(SessionPageReader.prototype, "readLines");
 		const iterator = manager.entries();
 
 		expect(reads).not.toHaveBeenCalled();

@@ -76,8 +76,13 @@ describe("SessionManager open and lightweight state", () => {
 			const sessionManager = SessionManager.open(file, tempDir);
 
 			expect(sessionManager.getSessionId()).toBe("open-once");
-			expect(await sessionManager.getEntries()).toHaveLength(1);
 			expect(sentinelParses).toBe(1);
+			// The body stays in the file (senpi#7775): reading it parses its line once more.
+			const [entry] = await sessionManager.getEntries();
+			expect(entry?.type === "message" && "content" in entry.message ? entry.message.content : undefined).toBe(
+				sentinel,
+			);
+			expect(sentinelParses).toBe(2);
 		} finally {
 			parseSpy.mockRestore();
 		}

@@ -61,6 +61,8 @@ import {
 	terminateFinalSessionLine,
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
+import { EntryIdSet } from "./session-entry-id-set.ts";
+import { isSkeleton } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
 import { SessionDisposedError } from "./session-read-errors.ts";
 import {
@@ -1194,8 +1196,11 @@ let sessionEntryLoader = loadEntriesFromFileAsync;
 
 const DEFERRED_FILE_LOAD = Symbol("deferred-session-file-load");
 
-/** Every load of an opened session keeps entry bodies on disk, read back by range (senpi#3968). */
-function pagerFor(sessionFile: string, options?: { readonly fold?: boolean }): SessionFilePages {
+/** Every load of an opened session keeps entry content on disk, read back by line (senpi#3968, senpi#7775). */
+function pagerFor(
+	sessionFile: string,
+	options?: ConstructorParameters<typeof SessionFilePages>[2],
+): SessionFilePages {
 	return new SessionFilePages(sessionFile, CURRENT_SESSION_VERSION, options);
 }
 
@@ -1255,12 +1260,21 @@ export class SessionManager {
 	private readonly pendingRecoveries: SessionRecovery[] = [];
 	private recoveryListener: ((recovery: SessionRecovery) => void) | undefined;
 	private fileEntries: FileEntry[] = [];
-	private byId: Map<string, SessionEntry> = new Map();
 	// Runtime-only identity tracking lets AgentSession compare messages to a
 	// compaction boundary by append order rather than provider timestamps.
 	// Materialized persisted messages are bound as they are read; only pending
 	// messages that have not reached a session entry use AgentSession's fallback.
 	private entryOrdersById: Map<string, number> = new Map();
+	// The mirror's entries by id, read through their append positions: one table serves both (senpi#7775).
+	private readonly byId = {
+		get: (id: string): SessionEntry | undefined => {
+			const order = this.entryOrdersById.get(id);
+			const entry = order === undefined ? undefined : this.fileEntries[order];
+			return entry === undefined || entry.type === "session" ? undefined : entry;
+		},
+		has: (id: string): boolean => this.entryOrdersById.has(id),
+		values: (): SessionEntry[] => [...this.entryOrdersById.keys()].flatMap((id) => this.byId.get(id) ?? []),
+	};
 	private messageEntryPositions = new WeakMap<AgentMessage, { entryId: string; order: number }>();
 	private labelsById: Map<string, string> = new Map();
 	private labelTimestampsById: Map<string, string> = new Map();
@@ -1271,7 +1285,7 @@ export class SessionManager {
 	private transcriptBytes = new WeakMap<FileEntry, string>();
 	private readonly capturesTranscriptBase = compactUpdatesEnabled();
 	private residentStore = new ResidentStringStore();
-	// The opened file's index (senpi#3968): the page tokens of the loaded entries name it.
+	// The opened file's line index (senpi#3968, senpi#7775): the loaded entries' skeletons name it.
 	private pages: SessionFilePages | undefined;
 	// Aborted by dispose(): every read and stream pending then rejects with SessionDisposedError and closes its handle.
 	// dispose() then arms a new one, so a manager its runtime keeps (an in-memory fork) answers later reads.
@@ -1286,7 +1300,7 @@ export class SessionManager {
 	 * so a new entry must not reuse one: a reused id turns the file's parent chain into a cycle and the
 	 * next resume never finishes opening the session.
 	 */
-	private trimmedIds = new Set<string>();
+	private readonly trimmedIds = new EntryIdSet();
 	private readonly idsInUse = { has: (id: string): boolean => this.byId.has(id) || this.trimmedIds.has(id) };
 	// Counts loaded/appended entries, including those removed from the resident mirror.
 	private fullEntryCount = 0;
@@ -1417,11 +1431,16 @@ export class SessionManager {
 		if (!this._adoptFileEntries(existingFile, entries, newSessionOptions)) return;
 		this._adoptPages(entries);
 		const loadedHistory = this._retainLoadedTail();
-		this.fileEntries = this.fileEntries.map((entry) => this.residentStore.externalize(entry));
+		this.fileEntries = this.fileEntries.map((entry) => this._resident(entry));
 		this._completeFileLoad(loadedHistory);
 	}
 
-	/** The loaded entries' page tokens name this index; the store reports it in its stats. */
+	/** A loaded entry as the mirror keeps it: a skeleton holds no content to externalize, and stays the same object. */
+	private _resident<T extends FileEntry>(entry: T): T {
+		return isSkeleton(entry) ? entry : this.residentStore.externalize(entry);
+	}
+
+	/** The loaded entries' line tokens name this index; the store reports it in its stats. */
 	private _adoptPages(entries: readonly FileEntry[]): void {
 		const pages = loadedPages.get(entries);
 		this.pages = pages instanceof SessionFilePages ? pages : undefined;
@@ -1447,7 +1466,7 @@ export class SessionManager {
 		if (!this._adoptFileEntries(existingFile, entries, newSessionOptions)) return;
 		this._adoptPages(entries);
 		const loadedHistory = this._retainLoadedTail();
-		this.fileEntries = await mapInSlices(this.fileEntries, (entry) => this.residentStore.externalize(entry), slicer);
+		this.fileEntries = await mapInSlices(this.fileEntries, (entry) => this._resident(entry), slicer);
 		this._completeFileLoad(loadedHistory);
 		await this.transcriptFile.ready;
 	}
@@ -1538,15 +1557,14 @@ export class SessionManager {
 		this._buildIndex();
 		// Bringing an entry back into the mirror reloads the same history: folds over it stay valid.
 		if (!this.loadingFullMirror) this.historyGeneration++;
-		// The entries this load already parsed answer the full-history readers of a trimmed mirror; they go when the
-		// session settles idle. A paged load's are token-bearing, so they hold no body; a load that paged nothing (a file
-		// below the current version, migrated in memory) keeps them as parsed, so a reread cannot mint other ids.
+		// A load that paged nothing (a file below the current version, migrated in memory) keeps the history it parsed for
+		// the full-history readers of a trimmed mirror, so a reread cannot mint other ids. A paged load keeps none
+		// (senpi#7775): those readers read the history from the file.
 		this.pagedHistory =
 			loadedHistory === undefined
 				? null
 				: { source: this.fileEntries, length: this.fileEntries.length, entries: loadedHistory, pages: this.pages };
 		this._seedLoadFolds(loadedHistory);
-		this.pages?.endLoad();
 		this.mutationCount++;
 		this.flushed = true;
 		this.ownedHeaderFile = undefined;
@@ -1617,7 +1635,6 @@ export class SessionManager {
 		if (previousBlobsDir) {
 			this._removeBlobsDir(previousBlobsDir);
 		}
-		this.byId.clear();
 		this.entryOrdersById.clear();
 		this.messageEntryPositions = new WeakMap();
 		this.labelsById.clear();
@@ -1669,7 +1686,7 @@ export class SessionManager {
 	 * Keeps only the latest compaction's window of a just-loaded file resident (senpi#3519). The
 	 * full-history count and usage totals are taken from the whole file first: a trimmed mirror
 	 * cannot recompute them, so `_buildIndex` leaves them alone while the mirror is trimmed. Returns the
-	 * file's full history when it trimmed, undefined when the whole file stays resident.
+	 * full history of a file it trimmed that paged nothing, undefined otherwise.
 	 */
 	private _retainLoadedTail(): SessionEntry[] | undefined {
 		if (!this.persist || this.loadingFullMirror) return undefined;
@@ -1684,18 +1701,17 @@ export class SessionManager {
 			this._accumulateUsage(entry);
 			this._noteSessionFlags(entry);
 		}
-		for (const id of tail.trimmedIds) this.trimmedIds.add(id);
+		this.trimmedIds.addAll(tail.trimmedIds);
+		this.callKeys.forget(tail.trimmedIds);
 		this.mirrorTrimmed = true;
 		this.fileEntries = tail.retained;
 		this.verbatimFromCount = history.length - tail.windowLength;
-		// Entries outside the window are read only through a whole-history read, which fills them from the file.
-		const pages = this.pages;
-		return pages?.paging ? history.map((entry) => (this.trimmedIds.has(entry.id) ? pages.stub(entry) : entry)) : history;
+		// Entries outside the window are read only through a whole-history read, which reads them from the file.
+		return this.pages?.paging ? undefined : history;
 	}
 
 	private _buildIndex(): void {
 		if (!this.mirrorTrimmed) this.verbatimFromCount = 0;
-		this.byId.clear();
 		this.entryOrdersById.clear();
 		this.messageEntryPositions = new WeakMap();
 		this.labelsById.clear();
@@ -1712,7 +1728,6 @@ export class SessionManager {
 		for (const [order, entry] of this.fileEntries.entries()) {
 			if (entry.type === "session") continue;
 			fullEntryCount++;
-			this.byId.set(entry.id, entry);
 			this.entryOrdersById.set(entry.id, order);
 			this.leafId = entry.id;
 			if (!this.mirrorTrimmed) {
@@ -2301,7 +2316,6 @@ export class SessionManager {
 
 	private _commitEntry(residentEntry: SessionEntry): void {
 		this.fileEntries.push(residentEntry);
-		this.byId.set(residentEntry.id, residentEntry);
 		this.entryOrdersById.set(residentEntry.id, this.fileEntries.length - 1);
 		this.leafId = residentEntry.id;
 		this.fullEntryCount++;
@@ -2634,14 +2648,16 @@ export class SessionManager {
 			parentId = entry.type === "session" ? null : entry.id;
 		}
 		const retainedIds = new Set(retained.map((entry) => entry.id));
-		for (const entry of this.fileEntries) {
-			if (entry.type !== "session" && !retainedIds.has(entry.id)) this.trimmedIds.add(entry.id);
-		}
+		const trimmed = this.fileEntries.flatMap((entry) =>
+			entry.type !== "session" && !retainedIds.has(entry.id) ? [entry.id] : [],
+		);
+		this.trimmedIds.addAll(trimmed);
+		this.callKeys.forget(trimmed);
 		this.residentStore.spillResident();
 		this.mirrorTrimmed = true;
 		this.fileEntries = [header, ...retained]
 			.filter((entry): entry is FileEntry => entry !== undefined)
-			.map((entry) => this.residentStore.externalize(entry));
+			.map((entry) => this._resident(entry));
 		this._buildIndex();
 		this.mutationCount++;
 	}
@@ -2783,7 +2799,7 @@ export class SessionManager {
 
 	/**
 	 * The entry when every string of it is held in memory (an entry this process appended), without IO; undefined for an
-	 * entry the mirror does not hold or whose bodies stay in the file (senpi#3968). For the session's own synchronous
+	 * entry the mirror does not hold or a loaded entry, whose content stays in the file (senpi#3968, senpi#7775). For the session's own synchronous
 	 * publishing of what it just appended; any other reader awaits `getEntry`.
 	 */
 	peekEntry(id: string): SessionEntry | undefined {
@@ -2800,10 +2816,11 @@ export class SessionManager {
 	}
 
 	/**
-	 * The leaf path, root first, in the mirror's token-bearing form, without IO (senpi#3968): every long string of a loaded
-	 * entry is a page token. For the session core's synchronous structural readers only (ids, types, timestamps, roles,
-	 * usage, stop reasons, custom types and small state fields); never pass it to code that reads message text, and never
-	 * hand it to an extension. Readers of bodies await `getBranch`.
+	 * The leaf path, root first, as the mirror holds it, without IO (senpi#3968): every loaded entry is its skeleton, with
+	 * no content of its own (senpi#7775, `session-entry-skeleton.ts` lists what a skeleton keeps). For the session core's
+	 * synchronous structural readers only (ids, types, timestamps, roles, usage, stop reasons, tool call ids, custom types
+	 * and the session-core state records); never pass it to code that reads content, and never hand it to an extension.
+	 * Readers of bodies await `getBranch`.
 	 */
 	getBranchStructure(): SessionEntry[] {
 		return this._structuralBranch();
@@ -2912,7 +2929,7 @@ export class SessionManager {
 	}
 
 	/** The token-bearing path from `leafId` to the root, root first; a revisited id ends the walk. */
-	private _pathFrom(leafId: string | null, byId: ReadonlyMap<string, SessionEntry>): SessionEntry[] {
+	private _pathFrom(leafId: string | null, byId: { get(id: string): SessionEntry | undefined }): SessionEntry[] {
 		const path: SessionEntry[] = [];
 		const visited = new Set<SessionEntry>();
 		let current = leafId ? byId.get(leafId) : undefined;
@@ -2930,14 +2947,14 @@ export class SessionManager {
 	}
 
 	/**
-	 * The projection of the leaf path over the token-bearing mirror. Its structure (which entries, ids, roles, settings)
-	 * is the projection's; its paged strings are tokens, so only writers that read structure use it.
+	 * The projection of the leaf path over the mirror. Its structure (which entries, ids, roles, settings) is the
+	 * projection's; a loaded entry is a skeleton, so only writers that read structure use it.
 	 */
 	private _structuralProjection(): SessionProjection {
 		return projectSession(this._tokenEntries(), this.leafId, undefined, this._structuralBranch()).projection;
 	}
 
-	/** A journaled flow message with its resident strings resolved; a loaded entry's page tokens stay (see below). */
+	/** A journaled flow message with its resident strings resolved; a loaded entry's skeleton stays one (see below). */
 	private _flowMessage<T>(message: T): T {
 		if (message === undefined) return message;
 		// A flow message from the loaded base is never one of this epoch's compact messages, so the lane drops it
@@ -3140,14 +3157,13 @@ export class SessionManager {
 		}
 		return async (reader) => {
 			// A reload for a read, not a load of the session: the synchronous folds already hold this history.
-			const pages = pagerFor(sessionFile, { fold: false });
+			const pages = pagerFor(sessionFile, { fold: false, form: "stub" });
 			reader.include(pages);
 			const loaded = await reader.guard(sessionEntryLoader(sessionFile, new EventLoopSlicer(), false, pages));
 			// Read only to answer this and later whole-history reads, which fill every entry from its line: stubs suffice.
 			const history = loaded
 				.filter((entry): entry is SessionEntry => entry.type !== "session")
-				.map((entry) => pages.stub(this.callKeys.strip(entry)));
-			pages.endLoad();
+				.map((entry) => (isSkeleton(entry) ? entry : this.callKeys.strip(entry)));
 			// Kept for the next full-history read only when it is the history of the mirror as it still is, and holds no
 			// body (a file below the current version is parsed whole). A fold keeps nothing (senpi#2537): its later calls
 			// fold only the appended entries.
