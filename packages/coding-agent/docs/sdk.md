@@ -1255,3 +1255,19 @@ type Tool
 ```
 
 For extension types, see [extensions.md](extensions.md) for the full API.
+
+
+### Embedder contract entries
+
+An embedder that hosts the engine (for example omo) depends on some engine behaviour beyond the main entry. Since the package ships only its bundle, these are published as their own entries, each re-exporting the engine's implementation unchanged:
+
+| Entry | Exports | Why it is a contract |
+|---|---|---|
+| `@code-yeongyu/senpi/mcp` | `validateMcpServerDeclaration`, `loadMcpConfig`, `getMcpService` | The rule that decides whether an MCP server declaration loads, the reader that defines a valid config file, and the attach lifecycle (`whenAttachSettled`) that outlives `session_start`. |
+| `@code-yeongyu/senpi/extension-host` | `loadExtensionFromFactory`, `EXTENSION_EVENTS_PLANE`, `serveExtensionEvents`, `createLooplessHandScopes`, `BUILTIN_SLASH_COMMANDS`, `BUILTIN_EXTENSION_COMMAND_NAMES`, `ToolSearchService`, `type ToolInfo`, `createAskUserTool` | Building an extension's `pi` as the engine does, split local/hand event forwarding, the command names an extension must not shadow, the tool-search catalog rule, and the ask-user tool's result shape. |
+| `@code-yeongyu/senpi/redaction` | `redactSensitiveOutput`, `redactSensitiveTokenValues` | One redaction rule for text forwarded off-host. |
+| `@code-yeongyu/senpi/rpc-protocol` | `RPC_METHOD_CLASS`, `describeRpcMethodClasses`, `connectAuthenticatedRpcSocket`, `ClientOccupancy` | The RPC method-class table, the challenge-response socket dial, and how many clients a host session admits. |
+| `@code-yeongyu/senpi/hook-state` | `FileHookStateStorage` | The hooks-state file format. |
+| `@code-yeongyu/senpi/model-config` | `ModelConfig`, `composeModelProvider` | Provider composition, which defines a valid provider entry. |
+
+`test/embedder-contracts.test.ts` fails when an entry stops being published or stops exporting one of these.
