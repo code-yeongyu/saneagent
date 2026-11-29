@@ -18,7 +18,7 @@ const UPSTREAM_FILES = Object.freeze({
 	js: "tree-sitter-javascript.wasm",
 } as const satisfies Record<TreeSitterLanguage, string>);
 
-const TREE_SITTER_RUNTIME_FILE = "web-tree-sitter.wasm";
+export const TREE_SITTER_RUNTIME_FILE = "web-tree-sitter.wasm";
 
 /** `src/harness/utils/read-folders/tree-sitter` and `dist/harness/utils/read-folders/tree-sitter` share this depth. */
 export const packagedAssetDirectory = fileURLToPath(new URL("../../../../../assets/tree-sitter/", import.meta.url));

@@ -74,6 +74,12 @@
     "preExistingExports": {
       // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
       ".agents/skills/senpi-qa/scripts/scenarios/goal-policy-rejection-fixture.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused exports hierarchy
+      "packages/agent/src/harness/utils/read-folders/compose.ts": ["hierarchy"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_PARSE_BUDGET_MS
+      "packages/agent/src/harness/utils/read-folders/tree-sitter/engine.ts": ["TREE_SITTER_PARSE_BUDGET_MS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_RUNTIME_FILE
+      "packages/agent/src/harness/utils/read-folders/tree-sitter/grammar-assets.ts": ["TREE_SITTER_RUNTIME_FILE"],
       // pre-existing at origin main aceb1cc1d9: unused export modelDataStructureHash (run-by-path entry, newly export-checked)
       "packages/ai/scripts/model-data.ts": ["modelDataStructureHash"],
       // pre-existing at origin main aceb1cc1d9: unused exports anthropicRequestSkeleton
