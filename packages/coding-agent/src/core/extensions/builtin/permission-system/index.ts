@@ -495,4 +495,3 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		}
 	});
 }
-

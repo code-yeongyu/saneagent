@@ -46,7 +46,14 @@ function text(result: unknown): string {
 describe("deny rules hold for every walked entry", () => {
 	it("grep rooted above the denied directory returns nothing from it, in every mode, glob form and walk option", async () => {
 		const { host, cwd } = await hostWithDeniedVault();
-		const roots = [cwd, `${cwd}/`, `${cwd}//`, `${cwd}/./`, join(cwd, "allowed"), join(cwd, "allowed", "ancestor-link")];
+		const roots = [
+			cwd,
+			`${cwd}/`,
+			`${cwd}//`,
+			`${cwd}/./`,
+			join(cwd, "allowed"),
+			join(cwd, "allowed", "ancestor-link"),
+		];
 		const globs = [undefined, "secret.txt", "genesis.json", "vault/**", "**/genesis.json", "**/*"];
 		for (const path of roots) {
 			for (const mode of ["content", "files", "count"] as const) {

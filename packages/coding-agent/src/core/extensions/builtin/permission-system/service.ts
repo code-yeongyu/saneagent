@@ -252,7 +252,8 @@ export class PermissionService {
 	 */
 	hasDenyRule(permissions: readonly string[]): boolean {
 		return [...this.staticRuleset, ...this.approvedFor()].some(
-			(rule) => rule.action === "deny" && permissions.some((permission) => Wildcard.match(permission, rule.permission)),
+			(rule) =>
+				rule.action === "deny" && permissions.some((permission) => Wildcard.match(permission, rule.permission)),
 		);
 	}
 
