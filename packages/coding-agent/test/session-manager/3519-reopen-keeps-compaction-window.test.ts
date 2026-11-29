@@ -95,7 +95,7 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		expect(readFileSync(file, "utf8")).toBe(bytes);
 	});
 
-	it("answers the open's full-history reads from the load itself, and lets them go with the views", async () => {
+	it("keeps no whole history from the open; a full-history read reads it once and lets it go with the views", async () => {
 		const { file } = compactedSession();
 		let reads = 0;
 		const restore = setSessionEntryLoaderForTesting((...args) => {
@@ -104,14 +104,17 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		});
 		try {
 			const reopened = SessionManager.open(file, dir);
+			// senpi#7775: the open keeps only the window's skeletons, not a copy of the whole history.
+			expect(reopened.holdsMaterializedHistory()).toBe(false);
 			const count = (await reopened.getEntries()).length;
-			expect(reads).toBe(0);
+			expect(await reopened.getEntries()).toHaveLength(count);
+			expect(reads).toBe(1);
 
 			reopened.dropMaterializedCaches();
 
 			expect(reopened.holdsMaterializedHistory()).toBe(false);
 			expect(await reopened.getEntries()).toHaveLength(count);
-			expect(reads).toBe(1);
+			expect(reads).toBe(2);
 		} finally {
 			restore();
 		}

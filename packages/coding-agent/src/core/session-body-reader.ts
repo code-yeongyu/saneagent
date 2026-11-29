@@ -1,13 +1,13 @@
 /**
- * One awaited read of session entry bodies (senpi#3968). The session keeps entries in their token-bearing form: long
- * strings of a loaded file are page tokens, long strings appended since are resident-store tokens. A read takes the
- * token-bearing entries it answers with and materializes them here: every page token of the batch is read through one
- * file handle per index, in file order, and resident tokens resolve as they always did. Nothing is kept once the read
- * returns; the caller owns what it gets.
+ * One awaited read of session entry bodies (senpi#3968). The session keeps entries in their content-free form: a loaded
+ * entry is a skeleton naming its line in the file (senpi#7775), and long strings appended since are resident-store
+ * tokens. A read takes the entries it answers with and materializes them here: every skeleton of the batch is filled
+ * from its line, read through one file handle per index in file order, and resident tokens resolve as they always did.
+ * Nothing is kept once the read returns; the caller owns what it gets.
  */
-import { PAGE_ID_MARK, RESIDENT_STRING_PREFIX, type ResidentStringStore } from "./session-resident-store.ts";
-import { overlaySkeleton } from "./session-history-stub.ts";
-import { pageTokenOf, type SessionFilePages, type SessionPageFile } from "./session-file-pages.ts";
+import { RESIDENT_STRING_PREFIX, type ResidentStringStore } from "./session-resident-store.ts";
+import { overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
+import type { SessionFilePages, SessionPageFile } from "./session-file-pages.ts";
 import type { FileEntry, SessionEntry } from "./session-manager.ts";
 import { SessionTranscriptUnreadableError } from "./session-read-errors.ts";
 
@@ -42,30 +42,12 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
-/** Records the page tokens `value` holds; returns whether it holds any token at all (a page or a resident string). */
-function collectTokens(value: unknown, into: Map<string, Set<number>>): boolean {
-	if (typeof value === "string") {
-		if (!value.startsWith(RESIDENT_STRING_PREFIX)) return false;
-		const token = pageTokenOf(value);
-		if (token !== undefined && !token.line) {
-			const indexes = into.get(token.pager) ?? new Set<number>();
-			indexes.add(token.index);
-			into.set(token.pager, indexes);
-		}
-		return true;
-	}
+/** Whether `value` holds a resident-store token, which `materialize` resolves into a copy. */
+function holdsToken(value: unknown): boolean {
+	if (typeof value === "string") return value.startsWith(RESIDENT_STRING_PREFIX);
 	if (typeof value !== "object" || value === null) return false;
-	let tokened = false;
-	for (const item of Object.values(value)) tokened = collectTokens(item, into) || tokened;
-	return tokened;
-}
-
-/** The line token a history stub holds (senpi#7746), if `entry` is one. */
-function lineTokenOf(entry: SessionEntry): string | undefined {
-	for (const value of Object.values(entry)) {
-		if (typeof value === "string" && pageTokenOf(value)?.line === true) return value;
-	}
-	return undefined;
+	for (const item of Object.values(value)) if (holdsToken(item)) return true;
+	return false;
 }
 
 export class SessionBodyReader {
@@ -97,27 +79,21 @@ export class SessionBodyReader {
 		this.signal.throwIfAborted();
 	}
 
-	/** The entries with every token resolved, in order; one batch of page reads for all of them. */
+	/** The entries with every token resolved, in order; one batch of line reads per index for all of them. */
 	async materialize<T extends SessionEntry>(entries: readonly T[]): Promise<T[]> {
 		this.signal.throwIfAborted();
-		const stubLines = await this.readStubLines(entries);
-		const wanted = new Map<string, Set<number>>();
-		const tokened = new Set<SessionEntry>();
-		for (const entry of entries) if (!stubLines.has(entry) && collectTokens(entry, wanted)) tokened.add(entry);
-		const bodies = await this.readPages(wanted, entries[0]?.id ?? "unknown");
+		const skeletonLines = await this.readSkeletonLines(entries);
 		const missing = new Set<string>();
 		// An entry without any token is returned as loaded, never copied: a copy would drop what JSON cannot carry
 		// (a v1 array line's migration ids) and costs a walk of the whole entry.
 		const materialized = entries.map((entry) => {
-			const stub = stubLines.get(entry);
-			if (stub !== undefined) return overlaySkeleton(entry, this.source.strip(stub.line), stub.token);
-			return !tokened.has(entry)
-				? entry
-				: this.source.residentStore.materialize(entry, (id) => {
-						if (id.startsWith(PAGE_ID_MARK)) return bodies.get(`${RESIDENT_STRING_PREFIX}${id}`);
-						missing.add(entry.id);
-						return undefined;
-					});
+			const skeleton = skeletonLines.get(entry);
+			if (skeleton !== undefined) return this.source.strip(overlaySkeleton(entry, skeleton.line, skeleton.token));
+			if (!holdsToken(entry)) return entry;
+			return this.source.residentStore.materialize(entry, () => {
+				missing.add(entry.id);
+				return undefined;
+			});
 		});
 		const recovered =
 			missing.size > 0 ? await abortable(this.source.recover(missing, this.signal), this.signal) : undefined;
@@ -131,32 +107,32 @@ export class SessionBodyReader {
 		});
 	}
 
-	/** The lines of the history stubs among `entries` (senpi#7746), read in one batch per index. */
-	private async readStubLines(
+	/** The lines of the skeletons among `entries`, read in one batch per index. */
+	private async readSkeletonLines(
 		entries: readonly SessionEntry[],
 	): Promise<Map<SessionEntry, { readonly line: FileEntry; readonly token: string }>> {
-		const stubs = new Map<SessionEntry, { readonly pager: string; readonly index: number; readonly token: string }>();
-		const wanted = new Map<string, Set<number>>();
+		const skeletons = new Map<SessionEntry, { readonly token: string; readonly index: number }>();
+		const wanted = new Map<string, Map<number, string>>();
 		for (const entry of entries) {
-			const token = lineTokenOf(entry);
-			const parsed = token === undefined ? undefined : pageTokenOf(token);
-			if (token === undefined || parsed === undefined) continue;
-			stubs.set(entry, { pager: parsed.pager, index: parsed.index, token });
-			wanted.set(parsed.pager, (wanted.get(parsed.pager) ?? new Set<number>()).add(parsed.index));
+			const line = skeletonLine(entry);
+			if (line === undefined) continue;
+			skeletons.set(entry, line);
+			const lines = wanted.get(line.token) ?? new Map<number, string>();
+			wanted.set(line.token, lines.set(line.index, entry.id));
 		}
-		const lines = new Map<string, Map<number, FileEntry>>();
-		for (const [key, indexes] of wanted) {
-			const pager = this.pagers.find((candidate) => candidate.key === key);
-			const firstId = [...stubs.entries()].find(([, stub]) => stub.pager === key)?.[0].id ?? "unknown";
+		const read = new Map<string, Map<number, FileEntry>>();
+		for (const [token, lines] of wanted) {
+			const [firstId = "unknown"] = lines.values();
+			const pager = this.pagers.find((candidate) => candidate.token === token);
 			if (pager === undefined) throw new SessionTranscriptUnreadableError(firstId);
 			const file = await abortable(this.fileOf(pager, firstId), this.signal);
-			lines.set(key, await abortable(file.readLines([...indexes]), this.signal));
+			read.set(token, await abortable(file.readLines(lines), this.signal));
 		}
 		const found = new Map<SessionEntry, { readonly line: FileEntry; readonly token: string }>();
-		for (const [entry, stub] of stubs) {
-			const line = lines.get(stub.pager)?.get(stub.index);
+		for (const [entry, skeleton] of skeletons) {
+			const line = read.get(skeleton.token)?.get(skeleton.index);
 			if (line === undefined) throw new SessionTranscriptUnreadableError(entry.id);
-			found.set(entry, { line, token: stub.token });
+			found.set(entry, { line, token: skeleton.token });
 		}
 		return found;
 	}
@@ -165,19 +141,6 @@ export class SessionBodyReader {
 		const files = [...this.files.values()];
 		this.files.clear();
 		await Promise.all(files.map((file) => file.then((opened) => opened.close()).catch(() => undefined)));
-	}
-
-	private async readPages(wanted: ReadonlyMap<string, Set<number>>, firstId: string): Promise<Map<string, string>> {
-		const bodies = new Map<string, string>();
-		for (const [key, indexes] of wanted) {
-			const pager = this.pagers.find((candidate) => candidate.key === key);
-			if (pager === undefined) throw new SessionTranscriptUnreadableError(firstId);
-			this.signal.throwIfAborted();
-			const file = await abortable(this.fileOf(pager, firstId), this.signal);
-			const read = await abortable(file.read([...indexes]), this.signal);
-			for (const [index, body] of read) bodies.set(`${RESIDENT_STRING_PREFIX}${PAGE_ID_MARK}${key}.${index}`, body);
-		}
-		return bodies;
 	}
 
 	private fileOf(pager: SessionFilePages, entryId: string): Promise<SessionPageFile> {
