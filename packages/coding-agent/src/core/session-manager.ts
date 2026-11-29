@@ -73,7 +73,7 @@ import {
 import { archivedFlagOf } from "./session-archived.ts";
 import { NOT_SETTLED, type SessionSettled, settledStateOf } from "./session-settled.ts";
 import { replaceFileAtomically } from "./session-file-replace.ts";
-import { type HistoryReducer, HistoryReductions } from "./session-history-reduce.ts";
+import { type HistoryReducer, HistoryReductions, LoadFolds } from "./session-history-reduce.ts";
 import type { SpawnedBy } from "./session-lifecycle-types.ts";
 import { compactUpdatesEnabled } from "./engine-socket-flag.ts";
 import { planLoadedTail } from "./session-loaded-tail.ts";
@@ -1195,8 +1195,8 @@ let sessionEntryLoader = loadEntriesFromFileAsync;
 const DEFERRED_FILE_LOAD = Symbol("deferred-session-file-load");
 
 /** Every load of an opened session keeps entry bodies on disk, read back by range (senpi#3968). */
-function pagerFor(sessionFile: string): SessionFilePages {
-	return new SessionFilePages(sessionFile, CURRENT_SESSION_VERSION);
+function pagerFor(sessionFile: string, options?: { readonly fold?: boolean }): SessionFilePages {
+	return new SessionFilePages(sessionFile, CURRENT_SESSION_VERSION, options);
 }
 
 /** Test seam for observing full-history reloads from disk without mocking ESM filesystem exports. */
@@ -1273,8 +1273,9 @@ export class SessionManager {
 	private residentStore = new ResidentStringStore();
 	// The opened file's index (senpi#3968): the page tokens of the loaded entries name it.
 	private pages: SessionFilePages | undefined;
-	// Aborted by dispose(): every pending read and stream rejects with SessionDisposedError and closes its handle.
-	private readonly disposal = new AbortController();
+	// Aborted by dispose(): every read and stream pending then rejects with SessionDisposedError and closes its handle.
+	// dispose() then arms a new one, so a manager its runtime keeps (an in-memory fork) answers later reads.
+	private disposal = new AbortController();
 	private readonly liveReaders = new Set<SessionBodyReader>();
 	private readonly callKeys = new SessionFileCallKeys();
 	private mirrorTrimmed = false;
@@ -1298,7 +1299,7 @@ export class SessionManager {
 		generation: () => this.historyGeneration,
 		count: () => this.fullEntryCount,
 		appendedSince: (count) => this._appendedSince(count),
-		readAll: (count, signal) => this._streamEntries(this._historySnapshot(undefined, count), signal),
+		readAll: (count, signal) => this._streamEntries(this._historySnapshot(undefined, count, false), signal),
 	});
 	// The mirror's entries without its header, token-bearing; rebuilt after a mutation.
 	private compactEntriesCache: { mutation: number; entries: SessionEntry[] } | null = null;
@@ -1544,9 +1545,28 @@ export class SessionManager {
 			loadedHistory === undefined
 				? null
 				: { source: this.fileEntries, length: this.fileEntries.length, entries: loadedHistory, pages: this.pages };
+		this._seedLoadFolds(loadedHistory);
 		this.mutationCount++;
 		this.flushed = true;
 		this.ownedHeaderFile = undefined;
+	}
+
+	/**
+	 * Hands the synchronous folds this load computed to the reductions (senpi#3968). A paged load folded each entry with its
+	 * bodies as it was read; a load that paged nothing holds its bodies, so a trimmed one is folded from what it parsed and
+	 * an untrimmed one is folded from the mirror on its first peek.
+	 */
+	private _seedLoadFolds(loadedHistory: SessionEntry[] | undefined): void {
+		const generation = this.historyGeneration;
+		const count = this.fullEntryCount;
+		if (this.pages?.paging) {
+			this.pages.folds?.seed(this.historyReductions, generation, count);
+			return;
+		}
+		if (loadedHistory === undefined) return;
+		const folds = new LoadFolds();
+		for (const entry of loadedHistory) folds.add(entry);
+		folds.seed(this.historyReductions, generation, count);
 	}
 
 	newSession(options?: NewSessionOptions): string | undefined {
@@ -2554,7 +2574,9 @@ export class SessionManager {
 	 * is untouched - it is the authority the next reader loads from. Idempotent.
 	 */
 	dispose(): void {
-		if (!this.disposal.signal.aborted) this.disposal.abort(new SessionDisposedError());
+		const disposal = this.disposal;
+		this.disposal = new AbortController();
+		disposal.abort(new SessionDisposedError());
 		for (const reader of this.liveReaders) void reader.close();
 		this.liveReaders.clear();
 		this.transcriptFile.reset();
@@ -2912,6 +2934,7 @@ export class SessionManager {
 
 	/** A journaled flow message with its resident strings resolved; a loaded entry's page tokens stay (see below). */
 	private _flowMessage<T>(message: T): T {
+		if (message === undefined) return message;
 		// A flow message from the loaded base is never one of this epoch's compact messages, so the lane drops it
 		// (compact-transcript-flows.ts); only messages appended since, whose strings are resident, reach a client.
 		return this.residentStore.materialize(message, () => undefined);
@@ -3057,7 +3080,7 @@ export class SessionManager {
 	}
 
 	/** Folds the reducers `peekHistory` cannot answer yet in one pass over the history, so each answers without IO after. */
-	primeHistory<T extends unknown[]>(
+	primeHistory<T extends readonly unknown[]>(
 		reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> },
 		options?: ReadOptions,
 	): Promise<void> {
@@ -3093,6 +3116,7 @@ export class SessionManager {
 	private _historySnapshot(
 		branch: string | undefined,
 		count: number,
+		keep = true,
 	): (reader: SessionBodyReader) => Promise<readonly SessionEntry[]> {
 		const held = this._heldHistory();
 		const sessionFile = this.sessionFile;
@@ -3110,15 +3134,17 @@ export class SessionManager {
 			return async () => pick(history);
 		}
 		return async (reader) => {
-			const pages = pagerFor(sessionFile);
+			// A reload for a read, not a load of the session: the synchronous folds already hold this history.
+			const pages = pagerFor(sessionFile, { fold: false });
 			reader.include(pages);
 			const loaded = await reader.guard(sessionEntryLoader(sessionFile, new EventLoopSlicer(), false, pages));
 			const history = loaded
 				.filter((entry): entry is SessionEntry => entry.type !== "session")
 				.map((entry) => this.callKeys.strip(entry));
 			// Kept for the next full-history read only when it is the history of the mirror as it still is, and holds no
-			// body (a file below the current version is parsed whole).
-			if (pages.paging && this.fileEntries === source && source.length === length && this.mirrorTrimmed) {
+			// body (a file below the current version is parsed whole). A fold keeps nothing (senpi#2537): its later calls
+			// fold only the appended entries.
+			if (keep && pages.paging && this.fileEntries === source && source.length === length && this.mirrorTrimmed) {
 				this.pagedHistory = { source, length, entries: history, pages };
 			}
 			return pick(history);

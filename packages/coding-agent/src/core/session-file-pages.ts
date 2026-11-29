@@ -15,6 +15,7 @@
  */
 import { open } from "node:fs/promises";
 import type { SessionEntryPager } from "./session-entry-file.ts";
+import { LoadFolds } from "./session-history-reduce.ts";
 import type { FileEntry } from "./session-manager.ts";
 import { type JsonKey, type Page, type PagedLine, SessionPageReader, type Slice } from "./session-page-reader.ts";
 import { SessionTranscriptUnreadableError } from "./session-read-errors.ts";
@@ -89,10 +90,13 @@ export class SessionFilePages implements SessionEntryPager {
 	// Only a current-version header turns paging on: an older file is migrated in memory, so its lines differ.
 	private pagingOn = false;
 	private lineParses = 0;
+	/** The registered synchronous folds, fed each entry of a paged load with its bodies before it is paged. */
+	readonly folds: LoadFolds | undefined;
 
-	constructor(filePath: string, currentVersion: number) {
+	constructor(filePath: string, currentVersion: number, options: { readonly fold?: boolean } = {}) {
 		this.filePath = filePath;
 		this.currentVersion = currentVersion;
+		this.folds = options.fold === false ? undefined : new LoadFolds();
 	}
 
 	get count(): number {
@@ -114,21 +118,13 @@ export class SessionFilePages implements SessionEntryPager {
 			return entry;
 		}
 		if (!this.pagingOn || !isObject(entry)) return entry;
+		this.folds?.add(entry);
 		const line: PagedLine = { id: entry.id, offset, length };
 		const cursor = text === undefined ? undefined : { text, bytes: length, char: 0, byte: 0 };
-		const record = entry as unknown as Record<string, unknown>;
-		let paged = false;
-		for (const [key, value] of Object.entries(record)) {
-			if (typeof value === "string") {
-				if (value.length < SESSION_PAGE_MIN_CHARS || STRUCTURAL_FIELDS.has(key)) continue;
-				record[key] = this.pageString([key], line, cursor === undefined ? undefined : locate(cursor, value, key));
-				paged = true;
-			} else if (isObject(value) && !isSystemPrompt(entry, key, value)) {
-				paged = this.pageStrings(value, [key], line, cursor) || paged;
-			}
-		}
-		if (paged) this.lines.set(entry.id, line);
-		return entry;
+		// Copy-on-write: the parsed entry stays whole for whatever a fold kept of it; the paged copy is the mirror's.
+		const paged = this.pageObject(entry, entry, [], line, cursor);
+		if (paged !== entry) this.lines.set(entry.id, line);
+		return paged;
 	}
 
 	/** One read session over the file: a handle, reused buffers, and at most one re-index. */
@@ -164,25 +160,34 @@ export class SessionFilePages implements SessionEntryPager {
 		return token;
 	}
 
-	private pageStrings(
-		value: Record<string, unknown>,
+	/** `value` with every long string paged, copied along the paths that changed; the same object when none did. */
+	private pageObject<T extends object>(
+		entry: FileEntry,
+		value: T,
 		path: readonly JsonKey[],
 		line: PagedLine,
 		cursor: LineCursor | undefined,
-	): boolean {
-		let paged = false;
+	): T {
+		const top = path.length === 0;
 		const list = Array.isArray(value);
+		let copy: Record<string, unknown> | undefined;
 		for (const [key, item] of Object.entries(value)) {
 			const at = list ? Number(key) : key;
-			if (typeof item === "string" && item.length >= SESSION_PAGE_MIN_CHARS) {
-				const slice = cursor === undefined ? undefined : locate(cursor, item, list ? undefined : key);
-				value[key] = this.pageString([...path, at], line, slice);
-				paged = true;
-			} else if (isObject(item)) {
-				paged = this.pageStrings(item, [...path, at], line, cursor) || paged;
+			let next: unknown = item;
+			if (typeof item === "string") {
+				if (item.length >= SESSION_PAGE_MIN_CHARS && !(top && STRUCTURAL_FIELDS.has(key))) {
+					const slice = cursor === undefined ? undefined : locate(cursor, item, list ? undefined : key);
+					next = this.pageString([...path, at], line, slice);
+				}
+			} else if (isObject(item) && !(top && isSystemPrompt(entry, key, item))) {
+				next = this.pageObject(entry, item, [...path, at], line, cursor);
+			}
+			if (next !== item) {
+				copy ??= (list ? [...(value as unknown[])] : { ...value }) as Record<string, unknown>;
+				copy[key] = next;
 			}
 		}
-		return paged;
+		return (copy ?? value) as T;
 	}
 }
 

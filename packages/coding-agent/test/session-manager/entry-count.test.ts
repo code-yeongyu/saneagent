@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../src/core/session-manager.ts";
@@ -43,9 +43,9 @@ describe("SessionManager entry count", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			// The trimmed mirror drops pre-compaction entries, but the full-history

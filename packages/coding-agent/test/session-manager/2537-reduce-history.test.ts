@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { makeTempDir } from "../../../../scripts/vitest-temp.ts";
 import type { HistoryReducer } from "../../src/core/session-history-reduce.ts";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../src/core/session-manager.ts";
@@ -35,9 +35,9 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 	beforeEach(() => {
 		dir = makeTempDir(join(tmpdir(), "s2537-reduce-"));
 		loads = 0;
-		restoreLoader = setSessionEntryLoaderForTesting((file) => {
+		restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loads++;
-			return loadEntriesFromFile(file);
+			return loadEntriesFromFileAsync(...args);
 		});
 	});
 
@@ -46,7 +46,7 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 	});
 
 	async function expectSameAsEntries(session: SessionManager, reducer: HistoryReducer<string[]>): Promise<void> {
-		const folded = [...await session.reduceHistory(reducer)];
+		const folded = [...(await session.reduceHistory(reducer))];
 		session.dropMaterializedCaches();
 		expect(folded).toEqual((await session.getEntries()).map((entry) => entry.id));
 		session.dropMaterializedCaches();
@@ -116,7 +116,7 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 		session.appendCustomEntry("boom");
 
 		armed = true;
-		expect(() => session.reduceHistory(reducer)).toThrow("reducer failed");
+		await expect(session.reduceHistory(reducer)).rejects.toThrow("reducer failed");
 		armed = false;
 
 		await expectSameAsEntries(session, reducer);

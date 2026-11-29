@@ -17,6 +17,7 @@ import { readLifecycleRuntimeFacts } from "./lifecycle-runtime-facts.ts";
 import { goalGuardAfter, type RunStopFacts } from "./lifecycle-stop.ts";
 import { wakeSourceItems } from "./lifecycle-wait-items.ts";
 import { primedHistory } from "./session-history-reduce.ts";
+import { SessionDisposedError } from "./session-read-errors.ts";
 import { SessionLifecycleController } from "./session-lifecycle.ts";
 import type { SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
@@ -181,7 +182,8 @@ export class LifecycleSessionBinding {
 		this.lastEndGuard =
 			guardStartLeafId === undefined
 				? undefined
-				: goalGuardAfter(await this.session.sessionManager.getBranch(), guardStartLeafId);
+				: // Guard records are small state entries appended in this run: the branch's structure answers (senpi#3968).
+					goalGuardAfter(this.session.sessionManager.getBranchStructure(), guardStartLeafId);
 		await this.refreshFacts();
 	}
 
@@ -195,7 +197,7 @@ export class LifecycleSessionBinding {
 		} catch (error) {
 			// A collector registered by an extension generation that a reload or session replacement
 			// retired reads through a stale ctx; the next session_start registers the live one.
-			if (error instanceof StaleExtensionContextError) return;
+			if (error instanceof StaleExtensionContextError || error instanceof SessionDisposedError) return;
 			throw error;
 		}
 		const goal = collected

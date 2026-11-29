@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	type SessionTreeNode,
 	setSessionEntryLoaderForTesting,
@@ -89,16 +89,18 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		expect(reopened.getLabel(early)).toBe("start");
 		expect(reopened.getSessionName()).toBe("long session");
 		expect(reopened.countCompactions()).toBe(1);
-		expect(textOf(((await reopened.getEntry(early)) as { message: AgentMessage }).message)).toBe(`early ${LARGE_TEXT}`);
+		expect(textOf(((await reopened.getEntry(early)) as { message: AgentMessage }).message)).toBe(
+			`early ${LARGE_TEXT}`,
+		);
 		expect(readFileSync(file, "utf8")).toBe(bytes);
 	});
 
 	it("answers the open's full-history reads from the load itself, and lets them go with the views", async () => {
 		const { file } = compactedSession();
 		let reads = 0;
-		const restore = setSessionEntryLoaderForTesting((path) => {
+		const restore = setSessionEntryLoaderForTesting((...args) => {
 			reads++;
-			return loadEntriesFromFile(path);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const reopened = SessionManager.open(file, dir);
@@ -118,9 +120,9 @@ describe("reopening a compacted session keeps only the latest compaction window 
 	it("labels a trimmed entry from the history the session already parsed, not a second parse", async () => {
 		const { early, file } = compactedSession();
 		let reads = 0;
-		const restore = setSessionEntryLoaderForTesting((path) => {
+		const restore = setSessionEntryLoaderForTesting((...args) => {
 			reads++;
-			return loadEntriesFromFile(path);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const reopened = SessionManager.open(file, dir);

@@ -428,11 +428,11 @@ describe("SessionManager append and tree traversal", () => {
 });
 
 describe("createBranchedSession", () => {
-	it("throws for non-existent entry", () => {
+	it("throws for non-existent entry", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage(userMsg("hello"));
 
-		expect(() => session.createBranchedSession("nonexistent")).toThrow("Entry nonexistent not found");
+		await expect(session.createBranchedSession("nonexistent")).rejects.toThrow("Entry nonexistent not found");
 	});
 
 	it("creates new session with path to specified leaf (in-memory)", async () => {

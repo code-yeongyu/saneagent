@@ -50,6 +50,53 @@ export function primedHistory<S>(history: PrimedHistory, reducer: HistoryReducer
 	return state;
 }
 
+/** One reducer folding a history as it is loaded, then handed to the session's reductions. */
+interface LoadFold {
+	add(entry: SessionEntry): void;
+	seed(reductions: HistoryReductions, generation: number, count: number): void;
+}
+
+const loadFoldFactories: (() => LoadFold)[] = [];
+
+function loadFold<S>(reducer: HistoryReducer<S>): LoadFold {
+	let state = reducer.initial();
+	return {
+		add: (entry) => {
+			state = reducer.add(state, entry);
+		},
+		seed: (reductions, generation, count) => reductions.seed(reducer, generation, count, state),
+	};
+}
+
+/**
+ * Registers reducers the session reads synchronously (`peekHistory`), to be folded while a session file loads (senpi#3968):
+ * the load sees every entry with its bodies once, so they answer right after an open without a read of their own.
+ */
+export function foldAtLoad<T extends unknown[]>(...reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> }): void {
+	for (const reducer of reducers) loadFoldFactories.push(() => loadFold(reducer));
+}
+
+/** The registered folds for one load; `seed` hands their states to the loaded session's reductions. */
+export class LoadFolds {
+	private readonly folds = loadFoldFactories.map((create) => create());
+	private failed = false;
+
+	add(entry: SessionEntry): void {
+		if (this.failed) return;
+		try {
+			for (const fold of this.folds) fold.add(entry);
+		} catch {
+			// A reducer that throws on this history is folded again by its first awaited read, like any cold fold.
+			this.failed = true;
+		}
+	}
+
+	seed(reductions: HistoryReductions, generation: number, count: number): void {
+		if (this.failed) return;
+		for (const fold of this.folds) fold.seed(reductions, generation, count);
+	}
+}
+
 interface Reduction {
 	readonly generation: number;
 	readonly count: number;
@@ -85,7 +132,7 @@ export class HistoryReductions {
 	 * Folds every reducer `peek` cannot answer in one pass over the history (one read of each body for all of them), so a
 	 * session that reads several folds synchronously primes them with a single read.
 	 */
-	async prime<T extends unknown[]>(
+	async prime<T extends readonly unknown[]>(
 		reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> },
 		signal?: AbortSignal,
 	): Promise<void> {
@@ -151,6 +198,11 @@ export class HistoryReductions {
 			this.reductions.delete(reducer);
 			throw error;
 		}
+	}
+
+	/** Takes a fold the session computed while its history loaded, as if `reduce` had folded it. */
+	seed<S>(reducer: HistoryReducer<S>, generation: number, count: number, state: S): void {
+		this.store(reducer, generation, count, state);
 	}
 
 	private store<S>(reducer: HistoryReducer<S>, generation: number, count: number, state: S): S {

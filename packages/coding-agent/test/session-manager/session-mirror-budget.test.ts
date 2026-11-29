@@ -3,7 +3,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../src/core/session-manager.ts";
@@ -59,9 +59,9 @@ describe("SessionManager resident mirror", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			expect((await session.getEntries()).map((entry) => entry.type)).toEqual([
@@ -72,12 +72,7 @@ describe("SessionManager resident mirror", () => {
 			]);
 			// The first full read after the trim is kept and reused, and entries appended since still appear.
 			const laterId = session.appendMessage(userMsg("later"));
-			expect(
-				(await session
-					.getEntries())
-					.map((entry) => entry.id)
-					.at(-1),
-			).toBe(laterId);
+			expect((await session.getEntries()).map((entry) => entry.id).at(-1)).toBe(laterId);
 			expect(await session.getEntries()).toHaveLength(5);
 			expect(loadCount).toBe(1);
 			await session.buildSessionContext();
@@ -96,9 +91,9 @@ describe("SessionManager resident mirror", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			await session.buildContextEntries();
@@ -123,9 +118,9 @@ describe("SessionManager resident mirror", () => {
 		}
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const entries = await session.getEntries();
@@ -209,8 +204,7 @@ describe("SessionManager resident mirror", () => {
 		const reopened = SessionManager.open(sessionFile, tempDir);
 
 		expect(existsSync(staleBlob)).toBe(false);
-		const payloads = (await reopened
-			.getEntries())
+		const payloads = (await reopened.getEntries())
 			.filter((entry) => entry.type === "custom")
 			.map((entry) => (entry.data as { payload: string }).payload);
 		expect(payloads).toHaveLength(70);
@@ -234,8 +228,7 @@ describe("SessionManager resident mirror", () => {
 
 		expect(existsSync(blobsDir)).toBe(true);
 		expect(
-			(await session
-				.getEntries())
+			(await session.getEntries())
 				.filter((entry) => entry.type === "custom")
 				.map((entry) => (entry.data as { payload: string }).payload),
 		).toHaveLength(70);
