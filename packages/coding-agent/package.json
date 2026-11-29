@@ -145,6 +145,14 @@
 			"types": "./dist/contracts/credential-accounts.d.ts",
 			"import": "./dist/bundle/credential-accounts.js"
 		},
+		"./cli-routing": {
+			"types": "./dist/contracts/cli-routing.d.ts",
+			"import": "./dist/bundle/cli-routing.js"
+		},
+		"./host-launch": {
+			"types": "./dist/contracts/host-launch.d.ts",
+			"import": "./dist/bundle/host-launch.js"
+		},
 		"./runtime-manifest.json": {
 			"default": "./dist/bundle/runtime-manifest.json"
 		}

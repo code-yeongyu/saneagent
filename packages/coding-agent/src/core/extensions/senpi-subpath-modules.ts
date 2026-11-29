@@ -1,4 +1,6 @@
 import * as config from "../../config.ts";
+import * as cliRouting from "../../contracts/cli-routing.ts";
+import * as hostLaunch from "../../contracts/host-launch.ts";
 import * as credentialAccounts from "../../contracts/credential-accounts.ts";
 import * as extensionHost from "../../contracts/extension-host.ts";
 import * as hookState from "../../contracts/hook-state.ts";
@@ -33,12 +35,14 @@ import * as promptPresets from "./builtin/prompt-preset/public.ts";
  * `.` is the loader's own `index.ts` entry.
  */
 export const SENPI_SUBPATH_MODULES: Record<string, Record<string, unknown>> = {
+	"@code-yeongyu/senpi/cli-routing": cliRouting,
 	"@code-yeongyu/senpi/config": config,
 	"@code-yeongyu/senpi/credential-accounts": credentialAccounts,
 	"@code-yeongyu/senpi/engine-trust": engineTrust,
 	"@code-yeongyu/senpi/engine": engine,
 	"@code-yeongyu/senpi/extension-host": extensionHost,
 	"@code-yeongyu/senpi/hook-state": hookState,
+	"@code-yeongyu/senpi/host-launch": hostLaunch,
 	"@code-yeongyu/senpi/host-probe": hostProbe,
 	"@code-yeongyu/senpi/kill-guard": killGuard,
 	"@code-yeongyu/senpi/mcp-env-grants": mcpEnvGrants,
