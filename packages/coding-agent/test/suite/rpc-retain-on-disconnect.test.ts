@@ -140,8 +140,6 @@ it("parks a retained detached session at the idle window and reopens it by path"
 	// When: the idle-eviction window elapses with the session detached.
 	host.clock.now += 1_500;
 	await vi.advanceTimersByTimeAsync(1_500);
-	// The idle sweep checks transcript directories off the host thread (senpi#4565): wait for the pass the timer started.
-	await host.router.sweepIdleSessions();
 
 	// Then: retention does not exempt it from eviction, and its path reopens.
 	expect(await host.list()).toEqual([]);
@@ -218,7 +216,8 @@ it.each(["get_state", "memory_report"])(
 		// When: a detached observation is routed just before the deadline.
 		host.registry.getForCommand(row.sessionId, command);
 		host.clock.now = 1_000;
-		await host.router.sweepIdleSessions();
+		// The idle verdict is taken synchronously at the sweep's tick; only the orphan check behind it is async.
+		void host.router.sweepIdleSessions();
 
 		// Then: the observation has not extended the isolate's lifetime, and the close event names it.
 		expect(entry.state).toBe("closing");

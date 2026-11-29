@@ -117,11 +117,21 @@ export function parkForHandoff(
  * call directly.
  */
 export function sweepIdleSessions(host: RouterContext): Promise<void> {
+	// Idle verdicts and the empty-host window read no filesystem: they are taken now, at this tick's own time.
+	sweepIdleSessionsWith(host, () => false);
 	if (host.idleSweep) return host.idleSweep;
 	const sweep = (async () => {
-		// Whether a transcript directory is gone is checked off the host thread (senpi#4565).
+		// Whether a transcript directory is gone is checked off the host thread (senpi#4565); a session found
+		// orphaned is evicted as soon as that answer lands.
 		const removed = await removedSessionDirectories(openSessionFiles(host));
-		sweepIdleSessionsWith(host, sessionDirectoryRemovedIn(removed));
+		const orphaned = selectSweepEvictions(
+			host.registry,
+			host.idleNow(),
+			Number.POSITIVE_INFINITY,
+			() => false,
+			sessionDirectoryRemovedIn(removed),
+		).orphaned;
+		for (const sessionId of orphaned) void evictIdleSession(host, sessionId, "session_dir_removed");
 	})().finally(() => {
 		host.idleSweep = undefined;
 	});
