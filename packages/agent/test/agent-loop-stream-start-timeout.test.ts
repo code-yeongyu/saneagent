@@ -176,23 +176,42 @@ describe("agent loop stream-start timeout", () => {
 		expect(String(requestSignal?.reason)).toContain("Provider stream start timed out after 20ms");
 	});
 
-	it("stops applying the start bound once the first event arrived", async () => {
-		const config: AgentLoopConfig = {
-			model: createModel(),
-			convertToLlm: identityConverter,
-			streamStartTimeoutMs: 20,
+	for (const { name, start, timeoutMs, createStream } of [
+		{
+			name: "stops applying the start bound once the first event arrived",
+			start: { streamStartTimeoutMs: 20 },
 			timeoutMs: 60,
-		};
+			createStream: () => new StartThenHangStream(),
+		},
+		{
+			name: "keeps today's idle-only behavior when streamStartTimeoutMs is unset",
+			start: {},
+			timeoutMs: 20,
+			createStream: () => new NeverStartingStream(),
+		},
+		{
+			name: "ignores non-positive start bounds",
+			start: { streamStartTimeoutMs: 0 },
+			timeoutMs: 20,
+			createStream: () => new NeverStartingStream(),
+		},
+	]) {
+		it(name, async () => {
+			const config: AgentLoopConfig = {
+				model: createModel(),
+				convertToLlm: identityConverter,
+				...start,
+				timeoutMs,
+			};
 
-		const stream = agentLoop([createUserMessage("Hello")], createContext(), config, undefined, () => {
-			return new StartThenHangStream();
+			const stream = agentLoop([createUserMessage("Hello")], createContext(), config, undefined, createStream);
+
+			const { messages } = await collectAgentEvents(stream);
+			const assistantMessage = findAssistant(messages);
+			expect(assistantMessage?.stopReason).toBe("error");
+			expect(assistantMessage?.errorMessage).toBe(`Idle timeout waiting for provider stream after ${timeoutMs}ms`);
 		});
-
-		const { messages } = await collectAgentEvents(stream);
-		const assistantMessage = findAssistant(messages);
-		expect(assistantMessage?.stopReason).toBe("error");
-		expect(assistantMessage?.errorMessage).toBe("Idle timeout waiting for provider stream after 60ms");
-	});
+	}
 
 	it("lets slow-but-alive streams finish despite gaps above the start bound", async () => {
 		const config: AgentLoopConfig = {
@@ -210,40 +229,5 @@ describe("agent loop stream-start timeout", () => {
 		const assistantMessage = findAssistant(messages);
 		expect(assistantMessage?.stopReason).toBe("stop");
 		expect(assistantMessage?.errorMessage).toBeUndefined();
-	});
-
-	it("keeps today's idle-only behavior when streamStartTimeoutMs is unset", async () => {
-		const config: AgentLoopConfig = {
-			model: createModel(),
-			convertToLlm: identityConverter,
-			timeoutMs: 20,
-		};
-
-		const stream = agentLoop([createUserMessage("Hello")], createContext(), config, undefined, () => {
-			return new NeverStartingStream();
-		});
-
-		const { messages } = await collectAgentEvents(stream);
-		const assistantMessage = findAssistant(messages);
-		expect(assistantMessage?.stopReason).toBe("error");
-		expect(assistantMessage?.errorMessage).toBe("Idle timeout waiting for provider stream after 20ms");
-	});
-
-	it("ignores non-positive start bounds", async () => {
-		const config: AgentLoopConfig = {
-			model: createModel(),
-			convertToLlm: identityConverter,
-			streamStartTimeoutMs: 0,
-			timeoutMs: 20,
-		};
-
-		const stream = agentLoop([createUserMessage("Hello")], createContext(), config, undefined, () => {
-			return new NeverStartingStream();
-		});
-
-		const { messages } = await collectAgentEvents(stream);
-		const assistantMessage = findAssistant(messages);
-		expect(assistantMessage?.stopReason).toBe("error");
-		expect(assistantMessage?.errorMessage).toBe("Idle timeout waiting for provider stream after 20ms");
 	});
 });
