@@ -516,8 +516,18 @@ type RenderSessionItem =
  */
 const queuedUiUpdates = new WeakMap<object, Promise<void>>();
 
+/** The session the update reads was closed (disposed, or its extension generation retired) while it waited. */
+function isClosedSessionError(error: unknown): boolean {
+	return (
+		error instanceof Error && (error.name === "SessionDisposedError" || error.name === "StaleExtensionContextError")
+	);
+}
+
 function applyInOrder(owner: object, update: () => Promise<void>): Promise<void> {
-	const applied = (queuedUiUpdates.get(owner) ?? Promise.resolve()).then(update);
+	const applied = (queuedUiUpdates.get(owner) ?? Promise.resolve()).then(update).catch((error: unknown) => {
+		// Nothing is left to render for a session that closed during the update's read; any other failure propagates.
+		if (!isClosedSessionError(error)) throw error;
+	});
 	// The next update waits for this one to settle either way; the caller still observes this one's failure.
 	queuedUiUpdates.set(
 		owner,
