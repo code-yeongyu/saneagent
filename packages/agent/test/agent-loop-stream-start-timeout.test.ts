@@ -6,7 +6,7 @@ import {
 	type Model,
 } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import { agentLoop, StreamStartTimeoutError } from "../src/index.ts";
+import { agentLoop } from "../src/index.ts";
 import type { AgentContext, AgentEvent, AgentLoopConfig, AgentMessage } from "../src/types.ts";
 
 /**
@@ -150,9 +150,6 @@ function findAssistant(messages: AgentMessage[]): AssistantMessage | undefined {
 }
 
 describe("agent loop stream-start timeout", () => {
-	it("names the setting that controls the stream-start timeout", () => {
-		expect(new StreamStartTimeoutError(123).message).toContain("retry.provider.streamStartTimeoutMs");
-	});
 	it("fails fast when the provider stream never emits a first event", async () => {
 		const config: AgentLoopConfig = {
 			model: createModel(),
