@@ -12,6 +12,11 @@ import type {
 } from "../../src/index.ts";
 import { createRuntimeFixture } from "./agent-session-runtime-support.ts";
 
+function defined<T>(value: T | undefined, what: string): T {
+	if (value === undefined) throw new Error(`${what} is undefined`);
+	return value;
+}
+
 type RecordedSessionEvent =
 	| SessionBeforeSwitchEvent
 	| SessionBeforeForkEvent
@@ -69,7 +74,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 
 		events.length = 0;
 
-		const switchResult = await runtime.switchSession(originalSessionFile!);
+		const switchResult = await runtime.switchSession(defined(originalSessionFile, "original session file"));
 		expect(switchResult.cancelled).toBe(false);
 		await runtime.session.bindExtensions({});
 		expect(events).toEqual([
@@ -119,7 +124,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 		otherSession.appendMessage({ role: "user", content: [{ type: "text", text: "other" }], timestamp: Date.now() });
 		const otherSessionFile = otherSession.getSessionFile();
 		cancelReason = "resume";
-		const resumeResult = await runtime.switchSession(otherSessionFile!);
+		const resumeResult = await runtime.switchSession(defined(otherSessionFile, "other session file"));
 		expect(resumeResult.cancelled).toBe(true);
 		expect(runtime.session.sessionFile).toBe(originalSessionFile);
 		expect(events).toEqual([
@@ -148,7 +153,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 
 		events.length = 0;
 		await runtime.session.prompt("hello");
-		const userMessage = (await runtime.session.getUserMessagesForForking())[0]!;
+		const userMessage = defined((await runtime.session.getUserMessagesForForking())[0], "first forkable user message");
 		const previousSessionFile = runtime.session.sessionFile;
 
 		const successResult = await runtime.fork(userMessage.entryId);
@@ -165,7 +170,7 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 			},
 			{ type: "session_start", reason: "fork", previousSessionFile },
 		]);
-		const sessionFileName = parse(runtime.session.sessionFile!).name;
+		const sessionFileName = parse(defined(runtime.session.sessionFile, "forked session file")).name;
 		expect(sessionFileName.endsWith(`_${runtime.session.sessionId}`)).toBe(true);
 
 		events.length = 0;
