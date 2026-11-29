@@ -69,7 +69,7 @@ export default function askUserExtension(pi: ExtensionAPI): void {
 		// The runner skips it once this session is retired and reports its rejection.
 		const recover = () => resumeDanglingQuestion(pi, event, ctx);
 		if (ctx.afterSessionStart) ctx.afterSessionStart(recover);
-		else void recover();
+		else await recover();
 	});
 	pi.on("model_select", async (event, ctx) => {
 		sync(ctx, event.model);
