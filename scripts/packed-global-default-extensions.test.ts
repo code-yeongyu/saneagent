@@ -72,23 +72,29 @@ function loadedExtensions(runtime: "node" | "bun") {
 	return { agentDir, loaded: loadedSchema.parse(JSON.parse(lines[lines.length - 1] ?? "")) };
 }
 
+const runtimes = ["node", "bun"] as const;
+const loadedByRuntime = new Map<(typeof runtimes)[number], ReturnType<typeof loadedExtensions>>();
+
 beforeAll(() => {
 	const build = spawnSync("node", ["scripts/build-coding-agent-bundle.mjs"], { cwd: repo, encoding: "utf8", timeout: 120_000 });
 	expect(build.status, build.stderr).toBe(0);
 	packageRoot = installPackedPackage();
-}, 300_000);
+	for (const runtime of runtimes) loadedByRuntime.set(runtime, loadedExtensions(runtime));
+}, 420_000);
 
 afterAll(() => {
 	if (root !== undefined) rmSync(root, { recursive: true, force: true });
 });
 
-describe.each(["node", "bun"] as const)("a packed install under %s", (runtime) => {
+describe.each(runtimes)("a packed install under %s", (runtime) => {
 	test("loads every global default extension", () => {
-		const { agentDir, loaded } = loadedExtensions(runtime);
+		const result = loadedByRuntime.get(runtime);
+		if (result === undefined) throw new Error(`no load result for ${runtime}`);
+		const { agentDir, loaded } = result;
 
 		expect(loaded.errors).toEqual([]);
 		for (const id of GLOBAL_DEFAULTS) {
 			expect(loaded.extensions).toContain(join(agentDir, "extensions", `${id}.js`));
 		}
-	}, 120_000);
+	});
 });
