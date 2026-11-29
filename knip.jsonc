@@ -1102,8 +1102,8 @@
       "packages/coding-agent/src/modes/rpc/client-admission-record.ts": ["isHostMintedId"],
       // pre-existing at origin main aceb1cc1d9: unused exports UNLOAD_SESSION_CAPABILITY, SUBSCRIPTION_LIMITS_CAPABILITY, RESOLVE_PATH_CAPABILITY
       "packages/coding-agent/src/modes/rpc/host-capabilities.ts": ["RESOLVE_PATH_CAPABILITY", "SUBSCRIPTION_LIMITS_CAPABILITY", "UNLOAD_SESSION_CAPABILITY"],
-      // pre-existing at origin main aceb1cc1d9: unused exports readHostHolder, publicEndpointAccepts
-      "packages/coding-agent/src/modes/rpc/host-ensure-liveness.ts": ["publicEndpointAccepts", "readHostHolder"],
+      // pre-existing at origin main aceb1cc1d9: unused export readHostHolder
+      "packages/coding-agent/src/modes/rpc/host-ensure-liveness.ts": ["readHostHolder"],
       // pre-existing at origin main aceb1cc1d9: unused exports GC_SKIP_MAX_BACKOFF_MS
       "packages/coding-agent/src/modes/rpc/host-gc-pass-marker.ts": ["GC_SKIP_MAX_BACKOFF_MS"],
       // pre-existing at origin main aceb1cc1d9: unused exports handoverWire
