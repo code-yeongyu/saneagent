@@ -1546,6 +1546,7 @@ export class SessionManager {
 				? null
 				: { source: this.fileEntries, length: this.fileEntries.length, entries: loadedHistory, pages: this.pages };
 		this._seedLoadFolds(loadedHistory);
+		this.pages?.endLoad();
 		this.mutationCount++;
 		this.flushed = true;
 		this.ownedHeaderFile = undefined;
@@ -1687,7 +1688,9 @@ export class SessionManager {
 		this.mirrorTrimmed = true;
 		this.fileEntries = tail.retained;
 		this.verbatimFromCount = history.length - tail.windowLength;
-		return history;
+		// Entries outside the window are read only through a whole-history read, which fills them from the file.
+		const pages = this.pages;
+		return pages?.paging ? history.map((entry) => (this.trimmedIds.has(entry.id) ? pages.stub(entry) : entry)) : history;
 	}
 
 	private _buildIndex(): void {
@@ -3140,9 +3143,11 @@ export class SessionManager {
 			const pages = pagerFor(sessionFile, { fold: false });
 			reader.include(pages);
 			const loaded = await reader.guard(sessionEntryLoader(sessionFile, new EventLoopSlicer(), false, pages));
+			// Read only to answer this and later whole-history reads, which fill every entry from its line: stubs suffice.
 			const history = loaded
 				.filter((entry): entry is SessionEntry => entry.type !== "session")
-				.map((entry) => this.callKeys.strip(entry));
+				.map((entry) => pages.stub(this.callKeys.strip(entry)));
+			pages.endLoad();
 			// Kept for the next full-history read only when it is the history of the mirror as it still is, and holds no
 			// body (a file below the current version is parsed whole). A fold keeps nothing (senpi#2537): its later calls
 			// fold only the appended entries.
@@ -3205,6 +3210,7 @@ export class SessionManager {
 					}
 					return found;
 				},
+				strip: (entry) => this.callKeys.strip(entry),
 				bind: (entry) => this._bindMessagePositions([entry]),
 			},
 			signal === undefined ? this.disposal.signal : AbortSignal.any([this.disposal.signal, signal]),

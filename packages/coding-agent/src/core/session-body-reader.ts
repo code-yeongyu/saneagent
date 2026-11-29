@@ -6,8 +6,9 @@
  * returns; the caller owns what it gets.
  */
 import { PAGE_ID_MARK, RESIDENT_STRING_PREFIX, type ResidentStringStore } from "./session-resident-store.ts";
+import { overlaySkeleton } from "./session-history-stub.ts";
 import { pageTokenOf, type SessionFilePages, type SessionPageFile } from "./session-file-pages.ts";
-import type { SessionEntry } from "./session-manager.ts";
+import type { FileEntry, SessionEntry } from "./session-manager.ts";
 import { SessionTranscriptUnreadableError } from "./session-read-errors.ts";
 
 export interface SessionBodySource {
@@ -16,6 +17,8 @@ export interface SessionBodySource {
 	readonly pagers: readonly SessionFilePages[];
 	/** The persisted entries for `ids`, parsed from the file whole: the recovery for a string gone from the store. */
 	readonly recover: (ids: ReadonlySet<string>, signal: AbortSignal) => Promise<ReadonlyMap<string, SessionEntry>>;
+	/** A line parsed from the file, with what loading takes out of every entry taken out (its call keys). */
+	readonly strip: (entry: FileEntry) => FileEntry;
 	/** Records a materialized entry's runtime identity (its message's append position). */
 	readonly bind: (entry: SessionEntry) => void;
 }
@@ -44,7 +47,7 @@ function collectTokens(value: unknown, into: Map<string, Set<number>>): boolean 
 	if (typeof value === "string") {
 		if (!value.startsWith(RESIDENT_STRING_PREFIX)) return false;
 		const token = pageTokenOf(value);
-		if (token !== undefined) {
+		if (token !== undefined && !token.line) {
 			const indexes = into.get(token.pager) ?? new Set<number>();
 			indexes.add(token.index);
 			into.set(token.pager, indexes);
@@ -55,6 +58,14 @@ function collectTokens(value: unknown, into: Map<string, Set<number>>): boolean 
 	let tokened = false;
 	for (const item of Object.values(value)) tokened = collectTokens(item, into) || tokened;
 	return tokened;
+}
+
+/** The line token a history stub holds (senpi#7746), if `entry` is one. */
+function lineTokenOf(entry: SessionEntry): string | undefined {
+	for (const value of Object.values(entry)) {
+		if (typeof value === "string" && pageTokenOf(value)?.line === true) return value;
+	}
+	return undefined;
 }
 
 export class SessionBodyReader {
@@ -89,22 +100,25 @@ export class SessionBodyReader {
 	/** The entries with every token resolved, in order; one batch of page reads for all of them. */
 	async materialize<T extends SessionEntry>(entries: readonly T[]): Promise<T[]> {
 		this.signal.throwIfAborted();
+		const stubLines = await this.readStubLines(entries);
 		const wanted = new Map<string, Set<number>>();
 		const tokened = new Set<SessionEntry>();
-		for (const entry of entries) if (collectTokens(entry, wanted)) tokened.add(entry);
+		for (const entry of entries) if (!stubLines.has(entry) && collectTokens(entry, wanted)) tokened.add(entry);
 		const bodies = await this.readPages(wanted, entries[0]?.id ?? "unknown");
 		const missing = new Set<string>();
 		// An entry without any token is returned as loaded, never copied: a copy would drop what JSON cannot carry
 		// (a v1 array line's migration ids) and costs a walk of the whole entry.
-		const materialized = entries.map((entry) =>
-			!tokened.has(entry)
+		const materialized = entries.map((entry) => {
+			const stub = stubLines.get(entry);
+			if (stub !== undefined) return overlaySkeleton(entry, this.source.strip(stub.line), stub.token);
+			return !tokened.has(entry)
 				? entry
 				: this.source.residentStore.materialize(entry, (id) => {
 						if (id.startsWith(PAGE_ID_MARK)) return bodies.get(`${RESIDENT_STRING_PREFIX}${id}`);
 						missing.add(entry.id);
 						return undefined;
-					}),
-		);
+					});
+		});
 		const recovered =
 			missing.size > 0 ? await abortable(this.source.recover(missing, this.signal), this.signal) : undefined;
 		this.signal.throwIfAborted();
@@ -115,6 +129,36 @@ export class SessionBodyReader {
 			this.source.bind(result);
 			return result;
 		});
+	}
+
+	/** The lines of the history stubs among `entries` (senpi#7746), read in one batch per index. */
+	private async readStubLines(
+		entries: readonly SessionEntry[],
+	): Promise<Map<SessionEntry, { readonly line: FileEntry; readonly token: string }>> {
+		const stubs = new Map<SessionEntry, { readonly pager: string; readonly index: number; readonly token: string }>();
+		const wanted = new Map<string, Set<number>>();
+		for (const entry of entries) {
+			const token = lineTokenOf(entry);
+			const parsed = token === undefined ? undefined : pageTokenOf(token);
+			if (token === undefined || parsed === undefined) continue;
+			stubs.set(entry, { pager: parsed.pager, index: parsed.index, token });
+			wanted.set(parsed.pager, (wanted.get(parsed.pager) ?? new Set<number>()).add(parsed.index));
+		}
+		const lines = new Map<string, Map<number, FileEntry>>();
+		for (const [key, indexes] of wanted) {
+			const pager = this.pagers.find((candidate) => candidate.key === key);
+			const firstId = [...stubs.entries()].find(([, stub]) => stub.pager === key)?.[0].id ?? "unknown";
+			if (pager === undefined) throw new SessionTranscriptUnreadableError(firstId);
+			const file = await abortable(this.fileOf(pager, firstId), this.signal);
+			lines.set(key, await abortable(file.readLines([...indexes]), this.signal));
+		}
+		const found = new Map<SessionEntry, { readonly line: FileEntry; readonly token: string }>();
+		for (const [entry, stub] of stubs) {
+			const line = lines.get(stub.pager)?.get(stub.index);
+			if (line === undefined) throw new SessionTranscriptUnreadableError(entry.id);
+			found.set(entry, { line, token: stub.token });
+		}
+		return found;
 	}
 
 	async close(): Promise<void> {

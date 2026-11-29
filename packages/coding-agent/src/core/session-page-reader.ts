@@ -37,6 +37,11 @@ export interface Page {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
+/** Lines whose gap is at most this many bytes share one read (`readLines`). */
+const MAX_READ_GAP = 64 * 1024;
+/** One `readLines` read covers at most this many bytes, unless a single line is longer. */
+const MAX_READ_SPAN = 4 * 1024 * 1024;
+
 /** One handle and two reused buffers for a whole page-in: a buffer per body left the allocator holding their total. */
 export class SessionPageReader {
 	private readonly handle: FileHandle;
@@ -64,6 +69,39 @@ export class SessionPageReader {
 			value = value[key];
 		}
 		return typeof value === "string" ? value : undefined;
+	}
+
+	/**
+	 * Each line's entry as the file holds it now (senpi#7746); a line that is no longer that entry is absent. Lines close
+	 * together are read in one call, so a whole-history read costs a few large reads, not one per entry.
+	 */
+	async readLines(lines: readonly PagedLine[]): Promise<Map<PagedLine, FileEntry>> {
+		const sorted = [...lines].sort((left, right) => left.offset - right.offset);
+		const entries = new Map<PagedLine, FileEntry>();
+		for (let first = 0; first < sorted.length;) {
+			const start = sorted[first]?.offset ?? 0;
+			let last = first;
+			let end = start + (sorted[first]?.length ?? 0);
+			for (let next = sorted[last + 1]; next !== undefined; next = sorted[last + 1]) {
+				const nextEnd = Math.max(end, next.offset + next.length);
+				if (next.offset - end > MAX_READ_GAP || nextEnd - start > MAX_READ_SPAN) break;
+				end = nextEnd;
+				last++;
+			}
+			if (this.scratch.length < end - start)
+				this.scratch = Buffer.allocUnsafe(Math.max(end - start, this.scratch.length * 2));
+			const span = this.scratch.subarray(0, end - start);
+			const { bytesRead } = await this.handle.read(span, 0, span.length, start);
+			for (let index = first; index <= last; index++) {
+				const line = sorted[index];
+				if (line === undefined || bytesRead !== span.length) continue;
+				const at = line.offset - start;
+				const entry = parseSessionEntryLine(span.toString("utf8", at, at + line.length));
+				if (entry !== null && entry.type !== "session" && entry.id === line.id) entries.set(line, entry);
+			}
+			first = last + 1;
+		}
+		return entries;
 	}
 
 	/** Every line's id and byte range as the file holds them now, for lines whose id appears exactly once. */

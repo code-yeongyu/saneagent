@@ -15,6 +15,7 @@
  */
 import { open } from "node:fs/promises";
 import type { SessionEntryPager } from "./session-entry-file.ts";
+import { historyStub } from "./session-history-stub.ts";
 import { LoadFolds } from "./session-history-reduce.ts";
 import type { FileEntry } from "./session-manager.ts";
 import { type JsonKey, type Page, type PagedLine, SessionPageReader, type Slice } from "./session-page-reader.ts";
@@ -24,6 +25,7 @@ import { PAGE_ID_MARK, RESIDENT_STRING_PREFIX } from "./session-resident-store.t
 /** A string this long or longer stays on disk and is read back by range when materialized. */
 const SESSION_PAGE_MIN_CHARS = 1024;
 const PAGE_TOKEN_PREFIX = `${RESIDENT_STRING_PREFIX}${PAGE_ID_MARK}`;
+const LINE_MARK = "L";
 /** Top-level fields the session reads structurally, from the token-bearing form; they are never paged. */
 const STRUCTURAL_FIELDS: ReadonlySet<string> = new Set([
 	"type",
@@ -40,13 +42,19 @@ const STRUCTURAL_FIELDS: ReadonlySet<string> = new Set([
 
 let nextPagerKey = 0;
 
-/** The pager and page index a page token names, or undefined when `text` is not a page token. */
-export function pageTokenOf(text: string): { readonly pager: string; readonly index: number } | undefined {
+/**
+ * The pager and index a page token names, or undefined when `text` is not a page token. A line token (`line`) names a
+ * whole entry's line, which a history stub stands for (senpi#7746); any other names one paged string.
+ */
+export function pageTokenOf(
+	text: string,
+): { readonly pager: string; readonly index: number; readonly line: boolean } | undefined {
 	if (!text.startsWith(PAGE_TOKEN_PREFIX)) return undefined;
 	const id = text.slice(PAGE_TOKEN_PREFIX.length);
 	const dot = id.indexOf(".");
 	if (dot <= 0) return undefined;
-	return { pager: id.slice(0, dot), index: Number(id.slice(dot + 1)) };
+	const line = id[dot + 1] === LINE_MARK;
+	return { pager: id.slice(0, dot), index: Number(id.slice(dot + (line ? 2 : 1))), line };
 }
 
 /** A walk over one line's text in serialization order: the next paged string is searched from `char` on. */
@@ -87,6 +95,12 @@ export class SessionFilePages implements SessionEntryPager {
 	private readonly currentVersion: number;
 	private readonly pages: Page[] = [];
 	private readonly lines = new Map<string, PagedLine>();
+	// Every loaded entry's line, by line index (senpi#7746): parallel arrays, so the index costs no object per entry.
+	private readonly lineIds: string[] = [];
+	private readonly lineOffsets: number[] = [];
+	private readonly lineLengths: number[] = [];
+	// Each loaded entry's line index, held only until the load ends: a history the load trims becomes stubs (`stub`).
+	private readonly loadLines = new Map<FileEntry, number>();
 	// Only a current-version header turns paging on: an older file is migrated in memory, so its lines differ.
 	private pagingOn = false;
 	private lineParses = 0;
@@ -119,12 +133,41 @@ export class SessionFilePages implements SessionEntryPager {
 		}
 		if (!this.pagingOn || !isObject(entry)) return entry;
 		this.folds?.add(entry);
+		const lineIndex = this.recordLine(entry, offset, length);
 		const line: PagedLine = { id: entry.id, offset, length };
 		const cursor = text === undefined ? undefined : { text, bytes: length, char: 0, byte: 0 };
 		// Copy-on-write: the parsed entry stays whole for whatever a fold kept of it; the paged copy is the mirror's.
 		const paged = this.pageObject(entry, entry, [], line, cursor);
 		if (paged !== entry) this.lines.set(entry.id, line);
+		if (lineIndex !== undefined) this.loadLines.set(paged, lineIndex);
 		return paged;
+	}
+
+	/** An entry of this load reduced to its history stub (`historyStub`); any other entry as it is. */
+	stub<T extends FileEntry>(entry: T): T {
+		const index = this.loadLines.get(entry);
+		return index === undefined ? entry : historyStub(entry, `${PAGE_TOKEN_PREFIX}${this.key}.${LINE_MARK}${index}`);
+	}
+
+	/** Ends the load: its entries' line indexes are no longer held beside them. */
+	endLoad(): void {
+		this.loadLines.clear();
+	}
+
+	/** The line a line index names, as recorded now (a length of 0 marks a line the file no longer holds). */
+	lineAt(index: number): PagedLine | undefined {
+		const id = this.lineIds[index];
+		return id === undefined
+			? undefined
+			: { id, offset: this.lineOffsets[index] ?? 0, length: this.lineLengths[index] ?? 0 };
+	}
+
+	private recordLine(entry: FileEntry, offset: number, length: number): number | undefined {
+		if (Array.isArray(entry) || !("id" in entry) || typeof entry.id !== "string") return undefined;
+		this.lineIds.push(entry.id);
+		this.lineOffsets.push(offset);
+		this.lineLengths.push(length);
+		return this.lineIds.length - 1;
 	}
 
 	/** One read session over the file: a handle, reused buffers, and at most one re-index. */
@@ -138,7 +181,12 @@ export class SessionFilePages implements SessionEntryPager {
 
 	/** Records every paged line's range again; an id the file no longer holds exactly once stops resolving. */
 	async reindex(reader: SessionPageReader): Promise<void> {
-		const ranges = await reader.lineRanges(new Set(this.lines.keys()));
+		const ranges = await reader.lineRanges(new Set([...this.lines.keys(), ...this.lineIds]));
+		for (const [index, id] of this.lineIds.entries()) {
+			const [offset, length] = ranges.get(id) ?? [0, 0];
+			this.lineOffsets[index] = offset;
+			this.lineLengths[index] = length;
+		}
 		for (const [id, line] of this.lines) {
 			const range = ranges.get(id);
 			if (range === undefined) {
@@ -220,6 +268,40 @@ export class SessionPageFile {
 		const lost = missing[0];
 		if (lost !== undefined) throw new SessionTranscriptUnreadableError(this.pages.pageAt(lost)?.line.id ?? "unknown");
 		return bodies;
+	}
+
+	/**
+	 * The entries the line indexes name (history stubs, senpi#7746), parsed from the file in file order; re-indexes once
+	 * like `read`, then rejects with `SessionTranscriptUnreadableError`.
+	 */
+	async readLines(indexes: readonly number[]): Promise<Map<number, FileEntry>> {
+		const entries = new Map<number, FileEntry>();
+		let missing = await this.readLinesInto([...new Set(indexes)], entries);
+		if (missing.length > 0 && !this.reindexed) {
+			this.reindexed = true;
+			await this.pages.reindex(this.reader);
+			missing = await this.readLinesInto(missing, entries);
+		}
+		const lost = missing[0];
+		if (lost !== undefined) throw new SessionTranscriptUnreadableError(this.pages.lineAt(lost)?.id ?? "unknown");
+		return entries;
+	}
+
+	private async readLinesInto(indexes: readonly number[], entries: Map<number, FileEntry>): Promise<number[]> {
+		const lines = new Map<number, PagedLine>();
+		for (const index of indexes) {
+			const line = this.pages.lineAt(index);
+			if (line !== undefined && line.length > 0) lines.set(index, line);
+		}
+		const read = await this.reader.readLines([...lines.values()]);
+		const missing: number[] = [];
+		for (const index of indexes) {
+			const line = lines.get(index);
+			const entry = line === undefined ? undefined : read.get(line);
+			if (entry === undefined) missing.push(index);
+			else entries.set(index, entry);
+		}
+		return missing;
 	}
 
 	async close(): Promise<void> {
