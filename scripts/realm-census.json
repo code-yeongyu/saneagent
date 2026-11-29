@@ -11885,6 +11885,14 @@
 		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#latestEffects": {
 			"class": "per-copy-safe",
 			"reason": "derived-value cache of the newest receipt, written by this copy's own ledgers and read by its status stream; a split only recomputes from the transcript"
+		},
+		"packages/coding-agent/src/core/session-history-reduce.ts#registeredFolds": {
+			"class": "per-copy-safe",
+			"reason": "reducers this copy's modules register at load (foldAtLoad), caught up only by this copy's sessions before a trim; peekHistory is core-only, so another copy never reads them"
+		},
+		"packages/coding-agent/src/modes/interactive/interactive-mode.ts#queuedUiUpdates": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of pending UI updates keyed by this copy's own interactive modes; a split only keeps separate queues for objects that never cross copies"
 		}
 	}
 }
