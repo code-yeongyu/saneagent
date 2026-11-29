@@ -146,11 +146,19 @@ describe("SessionManager resident retention", () => {
 
 		const reloaded = SessionManager.open(sessionFile, tempDir);
 		expect(residentMirrorJson(reloaded).split(SENTINEL_PREFIX).length - 1).toBeGreaterThanOrEqual(2);
-		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
+		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({
+			role: "user",
+			content: firstText,
+			timestamp: 1,
+		});
 
 		const branchedFile = defined(await reloaded.createBranchedSession(firstAssistantId), "branched file");
 		expect(readFileSync(branchedFile, "utf8")).not.toContain(SENTINEL_PREFIX);
-		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
+		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({
+			role: "user",
+			content: firstText,
+			timestamp: 1,
+		});
 		expect(JSON.stringify((await reloaded.buildSessionContext()).messages)).not.toContain(secondText);
 
 		const forked = SessionManager.forkFrom(sessionFile, join(tempDir, "forked-cwd"), tempDir, {

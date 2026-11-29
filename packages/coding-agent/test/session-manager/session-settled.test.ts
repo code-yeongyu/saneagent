@@ -41,9 +41,9 @@ describe("a session's settled (Done) flag", () => {
 
 	it("writes { settled, by, at, sessionId } and reads back with its by after a reopen, without the history", async () => {
 		const { session, file } = settledCompactedSession();
-		const entry = (await session
-			.getEntries())
-			.find((candidate) => candidate.type === "custom" && candidate.customType === "session_settled");
+		const entry = (await session.getEntries()).find(
+			(candidate) => candidate.type === "custom" && candidate.customType === "session_settled",
+		);
 		expect(entry?.type === "custom" ? entry.data : undefined).toEqual({
 			settled: true,
 			by: { kind: "pr-merged", pullRequestNumber: 42 },

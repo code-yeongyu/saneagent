@@ -209,7 +209,9 @@ describe("loadEntriesFromFile", () => {
 		const sessionManager = SessionManager.open(file, tempDir);
 		expect(sessionManager.getSessionId()).toBe("abc");
 		expect(await sessionManager.getEntries()).toHaveLength(1);
-		expect((await sessionManager.buildSessionContext()).messages).toEqual([{ role: "user", content: "hi", timestamp: 1 }]);
+		expect((await sessionManager.buildSessionContext()).messages).toEqual([
+			{ role: "user", content: "hi", timestamp: 1 },
+		]);
 	});
 });
 

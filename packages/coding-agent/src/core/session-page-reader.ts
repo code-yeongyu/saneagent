@@ -77,7 +77,7 @@ export class SessionPageReader {
 		const splitter = new SessionLineSplitter();
 		const ranges = new LineByteRanges();
 		const buffer = Buffer.allocUnsafe(SESSION_READ_BUFFER_SIZE);
-		for (let position = 0; ; ) {
+		for (let position = 0; ;) {
 			const { bytesRead } = await this.handle.read(buffer, 0, buffer.length, position);
 			if (bytesRead === 0) break;
 			position += bytesRead;

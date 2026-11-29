@@ -102,9 +102,9 @@ describe("SessionManager append after a refused write", () => {
 		// Then the caller saw the failure, and the accepted entry is a child of the last written entry
 		expect(error).toMatchObject({ code: "EACCES" });
 		expect((await session.getEntry(followingId))?.parentId).toBe(lastWritten);
-		expect((await session.getEntries()).some((entry) => entry.type === "custom" && entry.customType === "refused")).toBe(
-			false,
-		);
+		expect(
+			(await session.getEntries()).some((entry) => entry.type === "custom" && entry.customType === "refused"),
+		).toBe(false);
 		await expectConsistent(session, file);
 	});
 
@@ -160,7 +160,9 @@ describe("SessionManager append after a refused write", () => {
 		// Then opening the file again shows every message on the branch that ends at the new entry
 		expect(error).toMatchObject({ code: "EACCES" });
 		const reopened = SessionManager.open(file);
-		expect((await reopened.getBranch()).map((entry) => entry.id)).toEqual((await session.getEntries()).map((entry) => entry.id));
+		expect((await reopened.getBranch()).map((entry) => entry.id)).toEqual(
+			(await session.getEntries()).map((entry) => entry.id),
+		);
 		expect((await reopened.buildSessionContext()).messages).toHaveLength(conversation);
 		expect(conversation).toBe(4);
 	});
