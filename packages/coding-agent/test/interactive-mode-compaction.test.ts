@@ -13,22 +13,6 @@ function stripAnsi(value: string): string {
 	return value.replace(/\u001b\[[0-9;]*m/g, "");
 }
 
-// The fixtures here are partial entries; the private mapping is reached through an untyped prototype lookup.
-type SessionEntryItems = (this: object, entries: readonly object[]) => unknown[];
-const sessionEntryItems = Reflect.get(InteractiveMode.prototype, "sessionEntryItems") as SessionEntryItems;
-
-/** The real entry-to-item mapping, a transcript preparation that reads nothing, and a recording renderer. */
-function transcriptRenderer() {
-	return {
-		sessionEntryItems: vi.fn((entries: readonly object[]) => sessionEntryItems.call({}, entries)),
-		prepareTranscript: vi.fn(async (items: readonly unknown[]) => ({
-			items,
-			cacheMisses: new Map<string, unknown>(),
-		})),
-		renderSessionItems: vi.fn(),
-	};
-}
-
 function makeCompactionFakeThis<T extends object>(overrides: T) {
 	return {
 		isInitialized: true,
@@ -54,7 +38,7 @@ function makeCompactionFakeThis<T extends object>(overrides: T) {
 			]),
 		},
 		rebuildChatFromMessages: vi.fn(),
-		...transcriptRenderer(),
+		renderSessionEntries: vi.fn(),
 		addMessageToChat: vi.fn(),
 		addCompactionCostNotice: vi.fn(),
 		showError: vi.fn(),
@@ -78,21 +62,14 @@ type PrivateMethod = (this: object, ...args: unknown[]) => unknown;
 
 async function renderExpandedPersistedCompactionSummary(sessionManager: SessionManager): Promise<string> {
 	const chatContainer = new Container();
-	const method = (name: string) => Reflect.get(InteractiveMode.prototype, name) as PrivateMethod;
-	const addMessageToChat = method("addMessageToChat");
-	const renderSessionItems = method("renderSessionItems");
-	const sessionEntryItems = method("sessionEntryItems");
-	const prepareTranscript = method("prepareTranscript");
-	const readAskUserAnswerHeaders = method("readAskUserAnswerHeaders");
-	const getUserMessageText = method("getUserMessageText");
-	const rebuildChatFromMessages = method("rebuildChatFromMessages");
+	const addMessageToChat = Reflect.get(InteractiveMode.prototype, "addMessageToChat") as PrivateMethod;
+	const renderSessionItems = Reflect.get(InteractiveMode.prototype, "renderSessionItems") as PrivateMethod;
+	const renderSessionEntries = Reflect.get(InteractiveMode.prototype, "renderSessionEntries") as PrivateMethod;
+	const rebuildChatFromMessages = Reflect.get(InteractiveMode.prototype, "rebuildChatFromMessages") as PrivateMethod;
 	if (
 		typeof addMessageToChat !== "function" ||
 		typeof renderSessionItems !== "function" ||
-		typeof sessionEntryItems !== "function" ||
-		typeof prepareTranscript !== "function" ||
-		typeof readAskUserAnswerHeaders !== "function" ||
-		typeof getUserMessageText !== "function" ||
+		typeof renderSessionEntries !== "function" ||
 		typeof rebuildChatFromMessages !== "function"
 	) {
 		throw new Error("Expected InteractiveMode chat rebuilding methods");
@@ -111,20 +88,13 @@ async function renderExpandedPersistedCompactionSummary(sessionManager: SessionM
 		ui: { requestRender: () => {} },
 		getMarkdownThemeWithSettings: () => getMarkdownTheme(),
 		getMarkdownTransformers: () => [],
-		askUserAnswerHeaders: new WeakMap<object, readonly string[]>(),
-		addMessageToChat: (..._args: unknown[]): unknown => undefined,
-		renderSessionItems: (..._args: unknown[]): unknown => undefined,
-		sessionEntryItems: (..._args: unknown[]): unknown => undefined,
-		prepareTranscript: (..._args: unknown[]): unknown => undefined,
-		readAskUserAnswerHeaders: (..._args: unknown[]): unknown => undefined,
-		getUserMessageText: (..._args: unknown[]): unknown => undefined,
+		addMessageToChat: (..._args: unknown[]) => {},
+		renderSessionItems: (..._args: unknown[]) => {},
+		renderSessionEntries: (..._args: unknown[]) => {},
 	};
 	fakeThis.addMessageToChat = (...args) => addMessageToChat.call(fakeThis, ...args);
 	fakeThis.renderSessionItems = (...args) => renderSessionItems.call(fakeThis, ...args);
-	fakeThis.sessionEntryItems = (...args) => sessionEntryItems.call(fakeThis, ...args);
-	fakeThis.prepareTranscript = (...args) => prepareTranscript.call(fakeThis, ...args);
-	fakeThis.readAskUserAnswerHeaders = (...args) => readAskUserAnswerHeaders.call(fakeThis, ...args);
-	fakeThis.getUserMessageText = (...args) => getUserMessageText.call(fakeThis, ...args);
+	fakeThis.renderSessionEntries = (...args) => renderSessionEntries.call(fakeThis, ...args);
 
 	await rebuildChatFromMessages.call(fakeThis);
 	const component = chatContainer.children.find(
@@ -224,13 +194,24 @@ describe("InteractiveMode compaction events", () => {
 				usage,
 			},
 		];
-		expect(sessionEntryItems.call({}, entries)).toEqual([
-			expect.objectContaining({
-				role: "compactionSummary",
-				summary: "current summary",
-			}),
-			{ type: "compaction_cost", kind: "compaction", usage },
-		]);
+		const fakeThis = { renderSessionItems: vi.fn() };
+		const renderSessionEntries = Reflect.get(InteractiveMode.prototype, "renderSessionEntries") as (
+			this: typeof fakeThis,
+			entries: SessionEntry[],
+		) => void;
+
+		renderSessionEntries.call(fakeThis, entries);
+
+		expect(fakeThis.renderSessionItems).toHaveBeenCalledWith(
+			[
+				expect.objectContaining({
+					role: "compactionSummary",
+					summary: "current summary",
+				}),
+				{ type: "compaction_cost", kind: "compaction", usage },
+			],
+			{},
+		);
 	});
 
 	test("shows a context compaction loader for extension compaction starts", async () => {
@@ -342,6 +323,7 @@ describe("InteractiveMode compaction events", () => {
 			sessionManager: {
 				buildContextEntries: vi.fn().mockReturnValue([latestCompaction, previousCompaction]),
 			},
+			renderSessionEntries: vi.fn(),
 			addCompactionCostNotice: vi.fn(),
 		});
 
@@ -370,11 +352,7 @@ describe("InteractiveMode compaction events", () => {
 		});
 
 		expect(fakeThis.chatContainer.clear).toHaveBeenCalledTimes(1);
-		expect(fakeThis.sessionEntryItems).toHaveBeenCalledWith([previousCompaction]);
-		expect(fakeThis.renderSessionItems).toHaveBeenCalledWith({
-			items: sessionEntryItems.call({}, [previousCompaction]),
-			cacheMisses: new Map(),
-		});
+		expect(fakeThis.renderSessionEntries).toHaveBeenCalledWith([previousCompaction]);
 		expect(fakeThis.addMessageToChat).toHaveBeenCalledTimes(1);
 		expect(fakeThis.addMessageToChat).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -425,6 +403,7 @@ describe("InteractiveMode compaction events", () => {
 				buildContextEntries,
 				reloadFromDisk,
 			},
+			renderSessionEntries: vi.fn(),
 			addCompactionCostNotice: vi.fn(),
 		});
 
@@ -455,11 +434,7 @@ describe("InteractiveMode compaction events", () => {
 
 		expect(reloadFromDisk).toHaveBeenCalledTimes(1);
 		expect(fakeThis.chatContainer.clear).toHaveBeenCalledTimes(1);
-		expect(fakeThis.sessionEntryItems).toHaveBeenCalledWith([userMessageEntry]);
-		expect(fakeThis.renderSessionItems).toHaveBeenCalledWith({
-			items: sessionEntryItems.call({}, [userMessageEntry]),
-			cacheMisses: new Map(),
-		});
+		expect(fakeThis.renderSessionEntries).toHaveBeenCalledWith([userMessageEntry]);
 		expect(fakeThis.addMessageToChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				role: "compactionSummary",
@@ -482,6 +457,7 @@ describe("InteractiveMode compaction events", () => {
 				buildContextEntries: vi.fn().mockReturnValue([userMessageEntry]),
 				reloadFromDisk: vi.fn(),
 			},
+			renderSessionEntries: vi.fn(),
 			addCompactionCostNotice: vi.fn(),
 		});
 
@@ -511,11 +487,7 @@ describe("InteractiveMode compaction events", () => {
 		).resolves.toBeUndefined();
 
 		expect(fakeThis.chatContainer.clear).toHaveBeenCalledTimes(1);
-		expect(fakeThis.sessionEntryItems).toHaveBeenCalledWith([userMessageEntry]);
-		expect(fakeThis.renderSessionItems).toHaveBeenCalledWith({
-			items: sessionEntryItems.call({}, [userMessageEntry]),
-			cacheMisses: new Map(),
-		});
+		expect(fakeThis.renderSessionEntries).toHaveBeenCalledWith([userMessageEntry]);
 		expect(fakeThis.addMessageToChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				role: "compactionSummary",
@@ -962,7 +934,7 @@ describe("InteractiveMode compaction events", () => {
 				]),
 			},
 			rebuildChatFromMessages: vi.fn(),
-			...transcriptRenderer(),
+			renderSessionEntries: vi.fn(),
 			addMessageToChat: vi.fn(),
 			addCompactionCostNotice: vi.fn(),
 			showError: vi.fn(),

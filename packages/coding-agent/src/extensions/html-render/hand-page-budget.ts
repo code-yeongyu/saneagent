@@ -82,8 +82,14 @@ export function withHandPageBudget(
 				const downgrade = await decision;
 				return downgrade === undefined ? undefined : applied(downgrade, result.content);
 			};
-			const emit = async (event: AgentEvent) => options.emit(await budgetedEvent(event, budgeted));
+			// Events leave in the order the host emitted them: one that waits for its page's budget decision is not overtaken.
+			let emitted: Promise<void> = Promise.resolve();
+			const emit = (event: AgentEvent): Promise<void> => {
+				emitted = emitted.then(async () => options.emit(await budgetedEvent(event, budgeted)));
+				return emitted;
+			};
 			const outcome = await host.execute(call, { ...options, emit });
+			await emitted;
 			return {
 				...outcome,
 				messages: await Promise.all(
