@@ -25,29 +25,22 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe("edit argument preparation", () => {
-	it("normalizes edits sent as a JSON string without rewriting the provider call", () => {
-		const call = editCall({ path: "a.txt", edits: JSON.stringify([{ oldText: "a", newText: "b" }]) });
-		const before = structuredClone(call.arguments);
+	for (const { name, edits } of [
+		{ name: "edits sent as a JSON string", edits: JSON.stringify([{ oldText: "a", newText: "b" }]) },
+		{ name: "a single edit object", edits: { oldText: "a", newText: "b" } },
+	]) {
+		it(`normalizes ${name} without rewriting the provider call`, () => {
+			const call = editCall({ path: "a.txt", edits });
+			const before = structuredClone(call.arguments);
 
-		const prepared = prepare(call);
+			const prepared = prepare(call);
 
-		expect("kind" in prepared).toBe(false);
-		if ("kind" in prepared) return;
-		expect(prepared.args).toEqual({ path: "a.txt", edits: [{ oldText: "a", newText: "b" }] });
-		expect(call.arguments).toEqual(before);
-	});
-
-	it("normalizes a single edit object without rewriting the provider call", () => {
-		const call = editCall({ path: "a.txt", edits: { oldText: "a", newText: "b" } });
-		const before = structuredClone(call.arguments);
-
-		const prepared = prepare(call);
-
-		expect("kind" in prepared).toBe(false);
-		if ("kind" in prepared) return;
-		expect(prepared.args).toEqual({ path: "a.txt", edits: [{ oldText: "a", newText: "b" }] });
-		expect(call.arguments).toEqual(before);
-	});
+			expect("kind" in prepared).toBe(false);
+			if ("kind" in prepared) return;
+			expect(prepared.args).toEqual({ path: "a.txt", edits: [{ oldText: "a", newText: "b" }] });
+			expect(call.arguments).toEqual(before);
+		});
+	}
 
 	it("normalizes legacy shapes held in frozen provider arguments", () => {
 		const fromString = prepare(

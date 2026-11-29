@@ -694,7 +694,7 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/supports-xhigh.test.ts": {
-    "typescript/no-non-null-assertion": 39
+    "typescript/no-non-null-assertion": 8
   },
   "packages/ai/test/telemetry-options.test.ts": {
     "typescript/no-non-null-assertion": 2
