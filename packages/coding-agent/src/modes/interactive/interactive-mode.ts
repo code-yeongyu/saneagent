@@ -8897,7 +8897,7 @@ export class InteractiveMode {
 	}
 
 	private async showUserMessageSelector(): Promise<void> {
-		const userMessages = this.session.getUserMessagesForForking();
+		const userMessages = await this.session.getUserMessagesForForking();
 
 		if (userMessages.length === 0) {
 			this.showStatus("No messages to fork from");
@@ -9051,7 +9051,7 @@ export class InteractiveMode {
 			return;
 		}
 		await this.runTreeNavigation(entryId, {
-			promptForSummary: this.treeNavigationAbandonsConversation(entryId),
+			promptForSummary: await this.treeNavigationAbandonsConversation(entryId),
 			navigate: async (options) => {
 				try {
 					return await this.session.editAssistantMessage(entryId, edited, { ...options, expectedLeafId });
@@ -9067,8 +9067,8 @@ export class InteractiveMode {
 	}
 
 	/** Bookkeeping entries after the target (thinking level, labels, custom state) leave nothing to summarize. */
-	private treeNavigationAbandonsConversation(targetId: string): boolean {
-		const { entries } = collectEntriesForBranchSummary(
+	private async treeNavigationAbandonsConversation(targetId: string): Promise<boolean> {
+		const { entries } = await collectEntriesForBranchSummary(
 			this.sessionManager,
 			this.sessionManager.getLeafId(),
 			targetId,
@@ -10271,7 +10271,7 @@ export class InteractiveMode {
 	}
 
 	private async handleSessionCommand(): Promise<void> {
-		const stats = this.session.getSessionStats();
+		const stats = await this.session.getSessionStats();
 		const sessionName = this.session.sessionName;
 		const entries = await this.sessionManager.getEntries();
 		const cacheWaste = computeCacheWaste(entries, this.session.modelRuntime);
