@@ -4257,7 +4257,7 @@
         ],
         "runtime": {
          "name": "bun",
-         "version": "1.4.4",
+         "version": "<runtime-version>",
          "path": "<host:bun-path>",
          "isolation": "process"
         },
@@ -4273,7 +4273,7 @@
           "language": "js",
           "runtime": {
            "name": "bun",
-           "version": "1.4.4",
+           "version": "<runtime-version>",
            "path": "<host:bun-path>",
            "isolation": "process"
           },
@@ -4308,7 +4308,7 @@
         ],
         "runtime": {
          "name": "bun",
-         "version": "1.4.4",
+         "version": "<runtime-version>",
          "path": "<host:bun-path>",
          "isolation": "process"
         },
@@ -4324,7 +4324,7 @@
           "language": "js",
           "runtime": {
            "name": "bun",
-           "version": "1.4.4",
+           "version": "<runtime-version>",
            "path": "<host:bun-path>",
            "isolation": "process"
           },
@@ -4669,7 +4669,7 @@
         ],
         "runtime": {
          "name": "bun",
-         "version": "1.4.4",
+         "version": "<runtime-version>",
          "path": "<host:bun-path>",
          "isolation": "process"
         },
@@ -4685,7 +4685,7 @@
           "language": "js",
           "runtime": {
            "name": "bun",
-           "version": "1.4.4",
+           "version": "<runtime-version>",
            "path": "<host:bun-path>",
            "isolation": "process"
           },
@@ -4717,7 +4717,7 @@
         ],
         "runtime": {
          "name": "bun",
-         "version": "1.4.4",
+         "version": "<runtime-version>",
          "path": "<host:bun-path>",
          "isolation": "process"
         },
@@ -4733,7 +4733,7 @@
           "language": "js",
           "runtime": {
            "name": "bun",
-           "version": "1.4.4",
+           "version": "<runtime-version>",
            "path": "<host:bun-path>",
            "isolation": "process"
           },
@@ -4766,7 +4766,7 @@
         ],
         "runtime": {
          "name": "bun",
-         "version": "1.4.4",
+         "version": "<runtime-version>",
          "path": "<host:bun-path>",
          "isolation": "process"
         },
@@ -4782,7 +4782,7 @@
           "language": "js",
           "runtime": {
            "name": "bun",
-           "version": "1.4.4",
+           "version": "<runtime-version>",
            "path": "<host:bun-path>",
            "isolation": "process"
           },
@@ -4820,7 +4820,7 @@
          ],
          "runtime": {
           "name": "bun",
-          "version": "1.4.4",
+          "version": "<runtime-version>",
           "path": "<host:bun-path>",
           "isolation": "process"
          },
@@ -4836,7 +4836,7 @@
            "language": "js",
            "runtime": {
             "name": "bun",
-            "version": "1.4.4",
+            "version": "<runtime-version>",
             "path": "<host:bun-path>",
             "isolation": "process"
            },
@@ -4914,7 +4914,7 @@
          ],
          "runtime": {
           "name": "bun",
-          "version": "1.4.4",
+          "version": "<runtime-version>",
           "path": "<host:bun-path>",
           "isolation": "process"
          },
@@ -4930,7 +4930,7 @@
            "language": "js",
            "runtime": {
             "name": "bun",
-            "version": "1.4.4",
+            "version": "<runtime-version>",
             "path": "<host:bun-path>",
             "isolation": "process"
            },
@@ -5351,7 +5351,7 @@
          ],
          "runtime": {
           "name": "bun",
-          "version": "1.4.4",
+          "version": "<runtime-version>",
           "path": "<host:bun-path>",
           "isolation": "process"
          },
@@ -5367,7 +5367,7 @@
            "language": "js",
            "runtime": {
             "name": "bun",
-            "version": "1.4.4",
+            "version": "<runtime-version>",
             "path": "<host:bun-path>",
             "isolation": "process"
            },
@@ -6798,7 +6798,7 @@
        ],
        "runtime": {
         "name": "bun",
-        "version": "1.4.4",
+        "version": "<runtime-version>",
         "path": "<host:bun-path>",
         "isolation": "process"
        },
@@ -6814,7 +6814,7 @@
          "language": "js",
          "runtime": {
           "name": "bun",
-          "version": "1.4.4",
+          "version": "<runtime-version>",
           "path": "<host:bun-path>",
           "isolation": "process"
          },

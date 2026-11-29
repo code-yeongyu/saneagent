@@ -208,6 +208,21 @@ test("the child runtime is masked in both the CLI's and the eval description's s
 	);
 });
 
+test("a tool result's runtime version and the prompt cache key do not tie a golden to one Bun; equal cache keys stay equal", () => {
+	const observe = (version, key) => [
+		{ details: { runtime: { name: "bun", version }, cells: [{ runtime: { name: "bun", version } }] } },
+		{ body: { prompt_cache_key: key } },
+		{ body: { prompt_cache_key: key } },
+		{ package: { version } },
+	];
+	const a = createNormalizer()(observe("1.4.4", "senpi-responses-prefix-v1-aaa"));
+	const b = createNormalizer()(observe("1.4.5", "senpi-responses-prefix-v1-bbb"));
+	assert.deepEqual(diffNormalized(a.slice(0, 3), b.slice(0, 3)), []);
+	assert.equal(a[1].body.prompt_cache_key, "<cacheKey:1>");
+	assert.equal(a[2].body.prompt_cache_key, "<cacheKey:1>");
+	assert.notDeepEqual(a[3], b[3]);
+});
+
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {
 	const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "eq-roots-")));
 	t.after(() => rmSync(scratch, { recursive: true, force: true }));

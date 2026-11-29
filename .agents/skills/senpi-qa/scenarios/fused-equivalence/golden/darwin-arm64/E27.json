@@ -1319,7 +1319,7 @@
       }
      ],
      "stream": true,
-     "prompt_cache_key": "senpi-responses-prefix-v1-yu2doujl27n4",
+     "prompt_cache_key": "<cacheKey:1>",
      "store": false,
      "max_output_tokens": 128000,
      "tools": [
