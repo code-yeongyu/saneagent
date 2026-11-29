@@ -7,7 +7,8 @@
  */
 import {
 	monitorShareChars,
-	PACED_WAKE_NOTICE_MAX_CHARS,
+	PACED_WAKE_MAX_GAP_MS,
+	pacedWakeNotice,
 	SYSTEM_REMINDER_CLOSE,
 	SYSTEM_REMINDER_OPEN,
 } from "./monitor-notify-format.ts";
@@ -32,7 +33,7 @@ export function fitWake(
 	);
 	const ordered = [...queued.filter((id) => summaryIds.has(id)), ...queued.filter((id) => !summaryIds.has(id))];
 	const budget =
-		maxChars - SYSTEM_REMINDER_OPEN.length - SYSTEM_REMINDER_CLOSE.length - PACED_WAKE_NOTICE_MAX_CHARS - 1;
+		maxChars - SYSTEM_REMINDER_OPEN.length - SYSTEM_REMINDER_CLOSE.length - pacedWakeNotice(PACED_WAKE_MAX_GAP_MS).length - 1;
 	const wake = new Map<string, WakeShare>();
 	let chars = 0;
 	for (const id of ordered) {

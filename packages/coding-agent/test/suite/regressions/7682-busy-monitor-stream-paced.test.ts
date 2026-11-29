@@ -23,9 +23,8 @@ describe("#7682 a busy monitor stream is paced, never silenced", () => {
 
 		expect(wakes.length).toBeGreaterThan(5);
 		expect(wakes.at(-1)).toBeGreaterThanOrEqual((STREAM_LINES - 1) * 1000);
-		for (let index = 1; index < wakes.length; index += 1) {
-			expect(wakes[index]! - wakes[index - 1]!).toBeLessThanOrEqual(SLOWEST_PACE_MS);
-		}
+		const gaps = wakes.slice(1).map((at, index) => at - (wakes[index] ?? 0));
+		expect(Math.max(...gaps)).toBeLessThanOrEqual(SLOWEST_PACE_MS);
 	});
 
 	it("slows a runaway stream down instead of waking at the base rate", () => {
