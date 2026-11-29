@@ -1796,10 +1796,10 @@
     "senpi-testing/no-flake-masking": 16
   },
   "packages/coding-agent/test/package-manager-ssh.test.ts": {
-    "typescript/no-explicit-any": 10
+    "typescript/no-explicit-any": 8
   },
   "packages/coding-agent/test/package-manager.test.ts": {
-    "typescript/no-explicit-any": 85
+    "typescript/no-explicit-any": 81
   },
   "packages/coding-agent/test/permission/4351-case-sensitive-links.test.ts": {
     "senpi-testing/no-module-mock": 1
