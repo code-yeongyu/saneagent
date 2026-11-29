@@ -5885,6 +5885,7 @@ export class InteractiveMode {
 				InteractiveMode.restoreCompactionEscapeOverride(this);
 				this.clearStatusIndicator("compaction");
 				this.autoCompactionProgressText = "";
+				let flushScheduled = false;
 				// Checked before `aborted`: production external-owner rejections are
 				// emitted via `_rejectCompaction(..., true, reason)` and carry
 				// `aborted: true`, so this branch must win for auto reasons or the
@@ -5923,6 +5924,13 @@ export class InteractiveMode {
 					// A successful compaction ends the retry episode: no finish is owed, so a later
 					// never-retried terminal failure must not reopen the banner.
 					this.providerErrors?.clear();
+					// The queue flush is scheduled in the event's own synchronous step, before the transcript is read for
+					// the rebuild below; see the queue resolution at the end of this case.
+					void this.flushCompactionQueue({
+						willRetry: event.willRetry,
+						deferAdmission: false,
+					});
+					flushScheduled = true;
 					// Compaction event consumers in the fork are session-backed and do not
 					// necessarily expose InteractiveMode's SessionManager convenience getter.
 					// Keep the structural fallback for focused handler consumers while using
@@ -6006,10 +6014,12 @@ export class InteractiveMode {
 				// over-threshold context would just repeat the failure.
 				const compactionSucceeded = event.accepted === true || event.result !== undefined;
 				if (compactionSucceeded) {
-					void this.flushCompactionQueue({
-						willRetry: event.willRetry,
-						deferAdmission: false,
-					});
+					// A result already scheduled its flush before its transcript read.
+					if (!flushScheduled)
+						void this.flushCompactionQueue({
+							willRetry: event.willRetry,
+							deferAdmission: false,
+						});
 				} else if (event.willRetry === true) {
 					const heldCount = this.compactionQueuedMessages.length;
 					if (heldCount > 0) {
