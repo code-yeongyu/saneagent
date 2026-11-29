@@ -175,7 +175,7 @@ describe("restore digest message", () => {
 		expect(slot.flush((pendingMessage) => deliverRestoreDigest(pi, ctx, pendingMessage))).toBe(true);
 		expect(slot.flush((pendingMessage) => deliverRestoreDigest(pi, ctx, pendingMessage))).toBe(false);
 		expect(pi.sent).toHaveLength(1);
-		expect(pi.sent[0]?.message).toBe(message);
+		expect(pi.sent[0]?.message).toEqual({ ...message, content: expect.stringMatching(/^Terminal state after restart/) });
 	});
 
 	it("(d) wakes the agent only when the digest is actionable", () => {
@@ -191,6 +191,14 @@ describe("restore digest message", () => {
 			{ triggerTurn: true, deliverAs: "followUp" },
 			{ triggerTurn: false, deliverAs: "nextTurn" },
 		]);
+		// senpi#7689: the turn an actionable digest starts has nobody to ask, so the model reports and waits; a
+		// digest that starts no turn is delivered as built.
+		const [woken, quiet] = pi.sent.map((call) => (call.message as RestoreDigestMessage).content);
+		expect(woken).toMatch(/^Terminal state after restart/);
+		expect(woken).toMatch(/nobody asked for it/);
+		expect(woken).toMatch(/do not repeat, restart or start any command, file change, message or other call with side effects/);
+		expect(woken).not.toMatch(/continue the work/i);
+		expect(quiet).toBe(quietMessage().content);
 	});
 
 	it("(e) notifies the user once with the sentence", () => {

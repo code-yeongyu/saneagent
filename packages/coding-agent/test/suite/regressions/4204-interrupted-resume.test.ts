@@ -234,6 +234,10 @@ it("preserves a genuine Stop's precedence over the interruption gate", async () 
 	);
 	expect(directive).toBeDefined();
 	expect(directive).not.toHaveProperty("details.resumeCause", "interrupted");
+	// senpi#7689: the model-facing directive never tells the model to carry on; it reports and applies the session's rules.
+	const text = directive === undefined ? "" : getMessageText(directive);
+	expect(text).not.toMatch(/continue the work/i);
+	expect(text).toMatch(/apply this session's own rules before repeating anything/);
 });
 
 it.each(["resume", "input"])("attributes %s recovery to interruption rather than user Stop", async (action) => {
@@ -248,6 +252,14 @@ it.each(["resume", "input"])("attributes %s recovery to interruption rather than
 			details: expect.objectContaining({ resumeCause: "interrupted" }),
 		}),
 	);
+	// senpi#7689: an interrupted run is resumed by the host, not by the user, and the model reports before repeating.
+	const directive = session.messages.find(
+		(message) => message.role === "custom" && message.customType === "session-resumed",
+	);
+	const text = directive === undefined ? "" : getMessageText(directive);
+	expect(text).not.toMatch(/continue the work/i);
+	expect(text).toMatch(/without the user asking for it/);
+	expect(text).toMatch(/apply this session's own rules before repeating anything/);
 });
 
 for (const [name, stopped] of [
