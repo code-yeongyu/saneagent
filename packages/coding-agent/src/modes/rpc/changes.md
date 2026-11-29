@@ -1,3 +1,42 @@
+## 2026-11-29 - The pre-auth deadline judges the client's lateness, not a starved host's stall (senpi#7717)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/socket-transport.ts`: `preAuthDeadline(onExpired, windowMs)`. A deadline timer that fires more than half a window after its due time grants a fresh window; an on-time fire expires as before. It lives beside `SOCKET_HANDSHAKE_TIMEOUT_MS`, so the lifecycle supervisor's import graph keeps its module budget.
+- `packages/coding-agent/src/modes/rpc/rpc-public-auth.ts`: `PublicRpcConnection` arms its pre-auth deadline through `preAuthDeadline`.
+- `packages/coding-agent/src/modes/rpc/socket-transport.ts`: `authenticateSocket` arms its handshake deadline through `preAuthDeadline`.
+- `packages/coding-agent/test/suite/rpc-preauth-deadline-starved.test.ts`: a virtual-clock stall for both host handshakes.
+
+### Why
+
+- After a stall the runtime runs due timers before it reads the sockets, so a host whose event loop was starved judged a client that had sent its first frame in time as silent: a keyed client lost its challenge in grace, was dropped under `SENPI_RPC_REQUIRE_TOKEN=1`, and a socket-secret client was disconnected (senpi#7706; code-yeongyu/oh-my-openagent#15004).
+
+### Why an extension could not handle it
+
+- The pre-auth deadline is the RPC host's own socket admission; no extension runs before a connection is admitted.
+
+### Expected merge conflict zones
+
+- LOW: the constructor of `PublicRpcConnection` in `rpc-public-auth.ts` and `authenticateSocket` in `socket-transport.ts`.
+
+## 2026-11-29 - retire_session retires a file-only session by its durable id (senpi#7702)
+
+### What changed
+
+- `retire-session.ts`: the host command `retire_session { durableSessionId }` records the retirement of a session this host holds only as a file, without opening it, and answers `{ retirement, alreadyRetired }`; a loaded session is refused `session_live`. Method class `thread`; host capability `retire_session`. `find-session.ts` exports its lookup for it.
+
+### Why
+
+- A controller closing a thread another device holds, while nothing runs it, could retire it there only by opening it first (oh-my-openagent#15268).
+
+### Why an extension could not handle it
+
+- The session is not loaded, so none of its extensions run; the host owns the retirement store and its lock.
+
+### Expected merge conflict zones
+
+- LOW: the host command and response unions, the method-class table and schema, the host capability list.
+
 ## 2026-11-29 - A supervisor whose child stops answering new connections refuses new work and is replaced (oh-my-openagent#14659)
 
 ### What changed
