@@ -94,7 +94,9 @@ describe("post-compaction queued continuation exemption", () => {
 		expect(harness.eventsOfType("compaction_end")).toEqual([
 			expect.objectContaining({ reason: "threshold", accepted: true }),
 		]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 		harness.events.length = 0;
 
 		harness.setResponses([
@@ -120,7 +122,9 @@ describe("post-compaction queued continuation exemption", () => {
 		// second compaction, a duplicate append, or a duplicate terminal event.
 		expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
 		expect(harness.eventsOfType("compaction_end")).toHaveLength(0);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 		expect(getAssistantTexts(harness).filter((text) => text === "ordinary post-compaction response")).toHaveLength(1);
 		expect(harness.faux.state.callCount).toBe(4);
 		expect(harness.session.getSteeringMessages()).toEqual([]);
@@ -210,7 +214,7 @@ describe("post-compaction queued continuation exemption", () => {
 		await harness.session.prompt(steerMarker, { streamingBehavior: "steer" });
 		await harness.session.followUp(followUpMarker);
 
-		const cleared = clear(harness);
+		const cleared = await clear(harness);
 		expect(cleared).toEqual({ steering: [steerMarker], followUp: [followUpMarker] });
 		expect(cleared.steering.filter((text) => text === steerMarker)).toHaveLength(1);
 		expect(cleared.followUp.filter((text) => text === followUpMarker)).toHaveLength(1);

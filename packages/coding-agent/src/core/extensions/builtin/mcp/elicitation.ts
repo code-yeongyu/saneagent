@@ -26,7 +26,7 @@ export function mcpClientCapabilities(elicitationEnabled = true): { elicitation?
 	return elicitationEnabled ? MCP_CLIENT_ELICITATION_CAPABILITY : {};
 }
 
-export const MCP_ELICITATION_TIMEOUT_MS = 5 * 60 * 1000;
+const MCP_ELICITATION_TIMEOUT_MS = 5 * 60 * 1000;
 
 type ElicitationUi = Pick<ExtensionUIContext, "input" | "select">;
 
@@ -51,13 +51,6 @@ interface ElicitProperty {
 	title?: string;
 	description?: string;
 	enum?: unknown[];
-}
-
-let legacyUiProvider: McpElicitationUiProvider | undefined;
-
-/** Legacy classic-session seam. Session-owned services pass themselves directly. */
-export function setMcpElicitationUiProvider(provider: McpElicitationUiProvider | undefined): void {
-	legacyUiProvider = provider;
 }
 
 async function rejectElicitation(): Promise<never> {
@@ -121,7 +114,7 @@ async function privateElicitation(
  */
 export async function configureMcpElicitation(
 	client: Client,
-	owner: McpElicitationUiOwner | McpElicitationUiProvider | undefined = legacyUiProvider,
+	owner?: McpElicitationUiOwner | McpElicitationUiProvider,
 	timeoutMs: number = MCP_ELICITATION_TIMEOUT_MS,
 	elicitationEnabled = true,
 ): Promise<void> {

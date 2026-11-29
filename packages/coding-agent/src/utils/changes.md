@@ -1,5 +1,24 @@
 # changes
 
+## 2026-11-27 - The open-free walk stops at an unmounted automount (senpi#4565, senpi#7557)
+
+### What changed
+
+- `packages/coding-agent/src/utils/paths.ts`: the open-free walk (`realpathWithoutOpen`, `realpathWithoutOpenStrict` and their helpers) moves unchanged into its own module, `utils/realpath-without-open.ts`, so `paths.ts` imports nothing from machine-ops: the lifecycle supervisor loads `paths.ts` through `config.ts` and its module budget (`test/supervisor-import-graph.test.ts`) has no room for the automount gate.
+- `packages/coding-agent/src/utils/realpath-without-open.ts`: the walk calls `refuseUnmountedAutomountPath` before each component's `lstat`. A component under an unmounted automount trigger ends the walk like a missing one (`EAUTOMOUNT` joins `ENOENT`/`ENOTDIR` as a tolerated code): the rest of the path is kept verbatim.
+
+### Why
+
+- The walk avoids `open(2)` but still `lstat`s every component on the host thread; under a macOS `/home` whose automounter does not answer that call can block for good (senpi#4565).
+
+### Why an extension could not handle it
+
+- The walker is a shared utility used by the permission system and the monitor registration on the host thread.
+
+### Expected merge conflict zones
+
+- MEDIUM: `paths.ts`, the removed walk block between `canonicalizePathStrict` and `getFileRevision`; any upstream edit there now belongs in `realpath-without-open.ts`.
+
 ## 2026-11-19 - Agent children never inherit the RPC host's identity (senpi#7034)
 
 ### What changed

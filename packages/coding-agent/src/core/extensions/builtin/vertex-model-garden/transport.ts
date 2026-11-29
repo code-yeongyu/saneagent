@@ -9,7 +9,7 @@ import {
 import { getVertexAdcAccess, type VertexAdcAccess } from "@earendil-works/pi-ai/api/google-vertex-adc.lazy";
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 
-export const VERTEX_MODEL_GARDEN_LOCATION = "global";
+const VERTEX_MODEL_GARDEN_LOCATION = "global";
 
 /**
  * The registration baseUrl. It only satisfies registration: while a model still carries it, the request URL is
@@ -27,7 +27,7 @@ export type ResolveVertexAccess = (options?: SimpleStreamOptions) => Promise<Ver
  */
 export const defaultResolveVertexAccess: ResolveVertexAccess = (options) => getVertexAdcAccess({ env: options?.env });
 
-export function vertexHost(location: string): string {
+function vertexHost(location: string): string {
 	return location === "global" ? "aiplatform.googleapis.com" : `${location}-aiplatform.googleapis.com`;
 }
 

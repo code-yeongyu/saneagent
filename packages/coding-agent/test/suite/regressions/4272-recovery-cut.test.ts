@@ -148,7 +148,7 @@ it("T5 the pinned transcript keeps its version, leaf and ids across a later bran
 			pinnedFile,
 		);
 		expect(token.cut).toMatchObject({ historyVersion: pinned.historyVersion, leafId: firstId });
-		manager.createBranchedSession(firstId);
+		await manager.createBranchedSession(firstId);
 		manager.appendMessage({ role: "user", content: "branched", timestamp: 2 });
 		await manager.persistHeaderNow();
 		lane.applyTranscript(manager.drainTranscript());

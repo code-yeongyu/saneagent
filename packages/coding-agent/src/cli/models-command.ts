@@ -28,7 +28,7 @@ function describe(report: ModelsDiscoveryReport, id: string): string {
 	return `${id}  reasoning: ${efforts.levels.join(", ")}${fallback}`;
 }
 
-export function formatModelsDiscoveryReport(report: ModelsDiscoveryReport): string {
+function formatModelsDiscoveryReport(report: ModelsDiscoveryReport): string {
 	const listed = report.added.length + report.updated.length + report.unchanged.length;
 	const lines = [`Discovered ${listed} models for provider "${report.providerId}" from ${report.url}`];
 	for (const [label, ids] of [

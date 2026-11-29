@@ -71,7 +71,7 @@ describe("#3447 fallback fit uses the reported usage for both the repair and the
 				timestamp: timestamp++,
 			});
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		return harness;
 	}
 

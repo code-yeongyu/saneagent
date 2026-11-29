@@ -1,6 +1,15 @@
 {
 	"version": 1,
 	"nodes": {
+		"senpi#7536": {
+			"additions": [
+				"legacyContracts/test/config.test.ts/codemode settings uses statusTicker default true and reads false from the settings file",
+				"legacyContracts/test/eval-status-ticker.test.ts/EvalStatusTicker with the ticker off, renders on every cell-set change but never ticks the elapsed label",
+				"legacyContracts/test/eval-status-wiring.test.ts/detached eval cell footer status wiring keeps the elapsed label still when the settings turn the status ticker off"
+			],
+			"reason": "senpi#7536 (part of #7535): the statusTicker setting (default true, product unchanged) stops the footer's per-second eval-cells refresh so equivalence runs record no wall-clock status ticks. The three contract titles are the new tests that pin the setting's default and file value, that with the ticker off the footer renders on every cell-set change but never ticks, and that the session's setting reaches the footer ticker. No module enters either import scope, and no prompt cell, schema or existing measurement moves.",
+			"changes": []
+		},
 		"senpi#7232": {
 			"additions": [
 				"imports/extension/packages/senpi-codemode/src/written-files/model-writes.ts",
@@ -7375,6 +7384,23 @@
 			],
 			"reason": "senpi#7381 (#7489): `using` / `await using` blocks, TypeScript cells and scoped cleanup in JS eval cells. New modules in BOTH import scopes (extension and firstKernel): kernels/js/babel-ast.ts imports @babel/parser (to parse a cell so its TypeScript can be erased; not a new dependency: senpi-codemode already depends on it, pinned at 8.0.4 in package.json and bun.lock, and node_modules/@babel/parser is already in both scopes in the baseline through the existing tool/js-cell-parse-message.ts and tool/display-js-ast.ts); kernels/js/erase-types.ts builds on it, kernels/js/typescript-cell.ts on erase-types.ts and the existing ./rewrite-imports.ts; tool/scoped-watches.ts imports only ../bridge/reserved.ts. New modules in the firstKernel scope ONLY (the JS kernel worker): kernels/js/js-source-scan.js imports nothing; binding-patterns.js, declaration-extent.js and last-expression.js import only ./js-source-scan.js; persist-declarations.js imports those siblings and the existing ./worker-shadow-guard.js; worker-scope.js imports the existing ./cell-run-context.js and ./process-tree.js plus node:fs, node:fs/promises, node:os and node:path. No host runtime module enters either scope. The contract rows are the new tests: TypeScript cells (top-level bindings kept for later cells, valid JavaScript never reinterpreted, refusal of TypeScript that generates runtime code with its construct and position, a syntax error when jsCells.typescript is off, error position at the cell's own line and column); last-expression capture with `using` and `await using` (a block holding a using declaration, await using followed by a statement on the same line, bare top-level using disposed at cell end); scope() under Bun closing what a scope opened on success, throw, repeat disposal and a stopped cell; scoped watches a JS cell still holds (stopped when the cell ends without an ok result, left to a cell that settled ok, a watch that would not stop reported); jsCells settings staying strict on an unknown key; and the prompt documenting TypeScript cells and scope() only under jsCells and scope() only on a Bun kernel. Listed in senpi#7535 because #7489 merged without them.",
 			"changes": []
+		},
+		"senpi#7681": {
+			"additions": [
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server refuses /call without the session bearer token, missing or wrong, without running its handler or leaking the token",
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server refuses /emit without the session bearer token, missing or wrong, without running its handler or leaking the token",
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server refuses /completion without the session bearer token, missing or wrong, without running its handler or leaking the token",
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server refuses /permission_check without the session bearer token, missing or wrong, without running its handler or leaking the token",
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server refuses /kill_guard_check without the session bearer token, missing or wrong, without running its handler or leaking the token",
+				"legacyContracts/test/bridge-server.test.ts/bridge HTTP server answers a kill-guard check carrying the session bearer token"
+			],
+			"reason": "senpi#7681: codemode bridge routes all require the session token. The bridge-server bearer test is split per route; the gate baseline records the new contract titles and drops the old one.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/bridge-server.test.ts/bridge HTTP server rejects missing or wrong bearer tokens without leaking the configured token",
+					"reason": "senpi#7681: the codemode bridge requires the session token on every route; this one bearer test became a refusal test per route (/call, /emit, /completion, /permission_check, /kill_guard_check) plus the kill-guard acceptance test listed under additions."
+				}
+			]
 		},
 		"senpi#6618": {
 			"additions": [

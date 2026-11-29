@@ -1,7 +1,7 @@
 import { encodeMcpHeaderValue } from "./parameter-headers.ts";
 
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
-export const MODERN_ERROR_CODES = {
+const MODERN_ERROR_CODES = {
 	HeaderMismatch: -32020,
 	MissingRequiredClientCapabilityError: -32021,
 	UnsupportedProtocolVersionError: -32022,
@@ -94,7 +94,7 @@ export function deriveModernHeaders(request: ModernRequest): Record<string, stri
 
 export type ModernResult = Readonly<Record<string, unknown>> & { readonly resultType: string };
 
-export class ModernWireError extends Error {
+class ModernWireError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "ModernWireError";
@@ -154,15 +154,6 @@ export function classifyModernError(body: unknown): ModernError | undefined {
 		default:
 			return undefined;
 	}
-}
-
-export function classifyHttpProbeError(status: number, body: unknown): "modern" | "legacy" | "indeterminate" {
-	if (status !== 400) return "indeterminate";
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
-}
-
-export function classifyStdioProbeError(body: unknown): "modern" | "legacy" {
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
 }
 
 function parseBody(body: unknown): unknown {

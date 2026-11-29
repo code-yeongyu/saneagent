@@ -355,6 +355,6 @@ function fallbackHookSources(cwd: string): LoadedHookSources {
 
 export {
 	SUPPORTED_HOOK_EVENTS,
-	UNSUPPORTED_HANDLER_TYPES,
+	
 	UNSUPPORTED_KNOWN_HOOK_EVENTS,
 } from "./types.ts";

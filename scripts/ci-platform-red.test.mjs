@@ -21,7 +21,7 @@ const job = (name, labels, conclusion) => ({ name, labels, conclusion, html_url:
 const jobs = [
 	job("Static checks", ["ubuntu-latest"], "failure"),
 	job("macOS combined", ["macos-latest"], "failure"),
-	job("Hooks trust storage (Windows)", ["windows-latest"], "success"),
+	job("Windows combined", ["windows-latest"], "success"),
 	job("Read binary parity (windows-latest)", ["windows-latest"], "failure"),
 	job("Build native-prebuild-win32-arm64", ["windows-latest"], "cancelled"),
 ];

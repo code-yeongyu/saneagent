@@ -74,7 +74,7 @@ function formatExpirySuffix(snapshot: readonly MonitorSnapshotEntry[], nowMs: nu
 }
 
 /** Whole seconds since the oldest watch registered; never negative when the clock moves backwards. */
-export function monitorElapsedSeconds(snapshot: readonly MonitorSnapshotEntry[], nowMs: number): number {
+function monitorElapsedSeconds(snapshot: readonly MonitorSnapshotEntry[], nowMs: number): number {
 	let oldest = Number.POSITIVE_INFINITY;
 	for (const entry of snapshot) oldest = Math.min(oldest, entry.startedAtMs);
 	if (!Number.isFinite(oldest)) return 0;

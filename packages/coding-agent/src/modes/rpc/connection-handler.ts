@@ -6,6 +6,7 @@ import {
 } from "../../cli/tool-runtime.ts";
 import { messagePathProjectRoot, resolveMessagePath } from "../../core/message-path-resolution.ts";
 import { startOpenTimer } from "../../core/open-timing.ts";
+import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import { admitExternalMessage } from "./admit-external-message-command.ts";
 import { apiKeyLoginCredential } from "./api-key-login-credential.ts";
 import { verifyApiKeyRegionBaseUrl } from "./verify-api-key-region.ts";
@@ -149,6 +150,7 @@ import { getProjectMcpServers, setProjectMcpServers } from "./project-mcp-comman
 import { readProjectSkillFile, writeProjectSkillFile } from "./project-skill-commands.ts";
 import { readUserSkillFile, writeUserSkillFile } from "./user-skill-commands.ts";
 import { protocolIdentity } from "./protocol-identity.ts";
+import { loadedSurfacesFingerprint } from "./loaded-surfaces-fingerprint.ts";
 import { buildRpcCommandsForSession, createCommandsChangedEvent, rpcCommandListDigest } from "./rpc-command-surface.ts";
 import {
 	rpcCommandPayloadError,
@@ -188,6 +190,7 @@ import { runPauseForRun, runResumeForRun } from "./run-hold-commands.ts";
 import { interruptRunningTurn } from "./session-control-actions-data.ts";
 import { SessionExtensionUiRequests, sessionDialogRequests } from "./session-extension-ui-requests.ts";
 import { subscribeSessionRecords } from "./session-record-stream.ts";
+import { RPC_ERROR_TOOLS_DISABLED, sessionToolsDisabled } from "./session-tools-disabled.ts";
 import { subscribeStructuredSessionRecords } from "./structured-session-records.ts";
 import { RpcSessionRelocation } from "./session-relocation.ts";
 import {
@@ -362,23 +365,6 @@ function loadedMcpServers(snapshot: McpWireStatusSnapshot): RpcLoadedMcpServer[]
  */
 const MCP_STARTUP_PENDING_DIGEST = "mcp-startup-pending";
 
-function loadedSurfacesFingerprint(
-	session: AgentSession,
-	extensions: readonly RpcLoadedExtension[],
-	mcpServers: readonly RpcLoadedMcpServer[],
-): string {
-	return JSON.stringify({
-		skills: session.resourceLoader.getSkills().skills.map((skill) => ({
-			name: skill.name,
-			path: skill.filePath,
-			sourceInfo: skill.sourceInfo,
-			enabled: !skill.disableModelInvocation,
-		})),
-		extensions,
-		mcpServers,
-	});
-}
-
 /**
  * Locate one media block inside a tool result by `(toolCallId, contentIndex)`.
  *
@@ -388,11 +374,11 @@ function loadedSurfacesFingerprint(
  * lands on an actual image block, so a text block or an out-of-range index is
  * reported as `media_not_found` rather than as a differently-shaped success.
  */
-function findToolResultMedia(
+async function findToolResultMedia(
 	session: AgentSession,
 	toolCallId: string,
 	contentIndex: number,
-): ImageContent | undefined {
+): Promise<ImageContent | undefined> {
 	const fromContent = (content: unknown): ImageContent | undefined => {
 		if (!Array.isArray(content)) return undefined;
 		const block = content[contentIndex] as ImageContent | undefined;
@@ -403,7 +389,7 @@ function findToolResultMedia(
 		return candidate?.role === "toolResult" && candidate.toolCallId === toolCallId;
 	};
 
-	for (const entry of session.sessionManager.getEntries()) {
+	for await (const entry of session.sessionManager.entries()) {
 		if (entry.type !== "message") continue;
 		if (!matches(entry.message)) continue;
 		const found = fromContent(entry.message.content);
@@ -1208,9 +1194,14 @@ export function createRpcConnectionHandler(
 				await waitForRpcBackpressure();
 			});
 		}
-		// Seals what a previous load left nonterminal before any command can read or replay it.
-		EffectLedger.forSession(session);
+		// Seals what a previous load left nonterminal; every command that reads or replays a receipt awaits its `ready`.
+		const ledger = EffectLedger.forSession(session);
 		if (deferRefresh) {
+			// A replacement completes in this step, as before its seal read became async (senpi#3968): awaiting the read
+			// here let the new session's startup records reach the client before the replacement's own answer.
+			void ledger.ready.catch((cause: unknown) => {
+				if (!(cause instanceof SessionDisposedError)) outputEvent({ type: "rpc_error", error: String(cause) });
+			});
 			// The subscription is already installed on the replaced session above, so
 			// the deferred refresh only needs its failure reported. Re-installing here
 			// would replay the settings-source selection a second time.
@@ -1222,6 +1213,7 @@ export function createRpcConnectionHandler(
 			);
 			return;
 		}
+		await ledger.ready;
 		const timer = startOpenTimer("rebind");
 		await refresh;
 		timer.mark("bind_extensions");
@@ -1435,11 +1427,15 @@ export function createRpcConnectionHandler(
 
 			case "prompt": {
 				// senpi#6922: a prompt decided at one leaf never runs from another; nothing is appended or sent.
-				const leafRefusal = refusePromptAtMovedLeaf(
-					session,
-					command,
-					automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
-				);
+				// Without a named leaf there is nothing to read, and the prompt is admitted with no turn of the loop between.
+				const leafRefusal =
+					command.expectedLeafId === undefined
+						? undefined
+						: await refusePromptAtMovedLeaf(
+								session,
+								command,
+								automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
+							);
 				if (leafRefusal !== undefined) return error(id, "prompt", leafRefusal.message, leafRefusal.errorCode);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")
@@ -1465,12 +1461,12 @@ export function createRpcConnectionHandler(
 						? { role: "user" as const, content, timestamp: Date.now() }
 						: { role: "user" as const, content, timestamp: Date.now() };
 				session.sessionManager.appendMessage(message);
-				session.agent.state.messages = session.sessionManager.buildSessionContext().messages;
+				session.agent.state.messages = (await session.sessionManager.buildSessionContext()).messages;
 				return success(id, "append_user_message");
 			}
 
 			case "append_session_entry": {
-				session.appendSessionEntry(command.entry);
+				await session.appendSessionEntry(command.entry);
 				return success(id, "append_session_entry");
 			}
 
@@ -1681,7 +1677,7 @@ export function createRpcConnectionHandler(
 					connectionOrigin: connectionOrigin(),
 					turnOrigin: turnOrigin(),
 				};
-				const answer = admitExternalMessage(session, command, peer);
+				const answer = await admitExternalMessage(session, command, peer);
 				if (!answer.ok) {
 					const { refusal } = answer;
 					return error(
@@ -1740,7 +1736,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_snapshot": {
-				const snapshot = getSnapshot(session, command, {
+				const snapshot = await getSnapshot(session, command, {
 					lastAbortSource,
 					enqueue: (markerId) => {
 						if (routingSessionId !== undefined) output({ type: "snapshot_marker", markerId });
@@ -1997,6 +1993,13 @@ export function createRpcConnectionHandler(
 				return success(id, "set_label");
 
 			case "bash": {
+				if (sessionToolsDisabled(runtimeHost.launchProfile))
+					return error(
+						id,
+						"bash",
+						`${RPC_ERROR_TOOLS_DISABLED}: this session was opened with no tools`,
+						RPC_ERROR_TOOLS_DISABLED,
+					);
 				if (routingSessionId !== undefined) outputEvent({ type: "bash_start" });
 				try {
 					const eventResult = await session.extensionRunner.emitUserBash({
@@ -2038,7 +2041,7 @@ export function createRpcConnectionHandler(
 			// =================================================================
 
 			case "get_session_stats": {
-				const stats = session.getSessionStats();
+				const stats = await session.getSessionStats();
 				return success(id, "get_session_stats", stats);
 			}
 
@@ -2064,7 +2067,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "export_jsonl": {
-				return success(id, "export_jsonl", { path: session.exportToJsonl(command.outputPath) });
+				return success(id, "export_jsonl", { path: await session.exportToJsonl(command.outputPath) });
 			}
 
 			case "switch_session": {
@@ -2106,7 +2109,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited assistant entry was not persisted");
 					}
@@ -2149,7 +2152,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited user entry was not persisted");
 					}
@@ -2183,7 +2186,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_fork_messages": {
-				const messages = session.getUserMessagesForForking();
+				const messages = await session.getUserMessagesForForking();
 				return success(id, "get_fork_messages", { messages });
 			}
 
@@ -2192,7 +2195,7 @@ export function createRpcConnectionHandler(
 
 			case "get_tree": {
 				const sessionManager = session.sessionManager;
-				const tree = sessionManager.getTree();
+				const tree = await sessionManager.getTree();
 				// getTree returns defensive nodes; keep the persisted entries diagnostic-bearing.
 				const nodes = [...tree];
 				for (const node of nodes) {
@@ -2277,7 +2280,7 @@ export function createRpcConnectionHandler(
 			// that has not been persisted yet.
 			case "get_media": {
 				const { toolCallId, contentIndex } = command;
-				const content = findToolResultMedia(session, toolCallId, contentIndex);
+				const content = await findToolResultMedia(session, toolCallId, contentIndex);
 				if (!content) {
 					return error(id, "get_media", RPC_ERROR_MEDIA_NOT_FOUND, RPC_ERROR_MEDIA_NOT_FOUND);
 				}

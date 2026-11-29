@@ -25,6 +25,7 @@ import {
 	type ExtensionRpcEvent,
 } from "../event-bus.ts";
 import { type InputOrigin, inputAttributionOf, inputOriginOf } from "../input-origin.ts";
+import type { InstructionScope } from "../instruction-scope.ts";
 import type { KeybindingsConfig } from "../keybindings.ts";
 import { inheritMcpMrtrPresentation } from "../mcp-mrtr-presentations.ts";
 import type { NamedMemoryReporter } from "../memory-report/memory-report-registry.ts";
@@ -149,6 +150,7 @@ import {
 	type ToolEventDispatchOptions,
 	twoSidedExtensions,
 } from "./two-sided-forwarding.ts";
+import { narrowSkillAllowList } from "../skill-allow-list.ts";
 import { combinedToolCallSignal } from "./tool-call-signal.ts";
 import { toolResultHandlerTimeoutMs, waitForToolHook } from "./tool-hook-wait.ts";
 
@@ -749,6 +751,7 @@ export class ExtensionRunner {
 	private getPromptCachePrefixRequestFn: ExtensionContextActions["getPromptCachePrefixRequest"] = undefined;
 	private onUserActivityFn: ExtensionContextActions["onUserActivity"];
 	private getAgentDirFn: () => string = () => getAgentDir();
+	private getInstructionScopeFn: (() => InstructionScope) | undefined;
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private offloadFn: ExtensionContextActions["offload"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
@@ -974,6 +977,7 @@ export class ExtensionRunner {
 		this.getSystemPromptStablePrefixFn = contextActions.getSystemPromptStablePrefix ?? (() => undefined);
 		this.getLoadedHookSourcesFn = contextActions.getLoadedHookSources;
 		if (contextActions.getAgentDir) this.getAgentDirFn = contextActions.getAgentDir;
+		this.getInstructionScopeFn = contextActions.getInstructionScope;
 		this.getSystemPromptOptionsFn = contextActions.getSystemPromptOptions ?? (() => ({ cwd: this.cwd }));
 		this.getPromptCachePrefixRequestFn = contextActions.getPromptCachePrefixRequest;
 		this.onUserActivityFn = contextActions.onUserActivity;
@@ -1809,6 +1813,10 @@ export class ExtensionRunner {
 			get agentDir() {
 				runner.assertActive();
 				return runner.getAgentDirFn();
+			},
+			get instructionScope() {
+				runner.assertActive();
+				return runner.getInstructionScopeFn?.();
 			},
 			get loadedExtensionPaths() {
 				runner.assertActive();
@@ -3035,7 +3043,9 @@ export class ExtensionRunner {
 		promptPaths: DiscoveredResourceEntry[];
 		themePaths: DiscoveredResourceEntry[];
 		hookPaths: DiscoveredResourceEntry[];
+		skillAllowList?: readonly string[];
 	}> {
+		let skillAllowList: readonly string[] | undefined;
 		const skillPaths: DiscoveredResourceEntry[] = [];
 		const promptPaths: DiscoveredResourceEntry[] = [];
 		const themePaths: DiscoveredResourceEntry[] = [];
@@ -3066,6 +3076,9 @@ export class ExtensionRunner {
 					if (result?.hookPaths?.length) {
 						hookPaths.push(...result.hookPaths.map((entry) => toEntry(entry, ext.path)));
 					}
+					if (result?.skillAllowList !== undefined) {
+						skillAllowList = narrowSkillAllowList(skillAllowList, result.skillAllowList);
+					}
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					const stack = err instanceof Error ? err.stack : undefined;
@@ -3079,7 +3092,13 @@ export class ExtensionRunner {
 			}
 		}
 
-		return { skillPaths, promptPaths, themePaths, hookPaths };
+		return {
+			skillPaths,
+			promptPaths,
+			themePaths,
+			hookPaths,
+			...(skillAllowList === undefined ? {} : { skillAllowList }),
+		};
 	}
 
 	/** Awaits every `provider_login_start` handler in order; a failing handler is reported and the login goes on. */

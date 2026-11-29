@@ -17,7 +17,7 @@ import {
 	type WhitespaceFloodState,
 } from "./collapse-scalars.ts";
 
-export const TAIL_RING_CAPACITY = 512;
+const TAIL_RING_CAPACITY = 512;
 
 export interface CollapseState {
 	readonly scanner: ScalarScanner;

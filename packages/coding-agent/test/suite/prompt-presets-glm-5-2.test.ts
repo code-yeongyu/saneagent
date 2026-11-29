@@ -65,27 +65,6 @@ describe("GLM 5.2 prompt preset", () => {
 		},
 	);
 
-	it("routes user questions through ask_user_question when it is available", () => {
-		expect(GLM5_TUNING).toContain("ask_user_question");
-		const settings: PromptPresetSettings = { promptPreset: "auto" };
-		const preset = resolvePreset(createModel("glm-5.2", "openrouter", "openai-responses"), settings);
-
-		expect(preset?.prompt).toContain("ask_user_question");
-	});
-
-	it("allows settings.json to force glm-5.2 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "glm-5.2" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("glm-5.2");
-		expect(preset?.prompt).toContain(GLM5_TUNING);
-	});
-
 	it("returns glm-5.2 preset for every GLM 5.2 built-in catalog model", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };

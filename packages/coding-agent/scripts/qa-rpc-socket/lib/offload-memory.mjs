@@ -19,7 +19,7 @@ async function output(command, args) {
 }
 
 /** Private footprint in MB, or null when the platform probe yields nothing (never a guess). */
-export async function footprintMb(pid, platform = process.platform) {
+async function footprintMb(pid, platform = process.platform) {
 	if (platform === "darwin") {
 		const match = /Footprint:\s+([\d.]+)\s+(KB|MB|GB)/.exec(await output("footprint", [String(pid)]));
 		if (!match) return null;
@@ -52,7 +52,7 @@ export async function processTable(platform = process.platform) {
 		.map((match) => ({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] }));
 }
 
-export function descendantsOf(table, pid) {
+function descendantsOf(table, pid) {
 	const result = [];
 	const queue = [pid];
 	while (queue.length > 0) {
