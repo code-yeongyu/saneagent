@@ -35,12 +35,12 @@ const priming = new WeakSet<AgentSession["sessionManager"]>();
  */
 export function latestSessionEffect(session: AgentSession): EffectStatus | undefined {
 	const transcript = session.sessionManager;
-	const known = knownLatestEffect(transcript);
+	const known = knownLatestEffect(session);
 	if (known !== undefined) return known.status;
 	if (!priming.has(transcript)) {
 		priming.add(transcript);
 		void readLatestEffect(transcript).then(
-			(status) => primeLatestEffect(transcript, status),
+			(status) => primeLatestEffect(session, transcript, status),
 			(cause: unknown) => {
 				// A later subscriber reads again; a closed session has no subscriber left to answer.
 				priming.delete(transcript);

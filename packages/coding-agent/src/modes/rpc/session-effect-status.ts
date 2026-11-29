@@ -64,19 +64,30 @@ export interface SessionEffectSink {
 
 type TranscriptKey = AgentSession["sessionManager"];
 
-/** The newest receipt each transcript holds, by its session manager; `status` undefined when it holds none. */
-const latestEffects = new WeakMap<TranscriptKey, { readonly status: EffectStatus | undefined }>();
-
-/** The newest receipt of `transcript`, once one was written or the transcript was read for it. */
-export function knownLatestEffect(
-	transcript: TranscriptKey,
-): { readonly status: EffectStatus | undefined } | undefined {
-	return latestEffects.get(transcript);
+interface LatestEffect {
+	/** The transcript the receipt belongs to: a session that moved to another one knows nothing of it yet. */
+	readonly transcript: TranscriptKey;
+	/** `undefined` when the transcript holds no receipt. */
+	readonly status: EffectStatus | undefined;
 }
 
-/** What a read of the transcript found; a receipt written meanwhile is newer and stays. */
-export function primeLatestEffect(transcript: TranscriptKey, status: EffectStatus | undefined): void {
-	if (!latestEffects.has(transcript)) latestEffects.set(transcript, { status });
+/** The newest receipt each session's transcript holds. */
+const latestEffects = new WeakMap<AgentSession, LatestEffect>();
+
+/** The newest receipt of the session's current transcript, once one was written or the transcript was read for it. */
+export function knownLatestEffect(session: AgentSession): LatestEffect | undefined {
+	const known = latestEffects.get(session);
+	return known?.transcript === session.sessionManager ? known : undefined;
+}
+
+/** What a read of `transcript` found; a receipt written meanwhile is newer and stays. */
+export function primeLatestEffect(
+	session: AgentSession,
+	transcript: TranscriptKey,
+	status: EffectStatus | undefined,
+): void {
+	if (session.sessionManager !== transcript || knownLatestEffect(session) !== undefined) return;
+	latestEffects.set(session, { transcript, status });
 }
 
 const sinks = new Set<SessionEffectSink>();
@@ -91,7 +102,7 @@ let scheduled = false;
  */
 export function noteSessionEffect(session: AgentSession, status: EffectStatus): void {
 	// Every receipt is written through here, so the newest one is known without reading the transcript again.
-	latestEffects.set(session.sessionManager, { status });
+	latestEffects.set(session, { transcript: session.sessionManager, status });
 	let owner: SessionEffectSink | undefined;
 	for (const sink of sinks) {
 		if (!sink.owns(session)) continue;

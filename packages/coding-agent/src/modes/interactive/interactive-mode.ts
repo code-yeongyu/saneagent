@@ -3030,7 +3030,7 @@ export class InteractiveMode {
 		this.applyRuntimeSettings();
 
 		if (options.renderBeforeBind) {
-			this.renderCurrentSessionState(await this.readInitialMessages());
+			await this.renderCurrentSessionState();
 			this.subscribeToAgent();
 			time("render", "switch");
 		}
@@ -3076,7 +3076,9 @@ export class InteractiveMode {
 		}
 	}
 
-	private renderCurrentSessionState(transcript: PreparedTranscript): void {
+	/** Reads the transcript first, then replaces what the chat shows in one synchronous step. */
+	private async renderCurrentSessionState(): Promise<void> {
+		const transcript = await this.readInitialMessages();
 		this.loadedResourcesContainer.clear();
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
