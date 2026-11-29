@@ -33,6 +33,7 @@ async function parkedRig() {
 		durableSessionId: "47910000-0000-4000-8000-000000000001",
 		retainOnDisconnect: true,
 		cwd: agentDir,
+		live: true,
 	});
 	return { agentDir, socket, daemonDir, sessionPath };
 }
