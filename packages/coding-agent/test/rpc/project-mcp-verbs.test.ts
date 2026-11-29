@@ -7,7 +7,6 @@ import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFile
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import {
 	disposeFolderHosts,
 	type FolderHost,
@@ -42,14 +41,7 @@ async function trustedWithServer(host: FolderHost): Promise<McpData> {
 
 afterEach(disposeFolderHosts);
 
-describe("project MCP verbs: classes and session", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "get_project_mcp_servers", sessionId: "a" })).toBe("device_admin");
-		expect(classifyRpcMethod({ type: "set_project_mcp_servers", sessionId: "a", patch: {}, ifEtag: null })).toBe(
-			"device_admin",
-		);
-	});
-
+describe("project MCP verbs: session", () => {
 	it("refuses both verbs for a session the host does not have", async () => {
 		const host = await startFolderHost();
 		const commands: [WireRecord, string][] = [

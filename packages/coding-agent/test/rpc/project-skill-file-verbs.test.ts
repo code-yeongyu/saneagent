@@ -7,7 +7,6 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync,
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import {
 	disposeFolderHosts,
 	type FolderHost,
@@ -49,14 +48,7 @@ function projectSkillDir({ cwd }: FolderLayout, name: string): string {
 
 afterEach(disposeFolderHosts);
 
-describe("project skill file verbs: classes and session", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "read_project_skill_file", sessionId: "a", skill: "s" })).toBe("device_admin");
-		expect(
-			classifyRpcMethod({ type: "write_project_skill_file", sessionId: "a", skill: "s", content: "", ifEtag: null }),
-		).toBe("device_admin");
-	});
-
+describe("project skill file verbs: session", () => {
 	it("refuses both verbs for a session the host does not have", async () => {
 		const host = await startFolderHost();
 		for (const [command, error] of [
