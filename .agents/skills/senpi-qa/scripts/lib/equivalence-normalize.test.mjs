@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { childRuntimeFacts } from "../../scenarios/fused-equivalence/cases/support/host.mjs";
 import { createNormalizer, diffNormalized, directoryRoots } from "./equivalence-normalize.mjs";
 
 const U1 = "01a18140-5eea-72cf-aab6-4bbe9aa427cc";
@@ -189,6 +190,37 @@ test("roots and host facts are replaced longest first; other text is never maske
 		os: "- OS: darwin (kernel <host:kernel>)",
 		hex: "deadbeef cafe0001",
 	});
+});
+
+// senpi#7672: the codemode eval description names the child runtime as `Bun <version>`, so a golden recorded on one Bun
+// patch failed 24 cases on a host with another.
+test("the child runtime is masked in both the CLI's and the eval description's spelling; other text stays", () => {
+	const description = (version) => `JS runs in-process on Bun ${version}: top-level await work; bun ${version} child`;
+	const normalizeFor = (version) => createNormalizer({ hostFacts: childRuntimeFacts(`bun@${version}`) });
+	assert.equal(normalizeFor("1.4.4")(description("1.4.4")), normalizeFor("1.4.5")(description("1.4.5")));
+	assert.equal(
+		normalizeFor("1.4.5")(description("1.4.5")),
+		"JS runs in-process on <child-runtime>: top-level await work; <child-runtime> child",
+	);
+	assert.notEqual(
+		normalizeFor("1.4.4")("JS runs in-process on Bun 1.4.4: top-level await work"),
+		normalizeFor("1.4.4")("JS runs out-of-process on Bun 1.4.4: top-level await work"),
+	);
+});
+
+test("a tool result's runtime version and the prompt cache key do not tie a golden to one Bun; equal cache keys stay equal", () => {
+	const observe = (version, key) => [
+		{ details: { runtime: { name: "bun", version }, cells: [{ runtime: { name: "bun", version } }] } },
+		{ body: { prompt_cache_key: key } },
+		{ body: { prompt_cache_key: key } },
+		{ package: { version } },
+	];
+	const a = createNormalizer()(observe("1.4.4", "senpi-responses-prefix-v1-aaa"));
+	const b = createNormalizer()(observe("1.4.5", "senpi-responses-prefix-v1-bbb"));
+	assert.deepEqual(diffNormalized(a.slice(0, 3), b.slice(0, 3)), []);
+	assert.equal(a[1].body.prompt_cache_key, "<cacheKey:1>");
+	assert.equal(a[2].body.prompt_cache_key, "<cacheKey:1>");
+	assert.notDeepEqual(a[3], b[3]);
 });
 
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {
