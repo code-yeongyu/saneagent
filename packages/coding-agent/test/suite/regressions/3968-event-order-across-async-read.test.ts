@@ -47,4 +47,4 @@ it("answers a fork before the new session's startup records reach the client", a
 	} finally {
 		await host.dispose();
 	}
-}, 180_000);
+});
