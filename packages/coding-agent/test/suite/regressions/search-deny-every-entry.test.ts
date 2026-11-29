@@ -117,4 +117,23 @@ describe("deny rules hold for every walked entry", () => {
 			}
 		},
 	);
+	it.skipIf(process.platform !== "darwin")(
+		"on a case-insensitive volume a walk rooted at another case of the directory still leaves out every denied entry",
+		async () => {
+			const { host, cwd, vault } = await hostWithDeniedVault();
+			for (const path of [cwd.toUpperCase(), join(cwd, "VAULT"), vault.toUpperCase()]) {
+				for (const mode of ["content", "files"] as const) {
+					const result = await host.run("full-access", { name: "grep", args: { pattern: "MARK_", path, mode } });
+					const answer = text(result.result);
+					expect(answer, `grep ${path} ${mode}`).not.toContain(SECRET);
+					expect(answer, `grep ${path} ${mode}`).not.toMatch(/secret\.txt|genesis\.json/);
+				}
+			}
+			const upper = await host.run("full-access", {
+				name: "grep",
+				args: { pattern: "MARK_", path: cwd.toUpperCase(), mode: "content" },
+			});
+			expect(text(upper.result)).toContain(PLAIN);
+		},
+	);
 });
