@@ -655,13 +655,12 @@ jobs:
     needs: platform-scope
     if: needs.platform-scope.outputs.full == 'true'
     runs-on: windows-latest
-    # Each suite step keeps its former job's cap. A former job with several suite steps splits its cap across
-    # them in whole minutes, in proportion to their measured durations on main (at least 1 each), so its steps
-    # still add up to that cap (as macos-combined splits its terminal part, #7192): TUI mouse 2 + 3,
-    # Claude executable 2 + 2 + 1, terminal 3 + 2. The job cap is the sum of the suite step caps plus 10
-    # minutes of shared setup, so one hung suite holds the runner only for its own budget and the later suites
-    # still run.
-    timeout-minutes: 35
+    # Each suite step's cap is twice its slowest step time over the last 10 completed main CI runs of its former
+    # job, rounded up to whole minutes, with a 2-minute floor (measured 2026-11-29, runs 46232701167..46240346777):
+    # a slow Windows runner stays inside it, while a hung suite fails within minutes. The job cap is the sum of the
+    # suite step caps plus 10 minutes of shared setup, so one hung suite holds the runner only for its own budget
+    # and the later suites still run (#7192).
+    timeout-minutes: 28
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -690,7 +689,7 @@ jobs:
       - name: Run hooks trust-storage regressions
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.hooks_trust_test_temp_snapshot.outcome == 'success' }}
         id: hooks_trust
-        timeout-minutes: 5
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/hooks-trust.test.ts test/suite/hooks-trust-storage-errors.test.ts test/suite/hooks-trust-storage-release-errors.test.ts test/suite/hooks-trust-storage-aba.test.ts
         working-directory: packages/coding-agent
 
@@ -717,7 +716,7 @@ jobs:
       - name: Run ask-user widget mouse tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tui_mouse_test_temp_snapshot.outcome == 'success' }}
         id: tui_ask_user_mouse
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts
         working-directory: packages/coding-agent
 
@@ -772,7 +771,7 @@ jobs:
       - name: Run Claude CLI BROWSER=<.cmd> sign-in test
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.claude_executable_test_temp_snapshot.outcome == 'success' }}
         id: claude_cli_auth
-        timeout-minutes: 1
+        timeout-minutes: 2
         shell: bash
         run: |
           node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-claude-cli-auth-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-cli-auth.json
@@ -802,7 +801,7 @@ jobs:
       - name: Run the bash grandchild console probe
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.bash_console_test_temp_snapshot.outcome == 'success' }}
         id: bash_console
-        timeout-minutes: 5
+        timeout-minutes: 2
         shell: bash
         run: node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json
         working-directory: packages/coding-agent
@@ -844,7 +843,7 @@ jobs:
       - name: PTY package tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.terminal_test_temp_snapshot.outcome == 'success' }}
         id: terminal_pty
-        timeout-minutes: 3
+        timeout-minutes: 2
         run: npm run test --workspace @earendil-works/pi-pty
 
       - name: Terminal extension + shell resolution tests
@@ -867,10 +866,9 @@ jobs:
     needs: platform-scope
     if: needs.platform-scope.outputs.full == 'true'
     runs-on: windows-latest
-    # Caps as in windows-combined: compiled extensions 1 + 5; the RPC part's 14 split by measured step
-    # duration as ensure 3, descriptor pair 1, lifecycle 4, socket transport 1, host CLI 2, process identity 1,
-    # endpoint registry 1, TUI control endpoint 1. Job cap = suite step caps + 10.
-    timeout-minutes: 46
+    # Caps as in windows-combined: 2x the slowest step time over the last 10 main runs, floor 2 minutes (RPC host
+    # ensure 79 s -> 3, lifecycle 107 s -> 4, host CLI 69 s -> 3; every other suite 2). Job cap = suite step caps + 10.
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -905,7 +903,7 @@ jobs:
       - name: Run tool child Windows tests under Bun
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tool_child_test_temp_snapshot.outcome == 'success' }}
         id: tool_child
-        timeout-minutes: 5
+        timeout-minutes: 2
         shell: bash
         run: node ../../scripts/run-tests.mjs bun --bun ../../node_modules/vitest/vitest.mjs run src/modes/rpc/tool-child/windows-job.win32.test.ts src/modes/rpc/tool-child/launch-barrier.win32.test.ts src/modes/rpc/tool-child/child-containment.test.ts src/modes/rpc/tool-child/windows-breakaway.test.ts src/modes/rpc/tool-child/windows-command-line.test.ts src/core/windows-power-throttling.test.ts src/core/windows-power-throttling.win32.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tool-child-win32.json
         working-directory: packages/coding-agent
@@ -958,7 +956,7 @@ jobs:
       - name: Run scheduled-prompt suites
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.schedule_test_temp_snapshot.outcome == 'success' }}
         id: schedule
-        timeout-minutes: 6
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/schedule-runner.test.ts test/suite/schedule-extension.test.ts test/suite/schedule-cli.test.ts
         working-directory: packages/coding-agent
 
@@ -977,7 +975,7 @@ jobs:
       - name: Verify native importer
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.compiled_extensions_test_temp_snapshot.outcome == 'success' }}
         id: compiled_importer
-        timeout-minutes: 1
+        timeout-minutes: 2
         shell: bash
         run: node ../../scripts/run-tests.mjs vitest run test/extensions/bun-extension-importer.test.ts test/extensions/bun-extension-regressions.test.ts
         working-directory: packages/coding-agent
@@ -985,7 +983,7 @@ jobs:
       - name: Verify relocated compiled extensions
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.compiled_extensions_test_temp_snapshot.outcome == 'success' }}
         id: compiled_relocated
-        timeout-minutes: 5
+        timeout-minutes: 2
         shell: bash
         run: node scripts/run-tests.mjs bun test scripts/compiled-extension-platform.test.ts scripts/compiled-extension-load.test.ts
 
@@ -1004,7 +1002,7 @@ jobs:
       - name: Run Inspector handoff regression
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.inspector_test_temp_snapshot.outcome == 'success' }}
         id: inspector
-        timeout-minutes: 5
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/inspector-endpoint-handoff.test.ts
         working-directory: packages/coding-agent
 
@@ -1044,7 +1042,7 @@ jobs:
       - name: Run Windows private descriptor pair proof and compatibility control
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_private_fds
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/host-private-fds-pair.test.ts test/suite/host-private-fds-pair-inherit.test.ts test/suite/host-private-fds-proof-gate.test.ts test/suite/host-private-fd-inherit.test.ts --reporter=verbose
         working-directory: packages/coding-agent
 
@@ -1058,7 +1056,7 @@ jobs:
       - name: Run RPC socket transport tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_socket_transport
-        timeout-minutes: 1
+        timeout-minutes: 2
         shell: bash
         run: node ../../scripts/run-tests.mjs vitest run test/rpc-socket-transport.test.ts --reporter=verbose --reporter=json --outputFile=vitest-socket-transport.json
         working-directory: packages/coding-agent
@@ -1068,14 +1066,14 @@ jobs:
       - name: Run senpi host CLI tests (named pipes)
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_host_cli
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: node ../../scripts/run-tests.mjs vitest run test/suite/host-cli-win32.test.ts --reporter=verbose
         working-directory: packages/coding-agent
 
       - name: Run shared process identity tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_process_identity
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/process-identity.test.ts --reporter=verbose
         working-directory: packages/coding-agent
 
@@ -1084,7 +1082,7 @@ jobs:
       - name: Run endpoint registry tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_endpoint_registry
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/rpc-endpoint-registry.test.ts --reporter=verbose
         working-directory: packages/coding-agent
 
@@ -1093,7 +1091,7 @@ jobs:
       - name: Run interactive TUI control endpoint tests (win32)
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
         id: rpc_tui_control
-        timeout-minutes: 1
+        timeout-minutes: 2
         shell: bash
         run: node ../../scripts/run-tests.mjs vitest run test/suite/interactive-session-control-win32.test.ts src/modes/rpc/tui-socket.observer.test.ts src/modes/interactive/attach.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tui-control-win32.json
         working-directory: packages/coding-agent

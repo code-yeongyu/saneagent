@@ -140,52 +140,53 @@ test("the WebView executed check runs only after a passing WebView suite, as on 
 // The Windows-only suites on two shared-setup runners (senpi#7700), the way macos-combined combines the macOS legs:
 // one install (and one build), and per former job its own temp snapshot/check pair, so a failing suite never skips
 // the later ones. The pinned commands are a platform-coverage contract: every Windows-only test file the former
-// jobs ran still runs, from the same directory, under the same shell and env, within its former job's cap.
+// jobs ran still runs, from the same directory, under the same shell and env. Each cap is twice the step's slowest time
+// over the last 10 completed main runs of its former job, in whole minutes, with a 2-minute floor.
 const WINDOWS_PARTS = {
 	"windows-combined": {
-		"hooks-trust-storage-windows": { cap: 5, suites: [
-			{ id: "hooks_trust", cap: 5, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/hooks-trust.test.ts test/suite/hooks-trust-storage-errors.test.ts test/suite/hooks-trust-storage-release-errors.test.ts test/suite/hooks-trust-storage-aba.test.ts" },
+		"hooks-trust-storage-windows": { suites: [
+			{ id: "hooks_trust", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/hooks-trust.test.ts test/suite/hooks-trust-storage-errors.test.ts test/suite/hooks-trust-storage-release-errors.test.ts test/suite/hooks-trust-storage-aba.test.ts" },
 		] },
-		"tui-mouse-windows": { cap: 5, suites: [
+		"tui-mouse-windows": { suites: [
 			{ id: "tui_main_screen_mouse", cap: 2, dir: "packages/tui", run: "node ../../scripts/run-tests.mjs node --test --import tsx --import ./test/setup-multiplexer-env.mjs test/tui-main-screen-mouse.test.ts" },
-			{ id: "tui_ask_user_mouse", cap: 3, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts" },
+			{ id: "tui_ask_user_mouse", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts" },
 		] },
-		"claude-executable-windows": { cap: 5, suites: [
+		"claude-executable-windows": { suites: [
 			{ id: "claude_node", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-path-lookup.test.ts test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-node.json" },
 			{ id: "claude_bun", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "bun ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-bun.json" },
-			{ id: "claude_cli_auth", cap: 1, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-claude-cli-auth-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-cli-auth.json\nnode -e '\n  const r = JSON.parse(require(\"fs\").readFileSync(\"vitest-cli-auth.json\", \"utf8\"));\n  const file = r.testResults.find((t) => t.name.replace(/\\\\/g, \"/\").endsWith(\"anthropic-subscription-claude-cli-auth-windows.test.ts\"));\n  const passed = file ? file.assertionResults.filter((a) => a.status === \"passed\").length : 0;\n  console.log(\"claude cli BROWSER .cmd test passed=\" + passed);\n  if (passed === 0) process.exit(1);\n'\n" },
+			{ id: "claude_cli_auth", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-claude-cli-auth-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-cli-auth.json\nnode -e '\n  const r = JSON.parse(require(\"fs\").readFileSync(\"vitest-cli-auth.json\", \"utf8\"));\n  const file = r.testResults.find((t) => t.name.replace(/\\\\/g, \"/\").endsWith(\"anthropic-subscription-claude-cli-auth-windows.test.ts\"));\n  const passed = file ? file.assertionResults.filter((a) => a.status === \"passed\").length : 0;\n  console.log(\"claude cli BROWSER .cmd test passed=\" + passed);\n  if (passed === 0) process.exit(1);\n'\n" },
 		] },
-		"bash-grandchild-console-windows": { cap: 5, suites: [
-			{ id: "bash_console", cap: 5, dir: "packages/coding-agent", shell: "bash", env: {SENPI_CONSOLE_PROBE_RESULTS: "console-probe-results.jsonl"}, run: "node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json" },
+		"bash-grandchild-console-windows": { suites: [
+			{ id: "bash_console", cap: 2, dir: "packages/coding-agent", shell: "bash", env: {SENPI_CONSOLE_PROBE_RESULTS: "console-probe-results.jsonl"}, run: "node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json" },
 		] },
-		"terminal-cross-os": { cap: 5, suites: [
-			{ id: "terminal_pty", cap: 3, run: "npm run test --workspace @earendil-works/pi-pty" },
+		"terminal-cross-os": { suites: [
+			{ id: "terminal_pty", cap: 2, run: "npm run test --workspace @earendil-works/pi-pty" },
 			{ id: "terminal_extension", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts" },
 		] },
 	},
 	"windows-combined-build": {
-		"tool-child-windows": { cap: 5, suites: [
-			{ id: "tool_child", cap: 5, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs bun --bun ../../node_modules/vitest/vitest.mjs run src/modes/rpc/tool-child/windows-job.win32.test.ts src/modes/rpc/tool-child/launch-barrier.win32.test.ts src/modes/rpc/tool-child/child-containment.test.ts src/modes/rpc/tool-child/windows-breakaway.test.ts src/modes/rpc/tool-child/windows-command-line.test.ts src/core/windows-power-throttling.test.ts src/core/windows-power-throttling.win32.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tool-child-win32.json" },
+		"tool-child-windows": { suites: [
+			{ id: "tool_child", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs bun --bun ../../node_modules/vitest/vitest.mjs run src/modes/rpc/tool-child/windows-job.win32.test.ts src/modes/rpc/tool-child/launch-barrier.win32.test.ts src/modes/rpc/tool-child/child-containment.test.ts src/modes/rpc/tool-child/windows-breakaway.test.ts src/modes/rpc/tool-child/windows-command-line.test.ts src/core/windows-power-throttling.test.ts src/core/windows-power-throttling.win32.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tool-child-win32.json" },
 		] },
-		"schedule-windows": { cap: 6, suites: [
-			{ id: "schedule", cap: 6, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/schedule-runner.test.ts test/suite/schedule-extension.test.ts test/suite/schedule-cli.test.ts" },
+		"schedule-windows": { suites: [
+			{ id: "schedule", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/schedule-runner.test.ts test/suite/schedule-extension.test.ts test/suite/schedule-cli.test.ts" },
 		] },
-		"compiled-extensions-windows": { cap: 6, suites: [
-			{ id: "compiled_importer", cap: 1, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/extensions/bun-extension-importer.test.ts test/extensions/bun-extension-regressions.test.ts" },
-			{ id: "compiled_relocated", cap: 5, shell: "bash", run: "node scripts/run-tests.mjs bun test scripts/compiled-extension-platform.test.ts scripts/compiled-extension-load.test.ts" },
+		"compiled-extensions-windows": { suites: [
+			{ id: "compiled_importer", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/extensions/bun-extension-importer.test.ts test/extensions/bun-extension-regressions.test.ts" },
+			{ id: "compiled_relocated", cap: 2, shell: "bash", run: "node scripts/run-tests.mjs bun test scripts/compiled-extension-platform.test.ts scripts/compiled-extension-load.test.ts" },
 		] },
-		"inspector-handoff": { cap: 5, suites: [
-			{ id: "inspector", cap: 5, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/regressions/inspector-endpoint-handoff.test.ts" },
+		"inspector-handoff": { suites: [
+			{ id: "inspector", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/regressions/inspector-endpoint-handoff.test.ts" },
 		] },
-		"rpc-windows": { cap: 14, suites: [
+		"rpc-windows": { suites: [
 			{ id: "rpc_ensure", cap: 3, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/rpc-host-ensure.test.ts --reporter=verbose" },
-			{ id: "rpc_private_fds", cap: 1, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/host-private-fds-pair.test.ts test/suite/host-private-fds-pair-inherit.test.ts test/suite/host-private-fds-proof-gate.test.ts test/suite/host-private-fd-inherit.test.ts --reporter=verbose" },
+			{ id: "rpc_private_fds", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/host-private-fds-pair.test.ts test/suite/host-private-fds-pair-inherit.test.ts test/suite/host-private-fds-proof-gate.test.ts test/suite/host-private-fd-inherit.test.ts --reporter=verbose" },
 			{ id: "rpc_lifecycle", cap: 4, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/rpc-host-lifecycle.test.ts --reporter=verbose" },
-			{ id: "rpc_socket_transport", cap: 1, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/rpc-socket-transport.test.ts --reporter=verbose --reporter=json --outputFile=vitest-socket-transport.json" },
-			{ id: "rpc_host_cli", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/host-cli-win32.test.ts --reporter=verbose" },
-			{ id: "rpc_process_identity", cap: 1, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/process-identity.test.ts --reporter=verbose" },
-			{ id: "rpc_endpoint_registry", cap: 1, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/rpc-endpoint-registry.test.ts --reporter=verbose" },
-			{ id: "rpc_tui_control", cap: 1, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/interactive-session-control-win32.test.ts src/modes/rpc/tui-socket.observer.test.ts src/modes/interactive/attach.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tui-control-win32.json" },
+			{ id: "rpc_socket_transport", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/rpc-socket-transport.test.ts --reporter=verbose --reporter=json --outputFile=vitest-socket-transport.json" },
+			{ id: "rpc_host_cli", cap: 3, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/host-cli-win32.test.ts --reporter=verbose" },
+			{ id: "rpc_process_identity", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/process-identity.test.ts --reporter=verbose" },
+			{ id: "rpc_endpoint_registry", cap: 2, dir: "packages/coding-agent", run: "node ../../scripts/run-tests.mjs vitest run test/suite/rpc-endpoint-registry.test.ts --reporter=verbose" },
+			{ id: "rpc_tui_control", cap: 2, dir: "packages/coding-agent", shell: "bash", run: "node ../../scripts/run-tests.mjs vitest run test/suite/interactive-session-control-win32.test.ts src/modes/rpc/tui-socket.observer.test.ts src/modes/interactive/attach.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tui-control-win32.json" },
 		] },
 	},
 };
@@ -226,9 +227,7 @@ test("every former Windows suite keeps its command, directory, shell, env, cap a
 		const expected = Object.values(parts).flatMap((part) => part.suites);
 		// RPC runs last in the build job: it is the longest part.
 		assert.deepEqual(windowsSuites(name).map((step) => step.id), expected.map((suite) => suite.id), name);
-		for (const [former, { cap, suites: partSuites }] of Object.entries(parts)) {
-			// The former job cap is split across its suite steps, never stretched (as macos-combined split its terminal part).
-			assert.equal(partSuites.reduce((sum, suite) => sum + suite.cap, 0), cap, former);
+		for (const [former, { suites: partSuites }] of Object.entries(parts)) {
 			const snapshotIds = new Set();
 			for (const suite of partSuites) {
 				const step = steps.find((candidate) => candidate.id === suite.id);
@@ -237,6 +236,8 @@ test("every former Windows suite keeps its command, directory, shell, env, cap a
 				assert.equal(step.shell, suite.shell, suite.id);
 				assert.deepEqual(step.env, suite.env, suite.id);
 				assert.equal(step["timeout-minutes"], suite.cap, suite.id);
+				// 2x the slowest step time over 10 main runs, never under the 2-minute floor.
+				assert.ok(step["timeout-minutes"] >= 2, suite.id);
 				snapshotIds.add(/steps\.(\w+_test_temp_snapshot)\.outcome/.exec(step.if)?.[1]);
 			}
 			// One temp owner per former job.
