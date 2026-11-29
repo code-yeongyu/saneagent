@@ -435,6 +435,10 @@
       "packages/coding-agent/src/core/export-html/ansi-to-html.ts": ["ansiToHtml"],
       // pre-existing at origin main aceb1cc1d9: unused exports default
       "packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/sdk-boundary.ts": ["default"],
+      // test/support/cache-replay-model.ts feature-detects it with Reflect.has on the module namespace, which knip cannot see
+      "packages/coding-agent/src/core/extensions/builtin/compaction/context-pipeline.ts": ["createContextReductionState"],
+      // a test imports it by URL in a child process pinned to a time zone, not an import
+      "packages/coding-agent/src/core/kernel-process-identity.ts": ["parseDarwinPsIdentity"],
       // pre-existing at origin main aceb1cc1d9: unused exports bashExecutionToText, dedupeConsecutivePlaceholder
       "packages/coding-agent/src/core/messages.ts": ["bashExecutionToText", "dedupeConsecutivePlaceholder"],
       // pre-existing at origin main aceb1cc1d9: unused exports getExtensionTempFolder
