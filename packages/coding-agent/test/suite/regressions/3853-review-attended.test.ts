@@ -25,10 +25,10 @@ it("keeps thirteen attended monitor steers in their tool turn without pausing", 
 		await running;
 	}
 	expect(
-		h.sessionManager.getEntries().filter((e) => e.type === "custom" && e.customType === "engine-turn-start"),
+		(await h.sessionManager.getEntries()).filter((e) => e.type === "custom" && e.customType === "engine-turn-start"),
 	).toHaveLength(0);
 	expect(
-		h.sessionManager.getEntries().filter((e) => e.type === "custom" && e.customType === "engine-paused"),
+		(await h.sessionManager.getEntries()).filter((e) => e.type === "custom" && e.customType === "engine-paused"),
 	).toHaveLength(0);
 	const before = h.faux.state.callCount;
 	await h.session.sendCustomMessage({ ...monitor, customType: "goal-continuation" }, { triggerTurn: true });

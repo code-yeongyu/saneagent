@@ -193,7 +193,7 @@ describe("#1422 overflow recovery with auto-compaction disabled", () => {
 		overlays.replace({}, overlays.prepare("faux", { "faux-1": 5_000 }));
 		const successful = assistant(harness, { stopReason: "stop", usage: usage(6_000) });
 		harness.sessionManager.appendMessage(successful);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const runAutoCompaction = stubRunAutoCompaction(harness.session);
 
 		expect(harness.session.model?.contextWindow).toBe(100_000);

@@ -99,7 +99,7 @@ describe("AgentSession virtual models", () => {
 		expect(harness.session.model).toMatchObject({ provider: "router", id: "auto" });
 		expect(harness.session.thinkingLevel).toBe("high");
 		// Limits come from the physical model that produced the latest response, not the virtual model.
-		expect(harness.session.getContextUsage()?.contextWindow).toBe(200_000);
+		expect((await harness.session.getContextUsage())?.contextWindow).toBe(200_000);
 	});
 
 	it("uses the session overlay for the routed physical model's limits", async () => {
@@ -232,7 +232,7 @@ describe("AgentSession virtual models", () => {
 		});
 		expect(harness.faux.state.callCount).toBe(1);
 		// The failed attempt names the virtual model, whose declared window is 40k; the large model's 200k applies.
-		expect(harness.session.getContextUsage()?.contextWindow).toBe(200_000);
+		expect((await harness.session.getContextUsage())?.contextWindow).toBe(200_000);
 	});
 
 	it("checks compaction against the physical model that produced the response", async () => {
@@ -344,13 +344,11 @@ describe("AgentSession virtual models", () => {
 		// L3a: admission cannot see the routed window, so the small model gets the uncompacted context first.
 		expect(compactedBeforeSmall).toBe(false);
 		// The compaction after the small response summarizes the large turn, so read the routing from the session history.
-		const recorded = harness.sessionManager
-			.getBranch()
-			.flatMap((entry) =>
-				entry.type === "message" && entry.message.role === "assistant"
-					? [`${entry.message.provider}/${entry.message.model}:${entry.message.thinkingLevel}`]
-					: [],
-			);
+		const recorded = (await harness.sessionManager.getBranch()).flatMap((entry) =>
+			entry.type === "message" && entry.message.role === "assistant"
+				? [`${entry.message.provider}/${entry.message.model}:${entry.message.thinkingLevel}`]
+				: [],
+		);
 		expect(recorded).toEqual(["faux/large:high", "faux/small:off"]);
 	});
 
@@ -391,13 +389,11 @@ describe("AgentSession virtual models", () => {
 
 		await harness.session.prompt("one");
 		await harness.session.prompt("two");
-		const stored = () =>
-			harness.sessionManager
-				.getBranch()
-				.flatMap((entry) =>
-					entry.type === "custom" && entry.customType === VIRTUAL_MODEL_STATE_ENTRY ? [entry.data] : [],
-				);
-		expect(stored()).toEqual([
+		const stored = async () =>
+			(await harness.sessionManager.getBranch()).flatMap((entry) =>
+				entry.type === "custom" && entry.customType === VIRTUAL_MODEL_STATE_ENTRY ? [entry.data] : [],
+			);
+		expect(await stored()).toEqual([
 			{ provider: "router", modelId: "auto", state: { turns: 1 } },
 			{ provider: "router", modelId: "auto", state: { turns: 2 } },
 		]);
@@ -406,7 +402,7 @@ describe("AgentSession virtual models", () => {
 
 		expect(reasons()).toEqual(["user", "continuation", "user", "direct"]);
 		expect(states).toEqual([undefined, { turns: 1 }, { turns: 1 }, undefined]);
-		expect(stored()).toHaveLength(2);
+		expect(await stored()).toHaveLength(2);
 	});
 
 	it("does not route compactions that an extension supplies", async () => {

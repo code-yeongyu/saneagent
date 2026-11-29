@@ -36,9 +36,9 @@ it.each([false, true])("only records pipeline receipts with an explicit sink (co
 		expect(scope?.root).toBe(harness.tempDir);
 		await harness.session.prompt("run");
 		expect(harness.agent.getExecutionScope?.()).toEqual(scope);
-		const witnesses = harness.sessionManager
-			.getBranch()
-			.filter((entry) => entry.type === "custom" && entry.customType === "execution-pipeline");
+		const witnesses = (await harness.sessionManager.getBranch()).filter(
+			(entry) => entry.type === "custom" && entry.customType === "execution-pipeline",
+		);
 		expect(witnesses).toHaveLength(configured ? 1 : 0);
 		expect(harness.agent.onExecutionPipeline).toBe(sink);
 		const sessionFile = harness.sessionManager.getSessionFile();
@@ -49,7 +49,7 @@ it.each([false, true])("only records pipeline receipts with an explicit sink (co
 			expect(persisted).toContain('"execution-pipeline"');
 		} else {
 			expect(persisted).not.toContain('"execution-pipeline"');
-			const entries = harness.sessionManager.getBranch();
+			const entries = await harness.sessionManager.getBranch();
 			const assistant = entries.find((entry) => entry.type === "message" && entry.message.role === "assistant");
 			const result = entries.find((entry) => entry.type === "message" && entry.message.role === "toolResult");
 			expect(assistant).toBeDefined();

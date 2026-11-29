@@ -70,10 +70,10 @@ describe("extension model window lifecycle", () => {
 			const firstApi = oldApi;
 			if (!firstApi) throw new Error("Extension API was not registered");
 			const selected = session.model;
-			const entries = session.sessionManager.getEntries().length;
+			const entries = (await session.sessionManager.getEntries()).length;
 			await session.reload();
 			expect(session.model).toBe(selected);
-			expect(session.sessionManager.getEntries()).toHaveLength(entries);
+			expect(await session.sessionManager.getEntries()).toHaveLength(entries);
 			expect(() => firstApi.setModelWindowOverrides(fixture.provider, {})).toThrow();
 
 			let signalAuth: () => void = () => {};
@@ -161,7 +161,7 @@ describe("extension model window lifecycle", () => {
 				},
 				timestamp: 4,
 			});
-			session.agent.state.messages = session.sessionManager.buildSessionContext().messages;
+			session.agent.state.messages = (await session.sessionManager.buildSessionContext()).messages;
 			enabled = false;
 			await session.reload();
 			expect(session.model?.contextWindow).toBe(1_000_000);

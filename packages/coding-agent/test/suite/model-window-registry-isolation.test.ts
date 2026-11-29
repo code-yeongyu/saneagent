@@ -72,7 +72,7 @@ describe("extension model window registry views", () => {
 		if (!api) throw new Error("Extension API was not registered");
 		const selected = harness.session.model;
 		if (!selected) throw new Error("Fixture model is missing");
-		const entries = harness.sessionManager.getEntries().length;
+		const entries = (await harness.sessionManager.getEntries()).length;
 		const changes = harness.eventsOfType("model_changed").length;
 		for (let index = 0; index < 3; index++) {
 			harness.session.modelRegistry.getAll();
@@ -87,7 +87,7 @@ describe("extension model window registry views", () => {
 			models: [{ ...selected, id: "other" }],
 		});
 		expect(harness.session.model).toBe(selected);
-		expect(harness.sessionManager.getEntries()).toHaveLength(entries);
+		expect(await harness.sessionManager.getEntries()).toHaveLength(entries);
 		expect(harness.eventsOfType("model_changed")).toHaveLength(changes);
 		expect(modelSelectCount).toBe(0);
 		api.setModelWindowOverrides(selected.provider, { [selected.id]: 64_000 });

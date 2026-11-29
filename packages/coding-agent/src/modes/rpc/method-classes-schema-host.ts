@@ -19,6 +19,7 @@ import {
 	SessionContext,
 	SessionEnv,
 	SessionKind,
+	SessionPersona,
 	Str,
 	Strings,
 	TelemetryConsent,
@@ -59,6 +60,8 @@ const openProperties = {
 	promptSurface: Opt(literals("terminal", "app", "chat")),
 	browserEngine: Opt(literals("connected", "builtin", "none")),
 	retryFallback: Opt(RetryFallback),
+	persona: Opt(SessionPersona),
+	persistence: Opt(literals("file", "none")),
 	env: Opt(SessionEnv),
 	telemetry: Opt(TelemetryDeclaration),
 };
@@ -77,10 +80,10 @@ export const HOST_RECORD_SCHEMAS = {
 		auth: Opt(Type.Object({ client_nonce: Id })),
 		observe: OptBool,
 	}),
-	open_session: command("open_session", openProperties),
+	open_session: command("open_session", { ...openProperties, reopenRetired: Opt(Type.Literal(true)) }),
 	claim_session: command("claim_session", { ...openProperties, cwd: PathStr }),
 	park_session: command("park_session", { cwd: PathStr, kind: Opt(SessionKind), context: Opt(SessionContext) }),
-	close_session: command("close_session", { sessionId: Id }),
+	close_session: command("close_session", { sessionId: Id, retire: OptBool }),
 	move_session: Type.Union([
 		move({ op: Type.Literal("prepare"), moveId: Id, cwd: OptPath, repository: Opt(RepositoryIdentity) }),
 		move({ op: Type.Literal("cancel"), moveId: Id }),
@@ -135,6 +138,7 @@ export const HOST_RECORD_SCHEMAS = {
 	}),
 	detach_connection: command("detach_connection", {}),
 	find_session: command("find_session", { durableSessionId: Id }),
+	retire_session: command("retire_session", { durableSessionId: Id }),
 	get_subscription_limits: command("get_subscription_limits", { observe: OptBool }),
 	list_sessions: command("list_sessions", { include_workers: OptBool, observe: OptBool }),
 	subscribe_sessions: command("subscribe_sessions", {
