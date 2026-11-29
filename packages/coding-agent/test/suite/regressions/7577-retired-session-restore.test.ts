@@ -36,6 +36,7 @@ it.each(["handover", "retained restart"] as const)("does not open a retired sess
 				durableSessionId: id,
 				retainOnDisconnect: true,
 				parkedBy: "previous",
+				live: true,
 				...(source === "retained restart" && { residentWriter: { ...writer, bootAtMs: 0 } }),
 			});
 		}
@@ -83,6 +84,7 @@ it("skips a parked transcript whose header id is invalid and still restores the 
 				durableSessionId: id,
 				retainOnDisconnect: true,
 				parkedBy: "previous",
+				live: true,
 			});
 		}
 
@@ -185,6 +187,7 @@ it("keeps retirement through ordinary and failed opens; only an explicit success
 			durableSessionId: id,
 			sessionPath,
 			retainOnDisconnect: true,
+			live: true,
 		});
 		const open = vi.fn(async () => {});
 		await reopenHandoverParkedSessions(open, agentDir, socket, { hostInstance: "successor" });

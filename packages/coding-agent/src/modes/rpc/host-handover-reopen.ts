@@ -63,6 +63,11 @@ export interface InheritedHandover {
  * with `handoff_parked`, restoring it with the same durable id and `retain_on_disconnect`. An
  * entry is removed from the record only after a successful reopen (crash-safe, at most once); an
  * entry whose session file is gone is logged and dropped. Runs once at host startup.
+ *
+ * senpi#7426: only a park that was live when its host ended (`live`, senpi#7020) is reopened here. A session the
+ * predecessor had already put away (an idle-sweep park, an unload) stays parked in the record, as it was on the
+ * predecessor: it reopens when a client opens or prompts it, so a restart never loads the whole parked set. The
+ * record's cleanup (a terminal task, a file that is gone, a retired session) still applies to every inherited park.
  */
 export async function reopenHandoverParkedSessions(
 	open: ParkedSessionOpener,
@@ -110,7 +115,7 @@ export async function reopenHandoverParkedSessions(
 		// it by path with the same durable id.
 		if (holder?.shouldReopen !== undefined && !holder.shouldReopen()) return done();
 		const parked = await inheritedParks(daemonDir, holder, writerAlive);
-		await report(parked.length);
+		await report(parked.filter(servedWhenHostEnded).length);
 		for (const entry of parked) {
 			sawAnyPark = true;
 			try {
@@ -135,7 +140,7 @@ export async function reopenHandoverParkedSessions(
 			}
 			await reopenOne(daemonDir, open, entry, reopenAttempts, heldPolls, holder);
 		}
-		const remaining = (await inheritedParks(daemonDir, holder, writerAlive)).length;
+		const remaining = (await inheritedParks(daemonDir, holder, writerAlive)).filter(servedWhenHostEnded).length;
 		await report(remaining);
 		if (holder?.shouldReopen !== undefined && !holder.shouldReopen()) return done();
 		emptyStreak = remaining === 0 ? emptyStreak + 1 : 0;
@@ -158,6 +163,11 @@ export async function reopenHandoverParkedSessions(
 		}
 		return done();
 	}
+}
+
+/** A park the restore reopens by itself: the session was loaded when its host ended (senpi#7020, senpi#7426). */
+function servedWhenHostEnded(entry: HandoverParkedEntry): boolean {
+	return entry.live === true;
 }
 
 /** Whether another generation of this endpoint (a draining predecessor) still has a live supervisor or host child. */
@@ -227,6 +237,8 @@ async function reopenOne(
 	// from what this pass read either.
 	const current = await readHandoverParkedSessions(daemonDir);
 	if (!current.some((park) => isSamePark(park, entry))) return;
+	// A session its host had put away stays parked until a client opens it (senpi#7426).
+	if (!servedWhenHostEnded(entry)) return;
 	try {
 		await open(entry);
 		// The host started draining while this reopen was in flight: the session landed in a registry
