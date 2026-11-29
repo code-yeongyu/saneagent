@@ -197,7 +197,7 @@ export class LifecycleSessionBinding {
 		} catch (error) {
 			// A collector registered by an extension generation that a reload or session replacement
 			// retired reads through a stale ctx; the next session_start registers the live one.
-			if (error instanceof StaleExtensionContextError || error instanceof SessionDisposedError) return;
+			if (isRetiredRead(error)) return;
 			throw error;
 		}
 		const goal = collected
@@ -211,17 +211,23 @@ export class LifecycleSessionBinding {
 		// the replacing session owns lifecycle facts from then on.
 		if (!input && end && this.session.extensionRunner.isActive) {
 			const ctx = this.session.extensionRunner.createContext();
-			input = await collectTurnEndLivenessInput(ctx, end, {
-				goal,
-				todoOutcome: undefined,
-				deadlineStop: false,
-				continuationPending: false,
-				monitor: {
-					liveWakeSources: () => [...this.session.activeWakeSources],
-					scheduledContinuation: () => undefined,
-					hasStagedRecovery: () => false,
-				},
-			});
+			try {
+				input = await collectTurnEndLivenessInput(ctx, end, {
+					goal,
+					todoOutcome: undefined,
+					deadlineStop: false,
+					continuationPending: false,
+					monitor: {
+						liveWakeSources: () => [...this.session.activeWakeSources],
+						scheduledContinuation: () => undefined,
+						hasStagedRecovery: () => false,
+					},
+				});
+			} catch (error) {
+				// The session was replaced or reloaded while the liveness read was pending: its facts are no longer wanted.
+				if (isRetiredRead(error)) return;
+				throw error;
+			}
 		}
 		if (input && saved)
 			input = {
@@ -382,4 +388,9 @@ export class LifecycleSessionBinding {
 		this.unsubscribeAdmission();
 		this.unsubscribeGoal();
 	}
+}
+
+/** A read through an extension ctx or a session that a replacement, reload or disposal retired while it was pending. */
+function isRetiredRead(error: unknown): boolean {
+	return error instanceof StaleExtensionContextError || error instanceof SessionDisposedError;
 }
