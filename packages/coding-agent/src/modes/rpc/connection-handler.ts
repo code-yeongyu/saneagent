@@ -389,11 +389,11 @@ function loadedSurfacesFingerprint(
  * lands on an actual image block, so a text block or an out-of-range index is
  * reported as `media_not_found` rather than as a differently-shaped success.
  */
-function findToolResultMedia(
+async function findToolResultMedia(
 	session: AgentSession,
 	toolCallId: string,
 	contentIndex: number,
-): ImageContent | undefined {
+): Promise<ImageContent | undefined> {
 	const fromContent = (content: unknown): ImageContent | undefined => {
 		if (!Array.isArray(content)) return undefined;
 		const block = content[contentIndex] as ImageContent | undefined;
@@ -404,7 +404,7 @@ function findToolResultMedia(
 		return candidate?.role === "toolResult" && candidate.toolCallId === toolCallId;
 	};
 
-	for (const entry of session.sessionManager.getEntries()) {
+	for await (const entry of session.sessionManager.entries()) {
 		if (entry.type !== "message") continue;
 		if (!matches(entry.message)) continue;
 		const found = fromContent(entry.message.content);
@@ -1210,7 +1210,7 @@ export function createRpcConnectionHandler(
 			});
 		}
 		// Seals what a previous load left nonterminal before any command can read or replay it.
-		EffectLedger.forSession(session);
+		await EffectLedger.forSession(session).ready;
 		if (deferRefresh) {
 			// The subscription is already installed on the replaced session above, so
 			// the deferred refresh only needs its failure reported. Re-installing here
@@ -1436,7 +1436,7 @@ export function createRpcConnectionHandler(
 
 			case "prompt": {
 				// senpi#6922: a prompt decided at one leaf never runs from another; nothing is appended or sent.
-				const leafRefusal = refusePromptAtMovedLeaf(
+				const leafRefusal = await refusePromptAtMovedLeaf(
 					session,
 					command,
 					automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
@@ -1466,7 +1466,7 @@ export function createRpcConnectionHandler(
 						? { role: "user" as const, content, timestamp: Date.now() }
 						: { role: "user" as const, content, timestamp: Date.now() };
 				session.sessionManager.appendMessage(message);
-				session.agent.state.messages = session.sessionManager.buildSessionContext().messages;
+				session.agent.state.messages = (await session.sessionManager.buildSessionContext()).messages;
 				return success(id, "append_user_message");
 			}
 
@@ -1682,7 +1682,7 @@ export function createRpcConnectionHandler(
 					connectionOrigin: connectionOrigin(),
 					turnOrigin: turnOrigin(),
 				};
-				const answer = admitExternalMessage(session, command, peer);
+				const answer = await admitExternalMessage(session, command, peer);
 				if (!answer.ok) {
 					const { refusal } = answer;
 					return error(
@@ -1741,7 +1741,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_snapshot": {
-				const snapshot = getSnapshot(session, command, {
+				const snapshot = await getSnapshot(session, command, {
 					lastAbortSource,
 					enqueue: (markerId) => {
 						if (routingSessionId !== undefined) output({ type: "snapshot_marker", markerId });
@@ -2114,7 +2114,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited assistant entry was not persisted");
 					}
@@ -2157,7 +2157,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited user entry was not persisted");
 					}
@@ -2200,7 +2200,7 @@ export function createRpcConnectionHandler(
 
 			case "get_tree": {
 				const sessionManager = session.sessionManager;
-				const tree = sessionManager.getTree();
+				const tree = await sessionManager.getTree();
 				// getTree returns defensive nodes; keep the persisted entries diagnostic-bearing.
 				const nodes = [...tree];
 				for (const node of nodes) {
@@ -2285,7 +2285,7 @@ export function createRpcConnectionHandler(
 			// that has not been persisted yet.
 			case "get_media": {
 				const { toolCallId, contentIndex } = command;
-				const content = findToolResultMedia(session, toolCallId, contentIndex);
+				const content = await findToolResultMedia(session, toolCallId, contentIndex);
 				if (!content) {
 					return error(id, "get_media", RPC_ERROR_MEDIA_NOT_FOUND, RPC_ERROR_MEDIA_NOT_FOUND);
 				}

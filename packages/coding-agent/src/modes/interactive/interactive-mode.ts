@@ -168,7 +168,12 @@ import { describeFallbackExhaustion } from "../../core/retry-fallback/exhaustion
 import { usageLimitCause } from "../../core/retry-fallback/usage-limit.ts";
 import { formatMissingSessionCwdPrompt, MissingSessionCwdError } from "../../core/session-cwd.ts";
 import { createSessionLogger, type SessionLogger } from "../../core/session-log.ts";
-import { type SessionEntry, SessionManager, sessionEntryToContextMessages } from "../../core/session-manager.ts";
+import {
+	getSessionContextEntryId,
+	type SessionEntry,
+	SessionManager,
+	sessionEntryToContextMessages,
+} from "../../core/session-manager.ts";
 import type { FullscreenExitOutput, QuietStartup, TuiMode } from "../../core/settings-manager.ts";
 import { checkGhAuth, uploadSecretGist } from "../../core/share/share-gh.ts";
 import { currentShareRedactionContext } from "../../core/share/share-redaction.ts";
@@ -503,6 +508,13 @@ type RenderSessionItem =
 	| Extract<SessionEntry, { type: "custom" }>
 	| CompactionCostNotice
 	| ModelChangeNotice;
+
+/** A transcript to render and what rendering it reads from the session, read before the chat is touched. */
+interface PreparedTranscript {
+	readonly items: readonly RenderSessionItem[];
+	/** Cache misses of the whole history, by the entry id of the assistant message that paid for each. */
+	readonly cacheMisses: ReadonlyMap<string, CacheMiss>;
+}
 
 function isModelChangeNotice(item: RenderSessionItem): item is ModelChangeNotice {
 	return "type" in item && item.type === "model_change_notice";
@@ -1869,7 +1881,7 @@ export class InteractiveMode {
 		time("rebindSession", "tui");
 
 		// Render initial messages AFTER showing loaded resources
-		this.renderInitialMessages();
+		this.renderInitialMessages(await this.readInitialMessages());
 		this.session.releaseSettledSessionMemory();
 		time("renderInitial", "tui");
 
@@ -2902,8 +2914,9 @@ export class InteractiveMode {
 						return { cancelled: true };
 					}
 
+					const transcript = await this.readInitialMessages();
 					this.chatContainer.clear();
-					this.renderInitialMessages();
+					this.renderInitialMessages(transcript);
 					if (result.editorText && !this.editor.getText().trim()) {
 						this.editor.setText(result.editorText);
 					}
@@ -2920,8 +2933,9 @@ export class InteractiveMode {
 					if (result.cancelled || result.unchanged) {
 						return { cancelled: result.cancelled, unchanged: result.unchanged };
 					}
+					const transcript = await this.readInitialMessages();
 					this.chatContainer.clear();
-					this.renderInitialMessages();
+					this.renderInitialMessages(transcript);
 					this.showStatus("Replaced assistant response");
 					void this.flushCompactionQueue({ willRetry: false });
 					return { cancelled: false, entryId: result.entryId };
@@ -2935,8 +2949,9 @@ export class InteractiveMode {
 					if (result.cancelled || result.unchanged) {
 						return { cancelled: result.cancelled, unchanged: result.unchanged };
 					}
+					const transcript = await this.readInitialMessages();
 					this.chatContainer.clear();
-					this.renderInitialMessages();
+					this.renderInitialMessages(transcript);
 					this.showStatus("Replaced user prompt");
 					void this.flushCompactionQueue({ willRetry: false });
 					return { cancelled: false, entryId: result.entryId };
@@ -3015,7 +3030,7 @@ export class InteractiveMode {
 		this.applyRuntimeSettings();
 
 		if (options.renderBeforeBind) {
-			this.renderCurrentSessionState();
+			this.renderCurrentSessionState(await this.readInitialMessages());
 			this.subscribeToAgent();
 			time("render", "switch");
 		}
@@ -3061,7 +3076,7 @@ export class InteractiveMode {
 		}
 	}
 
-	private renderCurrentSessionState(): void {
+	private renderCurrentSessionState(transcript: PreparedTranscript): void {
 		this.loadedResourcesContainer.clear();
 		this.chatContainer.clear();
 		this.pendingMessagesContainer.clear();
@@ -3078,7 +3093,7 @@ export class InteractiveMode {
 		this.assistantTextSegments.clear();
 		this.clearPendingTools();
 		this.clearToolHookStatuses();
-		this.renderInitialMessages();
+		this.renderInitialMessages(transcript);
 	}
 
 	/**
@@ -4806,7 +4821,7 @@ export class InteractiveMode {
 					const now = Date.now();
 					if (now - this.lastEscapeTime < 500) {
 						if (action === "tree") {
-							this.showTreeSelector();
+							this.openTreeSelector();
 						} else {
 							void this.showUserMessageSelector().catch((error) =>
 								this.showError(error instanceof Error ? error.message : String(error)),
@@ -4852,7 +4867,7 @@ export class InteractiveMode {
 		this.defaultEditor.onAction("app.message.followUp", () => this.handleFollowUp());
 		this.defaultEditor.onAction("app.message.dequeue", () => this.handleDequeue());
 		this.defaultEditor.onAction("app.session.new", () => this.handleClearCommand());
-		this.defaultEditor.onAction("app.session.tree", () => this.showTreeSelector());
+		this.defaultEditor.onAction("app.session.tree", () => this.openTreeSelector());
 		this.defaultEditor.onAction(
 			"app.session.fork",
 			() =>
@@ -5194,7 +5209,7 @@ export class InteractiveMode {
 					return;
 				}
 				if (text === "/tree") {
-					this.showTreeSelector();
+					this.openTreeSelector();
 					this.editor.setText("");
 					return;
 				}
@@ -5479,14 +5494,21 @@ export class InteractiveMode {
 					);
 					this.ui.requestRender();
 				} else if (event.entry.type === "compaction") {
-					const entries = this.sessionManager.buildContextEntries();
+					const entries = await this.sessionManager.buildContextEntries();
 					if (entries[0]?.id !== event.entry.id) break;
-					this.chatContainer.clear();
-					const branch = this.sessionManager.getBranch();
+					const branch = await this.sessionManager.getBranch();
 					const compactionIndex = branch.findIndex((entry) => entry.id === event.entry.id);
 					const entriesAfterCompaction = new Set(branch.slice(compactionIndex + 1).map((entry) => entry.id));
 					const retainedEntries = entries.slice(1);
-					this.renderSessionEntries(retainedEntries.filter((entry) => !entriesAfterCompaction.has(entry.id)));
+					const kept = this.sessionEntryItems(
+						retainedEntries.filter((entry) => !entriesAfterCompaction.has(entry.id)),
+					);
+					const after = this.sessionEntryItems(
+						retainedEntries.filter((entry) => entriesAfterCompaction.has(entry.id)),
+					);
+					const { cacheMisses } = await this.prepareTranscript([...kept, ...after]);
+					this.chatContainer.clear();
+					this.renderSessionItems({ items: kept, cacheMisses });
 					this.addMessageToChat(
 						createCompactionSummaryMessage(event.entry.summary, event.entry.tokensBefore, event.entry.timestamp),
 					);
@@ -5497,7 +5519,7 @@ export class InteractiveMode {
 							usage: event.entry.usage,
 						});
 					}
-					this.renderSessionEntries(retainedEntries.filter((entry) => entriesAfterCompaction.has(entry.id)));
+					this.renderSessionItems({ items: after, cacheMisses });
 					for (const entryId of entriesAfterCompaction) this.entriesRenderedByBoundaryCompaction.add(entryId);
 					this.footer.invalidate();
 					this.ui.requestRender();
@@ -5571,6 +5593,7 @@ export class InteractiveMode {
 					this.addMessageToChat(event.message);
 					this.ui.requestRender();
 				} else if (event.message.role === "user") {
+					await this.readAskUserAnswerHeaders([event.message]);
 					this.providerErrors?.newTurn();
 					if (!this.optimisticUserEchoes.replaceNext(event.message)) this.addMessageToChat(event.message);
 					this.updatePendingMessagesDisplay();
@@ -5671,7 +5694,10 @@ export class InteractiveMode {
 							component.setArgsComplete();
 						}
 						this.maybeShowAssistantDiagnostics(this.streamingMessage);
-						this.maybeShowCacheMissNotice(this.streamingMessage);
+						// Thinking-drop notices are live-only: on replay the branch's last assistant message is not the
+						// previous response the dedupe compares against.
+						await this.maybeShowThinkingDropNotice(this.streamingMessage);
+						await this.maybeShowCacheMissNotice(this.streamingMessage);
 					}
 					this.streamingComponent = undefined;
 					this.streamingMessage = undefined;
@@ -5902,29 +5928,30 @@ export class InteractiveMode {
 					// Keep the structural fallback for focused handler consumers while using
 					// the session-owned manager on the real TUI path.
 					const sessionManager = this.session.sessionManager ?? this.sessionManager;
-					let entries = sessionManager?.buildContextEntries?.() ?? [];
+					let entries = (await sessionManager?.buildContextEntries?.()) ?? [];
 					if (entries[0]?.type !== "compaction") {
 						try {
 							sessionManager?.reloadFromDisk?.();
-							entries = sessionManager?.buildContextEntries?.() ?? entries;
+							entries = (await sessionManager?.buildContextEntries?.()) ?? entries;
 						} catch {
 							// Retain existing entries on reload error
 						}
 					}
-					this.chatContainer.clear();
 					const summaryMessage = createCompactionSummaryMessage(
 						sanitizeTerminalLabel(event.result.summary),
 						event.result.tokensBefore,
 						new Date().toISOString(),
 						event.result.details,
 					);
-					if (typeof this.renderSessionEntries === "function") {
+					if (typeof this.renderSessionItems === "function") {
 						// The latest compaction is prepended for model context; append it below at its chronological position.
 						const entriesToRender =
 							entries[0]?.type === "compaction"
 								? entries.slice(1)
 								: entries.filter((e) => e.type !== "compaction");
-						this.renderSessionEntries(entriesToRender);
+						const transcript = await this.prepareTranscript(this.sessionEntryItems(entriesToRender));
+						this.chatContainer.clear();
+						this.renderSessionItems(transcript);
 						this.addMessageToChat(summaryMessage);
 						if (event.result.usage) {
 							this.addCompactionCostNotice({
@@ -5935,8 +5962,8 @@ export class InteractiveMode {
 						}
 					} else {
 						// Fork-owned compaction consumers expose the established rebuild helper,
-						// not InteractiveMode's private entry renderer.
-						this.rebuildChatFromMessages();
+						// not InteractiveMode's private entry renderer. It clears the chat itself.
+						await this.rebuildChatFromMessages();
 						this.addMessageToChat(summaryMessage);
 					}
 					this.footer.invalidate();
@@ -6472,7 +6499,7 @@ export class InteractiveMode {
 							this.getMarkdownThemeWithSettings(),
 							this.outputPad,
 							this.getMarkdownTransformers(),
-							answer ? getAskUserAnswerHeaders(this.sessionManager.getBranch(), answer.requestId) : undefined,
+							answer ? (this.askUserAnswerHeaders.get(message) ?? []) : undefined,
 						);
 						this.chatContainer.addChild(userComponent);
 					}
@@ -6629,8 +6656,47 @@ export class InteractiveMode {
 		);
 	}
 
+	/** Headers of the ask_user question each answer replies to, read before the answer is rendered. */
+	private readonly askUserAnswerHeaders = new WeakMap<AgentMessage, readonly string[]>();
+
+	/** Reads the branch once for the ask_user answers among `items`, so each renders with its question's headers. */
+	private async readAskUserAnswerHeaders(items: readonly RenderSessionItem[]): Promise<void> {
+		const answers: { readonly message: AgentMessage; readonly requestId: string }[] = [];
+		for (const item of items) {
+			if (!("role" in item) || item.role !== "user") continue;
+			const answer = parseAskUserAnswerFrame(
+				askUserAnswerDisplayText(item.content) ?? this.getUserMessageText(item),
+			);
+			if (answer) answers.push({ message: item, requestId: answer.requestId });
+		}
+		if (answers.length === 0) return;
+		const branch = await this.sessionManager.getBranch();
+		for (const { message, requestId } of answers)
+			this.askUserAnswerHeaders.set(message, getAskUserAnswerHeaders(branch, requestId));
+	}
+
+	/**
+	 * What rendering `items` reads from the session, read before the chat is touched so the render stays one synchronous
+	 * step: the headers of ask_user answers among them and, when those notices are shown, the history's cache misses.
+	 * Cache-miss notices are not persisted; they are re-derived from the full entry list and re-injected after the
+	 * assistant messages that paid for them.
+	 */
+	private async prepareTranscript(items: readonly RenderSessionItem[]): Promise<PreparedTranscript> {
+		await this.readAskUserAnswerHeaders(items);
+		const cacheMisses = new Map<string, CacheMiss>();
+		if (!this.settingsManager.getShowCacheMissNotices()) return { items, cacheMisses };
+		const entries = await this.sessionManager.getEntries();
+		const misses = collectCacheMisses(entries, this.session.modelRuntime);
+		for (const entry of entries) {
+			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+			const miss = misses.get(entry.message);
+			if (miss) cacheMisses.set(entry.id, miss);
+		}
+		return { items, cacheMisses };
+	}
+
 	private renderSessionItems(
-		items: readonly RenderSessionItem[],
+		{ items, cacheMisses }: PreparedTranscript,
 		options: { updateFooter?: boolean; populateHistory?: boolean } = {},
 	): void {
 		this.providerErrors = undefined;
@@ -6644,11 +6710,6 @@ export class InteractiveMode {
 		// minimal `this` that has no tracker instance.
 		this.continuityNotices?.reset?.();
 		const renderedPendingTools = new Map<string, ToolExecutionComponent>();
-		// Cache-miss notices are not persisted; re-derive them from the full entry
-		// list and re-inject them after the assistant messages that paid for them.
-		const cacheMisses = this.settingsManager.getShowCacheMissNotices()
-			? collectCacheMisses(this.sessionManager.getEntries(), this.session.modelRuntime)
-			: new Map<AssistantMessage, CacheMiss>();
 
 		if (options.updateFooter) {
 			this.footer.invalidate();
@@ -6681,8 +6742,9 @@ export class InteractiveMode {
 					pending: renderedPendingTools,
 				});
 				if (message.stopReason !== "aborted" && message.stopReason !== "error") {
-					this.maybeShowAssistantDiagnostics?.(message, { replay: true });
-					const miss = cacheMisses.get(message);
+					this.maybeShowAssistantDiagnostics?.(message);
+					const entryId = getSessionContextEntryId(message);
+					const miss = entryId === undefined ? undefined : cacheMisses.get(entryId);
 					if (miss) this.addCacheMissNotice(miss);
 				}
 				// Continuity notices are not persisted either; re-inject them while
@@ -6709,16 +6771,11 @@ export class InteractiveMode {
 	}
 
 	/**
-	 * Render session entries to chat. Used for initial load and rebuild after compaction.
+	 * The chat items of session entries. Used for initial load and rebuild after compaction.
 	 * @param entries Compaction-aware session entries to render
-	 * @param options.updateFooter Update footer state
-	 * @param options.populateHistory Add user messages to editor history
 	 */
-	private renderSessionEntries(
-		entries: SessionEntry[],
-		options: { updateFooter?: boolean; populateHistory?: boolean } = {},
-	): void {
-		const items = entries.flatMap((entry): RenderSessionItem[] => {
+	private sessionEntryItems(entries: readonly SessionEntry[]): RenderSessionItem[] {
+		return entries.flatMap((entry): RenderSessionItem[] => {
 			if (entry.type === "custom") {
 				return [entry];
 			}
@@ -6732,7 +6789,6 @@ export class InteractiveMode {
 			}
 			return messages;
 		});
-		this.renderSessionItems(items, options);
 	}
 
 	/**
@@ -6757,7 +6813,7 @@ export class InteractiveMode {
 		);
 	}
 
-	private maybeShowAssistantDiagnostics(message: AssistantMessage, options?: { replay?: boolean }): void {
+	private maybeShowAssistantDiagnostics(message: AssistantMessage): void {
 		for (const diagnostic of message.diagnostics ?? []) {
 			if (diagnostic.type !== "github_copilot_tool_limit") continue;
 			const notice = diagnostic.details?.message;
@@ -6767,10 +6823,6 @@ export class InteractiveMode {
 			this.chatContainer.addChild(new Spacer(1));
 			this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", notice), 1, 0));
 		}
-
-		// Thinking-drop notices are live-only: on replay the branch's last assistant message is not the
-		// previous response the dedupe compares against. `?.` keeps this callable on a borrowed receiver.
-		if (!options?.replay) this.maybeShowThinkingDropNotice?.(message);
 	}
 
 	private static countDroppedThinkingBlocks(message: AssistantMessage): number {
@@ -6789,7 +6841,7 @@ export class InteractiveMode {
 		return count;
 	}
 
-	private maybeShowThinkingDropNotice(message: AssistantMessage): void {
+	private async maybeShowThinkingDropNotice(message: AssistantMessage): Promise<void> {
 		if (!this.settingsManager.getShowCacheMissNotices()) return;
 
 		const droppedCount = InteractiveMode.countDroppedThinkingBlocks(message);
@@ -6798,12 +6850,11 @@ export class InteractiveMode {
 		let previousDroppedCount = 0;
 		// message_end reaches the UI before the current message is persisted,
 		// so the branch's last assistant message is the previous response.
-		const branch = this.sessionManager.getBranch();
-		for (let i = branch.length - 1; i >= 0; i--) {
-			const entry = branch[i];
-			if (entry.type === "message" && entry.message.role === "assistant") {
-				previousDroppedCount = InteractiveMode.countDroppedThinkingBlocks(entry.message);
-				break;
+		const leafId = this.sessionManager.getLeafId();
+		if (leafId !== null) {
+			for await (const entry of this.sessionManager.entries({ branch: leafId })) {
+				if (entry.type === "message" && entry.message.role === "assistant")
+					previousDroppedCount = InteractiveMode.countDroppedThinkingBlocks(entry.message);
 			}
 		}
 		if (droppedCount <= previousDroppedCount) return;
@@ -6832,11 +6883,11 @@ export class InteractiveMode {
 		this.chatContainer.addChild(new Text(notice, 1, 0));
 	}
 
-	private maybeShowCacheMissNotice(message: AssistantMessage): void {
+	private async maybeShowCacheMissNotice(message: AssistantMessage): Promise<void> {
 		if (!this.settingsManager.getShowCacheMissNotices()) return;
 
 		// Entries don't contain `message` yet: message_end fires before persistence.
-		const miss = detectCacheMiss(this.sessionManager.getEntries(), message, this.session.modelRuntime);
+		const miss = detectCacheMiss(await this.sessionManager.getEntries(), message, this.session.modelRuntime);
 		if (miss) this.addCacheMissNotice(miss);
 	}
 
@@ -6855,14 +6906,18 @@ export class InteractiveMode {
 		this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `${label}: ${reBilled}`), 1, 0));
 	}
 
-	renderInitialMessages(): void {
+	/** Reads what `renderInitialMessages` renders, so a caller clears the chat and renders it in one synchronous step. */
+	private async readInitialMessages(): Promise<PreparedTranscript> {
+		return this.prepareTranscript(this.sessionEntryItems(await this.sessionManager.buildContextEntries()));
+	}
+
+	renderInitialMessages(transcript: PreparedTranscript): void {
 		// Any full transcript rerender ends the external-owner delegation episode:
 		// the rendered notice is gone, so the guard must re-arm and the footer
 		// marker must not persist as stale state.
 		this.externalOwnerCompactionNoticeShown = false;
 		this.footer?.setCompactionDelegated?.(false);
-		const entries = this.sessionManager.buildContextEntries();
-		this.renderSessionEntries(entries, {
+		this.renderSessionItems(transcript, {
 			updateFooter: true,
 			populateHistory: true,
 		});
@@ -6943,14 +6998,17 @@ export class InteractiveMode {
 		};
 	}
 
-	private rebuildChatFromMessages(): void {
+	private async rebuildChatFromMessages(): Promise<void> {
 		try {
 			this.sessionManager?.reloadFromDisk?.();
 		} catch {
 			// Keep in-memory entries if file reload is unavailable
 		}
+		const transcript = await this.prepareTranscript(
+			this.sessionEntryItems(await this.sessionManager.buildContextEntries()),
+		);
 		this.chatContainer.clear();
-		this.renderSessionEntries(this.sessionManager.buildContextEntries());
+		this.renderSessionItems(transcript);
 	}
 
 	// =========================================================================
@@ -8897,8 +8955,15 @@ export class InteractiveMode {
 		}
 	}
 
-	private showTreeSelector(initialSelectedId?: string): void {
-		const tree = this.sessionManager.getTree();
+	/** Opens the tree selector from a key or command handler, which does not wait for it. */
+	private openTreeSelector(): void {
+		void this.showTreeSelector().catch((error: unknown) =>
+			this.showError(error instanceof Error ? error.message : String(error)),
+		);
+	}
+
+	private async showTreeSelector(initialSelectedId?: string): Promise<void> {
+		const tree = await this.sessionManager.getTree();
 		const realLeafId = this.sessionManager.getLeafId();
 		const initialFilterMode = this.settingsManager.getTreeFilterMode();
 
@@ -8959,7 +9024,7 @@ export class InteractiveMode {
 	}
 
 	private async editAssistantMessageFromTree(entryId: string): Promise<void> {
-		const entry = this.sessionManager.getEntry(entryId);
+		const entry = await this.sessionManager.getEntry(entryId);
 		if (entry?.type !== "message" || entry.message.role !== "assistant") {
 			this.showError("Only assistant responses can be edited here");
 			return;
@@ -8973,12 +9038,12 @@ export class InteractiveMode {
 			: "Edit assistant response";
 		const edited = await this.showExtensionEditor(title, contentText(message.content, ""));
 		if (edited === undefined) {
-			this.showTreeSelector(entryId);
+			await this.showTreeSelector(entryId);
 			return;
 		}
 		if (!edited.trim()) {
 			this.showError("Assistant response cannot be empty");
-			this.showTreeSelector(entryId);
+			await this.showTreeSelector(entryId);
 			return;
 		}
 		if (assistantTextEquals(message, edited)) {
@@ -9051,7 +9116,7 @@ export class InteractiveMode {
 			const choice = await this.promptBranchSummaryChoice();
 			if (choice === undefined) {
 				// User pressed escape - re-show tree selector with same selection
-				this.showTreeSelector(entryId);
+				await this.showTreeSelector(entryId);
 				return;
 			}
 			wantsSummary = choice.summarize;
@@ -9092,7 +9157,7 @@ export class InteractiveMode {
 			if (result.aborted) {
 				// Summarization aborted - re-show tree selector with same selection
 				this.showStatus("Branch summarization cancelled");
-				this.showTreeSelector(entryId);
+				await this.showTreeSelector(entryId);
 				return;
 			}
 			if (result.cancelled) {
@@ -9101,8 +9166,9 @@ export class InteractiveMode {
 			}
 
 			// Update UI
+			const transcript = await this.readInitialMessages();
 			this.chatContainer.clear();
-			this.renderInitialMessages();
+			this.renderInitialMessages(transcript);
 			if (result.editorText && !this.editor.getText().trim()) {
 				this.editor.setText(result.editorText);
 			}
@@ -10207,7 +10273,7 @@ export class InteractiveMode {
 	private async handleSessionCommand(): Promise<void> {
 		const stats = this.session.getSessionStats();
 		const sessionName = this.session.sessionName;
-		const entries = this.sessionManager.getEntries();
+		const entries = await this.sessionManager.getEntries();
 		const cacheWaste = computeCacheWaste(entries, this.session.modelRuntime);
 
 		// Cost/token totals per provider/model actually used (e.g. OpenRouter `auto`
@@ -10594,8 +10660,8 @@ export class InteractiveMode {
 	}
 
 	private async handleCompactCommand(customInstructions?: string): Promise<void> {
-		const entries = this.sessionManager.getEntries();
-		const messageCount = entries.filter((e) => e.type === "message").length;
+		let messageCount = 0;
+		for await (const entry of this.sessionManager.entries()) if (entry.type === "message") messageCount++;
 
 		if (messageCount < 2) {
 			this.showWarning("Nothing to compact (no messages yet)");

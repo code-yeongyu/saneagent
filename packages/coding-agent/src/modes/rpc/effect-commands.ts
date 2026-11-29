@@ -302,7 +302,9 @@ export async function runSetThinkingLevel(ctx: EffectCommandContext, command: Co
 export async function runGetEffectStatus(ctx: EffectCommandContext, command: Command<"get_effect_status">) {
 	if (command.sessionPath !== undefined && command.sessionPath !== ctx.session.sessionFile)
 		return answerEffectFromTranscript(command.id, command.sessionPath, command.effectId);
-	const status = EffectLedger.forSession(ctx.session).status(command.effectId, ctx.sessionId);
+	const ledger = EffectLedger.forSession(ctx.session);
+	await ledger.ready;
+	const status = ledger.status(command.effectId, ctx.sessionId);
 	return respond(command.id, {
 		command: "get_effect_status",
 		data: status === undefined ? { found: false, searched: "complete" } : { found: true, effect: status },

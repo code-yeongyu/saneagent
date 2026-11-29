@@ -27,17 +27,17 @@ function refuse(id: string | undefined, message: string, errorCode: string): Rpc
 	return { id, type: "response", command: "get_entries", success: false, error: message, errorCode };
 }
 
-export function answerGetEntries(session: AgentSession, command: GetEntries): RpcResponse {
+export async function answerGetEntries(session: AgentSession, command: GetEntries): Promise<RpcResponse> {
 	const { id } = command;
-	const sessionManager = session.sessionManager;
-	let entries = sessionManager.getEntries();
+	const history = await session.sessionManager.getEntries();
+	let entries = history;
 	if (command.before !== undefined) {
 		const beforeIndex = entries.findIndex((e) => e.id === command.before);
 		if (beforeIndex === -1) return refuse(id, `Entry not found: ${command.before}`, RPC_ERROR_ENTRY_NOT_FOUND);
 		entries = entries.slice(0, beforeIndex);
 	}
 	if (command.since !== undefined) {
-		const sinceIndex = sessionManager.getEntries().findIndex((e) => e.id === command.since);
+		const sinceIndex = history.findIndex((e) => e.id === command.since);
 		if (sinceIndex === -1) return refuse(id, `Entry not found: ${command.since}`, RPC_ERROR_ENTRY_NOT_FOUND);
 		entries = entries.slice(sinceIndex + 1);
 	}
@@ -78,7 +78,7 @@ export function answerGetEntries(session: AgentSession, command: GetEntries): Rp
 		success: true,
 		data: {
 			entries: page.entries,
-			leafId: sessionManager.getLeafId(),
+			leafId: session.sessionManager.getLeafId(),
 			...(bounds.paged ? { hasMore: page.hasMore } : {}),
 			...("nextSince" in page && page.nextSince !== undefined ? { nextSince: page.nextSince } : {}),
 			...("nextBefore" in page && page.nextBefore !== undefined ? { next_before: page.nextBefore } : {}),
