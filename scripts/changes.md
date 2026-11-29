@@ -1,3 +1,25 @@
+## 2026-11-28 - The bundle build reads each export's module from its declaration; the senpi pack ships one copy (senpi#7659)
+
+### What changed
+
+- `scripts/bundle-entry-points.mjs`: `compiledModuleOf()` maps an export to the compiled module it is built from (its `types` declaration's `.js` sibling), since `import` now names the bundle's output. `exportEntryPoints()` uses it.
+- `scripts/check-entry-graphs.mjs`: an export served from the bundle is measured through the same declaration-to-module rule.
+- `scripts/senpi-publish-pack-checks.mjs`: the senpi tarball must ship no compiled per-file JavaScript outside `dist/bundle/` (the HTML export's text assets excepted), and every file its `exports` map names.
+- `scripts/coding-agent-consumer.mjs`: the install smoke runs the declared bin only; `dist/cli.js` is no longer shipped.
+- `scripts/prepare-senpi-bundled-workspaces-pack.test.mjs`, `scripts/coding-agent-consumer.test.mjs`: fixtures without `dist/cli.js`, plus the two new pack rules.
+
+### Why
+
+- Without these, the build would read its own output as input, and a packed tarball could again carry the per-file tree or point an export at a missing file.
+
+### Why an extension could not handle it
+
+- Release and packaging tooling.
+
+### Expected merge conflict zones
+
+- LOW: `exportEntryPoints()`; the target lookup in `check-entry-graphs.mjs`; the top of `assertSenpiPackedWorkspaceFiles`.
+
 ## 2026-11-28 - readExtensionModules is module-private (senpi#7671)
 
 ### What changed

@@ -1,3 +1,22 @@
+## 2026-11-28 - The runtime snapshot copies a file two overlapping files entries select once (senpi#7659)
+
+### What changed
+
+- `packages/coding-agent/src/runtime-snapshot/package-files.ts`: `planPackageRoot()` plans each destination file once. `dist/bundle` and `dist/**/*.d.ts` (which plans its parent `dist`) used to plan every bundle file twice; the copy failed with `EEXIST`, `prepareRuntimeSnapshot` fell back to running in place, and launches lost their upgrade-safe snapshot (#2358).
+- `packages/coding-agent/test/runtime-snapshot/shipped-files.test.ts`: overlapping entries still produce a snapshot that holds the bundle.
+
+### Why
+
+- npm accepts overlapping `files` entries, and the published layout of senpi#7659 uses them.
+
+### Why an extension could not handle it
+
+- The snapshot runs before any extension loads.
+
+### Expected merge conflict zones
+
+- None upstream: `runtime-snapshot/` is fork-only.
+
 ## 2026-11-28 - The project-config walk stops at contextFiles.stopAt (#7664, #7666)
 
 ### What changed

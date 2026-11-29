@@ -1,14 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [2026.11.29] - 2026-11-29
 
 ### Breaking Changes
+
+- A socket host refuses every non-exempt session command from a connection not attached to the session with `session_not_attached`; `SENPI_RPC_REQUIRE_ATTACH` is no longer read. `SENPI_RPC_ALLOW_UNATTACHED=1` serves them again until its removal after 2027-01-31; it is a migration aid, not a security boundary ([#7598](https://github.com/code-yeongyu/senpi/pull/7598))
+- An unattached caller of a gated session command gets `session_not_attached` whether or not the session exists; `unknown_session` is answered only after attaching. The exception is `unload_session` of a session sealed by output overflow, which refuses reattach and can only be unloaded ([#7598](https://github.com/code-yeongyu/senpi/pull/7598))
 
 ### Added
 
 ### Changed
 
+- Every `exports` entry of `@code-yeongyu/senpi` (and `main`) loads the bundle (`dist/bundle/<subpath>.js`); the package no longer ships the per-file JavaScript tree, only its `.d.ts` declarations. Deep imports of `dist/<path>.js` outside the export map stop working: use the exported subpaths. The 17 dependencies the bundle already inlines are no longer installed with the package ([#7659](https://github.com/code-yeongyu/senpi/pull/7659))
+
 ### Fixed
+
+- A socket host answers the requests a peer sent before its FIN and then ends the connection, within 30 s, whatever the runtime does with the FIN; a long-running host no longer keeps connections whose peers are gone, and a peer that half-closes after its last request gets the answer ([#7354](https://github.com/code-yeongyu/senpi/pull/7354))
+- A host whose listener closes outside shutdown logs it ([#7354](https://github.com/code-yeongyu/senpi/pull/7354))
+- `host ensure` no longer refuses forever to replace a registered host whose process is alive but whose socket accepts connections and then closes them unanswered (or answers only `host_unavailable`). When this process started that host, or the process that registered it no longer exists, the host is stopped and a fresh one is started. A host that holds the connection silent (busy) is still never replaced. A socket must stay that way across a short confirmation before the host is replaced. A fresh start now keeps the previous daemon log in `stderr.prev.log` instead of truncating it ([#7553](https://github.com/code-yeongyu/senpi/pull/7553))
+- `senpi host status` reports the process that owns the endpoint, proven from the socket's answer or from who holds the socket open, instead of the generation a stale pointer names; the new `pid_source` field says how ([#7680](https://github.com/code-yeongyu/senpi/pull/7680))
+- Permission deny rules apply to every file and directory a `grep`, `find`, `glob` or `ls` walks, not only to the path it was called with ([#7687](https://github.com/code-yeongyu/senpi/pull/7687))
 
 ### Removed
 
