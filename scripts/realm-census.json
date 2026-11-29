@@ -11893,6 +11893,14 @@
 		"packages/coding-agent/src/modes/interactive/interactive-mode.ts#queuedUiUpdates": {
 			"class": "per-copy-safe",
 			"reason": "WeakMap of pending UI updates keyed by this copy's own interactive modes; a split only keeps separate queues for objects that never cross copies"
+		},
+		"packages/coding-agent/src/cli/entry-dispatch-argv.ts#ENTRY_DISPATCH_ARGV": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/cli/deferred-commands.ts#PACKAGE_COMMANDS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }

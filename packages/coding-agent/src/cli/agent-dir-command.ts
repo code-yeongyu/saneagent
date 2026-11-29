@@ -1,6 +1,7 @@
 import { APP_NAME } from "../config.ts";
 import { agentDirectory } from "../engine/agent-directory.ts";
 import { exitAfterOutput } from "./print-then-exit.ts";
+import { AGENT_DIR_DISPATCH_ARGV } from "./entry-dispatch-argv.ts";
 
 /**
  * A metadata command, before compile-cache setup, settings, migrations, extensions or hosts.
@@ -8,7 +9,7 @@ import { exitAfterOutput } from "./print-then-exit.ts";
  * describe that decision rather than choosing another directory.
  */
 export async function dispatchAgentDirectoryCommand(args: readonly string[]): Promise<void> {
-	if (args[0] !== "config" || args[1] !== "agent-dir") return;
+	if (args[0] !== AGENT_DIR_DISPATCH_ARGV[0] || args[1] !== AGENT_DIR_DISPATCH_ARGV[1]) return;
 	if (args.length !== 3 || args[2] !== "--json") {
 		await exitAfterOutput(
 			`${JSON.stringify({

@@ -51,6 +51,31 @@ const CONTRACTS: Record<string, { source: string; values: readonly string[] }> =
 	},
 	"./hook-state": { source: "../src/contracts/hook-state.ts", values: ["FileHookStateStorage"] },
 	"./model-config": { source: "../src/contracts/model-config.ts", values: ["ModelConfig", "composeModelProvider"] },
+	"./cli-routing": {
+		source: "../src/contracts/cli-routing.ts",
+		values: [
+			"CONFIG_COMMAND_ARGV",
+			"HOST_COMMAND_ARGV",
+			"SCHEDULE_COMMAND_ARGV",
+			"isPackageCommandArgv",
+			"PACKAGE_COMMANDS",
+			"PACKAGE_COMMAND_ALIAS",
+			"isModelsDiscoverCommand",
+			"isAuthCommandHelp",
+			"ENTRY_DISPATCH_ARGV",
+		],
+	},
+	"./host-launch": {
+		source: "../src/contracts/host-launch.ts",
+		values: [
+			"loadHostLaunchSpec",
+			"DEFAULT_HOST_LAUNCH_SPEC",
+			"hostLaunchProfile",
+			"socketHostLaunchProfile",
+			"computeRuntimeBuildId",
+			"resolveHostChildLaunch",
+		],
+	},
 	"./credential-accounts": {
 		source: "../src/contracts/credential-accounts.ts",
 		values: ["getCredentialAccounts", "CredentialSlotRepository"],
