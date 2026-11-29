@@ -1,3 +1,79 @@
+## 2026-11-29 - CI runs the Windows suites on two shared-setup runners (senpi#7728, part of #7700)
+
+### What changed
+
+- `.github/workflows/ci.yml`: ten Windows-only jobs become two. `windows-combined` (no build) runs the former `hooks-trust-storage-windows`, `tui-mouse-windows`, `claude-executable-windows`, `bash-grandchild-console-windows` and `terminal-cross-os` suites. `windows-combined-build` runs the former `tool-child-windows`, `schedule-windows`, `compiled-extensions-windows`, `inspector-handoff` and `rpc-windows` suites after one `npm run build`, with RPC last. Each job checks out, sets up Node and Bun, and installs once. Every suite command, working directory, shell, env and executed check moves unchanged. Each former job keeps its own temp snapshot/check pair. Each suite step runs unless the install or its own snapshot failed or the run was cancelled, so one failing suite no longer skips the next. Each suite step's timeout is twice its slowest step time over the last 10 completed main CI runs of its former job, in whole minutes, with a 2-minute floor. Each job cap is the sum of its step caps plus 10 minutes (28 and 40). `socket-secret-native-windows` (Rust only) and `python-kernel-windows` (setup-python with a frozen bun install, no npm) keep their own runners. `webview-kernel` is unchanged. The `Check and test` fan-in and its summary list the new jobs.
+- `scripts/ci-platform-scope.mjs`: `PLATFORM_JOBS` names the two new jobs instead of the ten removed ones.
+
+### Why
+
+- Each former job spent 40-110 s of its 57-410 s in checkout, Node/Bun setup, `npm ci` and `npm run build` on a scarce hosted Windows runner (senpi#7700). `macos-combined` already combines the macOS legs this way (senpi#3130, #7192).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- MEDIUM: the Windows job blocks of `ci.yml` between `grep-native-contract` and `socket-secret-native-windows`, the removed `rpc-windows` through `bash-grandchild-console-windows` blocks before `webview-kernel`, the removed `terminal-cross-os` and `inspector-handoff` blocks at the end of the file, and the `check-and-test` needs list and summary.
+- LOW: `PLATFORM_JOBS` in `scripts/ci-platform-scope.mjs`.
+
+## 2026-11-29 - The process-mode kernel guards run in codemode-tests (senpi#7705, part of #7700)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `process-kernel` job is removed. `codemode-tests`, which already runs `test/js-process-kernel.test.ts` with the rest of the codemode package suite, now writes a JSON report next to the config's CI reporters. Its suite step is followed by the job's former guards: the orphaned kernel child check, and a process-mode check that requires at least 30 passing tests, no failures and no skips in `test/js-process-kernel.test.ts`. The crash-handling diagnostic step moves too. `macos-combined` keeps its macOS copy of the suite and guards.
+
+### Why
+
+- On Linux the file ran twice in every CI run, and the separate job was not in the `Check and test` fan-in, so its guards never gated a result (senpi#7700).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the `codemode-tests` steps in `ci.yml`, and the removed `process-kernel` block between `webview-kernel` and `python-kernel-windows`.
+
+## 2026-11-29 - CI drops Linux legs that re-ran suites other jobs already run (senpi#7704, part of #7700, fixes #6637)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `rpc-owner-lifetime` job is removed. Its five owner-lifetime, owner-review, child-exit, process-exit-compiler and legacy-drain regressions are plain coding-agent Vitest files with no Linux skip, so the `test-coding-agent` shards run them on Linux. `macos-combined` keeps running them on macOS, and they skip on Windows.
+- `.github/workflows/ci.yml`: `terminal-cross-os` and `inspector-handoff` run only on `windows-latest`, and only for a full run. Their Linux legs repeated the pty suite (`test-workspaces`) and coding-agent files that the shards already run. Like every other macOS/Windows-only job, both are in the `Check and test` fan-in. Before this change, nothing required their Windows result.
+- `scripts/ci-platform-scope.mjs`: `PLATFORM_JOBS` lists `terminal-cross-os` and `inspector-handoff`, so a non-full run may skip them.
+
+### Why
+
+- Each main CI run spent about 4.6 job-minutes, on three runners, on tests another gating job ran on the same OS with the same runtime (28 main runs measured, senpi#7700).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the `terminal-cross-os` and `inspector-handoff` job headers and the `check-and-test` needs list and summary in `ci.yml`; the end of `PLATFORM_JOBS` in `ci-platform-scope.mjs`.
+
+## 2026-11-27 - CI runs the equivalence recorder's leak guard (senpi#7550)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the senpi-qa harness unit-test step also runs `.agents/skills/senpi-qa/scripts/lib/equivalence-record-guard.test.mjs`.
+
+### Why
+
+- The fused-equivalence recorder now refuses a host or a golden that would put host-private text into a public golden (a project-rules block, a home path); its tests must run on every PR so the guard cannot silently stop working.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the `node --test` line of the senpi-qa harness unit-test step in `.github/workflows/ci.yml`.
+
 ## 2026-11-26 - A manual publish-only run is refused while another publisher handles the tag (senpi#7469)
 
 ### What changed

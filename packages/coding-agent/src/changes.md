@@ -1,3 +1,21 @@
+## 2026-11-29 - Embedders read the engine's retirement marker (senpi#7702)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts` exports `readSessionRetirement`.
+
+### Why
+
+- A controller that keeps its own record of retired threads must also honour a retirement the engine recorded for another device's request, without re-parsing the store's file format.
+
+### Why an extension could not handle it
+
+- The holder's delivery checks run where no session of that thread is loaded, so no extension of it exists.
+
+### Expected merge conflict zones
+
+- LOW: the named exports in `packages/coding-agent/src/index.ts`.
+
 ## 2026-11-28 - The runtime snapshot copies a file two overlapping files entries select once (senpi#7659)
 
 ### What changed

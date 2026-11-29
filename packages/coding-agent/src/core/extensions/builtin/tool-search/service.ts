@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { contentDigest } from "../../../../utils/content-digest.ts";
 import { extensionLoadKey } from "../../extension-load-key.ts";
 import type { ExtensionAPI, ExtensionContext, ToolInfo } from "../../types.ts";
 import {
@@ -12,7 +13,7 @@ import {
 import type { ToolSearchDocument, ToolSearchSource } from "./engine/document.ts";
 import { activationMarkers } from "./activation-history.ts";
 import { parseActivationMarkers, type ParsedActivationMarker, restoreActivationMarkers } from "./engine/marker.ts";
-import { extensionDocument } from "./extension-document.ts";
+import { extensionDocuments } from "./extension-document.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "./tool.ts";
 
 export interface ToolSearchFeederHooks {
@@ -173,11 +174,10 @@ export class ToolSearchService {
 	 */
 	searchEvalOnly(query: string, limit = 10, options: Bm25SearchOptions = {}): Bm25Result[] {
 		const catalogNames = new Set(this.getCatalog().map((doc) => doc.name));
-		const docs = this.#runtime
+		const evalOnly = this.#runtime
 			.getAllTools()
-			.filter((tool) => tool.evalOnly === true && !catalogNames.has(tool.name))
-			.map(extensionDocument)
-			.filter((doc): doc is ToolSearchDocument => doc !== undefined);
+			.filter((tool) => tool.evalOnly === true && !catalogNames.has(tool.name));
+		const docs = extensionDocuments(evalOnly);
 		return buildBm25Index(docs).search(query, limit, { precision: DEFAULT_BM25_PRECISION, ...options });
 	}
 
@@ -246,13 +246,9 @@ export class ToolSearchService {
 	}
 
 	#refreshExtensionDocs(): void {
-		const docs = this.#runtime
-			.getAllTools()
-			.filter((tool) => tool.exposure === "search" && tool.allowLazyActivation)
-			.map(extensionDocument)
-			.filter((doc): doc is ToolSearchDocument => doc !== undefined)
-			.sort((left, right) => left.name.localeCompare(right.name));
-		const fingerprint = JSON.stringify(docs);
+		const lazy = this.#runtime.getAllTools().filter((tool) => tool.exposure === "search" && tool.allowLazyActivation);
+		const docs = extensionDocuments(lazy).sort((left, right) => left.name.localeCompare(right.name));
+		const fingerprint = contentDigest(docs);
 		if (fingerprint === this.#extensionFingerprint) return;
 		this.#extensionDocs = docs;
 		this.#extensionFingerprint = fingerprint;
