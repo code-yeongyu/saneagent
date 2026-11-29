@@ -1267,7 +1267,7 @@ export class SessionManager {
 		generation: () => this.historyGeneration,
 		count: () => this.fullEntryCount,
 		appendedSince: (count) => this._appendedSince(count),
-		readAll: () => this._readWholeHistory(),
+		readAll: () => this._iterateWholeHistory(),
 	});
 	private compactEntriesCache: { mutation: number; entries: SessionEntry[] } | null = null;
 	/**
@@ -3078,6 +3078,45 @@ export class SessionManager {
 			);
 		}
 		return missing || appended.length < wanted ? undefined : appended.reverse();
+	}
+
+	/**
+	 * The whole history for a fold (senpi#3968). A view already held is reused; otherwise each entry is materialized as the
+	 * fold reaches it and nothing is kept, so a cold fold holds one entry's bodies at a time instead of every body of the
+	 * session. A string gone from the store or the file switches to the whole read from that position.
+	 */
+	private *_iterateWholeHistory(): Generator<SessionEntry> {
+		const raw = this._unmaterializedHistory();
+		if (raw === undefined) {
+			yield* this._readWholeHistory();
+			return;
+		}
+		for (const [index, stored] of raw.entries()) {
+			let missing = false;
+			const entry = this.residentStore.materialize(stored, () => {
+				missing = true;
+				return undefined;
+			});
+			if (missing) {
+				yield* this._readWholeHistory().slice(index);
+				return;
+			}
+			this._bindMessagePositions([entry]);
+			yield entry;
+		}
+	}
+
+	/** The whole history with its tokens unresolved, in `_readWholeHistory`'s order; undefined when a view of it is held. */
+	private _unmaterializedHistory(): readonly SessionEntry[] | undefined {
+		const notHeader = (entry: FileEntry): entry is SessionEntry => entry.type !== "session";
+		if (!this.mirrorTrimmed || !this.sessionFile) {
+			return this.compactView?.source === this.fileEntries ? undefined : this.fileEntries.filter(notHeader);
+		}
+		const paged = this.pagedHistory;
+		if (this.historyView?.source === this.fileEntries || paged === null || paged.source !== this.fileEntries) {
+			return undefined;
+		}
+		return [...paged.entries, ...this.fileEntries.slice(paged.length).filter(notHeader)];
 	}
 
 	private _readWholeHistory(): readonly SessionEntry[] {

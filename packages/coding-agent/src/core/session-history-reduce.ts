@@ -24,8 +24,8 @@ export interface HistorySource {
 	readonly count: () => number;
 	/** The entries appended after the first `count`, or undefined when the mirror cannot supply them. */
 	readonly appendedSince: (count: number) => readonly SessionEntry[] | undefined;
-	/** The whole history, materialized for this one read and not kept. */
-	readonly readAll: () => readonly SessionEntry[];
+	/** The whole history in append order, for this one fold and not kept; an iterable may materialize each entry as reached. */
+	readonly readAll: () => Iterable<SessionEntry>;
 }
 
 interface Reduction {
@@ -57,7 +57,7 @@ export class HistoryReductions {
 	}
 
 	/** A fold that throws may have updated the memoized state in place, so the memo goes and the next call starts over. */
-	private fold<S>(reducer: HistoryReducer<S>, initial: S, entries: readonly SessionEntry[]): S {
+	private fold<S>(reducer: HistoryReducer<S>, initial: S, entries: Iterable<SessionEntry>): S {
 		try {
 			let state = initial;
 			for (const entry of entries) state = reducer.add(state, entry);
