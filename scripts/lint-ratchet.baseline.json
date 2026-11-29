@@ -4032,9 +4032,6 @@
   "packages/coding-agent/test/suite/webfetch-explicit-article.test.ts": {
     "senpi-testing/no-module-mock": 1
   },
-  "packages/coding-agent/test/suite/workflow-eval-only.test.ts": {
-    "senpi-testing/no-module-mock": 1
-  },
   "packages/coding-agent/test/system-prompt-updates.test.ts": {
     "typescript/no-non-null-assertion": 3
   },
