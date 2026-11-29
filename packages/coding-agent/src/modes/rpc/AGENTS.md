@@ -67,6 +67,9 @@ host-lifecycle.ts, supervisor-route.ts    Supervisor that owns the public socket
 host-lifecycle-{launch,proxy,activity,drain,shutdown,scratch,stall-wait}.ts, host-cli-entry.ts, host-supervisor-log.ts
                           Supervisor argv/child launch (CLI entry resolution), public proxy, idle activity, drain, teardown + child stop,
                           scratch dir, the bounded wait for a stalled child, the supervisor's stderr log line
+host-child-health.ts      The supervisor's bounded probe of its child; an unresponsive child gets no new clients, the
+                          supervisor answers them (`lifecycle: "unresponsive"`, `host_unresponsive`; oh-my-openagent#14659)
+host-ensure-handoff.ts    The handoffs an ensure performs: an upgrade, and the replacement of an unresponsive generation
 host-stop-intent.ts, host-child-exit.ts, host-crash-record.ts
                           Stop intent per generation, how a generation's end is read, `crashes.jsonl`
 host-stalled-evidence.ts  Per-generation stall evidence + heartbeat, stop progress; `host_stalled` refusals read it

@@ -1655,7 +1655,7 @@ the agent can reach (method class `device_admin`), so the attachment gate applie
 
 ### Host identity (`get_protocol_info`)
 
-Supervised socket hosts additionally report `lifecycle: "ready" | "stopping"`.
+Supervised socket hosts additionally report `lifecycle: "ready" | "stopping" | "unresponsive"`.
 The supervisor closes admission synchronously when shutdown or a drain begins,
 including owner-expiry shutdown. It keeps answering protocol probes while waiting
 for its child to exit, even if the child no longer responds. `senpi host status`
@@ -1682,6 +1682,25 @@ expiry or an unprovable generation returns `HostEnsureRefusedError` with reason
 `senpi host session open` retries a typed stopping refusal with its original
 launch specification and a shared stop deadline. Socket-only `RpcClient` reports
 the typed error to its caller; it cannot launch a successor without launch options.
+
+The supervisor also tells a child that is alive apart from one that answers (oh-my-openagent#14659). Every
+`SENPI_RPC_CHILD_PROBE_MS` (default 5000) it opens a fresh internal connection to its child and asks
+`get_protocol_info`, with a deadline of the same length. After three misses in a row the child is unresponsive:
+the supervisor stops hopping new public clients to it and answers them itself. `get_protocol_info` reports
+`lifecycle: "unresponsive"` with `unresponsive: { since, last_answered_at }` (ISO 8601; `last_answered_at` is
+`null` when the child never answered) beside the child's last known identity and capabilities. `list_sessions` is
+read over the supervisor's own link to the child, as during a drain, so the live session count stays visible.
+Every other request is refused with `errorCode: "host_unresponsive"` and `errorData: { instanceId, since,
+last_answered_at }`. A client accepted before the verdict, still waiting on its hop, gets the same answers.
+Connections already attached keep their hop, and the child keeps every turn it holds. One answered probe ends it.
+`senpi host status` reports `lifecycle: "unresponsive"` with `unresponsive`, and `status --all` reports such an
+endpoint as `live_unresponsive`, never `routable`.
+
+`decideHostAction()` refuses an unresponsive host with `host_unresponsive`, so no client attaches to it.
+`ensureHost()` replaces it with a generation handoff instead: a successor takes the public socket and the
+unresponsive generation is asked to drain, which ends no work. Only the generation that this endpoint's
+registration names is replaced. A refused replacement, such as an `older_engine` successor, is
+`HostEnsureRefusedError` with reason `host_unresponsive`, and the generation is left as it is.
 
 Every `get_protocol_info` answer - classic and multi-session alike - carries the identity of the host that
 answered it, so a client sharing one machine-wide host can tell hosts, builds and launches apart without

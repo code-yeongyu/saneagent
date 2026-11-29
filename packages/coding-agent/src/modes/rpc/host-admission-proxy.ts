@@ -1,7 +1,12 @@
 import type { Socket } from "node:net";
 import type { Duplex, Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { type HostAdmission, hostStoppingResponse, hostUnavailableResponse } from "./host-admission.ts";
+import {
+	type HostAdmission,
+	hostStoppingResponse,
+	hostUnavailableResponse,
+	hostUnresponsiveResponse,
+} from "./host-admission.ts";
 import { MAX_RPC_LINE_CHARACTERS, serializeJsonLine } from "./jsonl.ts";
 import { launchProofRecordRefusal, RPC_LAUNCH_PROOF_RECORD } from "./rpc-auth-proof.ts";
 import type { PublicRpcConnection } from "./rpc-public-auth.ts";
@@ -101,21 +106,36 @@ export function proxyWithAdmission(
 				);
 			} else if (!internal && hopFailure !== undefined) {
 				await reply(serializeJsonLine(hostUnavailableResponse(request?.id, String(request?.type ?? "parse"), hopFailure)));
-			} else if (!internal && admission.stopping && request?.type === "list_sessions") {
-				// The one read a stop decides on stays answered while the host drains (senpi#7132); it changes nothing.
+			} else if (!internal && !admission.stopping && request?.type === "get_protocol_info") {
+				// No hop because the child stopped answering (oh-my-openagent#14659): the supervisor describes it.
+				await reply(
+					serializeJsonLine({
+						id: request.id,
+						type: "response",
+						command: request.type,
+						success: true,
+						data: admission.protocol(),
+					}),
+				);
+			} else if (!internal && request?.type === "list_sessions") {
+				// The one read a stop decides on stays answered while the host drains (senpi#7132), and so does the count of
+				// live sessions on a child that stopped answering new connections (oh-my-openagent#14659); it changes nothing.
 				const listed = await admission.listSessions(request);
+				const refusal = admission.stopping ? hostStoppingResponse : hostUnresponsiveResponse;
 				await reply(
 					serializeJsonLine(
-						listed === undefined
-							? hostStoppingResponse(request.id, request.type, admission)
-							: { ...listed, id: request.id },
+						listed === undefined ? refusal(request.id, request.type, admission) : { ...listed, id: request.id },
 					),
 				);
 			} else if (admission.stopping && (request?.type === "open_session" || !internal)) {
 				await reply(
 					serializeJsonLine(hostStoppingResponse(request?.id, String(request?.type ?? "parse"), admission)),
 				);
-			} else if (internal) {
+			} else if (!internal) {
+				await reply(
+					serializeJsonLine(hostUnresponsiveResponse(request?.id, String(request?.type ?? "parse"), admission)),
+				);
+			} else {
 				// Record admission before writing: a child response can arrive immediately.
 				if (request?.type === "open_session") pending.push(request.id);
 				if (request?.type === "get_protocol_info") protocols++;
