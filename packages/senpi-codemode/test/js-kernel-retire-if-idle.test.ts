@@ -73,11 +73,20 @@ const leftAlive: Record<string, string> = {
 const isolations: Isolation[] =
 	process.platform !== "win32" && bunChild !== undefined ? ["worker", "process"] : ["worker"];
 
+/** Ends a child a cell left behind; one that already ended (the test's own stop cell kills it) is not an error. */
+function endStray(pid: number): void {
+	try {
+		process.kill(pid, "SIGKILL");
+	} catch (error) {
+		if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+	}
+}
+
 const strays = new Set<number>();
 afterEach(() => {
 	globalThis.__senpiCodemodeGateObserveResource = undefined;
 	for (const pid of strays) {
-		if (pidAlive(pid)) process.kill(pid, "SIGKILL");
+		endStray(pid);
 		strays.delete(pid);
 	}
 });
