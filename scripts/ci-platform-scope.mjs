@@ -17,18 +17,10 @@ export const FULL_CI_LABEL = "run-full-ci";
 // fan-in accepts `skipped` for exactly these jobs and only then.
 export const PLATFORM_JOBS = [
 	"macos-combined",
-	"hooks-trust-storage-windows",
-	"tui-mouse-windows",
-	"tool-child-windows",
-	"schedule-windows",
-	"rpc-windows",
+	"windows-combined",
+	"windows-combined-build",
 	"socket-secret-native-windows",
-	"compiled-extensions-windows",
-	"claude-executable-windows",
-	"bash-grandchild-console-windows",
 	"python-kernel-windows",
-	"terminal-cross-os",
-	"inspector-handoff",
 ];
 
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target", "merge_group"]);
