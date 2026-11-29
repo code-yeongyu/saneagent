@@ -12,7 +12,7 @@ import {
 	rpcProofMatches,
 } from "./rpc-auth-proof.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
-import { preAuthDeadline } from "./preauth-deadline.ts";
+import { preAuthDeadline } from "./socket-transport.ts";
 
 const PREAUTH_BYTES = 8 * 1024;
 
