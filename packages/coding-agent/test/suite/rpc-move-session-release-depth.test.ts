@@ -39,7 +39,7 @@ describe("release_session for a move and the depth a bundle path may have (senpi
 		});
 
 		expect(refused).toMatchObject({ success: false, error: "release_failed" });
-		expect(afterReleased(sessionPath)).toBeNull();
+		expect(await afterReleased(sessionPath)).toBeNull();
 		const staged = outgoingStateDir(sessionPath, parseMoveId("move-61"));
 		expect(existsSync(staged) ? readdirSync(staged) : []).toEqual([]);
 		const settled = nextEvent(session, "agent_settled");
