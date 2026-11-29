@@ -7,6 +7,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir, isBundledNode, VERSION } from "../../config.ts";
 import { HostAdmission } from "./host-admission.ts";
+import { watchChildHealth } from "./host-child-health.ts";
 import { HostChildIdentity, watchChildLiveness } from "./host-child-identity.ts";
 import { classifyChildExit, noteChildExit } from "./host-child-exit.ts";
 import { hostCrashCleanupPaths } from "./host-cleanup-paths.ts";
@@ -337,6 +338,7 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 				),
 			);
 			watchers.push(await drain.acceptRequests(generation));
+			watchers.push(watchChildHealth({ internalSocket, ...hop.transport }, admission));
 		})();
 		await state.startupComplete;
 		supervisorPublished();

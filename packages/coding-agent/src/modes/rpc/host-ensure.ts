@@ -21,12 +21,16 @@ import { HostEnsureRefusedError } from "./host-decision.ts";
 import { decideEnsureAction as decide } from "./host-ensure-client.ts";
 import { unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
 import { hostEnsureLockOptions, hostEnsureLockTarget } from "./host-ensure-lock.ts";
-import { appendStderr, startHost } from "./host-ensure-start.ts";
+import {
+	EXISTING_HOST_PROBE_TIMEOUT_MS,
+	replaceUnresponsiveGeneration,
+	upgradeGeneration,
+} from "./host-ensure-handoff.ts";
+import { startHost } from "./host-ensure-start.ts";
 import { delay, matchesPidFileOrUnknown, resolvePidFileOwnership, STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { EnsuredHost, EnsureHostOptions } from "./host-ensure-types.ts";
 import { settleUnansweredGeneration } from "./host-ensure-unanswered.ts";
 import { scheduleOpportunisticHostGc } from "./host-gc-pass.ts";
-import { handoffHostLocked } from "./host-handoff.ts";
 import { reapOrphanedBindAliases } from "./host-bind-alias-reaper.ts";
 import { reapOrphanedInternalHostDirs } from "./host-internal-dir-reaper.ts";
 import { retireIdleLegacyHost } from "./host-legacy.ts";
@@ -50,7 +54,6 @@ export { defaultHostLaunch, PINNED_HOST_CLIENT_CAPABILITIES } from "./host-launc
 export { type ProbeHostOptions, probeHost } from "./host-probe.ts";
 export type { HostColdStart, HostLifecyclePolicyInput };
 
-const EXISTING_HOST_PROBE_TIMEOUT_MS = 10_000;
 export async function ensureHost(options: EnsureHostOptions): Promise<EnsuredHost> {
 	return withRpcKeyRoot(rpcKeyRoot(options, options.agentDir), () => ensureHostInKeyRoot(options));
 }
@@ -140,6 +143,10 @@ async function ensureHostLocked(
 			await delay(Math.min(50, remaining));
 		}
 	}
+	if (protocol?.lifecycle === "unresponsive") {
+		held?.hold.release();
+		return replaceUnresponsiveGeneration(paths, socket, options, protocol, registeredHere ? registered : undefined);
+	}
 	const startedByUs =
 		registeredHere && (await writtenByThisProcess(registered?.writer, testOptions?.readProcessStartTime));
 	const attachedPid = registeredHere ? (registered?.record.pid ?? 0) : 0;
@@ -203,49 +210,6 @@ async function ensureHostLocked(
 		);
 	if (registeredHere) await clearHostRegistration(paths);
 	return startHost(paths, socket, options);
-}
-
-/**
- * The upgrade, when the decision allows one: a new generation takes the socket and the running
- * host drains. A refused handoff ATTACHES - an upgrade that cannot happen must never become a stop.
- */
-async function upgradeGeneration(
-	paths: HostDaemonPaths,
-	socket: string,
-	options: EnsureHostOptions,
-	attachedPid: number,
-): Promise<EnsuredHost> {
-	const result = await handoffHostLocked({
-		socket,
-		agentDir: options.agentDir ?? getAgentDir(),
-		hostArgs: options.hostArgs ?? [],
-		presenterBootstrap: options.presenterBootstrap,
-		mcpPresenterEnforcement: options.mcpPresenterEnforcement,
-		...(options.env ? { env: options.env } : {}),
-		...(options.policy ? { policy: options.policy } : {}),
-		_test: {
-			...(options._test?.launch ? { launch: options._test.launch } : {}),
-			...(options._test?.readinessTimeoutMs ? { readinessTimeoutMs: options._test.readinessTimeoutMs } : {}),
-		},
-	});
-	if (result.action === "handoff")
-		return { pid: result.pid, socket, reused: false, release: await holdEnsured(socket) };
-	await appendStderr(
-		paths,
-		`generation handoff refused: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`,
-	);
-	return { pid: attachedPid, socket, reused: true, release: await holdEnsured(socket) };
-}
-
-/** The attach hold for a host another step already proved ready (a handoff successor, a refused handoff). */
-async function holdEnsured(socket: string): Promise<() => void> {
-	const held = await holdProtocolInfo(socket, EXISTING_HOST_PROBE_TIMEOUT_MS);
-	if (!held) throw new Error(`RPC socket host at ${socket} stopped answering before this ensure could hold it`);
-	if (held.info.lifecycle === "stopping") {
-		held.hold.release();
-		throw new HostEnsureRefusedError(socket, "host_stopping", held.info);
-	}
-	return held.hold.release;
 }
 
 /** Whether a registration is about this endpoint. A record written before the field existed is. */
