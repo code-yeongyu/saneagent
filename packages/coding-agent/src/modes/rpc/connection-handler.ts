@@ -1436,11 +1436,15 @@ export function createRpcConnectionHandler(
 
 			case "prompt": {
 				// senpi#6922: a prompt decided at one leaf never runs from another; nothing is appended or sent.
-				const leafRefusal = await refusePromptAtMovedLeaf(
-					session,
-					command,
-					automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
-				);
+				// Without a named leaf there is nothing to read, and the prompt is admitted with no turn of the loop between.
+				const leafRefusal =
+					command.expectedLeafId === undefined
+						? undefined
+						: await refusePromptAtMovedLeaf(
+								session,
+								command,
+								automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
+							);
 				if (leafRefusal !== undefined) return error(id, "prompt", leafRefusal.message, leafRefusal.errorCode);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")

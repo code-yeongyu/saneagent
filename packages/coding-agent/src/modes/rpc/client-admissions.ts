@@ -110,16 +110,20 @@ export class ClientAdmissions {
 				loaded.set(parsed.data.clientMessageId, parsed.data);
 			}
 		}
-		// A record saved while the transcript was read is newer than the one read for its id.
+		// A record saved while the transcript was read is newer than the one read for its id, and belongs to this
+		// load: only what the transcript held is adopted and sealed below.
+		const adopted: ClientAdmissionRecord[] = [];
 		for (const [clientMessageId, record] of loaded) {
-			if (!this.records.has(clientMessageId)) this.records.set(clientMessageId, record);
+			if (this.records.has(clientMessageId)) continue;
+			this.records.set(clientMessageId, record);
+			adopted.push(record);
 		}
 		// Only ids a client sent switch on event correlation; ids the host minted stay internal.
-		this.hasIdentities = [...this.records.values()].some((record) => record.hostMinted !== true);
+		if (adopted.some((record) => record.hostMinted !== true)) this.hasIdentities = true;
 		// A ledger is built once per loaded session, so no turn can be live for a `running` record it
 		// reads: that turn belonged to a process or load that is gone. Seal it before queued input is
 		// restored, or the receipt reads `running` forever.
-		for (const record of [...this.records.values()]) {
+		for (const record of adopted) {
 			if (record.state === "running")
 				this.save({ ...record, state: "completed", outcome: EFFECT_OUTCOMES.inputInterruptedByReopen });
 		}
