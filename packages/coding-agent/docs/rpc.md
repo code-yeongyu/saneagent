@@ -4009,7 +4009,8 @@ What the host does enforce are lifecycle windows, and they only ever return memo
   detached ones included: it reopens the predecessor's
   park once the drain writes it (or the entry, if the predecessor dies without parking). A host
   that starts on the same socket and agent dir - after a handoff, a clean stop, a crash, or a kill in the middle of a
-  turn - reopens, in the background right after it binds, every entry an earlier process wrote, replaying the
+  turn - reopens, in the background right after it binds, every entry an earlier process wrote for a session that was
+  loaded when that process ended and has work to resume, replaying the
   recorded launch profile as `open_session { sessionPath, durableSessionId, retain_on_disconnect: true, ... }`: the same
   open-by-path a TUI resume runs on its session file. The session is `open` in `list_sessions` again with the same
   `durableSessionId`, `sessionPath` and transcript, announced by a `session_opened` record, and no client has to
@@ -4020,7 +4021,16 @@ What the host does enforce are lifecycle windows, and they only ever return memo
   transcript holds what was persisted before the stop, as after a TUI crash. The routing handle (`sessionId`, `rpc-N`) is new, since handles are unique per process;
   a client holding the old one gets `session_not_found` and re-resolves the session from `list_sessions` (or
   `session_opened`) by `durableSessionId`. A relay that mirrors `list_sessions` (relayd keeps no session store of its
-  own) therefore sees the session again unchanged. Not reopened: an entry whose session file is gone (a session that
+  own) therefore sees the session again unchanged. Work to resume is read from the records on disk without opening
+  the session (the last 4 MiB of its session file, its `/loop` state and its pending scheduled prompts): a run the
+  stop cut, a child or background wait, a running or waiting state, the drain's hold or a held notice, a hold the
+  file does not explain, a loop that has not ended, or a scheduled prompt (senpi#7609). Anything those records cannot
+  prove idle counts as work. A session with none (done, failed, cancelled, paused, waiting only on a person's answer,
+  or held only by an unattended open or a close) is left parked instead, exactly as the idle sweep leaves one: it is
+  not in `list_sessions`, no later generation reopens it by itself, `open_session { sessionPath }` loads it, and an
+  `attach_session` naming its `durableSessionId` (with any `sessionId`) loads it once, however many attaches race,
+  then answers as an attach to a loaded session with that session's new `sessionId`; the load is an attended open,
+  not a continuation of the stopped run. Not reopened: an entry whose session file is gone (a session that
   never received a message has none), an explicitly closed or reclaimed session (its entry is removed), and a session
   whose context `task_status` is terminal (`completed`, `cancelled`, `error`, `failed`, `lost`, `interrupted`). There is
   no separate resume-by-durable-id request: `open_session { sessionPath }` already resumes a known transcript, but a

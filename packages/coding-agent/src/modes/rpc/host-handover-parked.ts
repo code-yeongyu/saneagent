@@ -204,6 +204,24 @@ export function clearInheritedParkedSession(
 	});
 }
 
+/**
+ * senpi#7609: rewrites the inherited live park `read` as a plain park (no `live`, no `residentWriter`), the state an
+ * idle sweep leaves, so no later generation reopens it by itself. Resolves false, writing nothing, when the entry on
+ * disk is no longer exactly `read`: a client's open or close in between wins.
+ */
+export function parkWithoutWork(daemonDir: string, read: HandoverParkedEntry): Promise<boolean> {
+	let rewritten = false;
+	return enqueueMutation(async () => {
+		const recorded: unknown = await readFile(entryFile(daemonDir, read.sessionPath), "utf8")
+			.then((text): unknown => JSON.parse(text))
+			.catch(() => undefined);
+		if (JSON.stringify(recorded) !== JSON.stringify(read)) return;
+		const { live: _live, residentWriter: _writer, ...plain } = read;
+		await writeEntryFile(daemonDir, plain);
+		rewritten = true;
+	}).then(() => rewritten);
+}
+
 export function dropHandoverParkedSessionIfFileGone(daemonDir: string, sessionPath: string): Promise<void> {
 	if (automountTriggerPathSync(sessionPath) === undefined && existsSync(sessionPath)) return Promise.resolve();
 	return clearHandoverParkedSession(daemonDir, sessionPath);

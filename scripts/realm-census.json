@@ -8990,6 +8990,10 @@
 			"class": "per-copy-safe",
 			"reason": "promise chain or queue ordering this copy's own async work; a split only loses ordering between copies, holds no A1-A3 asset"
 		},
+		"packages/coding-agent/src/modes/rpc/host-handover-resume-fact.ts#RESUMING_STATES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#INTERNAL_KEY_STDIN_ENV": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -9494,6 +9498,10 @@
 		"packages/coding-agent/src/modes/rpc/session-acceptance-admission.ts#SEQUENCED": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/session-attach-wake.ts#wakes": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of in-flight parked-session wakes keyed by this copy's own router contexts; a split only keeps separate single-flight maps for hosts that never cross copies"
 		},
 		"packages/coding-agent/src/modes/rpc/session-attachment-gate.ts#ATTACH_GATE_EXEMPT": {
 			"class": "constant",

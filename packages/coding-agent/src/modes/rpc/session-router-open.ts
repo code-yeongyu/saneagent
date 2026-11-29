@@ -76,16 +76,22 @@ function openPhysicalWithBarrier(
  * The successor's reopen of a handoff-parked session: the same open as an `open_session`, with no
  * requesting connection and nothing to reply to (senpi#3368). Resolves `undefined` on success and
  * the failure response otherwise, exactly as an open does. A session that was live when its host ended
- * continues as that host left it (senpi#7020); any other park reopens unattended, holding automatic turns.
+ * continues as that host left it (senpi#7020); any other park reopens unattended, holding automatic turns. A `wake`
+ * is a client asking for the session (senpi#7609): it opens attended and never as a continuation.
  */
-export function reopenParked(host: RouterContext, entry: HandoverParkedEntry): Promise<RpcResponse | undefined> {
+export function reopenParked(
+	host: RouterContext,
+	entry: HandoverParkedEntry,
+	wake = false,
+): Promise<RpcResponse | undefined> {
 	const command = parkedOpenCommand(entry);
-	return open(host, entry.live === true ? command : { ...command, attended: false }, undefined, {
+	const continued = entry.live === true && !wake;
+	return open(host, continued || wake ? command : { ...command, attended: false }, undefined, {
 		reply: false,
 		defaults: false,
 		contextOverlay: entry.contextOverlay,
 		unattached: true,
-		...(entry.live === true ? { continued: true } : {}),
+		...(continued ? { continued: true } : {}),
 	});
 }
 
