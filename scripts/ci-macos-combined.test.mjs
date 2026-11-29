@@ -8,8 +8,9 @@ import { parse } from "yaml";
 const { jobs } = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 const combined = jobs["macos-combined"];
 // The jobs whose macOS legs this job replaced and whose other legs still run the same commands. The RPC supervisor exit
-// regressions have no such job: on Linux the coding-agent shards run them (senpi#7700), so this job owns their command.
-const originals = ["process-kernel", "terminal-cross-os", "inspector-handoff", "webview-kernel"];
+// regressions and the process-mode kernel suite have no such job: on Linux the coding-agent shards and codemode-tests run
+// them (senpi#7700), so this job owns those commands.
+const originals = ["terminal-cross-os", "inspector-handoff", "webview-kernel"];
 const suites = combined?.steps.filter((step) => step.id && /run-tests\.mjs|npm run test/.test(step.run ?? ""));
 
 // Runner allocation and required-status wiring are CI configuration contracts (#3130).
@@ -24,7 +25,6 @@ test("CI allocates one macOS runner while retaining the other matrix legs", () =
 	// Linux always, Windows only for a full run (senpi#3957); never macOS.
 	assert.match(jobs["webview-kernel"].strategy.matrix.os,
 		/^\$\{\{ fromJSON\(.*'\["ubuntu-latest", "windows-latest"\]' \|\| '\["ubuntu-latest"\]'\) \}\}$/);
-	assert.deepEqual(jobs["process-kernel"].strategy.matrix.os, ["ubuntu-latest"]);
 	// Windows only, for a full run: their Linux suites run in test-workspaces and the coding-agent shards (senpi#7700).
 	for (const name of ["terminal-cross-os", "inspector-handoff"]) {
 		assert.equal(jobs[name]["runs-on"], "windows-latest", name);
@@ -32,7 +32,7 @@ test("CI allocates one macOS runner while retaining the other matrix legs", () =
 	}
 	assert.ok(jobs["check-and-test"].needs.includes("macos-combined"));
 	assert.ok(jobs["check-and-test"].steps.some((step) => step.run?.includes("needs.macos-combined.result")));
-	assert.ok(!jobs["check-and-test"].needs.includes("process-kernel"));
+	assert.equal(jobs["process-kernel"], undefined);
 });
 
 test("shared setup preserves the toolchain pins and installs and builds once", () => {
@@ -70,6 +70,11 @@ test("all original commands and execution guards remain with WebView last", () =
 			/Require the .*executed|orphaned kernel|readiness log|exit-event compiler/.test(candidate.name))) {
 			assert.ok(combined.steps.some((candidate) => candidate.name === step.name && candidate.run === step.run), step.name);
 		}
+	}
+	// The process-mode kernel suite and its guards, owned here alone on macOS (senpi#7700).
+	assert.ok(suites.find((step) => step.id === "process").run.includes("test/js-process-kernel.test.ts"));
+	for (const name of ["Fail on any orphaned kernel child", "Require the process-mode suite to have executed"]) {
+		assert.ok(combined.steps.some((step) => step.name === name), name);
 	}
 	// The RPC supervisor exit regressions and their compiler preflight, owned here alone (senpi#7700).
 	const rpc = suites.find((step) => step.id === "rpc");
