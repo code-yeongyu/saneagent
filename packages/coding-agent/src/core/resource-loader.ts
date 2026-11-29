@@ -67,6 +67,7 @@ import { loadPromptTemplates } from "./prompt-templates.ts";
 import { memoizeResolvedPaths, resolvedPathsMemoKey } from "./resolved-paths-memo.ts";
 import { SettingsManager } from "./settings-manager.ts";
 import type { SkillProvenance } from "./skill-access.ts";
+import { allowedSkills, narrowSkillAllowList } from "./skill-allow-list.ts";
 import type { Skill } from "./skills.ts";
 import { ignoredSkillDiagnostics, loadSkills } from "./skills.ts";
 import { warnIfLargeSkillCatalog } from "./skills-prompt.ts";
@@ -84,6 +85,8 @@ export interface ResourceExtensionPaths {
 	promptPaths?: Array<{ path: string; metadata: PathMetadata }>;
 	themePaths?: Array<{ path: string; metadata: PathMetadata }>;
 	hookPaths?: Array<{ path: string; metadata: PathMetadata }>;
+	/** Narrows the listed skills to these names (`ResourcesDiscoverResult.skillAllowList`). */
+	skillAllowList?: readonly string[];
 }
 
 export interface ResourceLoaderReloadOptions {
@@ -495,6 +498,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.appendSystemPrompt = [];
 		this.appendSystemPromptSourcePaths = [];
 		this.lastSkillPaths = [];
+		this.skillAllowList = undefined;
 		this.extensionSkillSourceInfos = new Map();
 		this.extensionPromptSourceInfos = new Map();
 		this.extensionThemeSourceInfos = new Map();
@@ -572,11 +576,16 @@ export class DefaultResourceLoader implements ResourceLoader {
 			this.extensionThemeSourceInfos.set(entry.path, createSourceInfo(entry.path, entry.metadata));
 		}
 
+		if (paths.skillAllowList !== undefined) {
+			this.skillAllowList = narrowSkillAllowList(this.skillAllowList, paths.skillAllowList);
+		}
 		if (skillPaths.length > 0) {
 			this.lastSkillPaths = this.mergePaths(
 				this.lastSkillPaths,
 				skillPaths.map((entry) => entry.path),
 			);
+		}
+		if (skillPaths.length > 0 || paths.skillAllowList !== undefined) {
 			this.updateSkillsFromPaths(this.lastSkillPaths, this.resourceMetadataByPath);
 		}
 
@@ -649,6 +658,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.extensionSkillSourceInfos = new Map();
 		this.extensionPromptSourceInfos = new Map();
 		this.extensionThemeSourceInfos = new Map();
+		this.skillAllowList = undefined;
 
 		// Helper to extract enabled paths and store metadata
 		const getEnabledResources = (resources: ResolvedResource[]): ResolvedResource[] => {
@@ -1178,6 +1188,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 	}
 
 	private userSkillRoots: string[] = [];
+	/** The extensions' skill allow-list for this load; undefined lists every skill. */
+	private skillAllowList: readonly string[] | undefined;
 	private ignoredSkillFiles: string[] = [];
 	private updateSkillsFromPaths(skillPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
 		let skillsResult: { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
@@ -1204,7 +1216,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			});
 		}
 		const resolvedSkills = this.skillsOverride ? this.skillsOverride(skillsResult) : skillsResult;
-		this.skills = resolvedSkills.skills.map((skill) => ({
+		this.skills = allowedSkills(resolvedSkills.skills, this.skillAllowList).map((skill) => ({
 			...skill,
 			sourceInfo:
 				this.findSourceInfoForPath(skill.filePath, this.extensionSkillSourceInfos, metadataByPath) ??

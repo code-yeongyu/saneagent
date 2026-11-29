@@ -12852,12 +12852,16 @@ export class AgentSession {
 			return;
 		}
 
-		const { skillPaths, promptPaths, themePaths, hookPaths } = await this._extensionRunner.emitResourcesDiscover(
-			this._cwd,
-			reason,
-		);
+		const { skillPaths, promptPaths, themePaths, hookPaths, skillAllowList } =
+			await this._extensionRunner.emitResourcesDiscover(this._cwd, reason);
 
-		if (skillPaths.length === 0 && promptPaths.length === 0 && themePaths.length === 0 && hookPaths.length === 0) {
+		if (
+			skillPaths.length === 0 &&
+			promptPaths.length === 0 &&
+			themePaths.length === 0 &&
+			hookPaths.length === 0 &&
+			skillAllowList === undefined
+		) {
 			return;
 		}
 
@@ -12867,11 +12871,12 @@ export class AgentSession {
 			promptPaths: resolveDiscoveredResourcePaths(promptPaths, extensions),
 			themePaths: resolveDiscoveredResourcePaths(themePaths, extensions),
 			hookPaths: resolveDiscoveredResourcePaths(hookPaths, extensions),
+			...(skillAllowList === undefined ? {} : { skillAllowList }),
 		};
 
 		this._resourceLoader.extendResources(extensionPaths);
 		this.securityNotices.setResources(this._resourceLoader.getSkills().diagnostics);
-		if (skillPaths.length > 0 || promptPaths.length > 0 || themePaths.length > 0) {
+		if (skillPaths.length > 0 || promptPaths.length > 0 || themePaths.length > 0 || skillAllowList !== undefined) {
 			this._baseSystemPrompt = this._rebuildSystemPrompt(this._toolDeclarationNames(this.getActiveToolNames()));
 			this.agent.state.systemPrompt = this._baseSystemPrompt;
 		}
