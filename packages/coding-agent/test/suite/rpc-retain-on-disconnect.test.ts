@@ -170,7 +170,7 @@ it.each([
 			host.router.handle({ id: "poll", type: "get_state", sessionId: row.sessionId }),
 		);
 		host.clock.now = 1_000;
-		await host.router.sweepIdleSessions();
+		void host.router.sweepIdleSessions();
 		await host.writer.withConnection("owner", () =>
 			host.router.handle({ id: "after", type: "get_state", sessionId: row.sessionId }),
 		);
