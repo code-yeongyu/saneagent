@@ -156,15 +156,6 @@ export function classifyModernError(body: unknown): ModernError | undefined {
 	}
 }
 
-export function classifyHttpProbeError(status: number, body: unknown): "modern" | "legacy" | "indeterminate" {
-	if (status !== 400) return "indeterminate";
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
-}
-
-export function classifyStdioProbeError(body: unknown): "modern" | "legacy" {
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
-}
-
 function parseBody(body: unknown): unknown {
 	if (typeof body !== "string") return body;
 	try {
