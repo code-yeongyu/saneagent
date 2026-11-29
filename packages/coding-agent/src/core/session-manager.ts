@@ -1522,11 +1522,15 @@ export class SessionManager {
 		this._buildIndex();
 		this.historyGeneration++;
 		// The entries this load already parsed answer the open-time history readers; they go when
-		// the session settles idle, like any full-history view of a trimmed mirror.
-		this.pagedHistory =
+		// the session settles idle, like any full-history view of a trimmed mirror. Only a load that left
+		// strings on disk needs them read back first; any other load's parsed entries are the view as they are.
+		const view =
 			loadedHistory === undefined
 				? null
 				: { source: this.fileEntries, length: this.fileEntries.length, entries: loadedHistory };
+		const paged = (this.residentStore.stats().pagedCount ?? 0) > 0;
+		this.pagedHistory = paged ? view : null;
+		if (!paged && view !== null) this.historyView = view;
 		this.mutationCount++;
 		this.flushed = true;
 		this.ownedHeaderFile = undefined;
