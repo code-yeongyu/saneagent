@@ -4,12 +4,13 @@ import { chmod, link, mkdir, open, readFile, realpath, rename, unlink, writeFile
 import type { Socket } from "node:net";
 import { basename, dirname, join, win32 } from "node:path";
 import { acquireOwnershipSafeLock } from "./ownership-safe-lock.ts";
+import { preAuthDeadline } from "./preauth-deadline.ts";
 
 const WINDOWS_PIPE_PREFIX = "\\\\.\\pipe\\senpi-rpc-";
 export const SOCKET_SECRET_BYTES = 32;
 export const SOCKET_SECRET_SUFFIX = ".secret";
 export const SOCKET_SECRET_FILE_ENV = "SENPI_RPC_SOCKET_SECRET_FILE";
-export const SOCKET_HANDSHAKE_TIMEOUT_MS = 2_000;
+export { SOCKET_HANDSHAKE_TIMEOUT_MS } from "./preauth-deadline.ts";
 
 export function socketSecretPath(logicalPath: string): string {
 	if (logicalPath.toLowerCase().startsWith("\\\\.\\pipe\\")) {
@@ -229,7 +230,7 @@ export function resolveSocketTransportAddress(
 export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthenticated: () => void): void {
 	let received = Buffer.alloc(0);
 	const finish = (): void => {
-		clearTimeout(timer);
+		cancelDeadline();
 		socket.off("data", onData);
 		socket.off("error", onError);
 	};
@@ -237,10 +238,10 @@ export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthent
 		finish();
 		socket.destroy();
 	};
-	const timer = setTimeout(() => {
+	const cancelDeadline = preAuthDeadline(() => {
 		finish();
 		socket.destroy();
-	}, SOCKET_HANDSHAKE_TIMEOUT_MS);
+	});
 	const onData = (chunk: Buffer): void => {
 		received = Buffer.concat([received, chunk]);
 		if (received.length < secret.length) return;

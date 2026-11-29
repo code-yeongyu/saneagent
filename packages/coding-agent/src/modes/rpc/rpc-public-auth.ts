@@ -12,7 +12,7 @@ import {
 	rpcProofMatches,
 } from "./rpc-auth-proof.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
-import { SOCKET_HANDSHAKE_TIMEOUT_MS } from "./socket-transport.ts";
+import { preAuthDeadline } from "./preauth-deadline.ts";
 
 const PREAUTH_BYTES = 8 * 1024;
 
@@ -20,7 +20,7 @@ const PREAUTH_BYTES = 8 * 1024;
 export class PublicRpcConnection {
 	readonly input = new PassThrough();
 	private readonly raw = new PassThrough();
-	private readonly timer: ReturnType<typeof setTimeout>;
+	private readonly cancelDeadline: () => void;
 	private bytes = 0;
 	private active = false;
 	private failed = false;
@@ -54,10 +54,10 @@ export class PublicRpcConnection {
 		// Enforcing: a client that has not proven the key by the deadline is dropped. Grace: a silent or slow legacy client
 		// (a passive observer) is served as before, with its one deprecation line; a challenge in flight is left to
 		// finish, so its `authenticate` still reaches this filter instead of the router.
-		this.timer = setTimeout(() => {
+		this.cancelDeadline = preAuthDeadline(() => {
 			if (this.requireToken) this.drop("pre-auth deadline");
 			else if (!this.active && !this.failed && this.challenge === undefined) this.grace();
-		}, SOCKET_HANDSHAKE_TIMEOUT_MS);
+		});
 		const detach = attachJsonlLineReader(this.raw, (line) => this.line(line), {
 			maxLineLength: MAX_RPC_LINE_CHARACTERS,
 			onOversizedLine: () => (this.active ? socket.destroy() : this.drop("first frame over the line limit")),
@@ -65,7 +65,7 @@ export class PublicRpcConnection {
 		socket.on("error", () => socket.destroy());
 		socket.once("close", () => {
 			if (!this.active && !this.failed && !this.requireToken && !this.first) this.grace();
-			clearTimeout(this.timer);
+			this.cancelDeadline();
 			detach();
 			this.raw.destroy();
 			this.input.end();
@@ -182,7 +182,7 @@ export class PublicRpcConnection {
 					return;
 				}
 				this.active = true;
-				clearTimeout(this.timer);
+				this.cancelDeadline();
 				this.socket.write(
 					serializeJsonLine({ id: request.id, type: "response", command: "authenticate", success: true }),
 				);
@@ -205,7 +205,7 @@ export class PublicRpcConnection {
 
 	private grace(): void {
 		this.active = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		process.stderr.write(
 			`senpi rpc host: served a client that did not prove the endpoint key on ${this.endpoint.endpoint} (deprecated, refused from the next release; see docs/rpc.md#authentication)\n`,
 		);
@@ -221,14 +221,14 @@ export class PublicRpcConnection {
 	private drop(reason: string): void {
 		if (this.failed) return;
 		this.failed = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		this.logDrop(reason);
 		this.socket.destroy();
 	}
 
 	private refuse(request: Readonly<Record<string, unknown>> | undefined, code: "auth_required" | "auth_failed"): void {
 		this.failed = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		this.logDrop(code);
 		this.socket.end(
 			serializeJsonLine({
