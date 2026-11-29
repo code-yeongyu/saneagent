@@ -190,7 +190,7 @@ describe("a SessionManager bound to the durable store (S20b)", () => {
 		const originalId = session.getSessionId();
 		const before = await storeImage(originalId);
 
-		session.createBranchedSession(keep);
+		await session.createBranchedSession(keep);
 		session.appendMessage(userMsg("on the branch"));
 		await session.settleDurableProjection();
 

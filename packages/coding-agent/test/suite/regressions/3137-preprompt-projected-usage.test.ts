@@ -141,23 +141,21 @@ describe("#3137: pre-prompt admission uses current projected context", () => {
 		expect(attempts).toEqual(["manual"]);
 	});
 
-	it("reuses the admission projection while the invalidated-usage branch is unchanged", async () => {
+	it("projects the admission context from the branch structure without reading the session's bodies", async () => {
+		// senpi#3968: admission runs on every prompt, so it must not read the session file; it projects the branch's
+		// structure and measures the session's context in memory.
 		const { harness } = await setup();
 		await harness.session.compact();
 		await addTail(harness);
 		harness.setResponses([answerWithUsage(1_000)]);
-		const buildProjection = harness.sessionManager.buildSessionProjection.bind(harness.sessionManager);
-		const sampledBranches: Awaited<ReturnType<typeof harness.sessionManager.getBranch>>[] = [];
-		const projections = vi.spyOn(harness.sessionManager, "buildSessionProjection").mockImplementation(async () => {
-			sampledBranches.push(await harness.sessionManager.getBranch());
-			return buildProjection();
-		});
+		const projections = vi.spyOn(harness.sessionManager, "buildSessionProjection");
+		const contexts = vi.spyOn(harness.sessionManager, "buildSessionContext");
 
 		await harness.session.prompt("continue");
 
 		expect(harness.faux.getCallLog()).toHaveLength(1);
-		expect(projections).toHaveBeenCalled();
-		expect(new Set(sampledBranches).size).toBe(sampledBranches.length);
+		expect(projections).not.toHaveBeenCalled();
+		expect(contexts).not.toHaveBeenCalled();
 	});
 
 	it.each(["fail", "reject", "abort"] as const)("keeps old usage and refuses when compaction %ss", async (outcome) => {
