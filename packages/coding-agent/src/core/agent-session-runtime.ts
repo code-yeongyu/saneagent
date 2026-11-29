@@ -28,6 +28,8 @@ import { assertSessionCwdExists } from "./session-cwd.ts";
 import type { SessionHolderEndpoint } from "./session-hold-errors.ts";
 import { holdSessionFile, type SessionHold } from "./session-holders.ts";
 import { SessionManager } from "./session-manager.ts";
+import type { SessionPersona } from "./session-persona.ts";
+import { assertSessionPersistable, type SessionPersistence } from "./session-persistence.ts";
 import { reserveSessionWrite, unregisterSessionWriter } from "./session-write-reservation.ts";
 import type { SettingsManager } from "./settings-manager.ts";
 import { resetTimings, time } from "./timings.ts";
@@ -78,6 +80,10 @@ export interface AgentSessionLaunchProfile {
 	 * another session on the host or the user's settings. Absent means the host's settings decide.
 	 */
 	retryFallback?: SessionRetryFallbackProfile;
+	/** Per-session instructions and tool policy (`open_session.persona`); they narrow the host's own flags. */
+	persona?: SessionPersona;
+	/** `none` (`open_session.persistence`, senpi#7567): memory only; no switch, import or persist ever gives it a file. */
+	persistence?: SessionPersistence;
 	/**
 	 * Per-session caller env (`open_session.env`, senpi#4381): the variables THIS session's tool
 	 * subprocesses see on top of the process environment. Never the host's own, never another session's.
@@ -218,6 +224,7 @@ export class AgentSessionRuntime {
 
 	/** A speculative host session becomes durable only when a caller claims its already-built runtime. */
 	async persistSession(): Promise<void> {
+		assertSessionPersistable(this._launchProfile, "be persisted");
 		await this.session.sessionManager.enablePersistence();
 		// A labelled session built before it had a file holds its refusal in memory; the claim waits until it is on disk.
 		if (refusesApprovals(this._launchProfile?.sessionContext)) await recordOpenerRefusal(this.session.sessionManager);
@@ -567,6 +574,7 @@ export class AgentSessionRuntime {
 			projectTrustContextFactory?: (cwd: string) => ProjectTrustContext;
 		},
 	): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "switch to a session file");
 		resetTimings("switch");
 		const beforeResult = await this.emitBeforeSwitch("resume", sessionPath);
 		if (beforeResult.cancelled) {
@@ -581,7 +589,7 @@ export class AgentSessionRuntime {
 		// Held before the current session is torn down: a session being moved fails the switch here.
 		const hold = await holdActiveSession(
 			sessionManager,
-			wasFlushed(sessionManager),
+			await wasFlushed(sessionManager),
 			this._launchProfile?.holderEndpoint,
 		);
 		time("open", "switch");
@@ -639,7 +647,7 @@ export class AgentSessionRuntime {
 		);
 		if (options?.setup) {
 			await options.setup(this.session.sessionManager);
-			this.session.refreshContext();
+			await this.session.refreshContext();
 		}
 		await this.finishSessionReplacement(options?.withSession);
 		return { cancelled: false };
@@ -657,7 +665,7 @@ export class AgentSessionRuntime {
 		let targetLeafId: string | null;
 		let selectedText: string | undefined;
 
-		const selectedEntry = this.session.sessionManager.getEntry(entryId);
+		const selectedEntry = await this.session.sessionManager.getEntry(entryId);
 		if (!selectedEntry) {
 			throw new Error("Invalid entry ID for forking");
 		}
@@ -700,7 +708,7 @@ export class AgentSessionRuntime {
 				throw new Error("This session has not been saved yet. Send a message before cloning or forking it.");
 			}
 			const sessionManager = SessionManager.open(currentSessionFile, sessionDir);
-			const forkedSessionPath = sessionManager.createBranchedSession(targetLeafId);
+			const forkedSessionPath = await sessionManager.createBranchedSession(targetLeafId);
 			if (!forkedSessionPath) {
 				throw new Error("Failed to create forked session");
 			}
@@ -725,7 +733,7 @@ export class AgentSessionRuntime {
 		if (!targetLeafId) {
 			sessionManager.newSession({ parentSession: previousSessionFile });
 		} else {
-			sessionManager.createBranchedSession(targetLeafId);
+			await sessionManager.createBranchedSession(targetLeafId);
 		}
 		await this.apply(
 			await this.createRuntime({
@@ -748,6 +756,7 @@ export class AgentSessionRuntime {
 	 * @throws {MissingSessionCwdError} When the imported session cwd cannot be resolved and no override is provided.
 	 */
 	async importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "import a session file");
 		const resolvedPath = resolvePath(inputPath);
 		if (!existsSync(resolvedPath)) {
 			throw new SessionImportFileNotFoundError(resolvedPath);
@@ -842,8 +851,10 @@ export class AgentSessionRuntime {
 
 // A persisted session is written to disk with its first assistant message, so one that has an
 // assistant message and no file was moved away after it was read.
-function wasFlushed(sessionManager: SessionManager): boolean {
-	return sessionManager.getEntries().some((entry) => entry.type === "message" && entry.message.role === "assistant");
+async function wasFlushed(sessionManager: SessionManager): Promise<boolean> {
+	return (await sessionManager.getEntries()).some(
+		(entry) => entry.type === "message" && entry.message.role === "assistant",
+	);
 }
 
 async function holdActiveSession(
@@ -900,11 +911,11 @@ export async function createAgentSessionRuntime(
  * Takes the hold a new runtime for `sessionManager`'s session carries. The caller passes it to the constructor and
  * releases it itself if the runtime is never handed over.
  */
-export function holdRuntimeSession(
+export async function holdRuntimeSession(
 	sessionManager: SessionManager,
 	holderEndpoint?: SessionHolderEndpoint,
 ): Promise<SessionHold | undefined> {
-	return holdActiveSession(sessionManager, wasFlushed(sessionManager), holderEndpoint);
+	return holdActiveSession(sessionManager, await wasFlushed(sessionManager), holderEndpoint);
 }
 
 export {

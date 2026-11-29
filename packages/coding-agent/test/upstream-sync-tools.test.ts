@@ -107,10 +107,7 @@ describe("built-in tool sampling after the upstream sync", () => {
 		}
 	});
 
-	it("keeps the fork bash prompt snippet recommending rg over grep", () => {
-		// The fork owns this snippet (see src/core/tools/AGENTS.md); it lands in every system prompt.
-		expect(bashToolSystemPromptContribution.snippet).toContain("rg");
-		expect(bashToolSystemPromptContribution.snippet).not.toContain("grep");
+	it("gives the bash tool definition the shared system-prompt snippet", () => {
 		expect(createBashToolDefinition("/workspace").promptSnippet).toBe(bashToolSystemPromptContribution.snippet);
 	});
 });

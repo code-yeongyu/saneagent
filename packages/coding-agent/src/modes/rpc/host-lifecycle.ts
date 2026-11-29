@@ -7,6 +7,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir, isBundledNode, VERSION } from "../../config.ts";
 import { HostAdmission } from "./host-admission.ts";
+import { watchChildHealth } from "./host-child-health.ts";
 import { HostChildIdentity, watchChildLiveness } from "./host-child-identity.ts";
 import { classifyChildExit, noteChildExit } from "./host-child-exit.ts";
 import { hostCrashCleanupPaths } from "./host-cleanup-paths.ts";
@@ -72,7 +73,6 @@ export {
 export {
 	DEFAULT_HANDOFF_GRACE_MS,
 	DEFAULT_HOST_IDLE_EXIT_MS,
-	HANDOFF_GRACE_MS_ENV,
 	HOST_COLD_START_ENV,
 	HOST_IDLE_EXIT_MS_ENV,
 	type HostActivity,
@@ -81,7 +81,6 @@ export {
 	type HostLifecyclePolicyInput,
 	IdleExitDecider,
 	type IdleExitDecision,
-	parseColdStart,
 	parseIdleExitMs,
 	resolveHostPolicy,
 } from "./host-lifecycle-policy.ts";
@@ -227,7 +226,10 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 		void state.childExitRecorded.then(() => shutdown(verdict.reason, verdict.exitCode));
 	});
 
-	const admission = new HostAdmission({ protocolVersion: 1, serverVersion: VERSION, capabilities: [], instanceId });
+	const admission = new HostAdmission(
+		{ protocolVersion: 1, serverVersion: VERSION, capabilities: [], instanceId },
+		(request) => activity.listSessions(request),
+	);
 	const drain = new SupervisorDrain(
 		child,
 		() => state.shuttingDown,
@@ -334,6 +336,7 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 				),
 			);
 			watchers.push(await drain.acceptRequests(generation));
+			watchers.push(watchChildHealth({ internalSocket, ...hop.transport }, admission));
 		})();
 		await state.startupComplete;
 		supervisorPublished();

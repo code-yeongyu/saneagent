@@ -55,7 +55,7 @@ export function compactionEnabled(settings?: CompactionSettings): boolean {
  * then the built-in default. A configured-but-invalid value is an error rather than
  * a silent fallback, so a typo cannot quietly change the compaction budget.
  */
-export function compactionTokenSetting(
+function compactionTokenSetting(
 	settings: CompactionSettings | undefined,
 	field: keyof CompactionModelOverride,
 	forModel?: CompactionModelSelector,

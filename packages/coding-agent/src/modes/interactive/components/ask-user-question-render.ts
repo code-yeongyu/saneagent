@@ -30,10 +30,6 @@ export function renderTabLabels(state: AskUserQuestionState): string[] {
 	return [...tabs, submit];
 }
 
-export function renderTabBar(state: AskUserQuestionState): string {
-	return renderTabLabels(state).join("  ");
-}
-
 export function renderQuestionLine(question: QuestionRequest["questions"][number]): string {
 	return theme.fg("text", question.question);
 }

@@ -227,25 +227,21 @@ function pollUntil(check: () => boolean, deadlineMs: number, what: string): Prom
 	});
 }
 
+// A reopened file's long strings stay on disk (senpi#3968), so the resident strings this report counts are the ones
+// the session appends while it runs: the probe extension appends them when the session starts.
 function residentSession(cwd: string): string {
-	const lines: RecordValue[] = [
-		{ type: "session", version: 3, id: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd },
-	];
-	let parentId: string | null = null;
-	for (let index = 0; index < RESIDENT_ENTRIES; index++) {
-		const id = `e${index}`.padEnd(8, "0");
-		const text = `${index}`.repeat(RESIDENT_TEXT_BYTES);
-		const message = { role: "user", content: [{ type: "text", text }], timestamp: Date.now() };
-		lines.push({ type: "message", id, parentId, timestamp: new Date().toISOString(), message });
-		parentId = id;
-	}
-	return `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
+	const header = { type: "session", version: 3, id: crypto.randomUUID(), timestamp: new Date().toISOString(), cwd };
+	return `${JSON.stringify(header)}\n`;
 }
 
 function probeExtension(holdMarker: string): string {
 	return `
 export default function (pi) {
 	pi.registerMemoryReporter("taskChildren", () => (${JSON.stringify(TASK_CHILD_FIGURES)}));
+	pi.on("session_start", () => {
+		for (let index = 0; index < ${RESIDENT_ENTRIES}; index++)
+			pi.appendEntry("memory-probe", { text: String(index).repeat(${RESIDENT_TEXT_BYTES}) });
+	});
 	const evalCell = (summary, code) => pi.executeTool("eval", { language: "js", summary, code, on_timeout: "error" });
 	pi.registerCommand("memory-fill", {
 		description: "allocate 100 MiB in the JS kernel",

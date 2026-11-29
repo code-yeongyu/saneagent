@@ -1,5 +1,25 @@
 # core/tools changes
 
+## 2026-11-27 - find, ls and grep apply a policy's entry pruning before counting (senpi#7576)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/ls.ts`: entries a policy excludes are dropped before the limit and notices.
+- `packages/coding-agent/src/core/tools/find.ts`: entries a policy excludes are dropped; a page left short of `limit` is refilled by asking the walk for twice as many, so the page and its limit notice read as if those entries did not exist.
+- `packages/coding-agent/src/core/tools/grep/index.ts`, `grep/engine.ts`, `grep/rg-engine.ts`, `grep/rg/enumerate.ts`: a walk that may prune runs on the rg engine, whose candidate enumeration drops excluded files before ordinals, binary counts, `filesSearched` and the search argv. A walk below a root no policy prunes keeps the native engine.
+
+### Why
+
+- omo#12466: a pruned entry must leave no trace in the result: no line, no count, no notice beyond what an empty directory would give.
+
+### Why an extension could not handle it
+
+- Counts, limits and scan statistics are computed inside the tools.
+
+### Expected merge conflict zones
+
+- LOW: the policy check blocks in `find.ts`, `ls.ts` and `grep/index.ts`; `enumerateCandidates` in `grep/rg/enumerate.ts`.
+
 ## 2026-11-22 - edit and write warn when a JS, TS or JSON file stops parsing (senpi#7256)
 
 ### What changed

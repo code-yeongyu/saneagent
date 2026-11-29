@@ -203,7 +203,7 @@ describe("buildSessionContext", () => {
 			expect(ctx.messages.map((message) => message.role)).toEqual(["compactionSummary", "user", "assistant"]);
 		});
 
-		it("SessionManager.buildContextEntries materializes resident strings in messages and custom messages", () => {
+		it("SessionManager.buildContextEntries materializes resident strings in messages and custom messages", async () => {
 			const tempDir = mkdtempSync(join(tmpdir(), "senpi-build-context-resident-"));
 			try {
 				const userText = largeText("resident-user-message");
@@ -214,7 +214,7 @@ describe("buildSessionContext", () => {
 
 				expect(session.getResidentStoreStats().blobCount).toBeGreaterThanOrEqual(2);
 
-				const contextEntries = session.buildContextEntries();
+				const contextEntries = await session.buildContextEntries();
 				const serialized = JSON.stringify(contextEntries);
 				expect(serialized).not.toContain(SENTINEL_PREFIX);
 				expect(serialized).toContain(userText);

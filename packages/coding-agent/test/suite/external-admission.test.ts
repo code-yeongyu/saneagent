@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SESSION_CONTROL_DELIVERY_TYPE } from "../../src/core/extensions/types.ts";
-import { deliveryIdOf } from "../../src/core/external-admission.ts";
+import { deliveryIdOf } from "../../src/core/delivery-ids.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
 const harnesses: Harness[] = [];
@@ -43,8 +43,10 @@ async function holdTurn(target: Harness): Promise<{ release: () => void; settled
 	return { release: () => gate.resolve(), settled };
 }
 
-function deliveryEntries(target: Harness): readonly { delivery_id: string | undefined; content: unknown }[] {
-	return target.sessionManager.getEntries().flatMap((entry) =>
+async function deliveryEntries(
+	target: Harness,
+): Promise<readonly { delivery_id: string | undefined; content: unknown }[]> {
+	return (await target.sessionManager.getEntries()).flatMap((entry) =>
 		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
 			? [
 					{
@@ -72,7 +74,7 @@ describe("external message admission", () => {
 		);
 		await idle;
 		expect(admission.list()).toEqual({ pending: [], emitted: ["d-idle"] });
-		expect(deliveryEntries(target)).toEqual([{ delivery_id: "d-idle", content: "hello from A" }]);
+		expect(await deliveryEntries(target)).toEqual([{ delivery_id: "d-idle", content: "hello from A" }]);
 		const file = target.sessionManager.getSessionFile();
 		if (file === undefined) throw new Error("no session file");
 		expect(readFileSync(file, "utf8")).toContain('"delivery_id":"d-idle"');
@@ -112,7 +114,7 @@ describe("external message admission", () => {
 		turn.release();
 		await turn.settled;
 		await target.session.waitForIdle();
-		expect(deliveryEntries(target).map((entry) => entry.delivery_id)).toEqual(["s-1", "f-1"]);
+		expect((await deliveryEntries(target)).map((entry) => entry.delivery_id)).toEqual(["s-1", "f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["s-1", "f-1"] });
 	});
 
@@ -137,7 +139,7 @@ describe("external message admission", () => {
 		turn.release();
 		await turn.settled;
 		await target.session.waitForIdle();
-		expect(deliveryEntries(target)).toEqual([]);
+		expect(await deliveryEntries(target)).toEqual([]);
 	});
 
 	it("exposes the same admission through pi.session", async () => {
@@ -196,7 +198,7 @@ describe("persistHeaderNow and the header-only exit rule", () => {
 			.split("\n")
 			.map((line) => JSON.parse(line));
 		expect(lines[0]).toMatchObject({ type: "session", id: target.session.sessionId });
-		expect(lines.slice(1).map((line) => line.id)).toEqual(manager.getEntries().map((entry) => entry.id));
+		expect(lines.slice(1).map((line) => line.id)).toEqual((await manager.getEntries()).map((entry) => entry.id));
 	});
 
 	it("removes a header-only file and returns to buffering", async () => {

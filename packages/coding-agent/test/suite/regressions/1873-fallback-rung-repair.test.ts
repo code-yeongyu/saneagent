@@ -38,7 +38,7 @@ describe("#1873 fallback rung repair", () => {
 				model: "primary",
 			});
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" }),
 			fauxAssistantMessage("answered after the fallback"),
@@ -80,7 +80,7 @@ describe("#1873 fallback rung repair", () => {
 			content: [{ type: "text", text: "long context ".repeat(20_000) }],
 			timestamp: 1,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" }),
 		]);

@@ -57,7 +57,7 @@ export function sweepDrain(host: RouterContext): void {
 	host.onEmptyExit?.();
 }
 
-export function parkForHandoff(
+function parkForHandoff(
 	host: RouterContext,
 	sessionId: string,
 	reason: "handoff_parked" | "session_dir_removed",
@@ -123,7 +123,7 @@ export function sweepIdleSessions(host: RouterContext): void {
  * (`session_parked`) instead of reporting a close nobody requested. The teardown
  * itself is identical - retention never outlives the idle window.
  */
-export async function evictIdleSession(
+async function evictIdleSession(
 	host: RouterContext,
 	sessionId: string,
 	reason?: RpcSessionClosedReason,
@@ -173,7 +173,8 @@ export async function evictIdleSession(
 				: host.writer.closeSession(
 						sessionId,
 						{ type: "response", command: "close_session", success: true, data: {} },
-						reason ?? "idle_evicted",
+						// A memory-only session has nothing a successor could reopen: the controller opens a new one (senpi#7567).
+						handoff && retained?.profile.persistence === "none" ? "not_persisted" : (reason ?? "idle_evicted"),
 						reason === "handoff_parked" ? parkedPath : undefined,
 					),
 		);

@@ -48,23 +48,52 @@ describe("bridge HTTP server", () => {
 		}
 	});
 
-	it("rejects missing or wrong bearer tokens without leaking the configured token", async () => {
+	// Every route, the kernel shims' permission and kill-guard checks included, refuses a caller without the
+	// session's bearer token.
+	it.each(["/call", "/emit", "/completion", "/permission_check", "/kill_guard_check"])(
+		"refuses %s without the session bearer token, missing or wrong, without running its handler or leaking the token",
+		async (route) => {
+			const handled: string[] = [];
+			const server = await startBridgeServer({
+				token: "secret-token",
+				onCall: async () => handled.push("call"),
+				onEmit: async () => {
+					handled.push("emit");
+				},
+				onCompletion: async () => handled.push("completion"),
+				onKillGuardCheck: () => handled.push("kill_guard_check"),
+			});
+			try {
+				const missing = await fetch(`http://127.0.0.1:${server.port}${route}`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ kind: "signal", pid: 1, signal: "TERM" }),
+				});
+				const wrong = await postJson(server.port, route, "wrong-token", { kind: "signal", pid: 1, signal: "TERM" });
+				for (const response of [missing, wrong]) {
+					expect(response.status).toBe(401);
+					const body = await response.json();
+					expect(body).toEqual({ ok: false, error: { code: "unauthorized", message: expect.any(String) } });
+					expect(JSON.stringify(body)).not.toContain("secret-token");
+				}
+				expect(handled).toEqual([]);
+			} finally {
+				await server.close();
+			}
+		},
+	);
+
+	it("answers a kill-guard check carrying the session bearer token", async () => {
 		const server = await startBridgeServer({
 			token: "secret-token",
 			onCall: async () => "unused",
 			onEmit: async () => {},
 			onCompletion: async () => "unused",
+			onKillGuardCheck: () => ({ action: "allow" }),
 		});
 		try {
-			const response = await postJson(server.port, "/call", "wrong-token", {
-				callId: "call-1",
-				toolName: "echo",
-				args: {},
-			});
-			expect(response.status).toBe(401);
-			const body = await response.json();
-			expect(body).toEqual({ ok: false, error: { code: "unauthorized", message: expect.any(String) } });
-			expect(JSON.stringify(body)).not.toContain("secret-token");
+			const response = await postJson(server.port, "/kill_guard_check", server.token, { kind: "signal", pid: 1 });
+			await expect(response.json()).resolves.toEqual({ ok: true, value: { action: "allow" } });
 		} finally {
 			await server.close();
 		}

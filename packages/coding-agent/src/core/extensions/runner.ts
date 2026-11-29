@@ -25,6 +25,7 @@ import {
 	type ExtensionRpcEvent,
 } from "../event-bus.ts";
 import { type InputOrigin, inputAttributionOf, inputOriginOf } from "../input-origin.ts";
+import type { InstructionScope } from "../instruction-scope.ts";
 import type { KeybindingsConfig } from "../keybindings.ts";
 import { inheritMcpMrtrPresentation } from "../mcp-mrtr-presentations.ts";
 import type { NamedMemoryReporter } from "../memory-report/memory-report-registry.ts";
@@ -749,6 +750,7 @@ export class ExtensionRunner {
 	private getPromptCachePrefixRequestFn: ExtensionContextActions["getPromptCachePrefixRequest"] = undefined;
 	private onUserActivityFn: ExtensionContextActions["onUserActivity"];
 	private getAgentDirFn: () => string = () => getAgentDir();
+	private getInstructionScopeFn: (() => InstructionScope) | undefined;
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private offloadFn: ExtensionContextActions["offload"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
@@ -974,6 +976,7 @@ export class ExtensionRunner {
 		this.getSystemPromptStablePrefixFn = contextActions.getSystemPromptStablePrefix ?? (() => undefined);
 		this.getLoadedHookSourcesFn = contextActions.getLoadedHookSources;
 		if (contextActions.getAgentDir) this.getAgentDirFn = contextActions.getAgentDir;
+		this.getInstructionScopeFn = contextActions.getInstructionScope;
 		this.getSystemPromptOptionsFn = contextActions.getSystemPromptOptions ?? (() => ({ cwd: this.cwd }));
 		this.getPromptCachePrefixRequestFn = contextActions.getPromptCachePrefixRequest;
 		this.onUserActivityFn = contextActions.onUserActivity;
@@ -1809,6 +1812,10 @@ export class ExtensionRunner {
 			get agentDir() {
 				runner.assertActive();
 				return runner.getAgentDirFn();
+			},
+			get instructionScope() {
+				runner.assertActive();
+				return runner.getInstructionScopeFn?.();
 			},
 			get loadedExtensionPaths() {
 				runner.assertActive();

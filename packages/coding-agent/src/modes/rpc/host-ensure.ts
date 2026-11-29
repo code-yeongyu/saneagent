@@ -19,25 +19,23 @@ import {
 import { claimHostOwner } from "./host-daemon-state.ts";
 import { HostEnsureRefusedError } from "./host-decision.ts";
 import { decideEnsureAction as decide } from "./host-ensure-client.ts";
-import { refuseIfForeignHeld, refuseIfStalled, unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
+import { unregisteredEndpointHeld } from "./host-ensure-liveness.ts";
 import { hostEnsureLockOptions, hostEnsureLockTarget } from "./host-ensure-lock.ts";
-import { appendStderr, DEFAULT_STOP_TIMEOUT_MS, startHost } from "./host-ensure-start.ts";
 import {
-	delay,
-	ensureSender,
-	matchesPidFileOrUnknown,
-	resolvePidFileOwnership,
-	STOP_WAIT_BUDGET_MS,
-	stopManagedHost,
-} from "./host-ensure-stop.ts";
+	EXISTING_HOST_PROBE_TIMEOUT_MS,
+	replaceUnresponsiveGeneration,
+	upgradeGeneration,
+} from "./host-ensure-handoff.ts";
+import { startHost } from "./host-ensure-start.ts";
+import { delay, matchesPidFileOrUnknown, resolvePidFileOwnership, STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { EnsuredHost, EnsureHostOptions } from "./host-ensure-types.ts";
+import { settleUnansweredGeneration } from "./host-ensure-unanswered.ts";
 import { scheduleOpportunisticHostGc } from "./host-gc-pass.ts";
-import { handoffHostLocked } from "./host-handoff.ts";
 import { reapOrphanedBindAliases } from "./host-bind-alias-reaper.ts";
 import { reapOrphanedInternalHostDirs } from "./host-internal-dir-reaper.ts";
 import { retireIdleLegacyHost } from "./host-legacy.ts";
 import type { HostColdStart, HostLifecyclePolicyInput } from "./host-lifecycle.ts";
-import { holdProtocolInfo, probeSocketReachable } from "./host-probe.ts";
+import { holdProtocolInfo } from "./host-probe.ts";
 import { childStalledStopMaxMs, hostChildAlive } from "./host-stalled-evidence.ts";
 import { ensureLockWaitDetail, startupEnvelope } from "./host-startup-policy.ts";
 import { acquireOwnershipSafeLock, isBusy } from "./ownership-safe-lock.ts";
@@ -56,7 +54,6 @@ export { defaultHostLaunch, PINNED_HOST_CLIENT_CAPABILITIES } from "./host-launc
 export { type ProbeHostOptions, probeHost } from "./host-probe.ts";
 export type { HostColdStart, HostLifecyclePolicyInput };
 
-const EXISTING_HOST_PROBE_TIMEOUT_MS = 10_000;
 export async function ensureHost(options: EnsureHostOptions): Promise<EnsuredHost> {
 	return withRpcKeyRoot(rpcKeyRoot(options, options.agentDir), () => ensureHostInKeyRoot(options));
 }
@@ -146,6 +143,10 @@ async function ensureHostLocked(
 			await delay(Math.min(50, remaining));
 		}
 	}
+	if (protocol?.lifecycle === "unresponsive") {
+		held?.hold.release();
+		return replaceUnresponsiveGeneration(paths, socket, options, protocol, registeredHere ? registered : undefined);
+	}
 	const startedByUs =
 		registeredHere && (await writtenByThisProcess(registered?.writer, testOptions?.readProcessStartTime));
 	const attachedPid = registeredHere ? (registered?.record.pid ?? 0) : 0;
@@ -188,41 +189,8 @@ async function ensureHostLocked(
 	const pidMatches = registeredHere && registered ? await matchesPidFileOrUnknown(registered.record, probe) : false;
 	// The generation this start leaves RUNNING beside the new one, when there is one.
 	let stranded: RegisteredHost | undefined;
-	if (registered && pidMatches) {
-		if (!startedByUs) {
-			// I1: the socket is silent, but the process behind it is alive. Only the process that WROTE
-			// this record may end it - anyone else refuses rather than signalling somebody else's host.
-			await refuseIfForeignHeld(paths, registered, socket, protocol);
-			await refuseIfStalled(paths, registered.instanceId, socket, protocol);
-			// A foreign record whose public endpoint accepts NOTHING names a generation nobody can reach:
-			// its entry was replaced (so it is already draining, #1893) or removed, or a dead listener
-			// left the entry behind. Refusing here locked every client out until that process happened
-			// to exit (#1936). Binding a fresh generation there signals nothing, so that is what happens -
-			// the stranded one keeps its record.
-			stranded = registered;
-		} else {
-			// Silent is not the same as gone. A host serving many sessions can miss a probe budget
-			// while its event loop is busy; its socket still ACCEPTS the connection. Ending it then
-			// would destroy every live session to replace a host that was never broken, so a
-			// reachable socket is refused instead of signalled - the caller retries or falls back.
-			if (await probeSocketReachable(socket, EXISTING_HOST_PROBE_TIMEOUT_MS)) {
-				throw new HostEnsureRefusedError(socket, "host_busy", protocol);
-			}
-			await refuseIfStalled(paths, registered.instanceId, socket, protocol);
-			await stopManagedHost(
-				registered.record,
-				testOptions?.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS,
-				{
-					daemonDir: paths.dir,
-					generation: generationPaths(paths, registered.instanceId),
-					instanceId: registered.instanceId,
-					sender: ensureSender(),
-					reason: "replace_unreachable",
-				},
-				probe,
-			);
-		}
-	}
+	if (registered && pidMatches)
+		stranded = await settleUnansweredGeneration({ paths, socket, registered, protocol, startedByUs, options });
 	// A host from before this layout registered itself in the FLAT directory. Its files are another
 	// process's state: never read as ours, never removed. While it is alive this ensure never starts
 	// beside it: an idle one is drained and waited out (#2423), a busy or unprovable one is refused.
@@ -242,49 +210,6 @@ async function ensureHostLocked(
 		);
 	if (registeredHere) await clearHostRegistration(paths);
 	return startHost(paths, socket, options);
-}
-
-/**
- * The upgrade, when the decision allows one: a new generation takes the socket and the running
- * host drains. A refused handoff ATTACHES - an upgrade that cannot happen must never become a stop.
- */
-async function upgradeGeneration(
-	paths: HostDaemonPaths,
-	socket: string,
-	options: EnsureHostOptions,
-	attachedPid: number,
-): Promise<EnsuredHost> {
-	const result = await handoffHostLocked({
-		socket,
-		agentDir: options.agentDir ?? getAgentDir(),
-		hostArgs: options.hostArgs ?? [],
-		presenterBootstrap: options.presenterBootstrap,
-		mcpPresenterEnforcement: options.mcpPresenterEnforcement,
-		...(options.env ? { env: options.env } : {}),
-		...(options.policy ? { policy: options.policy } : {}),
-		_test: {
-			...(options._test?.launch ? { launch: options._test.launch } : {}),
-			...(options._test?.readinessTimeoutMs ? { readinessTimeoutMs: options._test.readinessTimeoutMs } : {}),
-		},
-	});
-	if (result.action === "handoff")
-		return { pid: result.pid, socket, reused: false, release: await holdEnsured(socket) };
-	await appendStderr(
-		paths,
-		`generation handoff refused: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`,
-	);
-	return { pid: attachedPid, socket, reused: true, release: await holdEnsured(socket) };
-}
-
-/** The attach hold for a host another step already proved ready (a handoff successor, a refused handoff). */
-async function holdEnsured(socket: string): Promise<() => void> {
-	const held = await holdProtocolInfo(socket, EXISTING_HOST_PROBE_TIMEOUT_MS);
-	if (!held) throw new Error(`RPC socket host at ${socket} stopped answering before this ensure could hold it`);
-	if (held.info.lifecycle === "stopping") {
-		held.hold.release();
-		throw new HostEnsureRefusedError(socket, "host_stopping", held.info);
-	}
-	return held.hold.release;
 }
 
 /** Whether a registration is about this endpoint. A record written before the field existed is. */

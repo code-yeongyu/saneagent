@@ -97,7 +97,7 @@ export type HostDecision =
 	  }
 	| {
 			readonly action: "refuse";
-			readonly reason: "protocol" | "capability" | "host_stopping";
+			readonly reason: "protocol" | "capability" | "host_stopping" | "host_unresponsive";
 			readonly upgradeable: false;
 	  }
 	| {
@@ -127,6 +127,7 @@ export type HostRefusalReason =
 	| "host_busy"
 	| "host_stopping"
 	| "host_stalled"
+	| "host_unresponsive"
 	| "endpoint_occupied";
 
 /**
@@ -181,6 +182,8 @@ function refusalDetail(reason: HostRefusalReason, host: HostProtocolInfo | undef
 			return "another process accepts connections on this socket but does not answer as a host, and no host registration names it; it is never removed while it listens, so quit the process holding it and ensure again";
 		case "host_stalled":
 			return "nothing reaches its socket, but its process is alive and its own loop-lag watchdog measured a recent stall: a stalled host is still serving its sessions, so it is neither stopped nor replaced";
+		case "host_unresponsive":
+			return `its supervisor answers, but the host behind it stopped answering new connections${host?.unresponsive ? ` at ${host.unresponsive.since}` : ""}; new work is refused there, and the turns it holds keep running until a successor takes the socket`;
 		default:
 			return assertNever(reason);
 	}
@@ -205,6 +208,8 @@ export function decideHostAction(
 		return { action: "start", reason: client.startedByUs ? "restart_own_host" : "no_host", upgradeable: false };
 	}
 	if (host.lifecycle === "stopping") return { action: "refuse", reason: "host_stopping", upgradeable: false };
+	// Never attached to: it refuses every request a new client sends (oh-my-openagent#14659).
+	if (host.lifecycle === "unresponsive") return { action: "refuse", reason: "host_unresponsive", upgradeable: false };
 	if (host.protocolVersion !== client.protocolVersion) {
 		return { action: "refuse", reason: "protocol", upgradeable: false };
 	}

@@ -21,7 +21,7 @@ export const COOLDOWN_CAP_MS = MAX_SLOT_BLOCK_MS;
  * spent account blocked for hours after its provider window had reset (senpi#4091).
  */
 const GUESSED_BACKOFF_CAP_MS = 30 * 60 * 1_000;
-export const RETRY_SAME_MAX_ATTEMPTS = 2;
+const RETRY_SAME_MAX_ATTEMPTS = 2;
 
 /**
  * Carried by every refusal a provider that runs its own account pool (Anthropic Subscription) makes
@@ -80,7 +80,7 @@ export function rateLimitCooldown(
 }
 
 /** The cooldown of a spent account whose limit names a future reset: exactly until that reset, capped. */
-export function usageLimitCooldown(
+function usageLimitCooldown(
 	resetMs: number,
 	policy: { capMs?: number } = {},
 ): { cooldownMs: number; retryAfterWasCapped: boolean } {

@@ -22,7 +22,7 @@ import { oauthRefreshFailureCause } from "../utils/oauth-refresh-error.ts";
 import { DEFAULT_SLOT_NAME, listSlots, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
-export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 export interface OAuthRefreshRequest {
 	credentials: CredentialStore;
