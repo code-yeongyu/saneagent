@@ -153,7 +153,10 @@ describe("AgentSessionRuntime session lifecycle events", () => {
 
 		events.length = 0;
 		await runtime.session.prompt("hello");
-		const userMessage = defined((await runtime.session.getUserMessagesForForking())[0], "first forkable user message");
+		const userMessage = defined(
+			(await runtime.session.getUserMessagesForForking())[0],
+			"first forkable user message",
+		);
 		const previousSessionFile = runtime.session.sessionFile;
 
 		const successResult = await runtime.fork(userMessage.entryId);
