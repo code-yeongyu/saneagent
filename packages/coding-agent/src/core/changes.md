@@ -1,3 +1,59 @@
+## 2026-11-29 - An interrupted run's resume directive reports and applies the session's rules instead of continuing (senpi#7690)
+
+### What changed
+
+- `packages/coding-agent/src/core/stop-resume-directive.ts`:
+  - `interrupted` no longer says "continue the work". It tells the model to read a following user message first, then applies `RESUME_REPEAT_RULE` (exported): report what was cut off, then apply the session's own rules before repeating anything; when they do not settle it, repeat only calls that read, and ask before repeating any call that writes, sends, spends or changes anything outside the working directory.
+  - `stop` (a person's own Stop, then Resume) still continues the work. Its "check their effects before repeating any of them" becomes: before repeating an aborted call that writes, sends, spends or changes anything outside the working directory, check what it already did.
+  - `engine_turn_cap` goes on with what the user asked.
+
+### Why
+
+- A host may resume an interrupted run on the user's next message, before the model reads that message. "has now resumed ... then continue the work" read as the user's go-ahead, so a cut-off side-effecting command was started again unasked (senpi#7689).
+
+### Why an extension could not handle it
+
+- The directive is appended by the session's own resume path; no extension hook sees or rewrites it.
+
+### Expected merge conflict zones
+
+- LOW: the three directive strings and `RESUME_REPEAT_RULE` in `stop-resume-directive.ts`.
+
+## 2026-11-29 - An opened session holds no entry body; body reads are async (senpi#3968)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-file-pages.ts` (new): `SessionFilePages`, the content-free index of an opened file. While the file loads, every string of at least 1 KiB in an entry (nested values, and top-level fields except the structural ones: ids, types, labels, names) becomes a page token naming the index, the entry's line and the string's place in it; system prompts (a system message, a compaction's `systemMessage`) stay as they are, because `appendCompaction` copies the current one synchronously. Paging is copy-on-write: the parsed entry stays whole for the synchronous folds the load feeds (`LoadFolds`), the paged copy is the mirror's. Bodies come back only through `open()`: one file handle per read, pages read in file order, a moved line re-indexed once per read, a body still missing then rejected as unreadable. There is no synchronous read path.
+- `packages/coding-agent/src/core/session-page-reader.ts` (new): `SessionPageReader`, the asynchronous reader over one `FileHandle` and two reused buffers: a page's own JSON bytes decoded through `decodeJsonStringBytes`, the whole line parsed only when they cannot be, and `lineRanges()` for the re-index.
+- `packages/coding-agent/src/core/session-body-reader.ts` (new): `SessionBodyReader`, one awaited read. It takes the token-bearing entries a read answers with, reads every page token of the batch, resolves resident-store tokens as before, recovers a string gone from the store from the file (asynchronously), binds each materialized message's append position, and returns an entry with no token as loaded (no copy). It observes the caller's `AbortSignal` and the session's disposal.
+- `packages/coding-agent/src/core/session-read-errors.ts` (new): `SessionDisposedError` (a read or stream pending when the session was disposed) and `SessionTranscriptUnreadableError` (`entryId`; the file no longer holds a body its index recorded). Both are exported from `session-manager.ts`.
+- `packages/coding-agent/src/core/session-json-string-bytes.ts` (new): `decodeJsonStringBytes`, which unescapes one JSON string literal from its UTF-8 bytes into a reusable buffer; anything it is not sure about returns undefined and the caller falls back to `JSON.parse`.
+- `packages/coding-agent/src/core/session-entry-file.ts`: `loadEntriesFromFile` / `loadEntriesFromFileAsync` take an optional `SessionEntryPager` that sees every parsed line with its byte range (`LineByteRanges`) and record it in `loadedPages`; the pager interface has no read.
+- `packages/coding-agent/src/core/session-resident-store.ts`: `adoptPages` keeps the opened file's index for the stats (`pagedCount`, `pageWholeLineReads`); `materialize` never reads a page: a page token goes to `onMissing` like a lost blob and, without one, throws, so no synchronous reader can serialize a token in place of its body. `PAGE_ID_MARK` marks a page token id.
+- `packages/coding-agent/src/core/session-history-reduce.ts`: `HistoryReductions.reduce` is async and folds `readAll`, an async stream of the history as of the call, one entry at a time; appended entries still fold without IO. `peek` answers a fold without IO (memoized, or a history held whole in memory); `prime` folds several reducers in one pass; `seed` takes a fold computed at load; `foldAtLoad` registers the reducers a session reads synchronously, folded while its file loads; `primedHistory` throws when a synchronous reader's fold was never primed.
+- `packages/coding-agent/src/core/session-entry-materializer.ts`: removed; the body reader owns materialization.
+- `packages/coding-agent/src/core/session-manager.ts`: `getEntries`, `getBranch`, `getFullBranch`, `getEntry`, `getLeafEntry`, `getChildren`, `getTree`, `buildSessionContext`, `buildContextEntries`, `buildSessionProjection`, `reduceHistory` and `createBranchedSession` are async and take `{ signal }`; new `entries({ branch?, signal? })` streams one entry's bodies at a time. Structural logic (mirror, `byId`, leaf walks, trimming, compaction windows, writers' flows) works on the token-bearing entries synchronously; a projection is computed over the branch read with its bodies. No materialized view is kept between reads (`compactView`, `historyView`, `entriesCache`, `branchCache`, `projectionMemo`, `compactLookup` are gone); a trimmed mirror's whole history is kept token-bearing (`pagedHistory`), and a full-history reload pages its file too. `dispose()` rejects the reads and streams pending then with `SessionDisposedError` and closes their handles. New core-only accessors, none on `ReadonlySessionManager`: `peekHistory`/`primeHistory` (synchronous folds), `peekEntry` (an entry held in memory), `getBranchStructure` (the token-bearing leaf path, for structural readers), `getUnwrittenEntries` (a not-yet-written session's history, for the RPC state projection). `ReadonlySessionManager` adds `entries`, `getEntryCount`, `getUsageTotals`; `persistedEntry` stays synchronous. The full-history reload seam takes the async loader.
+- `packages/coding-agent/src/core/agent-session.ts`: `AgentSession.create()` primes the history folds the session and its lifecycle binding read synchronously (`primeAgentSessionHistory`); a session file's load folds them already, so a plain constructor over an opened session answers them too. Synchronous readers use the primed folds (holds, held inputs, resume effects, engine-turn history, lifecycle custody, held notices, the recorded approval mode), `peekEntry` (publishing a just-appended entry), or the branch structure (context usage, compaction boundary, model selection, restart verdicts, boundary continuation, estimates whose text is the session's context in memory). Async paths await the reads: boundary drafts and previews, compaction, tree navigation, edits, resume slices, model-switch repair, exports. `appendSessionEntry`, `getUserMessagesForForking`, `getSessionStats`, `exportToJsonl`, `renderToHtml`, `refreshContext` and `applyResumeSlice` are async. Manual compaction claims its admission before its first await.
+- `packages/coding-agent/src/core/agent-session-runtime.ts`: fork, switch and holder checks await the reads (`getEntry`, `createBranchedSession`, `wasFlushed`, `holdRuntimeSession`, `refreshContext`).
+- `packages/coding-agent/src/core/sdk.ts`: `createAgentSession` awaits the session context and branch reads and creates the session with `AgentSession.create`; a resume slice is awaited.
+- `packages/coding-agent/src/core/session-export.ts`: `serializeSessionBranch` and `exportSessionToJsonl` are async.
+- `packages/coding-agent/src/core/export-html/index.ts`: `renderSessionToHtml` is async and `exportSessionToHtml` awaits it; `SessionData.entries` is `SessionEntry[]`.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts`, `lifecycle-delivery.ts`, `lifecycle-edit-leaf.ts`, `pending-input-session.ts`, `pending-input-journal.ts`, `permission-mode.ts`, `permission-decision.ts`, `opener-approvals.ts`, `session-thinking-memory.ts`, `session-move/requeue.ts`, `share/share-session.ts`: synchronous folds read primed history (`lifecycleNotices`, `recordedClientPreset`, `holdsPendingInputTransition`), structural readers read the branch structure, and the rest await (`lifecycleEditLeaf`, `hasOpenerRefusal`, interrupted-tool recovery, `/share` rendering).
+
+### Why
+
+- senpi#3968: an opened session kept every entry with its body in the resident mirror for its lifetime, so a host's memory grew with the file's bytes (about 1.5x: +743 MiB retained for a 500 MB session). A synchronous page-back read was the first fix, but it put a synchronous filesystem read on the shared host's session path (senpi#3993). The bodies now stay in the file and come back only through awaited reads, through one handle per read; nothing body-bearing is cached between reads, so a session's memory grows with its entry count.
+
+### Why an extension could not handle it
+
+- The mirror, the resident store, the session file loader and the read API are SessionManager internals that every extension and mode reads through; their contract is what changed.
+
+### Expected merge conflict zones
+
+- HIGH: `SessionManager`'s read methods (`getEntries` through `getTree`, `buildSessionContext`, `buildContextEntries`, `buildSessionProjection`, `reduceHistory`, `createBranchedSession`) and the removed view fields; every upstream call site of those methods in `agent-session.ts`, `agent-session-runtime.ts` and `sdk.ts` (now awaited, or a primed fold / branch structure).
+- MEDIUM: `AgentSession`'s constructor folds, `_measureContextTokens`, `_estimatePrePromptContextTokens`, `_executeCompaction`, `compact()`, the boundary helpers; `session-entry-file.ts` loaders; `session-resident-store.ts` `materializeString`.
+- LOW: `session-export.ts`, `export-html/index.ts` (`renderSessionToHtml`, `SessionData`).
+
 ## 2026-11-28 - agentDirOnly keeps ~/.agents/skills out; stopAt bounds the skill and project-settings walks (#7664, #7666)
 
 ### What changed
