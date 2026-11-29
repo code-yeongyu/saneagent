@@ -11849,6 +11849,34 @@
 		"packages/coding-agent/src/core/extensions/builtin/command-names.ts#BUILTIN_EXTENSION_COMMAND_NAMES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/agent-session.ts#AGENT_SESSION_FOLDS": {
+			"class": "constant",
+			"reason": "lookup data literal of stable reducer objects; never written after load"
+		},
+		"packages/coding-agent/src/core/lifecycle-delivery.ts#lifecycleNotices": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/permission-mode.ts#recordedClientPreset": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#PAGE_TOKEN_PREFIX": {
+			"class": "constant",
+			"reason": "string computed at load; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#STRUCTURAL_FIELDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#nextPagerKey": {
+			"class": "per-copy-safe",
+			"reason": "counter naming this copy's page indexes; a token is only resolved against the index list of the same copy's session, which holds the index object itself"
+		},
+		"packages/coding-agent/src/core/session-history-reduce.ts#loadFoldFactories": {
+			"class": "per-copy-safe",
+			"reason": "registry this copy's modules fill at load (foldAtLoad) and only this copy's session loads read; another copy registers and reads its own"
 		}
 	}
 }
