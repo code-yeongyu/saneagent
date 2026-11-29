@@ -1,7 +1,7 @@
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createPermissionP0Host } from "./permission-p0-host.ts";
+import { createPermissionP0Host, type PermissionTurn } from "./permission-p0-host.ts";
 
 // A deny rule on a directory holds for every entry a search or listing walks, wherever the walk starts: grep, find,
 // glob and ls rooted above the denied directory, through a symlink into it, or through a symlinked ancestor, neither
@@ -75,7 +75,7 @@ describe("deny rules hold for every walked entry", () => {
 
 	it("find, glob and ls name nothing inside the denied directory, through links included", async () => {
 		const { host, cwd } = await hostWithDeniedVault();
-		const calls = [
+		const calls: PermissionTurn[] = [
 			{ name: "find", args: { pattern: "**/*", path: cwd, hidden: true } },
 			{ name: "find", args: { pattern: "**/*", path: join(cwd, "allowed", "ancestor-link") } },
 			{ name: "glob", args: { pattern: "**/*", path: `${cwd}/./` } },
@@ -94,11 +94,12 @@ describe("deny rules hold for every walked entry", () => {
 
 	it("a search rooted inside the denied directory is still refused", async () => {
 		const { host, vault } = await hostWithDeniedVault();
-		for (const call of [
+		const calls: PermissionTurn[] = [
 			{ name: "grep", args: { pattern: "MARK_", path: vault } },
 			{ name: "find", args: { pattern: "**/*", path: vault } },
 			{ name: "ls", args: { path: vault } },
-		]) {
+		];
+		for (const call of calls) {
 			const result = await host.run("full-access", call);
 			expect(text(result.result), `${call.name}`).not.toContain(SECRET);
 			expect(text(result.result), `${call.name}`).not.toMatch(/secret\.txt|genesis\.json/);
