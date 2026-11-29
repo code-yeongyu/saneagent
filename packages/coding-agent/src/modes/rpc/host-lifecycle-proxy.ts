@@ -49,7 +49,9 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 	const { internalSocket, internalSecret, publicSecret, clients } = options;
 	// Every client is refused while the host is unreachable; the supervisor says so once per outage, not once per client.
 	let refused = 0;
-	return createServer((client) => {
+	// Half-open: the proxy ends a client after the host side ended, so a reply still in flight at the client's FIN is
+	// delivered (proxyWithAdmission bounds that wait).
+	return createServer({ allowHalfOpen: true }, (client) => {
 		const auth = options.publicEndpoint ? new PublicRpcConnection(client, options.publicEndpoint) : undefined;
 		const accept = async (): Promise<void> => {
 			// Teardown is terminal even for an accept that raced socket shielding/server.close.
