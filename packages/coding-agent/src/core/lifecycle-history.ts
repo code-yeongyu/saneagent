@@ -1,69 +1,108 @@
-import { isLifecycleBookkeeping } from "./lifecycle-bookkeeping.ts";
+import { readChildReport, replacesChildReport } from "./lifecycle-children.ts";
 import { readLifecycleRecord } from "./lifecycle-record.ts";
+import { EntryIdSet } from "./session-entry-id-set.ts";
 import type { HistoryReducer } from "./session-history-reduce.ts";
+import type { ChildLifecycleReport } from "./session-lifecycle-types.ts";
 import type { SessionEntry } from "./session-manager.ts";
 import { custodyIsOpen, isRecord, readWorkCustody } from "./work-custody-record.ts";
 
-/** Where each folded record sits in a `lifecycleHistory` state, so a newer record replaces it in place. */
-const foldedSlots = new WeakMap<SessionEntry[], Map<string, { index: number; seq: number | undefined }>>();
-
 /**
- * The slot a bookkeeping entry folds into, or undefined for an entry that is kept as written. A
- * `session-lifecycle` slot carries its record's `seq`: restoration takes the highest of a session. A
- * `work-custody` slot carries none: restoration takes the last record of a record id. A closed custody record is
- * held as the identity restoration reads of it, not as written (senpi#7603): an older journal repeats the payload
- * of a delivery in every closing record.
+ * What lifecycle restoration reads, not the journal it is read from (senpi#7596, senpi#7784), bounded by what is live:
+ * - per session, the `session-lifecycle` record with the highest `seq` (the first of equal ones);
+ * - per session and record id, the last `work-custody` record while that custody is open. A record that closes leaves
+ *   the fold and, when it holds a ticket, its ticket joins the session's closed tickets, all admission reads of a closed
+ *   record. A ticket a later record opens again leaves them. Open records keep the order their custody opened in, the
+ *   order the custody registry lists them in;
+ * - per session and task, the child report the children registry would keep (`replacesChildReport`);
+ * - every `interrupted-run` entry as written.
+ * Records restoration cannot parse are dropped: no reader takes them.
  */
-function foldSlot(entry: SessionEntry): { key: string; seq: number | undefined; held: SessionEntry } | undefined {
-	if (entry.type !== "custom") return undefined;
-	if (entry.customType === "session-lifecycle") {
-		const record = readLifecycleRecord(entry.data);
-		return record ? { key: `lifecycle:${record.sessionId}`, seq: record.seq, held: entry } : undefined;
+export class LifecycleFold {
+	private readonly lifecycle = new Map<string, { readonly entry: SessionEntry; readonly seq: number }>();
+	private readonly custody = new Map<string, SessionEntry>();
+	private readonly children = new Map<
+		string,
+		{ readonly entry: SessionEntry; readonly report: ChildLifecycleReport }
+	>();
+	private readonly interrupted: SessionEntry[] = [];
+	private readonly closed = new Map<string, EntryIdSet>();
+
+	/** The folded entries restoration reads. */
+	get entries(): SessionEntry[] {
+		return [
+			...[...this.lifecycle.values()].map(({ entry }) => entry),
+			...this.custody.values(),
+			...[...this.children.values()].map(({ entry }) => entry),
+			...this.interrupted,
+		];
 	}
-	if (entry.customType === "work-custody") {
-		const record = readWorkCustody(entry.data);
-		if (!record) return undefined;
-		const sessionId =
-			isRecord(entry.data) && typeof entry.data.sessionId === "string" ? entry.data.sessionId : undefined;
-		const held = custodyIsOpen(record)
-			? entry
-			: { ...entry, data: { ...record, ...(sessionId === undefined ? {} : { sessionId }) } };
-		return { key: `custody:${sessionId ?? ""}:${record.id}`, seq: undefined, held };
+
+	/** A copy of the tickets whose custody the session `sessionId` closed: the restored registry adds to its own. */
+	closedTickets(sessionId: string): EntryIdSet {
+		return this.closed.get(sessionId)?.copy() ?? new EntryIdSet();
 	}
-	return undefined;
+
+	add(entry: SessionEntry): void {
+		if (entry.type !== "custom") return;
+		const sessionId = isRecord(entry.data) && typeof entry.data.sessionId === "string" ? entry.data.sessionId : "";
+		switch (entry.customType) {
+			case "session-lifecycle":
+				return this.addLifecycle(entry);
+			case "work-custody":
+				return this.addCustody(entry, sessionId);
+			case "child-lifecycle":
+				return this.addChild(entry, sessionId);
+			case "interrupted-run":
+				this.interrupted.push(entry);
+				return;
+			default:
+				return;
+		}
+	}
+
+	private addLifecycle(entry: SessionEntry): void {
+		const record = readLifecycleRecord(entry.type === "custom" ? entry.data : undefined);
+		if (record === undefined) return;
+		const held = this.lifecycle.get(record.sessionId);
+		if (held === undefined || record.seq > held.seq) this.lifecycle.set(record.sessionId, { entry, seq: record.seq });
+	}
+
+	private addCustody(entry: SessionEntry, sessionId: string): void {
+		const record = readWorkCustody(entry.type === "custom" ? entry.data : undefined);
+		if (record === undefined) return;
+		const key = `${sessionId}:${record.id}`;
+		const tickets = this.closedSet(sessionId);
+		if (custodyIsOpen(record)) {
+			this.custody.set(key, entry);
+			if (record.ticketId !== undefined) tickets.delete(record.ticketId);
+			return;
+		}
+		this.custody.delete(key);
+		if (record.ticketId !== undefined) tickets.add(record.ticketId);
+	}
+
+	private addChild(entry: SessionEntry, sessionId: string): void {
+		const report = readChildReport(entry.type === "custom" ? entry.data : undefined);
+		if (report === undefined) return;
+		const key = `${sessionId}:${report.taskId}`;
+		if (replacesChildReport(this.children.get(key)?.report, report)) this.children.set(key, { entry, report });
+	}
+
+	private closedSet(sessionId: string): EntryIdSet {
+		let tickets = this.closed.get(sessionId);
+		if (tickets === undefined) {
+			tickets = new EntryIdSet();
+			this.closed.set(sessionId, tickets);
+		}
+		return tickets;
+	}
 }
 
-/**
- * What lifecycle restoration reads, not the journal it is read from (senpi#7596): per session the
- * `session-lifecycle` record with the highest `seq`, and per session and record id the last `work-custody`
- * record, each at the position its first record took, which is the order the custody registry lists them in.
- * `child-lifecycle` and `interrupted-run` entries, and records restoration cannot parse, are kept as written.
- * A long-lived session writes tens of thousands of these records, so keeping them all held more than its
- * conversation did.
- */
-export const lifecycleHistory: HistoryReducer<SessionEntry[]> = {
-	initial: () => [],
-	add: (entries, entry) => {
-		if (!isLifecycleBookkeeping(entry)) return entries;
-		const slot = foldSlot(entry);
-		if (slot === undefined) {
-			entries.push(entry);
-			return entries;
-		}
-		let slots = foldedSlots.get(entries);
-		if (slots === undefined) {
-			slots = new Map();
-			foldedSlots.set(entries, slots);
-		}
-		const held = slots.get(slot.key);
-		if (held === undefined) {
-			slots.set(slot.key, { index: entries.length, seq: slot.seq });
-			entries.push(slot.held);
-		} else if (slot.seq === undefined || held.seq === undefined || slot.seq > held.seq) {
-			entries[held.index] = slot.held;
-			held.seq = slot.seq;
-		}
-		return entries;
+export const lifecycleHistory: HistoryReducer<LifecycleFold> = {
+	initial: () => new LifecycleFold(),
+	add: (fold, entry) => {
+		fold.add(entry);
+		return fold;
 	},
 };
 

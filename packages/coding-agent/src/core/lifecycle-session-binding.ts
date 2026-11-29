@@ -59,11 +59,13 @@ export class LifecycleSessionBinding {
 		this.sessionId = session.sessionId;
 		// Folded when the session was created (senpi#3968), so the binding is built synchronously without IO.
 		const runEnd = primedHistory(session.sessionManager, lastRunEnd);
+		const restoration = primedHistory(session.sessionManager, lifecycleHistory);
 		this.controller = new SessionLifecycleController({
 			...(runEnd.ended && runEnd.runId !== undefined ? { endedRunId: runEnd.runId } : {}),
 			sessionId: session.sessionId,
 			spawnedBy: session.sessionManager.getHeader()?.spawnedBy,
-			entries: primedHistory(session.sessionManager, lifecycleHistory).filter(
+			closedTickets: restoration.closedTickets(session.sessionId),
+			entries: restoration.entries.filter(
 				(entry) =>
 					entry.type !== "custom" ||
 					(entry.customType !== "work-custody" && entry.customType !== "child-lifecycle") ||
@@ -263,7 +265,7 @@ export class LifecycleSessionBinding {
 		await this.refreshFacts();
 		// dispose() may land while the facts are read; a disposed binding restores nothing.
 		if (this.disposed) return;
-		const entries = await this.session.sessionManager.reduceHistory(lifecycleHistory);
+		const { entries } = await this.session.sessionManager.reduceHistory(lifecycleHistory);
 		// A run this process started (a restored monitor's wake that ran while the extensions bound, senpi#7033) is live:
 		// only work of a run from before the restart can have been interrupted by it.
 		const liveRun = this.controller.runStartedHere;

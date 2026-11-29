@@ -6538,10 +6538,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/lifecycle-history.ts#foldedSlots": {
-			"class": "per-copy-safe",
-			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
 		"packages/coding-agent/src/core/lifecycle-history.ts#lifecycleHistory": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
