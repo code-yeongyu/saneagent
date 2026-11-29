@@ -6,11 +6,11 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readSessionRetirement } from "../../src/core/session-retirement.ts";
 import { getDefaultSessionDir } from "../../src/core/session-manager.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
-import { declare, startHost } from "./rpc-delegated-host-support.ts";
+import { type DelegatedHost, declare, startHost } from "./rpc-delegated-host-support.ts";
 import { opened } from "./rpc-inprocess-host-metrics.ts";
 import { createInProcessRig } from "./rpc-inprocess-host-support.ts";
 import { devices } from "./rpc-move-session-support.ts";
@@ -101,26 +101,33 @@ describe("retire_session retires a file-only session by its durable id (oh-my-op
 		});
 		expect(await readSessionRetirement(fixture.agentA, OTHER_ID)).toBeUndefined();
 	});
+});
+
+// The delegated host is real (a spawned host process), so it starts once in a hook, as the sibling delegated suites
+// do, instead of inside the test under a raised test timeout (senpi#7702).
+describe("retire_session over a delegated connection (oh-my-openagent#15268)", () => {
+	let host: DelegatedHost;
+	beforeAll(async () => {
+		host = await startHost();
+	});
+	afterAll(async () => {
+		await host.dispose();
+	});
 
 	it("#given a delegated connection without the thread class #then retire_session is refused before it runs; with thread it retires", async () => {
-		const host = await startHost();
-		try {
-			writeSessionFile(join(host.scratch, "agent", "sessions", "--work--"), ID);
-			const viewer = await host.proven();
-			const controller = await host.proven();
-			expect(await declare(viewer, ["observe", "drive", "answer"])).toMatchObject({ success: true });
-			expect(await declare(controller, ["thread"])).toMatchObject({ success: true });
+		writeSessionFile(join(host.scratch, "agent", "sessions", "--work--"), ID);
+		const viewer = await host.proven();
+		const controller = await host.proven();
+		expect(await declare(viewer, ["observe", "drive", "answer"])).toMatchObject({ success: true });
+		expect(await declare(controller, ["thread"])).toMatchObject({ success: true });
 
-			const refused = await viewer.send({ type: "retire_session", durableSessionId: ID });
-			expect(refused).toMatchObject({ success: false, errorData: { class: "thread" } });
-			expect(await readSessionRetirement(join(host.scratch, "agent"), ID)).toBeUndefined();
+		const refused = await viewer.send({ type: "retire_session", durableSessionId: ID });
+		expect(refused).toMatchObject({ success: false, errorData: { class: "thread" } });
+		expect(await readSessionRetirement(join(host.scratch, "agent"), ID)).toBeUndefined();
 
-			expect(await controller.send({ type: "retire_session", durableSessionId: ID })).toMatchObject({
-				success: true,
-				data: { retirement: { reason: "requested" }, alreadyRetired: false },
-			});
-		} finally {
-			await host.dispose();
-		}
-	}, 60_000);
+		expect(await controller.send({ type: "retire_session", durableSessionId: ID })).toMatchObject({
+			success: true,
+			data: { retirement: { reason: "requested" }, alreadyRetired: false },
+		});
+	});
 });
