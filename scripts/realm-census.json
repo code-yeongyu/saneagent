@@ -9940,10 +9940,6 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/utils/paths.ts#MISSING_PATH_CODES": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
 		"packages/coding-agent/src/utils/paths.ts#UNICODE_SPACES": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
@@ -9967,6 +9963,10 @@
 		"packages/coding-agent/src/utils/private-fd-inherit.ts#clearInherit": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
+		"packages/coding-agent/src/utils/realpath-without-open.ts#MISSING_PATH_CODES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/utils/shell.ts#trackedDetachedChildren": {
 			"class": "per-copy-safe",
@@ -10002,7 +10002,11 @@
 		},
 		"packages/machine-ops/src/files/automount-trigger.ts#active": {
 			"class": "per-copy-safe",
-			"reason": "trigger lookup holding a derived-value cache of the mount table, plus the child-resolver options (swapped only by tests); a split only re-reads the table"
+			"reason": "trigger lookup holding a derived-value cache of the mount table, the last settled view and the default view the synchronous check answers from, the child-resolver options (swapped only by tests) and the resolver-helper pool (live count, shared in-flight answers, unanswered window); a split only re-reads the table, and each copy bounds its own helpers, so the total stays bounded"
+		},
+		"packages/machine-ops/src/files/automount-trigger.ts#DARWIN_DEFAULT_VIEW": {
+			"class": "constant",
+			"reason": "the macOS automounter's default map, never mutated; read only as the synchronous check's view before the first mount-table read"
 		},
 		"packages/machine-ops/src/files/bounded-realpath.ts#RESOLUTION_TIMED_OUT": {
 			"class": "constant",

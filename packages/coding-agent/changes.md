@@ -1,3 +1,54 @@
+## 2026-11-29 - Public CLI routing and host launch identity entries (senpi#7691 follow-up)
+
+### What changed
+
+- `packages/coding-agent/package.json`: two more `exports` entries, each a bundle entry with declarations and served to extensions from the running engine: `./cli-routing` (`CONFIG_COMMAND_ARGV`, `HOST_COMMAND_ARGV`, `SCHEDULE_COMMAND_ARGV`, `isPackageCommandArgv`, `PACKAGE_COMMANDS`, `PACKAGE_COMMAND_ALIAS`, `isModelsDiscoverCommand`, `isAuthCommandHelp`, `ENTRY_DISPATCH_ARGV` and each pre-boot command's prefix, `type PackageCommand`) and `./host-launch` (`loadHostLaunchSpec`, `DEFAULT_HOST_LAUNCH_SPEC`, `hostLaunchProfile`, `socketHostLaunchProfile`, `computeRuntimeBuildId`, `resolveHostChildLaunch`).
+- `src/cli/entry-dispatch-argv.ts`: the prefixes `cli.ts` dispatches before boot (`__kill-guard`, `config agent-dir`, `session-of-pid`), now the one definition each command module matches against. `PACKAGE_COMMANDS` is the `PackageCommand` union as data.
+
+### Why
+
+- oh-my-openagent's launcher must hand every one-shot engine verb to the engine verb-first, and its compiled host must compute the engine's launch identity; it read both from per-file modules that no longer ship (senpi#7659).
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract.
+
+## 2026-11-29 - Extensions are served the embedder contract entries from the running engine (senpi#7692 follow-up)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/senpi-subpath-modules.ts`: the seven entries #7692 added (`./credential-accounts`, `./extension-host`, `./hook-state`, `./mcp`, `./model-config`, `./redaction`, `./rpc-protocol`) join `SENPI_SUBPATH_MODULES`, so an extension importing one inside a bundled or compiled senpi gets the host's own module instance.
+
+### Why
+
+- Without the entry, `scripts/node-bundle-smoke.test.ts` ("serves it the bundle's own library subpaths") failed on main after #7692: an extension importing every library subpath could not load. Rebuilt bundle: `node-bundle-smoke` and `node-bundle-provider-isolation` 17 pass, 0 fail.
+
+### Why an extension could not handle it
+
+- The loader's virtual-module table is engine code.
+
+## 2026-11-29 - Public entries for the engine contracts embedders depend on (senpi#7692)
+
+### What changed
+
+- `packages/coding-agent/package.json`: seven new `exports` entries, each a bundle entry with its declarations: `./mcp` (`validateMcpServerDeclaration`, `loadMcpConfig`, `getMcpService`), `./extension-host` (`loadExtensionFromFactory`, `EXTENSION_EVENTS_PLANE`, `serveExtensionEvents`, `createLooplessHandScopes`, `BUILTIN_SLASH_COMMANDS`, `BUILTIN_EXTENSION_COMMAND_NAMES`, `ToolSearchService`, `ToolInfo`, `createAskUserTool`), `./redaction` (`redactSensitiveOutput`, `redactSensitiveTokenValues`), `./rpc-protocol` (`RPC_METHOD_CLASS`, `describeRpcMethodClasses`, `connectAuthenticatedRpcSocket`, `ClientOccupancy`, `toJsonEvent`, and the host stop budget: `STOP_WAIT_BUDGET_MS`, `DEFAULT_STOP_TIMEOUT_MS`, `SIGKILL_GRACE_MS`, `CHILD_STOP_TIMEOUT_MS`, `CHILD_KILL_EXIT_TIMEOUT_MS`, `childStalledStopMaxMs`), `./hook-state` (`FileHookStateStorage`) `./model-config` (`ModelConfig`, `composeModelProvider`) and `./credential-accounts` (`getCredentialAccounts`, `CredentialSlotRepository`). Each re-exports the existing implementation from `src/contracts/`; no behaviour changes.
+- `packages/ai/package.json`: `./oauth/load` (`loadChatGptSubscriptionOAuth`) and `./oauth/chatgpt-subscription` (`chatgptSubscriptionOAuth`), the compiled modules as they are; the subscription module stays lazily loaded by the engine.
+- `src/core/extensions/builtin/command-names.ts`: `BUILTIN_EXTENSION_COMMAND_NAMES`, every slash command the builtin extensions register (MCP prompt commands excluded).
+- `test/embedder-contracts.test.ts` fails when an entry stops being published or stops exporting a documented contract; `test/builtin-extension-command-names.test.ts` runs every builtin factory and fails when the command list drifts.
+- `docs/sdk.md` documents the entries.
+
+### Why
+
+- Since senpi#7659 the package ships only the bundle, so an embedder reaches only what an entry exports. omo depended on these behaviours through per-file modules that no longer ship (code-yeongyu/oh-my-openagent#15498), which blocked its senpi pin.
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract; only the package can widen it.
+
+### Expected merge conflict zones
+
+- LOW: `exports` in `packages/coding-agent/package.json` (senpi#7445 also edits the entry).
+
 ## 2026-11-28 - Every export loads the bundle; the per-file JavaScript and the inlined-only dependencies leave the package (senpi#7659)
 
 ### What changed

@@ -1,3 +1,21 @@
+## 2026-11-29 - The TUI reads session bodies asynchronously (senpi#3968)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: the tree selector, forking, `/stats`, `/share` and `/export`, the cache-miss and thinking-drop notices, ask-user answer headers and the transcript rerenders (`renderInitialMessages`, `rebuildChatFromMessages`, the compaction redraws) await the session reads. The agent subscription applies events one at a time in arrival order (module-level `applyInOrder`), and every rerender started outside an event (navigation, edits, the session-switch render, settings rebuilds) is queued with them, so a handler that awaits a read never lets a later event render first. `renderSessionItems(items, options)` and `renderSessionEntries(entries, options)` stay synchronous: `prepareTranscript` reads what they need (ask-user headers, cache misses) before the chat is touched. `renderCurrentSessionState()` stays synchronous so the rebind binds extensions and subscribes in the same step. The live notices compare against the history before the current message, which may already be persisted when its `message_end` is applied.
+
+### Why
+
+- senpi#3968: session body reads became asynchronous so an opened session holds no entry body. The session hands events to listeners without awaiting them, so once a handler awaited a read, later events rendered before it finished (notices after the next message, a replay order the live transcript did not match).
+
+### Why an extension could not handle it
+
+- These are the TUI's own reads of the core `SessionManager` and `AgentSession` APIs whose contract changed.
+
+### Expected merge conflict zones
+
+- MEDIUM: every `sessionManager.getEntries/getBranch/getTree/getEntry/buildContextEntries` call site in `interactive-mode.ts` and the methods that became async around them; `subscribeToAgent()`, `renderCurrentSessionState()`, the reload command's `beforeSessionStart` and the settings callbacks that rebuild the chat.
+
 ## 2026-11-28 - The terminal control endpoint refuses a full held set (senpi#7628)
 
 ### What changed
