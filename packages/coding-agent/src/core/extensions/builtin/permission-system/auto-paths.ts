@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { refuseUnmountedAutomountPath } from "@code-yeongyu/senpi-machine-ops";
 import * as os from "node:os";
 import * as path from "node:path";
-import { realpathWithoutOpenStrict } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenStrict } from "../../../../utils/realpath-without-open.ts";
 import { isCredentialPath } from "./auto-credentials.ts";
 
 /** Hidden project entries `auto` may touch: repository metadata and formatter/linter configs. */

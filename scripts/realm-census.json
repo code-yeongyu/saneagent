@@ -9936,10 +9936,6 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/utils/paths.ts#MISSING_PATH_CODES": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
 		"packages/coding-agent/src/utils/paths.ts#UNICODE_SPACES": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
@@ -9963,6 +9959,10 @@
 		"packages/coding-agent/src/utils/private-fd-inherit.ts#clearInherit": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
+		"packages/coding-agent/src/utils/realpath-without-open.ts#MISSING_PATH_CODES": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/utils/shell.ts#trackedDetachedChildren": {
 			"class": "per-copy-safe",

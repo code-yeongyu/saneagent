@@ -1,4 +1,5 @@
 import { sessionDirectoryRemoved } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionRegistry } from "./session-registry.ts";
 
 export interface SweepVerdicts {
@@ -40,7 +41,11 @@ export function selectSweepEvictions(
 		if (status !== "open") continue;
 		const entry = registry.peek(sessionId);
 		if (!entry) continue;
-		if (entry.attachments === 0 && sessionPath !== undefined && sessionDirectoryRemoved(sessionPath)) {
+		if (
+			entry.attachments === 0 &&
+			sessionPath !== undefined &&
+			sessionDirectoryRemoved(sessionPath, outsideThisMachine)
+		) {
 			orphaned.push(sessionId);
 			continue;
 		}

@@ -2,7 +2,7 @@ import { type BigIntStats, statSync } from "node:fs";
 import { refuseUnmountedAutomountPath } from "@code-yeongyu/senpi-machine-ops";
 import * as os from "node:os";
 import * as path from "node:path";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 
 export type AlwaysScope = "file" | "directory";
 

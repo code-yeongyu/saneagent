@@ -8,7 +8,7 @@ import type { Stats } from "node:fs";
 import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { access, type FileHandle, lstat, open, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import type { PendingFileRegistration, RegistrationGuard } from "./file-monitor-guard.ts";
 import type { RegisterFileMonitorOptions } from "./file-monitor-record.ts";
 

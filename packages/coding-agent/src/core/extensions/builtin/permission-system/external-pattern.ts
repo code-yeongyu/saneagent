@@ -1,7 +1,7 @@
 import { type BigIntStats, lstatSync, readdirSync, statSync } from "node:fs";
 import { refuseUnmountedAutomountPath } from "@code-yeongyu/senpi-machine-ops";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import { Wildcard } from "./wildcard.ts";
 
 /** `name` with the case of every letter inverted; equal to `name` when it has no cased letter. */

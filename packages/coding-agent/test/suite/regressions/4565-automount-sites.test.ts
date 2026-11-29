@@ -15,12 +15,12 @@ import { approvedStorePath } from "../../../src/core/extensions/builtin/permissi
 import { findMovedPath } from "../../../src/core/extensions/builtin/moved-path-guard/resolve.ts";
 import type { ExtensionContext } from "../../../src/core/extensions/types.ts";
 import { getMissingSessionCwdIssue } from "../../../src/core/session-cwd.ts";
+import { canonicalSessionPath, sessionDirectoryRemoved } from "../../../src/modes/rpc/session-path-key.ts";
 import {
 	assertSessionPathsOnThisMachine,
-	canonicalSessionPath,
-	sessionDirectoryRemoved,
-} from "../../../src/modes/rpc/session-path-key.ts";
-import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../../../src/utils/paths.ts";
+	outsideThisMachine,
+} from "../../../src/modes/rpc/session-path-on-this-machine.ts";
+import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../../../src/utils/realpath-without-open.ts";
 
 // senpi#4565: on macOS a synchronous probe of a path under /home (an autofs trigger) can park the host thread for
 // good. Before the first mount-table read lands, every host-thread probe site must answer such a path from the
@@ -140,12 +140,12 @@ const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) =>
 	],
 	[
 		"session path key (session-path-key.ts canonicalSessionPath)",
-		() => canonicalSessionPath(`${ELSEWHERE}/session.jsonl`),
+		() => canonicalSessionPath(`${ELSEWHERE}/session.jsonl`, outsideThisMachine),
 		(answer) => expect(answer).toBe(`${ELSEWHERE}/session.jsonl`),
 	],
 	[
 		"session directory gone",
-		() => sessionDirectoryRemoved(`${ELSEWHERE}/session.jsonl`),
+		() => sessionDirectoryRemoved(`${ELSEWHERE}/session.jsonl`, outsideThisMachine),
 		(answer) => expect(answer).toBe(true),
 	],
 	[

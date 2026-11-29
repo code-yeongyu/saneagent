@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { assertSessionPathsOnThisMachine } from "./session-path-key.ts";
+import { assertSessionPathsOnThisMachine } from "./session-path-on-this-machine.ts";
 import { ProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
 import { assertValidSessionId } from "../../core/session-manager.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";

@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import { refuseUnmountedAutomountPath, UNMOUNTED_AUTOMOUNT } from "@code-yeongyu/senpi-machine-ops";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
-import { realpathWithoutOpenStrict } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenStrict } from "../../../../utils/realpath-without-open.ts";
 import { canonicalPathCase, sameLexicalPath } from "./external-pattern.ts";
 import type { Rule } from "./types.ts";
 

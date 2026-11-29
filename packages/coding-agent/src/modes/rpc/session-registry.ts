@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import { assertSessionPathsOnThisMachine } from "./session-path-key.ts";
+import { assertSessionPathsOnThisMachine } from "./session-path-on-this-machine.ts";
 import { assertValidSessionId } from "../../core/session-manager.ts";
 import { createRegistryWarm, type HostWarm, waitForWarms } from "./host-warm.ts";
 import { refreshesSessionActivity } from "./session-command-activity.ts";

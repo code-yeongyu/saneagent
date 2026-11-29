@@ -1,4 +1,4 @@
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import { getBundledResourceRoots } from "../../../bundled-resources.ts";
 import { resolveReadPath } from "../../../tools/path-utils.ts";
 import { isExternalPath, resolveExternalPath, toParentDirectoryPattern } from "./external-dir.ts";
