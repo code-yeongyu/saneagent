@@ -32,12 +32,14 @@ export function designateOpener(
 }
 
 type AnswererFields = {
-	readonly answerer: boolean;
+	readonly answerer?: boolean;
 	readonly answerKey?: string;
 	readonly answererUnavailable?: AnswererUnavailable;
 };
 
+/** Only a run that asked for the rule carries these fields; every other reply stays byte for byte as before. */
 function answererFields(host: RouterContext, sessionId: string, answerer: boolean): AnswererFields {
+	if (!host.answerers.tracks(sessionId)) return {};
 	const unavailable = host.answerers.unavailable(sessionId);
 	return unavailable === undefined ? { answerer } : { answerer, answererUnavailable: unavailable };
 }

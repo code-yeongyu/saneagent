@@ -124,13 +124,14 @@ describe("#7572 a designated-answerer run across a host handover", () => {
 		const run = await handedOver(true, true);
 		const client = await live().proven();
 		const log = new FrameLog(client);
-		expect(
-			await client.send({
-				type: "attach_session",
-				sessionId: run.sessionId,
-				durableSessionId: run.durableSessionId,
-			}),
-		).toMatchObject({ success: true, data: { answerer: true } });
+		const attached = await client.send({
+			type: "attach_session",
+			sessionId: run.sessionId,
+			durableSessionId: run.durableSessionId,
+		});
+		expect(attached).toMatchObject({ success: true });
+		// The rule is off for this run, so its replies carry no answerer fields.
+		expect((attached.data as { answerer?: unknown }).answerer).toBeUndefined();
 		const dialog = await promptAndAwaitDialog(client, log, run.sessionId);
 		const ended = log.next((record) => record.type === "tool_execution_end" && record.sessionId === run.sessionId);
 		client.socket.write(

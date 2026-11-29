@@ -43,9 +43,17 @@ async function runWithPendingPrompt(runtime: Runtime, extra: WireRecord = {}): P
 		...(runtime === "worker" ? { provider: "fauxsock", modelId: "faux-1" } : {}),
 		...extra,
 	});
-	expect(reply, JSON.stringify(reply)).toMatchObject({ success: true, data: { answerer: true } });
-	const data = reply.data as { sessionId: string; state: { sessionId: string }; answerKey?: unknown };
-	if (extra.designatedAnswerer !== false) expect(typeof data.answerKey).toBe("string");
+	const asked_ = extra.designatedAnswerer !== false;
+	expect(reply, JSON.stringify(reply)).toMatchObject({ success: true });
+	const data = reply.data as {
+		sessionId: string;
+		state: { sessionId: string };
+		answerKey?: unknown;
+		answerer?: unknown;
+	};
+	// A run that did not ask keeps today's reply byte for byte: no answerer fields at all.
+	expect(data.answerer).toBe(asked_ ? true : undefined);
+	if (asked_) expect(typeof data.answerKey).toBe("string");
 	const asked = openerLog.next(
 		(record) =>
 			record.type === "extension_ui_request" && record.method === "select" && record.sessionId === data.sessionId,
@@ -88,9 +96,13 @@ describe.each<Runtime>(["in-process", "worker"])("#7572 who answers a run's prom
 		expect(run.answerKey).toBeUndefined();
 		const other = await live().proven();
 		const otherLog = new FrameLog(other);
-		expect(
-			await other.send({ type: "attach_session", sessionId: run.sessionId, durableSessionId: run.durableSessionId }),
-		).toMatchObject({ success: true, data: { answerer: true } });
+		const attached = await other.send({
+			type: "attach_session",
+			sessionId: run.sessionId,
+			durableSessionId: run.durableSessionId,
+		});
+		expect(attached).toMatchObject({ success: true });
+		expect((attached.data as { answerer?: unknown }).answerer).toBeUndefined();
 		expect(await settle(otherLog, other, run.sessionId, answer(run, "Allow once"))).toContain(PROBE_TEXT);
 	});
 

@@ -8730,7 +8730,8 @@ request stays pending.
   base64url, sent once in that reply only. The opener's connection answers the run while it stays attached.
 - `attach_session { answerKey }` makes another connection an answerer (a reconnect after a dropped socket presents
   it too); one answer may instead carry `answerKey` itself, which is meant for a relay or a routed connection. Every
-  open and attach reply says `answerer: true|false`.
+  open and attach reply of such a run says `answerer: true|false`; a run that did not ask keeps its replies byte for
+  byte as before.
 - The host keeps only the key's SHA-256 digest, in memory. The key is never written to a file, the environment,
   argv, a log, a list row, `get_state`, an error or a message to a worker isolate, and the host strips it from an
   answer before dispatch. A client must keep it the same way: a process the session's own tools start can read any
