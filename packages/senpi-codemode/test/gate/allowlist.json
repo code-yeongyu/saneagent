@@ -7404,6 +7404,7 @@
 		},
 		"senpi#7770": {
 			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/retire-offer.js",
 				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that declines the offer when the next cell runs then it runs on the same kernel with no notice, and the window starts over",
 				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that accepts the offer when the next cell runs then it runs on a fresh kernel whose result says it was restarted",
 				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a cell submitted while an offer is open when the kernel declines then the cell runs once, on that kernel",
@@ -7427,7 +7428,7 @@
 				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a child process running when the kernel is offered retirement then it declines and keeps its state",
 				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime"
 			],
-			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers."
+			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers. The new kernel module kernels/js/retire-offer.js (the kernel side of an offer) enters the first-kernel import set through worker-core.js."
 		}
 	}
 }
