@@ -140,6 +140,8 @@ it("parks a retained detached session at the idle window and reopens it by path"
 	// When: the idle-eviction window elapses with the session detached.
 	host.clock.now += 1_500;
 	await vi.advanceTimersByTimeAsync(1_500);
+	// The idle sweep checks transcript directories off the host thread (senpi#4565): wait for the pass the timer started.
+	await host.router.sweepIdleSessions();
 
 	// Then: retention does not exempt it from eviction, and its path reopens.
 	expect(await host.list()).toEqual([]);

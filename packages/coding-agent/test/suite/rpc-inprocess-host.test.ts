@@ -372,6 +372,8 @@ it("emits session_parked instead of session_closed when a retained session hits 
 
 	// When: the idle window elapses.
 	await vi.advanceTimersByTimeAsync(CLOSE_REASON_IDLE_MS * 2);
+	// The idle sweep checks transcript directories off the host thread (senpi#4565): wait for the pass the timer started.
+	await rig.router.sweepIdleSessions();
 	await rig.settle();
 
 	// Then: the handle was parked for reopen-by-path, never closed as idle-evicted.

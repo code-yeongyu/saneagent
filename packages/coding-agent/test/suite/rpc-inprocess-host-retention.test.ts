@@ -136,6 +136,8 @@ describe("session retention on the in-process runtime", () => {
 
 		// When: the idle window elapses with the session detached from its opener.
 		await vi.advanceTimersByTimeAsync(IDLE_WINDOW_MS * 2);
+		// The idle sweep checks transcript directories off the host thread (senpi#4565): wait for the pass the timer started.
+		await rig.router.sweepIdleSessions();
 		await rig.settle();
 
 		// Then: the still-attached connection is told the session was PARKED - never closed -
@@ -175,6 +177,9 @@ describe("session retention on the in-process runtime", () => {
 
 		// When: it is parked by the idle sweep and the empty-host window then elapses.
 		await vi.advanceTimersByTimeAsync(IDLE_WINDOW_MS * 2);
+		// The idle sweep checks transcript directories off the host thread (senpi#4565): wait for the pass the timer started.
+		await rig.router.sweepIdleSessions();
+		await rig.settle();
 		expect(await rig.list()).toEqual([]);
 		expect(onEmptyExit).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(EMPTY_EXIT_MS * 2);

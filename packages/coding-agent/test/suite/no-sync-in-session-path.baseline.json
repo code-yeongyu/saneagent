@@ -392,6 +392,13 @@
 		},
 		{
 			"file": "src/core/retry-fallback/log.ts",
+			"callee": "realpathSync.native",
+			"symbol": "retireOnce",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; resolves the agent's own logs directory, never a caller- or session-supplied path, and must claim the retirement before its first await so a second engine copy joins the removal in flight (test/suite/realm-registries-two-copies.test.ts)"
+		},
+		{
+			"file": "src/core/retry-fallback/log.ts",
 			"callee": "writeSync",
 			"symbol": "writeLine",
 			"count": 1
@@ -1068,14 +1075,14 @@
 			"callee": "realpathSync.native",
 			"symbol": "canonicalizePath",
 			"count": 1,
-			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path, so it sits behind the automount gate (automountTriggerPathSync) with a zero-filesystem test in test/suite/regressions/4565-automount-sites.test.ts; conversion tracked in senpi#7561"
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path but is not gated here: the lifecycle supervisor loads src/utils/paths.ts and its module budget has no room for the automount gate (test/supervisor-import-graph.test.ts); conversion tracked in senpi#7561"
 		},
 		{
 			"file": "src/utils/paths.ts",
 			"callee": "realpathSync.native",
 			"symbol": "canonicalizePathStrict",
 			"count": 1,
-			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path, so it sits behind the automount gate (automountTriggerPathSync) with a zero-filesystem test in test/suite/regressions/4565-automount-sites.test.ts; conversion tracked in senpi#7561"
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path but is not gated here: the lifecycle supervisor loads src/utils/paths.ts and its module budget has no room for the automount gate (test/supervisor-import-graph.test.ts); conversion tracked in senpi#7561"
 		},
 		{
 			"file": "src/utils/paths.ts",
