@@ -29,7 +29,7 @@ const NOT_IN_HOSTED_CI = {
 /** Extra runs of a suite in another job, kept on purpose; each must still exist, so a stale entry fails. */
 const EXTRA_RUNS = {
 	"packages/pty": {
-		"terminal-cross-os": "the PTY tests on Windows",
+		"windows-combined": "the PTY tests on Windows",
 		"macos-combined": "the PTY tests on macOS",
 	},
 };
