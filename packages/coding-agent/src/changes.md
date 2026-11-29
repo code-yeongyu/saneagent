@@ -1,3 +1,21 @@
+## 2026-11-28 - The project-config walk stops at contextFiles.stopAt (#7664, #7666)
+
+### What changed
+
+- `packages/coding-agent/src/nearest-parent-config.ts`: `findNearestParentConfigDir` takes an optional canonical `stopAt`; the boundary directory is the last one read.
+
+### Why
+
+- One boundary for every upward walk (omo#15455): project settings, prompts, hooks, extensions and MCP config all hang off the directory this walk finds.
+
+### Why an extension could not handle it
+
+- The walk runs while settings are being located, before extensions exist.
+
+### Expected merge conflict zones
+
+- LOW: the loop exit in `findNearestParentConfigDir`.
+
 ## 2026-11-27 - Embedders can retire a closed session without opening it (senpi#7577)
 
 ### What changed
