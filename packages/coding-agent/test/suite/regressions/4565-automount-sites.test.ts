@@ -15,11 +15,14 @@ import { approvedStorePath } from "../../../src/core/extensions/builtin/permissi
 import { findMovedPath } from "../../../src/core/extensions/builtin/moved-path-guard/resolve.ts";
 import type { ExtensionContext } from "../../../src/core/extensions/types.ts";
 import { getMissingSessionCwdIssue } from "../../../src/core/session-cwd.ts";
-import { canonicalSessionPath, sessionDirectoryRemoved } from "../../../src/modes/rpc/session-path-key.ts";
+import { canonicalSessionPath } from "../../../src/modes/rpc/session-path-key.ts";
 import {
 	assertSessionPathsOnThisMachine,
 	outsideThisMachine,
+	removedSessionDirectories,
 } from "../../../src/modes/rpc/session-path-on-this-machine.ts";
+import { findProjectRoot } from "../../../src/core/extensions/builtin/rules/rules/project-root.ts";
+import { resolveMessagePath } from "../../../src/core/message-path-resolution.ts";
 import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../../../src/utils/realpath-without-open.ts";
 
 // senpi#4565: on macOS a synchronous probe of a path under /home (an autofs trigger) can park the host thread for
@@ -71,7 +74,7 @@ afterAll(() => {
 	syncBuiltinESMExports();
 });
 
-function decide(toolName: string, input: Record<string, unknown>): string {
+async function decide(toolName: string, input: Record<string, unknown>): Promise<string> {
 	const service = new PermissionService(
 		[{ permission: "*", pattern: "*", action: "ask" }],
 		[],
@@ -86,7 +89,9 @@ function decide(toolName: string, input: Record<string, unknown>): string {
 		async () => undefined,
 	);
 	const ctx = { cwd: "/tmp/senpi-4565-project", sessionManager: undefined } as unknown as ExtensionContext;
-	return authorizer.policy({ toolCallId: "call", toolName, input, identity: { owner: {}, metadata: "" } }, ctx).action;
+	const request = { toolCallId: "call", toolName, input, identity: { owner: {}, metadata: "" } };
+	await authorizer.prepare?.(request, ctx);
+	return authorizer.policy(request, ctx).action;
 }
 
 const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) => void]> = [
@@ -144,8 +149,8 @@ const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) =>
 		(answer) => expect(answer).toBe(`${ELSEWHERE}/session.jsonl`),
 	],
 	[
-		"session directory gone",
-		() => sessionDirectoryRemoved(`${ELSEWHERE}/session.jsonl`, outsideThisMachine),
+		"session directory gone (session-path-key.ts removedSessionDirectories)",
+		async () => (await removedSessionDirectories([`${ELSEWHERE}/session.jsonl`])).has(ELSEWHERE),
 		(answer) => expect(answer).toBe(true),
 	],
 	[
@@ -172,15 +177,25 @@ const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) =>
 		() => findMovedPath(`${ELSEWHERE}/x`),
 		(answer) => expect(answer).toBeUndefined(),
 	],
+	[
+		"project root (rules/project-root.ts findProjectRoot)",
+		() => findProjectRoot(`${ELSEWHERE}/src`),
+		(answer) => expect(answer).toBeNull(),
+	],
+	[
+		"a path named in a message (message-path-resolution.ts)",
+		() => resolveMessagePath({ path: `${ELSEWHERE}/notes.md`, cwd: "/tmp" }).status,
+		(answer) => expect(answer).toBe("not_found"),
+	],
 ];
 
 describe("4565 every host-thread probe site answers a path under an unmounted automount without touching it", () => {
-	it.each(sites)("%s", (_name, run, check) => {
+	it.each(sites)("%s", async (_name, run, check) => {
 		// Given the macOS default automount map and no finished mount-table read
 		touched.length = 0;
 
 		// When the site handles a path under /home
-		const answer = run();
+		const answer = await run();
 
 		// Then it answers, and no synchronous filesystem call reached the path
 		check(answer);

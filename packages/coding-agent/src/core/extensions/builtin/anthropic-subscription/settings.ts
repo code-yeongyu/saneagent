@@ -1,6 +1,7 @@
 import { projectTrustFilePath } from "../../../project-executable-settings.ts";
 import { getAgentDir } from "../../../../config.ts";
 import { getFileContentRevision } from "../../../../utils/paths.ts";
+import type { InstructionScope } from "../../../instruction-scope.ts";
 import { type AccountStrategy, parseAccountStrategy } from "../../../credential-pool/selection-order.ts";
 import { getSettingsPath, type Settings, SettingsManager } from "../../../settings-manager.ts";
 import type { SettingSource } from "./sdk-boundary.ts";
@@ -227,10 +228,8 @@ function settingsFingerprint(path: string): string {
 
 let cachedAnthropicSubscriptionManager: { cwd: string; key: string; manager: SettingsManager } | undefined;
 
-/** Load settings from Senpi's configured global and project settings.json paths. */
-export function loadAnthropicSubscriptionProviderSettingsFromDisk(
-	sessionCwd: string,
-): AnthropicSubscriptionProviderSettings {
+/** The settings manager for a session's cwd, cached by (cwd, settings content revision). */
+function settingsManagerFor(sessionCwd: string): { readonly manager: SettingsManager; readonly agentDir: string } {
 	const cwd = requireAnthropicSubscriptionCwd(sessionCwd);
 	// fallbackEligible() calls this per candidate probe; cache the manager by
 	// (cwd, settings content revision) and re-apply env live to avoid locked disk reads.
@@ -246,5 +245,18 @@ export function loadAnthropicSubscriptionProviderSettingsFromDisk(
 		settingsManager = SettingsManager.create(cwd, agentDir);
 		cachedAnthropicSubscriptionManager = { cwd, key, manager: settingsManager };
 	}
-	return loadAnthropicSubscriptionProviderSettings(settingsManager);
+	return { manager: settingsManager, agentDir };
+}
+
+/** Load settings from Senpi's configured global and project settings.json paths. */
+export function loadAnthropicSubscriptionProviderSettingsFromDisk(
+	sessionCwd: string,
+): AnthropicSubscriptionProviderSettings {
+	return loadAnthropicSubscriptionProviderSettings(settingsManagerFor(sessionCwd).manager);
+}
+
+/** Where the user's own instructions may come from for this session (omo#15455): the env, then the user's settings. */
+export function loadInstructionScopeFromDisk(sessionCwd: string): InstructionScope {
+	const { manager, agentDir } = settingsManagerFor(sessionCwd);
+	return manager.getInstructionScope(agentDir);
 }

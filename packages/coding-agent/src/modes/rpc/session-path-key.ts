@@ -28,9 +28,3 @@ export function canonicalSessionPath(path: string, outsideThisMachine: (path: st
 		return absolutePath;
 	}
 }
-
-/** The directory a session writes its transcript into is gone: it can never persist again. */
-export function sessionDirectoryRemoved(sessionFile: string, outsideThisMachine: (path: string) => boolean): boolean {
-	const directory = dirname(sessionFile);
-	return outsideThisMachine(directory) || !existsSync(directory);
-}

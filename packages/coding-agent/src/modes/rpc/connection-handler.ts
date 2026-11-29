@@ -150,6 +150,7 @@ import { getProjectMcpServers, setProjectMcpServers } from "./project-mcp-comman
 import { readProjectSkillFile, writeProjectSkillFile } from "./project-skill-commands.ts";
 import { readUserSkillFile, writeUserSkillFile } from "./user-skill-commands.ts";
 import { protocolIdentity } from "./protocol-identity.ts";
+import { loadedSurfacesFingerprint } from "./loaded-surfaces-fingerprint.ts";
 import { buildRpcCommandsForSession, createCommandsChangedEvent, rpcCommandListDigest } from "./rpc-command-surface.ts";
 import {
 	rpcCommandPayloadError,
@@ -363,23 +364,6 @@ function loadedMcpServers(snapshot: McpWireStatusSnapshot): RpcLoadedMcpServer[]
  * the connection last recorded, so a shared host's per-connection dedupe never drops it as a no-op transition.
  */
 const MCP_STARTUP_PENDING_DIGEST = "mcp-startup-pending";
-
-function loadedSurfacesFingerprint(
-	session: AgentSession,
-	extensions: readonly RpcLoadedExtension[],
-	mcpServers: readonly RpcLoadedMcpServer[],
-): string {
-	return JSON.stringify({
-		skills: session.resourceLoader.getSkills().skills.map((skill) => ({
-			name: skill.name,
-			path: skill.filePath,
-			sourceInfo: skill.sourceInfo,
-			enabled: !skill.disableModelInvocation,
-		})),
-		extensions,
-		mcpServers,
-	});
-}
 
 /**
  * Locate one media block inside a tool result by `(toolCallId, contentIndex)`.

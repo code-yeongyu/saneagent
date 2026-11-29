@@ -12,6 +12,24 @@
 
 ### Removed
 
+## [2026.11.29-3] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+- Multi-session hosts answer `retire_session { durableSessionId }`, which retires a session held only as a file without opening it (capability `retire_session`), and the package exports `readSessionRetirement` ([#7702](https://github.com/code-yeongyu/senpi/pull/7702)).
+
+### Changed
+
+### Fixed
+
+- A tool call (a `monitor` or `bash` command, a read, a session open) naming a path under an unmounted automount such as macOS `/home` no longer blocks the rpc host's main thread: the path is answered as not on this machine before any synchronous filesystem call, and automount resolver helpers are deduplicated, capped and not retried for five minutes after one misses its deadline ([#7557](https://github.com/code-yeongyu/senpi/pull/7557), refs [#4565](https://github.com/code-yeongyu/senpi/issues/4565))
+- An RPC host whose event loop was starved no longer drops or downgrades clients that sent their handshake in time ([#7717](https://github.com/code-yeongyu/senpi/pull/7717))
+- Opening a long session made of many short turns no longer keeps its whole history in memory: the history before the latest compaction is held as one small stub per entry and read back from the file when needed ([#7762](https://github.com/code-yeongyu/senpi/pull/7762), fixes [#7746](https://github.com/code-yeongyu/senpi/issues/7746))
+
+### Removed
+
 ## [2026.11.29-2] - 2026-11-29
 
 ### Breaking Changes

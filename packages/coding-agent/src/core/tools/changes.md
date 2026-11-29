@@ -1,5 +1,23 @@
 # core/tools changes
 
+## 2026-11-27 - Read path variants skip paths under an unmounted automount (senpi#4565, senpi#7557)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: the synchronous `fileExists` behind `resolveReadPath` answers `false` for a path under an unmounted automount trigger (`automountTriggerPathSync`) instead of calling `accessSync` on it.
+
+### Why
+
+- `resolveReadPath` runs on the host thread while the permission system parses a `read` call. A synchronous access of a path under a macOS `/home` whose automounter does not answer never returns and stops the whole host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The permission system and the read tool share this resolver; it is core tool code.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the top of `fileExists`.
+
 ## 2026-11-27 - find, ls and grep apply a policy's entry pruning before counting (senpi#7576)
 
 ### What changed

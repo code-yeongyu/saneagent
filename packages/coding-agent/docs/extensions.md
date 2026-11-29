@@ -445,6 +445,8 @@ pi.on("resources_discover", async (event, _ctx) => {
 });
 ```
 
+`skillAllowList` names the only skills to list, whatever their source: default roots, packages, the CLI, or any extension's `skillPaths` (an extension-contributed skill included). Several lists narrow, giving their intersection. Each reload starts from none, so a handler returns it on every discovery. An embedder that runs a narrow assistant sets it to that assistant's skill names, so a skill a later version adds stays hidden until it is named.
+
 Each entry in `skillPaths`, `promptPaths`, `themePaths`, and `hookPaths` is a `ResourceDiscoverEntry`: either a path string or `{ path, scope? }`.
 
 A bare string inherits its scope from the contributing extension. It becomes `system` when the extension is builtin, or when the extension comes from a system package (see [`pi.system`](packages.md#creating-a-pi-package)) and the path lies inside that package. Otherwise the path keeps the `temporary` scope contributed paths have always had.

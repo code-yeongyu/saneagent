@@ -1,3 +1,77 @@
+## 2026-11-29 - An opened session's history costs memory per entry, short turns included (senpi#7746, senpi#7762)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-history-stub.ts` (new):
+  - **`historyStub`:** keeps only the ids, type, timestamp and line token of an entry outside a trimmed mirror's live window.
+  - **`overlaySkeleton`:** rebuilds such an entry from its parsed line, with the stub's top-level scalars on top.
+- `packages/coding-agent/src/core/session-file-pages.ts`:
+  - Every loaded entry gets a line record in three parallel arrays (ids, offsets, lengths), not one object per line.
+  - `pageTokenOf` tells a line token (`…key.L<index>`) from a string token.
+  - `stub` and `endLoad` turn a load's trimmed entries into history stubs, holding each entry's line index only until the load ends.
+  - `SessionPageFile.readLines` reads stub lines, re-indexing once when a line moved.
+  - The live window is paged exactly as before.
+- `packages/coding-agent/src/core/session-page-reader.ts`: `readLines` reads stub lines in file order, coalescing lines within 64 KiB of each other into reads of up to 4 MiB.
+- `packages/coding-agent/src/core/session-body-reader.ts`:
+  - A history stub is materialized from its line, overlaid and stripped of its call keys through the new `strip` hook of `SessionBodySource`.
+  - Every other entry resolves as before.
+- `packages/coding-agent/src/core/session-manager.ts`:
+  - The body source strips call keys with `callKeys.strip`.
+  - `_retainLoadedTail` returns a paged load's trimmed entries as stubs, and `_completeFileLoad` ends the load.
+  - A whole-history reread keeps its history as stubs.
+
+### Why
+
+- After senpi#3968 only strings of at least 1 KiB were paged.
+- A long session made of short turns kept most of its bytes resident as short strings, keys and nested objects, across its whole history. Real 50-79 MB sessions held about 68 MB each after open (senpi#7746). A shared host that restores its parked sessions multiplied that (senpi#7426).
+- The history before the latest compaction is read only through whole-history reads, so it can be stubs.
+- The live window keeps exactly the shape and paging every synchronous reader and writer of the session uses, so a full read decodes only its long strings, as before.
+
+### Why an extension could not handle it
+
+- The session file load, its resident mirror and the body reads are session core; no extension sees a session before it is loaded.
+
+### Expected merge conflict zones
+
+- LOW: `session-manager.ts`, the end of `_retainLoadedTail`, `_completeFileLoad`, the whole-history reread in `_historySnapshot` and the `SessionBodySource` literal in `_openReader`.
+- LOW: `session-file-pages.ts`, `pageTokenOf` and `SessionFilePages.page`/`reindex`.
+
+## 2026-11-27 - A stored session cwd under an unmounted automount is reported missing without probing it (senpi#4565, senpi#7557)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-cwd.ts`: `getMissingSessionCwdIssue` asks `automountTriggerPathSync` before `existsSync`, so a stored cwd under an unmounted automount trigger (a Linux `/home/<user>/...` on a macOS host) is reported missing without a filesystem call.
+
+### Why
+
+- On macOS `/home` is an autofs trigger. A synchronous probe of a path below it can block the host thread in the kernel when the automounter does not answer, which stopped a host from accepting connections (senpi#4565).
+
+### Why an extension could not handle it
+
+- The session cwd check runs in the core session open path before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: `session-cwd.ts`, the `existsSync` condition in `getMissingSessionCwdIssue`.
+
+## 2026-11-27 - Context file names exported for the equivalence recorder's leak guard (senpi#7550)
+
+### What changed
+
+- `packages/coding-agent/src/core/context-files.ts`: `loadContextFileFromDir` probes `CONTEXT_FILE_NAMES` from the new `context-file-names.ts` instead of a local list; same names, same order, same behavior.
+
+### Why
+
+- The fused-equivalence recorder refuses a host where a context file sits at or above the sandbox temp dir, because the CLI would load it into a recorded, public golden. Reading the CLI's own list (in a file without the loader's imports) keeps the guard from ever checking fewer names than the CLI reads.
+
+### Why an extension could not handle it
+
+- Context-file discovery is core resource loading that runs before extensions; the names live only in this loader.
+
+### Expected merge conflict zones
+
+- LOW: the import block and the first lines of `loadContextFileFromDir` in `packages/coding-agent/src/core/context-files.ts`.
+
 ## 2026-11-29 - An interrupted run's resume directive reports and applies the session's rules instead of continuing (senpi#7690)
 
 ### What changed

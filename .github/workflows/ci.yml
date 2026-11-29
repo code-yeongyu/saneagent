@@ -1571,8 +1571,10 @@ jobs:
           node scripts/run-tests.mjs bun test scripts/node-bundle-smoke.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-cursor-exec.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-reinstall.test.ts
+          node scripts/run-tests.mjs bun test scripts/packed-global-default-extensions.test.ts
           node scripts/run-tests.mjs bun test scripts/bun-bundle-provider-coverage.test.ts
           node scripts/run-tests.mjs bun test scripts/compiled-provider-probe.test.ts
+          node scripts/run-tests.mjs bun test scripts/compiled-global-default-extensions.test.ts
 
       # The native grep probe tests load the senpi-grep addon. Build it once here, with the Rust
       # cache, and hand its path to both script-test steps; the test refuses to build it inside a

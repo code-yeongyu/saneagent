@@ -335,7 +335,7 @@ export async function contextHost(
 				(record) =>
 					record.type === "response" && record.command === "close_session" && record.sessionId === sessionId,
 			);
-			router.sweepIdleSessions();
+			void router.sweepIdleSessions();
 			await closed;
 			await settle();
 		},
