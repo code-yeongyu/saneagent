@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -15,6 +16,8 @@ export function findProjectRoot(startPath: string, options: FindProjectRootOptio
 	const markers = options.markers ?? PROJECT_MARKERS;
 	const walkStep = options.scope === undefined ? undefined : instructionWalkStep(options.scope);
 	const normalizedStartPath = resolve(startPath);
+	// A path under an unmounted automount names nothing on this machine; probing it parks the host thread (senpi#4565).
+	if (automountTriggerPathSync(normalizedStartPath) !== undefined) return null;
 
 	if (!existsSync(normalizedStartPath)) {
 		return null;
@@ -112,6 +115,7 @@ export function widenToRepositoryRoot(projectRoot: string | null, scope?: Instru
 }
 
 function resolveExistingPath(path: string): string {
+	if (automountTriggerPathSync(resolve(path)) !== undefined) return resolve(path);
 	try {
 		return realpathSync.native(resolve(path));
 	} catch {

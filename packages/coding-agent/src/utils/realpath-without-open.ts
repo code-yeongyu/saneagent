@@ -29,7 +29,13 @@ interface OpenFreeResolution {
  * containment decision would approve one directory while the I/O reached another, so neither the
  * input nor a link target is normalized before traversal.
  */
-function resolveWithoutOpen(inputPath: string): OpenFreeResolution {
+/** The two calls the open-free walk makes per component; the synchronous filesystem by default. */
+export interface OpenFreeWalkIo {
+	lstatIsLink(path: string): boolean;
+	readlink(path: string): string;
+}
+
+function resolveWithoutOpen(inputPath: string, io: OpenFreeWalkIo): OpenFreeResolution {
 	const absolutePath = isAbsolute(inputPath) ? inputPath : nodeResolvePath(inputPath);
 	const { root } = parse(absolutePath);
 	const pending = splitParts(absolutePath.slice(root.length));
@@ -49,13 +55,13 @@ function resolveWithoutOpen(inputPath: string): OpenFreeResolution {
 		try {
 			// An unmounted automount trigger would park this thread in lstat (senpi#4565): it ends the walk like any error.
 			refuseUnmountedAutomountPath(candidate);
-			if (!lstatSync(candidate).isSymbolicLink()) {
+			if (!io.lstatIsLink(candidate)) {
 				resolved.push(part);
 				continue;
 			}
 			hops += 1;
 			if (hops > MAX_SYMLINK_HOPS) return { path: join(candidate, ...pending), errorCode: "ELOOP" };
-			link = readlinkSync(candidate);
+			link = io.readlink(candidate);
 		} catch (error) {
 			const code = (error as NodeJS.ErrnoException)?.code ?? "UNKNOWN";
 			return { path: join(candidate, ...pending), errorCode: code };
@@ -84,7 +90,16 @@ function resolveWithoutOpen(inputPath: string): OpenFreeResolution {
  * and use {@link realpathWithoutOpenStrict} where an incomplete answer must not be trusted.
  */
 export function realpathWithoutOpen(inputPath: string): string {
-	return resolveWithoutOpen(inputPath).path;
+	// The synchronous calls stay in this body so the no-sync audits see every caller that still makes them.
+	return realpathWithoutOpenWith(inputPath, {
+		lstatIsLink: (path) => lstatSync(path).isSymbolicLink(),
+		readlink: (path) => readlinkSync(path),
+	});
+}
+
+/** {@link realpathWithoutOpen} over injected `io`: the permission decision walks its prefetched path facts (senpi#4565). */
+export function realpathWithoutOpenWith(inputPath: string, io: OpenFreeWalkIo): string {
+	return resolveWithoutOpen(inputPath, io).path;
 }
 
 /**
@@ -95,7 +110,15 @@ export function realpathWithoutOpen(inputPath: string): string {
  * an unresolved path can name a different file than the one the I/O will reach.
  */
 export function realpathWithoutOpenStrict(inputPath: string): string {
-	const resolution = resolveWithoutOpen(inputPath);
+	return realpathWithoutOpenStrictWith(inputPath, {
+		lstatIsLink: (path) => lstatSync(path).isSymbolicLink(),
+		readlink: (path) => readlinkSync(path),
+	});
+}
+
+/** {@link realpathWithoutOpenStrict} over injected `io`. */
+export function realpathWithoutOpenStrictWith(inputPath: string, io: OpenFreeWalkIo): string {
+	const resolution = resolveWithoutOpen(inputPath, io);
 	if (resolution.errorCode !== undefined && !MISSING_PATH_CODES.has(resolution.errorCode)) {
 		throw Object.assign(new Error(`${resolution.errorCode}: cannot resolve path '${inputPath}' without opening it`), {
 			code: resolution.errorCode,
