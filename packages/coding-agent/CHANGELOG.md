@@ -12,6 +12,26 @@
 
 ### Removed
 
+## [2026.11.29-2] - 2026-11-29
+
+### Breaking Changes
+
+- `SessionManager` body reads (`getEntries`, `getBranch`, `getFullBranch`, `getEntry`, `getLeafEntry`, `getChildren`, `getTree`, `buildSessionContext`, `buildContextEntries`, `buildSessionProjection`, `reduceHistory`, `createBranchedSession`) now return Promises and take `{ signal }`; new `entries()` streams them, and pending reads reject with `SessionDisposedError` when the session is disposed ([#7445](https://github.com/code-yeongyu/senpi/pull/7445))
+- Migration: `await` each read (an extension handler that reads becomes `async`), fold long histories with `for await (const entry of ctx.sessionManager.entries({ signal }))`, and catch `SessionDisposedError` in timers and watchers that read ([#7445](https://github.com/code-yeongyu/senpi/pull/7445))
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Opening a session no longer holds any entry body in memory: long strings stay in the session file and are read back asynchronously by byte range, so a resumed session's memory grows with its entry count instead of its file size ([#7445](https://github.com/code-yeongyu/senpi/pull/7445))
+- A socket host's supervisor tells a child that is alive apart from one that answers: when its child stops answering new connections, new clients get `lifecycle: "unresponsive"` and typed `host_unresponsive` refusals instead of hanging, `host status` reports it, and `ensureHost` replaces the generation with a handoff that leaves its running turns alone ([#7679](https://github.com/code-yeongyu/senpi/pull/7679))
+- A busy monitor watch is no longer paused after five wakes answered without a tool call: wakes are paced with a growing gap (up to the persistent-watch pace) and keep coming for the life of the stream ([#7685](https://github.com/code-yeongyu/senpi/pull/7685))
+- After a restart, an interrupted run's resume directive no longer tells the model to continue: it reports what was cut off and applies the session's rules before repeating anything; a turn the terminal restore digest starts by itself reports and waits ([#7690](https://github.com/code-yeongyu/senpi/pull/7690))
+
+### Removed
+
 ## [2026.11.29] - 2026-11-29
 
 ### Breaking Changes

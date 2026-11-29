@@ -19,6 +19,7 @@ import { basename, join } from "node:path";
 import { readSessionRetirement, RetirementFault, type SessionRetirement } from "../../core/session-retirement.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 
 /** Session files this host may hold before one lookup refuses rather than walking them all. */
 const FIND_SESSION_FILE_LIMIT = 20_000;
@@ -206,14 +207,14 @@ async function findSessionFile(options: FindSessionOptions): Promise<FindSession
 	const byPath = new Map<string, Candidate>();
 	for (const row of options.hosted) {
 		if (row.durableSessionId !== options.durableSessionId || row.sessionPath === undefined) continue;
-		byPath.set(canonicalSessionPath(row.sessionPath), {
+		byPath.set(canonicalSessionPath(row.sessionPath, outsideThisMachine), {
 			sessionPath: row.sessionPath,
 			cwd: row.cwd ?? "",
 			open: true,
 		});
 	}
 	for (const { file, cwd } of matches) {
-		const key = canonicalSessionPath(file);
+		const key = canonicalSessionPath(file, outsideThisMachine);
 		// A hosted row for the same file already says an engine holds it; the file never takes that back.
 		if (byPath.has(key)) continue;
 		byPath.set(key, { sessionPath: file, cwd, open: false });

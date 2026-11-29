@@ -1,5 +1,6 @@
 import { isHandoffBusy } from "./handoff-activity.ts";
 import { sessionDirectoryRemoved } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionEntry, RpcSessionRegistry } from "./session-registry.ts";
 
 export interface DrainVerdicts {
@@ -29,7 +30,7 @@ export function selectDrainVerdicts(
 		if (status !== "open" || inFlight(sessionId)) continue;
 		const entry = registry.peek(sessionId);
 		if (!entry || handoffBusy(entry, sessionId, unreadable)) continue;
-		if (sessionPath !== undefined && sessionDirectoryRemoved(sessionPath)) gone.push(sessionId);
+		if (sessionPath !== undefined && sessionDirectoryRemoved(sessionPath, outsideThisMachine)) gone.push(sessionId);
 		else park.push(sessionId);
 	}
 	return { park, gone };
