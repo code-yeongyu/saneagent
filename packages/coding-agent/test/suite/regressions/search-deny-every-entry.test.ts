@@ -33,6 +33,7 @@ async function hostWithDeniedVault() {
 	const settings = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
 	const denied = Object.fromEntries([vault, `${vault}/*`, `${vault}/**`].map((pattern) => [pattern, "deny"]));
 	settings.permission = { read: denied, list: denied, grep: denied };
+	settings.defaultTools = ["+find", "+glob", "+ls"];
 	await writeFile(settingsPath, JSON.stringify(settings));
 	return { host, cwd, vault };
 }
