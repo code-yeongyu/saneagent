@@ -697,7 +697,7 @@
        "content": [
         {
          "type": "text",
-         "text": "<system-reminder>The previous run was interrupted and has now resumed. Interrupted tool calls may have partial side effects and were not re-run. Check their effects before repeating any of them, then continue the work.</system-reminder>"
+         "text": "<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message from the user follows, read it first. Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes anything outside your own working directory.</system-reminder>"
         },
         {
          "type": "text",
@@ -3890,7 +3890,7 @@
       "message": {
        "role": "custom",
        "customType": "session-resumed",
-       "content": "<system-reminder>The previous run was interrupted and has now resumed. Interrupted tool calls may have partial side effects and were not re-run. Check their effects before repeating any of them, then continue the work.</system-reminder>",
+       "content": "<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message from the user follows, read it first. Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes anything outside your own working directory.</system-reminder>",
        "display": false,
        "details": {
         "resumeCause": "interrupted"
@@ -3903,7 +3903,7 @@
       "message": {
        "role": "custom",
        "customType": "session-resumed",
-       "content": "<system-reminder>The previous run was interrupted and has now resumed. Interrupted tool calls may have partial side effects and were not re-run. Check their effects before repeating any of them, then continue the work.</system-reminder>",
+       "content": "<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message from the user follows, read it first. Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes anything outside your own working directory.</system-reminder>",
        "display": false,
        "details": {
         "resumeCause": "interrupted"
@@ -4266,7 +4266,7 @@
        {
         "role": "custom",
         "customType": "session-resumed",
-        "content": "<system-reminder>The previous run was interrupted and has now resumed. Interrupted tool calls may have partial side effects and were not re-run. Check their effects before repeating any of them, then continue the work.</system-reminder>",
+        "content": "<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message from the user follows, read it first. Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes anything outside your own working directory.</system-reminder>",
         "display": false,
         "details": {
          "resumeCause": "interrupted"
@@ -5081,7 +5081,7 @@
     {
      "type": "custom_message",
      "customType": "session-resumed",
-     "content": "<system-reminder>The previous run was interrupted and has now resumed. Interrupted tool calls may have partial side effects and were not re-run. Check their effects before repeating any of them, then continue the work.</system-reminder>",
+     "content": "<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message from the user follows, read it first. Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes anything outside your own working directory.</system-reminder>",
      "display": false,
      "details": {
       "resumeCause": "interrupted"
