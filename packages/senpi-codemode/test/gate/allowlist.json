@@ -7401,6 +7401,33 @@
 					"reason": "senpi#7681: the codemode bridge requires the session token on every route; this one bearer test became a refusal test per route (/call, /emit, /completion, /permission_check, /kill_guard_check) plus the kill-guard acceptance test listed under additions."
 				}
 			]
+		},
+		"senpi#7770": {
+			"additions": [
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that declines the offer when the next cell runs then it runs on the same kernel with no notice, and the window starts over",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that accepts the offer when the next cell runs then it runs on a fresh kernel whose result says it was restarted",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a cell submitted while an offer is open when the kernel declines then the cell runs once, on that kernel",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a cell submitted while an offer is open when the kernel accepts then the cell runs once, on the fresh kernel",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a running cell, a queued cell or kernel tools when the window elapses then no offer is made",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given no idle-park setting when a kernel that can tell is wrapped then it is offered retirement after the default window and never closed blindly",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given no idle-park setting when a kernel that cannot tell is wrapped then the same kernel comes back and no timer is armed",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an explicit zero when a kernel that can tell is wrapped then the same kernel comes back and no timer is armed",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an explicit window when a kernel that cannot tell idles through it then it is closed and the next cell restarts it",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given no idle-park setting when a Python kernel idles past the default window then it is never parked",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given no idle-park setting when a JavaScript kernel with nothing alive idles for the default window then the next cell runs on a fresh kernel",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given an idle-park setting of zero when a JavaScript kernel idles then it keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a kernel whose cells left nothing alive when it is offered retirement then it ends itself and is closed",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a server running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a timer running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a child process running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a kernel whose cells left nothing alive when it is offered retirement then it ends itself and is closed",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a server running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a timer running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a child process running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime"
+			],
+			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers."
 		}
 	}
 }

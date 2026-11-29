@@ -189,6 +189,19 @@ export class JavaScriptKernel {
 		return await this.#toolCalls.next();
 	}
 
+	/**
+	 * Offers an idle kernel retirement. True: nothing was alive in it, so its runtime ended and the kernel is closed as
+	 * by `close()`. False: something a cell left (a server, a timer, a child, a socket) is alive, or a cell is running
+	 * or queued; the kernel stays, state intact. The runtime's own event loop decides, not a list kept here.
+	 */
+	async retireIfIdle(): Promise<boolean> {
+		const busy = this.#runs.active !== null || this.#runs.hasWaiting || this.#activation !== null;
+		if (this.#lifecycle !== "open" || busy || this.#recovery.inFlight !== null) return false;
+		if (!(await this.#slot.offerRetire())) return false;
+		await this.close();
+		return true;
+	}
+
 	async close(): Promise<void> {
 		if (this.#closePromise) return await this.#closePromise;
 		this.#slot.postMessage({ type: "close" });
