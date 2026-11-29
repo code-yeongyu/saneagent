@@ -5,15 +5,11 @@ import { createNotifier, line, summary } from "../terminal-monitor-notify-harnes
 const SLOWEST_PACE_MS = 3_600_000 / 12;
 const STREAM_LINES = 600;
 
-/**
- * One matching line a second for ten minutes, every wake answered with text only (no tool call,
- * no user input). The registry drops the lines of a paused monitor, so the stream does too.
- */
+/** One matching line a second for ten minutes, every wake answered with text only (no tool call, no user input). */
 function streamWithTextOnlyReplies() {
 	const harness = createNotifier();
-	const paused = () => harness.pauseMonitors.mock.calls.some(([ids]) => ids.includes("bash_stream"));
 	for (let index = 0; index < STREAM_LINES; index += 1) {
-		if (!paused()) harness.notifier.notifyEvent(line("bash_stream", "deploy log", `line-${index}`));
+		harness.notifier.notifyEvent(line("bash_stream", "deploy log", `line-${index}`));
 		harness.scheduler.advanceBy(1000);
 	}
 	harness.scheduler.advanceBy(SLOWEST_PACE_MS);

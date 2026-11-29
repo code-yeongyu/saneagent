@@ -1,4 +1,3 @@
-import { vi } from "vitest";
 import {
 	type MonitorNotificationScheduler,
 	MonitorNotifier,
@@ -81,7 +80,6 @@ export function createNotifier(
 ) {
 	const scheduler = new FakeScheduler();
 	const sent: SentMessage[] = [];
-	const pauseMonitors = vi.fn((_ids: readonly string[]) => ["bash_budget"]);
 	const notifier = new MonitorNotifier({
 		sendMessage: (message, options) => sent.push({ at: scheduler.now(), message, options }),
 		getContext: () =>
@@ -99,8 +97,7 @@ export function createNotifier(
 			wakesPerHour: 12,
 			...overrides.settings,
 		}),
-		pauseMonitors,
 		scheduler,
 	});
-	return { notifier, pauseMonitors, scheduler, sent };
+	return { notifier, scheduler, sent };
 }
