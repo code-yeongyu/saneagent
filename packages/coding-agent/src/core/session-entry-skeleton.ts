@@ -63,10 +63,9 @@ const INTERNED_FIELDS: ReadonlySet<string> = new Set([
 	"reason",
 ]);
 
-/** The skeleton of `entry` holding `token`; undefined when the entry is small enough to stay whole. */
+/** The skeleton of `entry` holding `token`; undefined when it has nothing to page (and a system prompt never does). */
 export function skeletonOf<T extends FileEntry>(entry: T, token: string, interned: Map<string, string>): T | undefined {
-	if (!exceeds(entry, MAX_RESIDENT_CONTAINER) || (entry.type === "message" && entry.message.role === "system"))
-		return undefined;
+	if (entry.type === "message" && entry.message.role === "system") return undefined;
 	return new SkeletonBuilder(token, interned).entry(entry);
 }
 
