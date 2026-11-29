@@ -16,6 +16,7 @@ import type { LifecycleRecord } from "./lifecycle-record.ts";
 import { readLifecycleRuntimeFacts } from "./lifecycle-runtime-facts.ts";
 import { goalGuardAfter, type RunStopFacts } from "./lifecycle-stop.ts";
 import { wakeSourceItems } from "./lifecycle-wait-items.ts";
+import { primedHistory } from "./session-history-reduce.ts";
 import { SessionLifecycleController } from "./session-lifecycle.ts";
 import type { SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
@@ -55,19 +56,18 @@ export class LifecycleSessionBinding {
 		this.session = session;
 		this.host = host;
 		this.sessionId = session.sessionId;
-		const runEnd = session.sessionManager.reduceHistory(lastRunEnd);
+		// Folded when the session was created (senpi#3968), so the binding is built synchronously without IO.
+		const runEnd = primedHistory(session.sessionManager, lastRunEnd);
 		this.controller = new SessionLifecycleController({
 			...(runEnd.ended && runEnd.runId !== undefined ? { endedRunId: runEnd.runId } : {}),
 			sessionId: session.sessionId,
 			spawnedBy: session.sessionManager.getHeader()?.spawnedBy,
-			entries: session.sessionManager
-				.reduceHistory(lifecycleHistory)
-				.filter(
-					(entry) =>
-						entry.type !== "custom" ||
-						(entry.customType !== "work-custody" && entry.customType !== "child-lifecycle") ||
-						(isRecord(entry.data) && entry.data.sessionId === session.sessionId),
-				),
+			entries: primedHistory(session.sessionManager, lifecycleHistory).filter(
+				(entry) =>
+					entry.type !== "custom" ||
+					(entry.customType !== "work-custody" && entry.customType !== "child-lifecycle") ||
+					(isRecord(entry.data) && entry.data.sessionId === session.sessionId),
+			),
 			append: (record: LifecycleRecord) => {
 				this.write(() => host.append("session-lifecycle", record));
 			},
@@ -84,7 +84,7 @@ export class LifecycleSessionBinding {
 		});
 		// A crashed receiver may have durable custody but no transcript entry yet. Recovery owns that
 		// delivery already; register it before session_start can let the gateway enqueue a second carrier.
-		const deliveries = session.sessionManager.reduceHistory(lifecycleDeliveryEntries);
+		const deliveries = primedHistory(session.sessionManager, lifecycleDeliveryEntries);
 		for (const record of this.controller.obligations.active) {
 			// Discover consumed work before session_start can queue another automatic turn. The later
 			// recovery pass still writes interruption/tool records, but must not be the first to close admission.
@@ -101,7 +101,7 @@ export class LifecycleSessionBinding {
 					deliveryId,
 					() =>
 						// Consumption writes the entry before message_end observes it in external admission.
-						session.sessionManager.reduceHistory(lifecycleDeliveryEntries).has(ticketId) ||
+						primedHistory(session.sessionManager, lifecycleDeliveryEntries).has(ticketId) ||
 						this.controller.obligations.active.some(
 							(current) => current.ticketId === ticketId && current.state === "queued",
 						),
@@ -171,7 +171,7 @@ export class LifecycleSessionBinding {
 	consumedEntry(message: AgentMessage): string | undefined {
 		if (message.role !== "custom") return undefined;
 		const ticketId = messageTicket(message);
-		return ticketId ? this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries).get(ticketId) : undefined;
+		return ticketId ? primedHistory(this.session.sessionManager, lifecycleDeliveryEntries).get(ticketId) : undefined;
 	}
 
 	/** `event` is the extension agent_end, never the session-level stamp; `end` is the core event bound at emission. */
@@ -181,7 +181,7 @@ export class LifecycleSessionBinding {
 		this.lastEndGuard =
 			guardStartLeafId === undefined
 				? undefined
-				: goalGuardAfter(this.session.sessionManager.getBranch(), guardStartLeafId);
+				: goalGuardAfter(await this.session.sessionManager.getBranch(), guardStartLeafId);
 		await this.refreshFacts();
 	}
 
@@ -209,7 +209,7 @@ export class LifecycleSessionBinding {
 		// the replacing session owns lifecycle facts from then on.
 		if (!input && end && this.session.extensionRunner.isActive) {
 			const ctx = this.session.extensionRunner.createContext();
-			input = collectTurnEndLivenessInput(ctx, end, {
+			input = await collectTurnEndLivenessInput(ctx, end, {
 				goal,
 				todoOutcome: undefined,
 				deadlineStop: false,
@@ -255,7 +255,7 @@ export class LifecycleSessionBinding {
 		await this.refreshFacts();
 		// dispose() may land while the facts are read; a disposed binding restores nothing.
 		if (this.disposed) return;
-		const entries = this.session.sessionManager.reduceHistory(lifecycleHistory);
+		const entries = await this.session.sessionManager.reduceHistory(lifecycleHistory);
 		// A run this process started (a restored monitor's wake that ran while the extensions bound, senpi#7033) is live:
 		// only work of a run from before the restart can have been interrupted by it.
 		const liveRun = this.controller.runStartedHere;
@@ -263,8 +263,9 @@ export class LifecycleSessionBinding {
 			if (!record.ticketId) continue;
 			if (liveRun !== undefined && record.runId === liveRun) continue;
 			const ticketId = record.ticketId;
-			const entryId = this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries).get(ticketId);
-			const transcript = entryId ? this.session.sessionManager.getEntry(entryId) : undefined;
+			const entryId = (await this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries)).get(ticketId);
+			const transcript = entryId ? await this.session.sessionManager.getEntry(entryId) : undefined;
+			if (this.disposed) return;
 			if (record.state !== "consumed" && !transcript) continue;
 			if (transcript && record.state !== "consumed")
 				this.controller.obligations.consumed(ticketId, {
@@ -282,7 +283,8 @@ export class LifecycleSessionBinding {
 				)
 			)
 				this.hostAppendInterruption(ticketId, record.runId);
-			this.recordInterruptedTools(transcript?.id ?? record.transcriptEntryId);
+			await this.recordInterruptedTools(transcript?.id ?? record.transcriptEntryId);
+			if (this.disposed) return;
 		}
 		this.restored = true;
 		// Recovery may discover interruption after bindExtensions' initial hold check. Install the hold before
@@ -301,13 +303,14 @@ export class LifecycleSessionBinding {
 		}
 	}
 
-	private recordInterruptedTools(transcriptEntryId: string | undefined): void {
+	private async recordInterruptedTools(transcriptEntryId: string | undefined): Promise<void> {
 		if (!transcriptEntryId) return;
-		const entries = this.session.sessionManager.getEntries();
-		const start = entries.findIndex((entry) => entry.id === transcriptEntryId);
-		if (start < 0) return;
+		let started = false;
 		const pending = new Map<string, { readonly id: string; readonly name: string }>();
-		for (const entry of entries.slice(start)) {
+		// One entry at a time from the consuming transcript entry on: the tool calls it left without a result.
+		for await (const entry of this.session.sessionManager.entries()) {
+			started ||= entry.id === transcriptEntryId;
+			if (!started) continue;
 			if (entry.type !== "message") continue;
 			if (entry.message.role === "assistant") {
 				for (const part of entry.message.content) if (part.type === "toolCall") pending.set(part.id, part);
@@ -330,8 +333,9 @@ export class LifecycleSessionBinding {
 					timestamp: Date.now(),
 				}),
 			);
+		if (this.disposed) return;
 		if (pending.size > 0)
-			this.session.agent.state.messages = this.session.sessionManager.buildSessionContext().messages;
+			this.session.agent.state.messages = (await this.session.sessionManager.buildSessionContext()).messages;
 	}
 
 	private hostAppendInterruption(ticketId: string, runId: string | undefined): void {

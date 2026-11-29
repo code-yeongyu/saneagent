@@ -39,17 +39,22 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
 	});
 }
 
-function collectPageTokens(value: unknown, into: Map<string, Set<number>>): void {
+/** Records the page tokens `value` holds; returns whether it holds any token at all (a page or a resident string). */
+function collectTokens(value: unknown, into: Map<string, Set<number>>): boolean {
 	if (typeof value === "string") {
+		if (!value.startsWith(RESIDENT_STRING_PREFIX)) return false;
 		const token = pageTokenOf(value);
-		if (token === undefined) return;
-		const indexes = into.get(token.pager) ?? new Set<number>();
-		indexes.add(token.index);
-		into.set(token.pager, indexes);
-		return;
+		if (token !== undefined) {
+			const indexes = into.get(token.pager) ?? new Set<number>();
+			indexes.add(token.index);
+			into.set(token.pager, indexes);
+		}
+		return true;
 	}
-	if (typeof value !== "object" || value === null) return;
-	for (const item of Object.values(value)) collectPageTokens(item, into);
+	if (typeof value !== "object" || value === null) return false;
+	let tokened = false;
+	for (const item of Object.values(value)) tokened = collectTokens(item, into) || tokened;
+	return tokened;
 }
 
 export class SessionBodyReader {
@@ -84,16 +89,24 @@ export class SessionBodyReader {
 	/** The entries with every token resolved, in order; one batch of page reads for all of them. */
 	async materialize<T extends SessionEntry>(entries: readonly T[]): Promise<T[]> {
 		this.signal.throwIfAborted();
-		const bodies = await this.readPages(entries);
+		const wanted = new Map<string, Set<number>>();
+		const tokened = new Set<SessionEntry>();
+		for (const entry of entries) if (collectTokens(entry, wanted)) tokened.add(entry);
+		const bodies = await this.readPages(wanted, entries[0]?.id ?? "unknown");
 		const missing = new Set<string>();
+		// An entry without any token is returned as loaded, never copied: a copy would drop what JSON cannot carry
+		// (a v1 array line's migration ids) and costs a walk of the whole entry.
 		const materialized = entries.map((entry) =>
-			this.source.residentStore.materialize(entry, (id) => {
-				if (id.startsWith(PAGE_ID_MARK)) return bodies.get(`${RESIDENT_STRING_PREFIX}${id}`);
-				missing.add(entry.id);
-				return undefined;
-			}),
+			!tokened.has(entry)
+				? entry
+				: this.source.residentStore.materialize(entry, (id) => {
+						if (id.startsWith(PAGE_ID_MARK)) return bodies.get(`${RESIDENT_STRING_PREFIX}${id}`);
+						missing.add(entry.id);
+						return undefined;
+					}),
 		);
-		const recovered = missing.size > 0 ? await abortable(this.source.recover(missing, this.signal), this.signal) : undefined;
+		const recovered =
+			missing.size > 0 ? await abortable(this.source.recover(missing, this.signal), this.signal) : undefined;
 		this.signal.throwIfAborted();
 		return materialized.map((entry) => {
 			const resolved = recovered?.get(entry.id) ?? entry;
@@ -110,12 +123,9 @@ export class SessionBodyReader {
 		await Promise.all(files.map((file) => file.then((opened) => opened.close()).catch(() => undefined)));
 	}
 
-	private async readPages(entries: readonly SessionEntry[]): Promise<Map<string, string>> {
-		const wanted = new Map<string, Set<number>>();
-		for (const entry of entries) collectPageTokens(entry, wanted);
+	private async readPages(wanted: ReadonlyMap<string, Set<number>>, firstId: string): Promise<Map<string, string>> {
 		const bodies = new Map<string, string>();
 		for (const [key, indexes] of wanted) {
-			const firstId = entries[0]?.id ?? "unknown";
 			const pager = this.pagers.find((candidate) => candidate.key === key);
 			if (pager === undefined) throw new SessionTranscriptUnreadableError(firstId);
 			this.signal.throwIfAborted();

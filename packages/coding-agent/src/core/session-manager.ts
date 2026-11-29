@@ -1535,7 +1535,8 @@ export class SessionManager {
 	/** Indexes the externalized entries; the file is the session's flushed authority from here on. */
 	private _completeFileLoad(loadedHistory: SessionEntry[] | undefined): void {
 		this._buildIndex();
-		this.historyGeneration++;
+		// Bringing an entry back into the mirror reloads the same history: folds over it stay valid.
+		if (!this.loadingFullMirror) this.historyGeneration++;
 		// The entries this load already parsed answer the full-history readers of a trimmed mirror; they go when the
 		// session settles idle. A paged load's are token-bearing, so they hold no body; a load that paged nothing (a file
 		// below the current version, migrated in memory) keeps them as parsed, so a reread cannot mint other ids.
@@ -2753,6 +2754,34 @@ export class SessionManager {
 		return this.leafId;
 	}
 
+	/**
+	 * The entry when every string of it is held in memory (an entry this process appended), without IO; undefined for an
+	 * entry the mirror does not hold or whose bodies stay in the file (senpi#3968). For the session's own synchronous
+	 * publishing of what it just appended; any other reader awaits `getEntry`.
+	 */
+	peekEntry(id: string): SessionEntry | undefined {
+		const entry = this.byId.get(id);
+		if (entry === undefined) return undefined;
+		let missing = false;
+		const materialized = this.residentStore.materialize(entry, () => {
+			missing = true;
+			return undefined;
+		});
+		if (missing) return undefined;
+		this._bindMessagePositions([materialized]);
+		return materialized;
+	}
+
+	/**
+	 * The leaf path, root first, in the mirror's token-bearing form, without IO (senpi#3968): every long string of a loaded
+	 * entry is a page token. For the session core's synchronous structural readers only (ids, types, timestamps, roles,
+	 * usage, stop reasons, custom types and small state fields); never pass it to code that reads message text, and never
+	 * hand it to an extension. Readers of bodies await `getBranch`.
+	 */
+	getBranchStructure(): SessionEntry[] {
+		return this._structuralBranch();
+	}
+
 	/** The leaf entry with its bodies, read from the session file (senpi#3968). */
 	async getLeafEntry(options?: ReadOptions): Promise<SessionEntry | undefined> {
 		const entry = this.leafId ? this.byId.get(this.leafId) : undefined;
@@ -2987,6 +3016,22 @@ export class SessionManager {
 		return this._streamEntries(this._historySnapshot(options.branch, this.fullEntryCount), options.signal);
 	}
 
+	/**
+	 * The whole history of a session whose file was not written yet (the header waits for the first answer), or undefined
+	 * once the file exists. Such a session never loaded anything from disk, so it holds every body in memory: this reads
+	 * nothing (senpi#3968). For the RPC state projection, which runs inside ordered output frames; other readers await.
+	 */
+	getUnwrittenEntries(): SessionEntry[] | undefined {
+		if (this.flushed) return undefined;
+		return this._tokenEntries().map((entry) => {
+			const materialized = this.residentStore.materialize(entry, () => {
+				throw new Error(`Entry ${entry.id} of an unwritten session holds a string that is not in memory (senpi#3968)`);
+			});
+			this._bindMessagePositions([materialized]);
+			return materialized;
+		});
+	}
+
 	/** Returns the maintained non-header entry count without loading or materializing history. */
 	getEntryCount(): number {
 		return this.fullEntryCount;
@@ -3000,6 +3045,23 @@ export class SessionManager {
 	 */
 	reduceHistory<S>(reducer: HistoryReducer<S>, options?: ReadOptions): Promise<S> {
 		return this.historyReductions.reduce(reducer, options?.signal);
+	}
+
+	/**
+	 * `reduceHistory`'s state for a reducer an awaited `reduceHistory` already folded over this history, extended by the
+	 * entries appended since, without IO; undefined when it would have to read the file (never folded, history replaced).
+	 * For the session's own synchronous readers that prime their reducers when the session is created.
+	 */
+	peekHistory<S>(reducer: HistoryReducer<S>): S | undefined {
+		return this.historyReductions.peek(reducer);
+	}
+
+	/** Folds the reducers `peekHistory` cannot answer yet in one pass over the history, so each answers without IO after. */
+	primeHistory<T extends unknown[]>(
+		reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> },
+		options?: ReadOptions,
+	): Promise<void> {
+		return this.historyReductions.prime(reducers, options?.signal);
 	}
 
 	private _appendedSince(count: number): SessionEntry[] | undefined {

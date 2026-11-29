@@ -31,6 +31,25 @@ export interface HistorySource {
 	readonly readAll: (count: number, signal: AbortSignal | undefined) => AsyncIterable<SessionEntry>;
 }
 
+/** A history the reader primed its reducers on (senpi#3968): `peekHistory` answers them without IO. */
+export interface PrimedHistory {
+	peekHistory<S>(reducer: HistoryReducer<S>): S | undefined;
+}
+
+/**
+ * The state of a reducer the caller primed with an awaited `reduceHistory` when it opened the session. Throws when it was
+ * not: a synchronous reader never answers from a fold it did not run.
+ */
+export function primedHistory<S>(history: PrimedHistory, reducer: HistoryReducer<S>): S {
+	const state = history.peekHistory(reducer);
+	if (state === undefined) {
+		throw new Error(
+			"A session history reducer was read before it was primed with an awaited reduceHistory (senpi#3968)",
+		);
+	}
+	return state;
+}
+
 interface Reduction {
 	readonly generation: number;
 	readonly count: number;
@@ -60,6 +79,55 @@ export class HistoryReductions {
 		// A history replaced while the fold read keeps no memo: the next call folds the new one.
 		if (generation !== this.source.generation()) return state;
 		return this.store(reducer, generation, count, state);
+	}
+
+	/**
+	 * Folds every reducer `peek` cannot answer in one pass over the history (one read of each body for all of them), so a
+	 * session that reads several folds synchronously primes them with a single read.
+	 */
+	async prime<T extends unknown[]>(
+		reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> },
+		signal?: AbortSignal,
+	): Promise<void> {
+		const cold = reducers.filter((reducer) => this.peek(reducer) === undefined);
+		if (cold.length === 0) return;
+		const generation = this.source.generation();
+		const count = this.source.count();
+		const states = cold.map((reducer) => reducer.initial());
+		try {
+			for await (const entry of this.source.readAll(count, signal)) {
+				for (const [index, reducer] of cold.entries()) states[index] = reducer.add(states[index], entry);
+			}
+		} catch (error) {
+			for (const reducer of cold) this.reductions.delete(reducer);
+			throw error;
+		}
+		if (generation !== this.source.generation()) return;
+		for (const [index, reducer] of cold.entries()) this.store(reducer, generation, count, states[index]);
+	}
+
+	/**
+	 * The reducer's state when it is known without IO: a fold an awaited `reduce` memoized for this history, extended by
+	 * the entries appended since, or a fold of a history held whole in memory. Undefined when the history must be read
+	 * from the file (a paged session never folded by `reduce`, or a string gone from memory).
+	 */
+	peek<S>(reducer: HistoryReducer<S>): S | undefined {
+		const generation = this.source.generation();
+		const count = this.source.count();
+		const previous = this.reductions.get(reducer);
+		if (previous === undefined || previous.generation !== generation || previous.count > count) {
+			const whole = this.source.appendedSince(0);
+			return whole === undefined
+				? undefined
+				: this.store(reducer, generation, count, this.fold(reducer, reducer.initial(), whole));
+		}
+		// The state was produced by this reducer, so it has type S.
+		const state = previous.state as S;
+		if (previous.count === count) return state;
+		const appended = this.source.appendedSince(previous.count);
+		return appended === undefined
+			? undefined
+			: this.store(reducer, generation, count, this.fold(reducer, state, appended));
 	}
 
 	/** A fold that throws may have updated the memoized state in place, so the memo goes and the next call starts over. */
