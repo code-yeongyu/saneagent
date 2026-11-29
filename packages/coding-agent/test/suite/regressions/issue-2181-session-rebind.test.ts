@@ -116,7 +116,7 @@ describe("issue #2181 rebinding a session into a moved repository", () => {
 		const reopened = SessionManager.open(rebound);
 		expect(reopened.getSessionId()).toBe(SESSION_ID);
 		expect(reopened.getCwd()).toBe(newCwd);
-		expect(reopened.getEntries().map((entry) => entry.id)).toEqual(["u1", "a1", "r1"]);
+		expect((await reopened.getEntries()).map((entry) => entry.id)).toEqual(["u1", "a1", "r1"]);
 	});
 
 	it("rewrites the header in place when every project shares one session directory", async () => {

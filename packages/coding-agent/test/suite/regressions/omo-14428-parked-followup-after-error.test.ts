@@ -29,14 +29,12 @@ function nextEvent(target: Harness, type: string): Promise<void> {
 	});
 }
 
-function deliveredIds(target: Harness): readonly (string | undefined)[] {
-	return target.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
-				? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
-				: [],
-		);
+async function deliveredIds(target: Harness): Promise<readonly (string | undefined)[]> {
+	return (await target.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
+			? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
+			: [],
+	);
 }
 
 const REJECTED = "invalid request: context rejected";
@@ -98,7 +96,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await idle;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["d-3", "f-1", "f-2"]);
+		expect(await deliveredIds(target)).toEqual(["d-3", "f-1", "f-2"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["d-3", "f-1", "f-2"] });
 	});
 
@@ -116,7 +114,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await target.session.prompt("typed into the terminal");
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});
 
@@ -138,7 +136,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await idle;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["d-2", "f-1"]);
+		expect(await deliveredIds(target)).toEqual(["d-2", "f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["d-2", "f-1"] });
 		expect(target.session.agent.hasQueuedMessages()).toBe(false);
 	});
@@ -170,7 +168,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await idle;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["d-2", "f-1"]);
+		expect(await deliveredIds(target)).toEqual(["d-2", "f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["d-2", "f-1"] });
 	});
 
@@ -196,7 +194,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await settled;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});
 
@@ -240,7 +238,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await turn.settled;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["f-1", "f-2"]);
+		expect(await deliveredIds(target)).toEqual(["f-1", "f-2"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1", "f-2"] });
 		expect(target.getPendingResponseCount()).toBe(0);
 	});
@@ -271,7 +269,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 
 		expect(waits.length).toBeGreaterThan(0);
 		expect(Math.max(...waits)).toBeLessThanOrEqual(30_000);
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});
 
@@ -301,7 +299,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await turn.settled;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		// The retry owner closes its own give-up with an end of its own; the drain's wait is the last start, closed once.
 		expect(events.slice(events.lastIndexOf("start"))).toEqual(["start", "end:ok"]);
 	});
@@ -372,7 +370,7 @@ describe("omo#14428 follow-ups after a stopped or failed run", () => {
 		await idle;
 		await target.session.waitForIdle();
 
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});
 });

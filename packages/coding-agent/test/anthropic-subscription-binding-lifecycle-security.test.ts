@@ -98,7 +98,7 @@ function context(sessionId: string, branch: unknown[], sessionFile: string): Ext
 	return {
 		sessionManager: {
 			getSessionId: () => sessionId,
-			getBranch: () => branch,
+			getBranch: async () => branch,
 			getSessionFile: () => sessionFile,
 		},
 	} as ExtensionContext;

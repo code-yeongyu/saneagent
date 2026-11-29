@@ -8,9 +8,8 @@ import { createIdentityHarness } from "./rpc-client-identity-harness.ts";
 type Fixture = Awaited<ReturnType<typeof createIdentityHarness>>;
 type Wire = Record<string, unknown> & { success?: boolean; errorCode?: string; data?: Record<string, unknown> };
 
-const effectEntries = (fixture: Fixture, effectId: string) =>
-	fixture.session.sessionManager
-		.getEntries()
+const effectEntries = async (fixture: Fixture, effectId: string) =>
+	(await fixture.session.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === RPC_EFFECT_ENTRY)
 		.map((entry) => (entry.type === "custom" ? entry.data : undefined))
 		.filter((data): data is { effectId: string; state: string } =>
@@ -60,8 +59,8 @@ describe("RPC effect ledger", () => {
 		await entered;
 		const statesAtAbort: string[][] = [];
 		const agentAbort = fixture.session.agent.abort.bind(fixture.session.agent);
-		fixture.session.agent.abort = () => {
-			statesAtAbort.push(effectEntries(fixture, "a1").map((entry) => entry.state));
+		fixture.session.agent.abort = async () => {
+			statesAtAbort.push((await effectEntries(fixture, "a1")).map((entry) => entry.state));
 			agentAbort();
 		};
 		const idle = nextIdle(fixture);
@@ -73,7 +72,7 @@ describe("RPC effect ledger", () => {
 		// Then
 		expect(statesAtAbort[0]).toEqual(["accepted"]);
 		expect(response).toMatchObject({ success: true, data: { effectId: "a1", state: "applied" } });
-		expect(effectEntries(fixture, "a1").map((entry) => entry.state)).toEqual(["accepted", "applied", "done"]);
+		expect((await effectEntries(fixture, "a1")).map((entry) => entry.state)).toEqual(["accepted", "applied", "done"]);
 		const status = (await rpc.send({ type: "get_effect_status", effectId: "a1" })) as Wire;
 		expect(status).toMatchObject({ data: { found: true, effect: { kind: "abort", state: "done" } } });
 	});
@@ -90,7 +89,7 @@ describe("RPC effect ledger", () => {
 		};
 		const first = (await rpc.send({ type: "abort", effectId: "e1" })) as Wire;
 		const abortsAfterFirst = aborts;
-		const entriesAfterFirst = effectEntries(fixture, "e1").map((entry) => entry.state);
+		const entriesAfterFirst = (await effectEntries(fixture, "e1")).map((entry) => entry.state);
 
 		// When
 		const replay = (await rpc.send({ type: "abort", effectId: "e1" })) as Wire;
@@ -107,7 +106,7 @@ describe("RPC effect ledger", () => {
 			action: expect.any(String),
 		});
 		expect(entriesAfterFirst).toEqual(["accepted", "done"]);
-		expect(effectEntries(fixture, "e1").map((entry) => entry.state)).toEqual(entriesAfterFirst);
+		expect((await effectEntries(fixture, "e1")).map((entry) => entry.state)).toEqual(entriesAfterFirst);
 	});
 
 	it("hashes only the semantic fields of an effect", () => {
@@ -145,7 +144,9 @@ describe("RPC effect ledger", () => {
 
 		// Then
 		expect(applied).toMatchObject({ success: true, data: { id: "faux-b", effectId: "m1", state: "done" } });
-		const switched = fixture.session.sessionManager.getEntries().filter((entry) => entry.type === "model_change");
+		const switched = (await fixture.session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "model_change",
+		);
 		expect(switched.at(-1)).toMatchObject({ modelId: "faux-b", effectId: "m1" });
 		expect(refused).toMatchObject({ success: false, errorCode: "model_not_found" });
 		expect(status).toMatchObject({
@@ -181,14 +182,14 @@ describe("RPC effect ledger", () => {
 		// Given
 		const fixture = await setup();
 		const rpc = fixture.bind();
-		const before = fixture.session.sessionManager.getEntries().length;
+		const before = (await fixture.session.sessionManager.getEntries()).length;
 
 		// When
 		const response = (await rpc.send({ type: "abort" })) as Wire;
 
 		// Then
 		expect(response).toEqual({ id: expect.any(String), type: "response", command: "abort", success: true });
-		expect(fixture.session.sessionManager.getEntries()).toHaveLength(before);
+		expect(await fixture.session.sessionManager.getEntries()).toHaveLength(before);
 	});
 
 	it("seals what a reopen finds before any retry can replay it", async () => {

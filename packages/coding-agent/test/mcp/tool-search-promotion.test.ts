@@ -133,8 +133,7 @@ describe("shared tool_search: MCP catalog listing + by-name activation of zero-t
 		expect(providerToolNames[2]).toEqual(["mcp_docs_get-library-docs", "tool_search"]);
 		expect(harness.session.getActiveToolNames()).toContain("mcp_docs_get-library-docs");
 		expect(harness.session.getActiveToolNames()).not.toContain("mcp_fs_read-file");
-		const results = harness.sessionManager
-			.getEntries()
+		const results = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.filter((entry) => entry.message.role === "toolResult")
 			.map((entry) => JSON.stringify(entry.message));
@@ -221,8 +220,7 @@ describe("shared tool_search: result text + legacy rehydration", () => {
 			fauxAssistantMessage("done"),
 		]);
 		await harness.session.prompt("find docs tool");
-		const messages = harness.sessionManager
-			.getEntries()
+		const messages = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.map((entry) => entry.message);
 		const current = new Map(CATALOG.map((doc) => [doc.name, { ...doc, allowLazyActivation: true }] as const));

@@ -79,9 +79,9 @@ describe("todo widget liveness outside the TUI (senpi#1146)", () => {
 			);
 
 			expect(await runPrintMode(runtime, { mode, initialMessage: "plan it" })).toBe(0);
-			const todoEntries = harness.session.sessionManager
-				.getBranch()
-				.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE);
+			const todoEntries = (await harness.session.sessionManager.getBranch()).filter(
+				(entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE,
+			);
 			expect(todoEntries.length).toBeGreaterThan(0);
 			expect(childCount).toBe(0);
 			expect(setInterval.mock.calls.filter(([, ms]) => ms === POLL_MS)).toEqual([]);

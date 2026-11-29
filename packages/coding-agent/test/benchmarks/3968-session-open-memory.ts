@@ -109,7 +109,7 @@ async function child(file: string, idleSeconds: number): Promise<void> {
 	const before = reading();
 	const manager = SessionManager.open(file);
 	const afterOpen = reading();
-	const entries = manager.getEntries().length;
+	const entries = (await manager.getEntries()).length;
 	const afterRead = reading();
 	const stats = manager.getResidentStoreStats();
 	if ((stats.evictedCount ?? 0) > 0 || (stats.pagedCount ?? 0) > 0) manager.dropMaterializedCaches();
@@ -117,7 +117,7 @@ async function child(file: string, idleSeconds: number): Promise<void> {
 	overwriteStack(5000);
 	const afterIdle = reading();
 	// Keeps the session reachable through every reading, so nothing measured is collectable.
-	if (manager.getEntries().length !== entries) throw new Error("the session changed while idle");
+	if ((await manager.getEntries()).length !== entries) throw new Error("the session changed while idle");
 	process.stdout.write(`${JSON.stringify({ entries, before, afterOpen, afterRead, afterIdle })}\n`);
 }
 

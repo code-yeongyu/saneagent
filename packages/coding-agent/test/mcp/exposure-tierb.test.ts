@@ -221,8 +221,7 @@ describe("todo32 tier-B: stubSwap keeps the tools array byte-stable", () => {
 		// A second by-name call is a byte-identical no-op: cache preserved.
 		expect(turn4).toEqual(turn3);
 
-		const results = harness.sessionManager
-			.getEntries()
+		const results = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.filter((entry) => entry.message.role === "toolResult")
 			.map((entry) => JSON.stringify(entry.message));
