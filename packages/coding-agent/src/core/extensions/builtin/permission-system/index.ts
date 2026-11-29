@@ -26,6 +26,7 @@ import { showPermissionPrompt } from "./prompt.ts";
 import { PermissionService } from "./service.ts";
 import { loadPermissionSettings } from "./settings.ts";
 import { appendApproved } from "./storage.ts";
+import { createWalkEntryPolicy } from "./walk-entry-policy.ts";
 import {
 	CorrectedError,
 	DeniedError,
@@ -151,6 +152,9 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	// Rules this session already persisted at answer time; shutdown skips re-appending them.
 	const persistedAtAnswer = new Set<string>();
 
+	let walkCwd: string | undefined;
+	pi.registerFilesystemPolicy(createWalkEntryPolicy({ service: () => service, cwd: () => walkCwd }));
+
 	pi.registerFlag("permission", {
 		description: "Set permission rules (format: tool=action or tool:pattern=action)",
 		type: "string",
@@ -168,6 +172,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const contextKey = (ctx: ExtensionContext): object => ctx.sessionManager ?? runtimeKey;
 
 	pi.on("session_start", async (_event, ctx) => {
+		walkCwd = ctx.cwd;
 		attachedContexts.add(contextKey(ctx));
 		attach(ctx);
 		applyToolDenials();
@@ -177,6 +182,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	// trim; its denied calls are still refused at tool_call.
 	const attachWithoutSession = (ctx: ExtensionContext): void => {
 		if (attachedContexts.has(contextKey(ctx))) return;
+		walkCwd ??= ctx.cwd;
 		attachedContexts.add(contextKey(ctx));
 		try {
 			attach(ctx);
