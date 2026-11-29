@@ -1,3 +1,4 @@
+import { Wildcard } from "./wildcard.ts";
 import { decideTarget, type Decision, type DecisionOptions } from "./decide-target.ts";
 import { createLocalEventEmitter, type PermissionEventEmitter } from "./events.ts";
 import { decideExternalPaths } from "./external-spellings.ts";
@@ -243,6 +244,13 @@ export class PermissionService {
 				this.identityMatcher(candidate, identity),
 		};
 		return decideTarget(context, permission, target, options, approvedTarget, preserveAncestry, canonicalCase);
+	}
+
+	/** Whether any configured rule could deny one of `permissions`: a walk with none skips the per-entry check. */
+	hasDenyRule(permissions: readonly string[]): boolean {
+		return this.staticRuleset.some(
+			(rule) => rule.action === "deny" && permissions.some((permission) => Wildcard.match(permission, rule.permission)),
+		);
 	}
 
 	/** Request permission for a tool call. Resolves if allowed, throws on denial. */
