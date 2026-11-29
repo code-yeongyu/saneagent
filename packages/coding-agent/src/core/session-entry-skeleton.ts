@@ -97,15 +97,16 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null;
 
 /** The index token and line a skeleton or history stub names, or undefined for any other entry. */
-export function skeletonLine(entry: object): { readonly token: string; readonly index: number } | undefined {
+export function skeletonLine(entry: unknown): { readonly token: string; readonly index: number } | undefined {
+	if (!isObject(entry)) return undefined;
 	const token: unknown = Reflect.get(entry, SKELETON_PAGE_KEY);
 	const index: unknown = Reflect.get(entry, SKELETON_LINE_KEY);
 	return typeof token === "string" && typeof index === "number" ? { token, index } : undefined;
 }
 
 /** Whether `entry` (or a message of one) is a skeleton or a history stub: its content is in the file only. */
-export function isSkeleton(entry: object): boolean {
-	return typeof Reflect.get(entry, SKELETON_PAGE_KEY) === "string";
+export function isSkeleton(entry: unknown): boolean {
+	return isObject(entry) && typeof Reflect.get(entry, SKELETON_PAGE_KEY) === "string";
 }
 
 /** A content part's type, and a tool call's identity; parts keep their content index, which call keys are keyed by. */

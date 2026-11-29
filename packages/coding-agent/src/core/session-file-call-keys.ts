@@ -70,6 +70,12 @@ export class SessionFileCallKeys {
 		for (const id of ids) this.byEntry.delete(id);
 	}
 
+	/** A read-back entry that becomes resident again (a branched session's path): the table keeps its keys by id. */
+	retain(entry: FileEntry): void {
+		const keys = this.readKeys.get(entry);
+		if (keys && "id" in entry) this.byEntry.set(entry.id, keys);
+	}
+
 	/** An entry read again from the file (an evicted string's recovery): the table already holds its keys. */
 	strip<T extends FileEntry>(entry: T): T {
 		const keys = takeKeys(entry);

@@ -9859,21 +9859,36 @@ export class AgentSession {
 		);
 	}
 
-	/** The session's context when every body of it is in memory, without IO; undefined when a loaded page is on it. */
+	/**
+	 * The session's context when every body of it is in memory, without IO; undefined when a body is only in the file.
+	 * A loaded entry is a skeleton (senpi#7775), so its message comes from the runtime's copy of the same entry: the agent
+	 * holds every context message it was given, tagged with its entry id, in projection order within the entry.
+	 */
 	private _persistedContextInMemory(): AgentMessage[] | undefined {
 		const branch = this.sessionManager.getBranchStructure();
 		const store = this.sessionManager.getResidentStore();
-		let paged = false;
-		const messages = buildSessionContext(branch, this.sessionManager.getLeafId()).messages.map((message) =>
-			inheritSessionContextEntryId(
-				store.materialize(message, (id) => {
-					if (id.startsWith(PAGE_ID_MARK)) paged = true;
-					return undefined;
-				}),
-				message,
-			),
-		);
-		return paged ? undefined : messages;
+		const runtimeByEntry = new Map<string, AgentMessage[]>();
+		for (const message of this._runtimeMessages()) {
+			const entryId = getSessionContextEntryId(message);
+			if (entryId !== undefined) runtimeByEntry.set(entryId, [...(runtimeByEntry.get(entryId) ?? []), message]);
+		}
+		const seenPerEntry = new Map<string, number>();
+		let missing = false;
+		const messages = buildSessionContext(branch, this.sessionManager.getLeafId()).messages.map((message) => {
+			const entryId = getSessionContextEntryId(message);
+			const position = entryId === undefined ? 0 : (seenPerEntry.get(entryId) ?? 0);
+			if (entryId !== undefined) seenPerEntry.set(entryId, position + 1);
+			let paged = false;
+			const materialized = store.materialize(message, (id) => {
+				if (id.startsWith(PAGE_ID_MARK)) paged = true;
+				return undefined;
+			});
+			if (!paged) return inheritSessionContextEntryId(materialized, message);
+			const runtime = entryId === undefined ? undefined : runtimeByEntry.get(entryId)?.[position];
+			if (runtime === undefined || runtime.role !== message.role) missing = true;
+			return runtime ?? message;
+		});
+		return missing ? undefined : messages;
 	}
 
 	/** The session's context: from memory when it is all there, otherwise read with its bodies (senpi#3968). */

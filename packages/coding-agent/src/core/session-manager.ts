@@ -62,7 +62,7 @@ import {
 } from "./session-entry-file.ts";
 import { SessionBodyReader } from "./session-body-reader.ts";
 import { EntryIdSet } from "./session-entry-id-set.ts";
-import { isSkeleton } from "./session-entry-skeleton.ts";
+import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
 import { SessionDisposedError } from "./session-read-errors.ts";
 import {
@@ -1819,9 +1819,12 @@ export class SessionManager {
 		if (unavailable) return [{ kind: "unavailable", reason: unavailable }];
 		const unpersisted = base ? this.fullEntryCount - history : this.fileEntries.length;
 		const resident = base ? this.fileEntries.length - 1 : this.mirrorTrimmed ? -1 : this.fileEntries.length;
+		const tail = unpersisted <= resident ? this.fileEntries.slice(this.fileEntries.length - unpersisted) : undefined;
 		return snapshotTranscript({
 			base,
-			unpersisted: unpersisted <= resident ? this.fileEntries.slice(this.fileEntries.length - unpersisted) : undefined,
+			// A loaded entry's bytes are in the file, not in memory (senpi#7775): without a base the tail is not owned here,
+			// as for a trimmed mirror, and the base's capture publishes the transcript once it lands.
+			unpersisted: tail?.some(isSkeleton) ? undefined : tail,
 			leafId: this.leafId,
 			own: (entry) => this._transcriptEntryBytes(entry),
 			persistence: this._transcriptPersistence(),
@@ -1853,7 +1856,7 @@ export class SessionManager {
 
 	private *_serializedFileEntries(): Generator<string> {
 		const content = this.capturesTranscriptBase ? new BaseContentHash() : undefined;
-		for (const entry of this.fileEntries) {
+		for (const entry of this._hydrate(this.fileEntries)) {
 			const bytes = this._transcriptEntryBytes(entry);
 			if (this.capturesTranscriptBase && !this.transcriptFile.unavailable) this.transcriptBytes.set(entry, bytes);
 			content?.line(bytes);
@@ -2263,7 +2266,7 @@ export class SessionManager {
 	}
 
 	private _storedEntries(entries: readonly FileEntry[]): { key: string; line: string }[] {
-		return entries.flatMap((entry) =>
+		return this._hydrate(entries).flatMap((entry) =>
 			entry.type === "session" ? [] : [{ key: storeKeyOf(entry.id), line: this._transcriptEntryBytes(entry) }],
 		);
 	}
@@ -2954,6 +2957,33 @@ export class SessionManager {
 		return projectSession(this._tokenEntries(), this.leafId, undefined, this._structuralBranch()).projection;
 	}
 
+	/** The leaf path's projection with its bodies, for a journaled branch move's installed messages (senpi#7775). */
+	private _hydratedProjection(): ProjectedSessionEntry[] {
+		const hydrated = this._hydrate(this._structuralBranch());
+		return projectSession(hydrated, this.leafId, undefined, hydrated).projection.entries;
+	}
+
+	/**
+	 * `entries` with every loaded skeleton among them filled from its line (senpi#7775), for the synchronous writers that
+	 * serialize earlier entries (a rewrite, a durable store's import, a journaled branch move). One pass of the loader keeps
+	 * only those entries whole; the result is the caller's and nothing it holds stays in the mirror.
+	 */
+	private _hydrate<T extends FileEntry>(entries: readonly T[]): T[] {
+		const wanted = new Set(entries.filter(isSkeleton).map((entry) => (entry as SessionEntry).id));
+		if (wanted.size === 0 || !this.sessionFile) return [...entries];
+		const whole = new Map<string, FileEntry>();
+		const pages = pagerFor(this.sessionFile, { fold: false, form: "stub", keep: wanted });
+		for (const entry of loadEntriesFromFile(this.sessionFile, false, pages)) {
+			if (entry.type !== "session" && wanted.has(entry.id) && !isSkeleton(entry))
+				whole.set(entry.id, this.callKeys.strip(entry));
+		}
+		return entries.map((entry) => {
+			const line = entry.type === "session" ? undefined : whole.get(entry.id);
+			const token = skeletonLine(entry)?.token;
+			return line === undefined || token === undefined ? entry : overlaySkeleton(entry, line, token);
+		});
+	}
+
 	/** A journaled flow message with its resident strings resolved; a loaded entry's skeleton stays one (see below). */
 	private _flowMessage<T>(message: T): T {
 		if (message === undefined) return message;
@@ -3391,7 +3421,7 @@ export class SessionManager {
 	/** The messages a leaf move took off and put on the active path, when a consumer journals the transcript. */
 	private _branchFlow(from: readonly ProjectedSessionEntry[] | undefined): { flow?: TranscriptFlow } {
 		if (!from) return {};
-		const flow = branchFlow(from, this._structuralProjection().entries);
+		const flow = branchFlow(from, this._hydratedProjection());
 		if (flow.kind !== "branch") return { flow };
 		return {
 			flow: {
@@ -3424,6 +3454,7 @@ export class SessionManager {
 		const pendingLabelIds: string[] = [];
 		let pathParentId: string | null = null;
 		for (const entry of path) {
+			this.callKeys.retain(entry);
 			if (entry.type === "label") {
 				pendingLabelIds.push(entry.id);
 				continue;

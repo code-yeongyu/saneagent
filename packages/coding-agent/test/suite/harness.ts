@@ -316,6 +316,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	const resourceLoader =
 		options.resourceLoader ?? createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
 
+	// A session the harness is handed resumes like one `createAgentSession` opens (sdk.ts): its agent holds the context.
+	if (options.sessionManager) {
+		const existing = await sessionManager.buildSessionContext();
+		if (existing.messages.length > 0) agent.state.messages = existing.messages;
+	}
 	const session = new AgentSession({
 		agent,
 		sessionManager,

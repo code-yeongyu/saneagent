@@ -36,6 +36,8 @@ export class SessionFilePages implements SessionEntryPager {
 	readonly filePath: string;
 	private readonly currentVersion: number;
 	private readonly form: EntryForm;
+	// Entries a load keeps whole, with their bodies, whatever its form (a branch move's new path, senpi#7775).
+	private readonly keep: ReadonlySet<string> | undefined;
 	private offsets = new Float64Array(1024);
 	private lengths = new Uint32Array(1024);
 	private size = 0;
@@ -49,11 +51,12 @@ export class SessionFilePages implements SessionEntryPager {
 	constructor(
 		filePath: string,
 		currentVersion: number,
-		options: { readonly fold?: boolean; readonly form?: EntryForm } = {},
+		options: { readonly fold?: boolean; readonly form?: EntryForm; readonly keep?: ReadonlySet<string> } = {},
 	) {
 		this.filePath = filePath;
 		this.currentVersion = currentVersion;
 		this.form = options.form ?? "skeleton";
+		this.keep = options.keep;
 		this.folds = options.fold === false ? undefined : new LoadFolds();
 	}
 
@@ -73,6 +76,7 @@ export class SessionFilePages implements SessionEntryPager {
 			return entry;
 		}
 		if (!this.pagingOn || typeof entry !== "object" || entry === null || typeof entry.id !== "string") return entry;
+		if (this.keep?.has(entry.id)) return entry;
 		this.folds?.add(entry);
 		const index = this.record(offset, length);
 		const parentId = this.previousId;
