@@ -1,4 +1,11 @@
 import * as config from "../../config.ts";
+import * as credentialAccounts from "../../contracts/credential-accounts.ts";
+import * as extensionHost from "../../contracts/extension-host.ts";
+import * as hookState from "../../contracts/hook-state.ts";
+import * as mcp from "../../contracts/mcp.ts";
+import * as modelConfig from "../../contracts/model-config.ts";
+import * as redaction from "../../contracts/redaction.ts";
+import * as rpcProtocol from "../../contracts/rpc-protocol.ts";
 import * as killGuard from "../../core/kill-guard/index.ts";
 import * as pendingInput from "../../core/pending-input-public.ts";
 import * as engine from "../../engine/index.ts";
@@ -27,16 +34,23 @@ import * as promptPresets from "./builtin/prompt-preset/public.ts";
  */
 export const SENPI_SUBPATH_MODULES: Record<string, Record<string, unknown>> = {
 	"@code-yeongyu/senpi/config": config,
-	"@code-yeongyu/senpi/engine": engine,
+	"@code-yeongyu/senpi/credential-accounts": credentialAccounts,
 	"@code-yeongyu/senpi/engine-trust": engineTrust,
+	"@code-yeongyu/senpi/engine": engine,
+	"@code-yeongyu/senpi/extension-host": extensionHost,
+	"@code-yeongyu/senpi/hook-state": hookState,
 	"@code-yeongyu/senpi/host-probe": hostProbe,
 	"@code-yeongyu/senpi/kill-guard": killGuard,
 	"@code-yeongyu/senpi/mcp-env-grants": mcpEnvGrants,
+	"@code-yeongyu/senpi/mcp": mcp,
+	"@code-yeongyu/senpi/model-config": modelConfig,
 	"@code-yeongyu/senpi/model-coverage": modelCoverage,
 	"@code-yeongyu/senpi/pending-input": pendingInput,
 	"@code-yeongyu/senpi/presenter-authority": presenterAuthority,
 	"@code-yeongyu/senpi/private-fds": privateFds,
 	"@code-yeongyu/senpi/prompt-presets": promptPresets,
+	"@code-yeongyu/senpi/redaction": redaction,
+	"@code-yeongyu/senpi/rpc-protocol": rpcProtocol,
 	"@code-yeongyu/senpi/session-worker-data": sessionWorkerData,
 	"@code-yeongyu/senpi/subscription-egress": subscriptionEgress,
 	"@code-yeongyu/senpi/supervisor-route": supervisorRoute,
