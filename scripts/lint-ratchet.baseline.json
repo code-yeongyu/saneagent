@@ -1195,7 +1195,7 @@
     "senpi-testing/no-flake-masking": 6
   },
   "packages/coding-agent/src/modes/rpc/tool-child/client.test.ts": {
-    "senpi-testing/no-flake-masking": 8
+    "senpi-testing/no-flake-masking": 7
   },
   "packages/coding-agent/src/modes/rpc/tool-child/gated-bun.test.ts": {
     "senpi-testing/no-flake-masking": 3
@@ -1238,7 +1238,7 @@
     "senpi-testing/no-flake-masking": 3
   },
   "packages/coding-agent/src/modes/rpc/tool-child/session-child-policy.test.ts": {
-    "senpi-testing/no-flake-masking": 3
+    "senpi-testing/no-flake-masking": 2
   },
   "packages/coding-agent/src/modes/rpc/tool-child/session-child.test.ts": {
     "senpi-testing/no-flake-masking": 3
@@ -3740,10 +3740,10 @@
     "senpi-testing/no-flake-masking": 2
   },
   "packages/coding-agent/test/suite/rpc-open-session-browser-engine.test.ts": {
-    "senpi-testing/no-flake-masking": 5
+    "senpi-testing/no-flake-masking": 4
   },
   "packages/coding-agent/test/suite/rpc-open-session-caller-env.test.ts": {
-    "senpi-testing/no-flake-masking": 8
+    "senpi-testing/no-flake-masking": 7
   },
   "packages/coding-agent/test/suite/rpc-open-session-folder-probe.test.ts": {
     "senpi-testing/no-module-mock": 1
