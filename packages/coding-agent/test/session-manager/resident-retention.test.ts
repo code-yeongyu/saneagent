@@ -84,7 +84,7 @@ describe("SessionManager resident retention", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("bounds resident strings while materializing public readers and persisted JSONL", () => {
+	it("bounds resident strings while materializing public readers and persisted JSONL", async () => {
 		const userText = largeText("user");
 		const assistantText = largeText("assistant");
 		const session = SessionManager.create(tempDir, tempDir);
@@ -94,7 +94,7 @@ describe("SessionManager resident retention", () => {
 
 		expect(session.getResidentStoreStats().blobCount).toBeGreaterThanOrEqual(2);
 
-		const userEntry = session.getEntry(userId);
+		const userEntry = await session.getEntry(userId);
 		expect(userEntry?.type).toBe("message");
 		if (userEntry?.type === "message") {
 			if (!("content" in userEntry.message)) {
@@ -103,7 +103,7 @@ describe("SessionManager resident retention", () => {
 			expect(userEntry.message.content).toBe(userText);
 		}
 
-		const assistantEntry = session.getEntry(assistantId);
+		const assistantEntry = await session.getEntry(assistantId);
 		expect(assistantEntry?.type).toBe("message");
 		if (assistantEntry?.type === "message") {
 			if (!("content" in assistantEntry.message) || !Array.isArray(assistantEntry.message.content)) {
@@ -117,11 +117,11 @@ describe("SessionManager resident retention", () => {
 			expect(firstBlock.text).toBe(assistantText);
 		}
 
-		const branch = session.getBranch();
+		const branch = await session.getBranch();
 		expect(JSON.stringify(branch)).not.toContain(SENTINEL_PREFIX);
-		expect(JSON.stringify(session.getEntries())).not.toContain(SENTINEL_PREFIX);
+		expect(JSON.stringify(await session.getEntries())).not.toContain(SENTINEL_PREFIX);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.messages[0]).toEqual({ role: "user", content: userText, timestamp: 1 });
 		expect(JSON.stringify(context.messages[1])).toContain(assistantText);
 
@@ -133,7 +133,7 @@ describe("SessionManager resident retention", () => {
 		expect(persisted).toContain(assistantText);
 	});
 
-	it("materializes reloads, branched sessions, and forked sessions without leaking sentinels", () => {
+	it("materializes reloads, branched sessions, and forked sessions without leaking sentinels", async () => {
 		const firstText = largeText("first");
 		const secondText = largeText("second");
 		const session = SessionManager.create(tempDir, tempDir);
@@ -146,17 +146,17 @@ describe("SessionManager resident retention", () => {
 
 		const reloaded = SessionManager.open(sessionFile, tempDir);
 		expect(residentMirrorJson(reloaded).split(SENTINEL_PREFIX).length - 1).toBeGreaterThanOrEqual(2);
-		expect(reloaded.buildSessionContext().messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
+		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
 
-		const branchedFile = defined(reloaded.createBranchedSession(firstAssistantId), "branched file");
+		const branchedFile = defined(await reloaded.createBranchedSession(firstAssistantId), "branched file");
 		expect(readFileSync(branchedFile, "utf8")).not.toContain(SENTINEL_PREFIX);
-		expect(reloaded.buildSessionContext().messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
-		expect(JSON.stringify(reloaded.buildSessionContext().messages)).not.toContain(secondText);
+		expect((await reloaded.buildSessionContext()).messages[0]).toEqual({ role: "user", content: firstText, timestamp: 1 });
+		expect(JSON.stringify((await reloaded.buildSessionContext()).messages)).not.toContain(secondText);
 
 		const forked = SessionManager.forkFrom(sessionFile, join(tempDir, "forked-cwd"), tempDir, {
 			id: "resident-fork",
 		});
-		const forkedContext = forked.buildSessionContext();
+		const forkedContext = await forked.buildSessionContext();
 		expect(JSON.stringify(forkedContext.messages)).toContain(firstText);
 		expect(JSON.stringify(forkedContext.messages)).toContain(secondText);
 		const forkedFile = defined(forked.getSessionFile(), "forked file");
@@ -165,7 +165,7 @@ describe("SessionManager resident retention", () => {
 		expect(firstId).toBeTruthy();
 	});
 
-	it("serves public readers without reserializing materialized large resident strings", () => {
+	it("serves public readers without reserializing materialized large resident strings", async () => {
 		const imageData = largeText("image-data");
 		const detailsData = largeText("details-data");
 		const session = SessionManager.create(tempDir, tempDir);
@@ -187,7 +187,7 @@ describe("SessionManager resident retention", () => {
 		});
 
 		try {
-			const entries = reloaded.getEntries();
+			const entries = await reloaded.getEntries();
 			const toolResultEntry = entries.find(
 				(entry) => entry.type === "message" && entry.message.role === "toolResult",
 			);
@@ -202,13 +202,13 @@ describe("SessionManager resident retention", () => {
 					height: 768,
 				},
 			});
-			expect(reloaded.buildSessionContext().messages).toHaveLength(3);
+			expect((await reloaded.buildSessionContext()).messages).toHaveLength(3);
 		} finally {
 			stringifySpy.mockRestore();
 		}
 	});
 
-	it("preserves JSON toJSON redaction semantics while externalizing large strings", () => {
+	it("preserves JSON toJSON redaction semantics while externalizing large strings", async () => {
 		const publicText = largeText("to-json-public");
 		const createdAt = new Date("2026-06-26T00:00:00.000Z");
 		const sparseArray: string[] = [];
@@ -236,7 +236,7 @@ describe("SessionManager resident retention", () => {
 		expect(persisted).not.toContain("should not survive toJSON");
 		expect(persisted).not.toContain(SENTINEL_PREFIX);
 
-		const entry = defined(session.getEntries()[0], "provider native entry");
+		const entry = defined((await session.getEntries())[0], "provider native entry");
 		if (entry.type !== "message" || entry.message.role !== "assistant") {
 			throw new Error("provider native assistant entry should be present");
 		}
@@ -252,7 +252,7 @@ describe("SessionManager resident retention", () => {
 		expect(content.raw.sparseArray).toEqual([publicText, null, "tail"]);
 	});
 
-	it("preserves JSON object data properties named __proto__", () => {
+	it("preserves JSON object data properties named __proto__", async () => {
 		const protoText = largeText("proto-data-property");
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(
@@ -262,7 +262,7 @@ describe("SessionManager resident retention", () => {
 			}),
 		);
 
-		const entry = defined(session.getEntries()[0], "provider native entry");
+		const entry = defined((await session.getEntries())[0], "provider native entry");
 		if (entry.type !== "message" || entry.message.role !== "assistant") {
 			throw new Error("provider native assistant entry should be present");
 		}
@@ -276,7 +276,7 @@ describe("SessionManager resident retention", () => {
 		expect(content.raw.visible).toBe("ok");
 	});
 
-	it("persists custom entry dates using JSON toJSON semantics", () => {
+	it("persists custom entry dates using JSON toJSON semantics", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		const date = new Date("2026-06-26T12:34:56.789Z");
 		session.appendMessage(assistantMessage("flush custom entries"));
@@ -287,7 +287,7 @@ describe("SessionManager resident retention", () => {
 		expect(persisted).toContain('"date":"2026-06-26T12:34:56.789Z"');
 		expect(persisted).not.toContain('"date":{}');
 
-		const customEntry = session.getEntries().find((entry) => entry.type === "custom");
+		const customEntry = (await session.getEntries()).find((entry) => entry.type === "custom");
 		if (customEntry?.type !== "custom" || !isRecord(customEntry.data)) {
 			throw new Error("custom date entry should be present");
 		}

@@ -22,10 +22,13 @@ export interface HistorySource {
 	readonly generation: () => number;
 	/** Entries in the whole history, including any a trim left only on disk. */
 	readonly count: () => number;
-	/** The entries appended after the first `count`, or undefined when the mirror cannot supply them. */
+	/** The entries appended after the first `count`, or undefined when the mirror cannot supply them without IO. */
 	readonly appendedSince: (count: number) => readonly SessionEntry[] | undefined;
-	/** The whole history in append order, for this one fold and not kept; an iterable may materialize each entry as reached. */
-	readonly readAll: () => Iterable<SessionEntry>;
+	/**
+	 * The whole history as of the call, in append order, materialized one entry at a time and not kept (senpi#3968):
+	 * the first `count` entries, `count` taken when the fold started.
+	 */
+	readonly readAll: (count: number, signal: AbortSignal | undefined) => AsyncIterable<SessionEntry>;
 }
 
 interface Reduction {
@@ -42,7 +45,7 @@ export class HistoryReductions {
 		this.source = source;
 	}
 
-	reduce<S>(reducer: HistoryReducer<S>): S {
+	async reduce<S>(reducer: HistoryReducer<S>, signal?: AbortSignal): Promise<S> {
 		const generation = this.source.generation();
 		const count = this.source.count();
 		const previous = this.reductions.get(reducer);
@@ -53,7 +56,10 @@ export class HistoryReductions {
 			const appended = this.source.appendedSince(previous.count);
 			if (appended !== undefined) return this.store(reducer, generation, count, this.fold(reducer, state, appended));
 		}
-		return this.store(reducer, generation, count, this.fold(reducer, reducer.initial(), this.source.readAll()));
+		const state = await this.foldAll(reducer, this.source.readAll(count, signal));
+		// A history replaced while the fold read keeps no memo: the next call folds the new one.
+		if (generation !== this.source.generation()) return state;
+		return this.store(reducer, generation, count, state);
 	}
 
 	/** A fold that throws may have updated the memoized state in place, so the memo goes and the next call starts over. */
@@ -61,6 +67,17 @@ export class HistoryReductions {
 		try {
 			let state = initial;
 			for (const entry of entries) state = reducer.add(state, entry);
+			return state;
+		} catch (error) {
+			this.reductions.delete(reducer);
+			throw error;
+		}
+	}
+
+	private async foldAll<S>(reducer: HistoryReducer<S>, entries: AsyncIterable<SessionEntry>): Promise<S> {
+		try {
+			let state = reducer.initial();
+			for await (const entry of entries) state = reducer.add(state, entry);
 			return state;
 		} catch (error) {
 			this.reductions.delete(reducer);

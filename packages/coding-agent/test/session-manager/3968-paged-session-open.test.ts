@@ -118,9 +118,9 @@ function expectBodiesPagedOut(manager: SessionManager, entries: number): void {
 	expect(manager.getResidentStore().size().approxBytes).toBe(0);
 }
 
-function toolResultTexts(manager: SessionManager): string[] {
-	return manager
-		.buildSessionContext()
+async function toolResultTexts(manager: SessionManager): Promise<string[]> {
+	return (await manager
+		.buildSessionContext())
 		.messages.flatMap((message) =>
 			message.role === "toolResult"
 				? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
@@ -150,9 +150,9 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 		try {
 			expectBodiesPagedOut(manager, entries);
 
-			expect(manager.getEntries()).toHaveLength(entries);
-			expect(JSON.stringify(manager.getBranch())).not.toContain(RESIDENT_STRING_PREFIX);
-			const texts = toolResultTexts(manager);
+			expect(await manager.getEntries()).toHaveLength(entries);
+			expect(JSON.stringify(await manager.getBranch())).not.toContain(RESIDENT_STRING_PREFIX);
+			const texts = await toolResultTexts(manager);
 			expect(texts).toHaveLength(TURNS);
 			expect(texts[0]).toBe(resultText(0));
 			expect(texts[TURNS - 1]).toBe(resultText(TURNS - 1));
@@ -168,11 +168,11 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 	// A full read must not build a second copy of every body: each paged string is decoded from its own bytes, never by
 	// re-parsing its whole line (which held the entry and the escaped text beside the string). Bodies carry escapes, so
 	// this is not a property of an escape-free fixture.
-	it("a full read decodes every paged body from its own bytes, escapes included", () => {
+	it("a full read decodes every paged body from its own bytes, escapes included", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
 		try {
-			const texts = manager
-				.getEntries()
+			const texts = (await manager
+				.getEntries())
 				.flatMap((entry) =>
 					entry.type === "message" && entry.message.role === "toolResult" ? entry.message.content : [],
 				)
@@ -188,7 +188,7 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 
 	// A history fold (the readers that run when extensions bind) must not materialize the session first: each body is
 	// read back when the fold reaches its entry, so at most one entry's bodies are resident at a time, and none is kept.
-	it("a cold history fold reads each paged body as it reaches it and keeps no view", () => {
+	it("a cold history fold reads each paged body as it reaches it and keeps no view", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
 		const reads = vi.spyOn(SessionFilePages.prototype, "read");
 		try {
@@ -202,7 +202,7 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 					return state;
 				},
 			};
-			const { readsAtEntry, texts } = manager.reduceHistory(readsSeen);
+			const { readsAtEntry, texts } = await manager.reduceHistory(readsSeen);
 			expect(readsAtEntry).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => turn + 1));
 			expect(texts).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => escaped(turn)));
 			expect(manager.holdsMaterializedHistory()).toBe(false);

@@ -18,33 +18,33 @@ describe("SessionManager materialized-view cache", () => {
 	});
 
 	describe("getEntries()", () => {
-		it("repeat reads without mutation perform zero extra materialize calls", () => {
+		it("repeat reads without mutation perform zero extra materialize calls", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
 
-			const first = session.getEntries();
+			const first = await session.getEntries();
 			expect(first).toHaveLength(2);
 			materializeSpy.mockClear();
 
-			const second = session.getEntries();
+			const second = await session.getEntries();
 			expect(second).toHaveLength(2);
 			expect(second[0].id).toBe(first[0].id);
 			expect(materializeSpy).not.toHaveBeenCalled();
 		});
 
-		it("append invalidates the cache", () => {
+		it("append invalidates the cache", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
-			session.getEntries();
+			await session.getEntries();
 			materializeSpy.mockClear();
 
 			session.appendMessage(assistantMsg("hi"));
-			session.getEntries();
+			await session.getEntries();
 			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
 		});
 
-		it("setSessionFile invalidates the cache", () => {
+		it("setSessionFile invalidates the cache", async () => {
 			const dir = mkdtempSync(join(tmpdir(), "sm-materialize-cache-"));
 			try {
 				const session = SessionManager.create(dir, dir);
@@ -52,72 +52,72 @@ describe("SessionManager materialized-view cache", () => {
 				session.appendMessage(assistantMsg("hi"));
 				const file = session.getSessionFile()!;
 
-				session.getEntries();
+				await session.getEntries();
 				materializeSpy.mockClear();
-				session.getEntries();
+				await session.getEntries();
 				expect(materializeSpy).not.toHaveBeenCalled();
 
 				session.setSessionFile(file);
-				session.getEntries();
+				await session.getEntries();
 				expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}
 		});
 
-		it("newSession invalidates the cache", () => {
+		it("newSession invalidates the cache", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
-			session.getEntries();
+			await session.getEntries();
 			materializeSpy.mockClear();
 
 			session.newSession();
-			expect(session.getEntries()).toHaveLength(0);
+			expect(await session.getEntries()).toHaveLength(0);
 			session.appendMessage(userMsg("fresh"));
-			session.getEntries();
+			await session.getEntries();
 			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
 		});
 	});
 
 	describe("getBranch()", () => {
-		it("repeat no-arg reads without mutation perform zero extra materialize calls", () => {
+		it("repeat no-arg reads without mutation perform zero extra materialize calls", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
 
-			const first = session.getBranch();
+			const first = await session.getBranch();
 			expect(first).toHaveLength(2);
 			materializeSpy.mockClear();
 
-			const second = session.getBranch();
+			const second = await session.getBranch();
 			expect(second).toHaveLength(2);
 			expect(materializeSpy).not.toHaveBeenCalled();
 		});
 
-		it("branch() invalidates the no-arg cache", () => {
+		it("branch() invalidates the no-arg cache", async () => {
 			const session = SessionManager.inMemory();
 			const id1 = session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
 
-			session.getBranch();
+			await session.getBranch();
 			materializeSpy.mockClear();
 
 			session.branch(id1);
-			const branch = session.getBranch();
+			const branch = await session.getBranch();
 			expect(branch.map((entry) => entry.id)).toEqual([id1]);
 			const answerId = session.appendMessage(assistantMsg("a different answer"));
-			expect(session.getBranch().map((entry) => entry.id)).toEqual([id1, answerId]);
+			expect((await session.getBranch()).map((entry) => entry.id)).toEqual([id1, answerId]);
 		});
 
-		it("explicit fromId bypasses the cache", () => {
+		it("explicit fromId bypasses the cache", async () => {
 			const session = SessionManager.inMemory();
 			const id1 = session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
 
-			const leafBranch = session.getBranch();
+			const leafBranch = await session.getBranch();
 			expect(leafBranch).toHaveLength(2);
-			expect(session.getBranch(id1).map((entry) => entry.id)).toEqual([id1]);
-			expect(session.getBranch()).toBe(leafBranch);
+			expect((await session.getBranch(id1)).map((entry) => entry.id)).toEqual([id1]);
+			expect(await session.getBranch()).toBe(leafBranch);
 		});
 	});
 

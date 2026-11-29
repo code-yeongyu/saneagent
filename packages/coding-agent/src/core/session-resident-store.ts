@@ -8,6 +8,8 @@ import { ResidentSizeAccounting, type ResidentStoreSize } from "./session-reside
 const RESIDENT_STRING_MIN_BYTES = 32 * 1024;
 const DEFAULT_RESIDENT_STRING_BUDGET_BYTES = 64 * 1024 * 1024;
 export const RESIDENT_STRING_PREFIX = "\u0000senpi-resident-string:v1:";
+/** Marks a token id as a page of the opened file (senpi#3968); the store's own ids are SHA-256 hex and never hold it. */
+export const PAGE_ID_MARK = "@";
 
 export interface ResidentStoreStats {
 	blobCount: number;
@@ -37,7 +39,7 @@ export class ResidentStringStore {
 	private readonly accounting = new ResidentSizeAccounting();
 	private readonly maxBytes: number;
 	private blobsDir?: () => string | undefined;
-	// The opened file's pages (senpi#3968): tokens a load left in the entries, read back from the file by range.
+	// The opened file's pages (senpi#3968), for the stats: their tokens are read back only by an awaited session read.
 	private pages: SessionEntryPager | undefined;
 
 	constructor(options: ResidentStringStoreOptions = {}) {
@@ -49,7 +51,7 @@ export class ResidentStringStore {
 		this.blobsDir = options.blobsDir;
 	}
 
-	/** Resolves the page tokens of the entries a paged load returned; a new load or `clear()` replaces it. */
+	/** Reports the pages of the entries a paged load returned; a new load or `clear()` replaces it. */
 	adoptPages(pages: SessionEntryPager | undefined): void {
 		this.pages = pages;
 	}
@@ -116,6 +118,9 @@ export class ResidentStringStore {
 	 * An externalized value without resident tokens is already the store's own JSON-normalized copy,
 	 * so it is returned as is; copying every entry on every read made each context build copy the
 	 * whole session. Readers must not mutate what they get, as `getEntries()` already documents.
+	 *
+	 * A page token (senpi#3968) is never read here: it goes to `onMissing` like a lost blob, and without one it throws,
+	 * so no synchronous reader can serialize a token in place of the body it stands for.
 	 */
 	materialize<T>(value: T, onMissing?: (id: string) => string | undefined): T {
 		if (typeof value === "object" && value !== null && this.tokenFree.has(value)) return value;
@@ -197,9 +202,10 @@ export class ResidentStringStore {
 		}
 
 		const id = text.slice(RESIDENT_STRING_PREFIX.length);
-		// A page is read back like a blob: transient, never re-entering the resident cache.
-		const paged = this.pages?.read(id);
-		if (paged !== undefined) return paged;
+		if (id.startsWith(PAGE_ID_MARK)) {
+			if (onMissing) return onMissing(id) ?? text;
+			throw new Error("A paged session body can only be read through an awaited SessionManager read (senpi#3968)");
+		}
 		const resident = this.strings.get(id);
 		if (resident !== undefined) {
 			// Map insertion order is the eviction order; a read refreshes recency.

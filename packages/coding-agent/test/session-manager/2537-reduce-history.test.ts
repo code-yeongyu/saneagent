@@ -45,42 +45,42 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 		restoreLoader?.();
 	});
 
-	function expectSameAsEntries(session: SessionManager, reducer: HistoryReducer<string[]>): void {
-		const folded = [...session.reduceHistory(reducer)];
+	async function expectSameAsEntries(session: SessionManager, reducer: HistoryReducer<string[]>): Promise<void> {
+		const folded = [...await session.reduceHistory(reducer)];
 		session.dropMaterializedCaches();
-		expect(folded).toEqual(session.getEntries().map((entry) => entry.id));
+		expect(folded).toEqual((await session.getEntries()).map((entry) => entry.id));
 		session.dropMaterializedCaches();
 	}
 
-	it("matches getEntries() through appends, live compactions, a reopen and a branch to a trimmed entry", () => {
+	it("matches getEntries() through appends, live compactions, a reopen and a branch to a trimmed entry", async () => {
 		const session = SessionManager.create(dir, dir);
 		const reducer = idsReducer();
 		const early = turn(session, 1);
 		turn(session, 2);
-		expectSameAsEntries(session, reducer);
+		await expectSameAsEntries(session, reducer);
 
 		session.appendCompaction("first summary", turn(session, 3), 100);
 		turn(session, 4);
-		expectSameAsEntries(session, reducer);
+		await expectSameAsEntries(session, reducer);
 
 		const kept = turn(session, 5);
 		turn(session, 6);
 		session.appendCompaction("second summary", kept, 100);
 		turn(session, 7);
-		expectSameAsEntries(session, reducer);
+		await expectSameAsEntries(session, reducer);
 
 		const reopened = SessionManager.open(session.getSessionFile()!, dir, dir);
 		const reopenedReducer = idsReducer();
-		expectSameAsEntries(reopened, reopenedReducer);
+		await expectSameAsEntries(reopened, reopenedReducer);
 		turn(reopened, 8);
-		expectSameAsEntries(reopened, reopenedReducer);
+		await expectSameAsEntries(reopened, reopenedReducer);
 
 		reopened.branch(early);
 		turn(reopened, 9);
-		expectSameAsEntries(reopened, reopenedReducer);
+		await expectSameAsEntries(reopened, reopenedReducer);
 	});
 
-	it("reads a compacted session's file once, then folds only appended entries, and holds no history view", () => {
+	it("reads a compacted session's file once, then folds only appended entries, and holds no history view", async () => {
 		const session = SessionManager.create(dir, dir);
 		turn(session, 1);
 		session.appendCompaction("summary", turn(session, 2), 100);
@@ -88,18 +88,18 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 		const reducer = idsReducer();
 		loads = 0;
 
-		session.reduceHistory(reducer);
+		await session.reduceHistory(reducer);
 		for (let n = 3; n <= 6; n++) {
 			turn(session, n);
-			session.reduceHistory(reducer);
+			await session.reduceHistory(reducer);
 		}
 
 		expect(loads).toBe(1);
 		expect(session.holdsMaterializedHistory()).toBe(false);
-		expect(session.reduceHistory(reducer)).toHaveLength(session.getEntryCount());
+		expect(await session.reduceHistory(reducer)).toHaveLength(session.getEntryCount());
 	});
 
-	it("never applies an entry twice after a reducer threw partway through new entries", () => {
+	it("never applies an entry twice after a reducer threw partway through new entries", async () => {
 		const session = SessionManager.create(dir, dir);
 		let armed = false;
 		const reducer: HistoryReducer<string[]> = {
@@ -111,7 +111,7 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 			},
 		};
 		turn(session, 1);
-		session.reduceHistory(reducer);
+		await session.reduceHistory(reducer);
 		turn(session, 2);
 		session.appendCustomEntry("boom");
 
@@ -119,18 +119,18 @@ describe("SessionManager.reduceHistory folds the whole history without a full-hi
 		expect(() => session.reduceHistory(reducer)).toThrow("reducer failed");
 		armed = false;
 
-		expectSameAsEntries(session, reducer);
+		await expectSameAsEntries(session, reducer);
 	});
 
-	it("starts over when the session is replaced", () => {
+	it("starts over when the session is replaced", async () => {
 		const session = SessionManager.create(dir, dir);
 		const reducer = idsReducer();
 		turn(session, 1);
-		expect(session.reduceHistory(reducer)).toHaveLength(3);
+		expect(await session.reduceHistory(reducer)).toHaveLength(3);
 
 		session.newSession();
 		turn(session, 2);
 
-		expectSameAsEntries(session, reducer);
+		await expectSameAsEntries(session, reducer);
 	});
 });
