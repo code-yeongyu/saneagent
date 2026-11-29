@@ -7,7 +7,7 @@ import { type FSWatcher, watch } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { canonicalWatchPath, probeDirectoryOpenable } from "../../../../utils/fs-watch.ts";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import { checkFileOnce } from "./file-monitor-check.ts";
 import { RegistrationGuard } from "./file-monitor-guard.ts";
 import { type FileMonitorRecord, newFileRecord, type RegisterFileMonitorOptions } from "./file-monitor-record.ts";

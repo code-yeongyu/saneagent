@@ -27,6 +27,7 @@ import { isHandoffBusy } from "./handoff-activity.ts";
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionEntry, RpcSessionRegistry } from "./session-registry.ts";
 import { resolveMovedProfile } from "./session-registry-moved-path.ts";
 import { createWorkerCredit } from "./session-worker-credit.ts";
@@ -73,7 +74,7 @@ const { exchange, transfer, post, installTransport, installWriteReservation, dec
 	failWorker,
 );
 // The host's key for the same file, so a deleted directory neither throws here nor misses (senpi#2285).
-installWriteReservation(canonicalSessionPath);
+installWriteReservation((path) => canonicalSessionPath(path, outsideThisMachine));
 
 class WorkerEventWriter extends SessionEventWriter {
 	readonly secrets = new WorkerSecretRoutes(exchange, () => this.currentConnection());
@@ -275,8 +276,15 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 					getDefaultSessionDir(profile.cwd, message.configuration.agentDir),
 					`${new Date().toISOString().replace(/[:.]/g, "-")}_${randomUUID()}.jsonl`,
 				);
-			prepared = { ...message, profile: { ...profile, sessionPath: canonicalSessionPath(path) } };
-			send({ type: "prepared", request: message.request, sessionPath: canonicalSessionPath(path) });
+			prepared = {
+				...message,
+				profile: { ...profile, sessionPath: canonicalSessionPath(path, outsideThisMachine) },
+			};
+			send({
+				type: "prepared",
+				request: message.request,
+				sessionPath: canonicalSessionPath(path, outsideThisMachine),
+			});
 			return;
 		}
 		case "commit": {
