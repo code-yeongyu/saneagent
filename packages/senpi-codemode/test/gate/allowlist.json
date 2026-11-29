@@ -7401,6 +7401,83 @@
 					"reason": "senpi#7681: the codemode bridge requires the session token on every route; this one bearer test became a refusal test per route (/call, /emit, /completion, /permission_check, /kill_guard_check) plus the kill-guard acceptance test listed under additions."
 				}
 			]
+		},
+		"senpi#7790": {
+			"additions": [
+				"legacyContracts/test/config.test.ts/codemode settings uses every documented default when no settings file exists",
+				"legacyContracts/test/config.test.ts/codemode settings reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS",
+				"legacyContracts/test/config.test.ts/codemode settings reads runBudgetSeconds from the settings file, lets SENPI_CODEMODE_RUN_BUDGET_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_RUN_BUDGET_SECONDS",
+				"legacyContracts/test/config.test.ts/codemode settings reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS",
+				"legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes a final declaration without a trailing comment",
+				"legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes a final declaration with a trailing comment"
+			],
+			"reason": "senpi#7790: two test-audit trains (senpi#7741, senpi#7759) merged and deleted tests under packages/senpi-codemode/test without recording it in the gate, so codemode-gate failed on main from 63bf21d7eb on. No prompt cell, schema, invariant or helper changed. The baseline records the six merged contracts and drops the sixteen that no longer exist; each removal names what became of it under changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/bun-skill-contribution.test.ts/bun skill assets ships English-only copy: no Hangul in SKILL.md or any reference",
+					"reason": "senpi#7759 (ff32f86ea9): deleted; it pinned the skill's prose, not a value the loader reads."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings uses taskTools defaults",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings uses statusEvents default true",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults hardLimitSeconds to the bash-parity kill deadline",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads hardLimitSeconds from the settings file",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings lets the environment override beat the settings file hard limit",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings ignores a non-positive or malformed hard limit environment value",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults runBudgetSeconds to five minutes of own execution time",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads runBudgetSeconds from the settings file and lets the environment override it",
+					"reason": "senpi#7741 (a7cde88b80): folded into the runBudgetSeconds row of the settings table (\"reads runBudgetSeconds from the settings file, lets SENPI_CODEMODE_RUN_BUDGET_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_RUN_BUDGET_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults foregroundWindowSeconds to the bash-parity 60s window",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads foregroundWindowSeconds from the settings file",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings lets the environment override beat the settings file foreground window",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings ignores a non-positive or malformed foreground window environment value",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/eval-tool-prompt-runtime.test.ts/createEvalTool prompt runtime line keeps the Bun line without a pointer when no skill is active",
+					"reason": "senpi#7759 (ff32f86ea9): deleted as a duplicate; prompt.test.ts owns the Bun-without-skill runtime line, and the remaining createEvalTool test keeps the runtime and skill-path pass-through."
+				},
+				{
+					"key": "legacyContracts/test/eval-tool-prompt-runtime.test.ts/createEvalTool prompt runtime line keeps the Node.js wording on a node kernel even when a skill path is supplied",
+					"reason": "senpi#7759 (ff32f86ea9): deleted as a duplicate; prompt.test.ts owns the Node.js wording case, and the remaining createEvalTool test keeps the runtime and skill-path pass-through."
+				},
+				{
+					"key": "legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes final declarations identically with and without trailing comments",
+					"reason": "senpi#7741 (39105ec19b): the one test that covered both snippets became two rows of the last-expression table (\"echoes a final declaration without a trailing comment\" and \"echoes a final declaration with a trailing comment\"), same inputs and assertion."
+				}
+			]
 		}
 	}
 }
