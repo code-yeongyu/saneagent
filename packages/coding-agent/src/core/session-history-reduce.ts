@@ -57,6 +57,7 @@ interface LoadFold {
 }
 
 const loadFoldFactories: (() => LoadFold)[] = [];
+const registeredFolds: HistoryReducer<unknown>[] = [];
 
 function loadFold<S>(reducer: HistoryReducer<S>): LoadFold {
 	let state = reducer.initial();
@@ -73,7 +74,10 @@ function loadFold<S>(reducer: HistoryReducer<S>): LoadFold {
  * the load sees every entry with its bodies once, so they answer right after an open without a read of their own.
  */
 export function foldAtLoad<T extends unknown[]>(...reducers: { readonly [K in keyof T]: HistoryReducer<T[K]> }): void {
-	for (const reducer of reducers) loadFoldFactories.push(() => loadFold(reducer));
+	for (const reducer of reducers) {
+		loadFoldFactories.push(() => loadFold(reducer));
+		registeredFolds.push(reducer);
+	}
 }
 
 /** The registered folds for one load; `seed` hands their states to the loaded session's reductions. */
@@ -197,6 +201,21 @@ export class HistoryReductions {
 		} catch (error) {
 			this.reductions.delete(reducer);
 			throw error;
+		}
+	}
+
+	/**
+	 * Brings every registered synchronous fold (`foldAtLoad`) up to date while the whole history is still in memory, so a
+	 * mirror trim does not leave them answerable only by a read (senpi#3968). A reducer that throws is folded again by its
+	 * first awaited read.
+	 */
+	keepRegisteredFolds(): void {
+		for (const reducer of registeredFolds) {
+			try {
+				this.peek(reducer);
+			} catch {
+				// peek dropped its memo; the reducer starts over on its next read.
+			}
 		}
 	}
 

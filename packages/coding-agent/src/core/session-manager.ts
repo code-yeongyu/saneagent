@@ -2608,6 +2608,8 @@ export class SessionManager {
 		const firstKeptIndex = this.fileEntries.findIndex((entry) => entry.id === compaction.firstKeptEntryId);
 		const compactionIndex = this.fileEntries.findIndex((entry) => entry.id === compaction.id);
 		if (firstKeptIndex < 0 || compactionIndex < firstKeptIndex) return;
+		// The synchronous folds catch up before the trim drops entries they have not folded yet (senpi#3968).
+		this.historyReductions.keepRegisteredFolds();
 
 		const verbatimStart = this.fileEntries.length - (this.fullEntryCount - this.verbatimFromCount);
 		const header = this.fileEntries.find((entry) => entry.type === "session");
