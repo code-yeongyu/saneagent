@@ -412,8 +412,8 @@ export function stripAnsi(s) {
 	return s.replace(/\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/[=>]/g, "");
 }
 
-/** Read a JSON file or return a fallback. */
-function readJsonl(text) {
+/** Parse JSONL text; a line that is not JSON becomes `{ __unparsed: line }`. Used by scenarios/ case support. */
+export function readJsonl(text) {
 	return text
 		.split("\n")
 		.map((l) => l.trim())
