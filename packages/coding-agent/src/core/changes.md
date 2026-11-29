@@ -1,3 +1,133 @@
+## 2026-11-29 - Revert: the trust store's directory mode follows the umask again (reverts senpi#7160)
+
+### What changed
+
+- `packages/coding-agent/src/core/trust-manager.ts`: the `mode: 0o700` on the trust store's recursive `mkdirSync` (from #7160) is removed again.
+
+### Why
+
+- Part of the #7160 revert (main's Windows build job red since it).
+
+### Why an extension could not handle it
+
+- The trust store is read before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the two `mkdirSync` lines in `writeTrustFile` and `acquireTrustLockSync`.
+
+## 2026-11-29 - Global default extensions load without an on-disk builtin module (senpi#7782)
+
+### What changed
+
+- `packages/coding-agent/src/core/resource-loader.ts`: `ensureGlobalDefaultExtensions` seeds each default's shim even when the builtin module it names is not on disk. The shim names the builtin's canonical path; the dead-shim removal for engines without on-disk builtins (#2765) is gone with it.
+- `packages/coding-agent/src/core/extensions/generated-default-shim.ts`: `resolveGeneratedDefaultExtensionFactory` returns this process's in-process factory for a generated shim that names a default's builtin path, whether or not that path exists; only a generated shim naming something else and pointing at a missing file is skipped.
+
+### Why
+
+- A compiled engine and the bundle-only npm package (2026.11.29-2/-3) ship no per-file builtin module, so the seed step skipped every default and `diff`, `files`, `prompt-url-widget` and `tps` never loaded there (compiled engines since before 2026.11.23, npm installs since the bundle-only package).
+
+### Why an extension could not handle it
+
+- The global default extensions are seeded and resolved by the resource loader itself before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: `resource-loader.ts` `ensureGlobalDefaultExtensions`; `generated-default-shim.ts` `resolveGeneratedDefaultExtensionFactory`.
+
+## 2026-11-29 - One skill allow-list gate from resources_discover (senpi#7778)
+
+### What changed
+
+- `packages/coding-agent/src/core/skill-allow-list.ts` (new): `narrowSkillAllowList` (intersection of the lists returned) and `allowedSkills` (filter by name).
+- `packages/coding-agent/src/core/resource-loader.ts`: `ResourceExtensionPaths.skillAllowList`; `extendResources` narrows the stored list and reloads the skills; `updateSkillsFromPaths` applies it as the last step over every source; `reload()` clears it.
+- `packages/coding-agent/src/core/agent-session.ts`: `extendResourcesFromExtensions` passes the runner's list to the loader and rebuilds the system prompt when one is set.
+
+### Why
+
+- senpi#7777: an embedder running a narrow assistant needs one gate that lists exactly its skills, whatever contributes them. An extension-contributed skill (codemode's `bun`) had no switch at all.
+
+### Why an extension could not handle it
+
+- An extension can add skill paths but cannot remove another source's skills; the final skill set is assembled only here.
+
+### Expected merge conflict zones
+
+- LOW: the `extendResources` skill branch and the `this.skills =` line of `updateSkillsFromPaths` in `resource-loader.ts`; the destructuring at the top of `extendResourcesFromExtensions` in `agent-session.ts`.
+
+## 2026-11-29 - A run a person started through a session-control delivery stays held after a host restart (senpi#7769)
+
+### What changed
+
+- `packages/coding-agent/src/core/host-restart-continuation.ts`: `restartVerdict()` reads a `session_control_delivery` whose sender is `command_line` or `external` as a person's run start, like a `role: "user"` message. A run it started stays under the interrupted-run hold after a host restart. A delivery from another agent, or one naming no sender, still starts an engine run that continues by itself.
+
+### Why
+
+- senpi#7768: the backward walk stopped only on a user message or a manual-continue type, so a person's delivery (a terminal `thread send`, a connector, a TUI's RPC input) was walked past to `engine-turn-start`. After a crash the run resumed with no new input and called the model again, without the person who started it.
+
+### Why an extension could not handle it
+
+- The restart release and the interrupted-run hold are installed by the session core while it binds, before any extension can act on them.
+
+### Expected merge conflict zones
+
+- LOW: the import line and `restartVerdict()`'s walk in `packages/coding-agent/src/core/host-restart-continuation.ts`.
+
+## 2026-11-26 - A superseded extension compaction reports to its caller (senpi#7482)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: the extension `compact` binding calls the request's `onError` when a newer compaction generation owns the terminal transition, instead of returning with no callback. The newer generation still publishes the only `compaction_end`.
+
+### Why
+
+- The context-reduction handoff stays in flight until its compaction reports. A superseded compaction never reported, so every later turn that needed a handoff was aborted with an empty reply (oh-my-openagent#15026).
+
+### Why an extension could not handle it
+
+- The superseded ending is decided inside the session's compaction ownership, which extensions cannot observe; the callback contract of `ctx.compact` is the session's to keep.
+
+### Expected merge conflict zones
+
+- LOW: the catch block of the extension `compact` binding in `agent-session.ts`.
+
+## 2026-11-22 - Correction: two older entries describe code that has since changed (senpi#3848, senpi#6705)
+
+### What changed
+
+- `packages/coding-agent/src/core/provider-composer.ts`: no code change. Correction to the `hideFreeModels` entry, whose "Why an extension could not handle it" and "Expected merge conflict zones" sections say the `whitelist` / `blacklist` filter runs inside `applyModelsJson()` and name its final `models.filter(...)` as a conflict zone. Since senpi#3829 visibility (`whitelist`, `blacklist`, `hideFreeModels`) is applied once in `composeModelProvider`'s `getAllModels`, after custom-model upserts, extension model replacement and the extension's OAuth `modifyModels`; `applyModelsJson()` no longer filters.
+- `packages/coding-agent/src/core/session-cwd.ts`: no code change. Correction to the senpi#6686 entry, which says the RPC session path "reaches no synchronous filesystem call". `assertSessionCwdExists` still reaches the pre-existing `existsSync` in `getMissingSessionCwdIssue`, which `test/suite/no-sync-in-session-path.baseline.json` records; senpi#6686 added no new synchronous filesystem call to that path.
+
+### Why
+
+- Tracker files resolve to ours on upstream syncs, so a stale location or an overstated guarantee misleads the next sync. Released entries are not edited in place (senpi#3610); this entry supersedes the two statements above.
+
+### Why an extension could not handle it
+
+- Tracker accuracy only; no behavior change.
+
+### Expected merge conflict zones
+
+- LOW: `composeModelProvider`'s `getAllModels` visibility filter in `provider-composer.ts` (the real conflict zone for whitelist / blacklist / hideFreeModels), and `getMissingSessionCwdIssue` in `session-cwd.ts`.
+
+## 2026-11-21 - The trust store creates its directory 0700 whatever the umask (senpi#6560)
+
+### What changed
+
+- `packages/coding-agent/src/core/trust-manager.ts`: `writeTrustFile` and `acquireTrustLockSync` pass `mode: 0o700` to their recursive `mkdirSync` of the trust store's directory (the agent dir). They keep their own `mkdirSync` rather than calling `ensureAgentDir`: both are on the RPC session path, whose synchronous-fs baseline (`test/suite/no-sync-in-session-path.baseline.json`) is shrink-only, and the mode alone already yields 0700 under any umask that leaves the owner bits.
+
+### Why
+
+- The trust lookup can be the first write under a fresh agent dir (`senpi --help` in a project with skills reaches it before `main()`), and under umask 0002 it left the agent dir 0775, which the RPC host then refuses as its key root.
+
+### Why an extension could not handle it
+
+- The trust store is read before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the two `mkdirSync` lines in `writeTrustFile` and `acquireTrustLockSync`.
+
 ## 2026-11-29 - An opened session's history costs memory per entry, short turns included (senpi#7746, senpi#7762)
 
 ### What changed

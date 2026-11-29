@@ -12,6 +12,29 @@
 
 ### Removed
 
+## [2026.11.29-4] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+- `resources_discover` handlers may return `skillAllowList`: only skills with those names are listed, whatever their source, an extension-contributed skill included; several lists narrow ([#7777](https://github.com/code-yeongyu/senpi/issues/7777)).
+
+### Changed
+
+- A loaded session keeps SHA-256 digests of its command list, loaded-surfaces inventory and tool-search documents instead of the serialized lists, about 0.1 MB less per session on a shared host with plugins ([#7772](https://github.com/code-yeongyu/senpi/pull/7772), part of [#7770](https://github.com/code-yeongyu/senpi/issues/7770))
+
+### Fixed
+
+- Under umask 0002 the agent dir is no longer created group-writable, so the RPC host no longer refuses it as a key root ([#6560](https://github.com/code-yeongyu/senpi/issues/6560))
+- An extension compaction that a newer compaction supersedes now reports to its caller through `onError`, so the context-reduction handoff no longer stays in flight and aborts every later turn with an empty reply after a held model switch applies ([#7487](https://github.com/code-yeongyu/senpi/pull/7487))
+- No synchronous filesystem call on the rpc host thread reads a path a tool call or a session supplies: permission decisions, monitor registration, the occupancy sweep and the handoff drain fetch path facts off the thread with a 5 s deadline, and a decision that could not read a fact never allows ([#7574](https://github.com/code-yeongyu/senpi/pull/7574), fixes [#4565](https://github.com/code-yeongyu/senpi/issues/4565))
+- A run a person started by sending a message through session control (`thread send` from a terminal, a connector) no longer resumes by itself after the host crashes; it waits for that person, like a run they started by typing ([#7768](https://github.com/code-yeongyu/senpi/issues/7768)).
+- With `contextFiles.agentDirOnly` on, a Claude-subscription turn no longer loads Claude Code's own user settings (the user's CLAUDE.md, skills and settings) or the home directory's AGENTS.md ([oh-my-openagent#15455](https://github.com/code-yeongyu/oh-my-openagent/issues/15455)).
+- npm installs and compiled binaries load the global default extensions (`diff`, `files`, `prompt-url-widget`, `tps`) again; without an on-disk builtin module they had loaded none of them ([#7782](https://github.com/code-yeongyu/senpi/pull/7782))
+
+### Removed
+
 ## [2026.11.29-3] - 2026-11-29
 
 ### Breaking Changes

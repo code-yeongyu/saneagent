@@ -1,3 +1,22 @@
+## 2026-11-29 - resources_discover may return a skill allow-list (senpi#7778)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ResourcesDiscoverResult.skillAllowList?: readonly string[]`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `emitResourcesDiscover` intersects every returned list and returns it as `skillAllowList` when any handler set one.
+
+### Why
+
+- senpi#7777: the one gate for which skills a session lists, settable by an extension (oh-my-openagent's `enabled_skills`).
+
+### Why an extension could not handle it
+
+- The event result type and its aggregation are the extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: the end of `ResourcesDiscoverResult` in `types.ts`; the accumulator and return of `emitResourcesDiscover` in `runner.ts`.
+
 ## 2026-11-28 - ctx.instructionScope (omo#15455, #7665)
 
 ### What changed
