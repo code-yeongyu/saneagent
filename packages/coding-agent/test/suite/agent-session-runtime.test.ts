@@ -151,8 +151,7 @@ describe("AgentSessionRuntime characterization", () => {
 		}
 		expect(sessionAssistant.usage.cost.total).toBe(0.123);
 
-		const persistedAssistant = runtime.session.sessionManager
-			.getEntries()
+		const persistedAssistant = (await runtime.session.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.map((entry) => entry.message)
 			.find((message) => message.role === "assistant");
@@ -201,9 +200,9 @@ describe("AgentSessionRuntime characterization", () => {
 		expect(runtime.session.sessionFile).toBe(firstSessionFile);
 		// The outgoing session settled before replacement: the interrupted tool
 		// call has a persisted tool result instead of dangling forever.
-		const outgoingEntries = SessionManager.open(outgoingSession.sessionFile!)
-			.getEntries()
-			.filter((entry) => entry.type === "message");
+		const outgoingEntries = (await SessionManager.open(outgoingSession.sessionFile!).getEntries()).filter(
+			(entry) => entry.type === "message",
+		);
 		expect(outgoingEntries.map((entry) => entry.message.role)).toEqual(["user", "assistant", "toolResult"]);
 	});
 
@@ -352,7 +351,7 @@ describe("AgentSessionRuntime characterization", () => {
 
 		events.length = 0;
 		await runtime.session.prompt("hello");
-		const userMessage = runtime.session.getUserMessagesForForking()[0]!;
+		const userMessage = (await runtime.session.getUserMessagesForForking())[0]!;
 		const previousSessionFile = runtime.session.sessionFile;
 
 		const successResult = await runtime.fork(userMessage.entryId);
@@ -708,7 +707,7 @@ describe("AgentSessionRuntime characterization", () => {
 	])("a fork's teardown abort names the replacement ($names) (senpi#3357)", async ({ inMemory }) => {
 		const { runtime } = await createRuntimeForTest(() => {}, { inMemory });
 		await runtime.session.prompt("hello");
-		const userMessage = runtime.session.getUserMessagesForForking()[0]!;
+		const userMessage = (await runtime.session.getUserMessagesForForking())[0]!;
 		const causes: unknown[] = [];
 		const abort = runtime.session.abort.bind(runtime.session);
 		runtime.session.abort = (options) => {

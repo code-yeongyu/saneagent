@@ -80,7 +80,11 @@ function recordingTool(name: string, ledger: string, body: () => Promise<string>
  * Child-side tools: non-barrier calls finish at once; the barrier waits for every sibling to finish,
  * reports, and never returns.
  */
-export function childTools(scenario: KillBarrierScenario, ledger: string, reached: (id: string) => void): AgentTool[] {
+export function childTools(
+	scenario: KillBarrierScenario,
+	ledger: string,
+	reached: (id: string) => Promise<void>,
+): AgentTool[] {
 	const barrier = scenario.calls.find((call) => call.id === scenario.barrierId);
 	if (barrier === undefined) throw new Error(`scenario has no barrier call ${scenario.barrierId}`);
 	const siblings = scenario.calls.filter((call) => call.name !== barrier.name);
@@ -94,7 +98,7 @@ export function childTools(scenario: KillBarrierScenario, ledger: string, reache
 	tools.push(
 		recordingTool(barrier.name, ledger, async () => {
 			await Promise.all(finished.map((deferred) => deferred.promise));
-			reached(barrier.id);
+			await reached(barrier.id);
 			return new Promise<string>(() => {});
 		}),
 	);

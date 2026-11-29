@@ -45,6 +45,7 @@ import { isHostOccupancyWatch } from "./host-observe-request.ts";
 import { createZeroSessionTrim, startHostObservers } from "./host-observers.ts";
 import { HostOccupancyWatch } from "./host-occupancy-watch.ts";
 import { closeHostConnections, type HostConnection } from "./host-shutdown-connections.ts";
+import { endAfterPeerFin, PendingReplies } from "./host-peer-end.ts";
 import { runAsHostGenerationProcess } from "./host-process-role.ts";
 import { createEndpointReservations } from "./host-reservations.ts";
 import { hostChildDrainRequestFile, watchDrainRequest } from "./host-stop-intent.ts";
@@ -59,6 +60,7 @@ import { computeRuntimeBuildId, RUNTIME_IDENTITY_HANDOVER_CAPABILITY } from "./r
 import { type RpcBindingFactory, SessionCommandRouter } from "./session-command-router.ts";
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { RpcSessionRegistry, RpcSessionRegistryError } from "./session-registry.ts";
 import {
 	PUBLIC_SOCKET_IDENTITY_FILE,
@@ -68,6 +70,7 @@ import {
 	waitForSocketIdentityFile,
 } from "./socket-ownership.ts";
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
+import { logListenerLoss } from "./host-listener-log.ts";
 import { formatSocketAddress, listen, resolveSocketPath } from "./host-socket-bind.ts";
 import { socketSink } from "./socket-sink.ts";
 import type { SocketClosingCode } from "./socket-closing.ts";
@@ -571,6 +574,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		}
 		const id = `${routed ? "generation-route" : "socket"}-${++nextConnection}`;
 		const sink = socketSink(socket);
+		const replies = new PendingReplies();
 		writer.registerConnection(id, sink, launchProof === undefined ? {} : { launchProof });
 		occupancy.admit(socket);
 		const detachReader = attachJsonlLineReader(
@@ -583,21 +587,25 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 				// Do not serialize awaited commands: extension_ui_response and other
 				// re-entrant frames must be able to resolve a command already awaiting them.
 				occupancyWatch.begin(id);
-				void writer
-					.withConnection(id, () => handle(line))
-					.catch((cause) => {
-						process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`);
-					})
-					.finally(() => occupancyWatch.end(id));
+				replies.track(
+					writer
+						.withConnection(id, () => handle(line))
+						.catch((cause) => {
+							process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`);
+						})
+						.finally(() => occupancyWatch.end(id)),
+				);
 			},
 			{
 				maxLineLength: MAX_RPC_LINE_CHARACTERS,
 				onOversizedLine: () => {
-					void writer
-						.withConnection(id, () => writer.enqueueControl(parseError(oversizedLineError())))
-						.catch((cause) =>
-							process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`),
-						);
+					replies.track(
+						writer
+							.withConnection(id, () => writer.enqueueControl(parseError(oversizedLineError())))
+							.catch((cause) =>
+								process.stderr.write(`senpi rpc connection ${id} failed: ${errorMessage(cause)}\n`),
+							),
+					);
 				},
 			},
 		);
@@ -624,16 +632,22 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 		connections.set(id, { id, sink, socket, detach, close });
 		socket.once("close", detach);
 		socket.once("error", () => detach());
+		// After the reader's last line: from the FIN on, the peer's extension effects are refused (#4728 owner fence).
+		socket.once("end", () => writer.connectionContext.transportOf(id)?.endEffects());
+		endAfterPeerFin(
+			socket,
+			replies,
+			() => writer.flushConnection(id),
+			() => sink.close?.(),
+		);
 	};
 	const createListener = (): Server => {
-		const listener = createServer((socket) => {
+		// Half-open: `serve()` ends a connection after its peer's FIN itself, once the replies it owes are out.
+		const listener = createServer({ allowHalfOpen: true }, (socket) => {
 			const arrivedBeforeDrain = !draining && !shuttingDown;
 			admit(socket, (stream = socket, proof) => serve(stream, arrivedBeforeDrain, proof));
 		});
-		listener.on("error", (cause) => {
-			if (!shuttingDown) process.stderr.write(`senpi rpc socket listener failed: ${errorMessage(cause)}\n`);
-		});
-		return listener;
+		return logListenerLoss(listener, formatSocketAddress(socketPath), () => shuttingDown);
 	};
 	const server = createListener();
 	// Listeners the hop guard bound after the hop entry vanished (senpi#7452); each still holds its own inode.
@@ -862,7 +876,7 @@ export function hostSessionContext(
 ): SessionContext {
 	const endpoint = supervised === undefined ? socketPath : supervised.publicSocket;
 	if (endpoint === undefined || endpoint.startsWith("\0")) return { host_instance: hostInstanceId() };
-	const directory = canonicalSessionPath(dirname(endpoint));
+	const directory = canonicalSessionPath(dirname(endpoint), outsideThisMachine);
 	return { host_socket: join(directory, basename(endpoint)), host_instance: hostInstanceId() };
 }
 

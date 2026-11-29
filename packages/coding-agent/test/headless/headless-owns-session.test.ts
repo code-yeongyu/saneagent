@@ -21,7 +21,7 @@ describe("headless engine owns its sessions", () => {
 
 			rig.releaseTurn();
 			await reservationStep("headless-turn-finished", turn);
-			expect(SessionManager.open(file).getEntries()).toContainEqual(
+			expect(await SessionManager.open(file).getEntries()).toContainEqual(
 				expect.objectContaining({ type: "custom", customType: OWNED_TURN_ENTRY }),
 			);
 			expect(await rig.openSession("b", file)).toBe(sessionId);

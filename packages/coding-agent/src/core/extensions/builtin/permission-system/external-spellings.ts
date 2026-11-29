@@ -1,6 +1,6 @@
 import { UNMOUNTED_AUTOMOUNT } from "@code-yeongyu/senpi-machine-ops";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
-import { realpathWithoutOpenStrictWith } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenStrictWith } from "../../../../utils/realpath-without-open.ts";
 import { canonicalPathCase, sameLexicalPath } from "./external-pattern.ts";
 import { currentPathFacts } from "./path-facts.ts";
 import type { Rule } from "./types.ts";

@@ -1,7 +1,7 @@
 import type { BigIntStats } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { realpathWithoutOpenWith } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenWith } from "../../../../utils/realpath-without-open.ts";
 import { currentPathFacts } from "./path-facts.ts";
 
 export type AlwaysScope = "file" | "directory";

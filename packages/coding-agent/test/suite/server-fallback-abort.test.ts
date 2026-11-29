@@ -102,9 +102,9 @@ describe("server-side fallback abort routing", () => {
 
 		await harness.session.prompt("audit this");
 
-		const persisted = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
+		const persisted = (await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "message" && entry.message.role === "assistant",
+		);
 		const diagnostics = persisted.at(-1)?.type === "message" ? persisted.at(-1) : undefined;
 		const types =
 			diagnostics?.type === "message" && diagnostics.message.role === "assistant"

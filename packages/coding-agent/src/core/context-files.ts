@@ -6,6 +6,12 @@ import { canonicalizePath, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { findGitPaths } from "./footer-data-provider.ts";
+import {
+	defaultInstructionScope,
+	type InstructionScope,
+	instructionPathKey,
+	instructionWalkStep,
+} from "./instruction-scope.ts";
 
 export interface ContextFile {
 	path: string;
@@ -217,18 +223,24 @@ function applyContextFileLimits(files: ContextFile[], limits: ContextFileLimits)
 	return Object.assign(kept, { diagnostics });
 }
 
-/** Compares files and directories by their real path, ignoring case where the filesystem does (Windows). */
-function pathKey(path: string): string {
-	const real = canonicalizePath(resolvePath(path));
-	return process.platform === "win32" ? real.toLowerCase() : real;
-}
-
+/**
+ * `instructionScope` (omo#15455) bounds the ancestor walk: with `agentDirOnly` the home directory's
+ * file is never read and a walk from inside the home directory stops below it; with `stopAt` the
+ * boundary directory is the last one read. Unset keeps the walk to the filesystem root.
+ */
 export function loadProjectContextFiles(
-	options: { cwd: string; agentDir: string; homeDir?: string } & ContextFileLimits,
+	options: {
+		cwd: string;
+		agentDir: string;
+		homeDir?: string;
+		instructionScope?: InstructionScope;
+	} & ContextFileLimits,
 ): ContextFiles {
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
-	const homeKey = pathKey(options.homeDir ?? homedir());
+	const scope = options.instructionScope ?? defaultInstructionScope(options.homeDir ?? homedir());
+	const homeKey = instructionPathKey(scope.homeDir);
+	const walkStep = instructionWalkStep(scope);
 
 	const contextFiles: ContextFile[] = [];
 	// Real-path keys: a symlinked ancestor file that points at an already loaded file is the same file.
@@ -237,7 +249,7 @@ export function loadProjectContextFiles(
 	const globalContext = loadGlobalContextFile(resolvedAgentDir, options.globalPath);
 	if (globalContext.file) {
 		contextFiles.push({ ...globalContext.file, scope: "user" });
-		seenPaths.add(pathKey(globalContext.file.path));
+		seenPaths.add(instructionPathKey(globalContext.file.path));
 	}
 
 	const ancestorContextFiles: ContextFile[] = [];
@@ -246,16 +258,19 @@ export function loadProjectContextFiles(
 	let currentDir = resolvedCwd;
 
 	while (true) {
+		const step = walkStep(currentDir);
+		if (step === "stop") break;
 		const contextFile = loadContextFileFromDir(currentDir);
 		const isShadowed =
 			shadowedContextFile !== undefined && canonicalizePath(contextFile?.path ?? "") === shadowedContextFile;
-		const contextFileKey = contextFile ? pathKey(contextFile.path) : undefined;
+		const contextFileKey = contextFile ? instructionPathKey(contextFile.path) : undefined;
 		if (contextFile && contextFileKey !== undefined && !isShadowed && !seenPaths.has(contextFileKey)) {
 			ancestorContextFiles.unshift(
-				pathKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
+				instructionPathKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
 			);
 			seenPaths.add(contextFileKey);
 		}
+		if (step === "last") break;
 
 		const parentDir = dirname(currentDir);
 		if (parentDir === currentDir) break;

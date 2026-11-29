@@ -13,7 +13,7 @@ import {
 import type { RouteTable } from "./predecessor-route-table.ts";
 import { isRoutedSessionRow } from "./predecessor-wire.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
-import { canonicalSessionPathAsync } from "./session-path-key.ts";
+import { canonicalSessionPathAsync } from "./session-path-on-this-machine.ts";
 import { SOCKET_HANDSHAKE_TIMEOUT_MS } from "./socket-transport.ts";
 
 /** How long a listing waits for a predecessor's answer: as long as its handshake may take. */

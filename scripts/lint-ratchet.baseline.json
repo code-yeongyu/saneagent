@@ -1031,7 +1031,7 @@
     "typescript/no-explicit-any": 4
   },
   "packages/coding-agent/src/core/session-manager.ts": {
-    "typescript/no-non-null-assertion": 11
+    "typescript/no-non-null-assertion": 8
   },
   "packages/coding-agent/src/core/settings-manager.ts": {
     "typescript/no-non-null-assertion": 3

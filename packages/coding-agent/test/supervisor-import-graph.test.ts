@@ -149,6 +149,12 @@ const STARTUP_EVENT_LEAVES = new Set(
 // all already in the graph. Measured: 80 modules, 7,805 source / 7,638 built bytes, 144 code lines.
 const CHILD_IDENTITY_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-child-identity.js"]);
 
+// oh-my-openagent#14659: a supervisor probes whether its child still answers new connections, so a child that stops
+// answering is reported and refused instead of holding every new client silent. That adds exactly this leaf, importing
+// only node:net and host-lifecycle-policy, host-supervisor-log, internal-channel, jsonl and socket-transport, all
+// already in the graph. Measured: 81 modules, 8,168 source / 7,093 built bytes, 158 code lines.
+const CHILD_HEALTH_LEAVES = new Set(["packages/coding-agent/dist/modes/rpc/host-child-health.js"]);
+
 function loadedModules(entries: readonly { phase: string; url: string }[]): string[] {
 	const repo = `file://${repoRoot}`;
 	return [
@@ -169,8 +175,9 @@ describe("RPC host supervisor import graph", () => {
 		const endpointBindLeaves = modules.filter((url) => ENDPOINT_BIND_LEAVES.has(url)).length;
 		const startupEventLeaves = modules.filter((url) => STARTUP_EVENT_LEAVES.has(url)).length;
 		const childIdentityLeaves = modules.filter((url) => CHILD_IDENTITY_LEAVES.has(url)).length;
+		const childHealthLeaves = modules.filter((url) => CHILD_HEALTH_LEAVES.has(url)).length;
 		console.info(
-			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves}, startup events ${startupEventLeaves}, endpoint bind ${endpointBindLeaves}, child identity ${childIdentityLeaves})`,
+			`supervisor graph: ${modules.length} modules (base ceiling ${SUPERVISOR_MODULE_CEILING}, internal hop ${internalHopLeaves}, public auth ${publicAuthLeaves}, private fd ${privateFdLeaves}, startup events ${startupEventLeaves}, endpoint bind ${endpointBindLeaves}, child identity ${childIdentityLeaves}, child health ${childHealthLeaves})`,
 		);
 
 		const core = modules.filter((url) => url.startsWith("packages/coding-agent/dist/core/"));
@@ -186,7 +193,8 @@ describe("RPC host supervisor import graph", () => {
 				privateFdLeaves -
 				startupEventLeaves -
 				endpointBindLeaves -
-				childIdentityLeaves,
+				childIdentityLeaves -
+				childHealthLeaves,
 		).toBeLessThanOrEqual(SUPERVISOR_MODULE_CEILING);
 	});
 

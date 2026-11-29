@@ -15,19 +15,15 @@ import { approvedStorePath } from "../../../src/core/extensions/builtin/permissi
 import { findMovedPath } from "../../../src/core/extensions/builtin/moved-path-guard/resolve.ts";
 import type { ExtensionContext } from "../../../src/core/extensions/types.ts";
 import { getMissingSessionCwdIssue } from "../../../src/core/session-cwd.ts";
+import { canonicalSessionPath } from "../../../src/modes/rpc/session-path-key.ts";
 import {
 	assertSessionPathsOnThisMachine,
-	canonicalSessionPath,
+	outsideThisMachine,
 	removedSessionDirectories,
-} from "../../../src/modes/rpc/session-path-key.ts";
+} from "../../../src/modes/rpc/session-path-on-this-machine.ts";
 import { findProjectRoot } from "../../../src/core/extensions/builtin/rules/rules/project-root.ts";
 import { resolveMessagePath } from "../../../src/core/message-path-resolution.ts";
-import {
-	canonicalizePath,
-	canonicalizePathStrict,
-	realpathWithoutOpen,
-	realpathWithoutOpenStrict,
-} from "../../../src/utils/paths.ts";
+import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../../../src/utils/realpath-without-open.ts";
 
 // senpi#4565: on macOS a synchronous probe of a path under /home (an autofs trigger) can park the host thread for
 // good. Before the first mount-table read lands, every host-thread probe site must answer such a path from the
@@ -149,7 +145,7 @@ const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) =>
 	],
 	[
 		"session path key (session-path-key.ts canonicalSessionPath)",
-		() => canonicalSessionPath(`${ELSEWHERE}/session.jsonl`),
+		() => canonicalSessionPath(`${ELSEWHERE}/session.jsonl`, outsideThisMachine),
 		(answer) => expect(answer).toBe(`${ELSEWHERE}/session.jsonl`),
 	],
 	[
@@ -190,22 +186,6 @@ const sites: ReadonlyArray<readonly [string, () => unknown, (answer: unknown) =>
 		"a path named in a message (message-path-resolution.ts)",
 		() => resolveMessagePath({ path: `${ELSEWHERE}/notes.md`, cwd: "/tmp" }).status,
 		(answer) => expect(answer).toBe("not_found"),
-	],
-	[
-		"canonicalizePath (utils/paths.ts)",
-		() => canonicalizePath(`${ELSEWHERE}/x`),
-		(answer) => expect(answer).toBe(`${ELSEWHERE}/x`),
-	],
-	[
-		"canonicalizePathStrict refuses with a typed code (utils/paths.ts)",
-		() => {
-			try {
-				return canonicalizePathStrict(`${ELSEWHERE}/x`);
-			} catch (error) {
-				return (error as { code?: string }).code;
-			}
-		},
-		(answer) => expect(answer).toBe("EAUTOMOUNT"),
 	],
 ];
 

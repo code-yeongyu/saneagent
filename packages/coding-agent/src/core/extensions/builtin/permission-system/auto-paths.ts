@@ -1,6 +1,6 @@
 import * as os from "node:os";
 import * as path from "node:path";
-import { realpathWithoutOpenStrictWith } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenStrictWith } from "../../../../utils/realpath-without-open.ts";
 import { isCredentialPath } from "./auto-credentials.ts";
 import { currentPathFacts } from "./path-facts.ts";
 

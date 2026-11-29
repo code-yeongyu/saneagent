@@ -112,6 +112,8 @@ export async function contextHost(
 		additionalProviders?: readonly Provider[];
 		/** Global settings written to `<agentDir>/settings.json` before the host starts. */
 		globalSettings?: Record<string, unknown>;
+		/** Load AGENTS.md / CLAUDE.md context files as a default host does (off: `--no-context-files`). */
+		contextFiles?: boolean;
 		/** Observes the host's telemetry containment last resort instead of exiting (senpi#7446). */
 		onTelemetryContainmentLost?: (sessionId: string) => void;
 	} = {},
@@ -154,7 +156,7 @@ export async function contextHost(
 		"--multi-session",
 		"--no-extensions",
 		"--no-skills",
-		"--no-context-files",
+		...(options.contextFiles === true ? [] : ["--no-context-files"]),
 		"--extension",
 		probe,
 		...(options.browserStateExtension === true ? ["--extension", browserState] : []),
@@ -280,6 +282,12 @@ export async function contextHost(
 			const profile = registry.peek(sessionId)?.profile;
 			if (profile === undefined) throw new Error(`no session ${sessionId}`);
 			return profile;
+		},
+		/** The tools the session's model can call now. */
+		activeTools(sessionId: string): string[] {
+			const session = registry.peek(sessionId)?.runtime?.session;
+			if (session === undefined) throw new Error(`no runtime for ${sessionId}`);
+			return session.getActiveToolNames();
 		},
 		/** The system prompt the session's runtime currently holds. */
 		systemPrompt(sessionId: string): string {

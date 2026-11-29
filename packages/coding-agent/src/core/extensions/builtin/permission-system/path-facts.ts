@@ -1,6 +1,6 @@
 import type { BigIntStats } from "node:fs";
 import { promises as fs } from "node:fs";
-import { type OpenFreeWalkIo, realpathWithoutOpenWith } from "../../../../utils/paths.ts";
+import { type OpenFreeWalkIo, realpathWithoutOpenWith } from "../../../../utils/realpath-without-open.ts";
 import {
 	automountTriggerPathSync,
 	RESOLUTION_TIMED_OUT,

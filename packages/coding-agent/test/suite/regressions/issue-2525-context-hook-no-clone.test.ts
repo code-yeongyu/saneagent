@@ -34,7 +34,7 @@ interface SeededTranscript {
 // speculative) stands down, while the context pipeline's emergency prune engages
 // past 95% of the 200k prompt window. Every seeded string stays under the
 // resident-store tokenization floor so idle externalization is a no-op.
-function seedTranscript(harness: Harness): SeededTranscript {
+async function seedTranscript(harness: Harness): Promise<SeededTranscript> {
 	const base = 1_700_000_000_000;
 	for (let index = 0; index < FILLER_USERS; index += 1) {
 		harness.sessionManager.appendMessage({
@@ -75,7 +75,7 @@ function seedTranscript(harness: Harness): SeededTranscript {
 	const anchorMessage = fauxAssistantMessage(prose(200), { stopReason: "stop", timestamp: nextTimestamp() });
 	const tail = [dangling, orphanResult, bigCall, bigResult, anchorMessage];
 	for (const message of tail) harness.sessionManager.appendMessage(message);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const anchor = harness.session.agent.state.messages.at(-1);
 	if (!anchor) throw new Error("seeded transcript is empty");
 	return { anchor };
@@ -150,7 +150,7 @@ describe("issue #2525: context hooks share an uncloned transcript with declared 
 		await harness.session.bindExtensions({});
 		const extensionErrors: ExtensionError[] = [];
 		harness.getExtensionRunner().onError((error) => extensionErrors.push(error));
-		const { anchor } = seedTranscript(harness);
+		const { anchor } = await seedTranscript(harness);
 		const seeded = [...harness.session.agent.state.messages];
 		const snapshotsBefore = seeded.map((message) => JSON.stringify(message));
 		for (const message of seeded) deepFreeze(message);
@@ -206,7 +206,7 @@ describe("issue #2525: context hooks share an uncloned transcript with declared 
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		const { anchor } = seedTranscript(harness);
+		const { anchor } = await seedTranscript(harness);
 		// When the turn runs
 		await runToOk(harness);
 

@@ -1,6 +1,6 @@
 import { UNMOUNTED_AUTOMOUNT } from "@code-yeongyu/senpi-machine-ops";
 import { dirname, resolve } from "node:path";
-import { realpathWithoutOpenWith } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenWith } from "../../../../utils/realpath-without-open.ts";
 import { resolveToCwd } from "../../../tools/path-utils.ts";
 import type { ToolInfo } from "../../types.ts";
 import { extractPatchedPaths } from "../gpt-apply-patch/index.ts";

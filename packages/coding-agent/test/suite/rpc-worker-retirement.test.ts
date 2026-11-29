@@ -51,7 +51,7 @@ it("parks a completed detached worker on the next sweep and reopens its durable 
 	const resumed = opened(await rig.open("resume", { cwd: dir, sessionPath: first.state.sessionFile }), 1);
 	expect(resumed.sessionId).not.toBe(first.sessionId);
 	expect(resumed.state.sessionId).toBe(first.state.sessionId);
-	expect(rig.registry.peek(resumed.sessionId)?.runtime?.session.sessionManager.getEntries()).toContainEqual(
+	expect(await rig.registry.peek(resumed.sessionId)?.runtime?.session.sessionManager.getEntries()).toContainEqual(
 		expect.objectContaining({ type: "message", message: expect.objectContaining({ role: "assistant" }) }),
 	);
 });

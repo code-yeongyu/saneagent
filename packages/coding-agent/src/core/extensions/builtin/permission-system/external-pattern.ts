@@ -1,6 +1,6 @@
 import type { BigIntStats } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
-import { realpathWithoutOpenWith } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenWith } from "../../../../utils/realpath-without-open.ts";
 import { currentPathFacts } from "./path-facts.ts";
 import { Wildcard } from "./wildcard.ts";
 
