@@ -2,16 +2,17 @@ import type { CustomMessage } from "./messages.ts";
 
 export const STOP_RESUME_CUSTOM_TYPE = "session-resumed";
 
-const BEFORE_REPEATING =
+/** What a resume the user may not have seen asks before any cut-off call is repeated (senpi#7689). */
+export const RESUME_REPEAT_RULE =
 	"Report what was cut off, then apply this session's own rules before repeating anything: when they do not settle it, " +
 	"repeat only calls that read, and ask the user before repeating any call that writes, sends, spends or changes " +
 	"anything outside your own working directory.";
 
 const DIRECTIVE =
 	"<system-reminder>The user stopped the previous turn and has now resumed. Tool calls that the Stop interrupted show " +
-	"an aborted result; they were not re-run and their side effects may be partial. " +
-	BEFORE_REPEATING +
-	"</system-reminder>";
+	"an aborted result; they were not re-run and their side effects may be partial. Before repeating an aborted call " +
+	"that writes, sends, spends or changes anything outside your working directory, check what it already did. Then " +
+	"continue the work.</system-reminder>";
 
 /** What a Resume continues: a person's Stop, an interrupted run, or a session the engine-turn cap paused (senpi#7138). */
 export type ResumeCause = "stop" | "interrupted" | "engine_turn_cap";
@@ -39,10 +40,10 @@ export function stopResumeDirective(
 		return {
 			customType: STOP_RESUME_CUSTOM_TYPE,
 			content:
-				"<system-reminder>The previous run was interrupted (a restart or a crash), and the session resumed without the " +
-				"user asking for it. Interrupted tool calls show an aborted result; they were not re-run and their side effects " +
-				"may be partial. If a message from the user follows, read it first. " +
-				BEFORE_REPEATING +
+				"<system-reminder>The previous run was interrupted (a restart or a crash) and has now resumed. Interrupted " +
+				"tool calls show an aborted result; they were not re-run and their side effects may be partial. If a message " +
+				"from the user follows, read it first. " +
+				RESUME_REPEAT_RULE +
 				"</system-reminder>",
 			display: false,
 			details: { resumeCause: cause },

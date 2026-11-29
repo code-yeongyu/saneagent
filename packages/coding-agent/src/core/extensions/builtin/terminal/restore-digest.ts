@@ -143,7 +143,7 @@ export function createDigestSlot(): DigestSlot {
 }
 
 /** What an actionable digest adds for the model: the turn it starts has nobody to ask, so it reports and waits. */
-const UNATTENDED_RESTORE_REMINDER =
+export const UNATTENDED_RESTORE_REMINDER =
 	"<system-reminder>This turn started by itself after a restart; nobody asked for it. Tell the user what was lost or " +
 	"is still running, then wait for them: in this turn, do not repeat, restart or start any command, file change, " +
 	"message or other call with side effects.</system-reminder>";
