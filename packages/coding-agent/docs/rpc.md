@@ -3202,7 +3202,7 @@ the named file or directory rather than treating the error as an absent marker. 
 for any other write error. The marker is not a boundary against another process running as the same
 user: that process can write or remove it.
 
-#### Retiring a file-only session by id (`retire_session`)
+#### retire_session
 
 `retire_session { durableSessionId }` retires a session this host holds only as a file, without opening it, so a
 controller on another device can retire a thread nothing runs. It has the authority of `close_session` (method class
