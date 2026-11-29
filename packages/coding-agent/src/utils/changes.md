@@ -1,5 +1,23 @@
 # changes
 
+## 2026-11-29 - The open-free walk takes injected lstat/readlink (senpi#4565, senpi#7574)
+
+### What changed
+
+- `packages/coding-agent/src/utils/realpath-without-open.ts`: `realpathWithoutOpenWith` / `realpathWithoutOpenStrictWith` walk over an injected `OpenFreeWalkIo`; `realpathWithoutOpen` / `realpathWithoutOpenStrict` keep the synchronous calls inline in their own bodies, so the no-sync audits still see every caller that makes them. `canonicalizePath` in `utils/paths.ts` is unchanged: the lifecycle supervisor loads `paths.ts`, its module budget has no room for the automount gate, and its conversion is tracked in senpi#7561.
+
+### Why
+
+- The permission decision and the monitor registration resolve caller paths on the host thread; they now walk over facts fetched off it (senpi#4565).
+
+### Why an extension could not handle it
+
+- The walker is a shared utility called from core and builtin code.
+
+### Expected merge conflict zones
+
+- LOW: `realpath-without-open.ts`, `resolveWithoutOpen`'s signature.
+
 ## 2026-11-27 - The open-free walk stops at an unmounted automount (senpi#4565, senpi#7557)
 
 ### What changed

@@ -1,3 +1,22 @@
+## 2026-11-29 - Packed and compiled checks for the global default extensions (senpi#7782)
+
+### What changed
+
+- `scripts/packed-global-default-extensions.test.ts`: packs the package as npm publishes it, installs it into a temp root and asserts under node and bun that the resource loader registers all four defaults.
+- `scripts/compiled-global-default-extensions.test.ts`: builds the host's release binary and asserts that it seeds all four default shims and lists the `/diff` and `/files` commands.
+
+### Why
+
+- senpi's own checks ran from a checkout, where the per-file builtins exist, so neither the npm package nor the compiled binary losing the defaults was visible.
+
+### Why an extension could not handle it
+
+- Release packaging is not reachable from an extension.
+
+### Expected merge conflict zones
+
+- LOW: new files only.
+
 ## 2026-11-28 - The bundle build reads each export's module from its declaration; the senpi pack ships one copy (senpi#7659)
 
 ### What changed
