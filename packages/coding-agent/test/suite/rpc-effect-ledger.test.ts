@@ -57,10 +57,13 @@ describe("RPC effect ledger", () => {
 		const entered = holdUntilAborted(fixture);
 		await rpc.send({ type: "prompt", message: "hold" });
 		await entered;
-		const statesAtAbort: string[][] = [];
+		// The abort stays synchronous, as the agent's is: the read of the recorded states starts before the agent aborts.
+		// Only the first abort is recorded, so the one teardown sends leaves no read behind.
+		const statesAtAbort: Promise<string[]>[] = [];
 		const agentAbort = fixture.session.agent.abort.bind(fixture.session.agent);
-		fixture.session.agent.abort = async () => {
-			statesAtAbort.push((await effectEntries(fixture, "a1")).map((entry) => entry.state));
+		fixture.session.agent.abort = () => {
+			if (statesAtAbort.length === 0)
+				statesAtAbort.push(effectEntries(fixture, "a1").then((entries) => entries.map((entry) => entry.state)));
 			agentAbort();
 		};
 		const idle = nextIdle(fixture);
@@ -70,7 +73,7 @@ describe("RPC effect ledger", () => {
 		await idle;
 
 		// Then
-		expect(statesAtAbort[0]).toEqual(["accepted"]);
+		expect(await statesAtAbort[0]).toEqual(["accepted"]);
 		expect(response).toMatchObject({ success: true, data: { effectId: "a1", state: "applied" } });
 		expect((await effectEntries(fixture, "a1")).map((entry) => entry.state)).toEqual(["accepted", "applied", "done"]);
 		const status = (await rpc.send({ type: "get_effect_status", effectId: "a1" })) as Wire;
