@@ -12,7 +12,7 @@ export type Opened = { sessionId: string; state: { sessionFile: string } };
 export const NO_ID = "00000000-0000-7000-8000-000000000000";
 /** Host commands carry no `sessionId` routing envelope; every other method is routed to the fresh session. */
 const HOST_METHODS = new Set(
-	"get_protocol_info open_session park_session claim_session close_session release_session unload_session detach_connection get_subscription_limits list_sessions find_session subscribe_sessions unsubscribe_sessions set_session_context warm attach_session release_attachment reclaim_session move_session list_hands select_hand".split(
+	"get_protocol_info open_session park_session claim_session close_session release_session unload_session detach_connection get_subscription_limits list_sessions find_session subscribe_sessions unsubscribe_sessions set_session_context set_telemetry_consent warm attach_session release_attachment reclaim_session move_session list_hands select_hand".split(
 		" ",
 	),
 );
@@ -40,6 +40,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	unsubscribe_sessions:
 		'{"subscriptionId":"$NO"} => no:unknown_subscription:unknown_subscription: this connection holds no subscription with that id',
 	set_session_context: '{"sessionId":"$SID","patch":{"lane":"x14"}} => ok{context}',
+	set_telemetry_consent: '{"sessionId":"$SID","consent":"declined"} => ok',
 	warm: "ok{state}",
 	park_session: '{"cwd":"$TMP","context":{"role":"speculative"}} => ok{state}',
 	claim_session: '{"cwd":"$TMP","context":{"role":"missing"}} => ok{claimed}',
@@ -81,7 +82,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	new_session: "ok{cancelled}",
 	wake: "ok{admitted}",
 	admit_external_message:
-		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,turnId}',
+		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,queuePosition,turnId}',
 	get_state:
 		"ok{answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,thinkingLevel,thinkingLevelSource,usageTotals}",
 	get_snapshot: '{"tail":0} => ok{entries,history_truncated,markerId,next_before,state}',

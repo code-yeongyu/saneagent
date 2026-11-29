@@ -40,7 +40,7 @@ export function isLocalMessagePath(path: string, platform: NodeJS.Platform = pro
 /** The project root a session's relative paths fall back to, or undefined when there is none. */
 export function messagePathProjectRoot(cwd: string): string | undefined {
 	const home = resolve(homedir());
-	const candidate = findProjectRoot(cwd, [".git"]) ?? findProjectRoot(cwd) ?? undefined;
+	const candidate = findProjectRoot(cwd, { markers: [".git"] }) ?? findProjectRoot(cwd) ?? undefined;
 	return candidate === undefined || resolve(candidate) === home ? undefined : candidate;
 }
 

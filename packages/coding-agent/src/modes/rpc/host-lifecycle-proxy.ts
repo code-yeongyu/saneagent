@@ -10,8 +10,8 @@ import type { HostAdmission } from "./host-admission.ts";
 import { proxyWithAdmission } from "./host-admission-proxy.ts";
 import type { ClientOccupancy } from "./host-client-occupancy.ts";
 import { listen as bindOwnedSocket } from "./host-socket-bind.ts";
-import { connectInternalConnection } from "./internal-channel.ts";
 import { errorMessage, supervisorLog } from "./host-supervisor-log.ts";
+import { connectInternalConnection } from "./internal-channel.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
 import { PublicRpcConnection } from "./rpc-public-auth.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
@@ -47,7 +47,7 @@ export interface PublicProxyOptions {
 
 export function createPublicProxy(options: PublicProxyOptions): Server {
 	const { internalSocket, internalSecret, publicSecret, clients } = options;
-	// Each public client the host's own listener refuses is reset; say so once per outage, not once per client (omo#14725).
+	// Every client is refused while the host is unreachable; the supervisor says so once per outage, not once per client.
 	let refused = 0;
 	// Half-open: the proxy ends a client after the host side ended, so a reply still in flight at the client's FIN is
 	// delivered (proxyWithAdmission bounds that wait).
@@ -76,12 +76,12 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 			client.once("close", detach);
 			client.once("error", detach);
 			try {
-				// Both hop kinds settle on the connection's real outcome, so a refusal of either reaches the catch below.
+				// Both hop kinds settle on the connection's real outcome, so a failure of either reaches the catch below.
 				const hop =
 					internal && options.internalKey
 						? await connectInternalConnection(internal, options.internalKey)
 						: internal && (await connected(internal));
-				if (refused > 0) supervisorLog(`host child accepts connections again after refusing ${refused}`);
+				if (refused > 0) supervisorLog(`connections to the host succeed again after ${refused} failed`);
 				refused = 0;
 				if (client.destroyed) {
 					hop?.destroy();
@@ -91,12 +91,19 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 				// An authenticated endpoint resumes the client itself once its key record is published.
 				if (!auth) client.resume();
 			} catch (cause) {
-				// A client that left first ended this hop itself: that is no refusal.
-				if (!client.destroyed && refused++ === 0)
+				// The client never reached the host: say why, on stderr and to the client, instead of a bare reset (senpi#7388).
+				internal?.destroy();
+				const detail = errorMessage(cause);
+				if (refused++ === 0) {
 					supervisorLog(
-						`host child refused a client connection on ${internalSocket} (${errorMessage(cause)}); resetting public connections until it accepts again`,
+						`connection to the host failed: ${detail}; refusing clients with host_unavailable until it succeeds again`,
 					);
-				detach();
+				}
+				if (client.destroyed || !client.writable) return detach();
+				// Refused, not attached: this connection can never reach the host, so it does not hold its idle exit (senpi#7425).
+				clients.refuse(client);
+				proxyWithAdmission(client, undefined, options.admission, auth, false, detail);
+				if (!auth) client.resume();
 			}
 		};
 		if (publicSecret) authenticateSocket(client, publicSecret, () => void accept());

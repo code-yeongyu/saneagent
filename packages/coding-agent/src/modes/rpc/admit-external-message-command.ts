@@ -11,7 +11,8 @@
  * runs first, and an id the transcript already holds is answered `already_admitted` after a restart too.
  */
 import type { AgentSession } from "../../core/agent-session.ts";
-import { writtenDeliveryIds } from "../../core/external-admission.ts";
+import { writtenDeliveryIds } from "../../core/delivery-ids.ts";
+import { MAX_HELD_PEER_DELIVERIES } from "../../core/engine-turn-hold-notices.ts";
 import type { ConnectionOrigin, InputTurnMark } from "../../core/turn-origin.ts";
 import type { RpcAdmitExternalMessageCommand, RpcAdmitExternalMessageReply } from "./admit-external-message-wire.ts";
 import { admitInputChain, type ChainRefusal } from "./chain-admission.ts";
@@ -34,6 +35,7 @@ export type AdmitExternalMessageAnswer =
 type AdmittingSession = Pick<AgentSession, "externalAdmission" | "sessionManager" | "settingsManager">;
 
 const SENDER_NOT_ALLOWED = "sender_not_allowed";
+const HELD_DELIVERIES_FULL = "held_deliveries_full";
 const DELEGATED_ORIGIN_UNKNOWN = "delegated_origin_unknown";
 const CANONICAL_TURN_ID = /^(0|[1-9]\d{0,15})$/;
 
@@ -83,8 +85,19 @@ export function admitExternalMessage(
 		data: { kind, turnId: String(epoch) },
 	});
 	const id = ledgerId(command.deliveryId, origin);
-	if (session.sessionManager.reduceHistory(writtenDeliveryIds).has(id))
-		return answer("already_admitted", admission.turnEpoch);
+	// A resend of a written id, a held notice's included (senpi#7588), still answers its own place while it waits (senpi#7590).
+	if (session.sessionManager.reduceHistory(writtenDeliveryIds).has(id)) {
+		const { queue_position, hold } = admission.position(id);
+		return {
+			ok: true,
+			data: {
+				kind: "already_admitted",
+				turnId: String(admission.turnEpoch),
+				queuePosition: queue_position,
+				...(hold && { hold }),
+			},
+		};
+	}
 	const expected = command.expectedTurnId;
 	if (expected !== undefined && !CANONICAL_TURN_ID.test(expected)) return answer("turn_conflict", admission.turnEpoch);
 	const displayText = command.displayText ?? (origin === undefined ? undefined : command.text);
@@ -104,6 +117,25 @@ export function admitExternalMessage(
 			turnMark: deliveryTurnMark(command, peer),
 		},
 	);
-	if (result.holds === undefined) return answer(result.kind, result.turn_epoch);
-	return { ok: true, data: { kind: result.kind, turnId: String(result.turn_epoch), holds: [...result.holds] } };
+	// Nothing was written past the cap, so the sender keeps the delivery (senpi#7588); the admission decides it for every
+	// entry point (senpi#7628), and the wire answers it as the refusal it has always been.
+	if (result.kind === "held_deliveries_full")
+		return {
+			ok: false,
+			refusal: {
+				message: `${HELD_DELIVERIES_FULL}: the session already holds ${MAX_HELD_PEER_DELIVERIES} peer deliveries while paused; resume it first`,
+				errorCode: HELD_DELIVERIES_FULL,
+			},
+		};
+	return {
+		ok: true,
+		data: {
+			kind: result.kind,
+			turnId: String(result.turn_epoch),
+			...(result.queue_position !== undefined && { queuePosition: result.queue_position }),
+			...(result.hold && { hold: result.hold }),
+			...(result.holds === undefined ? {} : { holds: [...result.holds] }),
+			...(result.engine_turn_cap === undefined ? {} : { engineTurnCap: result.engine_turn_cap }),
+		},
+	};
 }

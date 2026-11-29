@@ -38,6 +38,11 @@ import {
 	RETAIN_ON_DISCONNECT_CAPABILITY,
 	RETRY_FALLBACK_PROFILE_CAPABILITY,
 	SESSION_CONTEXT_CAPABILITY,
+	SESSION_PERSONA_CAPABILITY,
+	SESSION_PERSISTENCE_NONE_CAPABILITY,
+	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
+	SESSION_RETIREMENT_CAPABILITY,
+	TELEMETRY_CONSENT_CAPABILITY,
 	SESSION_ENV_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
 	SESSION_KIND_CAPABILITY,
@@ -133,6 +138,8 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_MODEL_SCOPE_CAPABILITY,
 			// Both shared runtimes dispatch through the active session-writing holder guard.
 			SESSION_HELD_CAPABILITY,
+			"session_row_hold",
+			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
 			ATTENDED_CAPABILITY,
 			// `get_state`/`get_entries` marked `observe` never attach, and history reads page backward too (senpi#4267).
@@ -204,6 +211,15 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_ENV_CAPABILITY,
 			// Each session's fallback chain is its own in-memory settings override, never the host's file.
 			RETRY_FALLBACK_PROFILE_CAPABILITY,
+			// Each session's instructions and tool policy narrow its own runtime, held on its launch profile (omo#13057).
+			SESSION_PERSONA_CAPABILITY,
+			// A session can be opened in memory only: no file, no record, gone with its last attachment (senpi#7567).
+			SESSION_PERSISTENCE_NONE_CAPABILITY,
+			// A no-tools session's `bash` is refused with `tools_disabled`, not only hidden from its model (senpi#7567).
+			SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
+			SESSION_RETIREMENT_CAPABILITY,
+			// Each session's telemetry is decided from the host's setting and its own callers' answers (senpi#7446).
+			TELEMETRY_CONSENT_CAPABILITY,
 			ACCEPT_EDITS_PERMISSION_PRESET_CAPABILITY,
 			AUTO_PERMISSION_PRESET_CAPABILITY,
 			// Only an in-process runtime shares the loop a warm loads into (senpi#2314).
