@@ -111,7 +111,7 @@ export function darwinPsIdentity(pid: number): Promise<KernelProcessIdentity | u
 }
 
 /** One `ps -o ppid=,stat=,lstart=` line printed under `TZ=UTC`; the start time is read as UTC whatever the reader's zone. */
-export function parseDarwinPsIdentity(stdout: string): KernelProcessIdentity | undefined {
+function parseDarwinPsIdentity(stdout: string): KernelProcessIdentity | undefined {
 	const match = /^\s*(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(stdout);
 	const startedAtMs = match?.[3] === undefined ? Number.NaN : Date.parse(`${match[3]} UTC`);
 	if (match === null || !Number.isFinite(startedAtMs)) return undefined;

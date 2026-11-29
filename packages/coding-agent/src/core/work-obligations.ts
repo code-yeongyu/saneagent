@@ -11,7 +11,7 @@ import {
 
 /** Custody keys the engine opens itself (senpi#3986): queued deliveries and published wake sources. */
 export const ENGINE_DELIVERY_KEY_PREFIX = "delivery:";
-export const WAKE_SOURCE_KEY_PREFIX = "wake-source:";
+const WAKE_SOURCE_KEY_PREFIX = "wake-source:";
 export const ENGINE_CUSTODY_KEY_PREFIXES = [ENGINE_DELIVERY_KEY_PREFIX, WAKE_SOURCE_KEY_PREFIX] as const;
 
 /** Why a delivery ticket may not take a new delivery now (senpi#3864); "admitted" when it may. */

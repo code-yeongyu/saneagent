@@ -203,7 +203,7 @@ async function disposeWithinGrace(
 	);
 }
 
-export function createFinalization(): { promise: Promise<void>; resolve: () => void } {
+function createFinalization(): { promise: Promise<void>; resolve: () => void } {
 	let resolveFinalization: (() => void) | undefined;
 	const promise = new Promise<void>((resolve) => {
 		resolveFinalization = resolve;

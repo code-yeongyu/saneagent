@@ -14,7 +14,7 @@ import { buildWorkstationSection, type WorkstationDialect } from "./workstation.
 
 export { type PromptSurface, type SharedSections, type TerminalOrApp, terminalOrApp } from "./types.ts";
 
-export const PROMPT_SURFACE_ENV_VAR = "SENPI_PROMPT_SURFACE";
+const PROMPT_SURFACE_ENV_VAR = "SENPI_PROMPT_SURFACE";
 
 /** `SENPI_PROMPT_SURFACE=app` or `=chat` selects that surface; unset or any other value is the terminal. */
 export function resolvePromptSurface(env: Readonly<Record<string, string | undefined>>): PromptSurface {

@@ -9,7 +9,7 @@ import type { HookDiagnostic, HookInputWire } from "./types.ts";
 
 export const STOP_STATE_CUSTOM_TYPE = "senpi.hooks.stop-state";
 export const STOP_DIAGNOSTICS_CUSTOM_TYPE = "senpi.hooks.stop-diagnostics";
-export const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
+const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
 
 const STOP_REENTRY_LIMIT = 8;
 

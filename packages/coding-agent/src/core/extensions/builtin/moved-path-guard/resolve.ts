@@ -5,7 +5,7 @@ import { type MovedPath, readJsonFileSync } from "./breadcrumb-trust.ts";
 import { currentPathPlatform, type PathPlatform } from "./path-match.ts";
 import { failedReply, movedPathWalk, type ResolverStep } from "./walk.ts";
 
-export { type MovedPath, movedPathReason } from "./breadcrumb-trust.ts";
+export { type MovedPath } from "./breadcrumb-trust.ts";
 
 /** Realpath of the deepest existing ancestor plus the missing tail, so every spelling of a path compares equal. */
 function canonicalPath(path: string): string {

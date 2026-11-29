@@ -12,7 +12,7 @@ import type { PublishedSessionContext } from "./session-status.ts";
 export type SessionContextValue = string | number | boolean;
 export type SessionContextOverlay = Readonly<Record<string, SessionContextValue | null>>;
 
-export const SESSION_CONTEXT_PATCH_LIMITS = {
+const SESSION_CONTEXT_PATCH_LIMITS = {
 	keyPattern: /^[a-z][a-z0-9_]{0,63}$/,
 	valueChars: 256,
 	overlayBytes: 4_096,
@@ -24,7 +24,7 @@ export const SESSION_CONTEXT_PATCH_LIMITS = {
  * letting a patch rewrite it would let any attached client re-parent a session in every
  * supervisor's `childrenOf` view without the subscribers ever being told.
  */
-export const RESERVED_SESSION_CONTEXT_KEYS: ReadonlySet<string> = new Set([
+const RESERVED_SESSION_CONTEXT_KEYS: ReadonlySet<string> = new Set([
 	"host_socket",
 	"host_instance",
 	"shard_key",

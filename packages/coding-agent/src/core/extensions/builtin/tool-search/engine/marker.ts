@@ -28,7 +28,7 @@ export type RegistrationIdentityInput =
  * supply this value: it binds an activation marker to the canonical owner and
  * tool name selected by the current registry generation.
  */
-export function deriveRegistrationId(input: RegistrationIdentityInput): string {
+function deriveRegistrationId(input: RegistrationIdentityInput): string {
 	if (input.source === "mcp") return `mcp\0${input.server}\0${input.name}`;
 	return `${input.sourceInfo.resolvedPath ?? input.sourceInfo.path}\0${input.name}`;
 }

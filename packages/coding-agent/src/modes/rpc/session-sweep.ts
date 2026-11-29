@@ -16,7 +16,7 @@ export interface SweepVerdicts {
  * park it: a disconnect that overlaps a sweep is a client about to come back,
  * and re-opening its runtime cold is the expensive path.
  */
-export const DETACHED_RETIREMENT_GRACE_MS = 5_000;
+const DETACHED_RETIREMENT_GRACE_MS = 5_000;
 
 /**
  * One occupancy sweep's decisions. "Idle" is the COMPLETE session-owned activity contract

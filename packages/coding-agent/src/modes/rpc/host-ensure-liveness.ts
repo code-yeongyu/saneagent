@@ -66,7 +66,7 @@ async function publicEntryCanBeLost(socket: string): Promise<boolean> {
 }
 
 /** The registration's own account of the generation: its record also stores the build and launch profile. */
-export async function readHostHolder(paths: HostDaemonPaths, registered: RegisteredHost): Promise<HostHolder> {
+async function readHostHolder(paths: HostDaemonPaths, registered: RegisteredHost): Promise<HostHolder> {
 	const record = parseJson(await readFileOrUndefined(generationPaths(paths, registered.instanceId).pidFile)) ?? {};
 	return {
 		pid: registered.record.pid,

@@ -5,7 +5,7 @@ import { type GrammarResolver, resolveGrammarPath, resolveRuntimePath } from "./
 import { foldRangesFromSyntax, type SyntaxNode, type TreeSitterLanguage } from "./syntax.ts";
 
 /** A structural read must never outlast this budget: an exhausted parse falls back, it does not stall. */
-export const TREE_SITTER_PARSE_BUDGET_MS = 250;
+const TREE_SITTER_PARSE_BUDGET_MS = 250;
 export const TREE_SITTER_FOLDER_ID = "tree-sitter-wasm";
 export const TREE_SITTER_FOLDER_VERSION = "1";
 

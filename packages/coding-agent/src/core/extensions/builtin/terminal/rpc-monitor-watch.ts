@@ -19,7 +19,7 @@ import {
 } from "./rpc-monitor-targets.ts";
 import { currentRpcRemoteSource, type RpcRemoteSource } from "./rpc-remote-source.ts";
 
-export const RPC_RESCAN_MS = 30_000;
+const RPC_RESCAN_MS = 30_000;
 
 /** What a restore compares against: each endpoint's host identity and each session's last status. */
 export interface RpcMonitorCheckpoint {

@@ -35,7 +35,7 @@ export interface BundledBunHost {
 /** Bun's embedded filesystem root: `/$bunfs/` on POSIX, `<drive>:\~BUN\` on Windows. */
 const EMBEDDED_ENTRY = /^(?:\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/;
 
-export function isCompiledBunExecutable(main: string | undefined): boolean {
+function isCompiledBunExecutable(main: string | undefined): boolean {
 	return main !== undefined && EMBEDDED_ENTRY.test(main);
 }
 

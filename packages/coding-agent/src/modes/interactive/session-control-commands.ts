@@ -66,7 +66,7 @@ export interface ControlCommandContext {
 	readonly attachments: ControlAttachments;
 }
 
-export const TUI_CONTROL_CAPABILITY = "tui_control";
+const TUI_CONTROL_CAPABILITY = "tui_control";
 
 const TUI_CONTROL_COMMANDS = [
 	"get_protocol_info",

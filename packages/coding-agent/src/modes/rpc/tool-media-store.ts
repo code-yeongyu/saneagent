@@ -30,7 +30,7 @@ export interface ToolMediaScope {
 }
 
 export const MAX_TOOL_IMAGE_BYTES = 20 * 1024 * 1024;
-export const MAX_SESSION_MEDIA_BYTES = 256 * 1024 * 1024;
+const MAX_SESSION_MEDIA_BYTES = 256 * 1024 * 1024;
 
 export interface ToolMediaLimits {
 	readonly perImage: number;

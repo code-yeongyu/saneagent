@@ -73,7 +73,6 @@ export {
 export {
 	DEFAULT_HANDOFF_GRACE_MS,
 	DEFAULT_HOST_IDLE_EXIT_MS,
-	HANDOFF_GRACE_MS_ENV,
 	HOST_COLD_START_ENV,
 	HOST_IDLE_EXIT_MS_ENV,
 	type HostActivity,
@@ -82,7 +81,6 @@ export {
 	type HostLifecyclePolicyInput,
 	IdleExitDecider,
 	type IdleExitDecision,
-	parseColdStart,
 	parseIdleExitMs,
 	resolveHostPolicy,
 } from "./host-lifecycle-policy.ts";

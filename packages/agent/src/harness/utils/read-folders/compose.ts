@@ -1,7 +1,7 @@
 import type { ReadBraceScan, ReadFolderResult, ReadFoldRange, ReadLineRange } from "./types.ts";
 
 /** Hierarchical omitted interiors from a flat scan. Ambiguous nesting is a parse failure, not a guess. */
-export function hierarchy(ranges: readonly ReadLineRange[]): readonly ReadFoldRange[] | undefined {
+function hierarchy(ranges: readonly ReadLineRange[]): readonly ReadFoldRange[] | undefined {
 	// Builder-owned arrays; no caller-owned ranges are sorted or mutated.
 	type Node = ReadLineRange & { readonly children: Node[] };
 	const roots: Node[] = [];

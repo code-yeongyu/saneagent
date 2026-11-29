@@ -57,12 +57,7 @@ import { allowSummarizationRetry, DEFAULT_SUMMARIZATION_RETRY_POLICY } from "./s
 
 import { extractTaskIntent, resolveInheritedTaskIntent } from "./task-intent.ts";
 
-export {
-	createEmergencyPruneLatch,
-	type EmergencyPruneLatch,
-	hardLimitEmergencyPrune,
-	truncateContextMessages,
-} from "./emergency-prune.ts";
+export { createEmergencyPruneLatch, type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./emergency-prune.ts";
 
 import { computeStructuralYield } from "./yield.ts";
 

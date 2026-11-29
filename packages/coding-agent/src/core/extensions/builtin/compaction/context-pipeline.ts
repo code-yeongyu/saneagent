@@ -11,7 +11,7 @@ import { estimateTotalTokens } from "./overflow-retry.ts";
 import { repairOrphanedToolResults } from "./repair-tool-pairs.ts";
 import { type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./speculative.ts";
 
-export { createContextReductionState, readContextReductionState } from "./context-reduction-state.ts";
+export { readContextReductionState } from "./context-reduction-state.ts";
 
 export function buildCompactionContext(input: {
 	event: ContextEvent;

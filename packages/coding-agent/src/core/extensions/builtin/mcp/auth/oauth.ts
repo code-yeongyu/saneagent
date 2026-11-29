@@ -24,7 +24,7 @@ export interface BeginAuthResult {
 
 // Pre-flight: discover the authorization server and REFUSE (typed) if it does
 // not advertise PKCE S256. Runs before any authorize redirect.
-export async function assertAuthorizable(
+async function assertAuthorizable(
 	provider: McpOAuthProvider,
 	options: OAuthFlowOptions = {},
 ): Promise<OAuthServerInfo> {

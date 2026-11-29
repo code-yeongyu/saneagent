@@ -31,8 +31,8 @@ import { ageOf, readJsonObject, writeJsonAtomic } from "./host-state-json.ts";
 import { supervisorLog } from "./host-supervisor-log.ts";
 
 /** How recent stall evidence keeps an unreachable generation from being replaced. */
-export const STALL_REFUSAL_WINDOW_MS_ENV = "SENPI_RPC_STALL_REFUSAL_MS";
-export const DEFAULT_STALL_REFUSAL_WINDOW_MS = 120_000;
+const STALL_REFUSAL_WINDOW_MS_ENV = "SENPI_RPC_STALL_REFUSAL_MS";
+const DEFAULT_STALL_REFUSAL_WINDOW_MS = 120_000;
 /** How recent stall evidence keeps a graceful stop waiting instead of escalating. */
 export const STOP_STALL_EVIDENCE_MAX_AGE_MS = 60_000;
 /** The longest a graceful stop waits for a stalled child before it escalates to SIGKILL. */
@@ -76,7 +76,7 @@ export function writeHeartbeat(generationDir: string, at: string): Promise<void>
 	return writeJsonAtomic(join(generationDir, "host-alive.json"), { at });
 }
 
-export async function readStallEvidence(generation: HostGenerationPaths): Promise<HostStallEvidence | undefined> {
+async function readStallEvidence(generation: HostGenerationPaths): Promise<HostStallEvidence | undefined> {
 	const raw = await readJsonObject(generation.stalledFile);
 	if (raw === undefined || typeof raw.at !== "string" || typeof raw.driftMs !== "number") return undefined;
 	return {

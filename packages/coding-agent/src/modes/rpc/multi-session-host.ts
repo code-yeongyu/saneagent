@@ -121,14 +121,6 @@ export interface MultiSessionHostOptions {
 	handSelection?: HandSelection;
 }
 
-export {
-	DEFAULT_HOST_EMPTY_EXIT_MS,
-	DEFAULT_SESSION_IDLE_EVICTION_MS,
-	RPC_HOST_EMPTY_EXIT_MS_ENV,
-	RPC_SESSION_IDLE_EVICTION_MS_ENV,
-	resolveHostIdlePolicy,
-} from "./host-idle-policy.ts";
-
 /** Win32 named-pipe close can leave libuv's server callback pending after handles are destroyed. */
 const WINDOWS_SHUTDOWN_HARD_EXIT_MS = 2_000;
 /**

@@ -20,7 +20,7 @@ export const HARNESS_RPC_COMMANDS = Object.freeze([
 
 const KNOWN = new Set(HARNESS_RPC_COMMANDS);
 
-export function connectSocket(socketPath) {
+function connectSocket(socketPath) {
 	return new Promise((resolve, reject) => {
 		const socket = createConnection(socketPath);
 		socket.once("connect", () => resolve(socket));
