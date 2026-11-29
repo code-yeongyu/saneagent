@@ -6,6 +6,7 @@ import {
 } from "../../cli/tool-runtime.ts";
 import { messagePathProjectRoot, resolveMessagePath } from "../../core/message-path-resolution.ts";
 import { startOpenTimer } from "../../core/open-timing.ts";
+import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import { admitExternalMessage } from "./admit-external-message-command.ts";
 import { apiKeyLoginCredential } from "./api-key-login-credential.ts";
 import { verifyApiKeyRegionBaseUrl } from "./verify-api-key-region.ts";
@@ -1209,9 +1210,14 @@ export function createRpcConnectionHandler(
 				await waitForRpcBackpressure();
 			});
 		}
-		// Seals what a previous load left nonterminal before any command can read or replay it.
-		await EffectLedger.forSession(session).ready;
+		// Seals what a previous load left nonterminal; every command that reads or replays a receipt awaits its `ready`.
+		const ledger = EffectLedger.forSession(session);
 		if (deferRefresh) {
+			// A replacement completes in this step, as before its seal read became async (senpi#3968): awaiting the read
+			// here let the new session's startup records reach the client before the replacement's own answer.
+			void ledger.ready.catch((cause: unknown) => {
+				if (!(cause instanceof SessionDisposedError)) outputEvent({ type: "rpc_error", error: String(cause) });
+			});
 			// The subscription is already installed on the replaced session above, so
 			// the deferred refresh only needs its failure reported. Re-installing here
 			// would replay the settings-source selection a second time.
@@ -1223,6 +1229,7 @@ export function createRpcConnectionHandler(
 			);
 			return;
 		}
+		await ledger.ready;
 		const timer = startOpenTimer("rebind");
 		await refresh;
 		timer.mark("bind_extensions");
