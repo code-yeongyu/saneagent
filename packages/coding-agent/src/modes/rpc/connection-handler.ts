@@ -1475,7 +1475,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "append_session_entry": {
-				session.appendSessionEntry(command.entry);
+				await session.appendSessionEntry(command.entry);
 				return success(id, "append_session_entry");
 			}
 
@@ -2050,7 +2050,7 @@ export function createRpcConnectionHandler(
 			// =================================================================
 
 			case "get_session_stats": {
-				const stats = session.getSessionStats();
+				const stats = await session.getSessionStats();
 				return success(id, "get_session_stats", stats);
 			}
 
@@ -2076,7 +2076,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "export_jsonl": {
-				return success(id, "export_jsonl", { path: session.exportToJsonl(command.outputPath) });
+				return success(id, "export_jsonl", { path: await session.exportToJsonl(command.outputPath) });
 			}
 
 			case "switch_session": {
@@ -2195,7 +2195,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_fork_messages": {
-				const messages = session.getUserMessagesForForking();
+				const messages = await session.getUserMessagesForForking();
 				return success(id, "get_fork_messages", { messages });
 			}
 
