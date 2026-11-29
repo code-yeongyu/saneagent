@@ -95,6 +95,16 @@ function reading() {
 	};
 }
 
+/**
+ * Overwrites the native stack the full read ran on. Bun's collector scans the stack conservatively, and a stale slot
+ * left there by the read keeps its result array (every body) alive with no JS reference: a heap snapshot shows it
+ * held only by `<root> --Internal-->`. A host keeps reusing that stack, so the idle reading must not count it.
+ */
+function overwriteStack(depth: number): number {
+	const frame = [depth, depth + 1, depth + 2, depth + 3];
+	return depth === 0 ? frame.length : overwriteStack(depth - 1) + frame.length - 4;
+}
+
 async function child(file: string, idleSeconds: number): Promise<void> {
 	const before = reading();
 	const manager = SessionManager.open(file);
@@ -104,6 +114,7 @@ async function child(file: string, idleSeconds: number): Promise<void> {
 	const stats = manager.getResidentStoreStats();
 	if ((stats.evictedCount ?? 0) > 0 || (stats.pagedCount ?? 0) > 0) manager.dropMaterializedCaches();
 	await sleep(idleSeconds * 1000);
+	overwriteStack(5000);
 	const afterIdle = reading();
 	// Keeps the session reachable through every reading, so nothing measured is collectable.
 	if (manager.getEntries().length !== entries) throw new Error("the session changed while idle");
