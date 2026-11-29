@@ -206,12 +206,12 @@ export function historyStub<T extends FileEntry>(entry: T, token: string, index:
 /**
  * The entry a skeleton stands for: its line as the file holds it, with the skeleton's top-level scalars on top. Those
  * are the mirror's structure (a trim may have moved an entry's parent) and win; everything nested comes from the line.
+ * `line` is the read's own parse of the line and becomes the entry.
  */
 export function overlaySkeleton<T extends FileEntry>(skeleton: T, line: FileEntry, token: string): T {
-	const entry: Json = { ...line };
 	for (const [key, value] of Object.entries(skeleton)) {
 		if (key !== SKELETON_PAGE_KEY && key !== SKELETON_LINE_KEY && value !== token && !isObject(value))
-			entry[key] = value;
+			Reflect.set(line, key, value);
 	}
-	return entry as T;
+	return line as T;
 }
