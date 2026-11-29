@@ -187,6 +187,7 @@ describe("a host's handover-parked watch and its own parks (senpi#3485)", () => 
 			sessionPath: inherited,
 			retainOnDisconnect: true,
 			parkedBy: "predecessor",
+			live: true,
 		});
 		const opened: string[] = [];
 
@@ -199,6 +200,7 @@ describe("a host's handover-parked watch and its own parks (senpi#3485)", () => 
 						sessionPath: late,
 						retainOnDisconnect: true,
 						parkedBy: "predecessor",
+						live: true,
 					});
 			},
 			agentDir,
