@@ -100,23 +100,24 @@ describe("senpi#3968 async session body reads", () => {
 	});
 
 	it("rejects with the signal's reason when the caller aborts", async () => {
-		manager = SessionManager.open(writeEscapedSession(dir));
+		const session = SessionManager.open(writeEscapedSession(dir));
+		manager = session;
 		const aborted = new AbortController();
 		aborted.abort();
-		await expect(manager.getEntries({ signal: aborted.signal })).rejects.toMatchObject({ name: "AbortError" });
+		await expect(session.getEntries({ signal: aborted.signal })).rejects.toMatchObject({ name: "AbortError" });
 
 		const reason = new Error("stop reading");
 		const midway = new AbortController();
 		const seen: string[] = [];
 		const iterate = async () => {
-			for await (const entry of manager!.entries({ signal: midway.signal })) {
+			for await (const entry of session.entries({ signal: midway.signal })) {
 				seen.push(entry.id);
 				if (seen.length === 2) midway.abort(reason);
 			}
 		};
 		await expect(iterate()).rejects.toBe(reason);
 		expect(seen).toHaveLength(2);
-		expect(liveReaders(manager)).toBe(0);
+		expect(liveReaders(session)).toBe(0);
 	});
 
 	it("indexes a rewritten file again once and still answers", async () => {
