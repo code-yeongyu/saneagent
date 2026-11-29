@@ -48,6 +48,6 @@ const stopPausedGoals: HistoryReducer<Map<string, boolean>> = {
 };
 
 /** A goal the user's Stop paused (not `/goal pause`) resumes with the session (senpi#3811). */
-export function pausedByStop(ctx: ExtensionContext, goalId: string): boolean {
-	return ctx.sessionManager.reduceHistory(stopPausedGoals).get(goalId) === true;
+export async function pausedByStop(ctx: ExtensionContext, goalId: string): Promise<boolean> {
+	return (await ctx.sessionManager.reduceHistory(stopPausedGoals)).get(goalId) === true;
 }

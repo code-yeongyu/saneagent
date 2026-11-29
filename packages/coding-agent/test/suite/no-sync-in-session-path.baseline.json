@@ -893,12 +893,6 @@
 			"count": 1
 		},
 		{
-			"file": "src/modes/rpc/rpc-session-state.ts",
-			"callee": "existsSync",
-			"symbol": "buildRpcSessionState",
-			"count": 1
-		},
-		{
 			"file": "src/modes/rpc/session-path-key.ts",
 			"callee": "existsSync",
 			"symbol": "canonicalSessionPath",

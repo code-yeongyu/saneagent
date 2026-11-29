@@ -146,8 +146,8 @@ function emitted(harness: Harness, id: string): Promise<void> {
 	});
 }
 
-function transcript(harness: Harness): string[] {
-	return harness.sessionManager.getEntries().flatMap((entry) => {
+async function transcript(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type === "message" && entry.message.role === "user") {
 			const content = entry.message.content;
 			const text =
@@ -190,7 +190,7 @@ describe("a peer delivery to an idle terminal starts its own turn and leaves the
 		await written;
 		await tui.harness.session.waitForIdle();
 
-		expect(transcript(tui.harness)).toEqual(["delivery:d1"]);
+		expect(await transcript(tui.harness)).toEqual(["delivery:d1"]);
 		expect(tui.requests).toHaveLength(1);
 		expect(tui.requests[0]).toContain("peer message one");
 		expect(tui.requests[0]).not.toContain(DRAFT);
@@ -205,7 +205,7 @@ describe("a peer delivery to an idle terminal starts its own turn and leaves the
 		await written;
 		await tui.harness.session.waitForIdle();
 
-		expect(transcript(tui.harness)).toEqual(["delivery:d1"]);
+		expect(await transcript(tui.harness)).toEqual(["delivery:d1"]);
 		expect(tui.composer.getText()).toBe("");
 	});
 
@@ -230,7 +230,7 @@ describe("a peer delivery to an idle terminal starts its own turn and leaves the
 		await written;
 		await tui.harness.session.waitForIdle();
 
-		expect(transcript(tui.harness)).toEqual(["user:start", "delivery:d1"]);
+		expect(await transcript(tui.harness)).toEqual(["user:start", "delivery:d1"]);
 		expect(tui.requests.at(-1)).toContain("peer message one");
 		for (const request of tui.requests) expect(request).not.toContain(DRAFT);
 		expect(tui.composer.getText()).toBe(DRAFT);
@@ -264,6 +264,6 @@ describe("a peer delivery to an idle terminal starts its own turn and leaves the
 		await written;
 		await tui.harness.session.waitForIdle();
 
-		expect(transcript(tui.harness)).toEqual(["user:start", "delivery:d1"]);
+		expect(await transcript(tui.harness)).toEqual(["user:start", "delivery:d1"]);
 	});
 });

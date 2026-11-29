@@ -12,6 +12,20 @@
 
 ### Removed
 
+## [2026.11.29] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Every codemode bridge route requires the session bearer token; the Python kernel's permission and kill-guard checks send it ([#7681](https://github.com/code-yeongyu/senpi/pull/7681))
+
+### Removed
+
 ## [2026.11.28-2] - 2026-11-28
 
 ### Breaking Changes

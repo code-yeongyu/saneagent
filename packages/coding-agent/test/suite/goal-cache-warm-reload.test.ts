@@ -43,7 +43,7 @@ function warmupEntries(harness: GoalHarness): GoalCacheWarmupEntryData[] {
 }
 
 function branchContext(ctx: ExtensionContext, generations: readonly GoalHarness[]): ExtensionContext {
-	const branch = () =>
+	const branch = async () =>
 		generations.flatMap((generation) =>
 			generation.entries.map((entry, index) => ({
 				type: "custom" as const,

@@ -6955,6 +6955,14 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/coding-agent/src/core/session-entry-file.ts#loadedPages": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/core/session-json-string-bytes.ts#SIMPLE_ESCAPES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/session-file-identity.ts#loadedContentFingerprints": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -8737,10 +8745,6 @@
 		"packages/coding-agent/src/modes/rpc/ed25519-strict.ts#IDENTITY": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#latestCache": {
-			"class": "per-copy-safe",
-			"reason": "derived-value cache; a split only recomputes or misses"
 		},
 		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#ledgers": {
 			"class": "per-copy-safe",
@@ -11841,6 +11845,58 @@
 		"packages/coding-agent/src/core/session-start-claim.ts#UNPROVEN_CLAIM_STALE_MS": {
 			"class": "constant",
 			"reason": "numeric constant computed from another constant at load; never written"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/command-names.ts#BUILTIN_EXTENSION_COMMAND_NAMES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/agent-session.ts#AGENT_SESSION_FOLDS": {
+			"class": "constant",
+			"reason": "lookup data literal of stable reducer objects; never written after load"
+		},
+		"packages/coding-agent/src/core/lifecycle-delivery.ts#lifecycleNotices": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/permission-mode.ts#recordedClientPreset": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#PAGE_TOKEN_PREFIX": {
+			"class": "constant",
+			"reason": "string computed at load; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#STRUCTURAL_FIELDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/session-file-pages.ts#nextPagerKey": {
+			"class": "per-copy-safe",
+			"reason": "counter naming this copy's page indexes; a token is only resolved against the index list of the same copy's session, which holds the index object itself"
+		},
+		"packages/coding-agent/src/core/session-history-reduce.ts#loadFoldFactories": {
+			"class": "per-copy-safe",
+			"reason": "registry this copy's modules fill at load (foldAtLoad) and only this copy's session loads read; another copy registers and reads its own"
+		},
+		"packages/coding-agent/src/extensions/html-render/handed-pages.ts#reservations": {
+			"class": "per-copy-safe",
+			"reason": "promise chain ordering this copy's own page reservations, keyed by ledgers this copy creates; a split only loses ordering between copies, holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#priming": {
+			"class": "per-copy-safe",
+			"reason": "in-flight marker of a derived-value cache; a split only reads the transcript once more"
+		},
+		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#latestEffects": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache of the newest receipt, written by this copy's own ledgers and read by its status stream; a split only recomputes from the transcript"
+		},
+		"packages/coding-agent/src/core/session-history-reduce.ts#registeredFolds": {
+			"class": "per-copy-safe",
+			"reason": "reducers this copy's modules register at load (foldAtLoad), caught up only by this copy's sessions before a trim; peekHistory is core-only, so another copy never reads them"
+		},
+		"packages/coding-agent/src/modes/interactive/interactive-mode.ts#queuedUiUpdates": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of pending UI updates keyed by this copy's own interactive modes; a split only keeps separate queues for objects that never cross copies"
 		}
 	}
 }

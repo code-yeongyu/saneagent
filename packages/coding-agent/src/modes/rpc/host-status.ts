@@ -15,6 +15,7 @@ import { readDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths, parseShardSocket, type ShardKind } from "./host-daemon-paths.ts";
 import { readHostRegistration } from "./host-daemon-registration.ts";
 import type { HostProtocolInfo } from "./host-decision.ts";
+import type { HostLifecycle } from "./host-protocol-info.ts";
 import { type HostGenerationRow, pruneDeadGenerations, readGenerationRows } from "./host-generations.ts";
 import { type HostUnit, withHostUnits } from "./host-unit-placement.ts";
 import { OBSERVE_REQUEST_FIELD } from "./host-observe-request.ts";
@@ -23,6 +24,8 @@ import type { PathIdentityResolverStatus } from "./path-identity-status.ts";
 import { observeProtocolInfo, requestOnSocket } from "./host-probe.ts";
 import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { type HostProcessMetrics, readHostProcessMetrics } from "./host-process-metrics.ts";
+import { type HostOwnerSource, resolveHostOwner } from "./host-status-owner.ts";
+import type { SocketHolders } from "./socket-ownership.ts";
 import { type HostPathClaimRow, type HostSessionRow, parseSessionRows, readClaimRows } from "./host-status-rows.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { RpcLaunchProfile } from "./rpc-types.ts";
@@ -62,9 +65,16 @@ export interface HostStatusReport {
 	readonly reachable: boolean;
 	/** The host answered but could not be proven from the key root: nothing else was read from it (omo#15197). */
 	readonly refusal: { readonly code: RpcEndpointAuthErrorCode; readonly detail: string } | null;
-	readonly lifecycle: "ready" | "stopping" | null;
+	readonly lifecycle: HostLifecycle | null;
+	/**
+	 * Set while the supervisor answers for a host child that stopped answering new connections (oh-my-openagent#14659):
+	 * since when, and when the child last answered. The process is alive (`pid`), unlike an endpoint nothing answers.
+	 */
+	readonly unresponsive: HostProtocolInfo["unresponsive"] | null;
 	readonly socket: string;
+	/** The process that owns the endpoint, never a registration the socket contradicts (omo#14725); `pid_source` says how it was proven. */
 	readonly pid: number | null;
+	readonly pid_source: HostOwnerSource;
 	readonly processStartTime: string | null;
 	readonly instanceId: string | null;
 	readonly generation: number | null;
@@ -125,6 +135,8 @@ export interface HostStatusReadOptions {
 	readonly prune?: boolean;
 	/** Budget for each read of the socket, default 10 s. */
 	readonly timeoutMs?: number;
+	/** Who holds the socket entry open, read only when the socket does not name its instance; `lsof` by default. */
+	readonly socketHolders?: SocketHolders;
 }
 
 export async function readHostStatus(
@@ -174,13 +186,17 @@ async function probeHostStatusInKeyRoot(
 	if (prune) await pruneDeadGenerations(paths);
 	const pointer = await electPointer(paths, { write: prune });
 	const generations = await withHostUnits(await readGenerationRows(paths, { includeDead: !prune }));
-	const current = generations.find((row) => row.current && row.alive);
+	const owner = await resolveHostOwner(options.socket, host?.instanceId, generations, read.socketHolders);
+	const current = owner.row;
 	const registered = await readHostRegistration(paths);
-	const metrics = current ? await readHostProcessMetrics(current.pid) : UNOBSERVED_METRICS;
+	const metrics = owner.pid === null ? UNOBSERVED_METRICS : await readHostProcessMetrics(owner.pid);
 	// A socket that did not answer who it is will not answer what it holds: asking again would only
 	// spend a second budget on a hung endpoint. A draining host still answers its listing (senpi#7132), on a short
 	// budget: its supervisor answers protocol probes itself even when the child behind it hangs.
-	const listingMs = host?.lifecycle === "stopping" ? Math.min(timeoutMs, STOPPING_LISTING_TIMEOUT_MS) : timeoutMs;
+	const listingMs =
+		host?.lifecycle === "stopping" || host?.lifecycle === "unresponsive"
+			? Math.min(timeoutMs, STOPPING_LISTING_TIMEOUT_MS)
+			: timeoutMs;
 	const listing: readonly HostSessionRow[] =
 		host === undefined ? [] : ((await readSessionListing(options.socket, includeWorkers, listingMs)) ?? []);
 	const claims = await readClaimRows(paths, generations);
@@ -188,13 +204,15 @@ async function probeHostStatusInKeyRoot(
 		reachable: host !== undefined || refused !== undefined,
 		refusal: refused === undefined ? null : { code: refused.refused, detail: refused.detail },
 		lifecycle: host?.lifecycle ?? null,
+		unresponsive: host?.unresponsive ?? null,
 		socket: options.socket,
-		pid: current?.pid ?? null,
+		pid: owner.pid,
+		pid_source: owner.source,
 		processStartTime:
-			registered?.instanceId === current?.instanceId && registered?.record.pid === current?.pid
-				? (registered?.record.processStartTime ?? null)
+			current !== undefined && registered?.instanceId === current.instanceId && registered.record.pid === current.pid
+				? (registered.record.processStartTime ?? null)
 				: null,
-		instanceId: host?.instanceId ?? current?.instanceId ?? null,
+		instanceId: host?.instanceId ?? owner.instanceId,
 		generation: host?.generation ?? current?.generation ?? null,
 		engineVersion: host?.engineVersion ?? current?.engineVersion ?? null,
 		capabilities: host?.capabilities ?? [],

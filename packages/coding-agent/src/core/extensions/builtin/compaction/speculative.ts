@@ -33,7 +33,7 @@ import {
 import { CredentialFailoverError, TURN_RETRY_SUPPRESSION_PREFIX } from "../../../credential-pool/failover.ts";
 import { convertToLlm } from "../../../messages.ts";
 import type { ModelRegistry, ResolvedRequestAuth } from "../../../model-registry.ts";
-import type { ReadonlySessionManager } from "../../../session-manager.ts";
+import type { ReadonlySessionManager, SessionEntry } from "../../../session-manager.ts";
 import type { ApplyCompactionResult, ContextUsage, ProviderRequestPreparation } from "../../types.ts";
 import { pruneToolResults } from "./emergency-prune.ts";
 import {
@@ -106,7 +106,7 @@ export interface SpeculativeCompactionSnapshot {
 	model: Model<any>;
 	contextWindow: number;
 	preparation: CompactionPreparation;
-	branchEntries?: ReturnType<ReadonlySessionManager["getBranch"]>;
+	branchEntries?: SessionEntry[];
 	promptVariant: MergedCompactionPromptVariant;
 	origin?: "speculative" | "blocking" | "core-route";
 	customInstructions?: string;
@@ -228,7 +228,7 @@ export function getPromptVariant(options: {
 	return "default";
 }
 
-export function createSpeculativeCompactionSnapshot(
+export async function createSpeculativeCompactionSnapshot(
 	context: SpeculativeCompactionContext,
 	options: {
 		customInstructions?: string;
@@ -236,12 +236,12 @@ export function createSpeculativeCompactionSnapshot(
 		origin?: "speculative" | "blocking" | "core-route";
 		tools?: Tool[];
 	},
-): SpeculativeCompactionSnapshot | undefined {
+): Promise<SpeculativeCompactionSnapshot | undefined> {
 	const model = context.model;
 	if (!model) return undefined;
 
 	const expectedRevision = context.getMessageRevision();
-	const branchEntries = context.sessionManager.getBranch();
+	const branchEntries = await context.sessionManager.getBranch();
 	const contextWindow = context.getContextUsage()?.contextWindow ?? model.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
 	const settings = context.getCompactionSettings?.() ?? DEFAULT_COMPACTION_SETTINGS;
 	const thresholdRatio = computeEffectiveThreshold(contextWindow);
@@ -517,16 +517,16 @@ export async function applyGeneratedCompaction(
 	}
 	if (!snapshot || !compaction) return { applied: false, reason: "unavailable" };
 
-	if (snapshot.generation !== getCurrentGeneration()) {
-		return { applied: false, reason: "stale" };
-	}
-
 	const revisionUnchanged = snapshot.expectedRevision === context.getMessageRevision();
 	const warmAnchor = createWarmAnchorSnapshot(snapshot.preparation.firstKeptEntryId, snapshot.branchEntries ?? []);
 	if (
 		!revisionUnchanged &&
-		(!warmAnchor || !isWarmSummaryAnchorValid(warmAnchor, context.sessionManager.getBranch()))
+		(!warmAnchor || !isWarmSummaryAnchorValid(warmAnchor, await context.sessionManager.getBranch()))
 	) {
+		return { applied: false, reason: "stale" };
+	}
+	// Checked after the branch read, so a job invalidated while that read was pending is never applied.
+	if (snapshot.generation !== getCurrentGeneration()) {
 		return { applied: false, reason: "stale" };
 	}
 

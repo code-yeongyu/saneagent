@@ -205,7 +205,7 @@ describe("/share consent and redaction (senpi#3524)", () => {
 	it("does nothing at all when sharing is disabled", async () => {
 		const harness = await sessionWithSecretToolResult();
 		const uploads: string[] = [];
-		const render = vi.fn(() => "");
+		const render = vi.fn(async () => "");
 		const checkGh = vi.fn((): "ok" => "ok");
 		const outcome = await runShare({
 			...dependencies(harness, ["upload"], uploads),

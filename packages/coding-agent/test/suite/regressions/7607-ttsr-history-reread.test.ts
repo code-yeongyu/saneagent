@@ -5,7 +5,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it } from "vitest";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../../src/core/session-manager.ts";
@@ -22,7 +22,7 @@ it("reads none of a compacted session's history on the first turn after an exten
 	let counting = false;
 	const restore = setSessionEntryLoaderForTesting((...args) => {
 		if (counting) readers.push((new Error().stack ?? "").split("\n").slice(2, 9).join("\n"));
-		return loadEntriesFromFile(...args);
+		return loadEntriesFromFileAsync(...args);
 	});
 	try {
 		const manager = SessionManager.open(writeCompactedTranscript(dir, 1), dir, dir);

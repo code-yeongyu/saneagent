@@ -98,7 +98,7 @@ describe("resume session discovery/load performance contract", () => {
 		expect(listed).toEqual([]);
 	});
 
-	it("preserves one-message ordering and content on load", () => {
+	it("preserves one-message ordering and content on load", async () => {
 		// Given: a session whose tree is a single user message.
 		const file = join(sessionDir, `${ONE_MESSAGE_SESSION_ID}.jsonl`);
 		writeJsonl(file, [
@@ -114,7 +114,7 @@ describe("resume session discovery/load performance contract", () => {
 		const session = SessionManager.open(file, sessionDir);
 
 		// Then: the loaded tree is that one message, in order, with the written content.
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		expect(session.getSessionId()).toBe(ONE_MESSAGE_SESSION_ID);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]).toMatchObject({
@@ -130,7 +130,7 @@ describe("resume session discovery/load performance contract", () => {
 		});
 	});
 
-	it("recovers a 5000-message selected session when the final JSONL record is truncated", () => {
+	it("recovers a 5000-message selected session when the final JSONL record is truncated", async () => {
 		// Given: a selected session with 5000 valid messages and a truncated trailing record.
 		const file = join(sessionDir, `${SELECTED_SESSION_ID}.jsonl`);
 		writeFileSync(
@@ -142,7 +142,7 @@ describe("resume session discovery/load performance contract", () => {
 		const session = SessionManager.open(file, sessionDir);
 
 		// Then: lenient recovery keeps the 5000 intact messages and drops the truncated tail.
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		expect(session.getSessionId()).toBe(SELECTED_SESSION_ID);
 		expect(entries).toHaveLength(SELECTED_MESSAGE_COUNT);
 		expect(entries[0]).toMatchObject({

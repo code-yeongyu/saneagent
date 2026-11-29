@@ -64,6 +64,7 @@ import {
 	providerRetryAt,
 	providerRetryDelayMs,
 } from "./provider-retry.ts";
+import { SessionDisposedError } from "../../../session-read-errors.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 import { resetContinuationStreak } from "./store.ts";
 import { goalStoreRef } from "./store-ref.ts";
@@ -226,7 +227,7 @@ export class MonitorAwareGoalContinuation {
 		if (lastAssistantMessage(options.messages)?.stopReason !== "error") {
 			this.#recordToollessContinuationTurn(options.goal, turnUsedTools || humanInput);
 		}
-		const immediateInput = this.#buildVerdictInput(options.ctx, options.goal, "immediate", options.messages);
+		const immediateInput = await this.#buildVerdictInput(options.ctx, options.goal, "immediate", options.messages);
 		const madeProgress =
 			this.#recordToolEffect(options.messages) || humanInput || hasGoalTodoProgress(immediateInput);
 		const goal =
@@ -239,7 +240,7 @@ export class MonitorAwareGoalContinuation {
 		this.#goal = goal;
 		const immediateVerdict = evaluateGoalContinuation({
 			goal,
-			...this.#buildVerdictInput(options.ctx, goal, "immediate", options.messages),
+			...(await this.#buildVerdictInput(options.ctx, goal, "immediate", options.messages)),
 		});
 		if (this.#endedTurnWasUserInitiated) {
 			this.#endedTurnWasUserInitiated = false;
@@ -288,7 +289,7 @@ export class MonitorAwareGoalContinuation {
 		}
 		if (options.willRetry) return options.goal;
 		// A deadline stop is never auto-continued; the hold releases on admitted user input.
-		if (deadlineStopPendingSinceLastTurn(options.ctx.sessionManager.getBranch()) !== undefined) {
+		if (deadlineStopPendingSinceLastTurn(await options.ctx.sessionManager.getBranch()) !== undefined) {
 			return options.goal;
 		}
 		if (this.#activeWakeSourceCount() > 0) this.#schedule(options.goal, "monitor");
@@ -410,16 +411,16 @@ export class MonitorAwareGoalContinuation {
 	 * parked is restored as-is (iteration, cache snapshot, original due time) so
 	 * a reload never appends a second card or pushes the wake past the cache TTL.
 	 */
-	rearmMonitorBackstop(goal: Goal): void {
+	async rearmMonitorBackstop(goal: Goal): Promise<void> {
 		if (goal.status !== "active" || this.#activeWakeSourceCount() === 0) return;
 		this.#goal = goal;
-		this.#schedule(goal, "monitor", false, this.#parkedWait(goal.id));
+		this.#schedule(goal, "monitor", false, await this.#parkedWait(goal.id));
 	}
 
 	/** A retired ctx throws from its getters (see `#ctxHasUI`); it has no branch to restore from. */
-	#parkedWait(goalId: string): ParkedGoalWait | undefined {
+	async #parkedWait(goalId: string): Promise<ParkedGoalWait | undefined> {
 		try {
-			return findParkedGoalWait(this.#ctx?.sessionManager?.getBranch() ?? [], goalId);
+			return findParkedGoalWait((await this.#ctx?.sessionManager?.getBranch()) ?? [], goalId);
 		} catch (error) {
 			if (isStaleExtensionContextError(error)) return undefined;
 			throw error;
@@ -595,8 +596,9 @@ export class MonitorAwareGoalContinuation {
 				// Runs from a bare setTimeout: anything thrown here escapes as an
 				// uncaughtException and kills the session. A retired ctx cannot be
 				// notified, and its own staleness is the expected cause of this
-				// rejection after a session replacement, so drop it quietly.
-				if (isStaleExtensionContextError(error) || !this.#ctxHasUI()) return;
+				// rejection after a session replacement, so drop it quietly. A session disposed while
+				// the continuation read its history is the same retirement seen from the read side.
+				if (isStaleExtensionContextError(error) || error instanceof SessionDisposedError || !this.#ctxHasUI()) return;
 				const message = error instanceof Error ? error.message : String(error);
 				this.#ctx?.ui.notify(`Goal continuation delivery failed: ${message}`, "error");
 			});
@@ -628,7 +630,7 @@ export class MonitorAwareGoalContinuation {
 		const ctx = this.#ctx;
 		const goal = this.#goal;
 		if (ctx === undefined || goal?.status !== "active" || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-		if (deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined) return;
+		if (deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined) return;
 		if (kind === "monitor" && this.#activeWakeSourceCount() === 0 && !drainFire) return;
 		const admission = await this.#admitAndQueue(
 			ctx,
@@ -671,7 +673,7 @@ export class MonitorAwareGoalContinuation {
 		messages: readonly AgentMessage[],
 	): Promise<GoalContinuationAdmission> {
 		const input = {
-			...this.#buildVerdictInput(ctx, goal, path, messages),
+			...(await this.#buildVerdictInput(ctx, goal, path, messages)),
 			...(path === "providerRecovery" && this.#limitWait ? { limitWait: true } : {}),
 		};
 		const verdict = evaluateGoalContinuation({ goal, ...input });
@@ -701,12 +703,12 @@ export class MonitorAwareGoalContinuation {
 		this.#pi.appendEntry?.<GoalCacheWarmupEntryData>(GOAL_CACHE_WARMUP_ENTRY_TYPE, data);
 	}
 
-	#buildVerdictInput(
+	async #buildVerdictInput(
 		ctx: ExtensionContext,
 		goal: Goal,
 		path: GoalContinuationPath,
 		messages: readonly AgentMessage[],
-	): Omit<GoalContinuationInput, "goal"> {
+	): Promise<Omit<GoalContinuationInput, "goal">> {
 		const lastAssistant = lastAssistantMessage(messages);
 		return {
 			isIdle: ctx.isIdle(),
@@ -716,7 +718,7 @@ export class MonitorAwareGoalContinuation {
 			lastTurnWasMalformedToolUse: lastAssistant?.role === "assistant" && isMalformedToolUseTurn(lastAssistant),
 			consecutiveContinuations: goal.consecutiveContinuations ?? 0,
 			lastContinuationSignature: goal.lastContinuationSignature,
-			currentSignature: buildCurrentGoalContinuationSignature(ctx, goal, lastAssistantText(messages)),
+			currentSignature: await buildCurrentGoalContinuationSignature(ctx, goal, lastAssistantText(messages)),
 			consecutiveLengthRecoveries: this.#consecutiveLengthRecoveries.get(goal.id) ?? 0,
 			recentNormalizedOutputHashes: this.#recentNormalizedOutputHashes,
 			toollessContinuationStreak: this.#toollessContinuationStreak,

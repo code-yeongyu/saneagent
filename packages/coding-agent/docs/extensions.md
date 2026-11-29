@@ -1437,21 +1437,74 @@ Read-only access to session state. See [Session Format](session-format.md) for t
 
 For `tool_call`, this state is synchronized through the current assistant message before handlers run. In parallel tool execution mode it is still not guaranteed to include sibling tool results from the same assistant message.
 
-```typescript
-ctx.sessionManager.getEntries()             // All entries
-ctx.sessionManager.getBranch()              // Current branch (from the latest compaction window once the session compacted)
-ctx.sessionManager.getFullBranch()          // Current branch over the whole history, read from the session file
-ctx.sessionManager.reduceHistory(reducer)   // Fold every entry (like getEntries()) without holding the history; see below
-ctx.sessionManager.buildContextEntries()    // Active branch entries with compaction applied
-ctx.sessionManager.getLeafId()              // Current leaf entry ID
-```
+An opened session keeps entry bodies (message text, tool results, summaries) in its session file, not in memory. Every read that can return a body is therefore asynchronous and accepts `{ signal }`; the reads that return no body stay synchronous. The type is `ReadonlySessionManager`.
 
-A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`: on a compacted session `getEntries()` reads and keeps the whole history. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
+| Member | Returns | Notes |
+|---|---|---|
+| `getEntries(options?)` | `Promise<SessionEntry[]>` | Whole history in append order |
+| `getBranch(fromId?, options?)` | `Promise<SessionEntry[]>` | Root to leaf (from the latest compaction window once the session compacted) |
+| `getFullBranch(fromId?, options?)` | `Promise<SessionEntry[]>` | Root to leaf over the whole history |
+| `getEntry(id, options?)` | `Promise<SessionEntry \| undefined>` | |
+| `getLeafEntry(options?)` | `Promise<SessionEntry \| undefined>` | |
+| `getTree(options?)` | `Promise<SessionTreeNode[]>` | |
+| `buildContextEntries(options?)` | `Promise<SessionEntry[]>` | Active branch entries with compaction applied |
+| `buildSessionContext(options?)` | `Promise<SessionContext>` | Messages, thinking level and model of the leaf |
+| `buildSessionProjection(options?)` | `Promise<SessionProjection>` | |
+| `reduceHistory(reducer, options?)` | `Promise<S>` | Fold every entry without holding the history; see below |
+| `entries({ branch?, signal? })` | `AsyncIterableIterator<SessionEntry>` | Streams one entry's bodies at a time: the whole history, or root to `branch` |
+| `getEntryCount()` | `number` | Synchronous; reads no body |
+| `getUsageTotals()` | `UsageTotals` | Synchronous; reads no body |
+| `getLeafId()`, `getLabel(id)`, `getSessionName()`, `getHeader()`, `getCwd()`, `getSessionDir()`, `getSessionId()`, `getSessionFile()` | as before | Synchronous |
+
+`options` is `{ readonly signal?: AbortSignal }`. Each read covers the history as of the call; entries appended while it is pending are not included, and the arrays it returns are yours. Aborting the signal rejects the read with `signal.reason` (an `AbortError` when none is given). The free functions `buildSessionContext(entries, leafId)` and `buildSessionProjection(entries, leafId)` stay synchronous folds over entries you already read.
+
+Two errors are exported from `@code-yeongyu/senpi`:
+
+- `SessionDisposedError` (`name === "SessionDisposedError"`): the session was disposed (unloaded, switched, reloaded or closed) while the read or an iterator's `next()` was pending. It never resolves with partial data. A read awaited inside a handler finishes before the event completes, so it settles with data; a read that is not awaited (a timer, a watcher, fire-and-forget) can reject with this error and must catch it.
+- `SessionTranscriptUnreadableError` (`name === "SessionTranscriptUnreadableError"`, plus `entryId`): the session file no longer holds a body its index recorded (deleted, truncated or rewritten), even after one re-index. A read never returns a placeholder.
+
+A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since, without reading the file again. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
 
 ```typescript
 const latestNote = { initial: () => undefined, add: (latest, entry) => (entry.type === "custom" && entry.customType === "note" ? entry : latest) };
-const note = ctx.sessionManager.reduceHistory(latestNote);
+const note = await ctx.sessionManager.reduceHistory(latestNote);
 ```
+
+#### Migrating from synchronous reads
+
+```typescript
+// before
+pi.on("agent_end", (_event, ctx) => {
+  capture(ctx.sessionManager.getBranch());
+});
+// after
+pi.on("agent_end", async (_event, ctx) => {
+  capture(await ctx.sessionManager.getBranch());
+});
+```
+
+- A handler that reads bodies becomes `async` and awaits the read. The runner awaits async handlers, so the read still finishes before the event completes.
+- Fold a long history with `for await (const entry of ctx.sessionManager.entries({ signal }))` instead of `await getEntries()`: it holds one entry's bodies at a time. A `break` closes the read early.
+- `reduceHistory(reducer)` becomes `await reduceHistory(reducer)`; reducer objects and their memo semantics are unchanged.
+- Timers and watchers that read bodies await the read and catch `SessionDisposedError`, because the session can close while they wait:
+
+```typescript
+import { SessionDisposedError } from "@code-yeongyu/senpi";
+
+pi.on("session_start", async (_event, ctx) => {
+  const sessionManager = ctx.sessionManager;
+  const timer = setInterval(async () => {
+    try {
+      report(sessionManager.getEntryCount(), await sessionManager.getLeafEntry());
+    } catch (error) {
+      if (!(error instanceof SessionDisposedError)) throw error;
+      clearInterval(timer);
+    }
+  }, 60_000);
+});
+```
+
+- Do not touch a stale `ctx` after an await; the read's promise itself stays valid and settles with data or `SessionDisposedError`.
 
 ### ctx.goalStoreFile
 
@@ -2385,7 +2438,7 @@ pi.appendEntry("status-card", { title: "Indexed files", count: 17 });
 
 // Restore on reload
 pi.on("session_start", async (_event, ctx) => {
-  for (const entry of ctx.sessionManager.getEntries()) {
+  for await (const entry of ctx.sessionManager.entries()) {
     if (entry.type === "custom" && entry.customType === "my-state") {
       // Reconstruct from entry.data
     }
@@ -2444,7 +2497,7 @@ If multiple extensions register the same command name, senpi keeps them all and 
 pi.registerCommand("stats", {
   description: "Show session statistics",
   handler: async (args, ctx) => {
-    const count = ctx.sessionManager.getEntries().length;
+    const count = ctx.sessionManager.getEntryCount();
     ctx.ui.notify(`${count} entries`, "info");
   }
 });
@@ -2977,7 +3030,7 @@ export default function (pi: ExtensionAPI) {
   // Reconstruct state from session
   pi.on("session_start", async (_event, ctx) => {
     items = [];
-    for (const entry of ctx.sessionManager.getBranch()) {
+    for (const entry of await ctx.sessionManager.getBranch()) {
       if (entry.type === "message" && entry.message.role === "toolResult") {
         if (entry.message.toolName === "my_tool") {
           items = entry.message.details?.items ?? [];

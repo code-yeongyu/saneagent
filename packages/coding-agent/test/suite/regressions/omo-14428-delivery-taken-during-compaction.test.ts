@@ -92,14 +92,12 @@ function agentRunsEnded(target: Harness, count: number): Promise<void> {
 	});
 }
 
-function deliveredIds(target: Harness): readonly (string | undefined)[] {
-	return target.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
-				? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
-				: [],
-		);
+async function deliveredIds(target: Harness): Promise<readonly (string | undefined)[]> {
+	return (await target.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
+			? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
+			: [],
+	);
 }
 
 type CompactionRequest = (target: Harness, ctx: ExtensionContext) => void;
@@ -139,7 +137,7 @@ describe("omo#14428 a delivery taken by a run that overlaps a compaction", () =>
 
 			expect(admitted).toBe("queued");
 			expect(scene.summaryRequested).toBe(true);
-			expect(deliveredIds(target)).toEqual(["f-1"]);
+			expect(await deliveredIds(target)).toEqual(["f-1"]);
 			await target.session.waitForIdle();
 			expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 		},
@@ -178,7 +176,7 @@ describe("omo#14428 a delivery taken by a run that overlaps a compaction", () =>
 		await Promise.all([prompted, compactionEnded, bothRunsEnded]);
 
 		expect(scene.summaryRequested).toBe(true);
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		await target.session.waitForIdle();
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});

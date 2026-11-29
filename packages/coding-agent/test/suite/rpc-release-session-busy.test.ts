@@ -61,20 +61,18 @@ async function release(rig: Rig, sessionId: string, interrupt?: boolean): Promis
 	return { ...response };
 }
 
-function entryKinds(sessionPath: string): string[] {
-	return SessionManager.open(sessionPath)
-		.getEntries()
-		.map((entry) =>
-			entry.type === "custom"
-				? `custom:${entry.customType}`
-				: entry.type === "message"
-					? `message:${entry.message.role}${"cancelled" in entry.message && entry.message.cancelled ? ":cancelled" : ""}`
-					: entry.type,
-		);
+async function entryKinds(sessionPath: string): Promise<string[]> {
+	return (await SessionManager.open(sessionPath).getEntries()).map((entry) =>
+		entry.type === "custom"
+			? `custom:${entry.customType}`
+			: entry.type === "message"
+				? `message:${entry.message.role}${"cancelled" in entry.message && entry.message.cancelled ? ":cancelled" : ""}`
+				: entry.type,
+	);
 }
 
-function afterReleased(sessionPath: string): string[] | null {
-	const kinds = entryKinds(sessionPath);
+async function afterReleased(sessionPath: string): Promise<string[] | null> {
+	const kinds = await entryKinds(sessionPath);
 	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
 	return index === -1 ? null : kinds.slice(index + 1);
 }
@@ -87,7 +85,7 @@ describe("release_session refuses a session that is not quiet", () => {
 		await using _rig = rig;
 		const bashReply = rig.send("conn-b", { type: "bash", id: "b1", sessionId, command: "sleep 3" });
 		await started;
-		const before = entryKinds(sessionPath);
+		const before = await entryKinds(sessionPath);
 
 		// When / Then: the release is refused, naming the bash and its request, and the file is untouched.
 		expect(await release(rig, sessionId)).toMatchObject({
@@ -96,7 +94,7 @@ describe("release_session refuses a session that is not quiet", () => {
 			// The one attachment is the releasing client's own (senpi#6245: callers are attached).
 			errorData: { attachments: 1, busy: ["bash", "request"] },
 		});
-		expect(entryKinds(sessionPath)).toEqual(before);
+		expect(await entryKinds(sessionPath)).toEqual(before);
 		expect(await rig.list()).toEqual([expect.objectContaining({ sessionId, status: "open" })]);
 
 		// When: the bash ends, then the session is released.
@@ -105,11 +103,11 @@ describe("release_session refuses a session that is not quiet", () => {
 		expect(await release(rig, sessionId)).toMatchObject({ success: true, data: { released: true } });
 
 		// Then: the bash was recorded before the release, and nothing was written after it.
-		expect(entryKinds(sessionPath).slice(-2)).toEqual([
+		expect((await entryKinds(sessionPath)).slice(-2)).toEqual([
 			"message:bashExecution",
 			`custom:${SESSION_RELEASED_ENTRY_TYPE}`,
 		]);
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 	});
 
 	it("with interrupt, aborts the bash, waits for it to be recorded, then releases", async () => {
@@ -126,15 +124,15 @@ describe("release_session refuses a session that is not quiet", () => {
 
 		// Then: the cancelled bash landed before session_released, which records the interrupt, and nothing follows.
 		expect(reply).toMatchObject({ success: true, data: { released: true } });
-		expect(entryKinds(sessionPath).slice(-2)).toEqual([
+		expect((await entryKinds(sessionPath)).slice(-2)).toEqual([
 			"message:bashExecution:cancelled",
 			`custom:${SESSION_RELEASED_ENTRY_TYPE}`,
 		]);
-		const released = SessionManager.open(sessionPath)
-			.getEntries()
-			.find((entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE);
+		const released = (await SessionManager.open(sessionPath).getEntries()).find(
+			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
+		);
 		expect(released).toMatchObject({ data: { interrupted: true } });
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 		expect(await rig.list()).toEqual([]);
 	});
 
@@ -160,7 +158,7 @@ describe("release_session refuses a session that is not quiet", () => {
 		);
 		await using _rig = rig;
 		await rig.send("conn-b", { type: "prompt", id: "p1", sessionId, message: "race" });
-		const before = entryKinds(sessionPath);
+		const before = await entryKinds(sessionPath);
 
 		// When / Then: the release is refused as a turn about to start; nothing written, still hosted.
 		expect(await release(rig, sessionId)).toMatchObject({
@@ -168,7 +166,7 @@ describe("release_session refuses a session that is not quiet", () => {
 			error: "turn_active",
 			errorData: { busy: ["prompt"] },
 		});
-		expect(entryKinds(sessionPath)).toEqual(before);
+		expect(await entryKinds(sessionPath)).toEqual(before);
 		expect(await rig.list()).toEqual([expect.objectContaining({ sessionId, status: "open" })]);
 
 		// When: the prompt's turn runs to completion, the release goes through and nothing follows it.
@@ -176,7 +174,7 @@ describe("release_session refuses a session that is not quiet", () => {
 		await rig.settle();
 		expect(turn().aborted).toBe(false);
 		expect(await release(rig, sessionId)).toMatchObject({ success: true });
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 	});
 
 	it("refuses while another request for the session is still being handled (prompt first, command in flight)", async () => {
@@ -224,20 +222,20 @@ describe("release_session refuses a session that is not quiet", () => {
 		});
 		expect(handled).toEqual([]);
 		await rig.settle();
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 	});
 
 	it("refuses while an admitted delivery has not been written yet", async () => {
 		const { rig, sessionId, sessionPath, turn } = await quietSession("delivery", () => async () => {});
 		await using _rig = rig;
 		turn().pendingDeliveries.push("d1");
-		const before = entryKinds(sessionPath);
+		const before = await entryKinds(sessionPath);
 		expect(await release(rig, sessionId)).toMatchObject({
 			success: false,
 			error: "turn_active",
 			errorData: { busy: ["delivery"] },
 		});
-		expect(entryKinds(sessionPath)).toEqual(before);
+		expect(await entryKinds(sessionPath)).toEqual(before);
 		turn().pendingDeliveries.splice(0);
 		expect(await release(rig, sessionId)).toMatchObject({ success: true });
 	});

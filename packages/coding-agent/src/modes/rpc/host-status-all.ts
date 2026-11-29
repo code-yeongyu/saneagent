@@ -23,7 +23,12 @@
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { isHostCrash, readHostCrashRecords } from "./host-crash-record.ts";
 import { type EndpointKind, hostDaemonDirectoryPaths } from "./host-daemon-paths.ts";
-import { type EndpointLiveness, endpointProbeTimeoutMs, judgeEndpointLiveness } from "./host-endpoint-liveness.ts";
+import {
+	answeredInstance,
+	type EndpointLiveness,
+	endpointProbeTimeoutMs,
+	judgeEndpointLiveness,
+} from "./host-endpoint-liveness.ts";
 import { type HostEndpointEntry, type HostEndpointIdentitySource, listHostEndpoints } from "./host-endpoints.ts";
 import { readGenerationRows } from "./host-generations.ts";
 import { withHostUnits } from "./host-unit-placement.ts";
@@ -112,7 +117,7 @@ async function endpointStatus(endpoint: HostEndpointEntry, options: StatusAllOpt
 	// A host that answered but could not be proven is alive, never `dead`; it named no instance anyone could trust.
 	const verdict = await judgeEndpointLiveness(
 		paths,
-		report.refusal !== null ? null : answered === undefined ? undefined : (answered.instanceId ?? null),
+		report.refusal !== null ? null : answered === undefined ? undefined : answeredInstance(answered),
 	);
 	const owner = endpoint.endpoint_kind === "tui" ? tuiOwner(report, listing) : null;
 	const stale =
@@ -152,7 +157,9 @@ async function unaddressableStatus(dir: string): Promise<Omit<HostStatusReport, 
 		reachable: false,
 		refusal: null,
 		lifecycle: null,
+		unresponsive: null,
 		pid: null,
+		pid_source: "none",
 		processStartTime: null,
 		instanceId: null,
 		generation: null,

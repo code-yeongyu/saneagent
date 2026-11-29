@@ -1655,7 +1655,7 @@ the agent can reach (method class `device_admin`), so the attachment gate applie
 
 ### Host identity (`get_protocol_info`)
 
-Supervised socket hosts additionally report `lifecycle: "ready" | "stopping"`.
+Supervised socket hosts additionally report `lifecycle: "ready" | "stopping" | "unresponsive"`.
 The supervisor closes admission synchronously when shutdown or a drain begins,
 including owner-expiry shutdown. It keeps answering protocol probes while waiting
 for its child to exit, even if the child no longer responds. `senpi host status`
@@ -1682,6 +1682,25 @@ expiry or an unprovable generation returns `HostEnsureRefusedError` with reason
 `senpi host session open` retries a typed stopping refusal with its original
 launch specification and a shared stop deadline. Socket-only `RpcClient` reports
 the typed error to its caller; it cannot launch a successor without launch options.
+
+The supervisor also tells a child that is alive apart from one that answers (oh-my-openagent#14659). Every
+`SENPI_RPC_CHILD_PROBE_MS` (default 5000) it opens a fresh internal connection to its child and asks
+`get_protocol_info`, with a deadline of the same length. After three misses in a row the child is unresponsive:
+the supervisor stops hopping new public clients to it and answers them itself. `get_protocol_info` reports
+`lifecycle: "unresponsive"` with `unresponsive: { since, last_answered_at }` (ISO 8601; `last_answered_at` is
+`null` when the child never answered) beside the child's last known identity and capabilities. `list_sessions` is
+read over the supervisor's own link to the child, as during a drain, so the live session count stays visible.
+Every other request is refused with `errorCode: "host_unresponsive"` and `errorData: { instanceId, since,
+last_answered_at }`. A client accepted before the verdict, still waiting on its hop, gets the same answers.
+Connections already attached keep their hop, and the child keeps every turn it holds. One answered probe ends it.
+`senpi host status` reports `lifecycle: "unresponsive"` with `unresponsive`, and `status --all` reports such an
+endpoint as `live_unresponsive`, never `routable`.
+
+`decideHostAction()` refuses an unresponsive host with `host_unresponsive`, so no client attaches to it.
+`ensureHost()` replaces it with a generation handoff instead: a successor takes the public socket and the
+unresponsive generation is asked to drain, which ends no work. Only the generation that this endpoint's
+registration names is replaced. A refused replacement, such as an `older_engine` successor, is
+`HostEnsureRefusedError` with reason `host_unresponsive`, and the generation is left as it is.
 
 Every `get_protocol_info` answer - classic and multi-session alike - carries the identity of the host that
 answered it, so a client sharing one machine-wide host can tell hosts, builds and launches apart without
@@ -1849,6 +1868,15 @@ are what this decision encodes; the other two are what a client must not undo el
   touches nothing of it. The ensure then starts one beside it, numbered after the stranded generation, which
   keeps its registration until it exits; refusing there locked every client out until that process happened to
   end (#1936). A named pipe has no entry to lose, so win32 keeps refusing.
+  "Accepts" means one bounded `get_protocol_info` probe of the public path either got a line back or was held
+  silent until its deadline: a busy host, never replaced. A socket that accepts and then closes or resets the
+  connection without answering, or answers only `host_unavailable`, can serve no client while its listener keeps
+  the path (senpi#4769); because a supervisor also answers that way for a moment while its hop is being restored,
+  the verdict counts only when a second probe after a 12 s wait sees the same. The ensure stops that generation (`replace_unreachable`) and starts a fresh one when this
+  process wrote its pidfile, or when the writer stamp names a process that no longer exists (its pid is not live,
+  or belongs to a process started at another time): nobody is left who may stop it. A pidfile without a writer
+  stamp, or one whose writer identity cannot be read, keeps the `foreign_writer` refusal. A named pipe or an
+  abstract socket gets only the plain reachability probe, so neither is ever judged this way.
   Neither replacement happens to a generation that is alive but stalled: when its own
   `generations/<instanceId>/host-stalled.json` records a loop stall younger than `SENPI_RPC_STALL_REFUSAL_MS`
   (default 120000), or its `host-alive.json` heartbeat stopped more than the loop-lag error threshold ago yet inside
@@ -2105,6 +2133,8 @@ directory can never read each other's state:
     host.pid                                   POINTER: { layout, instance_id, generation_dir, writer }
     settings.json                              what the supervisor reads at boot
     daemon.lock  stderr.log
+    stderr.prev.log                            what a fresh (generation 0) start kept of the log it
+                                                 restarts: appended, newest 1 MiB, never overwritten
     generations/<instanceId>/                  one directory per generation
       host.pid                                 { pid, processStartTime, instance_id, generation,
                                                  engineVersion, engineOrdinal, launchProfileId,
@@ -2260,11 +2290,16 @@ which prints the bare socket path).
   attach-only even when its caller requested an upgrade: a host generation never starts its own successor.
   This is process-local state, not an environment marker, so a shell child remains free to run the explicit
   `senpi host handoff` command.
-- `status` prints `{ reachable, refusal, lifecycle, socket, pid, instanceId, generation, engineVersion, capabilities,
+- `status` prints `{ reachable, refusal, lifecycle, socket, pid, pid_source, instanceId, generation, engineVersion, capabilities,
   launchProfile, runtimeBuildId, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
   zombies, rss_mb, host_rss_mb, host_footprint_mb, open_fds, memory_pressure, path_identity_resolver, env_keys, generations, pointer, crashes, shard, session_rows,
   claims_live, claims }` and exits 3 when nothing answers - with the same
-  field set, so a caller parses one shape and branches on one boolean. The additive `lifecycle` field is
+  field set, so a caller parses one shape and branches on one boolean. `pid` is the process that owns the endpoint,
+  never a registration the socket contradicts, and `pid_source` says how it was proven: `answered` (the socket named
+  its instance, the pid is that generation's), `socket_holder` (the socket did not answer; the pid holds the socket
+  entry open, with `instanceId` `null` when no generation of this daemon names that pid), `pointer` (the socket did
+  not answer and its holders could not be read: the pointer's generation, unproven) or `none` (no socket entry, an
+  entry nobody holds, or an answering host no registration names: `pid` is `null`). The additive `lifecycle` field is
   `"ready"` while an answering supervised host accepts opens, `"stopping"` while it shuts down or drains,
   and `null` when nobody answers or the answering host does not advertise its lifecycle. An unserved
   socket therefore includes both `"reachable": false` and `"lifecycle": null`; `null` is not `"ready"`.

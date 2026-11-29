@@ -34,6 +34,7 @@ const STATUS_FIELDS = [
 	"open_fds",
 	"path_identity_resolver",
 	"pid",
+	"pid_source",
 	"pointer",
 	"processStartTime",
 	"reachable",
@@ -44,6 +45,7 @@ const STATUS_FIELDS = [
 	"sessions",
 	"shard",
 	"socket",
+	"unresponsive",
 	"zombies",
 ];
 
@@ -146,6 +148,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			lifecycle: "ready",
 			socket: qa.socket,
 			pid: ensured.pid,
+			pid_source: "answered",
 			instanceId: ensured.instanceId,
 			generation: 0,
 		});
@@ -208,6 +211,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			lifecycle: null,
 			socket: qa.socket,
 			pid: null,
+			pid_source: "none",
 			generations: [],
 		});
 	}, 60_000);

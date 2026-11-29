@@ -11,7 +11,7 @@ import type {
 	PendingInputMode,
 	PendingInputOperationResult,
 } from "./pending-input-types.ts";
-import type { HistoryReducer } from "./session-history-reduce.ts";
+import { type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { SessionManager } from "./session-manager.ts";
 
 export interface IdentifiedInput {
@@ -23,7 +23,7 @@ export interface IdentifiedInput {
 
 export interface SessionPendingInputsOptions {
 	readonly sessionManager: ConstructorParameters<typeof SessionPendingInputJournal>[0] &
-		Pick<SessionManager, "reduceHistory">;
+		Pick<SessionManager, "peekHistory">;
 	/** The session's own queue-id counter, so a store handle and the session's queued record share one id. */
 	readonly nextQueuedId: () => string;
 	/** Receives every committed change, in cursor order. */
@@ -70,8 +70,11 @@ export class ClientMessageIdConflictError extends Error {
 	}
 }
 
-/** Whether the session history records any pending-input transition; folded without a full-history view (senpi#2537). */
-const holdsPendingInputTransition: HistoryReducer<boolean> = {
+/**
+ * Whether the session history records any pending-input transition; folded without a full-history view (senpi#2537).
+ * A session primes it with an awaited `reduceHistory` before it creates its pending inputs (senpi#3968).
+ */
+export const holdsPendingInputTransition: HistoryReducer<boolean> = {
 	initial: () => false,
 	add: (held, entry) => held || (entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION),
 };
@@ -92,7 +95,7 @@ export class SessionPendingInputs {
 	constructor(options: SessionPendingInputsOptions) {
 		this.options = options;
 		// A session file that already holds pending inputs is recovered now: the agent's first drain must see them.
-		const journaled = options.sessionManager.reduceHistory(holdsPendingInputTransition);
+		const journaled = primedHistory(options.sessionManager, holdsPendingInputTransition);
 		// Opened eagerly, unawaited: every later use awaits this same opening and surfaces its failure, so the
 		// eager start only must not report it a second time as an unhandled rejection.
 		if (journaled) this.store().catch(() => undefined);

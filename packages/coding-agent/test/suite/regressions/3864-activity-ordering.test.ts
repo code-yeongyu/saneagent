@@ -23,7 +23,7 @@ it.each([1, 2])("delivers all four boundaries but persists only two records on p
 	h.setResponses(Array.from({ length: turn }, () => fauxAssistantMessage("Reply.")));
 	for (let index = 1; index < turn; index++) await runToAgentIdle(h, () => h.session.prompt("Earlier"));
 	const offset = h.events.length;
-	const saved = h.sessionManager.getEntries().length;
+	const saved = (await h.sessionManager.getEntries()).length;
 	await runToAgentIdle(h, () => h.session.prompt("Request"));
 	const snapshots = h.events
 		.slice(offset)
@@ -39,8 +39,7 @@ it.each([1, 2])("delivers all four boundaries but persists only two records on p
 	expect(snapshots.map((snapshot) => snapshot.seq)).toEqual([seq, seq, seq, seq + 1]);
 	expect(snapshots.map((snapshot) => snapshot.activityRevision?.revision)).toEqual([0, 1, 2, 0]);
 	expect(new Set(snapshots.map((snapshot) => snapshot.activityRevision?.instanceId)).size).toBe(1);
-	const records = h.sessionManager
-		.getEntries()
+	const records = (await h.sessionManager.getEntries())
 		.slice(saved)
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle");
 	expect(records).toHaveLength(2);

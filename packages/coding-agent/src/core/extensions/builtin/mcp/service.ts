@@ -233,7 +233,7 @@ export class McpService {
 			// per-turn context event fires, so the context-event replay alone lands
 			// one turn late. Doing it here puts restored tools on the very first
 			// wire payload after a --continue/resume.
-			if (binding !== undefined) this.#rehydrateFromSessionHistory(binding);
+			if (binding !== undefined) await this.#rehydrateFromSessionHistory(binding);
 			// An unbound attach (no `pi`) still reports its own config; a session released while this attach ran reports
 			// nothing, so no snapshot outlives its release.
 			if (shouldCaptureWireStatus(ctx)) {
@@ -655,7 +655,7 @@ export class McpService {
 		owner: () => McpConfigOwner | undefined,
 		release?: StartupWindowRelease,
 	): Promise<McpWireStatusSnapshot> {
-		const refresh = this.#wireStatusRefreshQueue.then(() => this.#captureWireStatus(sessionId, owner(), release));
+		const refresh = this.#wireStatusRefreshQueue.then(() => this.#captureWireStatus(sessionId, owner, release));
 		this.#wireStatusRefreshQueue = refresh.then(
 			() => undefined,
 			() => undefined,
@@ -670,9 +670,9 @@ export class McpService {
 		this.#bindingFor(pi)?.registration?.activate(names);
 	}
 
-	#rehydrateFromSessionHistory(binding: McpSessionBinding): void {
+	async #rehydrateFromSessionHistory(binding: McpSessionBinding): Promise<void> {
 		const manager = binding.context.sessionManager;
-		if (manager) this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
+		if (manager) await this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
 	}
 
 	async handleSessionShutdown(event: SessionShutdownEvent): Promise<void> {
@@ -998,7 +998,7 @@ export class McpService {
 									// A raced attach ran its history replay before this catalog
 									// existed; replay now so restored tools still land on the
 									// first turn's payload (idempotent: already-active names skip).
-									this.#rehydrateFromSessionHistory(live);
+									await this.#rehydrateFromSessionHistory(live);
 								} catch (error) {
 									failures.push(error);
 								}
@@ -1161,15 +1161,18 @@ export class McpService {
 	/** A `release` (a closing startup window) is announced even when unchanged; otherwise an open window holds it. */
 	async #captureWireStatus(
 		sessionId: string | undefined,
-		owner: McpConfigOwner | undefined,
+		resolveOwner: () => McpConfigOwner | undefined,
 		release?: StartupWindowRelease,
 	): Promise<void> {
+		const owner = resolveOwner();
 		if (this.#config === null || owner === undefined) return;
 		const servers = await Promise.all(
 			Object.keys(owner.config.servers)
 				.sort()
 				.map((name) => this.#captureWireStatusServer(name, owner)),
 		);
+		// A session released while its servers were captured reports nothing: its release already dropped its status.
+		if (resolveOwner() === undefined) return;
 		const snapshot: McpWireStatusSnapshot = redactResolvedReferenceData({ servers });
 		const previous = this.getWireStatusSnapshot(sessionId);
 		this.#latestWireStatus = snapshot;

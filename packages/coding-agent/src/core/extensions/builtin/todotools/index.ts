@@ -71,8 +71,8 @@ export default function todotoolsExtension(pi: ExtensionAPI): void {
 		if (nextActionableTask(currentState.phases)) syncWidget(ctx);
 	});
 
-	const syncFromSession = (ctx: ExtensionContext): void => {
-		currentState = getLatestTodoStateFromBranchEntries(ctx.sessionManager.getBranch());
+	const syncFromSession = async (ctx: ExtensionContext): Promise<void> => {
+		currentState = getLatestTodoStateFromBranchEntries(await ctx.sessionManager.getBranch());
 		syncWidget(ctx);
 	};
 
@@ -80,7 +80,7 @@ export default function todotoolsExtension(pi: ExtensionAPI): void {
 		"session_start",
 		async (_event, ctx) => {
 			clearPendingForce();
-			syncFromSession(ctx);
+			await syncFromSession(ctx);
 		},
 		LOOP,
 	);
@@ -89,7 +89,7 @@ export default function todotoolsExtension(pi: ExtensionAPI): void {
 		"session_tree",
 		async (_event, ctx) => {
 			clearPendingForce();
-			syncFromSession(ctx);
+			await syncFromSession(ctx);
 		},
 		LOOP,
 	);
@@ -144,7 +144,7 @@ export default function todotoolsExtension(pi: ExtensionAPI): void {
 			// A preset whose core states the todo rules gets no second copy of them (senpi#7101).
 			const systemPrompt = presetOwnsTodoRules(preset) ? event.systemPrompt : `${event.systemPrompt}\n${section}`;
 			if (event.preview) return { systemPrompt };
-			const branchEntries = ctx.sessionManager.getBranch();
+			const branchEntries = await ctx.sessionManager.getBranch();
 			const setting = readFirstTurnPlan(ctx, presetFirstTurnPlanDefault(preset));
 			const armed = shouldArmFirstTurn({
 				preview: event.preview,

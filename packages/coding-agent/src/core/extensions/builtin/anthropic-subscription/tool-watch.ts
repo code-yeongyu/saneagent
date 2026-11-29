@@ -174,14 +174,14 @@ export function createToolWatch() {
 
 export const toolWatch = createToolWatch();
 
-function refreshToolWatch(
+async function refreshToolWatch(
 	watch: ReturnType<typeof createToolWatch>,
 	event: SessionStartEvent | SessionTreeEvent,
 	ctx: ExtensionContext,
-): void {
+): Promise<void> {
 	void event;
 	const sessionKey = watch.sessionKey(ctx.sessionManager.getSessionId());
-	watch.hydrate(sessionKey, ctx.sessionManager.getBranch());
+	watch.hydrate(sessionKey, await ctx.sessionManager.getBranch());
 }
 
 export function registerToolWatch(

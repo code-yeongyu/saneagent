@@ -102,7 +102,7 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 		manager.appendCustomEntry("pi-rules.scan", { rules: [] }, { startupBookkeeping: true });
 		manager.appendCustomEntry("plain-state", { n: 1 });
 
-		const entries = SessionManager.open(file, dir).getEntries();
+		const entries = await SessionManager.open(file, dir).getEntries();
 		expect(entries.map((entry) => (entry.type === "custom" ? entry.startupBookkeeping : "other"))).toEqual([
 			true,
 			undefined,
@@ -158,7 +158,7 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 		manager.appendMessage({ role: "user", content: "later", timestamp: Date.now() });
 		expect(existsSync(file)).toBe(true);
 		const reopened = SessionManager.open(file, dir);
-		expect(reopened.getEntries().map((entry) => entry.type)).toEqual(["custom", "message"]);
+		expect((await reopened.getEntries()).map((entry) => entry.type)).toEqual(["custom", "message"]);
 	});
 });
 
@@ -180,9 +180,9 @@ describe("extensions mark startup bookkeeping through pi.appendEntry (#3263)", (
 		const harness = await createHarness({ extensionFactories: [extension] });
 		try {
 			await harness.session.bindExtensions({});
-			const custom = harness.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType.startsWith("ext."));
+			const custom = (await harness.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType.startsWith("ext."),
+			);
 			expect(
 				custom.map((entry) => (entry.type === "custom" ? [entry.customType, entry.startupBookkeeping] : [])),
 			).toEqual([

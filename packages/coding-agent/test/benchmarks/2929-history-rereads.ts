@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { DefaultResourceLoader } from "../../src/core/resource-loader.ts";
-import { loadEntriesFromFile, SessionLineSplitter } from "../../src/core/session-entry-file.ts";
+import { loadEntriesFromFileAsync, SessionLineSplitter } from "../../src/core/session-entry-file.ts";
 import { SessionManager, setSessionEntryLoaderForTesting } from "../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
 import { writeCompactedTranscript } from "./3519-compacted-transcript.ts";
@@ -111,7 +111,7 @@ async function run(mb: number) {
 	const restore = setSessionEntryLoaderForTesting((...args) => {
 		rereads++;
 		if (new Error().stack?.includes("_readWholeHistory")) reducers++;
-		return loadEntriesFromFile(...args);
+		return loadEntriesFromFileAsync(...args);
 	});
 	async function phase(name: string, work: () => Promise<void>) {
 		sync = 0;

@@ -1,3 +1,24 @@
+## 2026-11-29 - Every bridge route requires the session bearer token (senpi#7681)
+
+### What changed
+
+- `packages/senpi-codemode/src/bridge/http-server.ts`: the bearer check runs before any route; `/permission_check` and `/kill_guard_check` are no longer exempt (`/permission_check` still checks its capability token as well).
+- `packages/senpi-codemode/src/kernels/py/kill_guard.py`: `install(port, protected, token)` sends `Authorization: Bearer` on each kill-guard check.
+- `packages/senpi-codemode/src/kernels/py/permission_bridge.py`: `initialize(config, port, bridge_token)` sends `Authorization: Bearer` on each permission check.
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: both shims get the init connection's token, the one `bridge_post` already uses for `/call`.
+
+### Why
+
+- Two bridge routes answered without the session token while every other route required it.
+
+### Why an extension could not handle it
+
+- The bridge server and the kernel shims are part of the codemode runtime itself.
+
+### Expected merge conflict zones
+
+- LOW: the authorization block in `handleRequest` of `http-server.ts`; `_install_kill_guard` and the `init` branch of `_handle_message` in `prelude.py`.
+
 ## 2026-11-22 - Files an eval cell writes go through the write hooks and are listed in its result (senpi#7232)
 
 ### What changed
