@@ -203,6 +203,8 @@ export const RETRY_FALLBACK_PROFILE_CAPABILITY = "retry_fallback_profile";
  */
 export const SESSION_PERSONA_CAPABILITY = "session_persona";
 export const SESSION_RETIREMENT_CAPABILITY = "session_retirement";
+/** `retire_session`: retire a session this host holds only as a file, by its durable id (oh-my-openagent#15268). */
+export const RETIRE_SESSION_CAPABILITY = "retire_session";
 
 /**
  * HOST capability: this host honors `open_session.persistence: "none"` (senpi#7567), a session that lives in memory

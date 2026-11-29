@@ -121,6 +121,14 @@ export type RpcHostCommandResponse =
 	| {
 			id?: string;
 			type: "response";
+			command: "retire_session";
+			success: true;
+			/** The session's retirement record; `alreadyRetired` when an earlier retirement is the one kept. */
+			data: { retirement: import("../../core/session-retirement.ts").SessionRetirement; alreadyRetired: boolean };
+	  }
+	| {
+			id?: string;
+			type: "response";
 			command: "detach_connection";
 			success: true;
 			/**

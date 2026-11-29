@@ -138,6 +138,7 @@ export const HOST_RECORD_SCHEMAS = {
 	}),
 	detach_connection: command("detach_connection", {}),
 	find_session: command("find_session", { durableSessionId: Id }),
+	retire_session: command("retire_session", { durableSessionId: Id }),
 	get_subscription_limits: command("get_subscription_limits", { observe: OptBool }),
 	list_sessions: command("list_sessions", { include_workers: OptBool, observe: OptBool }),
 	subscribe_sessions: command("subscribe_sessions", {

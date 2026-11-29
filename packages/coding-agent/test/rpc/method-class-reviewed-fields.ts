@@ -241,6 +241,8 @@ export const REVIEWED_FIELDS = {
 	clone: { fields: ["admissionId", "id", "sessionId", "type"] },
 	// `retire` (senpi#7577) only narrows what may reopen the session the caller is already closing: class unchanged.
 	close_session: { fields: ["admissionId", "id", "retire", "sessionId", "type"] },
+	// oh-my-openagent#15268: the durable id alone; no host path is named or answered, so the class stays `thread`.
+	retire_session: { fields: ["admissionId", "durableSessionId", "id", "type"] },
 	unload_session: {
 		// `deliveries` (senpi#7004) only chooses whether a busy session's unwritten deliveries refuse the unload: no path,
 		// credential or process, so the class stays `thread`. `graceful` and `waitMs` (oh-my-openagent#14313) only choose to
