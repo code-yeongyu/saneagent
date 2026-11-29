@@ -2271,11 +2271,16 @@ which prints the bare socket path).
   attach-only even when its caller requested an upgrade: a host generation never starts its own successor.
   This is process-local state, not an environment marker, so a shell child remains free to run the explicit
   `senpi host handoff` command.
-- `status` prints `{ reachable, refusal, lifecycle, socket, pid, instanceId, generation, engineVersion, capabilities,
+- `status` prints `{ reachable, refusal, lifecycle, socket, pid, pid_source, instanceId, generation, engineVersion, capabilities,
   launchProfile, runtimeBuildId, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
   zombies, rss_mb, host_rss_mb, host_footprint_mb, open_fds, memory_pressure, path_identity_resolver, env_keys, generations, pointer, crashes, shard, session_rows,
   claims_live, claims }` and exits 3 when nothing answers - with the same
-  field set, so a caller parses one shape and branches on one boolean. The additive `lifecycle` field is
+  field set, so a caller parses one shape and branches on one boolean. `pid` is the process that owns the endpoint,
+  never a registration the socket contradicts, and `pid_source` says how it was proven: `answered` (the socket named
+  its instance, the pid is that generation's), `socket_holder` (the socket did not answer; the pid holds the socket
+  entry open, with `instanceId` `null` when no generation of this daemon names that pid), `pointer` (the socket did
+  not answer and its holders could not be read: the pointer's generation, unproven) or `none` (no socket entry, an
+  entry nobody holds, or an answering host no registration names: `pid` is `null`). The additive `lifecycle` field is
   `"ready"` while an answering supervised host accepts opens, `"stopping"` while it shuts down or drains,
   and `null` when nobody answers or the answering host does not advertise its lifecycle. An unserved
   socket therefore includes both `"reachable": false` and `"lifecycle": null`; `null` is not `"ready"`.
