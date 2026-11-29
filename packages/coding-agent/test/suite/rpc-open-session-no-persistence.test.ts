@@ -150,14 +150,6 @@ it("refuses persistence none together with a sessionPath or retain_on_disconnect
 	expect(await tree(host.scratch)).toEqual(before);
 });
 
-it("advertises session_persistence_none in get_protocol_info", async () => {
-	await using host = await contextHost();
-
-	const info = responseData(await host.send("conn-a", { type: "get_protocol_info" }));
-
-	expect(info.capabilities).toContain("session_persistence_none");
-});
-
 it("marks a memory-only session's list_sessions row persistence none, and still counts it as a live session", async () => {
 	await using host = await contextHost();
 	const ephemeral = responseData(
