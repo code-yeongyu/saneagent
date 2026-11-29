@@ -1278,7 +1278,7 @@ const AGENT_SESSION_FOLDS = [
 ] as const;
 foldAtLoad(...AGENT_SESSION_FOLDS);
 
-export async function primeAgentSessionHistory(sessionManager: SessionManager): Promise<void> {
+async function primeAgentSessionHistory(sessionManager: SessionManager): Promise<void> {
 	await sessionManager.primeHistory(AGENT_SESSION_FOLDS);
 }
 

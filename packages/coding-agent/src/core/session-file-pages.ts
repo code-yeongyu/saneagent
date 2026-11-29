@@ -22,7 +22,7 @@ import { SessionTranscriptUnreadableError } from "./session-read-errors.ts";
 import { PAGE_ID_MARK, RESIDENT_STRING_PREFIX } from "./session-resident-store.ts";
 
 /** A string this long or longer stays on disk and is read back by range when materialized. */
-export const SESSION_PAGE_MIN_CHARS = 1024;
+const SESSION_PAGE_MIN_CHARS = 1024;
 const PAGE_TOKEN_PREFIX = `${RESIDENT_STRING_PREFIX}${PAGE_ID_MARK}`;
 /** Top-level fields the session reads structurally, from the token-bearing form; they are never paged. */
 const STRUCTURAL_FIELDS: ReadonlySet<string> = new Set([
