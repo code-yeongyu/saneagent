@@ -11837,6 +11837,10 @@
 		"packages/coding-agent/src/core/session-start-claim.ts#UNPROVEN_CLAIM_STALE_MS": {
 			"class": "constant",
 			"reason": "numeric constant computed from another constant at load; never written"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/command-names.ts#BUILTIN_EXTENSION_COMMAND_NAMES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }

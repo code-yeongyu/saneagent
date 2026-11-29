@@ -117,6 +117,34 @@
 			"types": "./dist/model-coverage.d.ts",
 			"import": "./dist/bundle/model-coverage.js"
 		},
+		"./mcp": {
+			"types": "./dist/contracts/mcp.d.ts",
+			"import": "./dist/bundle/mcp.js"
+		},
+		"./extension-host": {
+			"types": "./dist/contracts/extension-host.d.ts",
+			"import": "./dist/bundle/extension-host.js"
+		},
+		"./redaction": {
+			"types": "./dist/contracts/redaction.d.ts",
+			"import": "./dist/bundle/redaction.js"
+		},
+		"./rpc-protocol": {
+			"types": "./dist/contracts/rpc-protocol.d.ts",
+			"import": "./dist/bundle/rpc-protocol.js"
+		},
+		"./hook-state": {
+			"types": "./dist/contracts/hook-state.d.ts",
+			"import": "./dist/bundle/hook-state.js"
+		},
+		"./model-config": {
+			"types": "./dist/contracts/model-config.d.ts",
+			"import": "./dist/bundle/model-config.js"
+		},
+		"./credential-accounts": {
+			"types": "./dist/contracts/credential-accounts.d.ts",
+			"import": "./dist/bundle/credential-accounts.js"
+		},
 		"./runtime-manifest.json": {
 			"default": "./dist/bundle/runtime-manifest.json"
 		}
