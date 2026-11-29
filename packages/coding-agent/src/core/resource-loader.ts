@@ -271,9 +271,14 @@ function getGlobalDefaultExtensionModulePath(extensionId: (typeof globalDefaultE
 	if (!runningFromSource && existsSync(packageDirIsSourceRootPath)) {
 		return canonicalizeGlobalDefaultExtensionModulePath(packageDirIsSourceRootPath);
 	}
-	return canonicalizeGlobalDefaultExtensionModulePath(
-		join(packageDir, sourceRoot, "core", "extensions", "builtin", extensionFile),
-	);
+	const compiledPath = join(packageDir, sourceRoot, "core", "extensions", "builtin", extensionFile);
+	// The published package ships the bundle without per-file dist modules; the bundle build emits each default at
+	// this path (scripts/bundle-entry-points.mjs globalDefaultExtensionEntryPoints).
+	const bundledPath = join(packageDir, "dist", "bundle", "core", "extensions", "builtin", extensionFile);
+	if (!runningFromSource && !existsSync(compiledPath) && existsSync(bundledPath)) {
+		return canonicalizeGlobalDefaultExtensionModulePath(bundledPath);
+	}
+	return canonicalizeGlobalDefaultExtensionModulePath(compiledPath);
 }
 
 // A write-denied agent dir (a sandboxed review child, senpi#6287) is left as it is: a missing default

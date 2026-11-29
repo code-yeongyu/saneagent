@@ -29,12 +29,32 @@ export function exportEntryPoints({ codingAgentDistDir }) {
 }
 
 /**
+ * The global default extensions (`globalDefaultExtensionIds` in `core/extensions/builtin/index.ts`), each emitted at
+ * `dist/bundle/core/extensions/builtin/<id>.js` by the main split build. The resource loader seeds an agent dir's shim
+ * for a default only while its builtin module exists on disk, and the published package ships no per-file `dist`
+ * modules, so without these entries an npm install loads none of the defaults. Read from the source so a default added
+ * there is bundled without a second list.
+ */
+export function globalDefaultExtensionEntryPoints({ codingAgentDistDir }) {
+	const builtinDir = join(codingAgentDistDir, "core", "extensions", "builtin");
+	const source = readFileSync(join(dirname(codingAgentDistDir), "src", "core", "extensions", "builtin", "index.ts"), "utf8");
+	const declared = /export const globalDefaultExtensionIds = \[([^\]]*)\] as const;/.exec(source)?.[1];
+	if (declared === undefined) throw new Error("core/extensions/builtin/index.ts declares no globalDefaultExtensionIds");
+	const ids = [...declared.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+	return Object.fromEntries(ids.map((id) => [`core/extensions/builtin/${id}`, join(builtinDir, `${id}.js`)]));
+}
+
+/**
  * Compiled modules the release bundle reads directly; the build refuses to start while one is missing.
  * `bundle-entry-paths.test.mjs` maps each back to its source so a deleted or renamed module fails there.
  */
 export function bundleRequiredInputs({ codingAgentDistDir, aiDistDir }) {
 	return [
-		...new Set([join(codingAgentDistDir, "cli.js"), ...Object.values(exportEntryPoints({ codingAgentDistDir }))]),
+		...new Set([
+			join(codingAgentDistDir, "cli.js"),
+			...Object.values(exportEntryPoints({ codingAgentDistDir })),
+			...Object.values(globalDefaultExtensionEntryPoints({ codingAgentDistDir })),
+		]),
 		join(codingAgentDistDir, "modes", "rpc", "host-supervisor-entry.js"),
 		join(codingAgentDistDir, "utils", "image-resize-worker.js"),
 		join(codingAgentDistDir, "core", "extensions", "builtin", "permission-system", "path-identity-worker.js"),

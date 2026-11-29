@@ -6,7 +6,12 @@ import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { bundleRequiredInputs, exportEntryPoints, lazyEntryPoints } from "./bundle-entry-points.mjs";
+import {
+	bundleRequiredInputs,
+	exportEntryPoints,
+	globalDefaultExtensionEntryPoints,
+	lazyEntryPoints,
+} from "./bundle-entry-points.mjs";
 import { fileAttributePlugin } from "./bundle-file-attribute-plugin.mjs";
 import { assertRedactionRegistryCopies } from "./bundle-redaction-registry-guard.mjs";
 import { assertBundleZodCores } from "./bundle-zod-core-guard.mjs";
@@ -222,9 +227,15 @@ async function buildBundle() {
 
 	const mainResult = await build({
 		...commonBuildOptions(),
-		entryNames: "[name]",
-		// Every `exports` subpath beside the CLI, so each subpath shares the CLI's module instances.
-		entryPoints: { cli: join(codingAgentDistDir, "cli.js"), ...exportEntryPoints({ codingAgentDistDir }) },
+		// An entry key's directories are kept (`core/extensions/builtin/<id>`); a plain key stays at the bundle root.
+		entryNames: "[dir]/[name]",
+		// Every `exports` subpath beside the CLI, so each subpath shares the CLI's module instances, and each global
+		// default extension at the builtin path the resource loader seeds its shim from.
+		entryPoints: {
+			cli: join(codingAgentDistDir, "cli.js"),
+			...exportEntryPoints({ codingAgentDistDir }),
+			...globalDefaultExtensionEntryPoints({ codingAgentDistDir }),
+		},
 		outdir: bundleDir,
 		chunkNames: "chunks/[name]-[hash]",
 		splitting: true,
