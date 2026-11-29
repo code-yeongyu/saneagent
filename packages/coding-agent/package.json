@@ -141,6 +141,10 @@
 			"types": "./dist/contracts/model-config.d.ts",
 			"import": "./dist/bundle/model-config.js"
 		},
+		"./credential-accounts": {
+			"types": "./dist/contracts/credential-accounts.d.ts",
+			"import": "./dist/bundle/credential-accounts.js"
+		},
 		"./runtime-manifest.json": {
 			"default": "./dist/bundle/runtime-manifest.json"
 		}

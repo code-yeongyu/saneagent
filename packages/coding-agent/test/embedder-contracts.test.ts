@@ -35,10 +35,26 @@ const CONTRACTS: Record<string, { source: string; values: readonly string[] }> =
 	},
 	"./rpc-protocol": {
 		source: "../src/contracts/rpc-protocol.ts",
-		values: ["RPC_METHOD_CLASS", "describeRpcMethodClasses", "connectAuthenticatedRpcSocket", "ClientOccupancy"],
+		values: [
+			"RPC_METHOD_CLASS",
+			"describeRpcMethodClasses",
+			"connectAuthenticatedRpcSocket",
+			"ClientOccupancy",
+			"toJsonEvent",
+			"STOP_WAIT_BUDGET_MS",
+			"DEFAULT_STOP_TIMEOUT_MS",
+			"SIGKILL_GRACE_MS",
+			"CHILD_STOP_TIMEOUT_MS",
+			"CHILD_KILL_EXIT_TIMEOUT_MS",
+			"childStalledStopMaxMs",
+		],
 	},
 	"./hook-state": { source: "../src/contracts/hook-state.ts", values: ["FileHookStateStorage"] },
 	"./model-config": { source: "../src/contracts/model-config.ts", values: ["ModelConfig", "composeModelProvider"] },
+	"./credential-accounts": {
+		source: "../src/contracts/credential-accounts.ts",
+		values: ["getCredentialAccounts", "CredentialSlotRepository"],
+	},
 };
 
 describe("embedder contract entries (senpi#7691)", () => {
