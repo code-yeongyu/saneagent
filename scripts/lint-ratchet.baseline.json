@@ -1622,7 +1622,7 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/high-reasoning-warning-tui.test.ts": {
-    "typescript/no-explicit-any": 2
+    "typescript/no-explicit-any": 1
   },
   "packages/coding-agent/test/image-processing.test.ts": {
     "typescript/no-non-null-assertion": 22
