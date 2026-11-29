@@ -110,7 +110,8 @@ describe("#2765 stale generated global-default extension shims", () => {
 		await resourceLoader.reload();
 
 		const loaded = resourceLoader.getExtensions().extensions.map((extension) => extension.path);
-		for (const id of ["diff", "files", "prompt-url-widget", "tps"]) expect(loaded).toContain(join(extensionsDir, `${id}.js`));
+		for (const id of ["diff", "files", "prompt-url-widget", "tps"])
+			expect(loaded).toContain(join(extensionsDir, `${id}.js`));
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
 	});
 
