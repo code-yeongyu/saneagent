@@ -16,8 +16,10 @@ export interface ResidentStoreStats {
 	blobBytes: number;
 	evictedCount?: number;
 	evictedBytes?: number;
-	/** Entries the opened file's load left with bodies on disk (senpi#3968, senpi#7746). */
+	/** Strings the opened file's load left on disk (senpi#3968); views that materialized them hold the only copies. */
 	pagedCount?: number;
+	/** Page reads that re-parsed a whole line: each builds a transient copy of the entry beside the string it returns. */
+	pageWholeLineReads?: number;
 }
 
 export interface ResidentStringStoreOptions {
@@ -87,10 +89,12 @@ export class ResidentStringStore {
 
 	stats(): ResidentStoreStats {
 		const pagedCount = this.pages?.count ?? 0;
+		const pageWholeLineReads = this.pages?.wholeLineReads ?? 0;
 		return {
 			blobCount: this.strings.size,
 			...this.accounting.stats(),
 			...(pagedCount > 0 ? { pagedCount } : {}),
+			...(pageWholeLineReads > 0 ? { pageWholeLineReads } : {}),
 		};
 	}
 

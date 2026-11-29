@@ -34,13 +34,16 @@ export function parseSessionEntryLine(line: string): FileEntry | null {
 }
 
 /**
- * Keeps a just-parsed entry resident in a smaller form, its bodies indexed by its line's byte range and read back
- * asynchronously when a reader awaits them (senpi#3968, senpi#7746). A load hands it every parsed line in file order.
+ * Keeps a just-parsed entry resident in a smaller form, its long strings indexed by their line's byte range and read
+ * back asynchronously when a reader awaits them (senpi#3968). A load hands it every parsed line in file order.
  */
 export interface SessionEntryPager {
-	page(entry: FileEntry, offset: number, length: number): FileEntry;
-	/** How many entries the load left with bodies on disk. */
+	/** `text` is the entry's line as read, so a paged string's own byte range inside it can be recorded. */
+	page(entry: FileEntry, offset: number, length: number, text?: string): FileEntry;
+	/** How many strings the load left on disk. */
 	readonly count: number;
+	/** Reads that had to parse a page's whole line instead of decoding the string's own bytes (senpi#3968). */
+	readonly wholeLineReads: number;
 }
 
 /** The pager a load ran its entries through, keyed by the entries it returned (like the file identities). */
@@ -106,7 +109,7 @@ function countEntry(
 ): void {
 	const entry = parseSessionEntryLine(line);
 	if (!entry) return;
-	entries.push(pager ? pager.page(entry, offset, length) : entry);
+	entries.push(pager ? pager.page(entry, offset, length, line) : entry);
 	content?.line(line);
 }
 

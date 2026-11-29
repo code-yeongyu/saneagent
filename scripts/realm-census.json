@@ -6943,6 +6943,10 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
+		"packages/coding-agent/src/core/session-json-string-bytes.ts#SIMPLE_ESCAPES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/session-file-identity.ts#loadedContentFingerprints": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -11842,6 +11846,10 @@
 			"class": "constant",
 			"reason": "string computed at load; never written after load"
 		},
+		"packages/coding-agent/src/core/session-file-pages.ts#STRUCTURAL_FIELDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/session-file-pages.ts#nextPagerKey": {
 			"class": "per-copy-safe",
 			"reason": "counter naming this copy's page indexes; a token is only resolved against the index list of the same copy's session, which holds the index object itself"
@@ -11877,14 +11885,6 @@
 		"packages/coding-agent/src/cli/deferred-commands.ts#PACKAGE_COMMANDS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/core/session-entry-skeleton.ts#STRUCTURAL_FIELDS": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
-		"packages/coding-agent/src/core/session-entry-skeleton.ts#INTERNED_FIELDS": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
 		}
 	}
 }
