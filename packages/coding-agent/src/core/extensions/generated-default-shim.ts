@@ -17,12 +17,6 @@ function findGlobalDefaultExtensionId(extensionPath: string, agentDir: string): 
 	);
 }
 
-/** The module a generated shim re-exports, when the file is exactly a generated shim and that module is gone. */
-export function deadGeneratedShimTarget(content: string): string | undefined {
-	const target = generatedShimTarget(content);
-	return target !== undefined && !existsSync(target) ? target : undefined;
-}
-
 /** Whether a shim target is the default's own builtin module in some installation, source or built. */
 export function namesBuiltin(target: string, id: GlobalDefaultExtensionId): boolean {
 	const builtin = join("core", "extensions", "builtin", id);
