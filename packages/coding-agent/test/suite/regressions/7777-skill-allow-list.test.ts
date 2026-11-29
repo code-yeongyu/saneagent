@@ -52,7 +52,8 @@ describe("the skill allow-list (senpi#7777)", () => {
 		loader.extendResources({ skillPaths: [{ path: contributed, metadata: metadata(contributed) }] });
 		expect(names(loader)).toEqual(expect.arrayContaining(["bundled-dev", "contributed-later", "own-a", "own-b"]));
 
-		loader.extendResources({ skillAllowList: ["own-a", "own-b"] });
+		// A name no root, package or extension contributed is not conjured: the list only narrows.
+		loader.extendResources({ skillAllowList: ["own-a", "own-b", "never-contributed"] });
 		expect(names(loader)).toEqual(["own-a", "own-b"]);
 		loader.extendResources({ skillAllowList: ["own-b", "contributed-later"] });
 		expect(names(loader)).toEqual(["own-b"]);
