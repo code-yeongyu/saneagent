@@ -44,8 +44,8 @@ if (writeInto !== undefined) {
 		const openStarted = performance.now();
 		const manager = SessionManager.open(written.file, dir);
 		const openMs = performance.now() - openStarted;
-		const branchEntries = manager.getBranch().length;
-		const foldedEntries = manager.reduceHistory(lifecycleHistory).length;
+		const branchEntries = (await manager.getBranch()).length;
+		const foldedEntries = (await manager.reduceHistory(lifecycleHistory)).length;
 		manager.dropMaterializedCaches();
 		const residentHeap = collect() - empty;
 		const rounds = 20;
@@ -53,7 +53,7 @@ if (writeInto !== undefined) {
 		const contextStarted = performance.now();
 		for (let round = 0; round < rounds; round++) {
 			manager.dropMaterializedCaches();
-			contextMessages = manager.buildSessionContext().messages.length;
+			contextMessages = (await manager.buildSessionContext()).messages.length;
 		}
 		const contextMs = (performance.now() - contextStarted) / rounds;
 		console.log(

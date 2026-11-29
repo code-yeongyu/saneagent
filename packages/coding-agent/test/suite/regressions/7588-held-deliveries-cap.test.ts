@@ -52,7 +52,7 @@ function heldNoticesWritten(session: AgentSession, count: number): Promise<void>
 
 async function admitHeld(session: AgentSession, n: number): Promise<void> {
 	const written = heldNoticesWritten(session, 1);
-	expect(admitExternalMessage(session, record(n), LOCAL)).toMatchObject({ ok: true, data: { kind: "held" } });
+	expect(await admitExternalMessage(session, record(n), LOCAL)).toMatchObject({ ok: true, data: { kind: "held" } });
 	await written;
 }
 
@@ -60,7 +60,7 @@ it("counts the real held set, a delivery recorded twice once, and refuses the ne
 	const fixture = await stopped();
 	for (let n = 1; n < MAX_HELD_PEER_DELIVERIES; n++) await admitHeld(fixture.session, n);
 	// An older log may hold one delivery twice (a resend after a restart was admitted again): replay such a log.
-	const entries = fixture.session.sessionManager.getEntries();
+	const entries = await fixture.session.sessionManager.getEntries();
 	const first = entries.find((entry) => entry.type === "custom" && entry.customType === "session-notice");
 	if (first?.type !== "custom") throw new Error("the first held delivery wrote no notice");
 	fixture.session.sessionManager.appendCustomEntry("session-notice", {
@@ -73,13 +73,13 @@ it("counts the real held set, a delivery recorded twice once, and refuses the ne
 
 	await admitHeld(session, MAX_HELD_PEER_DELIVERIES);
 	const notices = session.pausedNoticeCount;
-	expect(admitExternalMessage(session, record(MAX_HELD_PEER_DELIVERIES + 1), LOCAL)).toMatchObject({
+	expect(await admitExternalMessage(session, record(MAX_HELD_PEER_DELIVERIES + 1), LOCAL)).toMatchObject({
 		ok: false,
 		refusal: { errorCode: "held_deliveries_full" },
 	});
 	expect(session.pausedNoticeCount).toBe(notices);
 	expect(session.externalAdmission.list().pending).not.toContain(`rpc:local/d-${MAX_HELD_PEER_DELIVERIES + 1}`);
-	expect(admitExternalMessage(session, record(1), LOCAL)).toMatchObject({
+	expect(await admitExternalMessage(session, record(1), LOCAL)).toMatchObject({
 		ok: true,
 		data: { kind: "already_admitted" },
 	});
@@ -119,11 +119,11 @@ it("refuses an extension's admission past the cap too, in one burst, writing not
 it("refuses a terminal's input past the cap with the same code, writing nothing", async () => {
 	const fixture = await stopped();
 	const written = heldNoticesWritten(fixture.session, MAX_HELD_PEER_DELIVERIES);
-	for (let n = 1; n <= MAX_HELD_PEER_DELIVERIES; n++)
-		expect(admitExternalMessage(fixture.session, record(n), LOCAL)).toMatchObject({
-			ok: true,
-			data: { kind: "held" },
-		});
+	const admissions = Array.from({ length: MAX_HELD_PEER_DELIVERIES }, (_, index) =>
+		admitExternalMessage(fixture.session, record(index + 1), LOCAL),
+	);
+	for (const admission of await Promise.all(admissions))
+		expect(admission).toMatchObject({ ok: true, data: { kind: "held" } });
 	await written;
 	const attachments = new ControlAttachments(fixture.session, () => 0);
 	const connection: ControlConnection = { id: 1, transport: makeSink().sink, send: () => {} };

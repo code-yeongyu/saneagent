@@ -66,7 +66,7 @@ function openSession(entries: Entry[]): SessionManager {
 }
 
 describe("session model restoration with upstream model ids", () => {
-	it("keeps the selected -fast catalog variant when assistant messages carry its upstream model id", () => {
+	it("keeps the selected -fast catalog variant when assistant messages carry its upstream model id", async () => {
 		// given: the user selected the -fast variant and every reply echoed the upstream (base) id
 		const session = openSession([
 			modelChange("select", null, PROVIDER, FAST_MODEL_ID),
@@ -75,10 +75,10 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: PROVIDER, modelId: FAST_MODEL_ID });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: PROVIDER, modelId: FAST_MODEL_ID });
 	});
 
-	it("restores the primary -fast selection after a fallback window closes", () => {
+	it("restores the primary -fast selection after a fallback window closes", async () => {
 		// given: a fallback hop and revert, then more upstream-id replies from the primary
 		const session = openSession([
 			modelChange("select", null, PROVIDER, FAST_MODEL_ID),
@@ -94,10 +94,10 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: PROVIDER, modelId: FAST_MODEL_ID });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: PROVIDER, modelId: FAST_MODEL_ID });
 	});
 
-	it("follows a later explicit selection over earlier upstream-id replies", () => {
+	it("follows a later explicit selection over earlier upstream-id replies", async () => {
 		// given
 		const session = openSession([
 			modelChange("select-fast", null, PROVIDER, FAST_MODEL_ID),
@@ -107,10 +107,10 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: PROVIDER, modelId: UPSTREAM_MODEL_ID });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: PROVIDER, modelId: UPSTREAM_MODEL_ID });
 	});
 
-	it("ignores an incomplete model_change entry instead of treating it as a selection", () => {
+	it("ignores an incomplete model_change entry instead of treating it as a selection", async () => {
 		// given: a hand-edited / truncated entry with no model id, then a normal reply
 		const session = openSession([
 			{ ...modelChange("select", null, PROVIDER, FAST_MODEL_ID), modelId: "" },
@@ -118,10 +118,10 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: PROVIDER, modelId: UPSTREAM_MODEL_ID });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: PROVIDER, modelId: UPSTREAM_MODEL_ID });
 	});
 
-	it("still restores the last assistant model when the session never recorded a selection", () => {
+	it("still restores the last assistant model when the session never recorded a selection", async () => {
 		// given: a legacy session with no model_change entries at all
 		const session = openSession([
 			assistantMessage("reply-1", null, "anthropic", "claude-opus-4-8"),
@@ -129,10 +129,10 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic", modelId: "claude-opus-5" });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: "anthropic", modelId: "claude-opus-5" });
 	});
 
-	it("still lets an assistant message from another provider override the selection", () => {
+	it("still lets an assistant message from another provider override the selection", async () => {
 		// given: a foreign-provider reply without a recorded switch (legacy / hand-edited sessions)
 		const session = openSession([
 			modelChange("select", null, PROVIDER, FAST_MODEL_ID),
@@ -140,6 +140,6 @@ describe("session model restoration with upstream model ids", () => {
 		]);
 
 		// when / then
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic", modelId: "claude-opus-5" });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: "anthropic", modelId: "claude-opus-5" });
 	});
 });

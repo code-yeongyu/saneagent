@@ -91,7 +91,7 @@ async function reopenGoalSession(
 		?.execute("create", { objective: "Keep working" }, undefined, undefined, ctx as ExtensionToolContext);
 	const reopened = {
 		...ctx,
-		sessionManager: { ...ctx.sessionManager, getBranch: () => [userEntry(), ...trailing] },
+		sessionManager: { ...ctx.sessionManager, getBranch: async () => [userEntry(), ...trailing] },
 		engineTurnsHeld: () => engineTurnsHeld,
 		noteHeldWake: (source: string) => heldWakes.push(source),
 	} as ExtensionContext;

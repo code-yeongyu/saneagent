@@ -328,7 +328,7 @@ describe("test harness", () => {
 
 		await harness.session.prompt("hi");
 
-		const entries = harness.sessionManager.getEntries();
+		const entries = await harness.sessionManager.getEntries();
 		const messageEntries = entries.filter((e) => e.type === "message");
 		expect(messageEntries.length).toBeGreaterThanOrEqual(2); // user + assistant
 	});

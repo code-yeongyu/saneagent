@@ -230,18 +230,16 @@ export function nextEvent(session: AgentSession, type: string): Promise<void> {
 	});
 }
 
-export function afterReleased(sessionPath: string): string[] | null {
-	const kinds = SessionManager.open(sessionPath)
-		.getEntries()
-		.map((entry) =>
-			entry.type === "custom"
-				? `custom:${entry.customType}`
-				: entry.type === "custom_message"
-					? `custom_message:${entry.customType}`
-					: entry.type === "message"
-						? `message:${entry.message.role}`
-						: entry.type,
-		);
+export async function afterReleased(sessionPath: string): Promise<string[] | null> {
+	const kinds = (await SessionManager.open(sessionPath).getEntries()).map((entry) =>
+		entry.type === "custom"
+			? `custom:${entry.customType}`
+			: entry.type === "custom_message"
+				? `custom_message:${entry.customType}`
+				: entry.type === "message"
+					? `message:${entry.message.role}`
+					: entry.type,
+	);
 	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
 	return index === -1 ? null : kinds.slice(index + 1);
 }

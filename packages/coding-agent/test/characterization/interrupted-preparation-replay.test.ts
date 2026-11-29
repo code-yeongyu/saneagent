@@ -108,7 +108,7 @@ async function resume(root: string, sessionFile: string, requests: Message[][]):
 	});
 	harnesses.push(harness);
 	// The CLI's resume restores the reopened branch the same way (createAgentSession, src/core/sdk.ts).
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	await harness.session.bindExtensions({});
 	const model = harness.getModel();
 	const answer = (message: AssistantMessage) => (context: { messages: Message[] }) => {

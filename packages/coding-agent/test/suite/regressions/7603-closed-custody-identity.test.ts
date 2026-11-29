@@ -41,11 +41,11 @@ function oldFormatSession(): SessionManager {
 }
 
 /** Restores the session's lifecycle from the fold, as the session binding does, and records what custody it writes. */
-function restore(manager: SessionManager) {
+async function restore(manager: SessionManager) {
 	const written: WorkCustodyRecord[] = [];
 	const controller = new SessionLifecycleController({
 		sessionId: manager.getSessionId(),
-		entries: manager.reduceHistory(lifecycleHistory),
+		entries: await manager.reduceHistory(lifecycleHistory),
 		append: () => {},
 		appendChild: () => {},
 		appendCustody: (record) => written.push(record),
@@ -67,8 +67,8 @@ function restore(manager: SessionManager) {
 	return { controller, written };
 }
 
-function foldedCustody(manager: SessionManager, id: string): unknown {
-	for (const entry of manager.reduceHistory(lifecycleHistory)) {
+async function foldedCustody(manager: SessionManager, id: string): Promise<unknown> {
+	for (const entry of await manager.reduceHistory(lifecycleHistory)) {
 		if (entry.type !== "custom" || entry.customType !== "work-custody") continue;
 		if (typeof entry.data === "object" && entry.data !== null && Reflect.get(entry.data, "id") === id)
 			return entry.data;
@@ -76,8 +76,8 @@ function foldedCustody(manager: SessionManager, id: string): unknown {
 	return undefined;
 }
 
-it("answers the same admission for every ticket of a journal whose closing records carry the payload", () => {
-	const { controller, written } = restore(oldFormatSession());
+it("answers the same admission for every ticket of a journal whose closing records carry the payload", async () => {
+	const { controller, written } = await restore(oldFormatSession());
 	const obligations = controller.obligations;
 	expect(obligations.queue("ticket-delivering", payload)).toBe(true);
 	const names = ["unknown", "settled", "held", "cancelled", "passive", "consumed", "delivering", "admitted"];
@@ -113,9 +113,9 @@ it("answers the same admission for every ticket of a journal whose closing recor
 	]);
 });
 
-it("keeps a closed record's identity, not its payload, in the fold and the registry, and writes closing records as before", () => {
+it("keeps a closed record's identity, not its payload, in the fold and the registry, and writes closing records as before", async () => {
 	const manager = oldFormatSession();
-	expect(foldedCustody(manager, "custody-settled")).toEqual({
+	expect(await foldedCustody(manager, "custody-settled")).toEqual({
 		id: "custody-settled",
 		key: "delivery:settled",
 		kind: "background",
@@ -123,11 +123,11 @@ it("keeps a closed record's identity, not its payload, in the fold and the regis
 		ticketId: "ticket-settled",
 		sessionId: manager.getSessionId(),
 	});
-	expect(foldedCustody(manager, "custody-held")).toMatchObject({ state: "held", noticeId: "notice-held" });
-	expect(foldedCustody(manager, "custody-held")).not.toHaveProperty("payload");
-	expect(foldedCustody(manager, "custody-admitted")).toMatchObject({ state: "queued", payload });
+	expect(await foldedCustody(manager, "custody-held")).toMatchObject({ state: "held", noticeId: "notice-held" });
+	expect(await foldedCustody(manager, "custody-held")).not.toHaveProperty("payload");
+	expect(await foldedCustody(manager, "custody-admitted")).toMatchObject({ state: "queued", payload });
 
-	const { controller, written } = restore(manager);
+	const { controller, written } = await restore(manager);
 	controller.obligations.settleRun("current-run");
 	// The session file and its event stream are unchanged: the closing record carries what the consumed record held.
 	expect(written).toHaveLength(1);

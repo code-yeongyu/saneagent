@@ -52,7 +52,7 @@ function thinkingChange(id: string, parentId: string | null, thinkingLevel: stri
 }
 
 describe("fallback thinking-level session restoration", () => {
-	it("restores the pre-fallback thinking level after a completed fallback window", () => {
+	it("restores the pre-fallback thinking level after a completed fallback window", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -65,12 +65,12 @@ describe("fallback thinking-level session restoration", () => {
 			modelChange("revert", "think-low", "primary", "one", { reason: "fallback-revert" }),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		expect(context.thinkingLevel).toBe("high");
 	});
 
-	it("restores the pre-fallback thinking level when the process died inside the window", () => {
+	it("restores the pre-fallback thinking level when the process died inside the window", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -82,12 +82,12 @@ describe("fallback thinking-level session restoration", () => {
 			thinkingChange("think-low", "fallback", "low"),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		expect(context.thinkingLevel).toBe("high");
 	});
 
-	it("restores the outermost pre-fallback level across nested fallback windows", () => {
+	it("restores the outermost pre-fallback level across nested fallback windows", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-xhigh", "primary", "xhigh"),
@@ -106,12 +106,12 @@ describe("fallback thinking-level session restoration", () => {
 			modelChange("revert", "think-off", "primary", "one", { reason: "fallback-revert" }),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		expect(context.thinkingLevel).toBe("xhigh");
 	});
 
-	it("keeps a manual thinking change made after the window closed", () => {
+	it("keeps a manual thinking change made after the window closed", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -125,10 +125,10 @@ describe("fallback thinking-level session restoration", () => {
 			thinkingChange("think-minimal", "revert", "minimal"),
 		]);
 
-		expect(session.buildSessionContext().thinkingLevel).toBe("minimal");
+		expect((await session.buildSessionContext()).thinkingLevel).toBe("minimal");
 	});
 
-	it("keeps a thinking change made inside a window abandoned by a manual model switch", () => {
+	it("keeps a thinking change made inside a window abandoned by a manual model switch", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -141,12 +141,12 @@ describe("fallback thinking-level session restoration", () => {
 			modelChange("manual", "think-low", "manual", "three"),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "manual", modelId: "three" });
 		expect(context.thinkingLevel).toBe("low");
 	});
 
-	it("tolerates a fallback entry missing its original model metadata", () => {
+	it("tolerates a fallback entry missing its original model metadata", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -155,14 +155,14 @@ describe("fallback thinking-level session restoration", () => {
 			modelChange("revert", "think-low", "primary", "one", { reason: "fallback-revert" }),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		// Model restoration is unchanged: without originalProvider/originalModelId the
 		// last non-fallback model entry stands.
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		expect(context.thinkingLevel).toBe("high");
 	});
 
-	it("ignores a fallback-revert entry with no preceding fallback", () => {
+	it("ignores a fallback-revert entry with no preceding fallback", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -170,12 +170,12 @@ describe("fallback thinking-level session restoration", () => {
 			thinkingChange("think-low", "revert", "low"),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		expect(context.thinkingLevel).toBe("low");
 	});
 
-	it("treats an unknown model_change reason as a normal switch", () => {
+	it("treats an unknown model_change reason as a normal switch", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			thinkingChange("think-high", "primary", "high"),
@@ -183,12 +183,12 @@ describe("fallback thinking-level session restoration", () => {
 			thinkingChange("think-low", "future", "low"),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "fallback", modelId: "two" });
 		expect(context.thinkingLevel).toBe("low");
 	});
 
-	it("uses the in-window level when the window opened before any thinking entry", () => {
+	it("uses the in-window level when the window opened before any thinking entry", async () => {
 		const session = openSessionWith([
 			modelChange("primary", null, "primary", "one"),
 			modelChange("fallback", "primary", "fallback", "two", {
@@ -200,7 +200,7 @@ describe("fallback thinking-level session restoration", () => {
 			modelChange("revert", "think-low", "primary", "one", { reason: "fallback-revert" }),
 		]);
 
-		const context = session.buildSessionContext();
+		const context = await session.buildSessionContext();
 		expect(context.model).toEqual({ provider: "primary", modelId: "one" });
 		// Pre-fallback level was the session default ("off"); the in-window "low" is dropped.
 		expect(context.thinkingLevel).toBe("off");

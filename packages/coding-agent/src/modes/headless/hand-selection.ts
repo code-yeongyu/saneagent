@@ -48,7 +48,7 @@ export interface HandSession {
 	readonly agent: Pick<Agent, "toolHost" | "subscribe">;
 	/** A run copies its ToolHost when it starts, so the choice changes only between runs. */
 	readonly isStreaming: boolean;
-	readonly sessionManager: Pick<SessionManager, "appendCustomEntry" | "getEntries">;
+	readonly sessionManager: Pick<SessionManager, "appendCustomEntry" | "entries">;
 	/** Sent with each call to the hand, so a tool there reports what this session's host does (senpi#6921). */
 	readonly promptSurface: PromptSurface;
 }
@@ -68,7 +68,7 @@ export interface HandSelection {
 	 * Starts tracking a session that just opened and re-applies the choice its file recorded; a hand that cannot be
 	 * linked now fails the session's calls. Nothing from an earlier runtime of the same id is kept.
 	 */
-	readonly restore: (durableSessionId: string, session: HandSession, personaBound?: boolean) => void;
+	readonly restore: (durableSessionId: string, session: HandSession, personaBound?: boolean) => Promise<void>;
 	/** Forgets a session that ended and closes its link to the hand. */
 	readonly release: (durableSessionId: string) => void;
 }
@@ -106,9 +106,9 @@ function unreachableHost(): ToolHost & { close(): void } {
 	return createRemoteToolHost({ transport, placement: "cross-machine" });
 }
 
-function recordedDevice(session: HandSession): string | null {
+async function recordedDevice(session: HandSession): Promise<string | null> {
 	let device: string | null = null;
-	for (const entry of session.sessionManager.getEntries()) {
+	for await (const entry of session.sessionManager.entries()) {
 		if (entry.type !== "custom" || entry.customType !== HAND_SELECTION_ENTRY) continue;
 		const recorded: unknown = Reflect.get(Object(entry.data), "device");
 		device = typeof recorded === "string" ? recorded : null;
@@ -187,11 +187,12 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			install(durableSessionId, session, device, remote);
 			return { ok: true };
 		},
-		restore: (durableSessionId, session, personaBound) => {
+		restore: async (durableSessionId, session, personaBound) => {
+			// Read first: the state below is replaced in one step, never left half-reset across the read.
+			const device = await recordedDevice(session);
 			sessions.get(durableSessionId)?.remote?.close();
 			sessions.delete(durableSessionId);
 			stateOf(durableSessionId, session);
-			const device = recordedDevice(session);
 			if (device === null) return;
 			const row = directory.list().find((hand) => hand.device === device);
 			// A persona session reopened on a file that recorded a hand never runs there: its calls fail visibly instead of

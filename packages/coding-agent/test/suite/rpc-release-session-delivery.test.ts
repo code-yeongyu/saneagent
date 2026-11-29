@@ -31,7 +31,7 @@ describe("release_session and gateway deliveries (real host)", () => {
 		// Then: released; the admission was refused; no delivery entry, reply or anything else after the release.
 		expect(await reply).toMatchObject({ success: true, data: { released: true } });
 		expect(gateway.outcomes).toEqual([`late-1:refused:${RELEASED_ADMISSION_CLOSED}`]);
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 		expect(session.externalAdmission.list()).toEqual({ pending: [], emitted: [] });
 	});
 
@@ -59,7 +59,7 @@ describe("release_session and gateway deliveries (real host)", () => {
 		});
 		expect(session.externalAdmission.list()).toEqual({ pending: [], emitted: [] });
 		expect(readFileSync(sessionPath, "utf8")).not.toContain("DELIVERY q-1");
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 	});
 
 	it("interrupt hands the user's queued steer and follow-up text back instead of dropping it silently", async () => {
@@ -107,7 +107,7 @@ describe("release_session and gateway deliveries (real host)", () => {
 			if (entry.customType === "rpc_client_message_admission")
 				newest.set(String(entry.data?.clientMessageId), entry.data?.state);
 		expect([...newest.values()].filter((state) => state === "queued")).toEqual([]);
-		expect(afterReleased(sessionPath)).toEqual([]);
+		expect(await afterReleased(sessionPath)).toEqual([]);
 	});
 
 	it("after an interrupt, the session journal and the RPC ledger agree on every identified input it handed back", async () => {

@@ -40,52 +40,52 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 		return { written, reopened: SessionManager.open(written.file, dir) };
 	};
 
-	it("is not walked by a branch read of the session that compacted", () => {
+	it("is not walked by a branch read of the session that compacted", async () => {
 		// given a live session whose 12 turns each left five bookkeeping entries, right after its compaction
 		const { manager, written } = bookkeptSession(tempDir(), 12);
 
 		// when
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 
 		// then only the bookkeeping written inside the window is on the branch
 		expect(bookkeeping(branch)).toHaveLength(written.inWindow);
 		expect(branch.some((entry) => entry.type === "compaction")).toBe(true);
 	});
 
-	it("is not walked by a branch read of the reopened session", () => {
+	it("is not walked by a branch read of the reopened session", async () => {
 		// given the same session read back from its file
 		const { written, reopened } = session();
 
 		// when
-		const branch = reopened.getBranch();
+		const branch = await reopened.getBranch();
 
 		// then
 		expect(bookkeeping(branch)).toHaveLength(written.inWindow);
 		expect(branch.some((entry) => entry.type === "compaction")).toBe(true);
 	});
 
-	it("is folded to the records restoration reads", () => {
+	it("is folded to the records restoration reads", async () => {
 		// given
 		const { written, reopened } = session();
 
 		// when
-		const folded = reopened.reduceHistory(lifecycleHistory);
+		const folded = await reopened.reduceHistory(lifecycleHistory);
 
 		// then one lifecycle record, the newest, and one custody record per id in first-written order
 		expect(recordsOf(folded, "session-lifecycle").map((data) => data.seq)).toEqual([written.lastSeq]);
 		expect(custodyOf(folded)).toEqual(written.custody);
 	});
 
-	it("replaces a folded record where it stands when a newer one is appended", () => {
+	it("replaces a folded record where it stands when a newer one is appended", async () => {
 		// given a fold already taken, which later appends extend
 		const { written, reopened } = session();
-		reopened.reduceHistory(lifecycleHistory);
+		await reopened.reduceHistory(lifecycleHistory);
 
 		// when a newer lifecycle record, the settlement of the open custody record and the cancellation of an earlier one arrive
 		reopened.appendCustomEntry("session-lifecycle", lifecycleRecord(written.sessionId, written.lastSeq + 1));
 		reopened.appendCustomEntry("work-custody", custodyRecord(written.sessionId, "custody-open", "settled"));
 		reopened.appendCustomEntry("work-custody", custodyRecord(written.sessionId, "custody-3", "cancelled"));
-		const folded = reopened.reduceHistory(lifecycleHistory);
+		const folded = await reopened.reduceHistory(lifecycleHistory);
 
 		// then each took the place of the record it supersedes: the order is still that of the first records
 		expect(recordsOf(folded, "session-lifecycle").map((data) => data.seq)).toEqual([written.lastSeq + 1]);
@@ -94,7 +94,7 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 		);
 	});
 
-	it("keeps another session's records apart, and the first of two records with the same seq", () => {
+	it("keeps another session's records apart, and the first of two records with the same seq", async () => {
 		// given
 		const { written, reopened } = session();
 
@@ -105,7 +105,7 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 			...lifecycleRecord(written.sessionId, written.lastSeq),
 			since: "2027-01-01T00:00:00.000Z",
 		});
-		const folded = reopened.reduceHistory(lifecycleHistory);
+		const folded = await reopened.reduceHistory(lifecycleHistory);
 
 		// then
 		expect(recordsOf(folded, "session-lifecycle").map((data) => [data.sessionId, data.seq, data.since])).toEqual([
@@ -122,12 +122,12 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 		]);
 	});
 
-	it("is still read from the file by a full-history reader", () => {
+	it("is still read from the file by a full-history reader", async () => {
 		// given
 		const { written, reopened } = session();
 
 		// when
-		const history = reopened.getEntries();
+		const history = await reopened.getEntries();
 
 		// then
 		expect(bookkeeping(history)).toHaveLength(written.beforeWindow + written.inWindow);

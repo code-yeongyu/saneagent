@@ -75,13 +75,16 @@ describe("FooterComponent width handling", () => {
 		expect(statsLine).toContain("auto \u2192 gpt-5.6-luna:medium \u2022 effort high");
 	});
 
-	it("updates usage totals after an entry is appended", () => {
+	it("updates usage totals after an entry is appended", async () => {
 		const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } };
 		const session = createFooterSession({ sessionName: "", usage });
 		const footer = new FooterComponent(session, createFooterData(1));
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.500");
 
-		session.sessionManager.getEntries().push({ type: "message", message: { role: "assistant", usage } } as never);
+		(await session.sessionManager.getEntries()).push({
+			type: "message",
+			message: { role: "assistant", usage },
+		} as never);
 		expect(stripAnsi(footer.render(120)[0])).toContain("$1.000");
 	});
 

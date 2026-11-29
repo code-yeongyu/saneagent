@@ -53,12 +53,10 @@ async function unattendedWithHeldDeliveries(chainCounts: readonly (number | unde
 	return held;
 }
 
-function deliveryEntries(h: Harness) {
-	return h.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE ? [entry] : [],
-		);
+async function deliveryEntries(h: Harness) {
+	return (await h.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE ? [entry] : [],
+	);
 }
 
 it("settles every delivery a folded turn carries as emitted, once each", async () => {
@@ -69,7 +67,7 @@ it("settles every delivery a folded turn carries as emitted, once each", async (
 	expect(await h.session.resumeSessionRequest({})).toMatchObject({ resumed: true, turnStarted: true });
 
 	expect(h.faux.state.callCount).toBe(1);
-	expect(deliveryEntries(h)).toHaveLength(1);
+	expect(await deliveryEntries(h)).toHaveLength(1);
 	expect(h.session.externalAdmission.list()).toEqual({ pending: [], emitted: ids });
 	expect(emitted).toEqual(ids);
 });
@@ -83,7 +81,7 @@ it("settles every held delivery a Resume after a Stop carries in its one message
 	expect(await h.session.resumeSessionRequest({})).toMatchObject({ resumed: true, turnStarted: true });
 
 	expect(h.faux.state.callCount).toBe(1);
-	expect(deliveryEntries(h)).toEqual([]);
+	expect(await deliveryEntries(h)).toEqual([]);
 	expect(h.session.externalAdmission.list()).toEqual({ pending: [], emitted: ids });
 	expect(emitted).toEqual(ids);
 });
@@ -93,7 +91,7 @@ it("records the highest thread-chain hop of a folded run, wherever it sits in th
 
 	await h.session.resumeSessionRequest({});
 
-	const [entry, ...rest] = deliveryEntries(h);
+	const [entry, ...rest] = await deliveryEntries(h);
 	expect(rest).toEqual([]);
 	expect(entry?.details).toMatchObject({ delivery_id: "fold-1", chain_count: 3 });
 });

@@ -7,7 +7,7 @@ import {
 	LEGACY_TOOL_SEARCH_ACTIVATION_MARKER,
 } from "../../../src/core/extensions/builtin/tool-search/engine/marker.ts";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../../src/core/session-manager.ts";
@@ -26,7 +26,7 @@ it("reads nothing of a released history when MCP attaches with no searchable too
 	let reads = 0;
 	const restore = setSessionEntryLoaderForTesting((...args) => {
 		reads++;
-		return loadEntriesFromFile(...args);
+		return loadEntriesFromFileAsync(...args);
 	});
 	try {
 		manager.dropMaterializedCaches();
@@ -80,7 +80,7 @@ it("restores both generations of promotions after idle without reparsing the ses
 	let reads = 0;
 	const restore = setSessionEntryLoaderForTesting((...args) => {
 		reads++;
-		return loadEntriesFromFile(...args);
+		return loadEntriesFromFileAsync(...args);
 	});
 	try {
 		expect(await attach()).toContain("mcp_fx_tool_1");
@@ -108,7 +108,7 @@ it("restores both generations of promotions after idle without reparsing the ses
 
 // The session keeps this fold's state for its life, so it holds the parsed promotions only, never an entry: a tool
 // result that merely quotes the marker text (a read of the tool-search sources) would otherwise stay resident whole.
-it("keeps parsed promotions, not the entries they came from, in the session's fold", () => {
+it("keeps parsed promotions, not the entries they came from, in the session's fold", async () => {
 	const manager = SessionManager.inMemory();
 	const quoted = `export const LEGACY_TOOL_SEARCH_ACTIVATION_MARKER = "${LEGACY_TOOL_SEARCH_ACTIVATION_MARKER}";\n`;
 	manager.appendMessage({ role: "user", content: quoted + "source line\n".repeat(20_000), timestamp: 1 });
@@ -117,5 +117,7 @@ it("keeps parsed promotions, not the entries they came from, in the session's fo
 		content: `${LEGACY_TOOL_SEARCH_ACTIVATION_MARKER} mcp_fx_tool_1`,
 		timestamp: 2,
 	});
-	expect([...manager.reduceHistory(activationMarkers).values()]).toEqual([{ version: 1, names: ["mcp_fx_tool_1"] }]);
+	expect([...(await manager.reduceHistory(activationMarkers)).values()]).toEqual([
+		{ version: 1, names: ["mcp_fx_tool_1"] },
+	]);
 });

@@ -128,7 +128,7 @@ describe("open_session resume/create parity + close semantics", () => {
 		const reopened = await registry.openSession(baseProfile(dir, sessionPath));
 		expect(reopened.durableSessionId).toBe(durableId);
 		const reopenedManager = calls[1].sessionManager;
-		const entries = reopenedManager.getEntries();
+		const entries = await reopenedManager.getEntries();
 		expect(entries.some((e) => e.type === "message" && e.message.role === "user")).toBe(true);
 		await registry.close(reopened.sessionId);
 	});
@@ -411,8 +411,7 @@ describe("open_session resume/create parity + close semantics", () => {
 		const reopened = await registry.openSession(baseProfile(dir, sessionPath));
 		expect(reopened.durableSessionId).toBe(durableId);
 		const reopenedManager = calls[1].sessionManager;
-		const messages = reopenedManager
-			.getEntries()
+		const messages = (await reopenedManager.getEntries())
 			.filter((e) => e.type === "message")
 			.map((e) => (e.type === "message" ? e.message : null));
 		expect(messages.some((m) => m?.role === "user")).toBe(true);

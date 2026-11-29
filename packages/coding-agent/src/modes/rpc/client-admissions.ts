@@ -2,6 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession, PromptDisposition } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { readClientMessageIdentity } from "../../core/client-message-identity.ts";
+import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import type { PendingInputProjection } from "../../core/pending-input-projection.ts";
 import {
 	CLIENT_ADMISSION_ENTRY,
@@ -39,31 +40,14 @@ export class ClientAdmissions {
 	private readonly unsubscribeAgent: () => void;
 	private readonly unsubscribeSession: () => void;
 	hasIdentities = false;
+	/** The transcript's records are read: `status` and `record` answer from them once this settles. */
+	readonly loaded: Promise<void>;
 	readonly ready: Promise<void>;
 
 	private constructor(session: AgentSession) {
 		this.session = session;
 		const durableSessionId = session.sessionManager.getSessionId();
 		this.durableSessionId = durableSessionId;
-		for (const entry of session.sessionManager.getEntries()) {
-			if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) continue;
-			// A custom entry is opaque transcript data: one that does not parse as an admission
-			// (an extension reusing the type, a hand-edited file) is not an admission and must not
-			// keep the session from opening.
-			const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
-			if (parsed.success && parsed.data.durableSessionId === durableSessionId) {
-				this.records.set(parsed.data.clientMessageId, parsed.data);
-			}
-		}
-		// Only ids a client sent switch on event correlation; ids the host minted stay internal.
-		this.hasIdentities = [...this.records.values()].some((record) => record.hostMinted !== true);
-		// A ledger is built once per loaded session, so no turn can be live for a `running` record it
-		// reads: that turn belonged to a process or load that is gone. Seal it before queued input is
-		// restored, or the receipt reads `running` forever.
-		for (const record of [...this.records.values()]) {
-			if (record.state === "running")
-				this.save({ ...record, state: "completed", outcome: EFFECT_OUTCOMES.inputInterruptedByReopen });
-		}
 		// Agent listeners are awaited before the next provider call; a crash cannot turn a
 		// consumed queue record back into a replayable queued admission.
 		this.unsubscribeAgent = session.agent.subscribe((event) => {
@@ -105,7 +89,51 @@ export class ClientAdmissions {
 			}
 		});
 		// Publish this ledger in the WeakMap before restoration emits queue events.
-		this.ready = Promise.resolve().then(() => this.restore());
+		this.loaded = Promise.resolve().then(() => this.load());
+		this.ready = this.loaded.then(
+			() => this.restore(),
+			(cause: unknown) => {
+				this.restoring = false;
+				throw cause;
+			},
+		);
+	}
+
+	private async load(): Promise<void> {
+		const loaded = new Map<string, ClientAdmissionRecord>();
+		try {
+			for await (const entry of this.session.sessionManager.entries()) {
+				if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) continue;
+				// A custom entry is opaque transcript data: one that does not parse as an admission
+				// (an extension reusing the type, a hand-edited file) is not an admission and must not
+				// keep the session from opening.
+				const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
+				if (parsed.success && parsed.data.durableSessionId === this.durableSessionId) {
+					loaded.set(parsed.data.clientMessageId, parsed.data);
+				}
+			}
+		} catch (cause) {
+			// A session closed during the read has nothing left to restore or seal: the load ends quietly (senpi#3968).
+			if (cause instanceof SessionDisposedError) return;
+			throw cause;
+		}
+		// A record saved while the transcript was read is newer than the one read for its id, and belongs to this
+		// load: only what the transcript held is adopted and sealed below.
+		const adopted: ClientAdmissionRecord[] = [];
+		for (const [clientMessageId, record] of loaded) {
+			if (this.records.has(clientMessageId)) continue;
+			this.records.set(clientMessageId, record);
+			adopted.push(record);
+		}
+		// Only ids a client sent switch on event correlation; ids the host minted stay internal.
+		if (adopted.some((record) => record.hostMinted !== true)) this.hasIdentities = true;
+		// A ledger is built once per loaded session, so no turn can be live for a `running` record it
+		// reads: that turn belonged to a process or load that is gone. Seal it before queued input is
+		// restored, or the receipt reads `running` forever.
+		for (const record of adopted) {
+			if (record.state === "running")
+				this.save({ ...record, state: "completed", outcome: EFFECT_OUTCOMES.inputInterruptedByReopen });
+		}
 	}
 
 	/** Mark queued input cleared on a session whose ledger exists; never builds one (that would restore queued input). */

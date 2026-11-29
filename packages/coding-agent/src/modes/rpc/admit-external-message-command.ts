@@ -51,11 +51,11 @@ function deliveryTurnMark(command: RpcAdmitExternalMessageCommand, peer: Deliver
 	return command.deliverAs === "steer" ? "join" : (peer.turnOrigin ?? peer.connectionOrigin);
 }
 
-export function admitExternalMessage(
+export async function admitExternalMessage(
 	session: AdmittingSession,
 	command: RpcAdmitExternalMessageCommand,
 	peer: DeliveryPeer,
-): AdmitExternalMessageAnswer {
+): Promise<AdmitExternalMessageAnswer> {
 	const chain = admitInputChain(command.chainCount, session.settingsManager);
 	if (chain.kind === "refused") return { ok: false, refusal: chain.refusal };
 	const { origin } = peer;
@@ -76,6 +76,9 @@ export function admitExternalMessage(
 				errorCode: SENDER_NOT_ALLOWED,
 			},
 		};
+	const id = ledgerId(command.deliveryId, origin);
+	// Read before the admission checks below, so they and the admit stay one synchronous step.
+	const written = (await session.sessionManager.reduceHistory(writtenDeliveryIds)).has(id);
 	const admission = session.externalAdmission;
 	// A release or a graceful close ended admission (oh-my-openagent#14313): the sender keeps the delivery, typed.
 	if (admission.closed !== undefined)
@@ -84,9 +87,8 @@ export function admitExternalMessage(
 		ok: true,
 		data: { kind, turnId: String(epoch) },
 	});
-	const id = ledgerId(command.deliveryId, origin);
 	// A resend of a written id, a held notice's included (senpi#7588), still answers its own place while it waits (senpi#7590).
-	if (session.sessionManager.reduceHistory(writtenDeliveryIds).has(id)) {
+	if (written) {
 		const { queue_position, hold } = admission.position(id);
 		return {
 			ok: true,

@@ -25,11 +25,11 @@ export function createToolSearchExtension(service: ToolSearchService): Extension
 			service.getCatalog();
 		});
 
-		pi.on("session_start", (_event, ctx) => {
+		pi.on("session_start", async (_event, ctx) => {
 			dropFirstUseBoot();
 			bootedContexts.add(ctx.sessionManager ?? runtimeKey);
 			service.beginSession();
-			service.maybeRehydrateFromSessionHistory(ctx.sessionManager);
+			await service.maybeRehydrateFromSessionHistory(ctx.sessionManager);
 		});
 		pi.on(
 			"context",

@@ -872,13 +872,14 @@ const sm = SessionManager.open("/path/to/session.jsonl");
 const currentProjectSessions = await SessionManager.list(process.cwd());
 const allSessions = await SessionManager.listAll(process.cwd());
 
-// Tree traversal
-const entries = sm.getEntries();        // All entries (excludes header)
-const tree = sm.getTree();              // Full tree structure
-const path = sm.getPath();              // Path from root to current leaf
-const leaf = sm.getLeafEntry();         // Current leaf entry
-const entry = sm.getEntry(id);          // Get entry by ID
-const children = sm.getChildren(id);    // Direct children of entry
+// Tree traversal (reads that return entry bodies are async)
+const entries = await sm.getEntries();        // All entries (excludes header)
+const tree = await sm.getTree();              // Full tree structure
+const path = await sm.getBranch();            // Path from root to current leaf
+const leaf = await sm.getLeafEntry();         // Current leaf entry
+const entry = await sm.getEntry(id);          // Get entry by ID
+const children = await sm.getChildren(id);    // Direct children of entry
+for await (const e of sm.entries()) {}        // Stream the history one entry at a time
 
 // Labels
 const label = sm.getLabel(id);          // Get label for entry
@@ -887,7 +888,7 @@ sm.appendLabelChange(id, "checkpoint"); // Set label
 // Branching
 sm.branch(entryId);                     // Move leaf to earlier entry
 sm.branchWithSummary(id, "Summary...");  // Branch with context summary
-sm.createBranchedSession(leafId);       // Extract path to new file
+await sm.createBranchedSession(leafId); // Extract path to new file
 ```
 
 > See [examples/sdk/11-sessions.ts](../examples/sdk/11-sessions.ts) and [Session Format](session-format.md)

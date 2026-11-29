@@ -423,7 +423,8 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 
 			// Read at ask time: a labelled attach can record the refusal while this session is live. A runtime with no
 			// session (a hand running tools for a remote loop) has no record to read; its opener's label still applies.
-			const refusedByOpener = labelled || (ctx.sessionManager !== undefined && hasOpenerRefusal(ctx.sessionManager));
+			const refusedByOpener =
+				labelled || (ctx.sessionManager !== undefined && (await hasOpenerRefusal(ctx.sessionManager)));
 			if (ctx.hasUI && !refusedByOpener) {
 				const reply = await showPermissionPrompt(ctx, request, signal);
 				activeService.reply(reply);

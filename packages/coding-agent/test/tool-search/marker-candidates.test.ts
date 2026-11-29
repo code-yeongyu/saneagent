@@ -71,19 +71,19 @@ describe("activation marker candidates (senpi#3518)", () => {
 	});
 
 	// senpi#7600: the session's fold holds parsed promotions; replay restores from it what the synchronous scan restores.
-	it("replays a session's promotions like the synchronous scan, once per generation, holding each promotion once", () => {
+	it("replays a session's promotions like the synchronous scan, once per generation, holding each promotion once", async () => {
 		const history = SessionManager.inMemory("/workspace");
 		history.appendMessage({ role: "user", content: "no promotion here", timestamp: 1 });
 		history.appendMessage({ role: "user", content: `${v2Marker} and again ${v2Marker}`, timestamp: 2 });
 		history.appendMessage({ role: "user", content: [{ type: "text", text: v2Marker }], timestamp: 3 });
 		const expected = weatherService();
-		expect(expected.service.maybeRehydrateFromHistory(history.getEntries())).toEqual(["weather_forecast"]);
+		expect(expected.service.maybeRehydrateFromHistory(await history.getEntries())).toEqual(["weather_forecast"]);
 
 		const replay = weatherService();
-		expect(replay.service.maybeRehydrateFromSessionHistory(history)).toEqual(["weather_forecast"]);
+		expect(await replay.service.maybeRehydrateFromSessionHistory(history)).toEqual(["weather_forecast"]);
 		expect(replay.active).toEqual(expected.active);
-		expect(replay.service.maybeRehydrateFromSessionHistory(history)).toEqual([]);
-		expect([...history.reduceHistory(activationMarkers).values()]).toEqual([
+		expect(await replay.service.maybeRehydrateFromSessionHistory(history)).toEqual([]);
+		expect([...(await history.reduceHistory(activationMarkers)).values()]).toEqual([
 			{
 				version: 2,
 				activations: [
