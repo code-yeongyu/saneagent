@@ -11,7 +11,17 @@ import { z } from "zod";
 const repo = resolve(import.meta.dir, "..");
 const builtPackage = join(repo, "packages/coding-agent");
 const GLOBAL_DEFAULTS = ["diff", "files", "prompt-url-widget", "tps"];
-const loadedSchema = z.object({ extensions: z.array(z.string()), errors: z.array(z.string()) });
+const loadedSchema = z.object({
+	extensions: z.array(z.object({ path: z.string(), events: z.array(z.string()), commands: z.array(z.string()) })),
+	errors: z.array(z.string()),
+});
+// What each default registers when its factory runs, so a default that loads but does nothing still fails.
+const SIGNATURES: Record<string, { events?: string; command?: string }> = {
+	diff: { command: "diff" },
+	files: { command: "files" },
+	"prompt-url-widget": { events: "before_agent_start" },
+	tps: { events: "message_end" },
+};
 
 let root: string;
 let packageRoot: string;
@@ -55,7 +65,7 @@ function loadedExtensions(runtime: "node" | "bun") {
 		const loader = new DefaultResourceLoader({ cwd: ${JSON.stringify(cwd)}, agentDir: ${JSON.stringify(agentDir)}, settingsManager: SettingsManager.inMemory({ defaultProjectTrust: "always" }) });
 		await loader.reload();
 		const { extensions, errors } = loader.getExtensions();
-		console.log(JSON.stringify({ extensions: extensions.map((extension) => extension.path), errors: errors.map((error) => error.path + ": " + error.error) }));
+		console.log(JSON.stringify({ extensions: extensions.map((extension) => ({ path: extension.path, events: [...extension.handlers.keys()], commands: [...(extension.commands?.keys() ?? [])] })), errors: errors.map((error) => error.path + ": " + error.error) }));
 	`;
 	const args = runtime === "node" ? ["--input-type=module", "-e", script] : ["-e", script];
 	// Defaults are seeded into the global agent dir only, so the loader's agent dir is made the global one. A package dir
@@ -94,7 +104,11 @@ describe.each(runtimes)("a packed install under %s", (runtime) => {
 
 		expect(loaded.errors).toEqual([]);
 		for (const id of GLOBAL_DEFAULTS) {
-			expect(loaded.extensions).toContain(join(agentDir, "extensions", `${id}.js`));
+			const extension = loaded.extensions.find((entry) => entry.path === join(agentDir, "extensions", `${id}.js`));
+			const signature = SIGNATURES[id] ?? {};
+			expect({ id, loaded: extension !== undefined }).toEqual({ id, loaded: true });
+			if (signature.command !== undefined) expect({ id, commands: extension?.commands }).toEqual({ id, commands: expect.arrayContaining([signature.command]) });
+			if (signature.events !== undefined) expect({ id, events: extension?.events }).toEqual({ id, events: expect.arrayContaining([signature.events]) });
 		}
 	});
 });
