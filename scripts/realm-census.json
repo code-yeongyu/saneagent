@@ -6422,6 +6422,10 @@
 			"class": "per-copy-safe",
 			"reason": "per-process random or derived key material held by the copy that uses it; a split only means two copies use different keys for their own records"
 		},
+		"packages/coding-agent/src/core/internal-model-request.ts#cooldownsByRuntime": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by model runtimes this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/kernel-process-identity.ts#darwinReader": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
