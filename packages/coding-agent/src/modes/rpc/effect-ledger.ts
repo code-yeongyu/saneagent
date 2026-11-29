@@ -142,13 +142,19 @@ export class EffectLedger {
 		const switchedBy = new Set<string>();
 		const thinkingBy = new Set<string>();
 		const loaded = new Map<string, RpcEffectRecord>();
-		for await (const entry of this.session.sessionManager.entries()) {
-			if (entry.type === "model_change" && entry.effectId !== undefined) switchedBy.add(entry.effectId);
-			if (entry.type === "thinking_level_change" && entry.effectId !== undefined) thinkingBy.add(entry.effectId);
-			if (entry.type !== "custom" || entry.customType !== RPC_EFFECT_ENTRY) continue;
-			const parsed = rpcEffectRecordSchema.safeParse(entry.data);
-			if (parsed.success && parsed.data.durableSessionId === this.durableSessionId)
-				loaded.set(parsed.data.effectId, parsed.data);
+		try {
+			for await (const entry of this.session.sessionManager.entries()) {
+				if (entry.type === "model_change" && entry.effectId !== undefined) switchedBy.add(entry.effectId);
+				if (entry.type === "thinking_level_change" && entry.effectId !== undefined) thinkingBy.add(entry.effectId);
+				if (entry.type !== "custom" || entry.customType !== RPC_EFFECT_ENTRY) continue;
+				const parsed = rpcEffectRecordSchema.safeParse(entry.data);
+				if (parsed.success && parsed.data.durableSessionId === this.durableSessionId)
+					loaded.set(parsed.data.effectId, parsed.data);
+			}
+		} catch (cause) {
+			// A session closed during the read has no receipt left to seal: the load ends quietly (senpi#3968).
+			if (cause instanceof SessionDisposedError) return;
+			throw cause;
 		}
 		// A receipt written while the transcript was read is newer than the one read for its id.
 		for (const [effectId, record] of loaded) {

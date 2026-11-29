@@ -2,6 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession, PromptDisposition } from "../../core/agent-session.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { readClientMessageIdentity } from "../../core/client-message-identity.ts";
+import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import type { PendingInputProjection } from "../../core/pending-input-projection.ts";
 import {
 	CLIENT_ADMISSION_ENTRY,
@@ -100,15 +101,21 @@ export class ClientAdmissions {
 
 	private async load(): Promise<void> {
 		const loaded = new Map<string, ClientAdmissionRecord>();
-		for await (const entry of this.session.sessionManager.entries()) {
-			if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) continue;
-			// A custom entry is opaque transcript data: one that does not parse as an admission
-			// (an extension reusing the type, a hand-edited file) is not an admission and must not
-			// keep the session from opening.
-			const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
-			if (parsed.success && parsed.data.durableSessionId === this.durableSessionId) {
-				loaded.set(parsed.data.clientMessageId, parsed.data);
+		try {
+			for await (const entry of this.session.sessionManager.entries()) {
+				if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) continue;
+				// A custom entry is opaque transcript data: one that does not parse as an admission
+				// (an extension reusing the type, a hand-edited file) is not an admission and must not
+				// keep the session from opening.
+				const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
+				if (parsed.success && parsed.data.durableSessionId === this.durableSessionId) {
+					loaded.set(parsed.data.clientMessageId, parsed.data);
+				}
 			}
+		} catch (cause) {
+			// A session closed during the read has nothing left to restore or seal: the load ends quietly (senpi#3968).
+			if (cause instanceof SessionDisposedError) return;
+			throw cause;
 		}
 		// A record saved while the transcript was read is newer than the one read for its id, and belongs to this
 		// load: only what the transcript held is adopted and sealed below.
