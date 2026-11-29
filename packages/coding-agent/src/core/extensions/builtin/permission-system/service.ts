@@ -246,9 +246,12 @@ export class PermissionService {
 		return decideTarget(context, permission, target, options, approvedTarget, preserveAncestry, canonicalCase);
 	}
 
-	/** Whether any configured rule could deny one of `permissions`: a walk with none skips the per-entry check. */
+	/**
+	 * Whether any rule this service decides with (settings, CLI, persisted and this run's answers) could deny one of
+	 * `permissions`: a walk with none skips the per-entry check.
+	 */
 	hasDenyRule(permissions: readonly string[]): boolean {
-		return this.staticRuleset.some(
+		return [...this.staticRuleset, ...this.approvedFor()].some(
 			(rule) => rule.action === "deny" && permissions.some((permission) => Wildcard.match(permission, rule.permission)),
 		);
 	}

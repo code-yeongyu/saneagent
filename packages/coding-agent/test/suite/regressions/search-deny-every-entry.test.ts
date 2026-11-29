@@ -14,7 +14,7 @@ afterEach(async () => {
 	for (const dispose of disposers.splice(0).reverse()) await dispose();
 });
 
-async function hostWithDeniedVault() {
+async function hostWithDeniedVault(ruleSpelling: (vault: string) => string = (vault) => vault) {
 	const host = await createPermissionP0Host();
 	disposers.push(host.dispose);
 	const cwd = host.cwd;
@@ -31,7 +31,8 @@ async function hostWithDeniedVault() {
 	await symlink(cwd, join(cwd, "allowed", "ancestor-link"), "dir");
 	const settingsPath = join(dirname(cwd), "agent", "settings.json");
 	const settings = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
-	const denied = Object.fromEntries([vault, `${vault}/*`, `${vault}/**`].map((pattern) => [pattern, "deny"]));
+	const rule = ruleSpelling(vault);
+	const denied = Object.fromEntries([rule, `${rule}/*`, `${rule}/**`].map((pattern) => [pattern, "deny"]));
 	settings.permission = { read: denied, list: denied, grep: denied };
 	settings.defaultTools = ["+find", "+glob", "+ls"];
 	await writeFile(settingsPath, JSON.stringify(settings));
@@ -96,4 +97,16 @@ describe("deny rules hold for every walked entry", () => {
 			expect(text(result.result), `${call.name}`).not.toMatch(/secret\.txt|genesis\.json/);
 		}
 	});
+
+	it.skipIf(process.platform !== "darwin")(
+		"on a case-insensitive volume a rule spelled in another case than the directory on disk still holds",
+		async () => {
+			const { host, cwd } = await hostWithDeniedVault((vault) => vault.replace(/vault$/, "VAULT"));
+			for (const mode of ["content", "files"] as const) {
+				const result = await host.run("full-access", { name: "grep", args: { pattern: "MARK_", path: cwd, mode } });
+				expect(text(result.result), mode).not.toContain(SECRET);
+				expect(text(result.result), mode).not.toMatch(/secret\.txt|genesis\.json/);
+			}
+		},
+	);
 });

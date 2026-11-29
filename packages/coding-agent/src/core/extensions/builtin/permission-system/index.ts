@@ -1,5 +1,3 @@
-import { realpathSync } from "node:fs";
-import { relative } from "node:path";
 import { hasOpenerRefusal, refusesApprovals } from "../../../opener-approvals.ts";
 import { SettingsManager } from "../../../settings-manager.ts";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult } from "../../types.ts";
@@ -28,6 +26,7 @@ import { showPermissionPrompt } from "./prompt.ts";
 import { PermissionService } from "./service.ts";
 import { loadPermissionSettings } from "./settings.ts";
 import { appendApproved } from "./storage.ts";
+import { createWalkEntryPolicy } from "./walk-entry-policy.ts";
 import {
 	CorrectedError,
 	DeniedError,
@@ -153,22 +152,8 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	// Rules this session already persisted at answer time; shutdown skips re-appending them.
 	const persistedAtAnswer = new Set<string>();
 
-	// Deny rules reach every entry a search or listing walks, not only the root it was called with: a grep, find,
-	// glob or ls rooted above a denied path leaves out each denied file and directory (it is neither listed nor
-	// opened). A walked entry is judged under every spelling the root's decision would see: as walked, as resolved
-	// through symlinks, and relative to the session's working directory.
 	let walkCwd: string | undefined;
-	pi.registerFilesystemPolicy({
-		check: () => ({ allow: true }),
-		prunesBelow: (_root, toolName) => service?.hasDenyRule(walkPermissions(toolName)) ?? false,
-		excludesEntry: (canonicalPath, toolName) => {
-			if (service === null) return false;
-			const spellings = walkEntrySpellings(canonicalPath, walkCwd);
-			return walkPermissions(toolName).some(
-				(permission) => service?.dispatchDecision(permission, spellings).action === "deny",
-			);
-		},
-	});
+	pi.registerFilesystemPolicy(createWalkEntryPolicy({ service: () => service, cwd: () => walkCwd }));
 
 	pi.registerFlag("permission", {
 		description: "Set permission rules (format: tool=action or tool:pattern=action)",
@@ -511,20 +496,3 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	});
 }
 
-/** The permissions a walked entry is judged under: grep reads what it walks, the listing tools only name it. */
-function walkPermissions(toolName: string): readonly string[] {
-	return toolName === "grep" ? ["grep", "read"] : ["list"];
-}
-
-/** The entry as walked, its symlink-resolved path, and both relative to the working directory, without duplicates. */
-function walkEntrySpellings(walked: string, cwd: string | undefined): string[] {
-	let resolved = walked;
-	try {
-		resolved = realpathSync.native(walked);
-	} catch {
-		// A missing or unreadable entry is judged as walked.
-	}
-	const spellings = new Set([walked, resolved]);
-	if (cwd !== undefined) for (const path of [walked, resolved]) spellings.add(relative(cwd, path) || ".");
-	return [...spellings];
-}
