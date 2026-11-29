@@ -8746,10 +8746,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#latestCache": {
-			"class": "per-copy-safe",
-			"reason": "derived-value cache; a split only recomputes or misses"
-		},
 		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#ledgers": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -11877,6 +11873,18 @@
 		"packages/coding-agent/src/core/session-history-reduce.ts#loadFoldFactories": {
 			"class": "per-copy-safe",
 			"reason": "registry this copy's modules fill at load (foldAtLoad) and only this copy's session loads read; another copy registers and reads its own"
+		},
+		"packages/coding-agent/src/extensions/html-render/handed-pages.ts#reservations": {
+			"class": "per-copy-safe",
+			"reason": "promise chain ordering this copy's own page reservations, keyed by ledgers this copy creates; a split only loses ordering between copies, holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/modes/rpc/effect-ledger.ts#priming": {
+			"class": "per-copy-safe",
+			"reason": "in-flight marker of a derived-value cache; a split only reads the transcript once more"
+		},
+		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#latestEffects": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache of the newest receipt, written by this copy's own ledgers and read by its status stream; a split only recomputes from the transcript"
 		}
 	}
 }
