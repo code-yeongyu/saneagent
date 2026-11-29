@@ -109,9 +109,7 @@ async function handshakeThroughStall(host: Awaited<ReturnType<typeof publicEndpo
 	const peer = await connect(host.qa.socket);
 	await host.accepted;
 	const nonce = randomBytes(32).toString("hex");
-	peer.socket.write(
-		`${JSON.stringify({ id: "p", type: "get_protocol_info", auth: { client_nonce: nonce } })}\n`,
-	);
+	peer.socket.write(`${JSON.stringify({ id: "p", type: "get_protocol_info", auth: { client_nonce: nonce } })}\n`);
 	stalledHostWakes();
 	const answer = await peer.waitFor((record) => record.id === "p");
 	const auth = (answer.data as { auth?: { launch_id: string; server_nonce: string } } | undefined)?.auth;
