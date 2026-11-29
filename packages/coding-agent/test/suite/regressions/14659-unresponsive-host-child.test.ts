@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { HostAdmission } from "../../../src/modes/rpc/host-admission.ts";
 import {
 	CHILD_PROBE_MISSES,
@@ -110,7 +110,10 @@ describe("the supervisor's child health watch (#14659)", () => {
 		expect(admission.protocol()).toMatchObject({
 			lifecycle: "unresponsive",
 			capabilities: ["generation_handoff"],
-			unresponsive: { since: new Date(clock.now()).toISOString(), last_answered_at: new Date(INTERVAL_MS).toISOString() },
+			unresponsive: {
+				since: new Date(clock.now()).toISOString(),
+				last_answered_at: new Date(INTERVAL_MS).toISOString(),
+			},
 		});
 
 		answering = true;
@@ -124,7 +127,8 @@ describe("the supervisor's child health watch (#14659)", () => {
 		const clock = new VirtualClock();
 		const admission = new HostAdmission(INFO);
 		let probes = 0;
-		const probe: ChildProbe = () => (++probes % CHILD_PROBE_MISSES === 0 ? Promise.resolve(INFO) : new Promise(() => {}));
+		const probe: ChildProbe = () =>
+			++probes % CHILD_PROBE_MISSES === 0 ? Promise.resolve(INFO) : new Promise(() => {});
 		const watch = watchWith(probe, clock, admission);
 		await clock.advance(20 * INTERVAL_MS);
 		expect(probes).toBeGreaterThan(CHILD_PROBE_MISSES);
@@ -134,6 +138,7 @@ describe("the supervisor's child health watch (#14659)", () => {
 });
 
 const cleanups: Array<() => Promise<void>> = [];
+const IDLE_EXIT_MS = 600_000;
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 }, 60_000);
@@ -149,7 +154,13 @@ async function wedgedChildProxy() {
 	const internalKey = Buffer.alloc(32, 9);
 	const clients = new ClientOccupancy(() => {});
 	const admission = new HostAdmission(INFO);
-	const server = createPublicProxy({ internalSocket: internalPath, internalKey, clients, admission, onDetach: () => {} });
+	const server = createPublicProxy({
+		internalSocket: internalPath,
+		internalKey,
+		clients,
+		admission,
+		onDetach: () => {},
+	});
 	await listen(server, publicPath);
 	cleanups.push(async () => {
 		clients.destroyAll();
@@ -209,18 +220,6 @@ describe("a public proxy in front of a child that stopped answering (#14659)", (
 	});
 });
 
-const IDLE_EXIT_MS = 600_000;
-const roots: GenerationScratch[] = [];
-const peers: JsonlPeer[] = [];
-afterEach(async () => {
-	vi.unstubAllEnvs();
-	for (const peer of peers.splice(0)) peer.destroy();
-	for (const qa of roots.splice(0)) {
-		await reapProcessesUnder(qa.root);
-		await rm(qa.root, { recursive: true, force: true });
-	}
-}, 60_000);
-
 async function untilUnresponsive(socket: string, budgetMs: number) {
 	const deadline = Date.now() + budgetMs;
 	while (Date.now() < deadline) {
@@ -231,17 +230,22 @@ async function untilUnresponsive(socket: string, budgetMs: number) {
 }
 
 describe.skipIf(process.platform === "win32")("an ensured host whose child stops answering (#14659)", () => {
-	it("is reported unresponsive, refuses new work with a typed error, and is replaced by an ensure without ending the child", async () => {
-		const qa = generationScratch("wedge");
-		roots.push(qa);
+	let qa: GenerationScratch;
+	let ensureOptions: Parameters<typeof ensureHost>[0];
+	let wedged: { instanceId: string; supervisor: number; child: number };
+	const held: JsonlPeer[] = [];
+	const savedKeyRoot = process.env.SENPI_RPC_KEY_ROOT;
+
+	beforeAll(async () => {
+		qa = generationScratch("wedge");
 		// The probes below prove the host from the agent dir it publishes its key under.
-		vi.stubEnv("SENPI_RPC_KEY_ROOT", qa.agentDir);
+		process.env.SENPI_RPC_KEY_ROOT = qa.agentDir;
 		writeRpcModelsJson(qa.agentDir, "http://127.0.0.1:1");
-		const ensureOptions = {
+		ensureOptions = {
 			socket: qa.socket,
 			agentDir: qa.agentDir,
 			hostArgs: [...GENERATION_HOST_ARGS, "--session-runtime", "in-process"],
-			env: { ...generationEnv(qa), [CHILD_PROBE_MS_ENV]: "200" },
+			env: { ...generationEnv(qa), [CHILD_PROBE_MS_ENV]: "100" },
 			policy: { idleExitMs: IDLE_EXIT_MS },
 			_test: { readinessTimeoutMs: 60_000, launch: supervisorLaunch },
 		};
@@ -249,42 +253,54 @@ describe.skipIf(process.platform === "win32")("an ensured host whose child stops
 		const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
 		const registration = await readHostRegistration(paths);
 		if (!registration) throw new Error("no registration");
-		const supervisor = registration.record.pid;
-		const child: number = JSON.parse(
-			await readFile(generationPaths(paths, registration.instanceId).childPidFile, "utf8"),
-		).pid;
+		const childRecord = await readFile(generationPaths(paths, registration.instanceId).childPidFile, "utf8");
+		wedged = {
+			instanceId: registration.instanceId,
+			supervisor: registration.record.pid,
+			child: JSON.parse(childRecord).pid,
+		};
 		const holder = await JsonlPeer.connect(qa.socket);
-		peers.push(holder);
-		openedSessionId(await holder.request({ id: "open", type: "open_session", cwd: qa.cwd, retain_on_disconnect: true }));
-
+		held.push(holder);
+		openedSessionId(
+			await holder.request({ id: "open", type: "open_session", cwd: qa.cwd, retain_on_disconnect: true }),
+		);
 		// Targeted fault: the stopped child still accepts on its socket (the kernel does) and never answers.
-		process.kill(child, "SIGSTOP");
-		try {
-			const info = await untilUnresponsive(qa.socket, 15_000);
-			expect(info).toMatchObject({ lifecycle: "unresponsive", instanceId: registration.instanceId });
+		process.kill(wedged.child, "SIGSTOP");
+	}, 90_000);
 
-			const status = await readHostStatus({ socket: qa.socket, agentDir: qa.agentDir }, { timeoutMs: 2_000 });
-			expect(status).toMatchObject({ reachable: true, lifecycle: "unresponsive", pid: supervisor });
-			expect(status.unresponsive?.since).toEqual(expect.any(String));
+	afterAll(async () => {
+		if (wedged !== undefined && processAlive(wedged.child)) process.kill(wedged.child, "SIGCONT");
+		for (const peer of held) peer.destroy();
+		if (savedKeyRoot === undefined) delete process.env.SENPI_RPC_KEY_ROOT;
+		else process.env.SENPI_RPC_KEY_ROOT = savedKeyRoot;
+		await reapProcessesUnder(qa.root);
+		await rm(qa.root, { recursive: true, force: true });
+	}, 60_000);
 
-			const late = await JsonlPeer.connect(qa.socket);
-			peers.push(late);
-			expect(await late.request({ id: "late-open", type: "open_session", cwd: qa.cwd }, 5_000)).toMatchObject({
-				success: false,
-				errorCode: "host_unresponsive",
-			});
+	it("is reported unresponsive and refuses new work with a typed error", async () => {
+		expect(await untilUnresponsive(qa.socket, 10_000)).toMatchObject({
+			lifecycle: "unresponsive",
+			instanceId: wedged.instanceId,
+		});
+		const status = await readHostStatus({ socket: qa.socket, agentDir: qa.agentDir }, { timeoutMs: 2_000 });
+		expect(status).toMatchObject({ reachable: true, lifecycle: "unresponsive", pid: wedged.supervisor });
+		expect(status.unresponsive?.since).toEqual(expect.any(String));
+		const late = await JsonlPeer.connect(qa.socket);
+		held.push(late);
+		expect(await late.request({ id: "late-open", type: "open_session", cwd: qa.cwd }, 5_000)).toMatchObject({
+			success: false,
+			errorCode: "host_unresponsive",
+		});
+	});
 
-			const replaced = await ensureHost(ensureOptions);
-			replaced.release();
-			expect(replaced.reused).toBe(false);
-			const successor = await observeProtocolInfo(qa.socket, 5_000);
-			expect(successor).toMatchObject({ lifecycle: "ready" });
-			expect(successor?.instanceId).not.toBe(registration.instanceId);
-			// The replaced generation drains; nothing ended the child or the turns it holds.
-			expect(processAlive(child)).toBe(true);
-			expect(processAlive(supervisor)).toBe(true);
-		} finally {
-			process.kill(child, "SIGCONT");
-		}
-	}, 120_000);
+	it("is replaced by an ensure without ending the child or the turns it holds", async () => {
+		const replaced = await ensureHost(ensureOptions);
+		replaced.release();
+		expect(replaced.reused).toBe(false);
+		const successor = await observeProtocolInfo(qa.socket, 5_000);
+		expect(successor).toMatchObject({ lifecycle: "ready" });
+		expect(successor?.instanceId).not.toBe(wedged.instanceId);
+		expect(processAlive(wedged.child)).toBe(true);
+		expect(processAlive(wedged.supervisor)).toBe(true);
+	});
 });
