@@ -1285,10 +1285,7 @@
     "typescript/no-non-null-assertion": 7
   },
   "packages/coding-agent/test/agent-session-retry.test.ts": {
-    "typescript/no-non-null-assertion": 3
-  },
-  "packages/coding-agent/test/agent-session-runtime-events.test.ts": {
-    "typescript/no-non-null-assertion": 1
+    "typescript/no-non-null-assertion": 2
   },
   "packages/coding-agent/test/agent-session-stats.test.ts": {
     "typescript/no-non-null-assertion": 1
@@ -1658,7 +1655,7 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/coding-agent/test/interactive-mode-status.test.ts": {
-    "typescript/no-explicit-any": 77
+    "typescript/no-explicit-any": 68
   },
   "packages/coding-agent/test/interactive-mode-tree-navigation.test.ts": {
     "typescript/no-non-null-assertion": 2
@@ -1943,7 +1940,7 @@
     "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/rpc-host-handoff-parked-preset.test.ts": {
-    "senpi-testing/no-flake-masking": 3
+    "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/rpc-host-handoff-refused.test.ts": {
     "senpi-testing/no-flake-masking": 3
@@ -2215,7 +2212,7 @@
     "senpi-testing/no-fixed-sleep": 1
   },
   "packages/coding-agent/test/suite/agent-session-runtime.test.ts": {
-    "typescript/no-non-null-assertion": 15
+    "typescript/no-non-null-assertion": 11
   },
   "packages/coding-agent/test/suite/agent-session-tool-result-images.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -3650,9 +3647,6 @@
   },
   "packages/coding-agent/test/suite/rpc-delegated-roles-worker.test.ts": {
     "senpi-testing/no-flake-masking": 6
-  },
-  "packages/coding-agent/test/suite/rpc-docs-parity.test.ts": {
-    "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/suite/rpc-edit-assistant-message.test.ts": {
     "senpi-testing/no-module-mock": 3

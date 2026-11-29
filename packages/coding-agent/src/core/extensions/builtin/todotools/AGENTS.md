@@ -71,5 +71,4 @@ no `Task_Management` block after it: the rule keeps one home either way.
 covers the Ask/Now/Next contract and `todo-first-turn.test.ts` the first-turn gate and
 tool_choice injection (handlers driven through the faux `pi` in `todo-first-turn-harness.ts`, shared
 with `regressions/2419-first-turn-answer-frame.test.ts`). `test/compaction/todo-*.test.ts`
-covers the snapshot bridge, and `test/suite/fixtures/task-management-section.txt` is the
-golden copy of `TASK_MANAGEMENT_SECTION`. No real providers.
+covers the snapshot bridge. No real providers.

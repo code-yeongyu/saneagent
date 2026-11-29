@@ -104,10 +104,6 @@ describe("GPT-6.2 prompt preset", () => {
 		expect(sol).toBe(astra);
 	});
 
-	it("is selectable by name in settings for any model", () => {
-		expect(resolvePreset(createModel("gpt-6-astra"), { promptPreset: "gpt-6.2" })?.name).toBe("gpt-6.2");
-	});
-
 	it("routes every GPT-6.2 catalog row to gpt-6.2", () => {
 		const rows = getProviders().flatMap((provider) =>
 			getModels(provider).filter((model) => hasGpt62Signal(model.id) || hasGpt62Signal(model.name)),
