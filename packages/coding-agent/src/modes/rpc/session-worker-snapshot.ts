@@ -4,6 +4,7 @@ import { liveSessionWritePaths } from "../../core/session-write-reservation.ts";
 import { buildRpcSessionState } from "./connection-handler.ts";
 import { isHandoffBusy } from "./handoff-activity.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionEntry } from "./session-registry.ts";
 import type { WorkerSnapshot } from "./session-worker-protocol.ts";
 import { liveRowHold } from "./session-status-source.ts";
@@ -12,10 +13,10 @@ import { liveRowHold } from "./session-status-source.ts";
 export function workerSnapshot(entry: RpcSessionEntry | undefined): WorkerSnapshot {
 	if (!entry?.runtime) throw new Error("Session runtime is not ready");
 	const session = entry.runtime.session;
-	const sessionPath = session.sessionFile ? canonicalSessionPath(session.sessionFile) : undefined;
+	const sessionPath = session.sessionFile ? canonicalSessionPath(session.sessionFile, outsideThisMachine) : undefined;
 	// The host releases every granted path this list omits, so it must name each writer
 	// still alive in this isolate, plus the session the runtime currently writes.
-	const live = new Set(liveSessionWritePaths().map(canonicalSessionPath));
+	const live = new Set(liveSessionWritePaths().map((path) => canonicalSessionPath(path, outsideThisMachine)));
 	if (sessionPath) live.add(sessionPath);
 	const hold = liveRowHold(session);
 	return {

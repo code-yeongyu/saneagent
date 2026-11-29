@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { sessionIdFromFile } from "../../core/foreign-session-holders.ts";
 import { describeRetirementFailure, readSessionRetirement, RetirementFault } from "../../core/session-retirement.ts";
 import { readdir } from "node:fs/promises";
@@ -216,7 +217,7 @@ async function reopenOne(
 		return;
 	}
 	await dropHandoverParkedSessionIfFileGone(daemonDir, entry.sessionPath);
-	if (!existsSync(entry.sessionPath)) {
+	if (automountTriggerPathSync(entry.sessionPath) !== undefined || !existsSync(entry.sessionPath)) {
 		process.stderr.write(`senpi rpc successor dropped a parked session whose file is gone: ${entry.sessionPath}\n`);
 		return;
 	}

@@ -5,7 +5,7 @@
  */
 import { type FileHandle, lstat, open, stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import type { FileMonitorRecord } from "./file-monitor-record.ts";
 import { digestFileHandle } from "./monitor-file-digest.ts";
 
