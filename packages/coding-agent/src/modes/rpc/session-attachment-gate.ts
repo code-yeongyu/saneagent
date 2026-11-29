@@ -60,13 +60,13 @@ export const ATTACH_GATE_EXEMPT: ReadonlySet<RpcCommand["type"]> = new Set<RpcCo
 ]);
 
 /** A host started with this variable set to "1" serves unattached session commands and logs each one (senpi#6245). */
-export const ALLOW_UNATTACHED_ENV = "SENPI_RPC_ALLOW_UNATTACHED";
+const ALLOW_UNATTACHED_ENV = "SENPI_RPC_ALLOW_UNATTACHED";
 /**
  * The opt-out is a migration aid for a caller that has not learned to attach yet, not a security boundary: a same-user
  * process able to restart the host can also set it. Remove the variable and this constant in the first release after
  * this date.
  */
-export const ALLOW_UNATTACHED_REMOVAL_DATE = "2027-01-31";
+const ALLOW_UNATTACHED_REMOVAL_DATE = "2027-01-31";
 
 /** Read once per host at start; the stderr line says the gate is open and until when the opt-out exists. */
 export function readUnattachedOptOut(
