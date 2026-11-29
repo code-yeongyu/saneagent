@@ -149,8 +149,47 @@ jobs:
         shell: bash
         run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
+      # How this runner handles a crashing process: a piped core-dump handler keeps a crashed kernel child alive
+      # until its dump is consumed, which the process-mode SIGSEGV case waits on.
+      - name: Show the crash-handling environment
+        shell: bash
+        run: |
+          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || sysctl -n kern.corefile 2>/dev/null || echo n/a)"
+          echo "ulimit -c: $(ulimit -c)"
+          ( bun -e 'process.kill(process.pid, "SIGSEGV")' >/dev/null 2>&1; echo "bun SIGSEGV exit status: $?" ) &
+          start=$(date +%s); wait; echo "bun SIGSEGV took $(( $(date +%s) - start ))s to exit"
+
+      # The JSON report feeds the process-mode check below; dot and github-actions are the config's CI reporters.
       - name: Codemode package tests (including gate regressions)
-        run: bun run --cwd packages/senpi-codemode test -- test/gate
+        run: bun run --cwd packages/senpi-codemode test -- test/gate --reporter=dot --reporter=github-actions --reporter=json --outputFile.json=vitest-codemode.json
+
+      # This job is the Linux run of test/js-process-kernel.test.ts (senpi#7700; the separate process-kernel job ran
+      # that file a second time). Runs whatever the suite's outcome: a failed run is when a kernel child is most likely
+      # to leak.
+      - name: Fail on any orphaned kernel child
+        if: always()
+        shell: bash
+        run: |
+          orphans=$(ps -eo pid,ppid,command | grep '[p]rocess-entry.js' | awk '$2 == 1' || true)
+          if [ -n "$orphans" ]; then echo "$orphans"; echo "::error::kernel children outlived the suite"; exit 1; fi
+
+      # Process mode spawns its kernel child with bun; a platform where the child cannot start (senpi#2706: a Linux
+      # spawn's stdout is a socket) must fail here, not skip.
+      - name: Require the process-mode suite to have executed
+        if: always()
+        shell: bash
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-codemode.json", "utf8"));
+            const results = r.testResults.filter((file) => file.name.endsWith("/test/js-process-kernel.test.ts")).flatMap((file) => file.assertionResults);
+            const passed = results.filter((a) => a.status === "passed").length;
+            const failed = results.filter((a) => a.status === "failed").length;
+            const skipped = results.filter((a) => a.status !== "passed" && a.status !== "failed");
+            console.log("process-mode suite: passed=" + passed + " failed=" + failed + " skipped=" + skipped.length);
+            for (const a of skipped) console.log("unexpected skip: " + a.title);
+            if (passed < 30 || failed !== 0 || skipped.length !== 0) process.exit(1);
+          '
+        working-directory: packages/senpi-codemode
       - name: Check OS temp after tests
         if: always() && steps.test_temp_snapshot.outcome == 'success'
         shell: bash
@@ -1307,86 +1346,6 @@ jobs:
             console.log("webview suites: passed=" + passed + " failed=" + failed + " skipped=" + skipped.length + " unexpected-skips=" + unexpected.length);
             for (const a of unexpected) console.log("::error::unexpected skip: " + a.fullName);
             if (passed < 10 || failed !== 0 || unexpected.length !== 0) process.exit(1);
-          '
-        working-directory: packages/senpi-codemode
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  process-kernel:
-    name: Eval kernel process isolation (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # How this runner handles a crashing process: a piped core-dump handler keeps a crashed kernel child alive
-      # until its dump is consumed, which the SIGSEGV case waits on.
-      - name: Show the crash-handling environment
-        shell: bash
-        run: |
-          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || sysctl -n kern.corefile 2>/dev/null || echo n/a)"
-          echo "ulimit -c: $(ulimit -c)"
-          ( bun -e 'process.kill(process.pid, "SIGSEGV")' >/dev/null 2>&1; echo "bun SIGSEGV exit status: $?" ) &
-          start=$(date +%s); wait; echo "bun SIGSEGV took $(( $(date +%s) - start ))s to exit"
-
-      # Process mode spawns its kernel child with bun on both platforms; a platform where the child cannot start
-      # (senpi#2706: a Linux spawn's stdout is a socket) fails here instead of shipping.
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run the process-mode kernel suite
-        timeout-minutes: 5
-        run: node ../../scripts/run-tests.mjs vitest run test/js-process-kernel.test.ts --reporter=verbose --reporter=json --outputFile=vitest-process.json
-        working-directory: packages/senpi-codemode
-
-      # Runs whatever the suite's outcome: a failed run is when a kernel child is most likely to leak.
-      - name: Fail on any orphaned kernel child
-        if: always()
-        shell: bash
-        run: |
-          orphans=$(ps -eo pid,ppid,command | grep '[p]rocess-entry.js' | awk '$2 == 1' || true)
-          if [ -n "$orphans" ]; then echo "$orphans"; echo "::error::kernel children outlived the suite"; exit 1; fi
-
-      - name: Require the process-mode suite to have executed
-        if: always()
-        shell: bash
-        run: |
-          node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-process.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
-            const passed = results.filter((a) => a.status === "passed").length;
-            const failed = results.filter((a) => a.status === "failed").length;
-            const skipped = results.filter((a) => a.status !== "passed" && a.status !== "failed");
-            // A skip is allowed only for a Linux-only case off Linux (named, so a newly skipped test still fails here).
-            const linuxOnly = /When a Linux kernel child|SENPI_KERNEL_CORE_DUMPS=1|parent is a subreaper/;
-            const unexpected = skipped.filter((a) => process.platform === "linux" || !linuxOnly.test(a.title));
-            console.log("process-mode suite: passed=" + passed + " failed=" + failed + " skipped=" + skipped.length);
-            for (const a of unexpected) console.log("unexpected skip: " + a.title);
-            if (passed < 30 || failed !== 0 || unexpected.length !== 0) process.exit(1);
           '
         working-directory: packages/senpi-codemode
       - name: Check OS temp after tests
