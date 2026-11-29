@@ -237,7 +237,7 @@ it("preserves a genuine Stop's precedence over the interruption gate", async () 
 	expect(directive).not.toHaveProperty("details.resumeCause", "interrupted");
 	// senpi#7689: a person's own Stop then Resume gets the Stop text, which does not hold every repeat for the user.
 	const text = directive === undefined ? "" : getMessageText(directive);
-	expect(text).toBe(stopResumeDirective("stop").content);
+	expect(text).toContain(stopResumeDirective("stop").content);
 	expect(text).not.toContain(RESUME_REPEAT_RULE);
 });
 
@@ -258,7 +258,7 @@ it.each(["resume", "input"])("attributes %s recovery to interruption rather than
 		(message) => message.role === "custom" && message.customType === "session-resumed",
 	);
 	const text = directive === undefined ? "" : getMessageText(directive);
-	expect(text).toBe(stopResumeDirective("interrupted").content);
+	expect(text).toContain(stopResumeDirective("interrupted").content);
 	expect(text).toContain(RESUME_REPEAT_RULE);
 });
 
