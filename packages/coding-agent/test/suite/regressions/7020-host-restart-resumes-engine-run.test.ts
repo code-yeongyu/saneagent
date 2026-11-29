@@ -76,12 +76,18 @@ function abortOnExit(host: ChildProcessWithoutNullStreams, stop: AbortController
 	stop.signal.addEventListener("abort", () => host.off("exit", onExit), { once: true });
 }
 
-/** A retained session whose engine-started run (a peer's delivery) the model holds open on a live host. */
+/** Who sent a delivery, in the wire's shape; absent for a peer delivery that names no sender. */
+type Sender =
+	| { readonly kind: "command_line"; readonly user: string }
+	| { readonly kind: "external"; readonly platform: string };
+
+/** A retained session whose run a delivery started (a peer's, unless `sender` names a person) the model holds open. */
 async function cutEngineRun(
 	qa: Qa,
 	fake: FakeModel,
 	text: string,
 	left: Left,
+	sender?: Sender,
 ): Promise<{ host: ChildProcessWithoutNullStreams; session: OpenedSession }> {
 	const host = await startHost(qa);
 	const opener = await connectPeer(qa.socketPath);
@@ -102,6 +108,7 @@ async function cutEngineRun(
 						deliveryId: "lead-1",
 						text,
 						deliverAs: "followUp",
+						...(sender === undefined ? {} : { sender }),
 					},
 					left(),
 				);
@@ -214,6 +221,45 @@ describe.skipIf(process.platform === "win32")("an engine run cut by a host resta
 			}
 		},
 		caseTimeout(3),
+	);
+
+	// senpi#7768: a person's delivery (a terminal command, or a client or connector sending for them) starts a person's
+	// run. Cut by a host kill, it waits for that person under the interrupted-run hold instead of resuming by itself.
+	it.each([
+		{ kind: "command_line", user: "owner" },
+		{ kind: "external", platform: "chat" },
+	] as const)(
+		"keeps a run a person started ($kind sender) held on the next host (senpi#7768)",
+		async (sender) => {
+			const qa = scratch(`person-${sender.kind}`);
+			const left = (): number => budget(caseTimeout(2));
+			const fake = await startFakeModelServer({ holdOnLastMessage: HOLD_MARKER });
+			writeRpcModelsJson(qa.agentDir, fake.origin);
+			try {
+				const { host, session } = await cutEngineRun(qa, fake, `owner asks: ${HOLD_MARKER}`, left, sender);
+				await stopHost(host, "SIGKILL");
+				await startHost(qa);
+				const viewer = await connectPeer(qa.socketPath);
+				try {
+					await waitListed(viewer.peer, [session.durableId], left());
+					const attached = await viewer.peer.request(
+						{ id: "attach", type: "open_session", sessionPath: session.sessionFile, retain_on_disconnect: true },
+						left(),
+					);
+					const state = await viewer.peer.request(
+						{ id: "state", type: "get_state", sessionId: openedSessionId(attached) },
+						left(),
+					);
+					const holds = (state.data as { holds: { key: string }[] }).holds;
+					expect(holds.map(({ key }) => key)).toEqual(["interrupted-run"]);
+				} finally {
+					viewer.socket.destroy();
+				}
+			} finally {
+				await fake.close();
+			}
+		},
+		caseTimeout(2),
 	);
 
 	it(
