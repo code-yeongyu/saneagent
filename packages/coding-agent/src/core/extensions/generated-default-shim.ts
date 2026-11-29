@@ -53,6 +53,8 @@ export function resolveGeneratedDefaultExtensionFactory(
 		return undefined;
 	}
 	if (target === undefined) return undefined;
-	if (!existsSync(target)) return skipDeadGeneratedShim;
-	return namesBuiltin(target, extensionId) ? globalDefaultExtensionFactories[extensionId] : undefined;
+	// The process's own builtin runs whether or not the named module exists on disk: a compiled binary and the
+	// bundle-only npm package carry the defaults in-process and ship no per-file builtin modules.
+	if (namesBuiltin(target, extensionId)) return globalDefaultExtensionFactories[extensionId];
+	return existsSync(target) ? undefined : skipDeadGeneratedShim;
 }

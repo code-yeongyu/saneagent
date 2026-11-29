@@ -1,13 +1,4 @@
-import {
-	existsSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	statSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "@earendil-works/pi-tui";
@@ -34,7 +25,6 @@ import {
 } from "./extensions/builtin/index.ts";
 import type { HostMcpRegistry } from "./extensions/builtin/mcp/host-registry.ts";
 import {
-	deadGeneratedShimTarget,
 	type GlobalDefaultExtensionId,
 	getGlobalDefaultExtensionShimPath,
 	namesBuiltin,
@@ -304,21 +294,6 @@ function buildGlobalDefaultExtensionShim(modulePath: string): string {
 
 function pointsToLiveBuiltin(target: string, id: GlobalDefaultExtensionId): boolean {
 	return namesBuiltin(target, id) && statSync(target, { throwIfNoEntry: false })?.isFile() === true;
-}
-
-function removeDeadGeneratedShim(shimPath: string): void {
-	let content: string;
-	try {
-		content = readFileSync(shimPath, "utf-8");
-	} catch {
-		return;
-	}
-	if (deadGeneratedShimTarget(content) === undefined) return;
-	try {
-		unlinkSync(shimPath);
-	} catch {
-		// The loader skips a dead generated shim on its own; a failed removal only retries next start.
-	}
 }
 
 export interface DefaultResourceLoaderOptions {
@@ -856,15 +831,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 			return;
 
 		for (const extensionId of globalDefaultExtensionIds) {
+			// A compiled binary and the bundle-only npm package have no on-disk builtin module; the shim still names the
+			// builtin's path, which the loader resolves to this process's in-process factory (generated-default-shim.ts).
 			const modulePath = getGlobalDefaultExtensionModulePath(extensionId);
 			const targetPath = getGlobalDefaultExtensionShimPath(this.agentDir, extensionId);
-			if (!existsSync(modulePath)) {
-				// This engine has no on-disk builtin to point a shim at (a compiled binary). A shim an
-				// earlier install generated, whose target is gone, can only fail to load: remove it (#2765).
-				removeDeadGeneratedShim(targetPath);
-				continue;
-			}
-
 			const shim = buildGlobalDefaultExtensionShim(modulePath);
 			if (existsSync(targetPath)) {
 				const existing = readFileSync(targetPath, "utf-8");
