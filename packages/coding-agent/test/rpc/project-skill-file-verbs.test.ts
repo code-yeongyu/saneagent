@@ -7,7 +7,6 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, symlinkSync,
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ProjectTrustStore } from "../../src/core/trust-manager.ts";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import {
 	disposeFolderHosts,
 	type FolderHost,
@@ -49,24 +48,19 @@ function projectSkillDir({ cwd }: FolderLayout, name: string): string {
 
 afterEach(disposeFolderHosts);
 
-describe("project skill file verbs: classes and session", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "read_project_skill_file", sessionId: "a", skill: "s" })).toBe("device_admin");
-		expect(
-			classifyRpcMethod({ type: "write_project_skill_file", sessionId: "a", skill: "s", content: "", ifEtag: null }),
-		).toBe("device_admin");
-	});
-
+describe("project skill file verbs: session", () => {
 	it("refuses both verbs for a session the host does not have", async () => {
 		const host = await startFolderHost();
-		for (const command of [
-			{ type: "read_project_skill_file", skill: SKILL_NAME },
-			{ type: "write_project_skill_file", skill: SKILL_NAME, content: EDITED, ifEtag: null },
-		]) {
-			expect(await host.send({ ...command, sessionId: "no-such-session" })).toMatchObject({
-				success: false,
-				error: "unknown_session",
-			});
+		for (const [command, error] of [
+			[{ type: "read_project_skill_file", skill: SKILL_NAME }, "unknown_session"],
+			[
+				{ type: "write_project_skill_file", skill: SKILL_NAME, content: EDITED, ifEtag: null },
+				"session_not_attached",
+			],
+		] as const) {
+			// The read is on the gate's reviewed exempt list, so its handler answers for the missing session; the write is
+			// gated, and an unattached connection gets the gate's one refusal whether the session exists or not (senpi#6245).
+			expect(await host.send({ ...command, sessionId: "no-such-session" })).toMatchObject({ success: false, error });
 		}
 		expect(onDisk(host)).toBe(ORIGINAL);
 	});

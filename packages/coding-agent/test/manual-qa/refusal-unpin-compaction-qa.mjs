@@ -36,7 +36,7 @@ try {
 	const active = harness.session._retryFallback?.activeState;
 	if (!active?.pinned || !active.pinnedByRefusal) fail("refusal fallback was not pinned");
 
-	const firstEntry = harness.sessionManager.getEntries()[0];
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) fail("session has no entry for compaction");
 	const result = await harness.session.applyCompaction(
 		{ summary: "fresh summary", firstKeptEntryId: firstEntry.id, tokensBefore: 42, details: { source: "manual-qa" } },

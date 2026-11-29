@@ -222,7 +222,7 @@ async function connectMcpServer(connection: ServerConnection, logger?: McpConnec
 	}
 }
 
-export async function ignoreStartupNeedsAuth(entry: McpConnectionEntry, connect: Promise<void>): Promise<void> {
+async function ignoreStartupNeedsAuth(entry: McpConnectionEntry, connect: Promise<void>): Promise<void> {
 	try {
 		await connect;
 	} catch (error) {

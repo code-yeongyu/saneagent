@@ -1,3 +1,58 @@
+## 2026-11-26 - A manual publish-only run is refused while another publisher handles the tag (senpi#7469)
+
+### What changed
+
+- `.github/workflows/publish-npm.yml`: the release job of a manual publish-only run (`build_run_id` empty, not a dry run) first refuses, before checkout and before any publish, while a Build Binaries run for `v<version>` is queued or running, or while another publish-only run of the version (not a dry run, not this run) is running or has published it, naming those runs. When Build Binaries succeeded but its publish-only run failed, it refuses and names the recovery: `gh run rerun <that run> --failed`. A manual run stays available when Build Binaries itself failed. The run title carries the version and marks publish-only and dry runs (`run-name: Release <version>[ publish-only][ dry-run]`), which the guard and the draft cleanup read.
+- `.github/workflows/build-binaries.yml`: the run title carries the tag (`run-name: Build Binaries <tag or ref>`), so a dispatched recovery run, which runs on main, is still matched to its tag by the guard.
+
+### Why
+
+- Two publish-only runs of one tag raced in 2026.11.25, and the second run's finalize deleted the draft GitHub Release.
+
+### Why an extension could not handle it
+
+- This is a release workflow; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the top of `publish-npm.yml` (the `run-name` line) and the first step of its release job; the top of `build-binaries.yml` (its new `run-name` line).
+
+## 2026-11-27 - CI runs the equivalence status-settings guard (senpi#7536)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the senpi-qa harness unit-test step also runs `.agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs`.
+
+### Why
+
+- The guard keeps every timer-driven codemode status setting off in the fused-equivalence cases (a per-second footer tick made E08's recorded event count depend on wall-clock time, senpi#7535); a guard CI never runs could not catch a new status setting.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the `node --test` line of the senpi-qa harness unit-test step in `.github/workflows/ci.yml`.
+
+## 2026-11-25 - The Windows compiled-extensions job installs no archive tool (senpi#7473)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `compiled-extensions-windows` job loses its `Install archive tool` step (`choco install zip` with four attempts), because `scripts/build-binaries.sh` now writes the Windows zip with the system bsdtar.
+
+### Why
+
+- The step made the job depend on the Chocolatey community feed. A slow feed (504 after about 3.3 min per attempt) used up the job's 6-minute limit on main at 58c99669b0, and retrying (senpi#3088, #3162) could not remove that dependency.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the steps of the `compiled-extensions-windows` job in `.github/workflows/ci.yml`.
+
 ## 2026-11-21 - Pilot exact npm tree caching for Linux coding-agent CI (senpi#7193)
 
 ### What changed

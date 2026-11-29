@@ -86,7 +86,7 @@ describe("senpi#3026 goal usage excludes stale-stopped background work", () => {
 				continuationStoppedAt: 1_005_000,
 			});
 			expect(stopped.lastStartedAt).toBeUndefined();
-			expect(harness.sessionManager.getBranch()).toContainEqual(
+			expect(await harness.sessionManager.getBranch()).toContainEqual(
 				expect.objectContaining({
 					type: "custom",
 					customType: "goal-continuation-stopped",

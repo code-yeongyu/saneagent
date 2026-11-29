@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
+import { refuseUnmountedAutomountPath, UNMOUNTED_AUTOMOUNT } from "@code-yeongyu/senpi-machine-ops";
 import { dirname, resolve } from "node:path";
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpen } from "../../../../utils/realpath-without-open.ts";
 import { resolveToCwd } from "../../../tools/path-utils.ts";
 import type { ToolInfo } from "../../types.ts";
 import { extractPatchedPaths } from "../gpt-apply-patch/index.ts";
@@ -125,9 +126,12 @@ const unknownToolTarget: TargetResolver = (rawPath, cwd) => [rawPath, resolveToC
 /** Match grep's pathStat: only ENOENT permits selector fallback; other I/O errors block the call. */
 function grepPathStat(path: string) {
 	try {
+		refuseUnmountedAutomountPath(path);
 		return statSync(path);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		const code = (error as NodeJS.ErrnoException).code;
+		// A path under an unmounted automount names nothing on this machine, like a missing one (senpi#4565).
+		if (code === "ENOENT" || code === UNMOUNTED_AUTOMOUNT) return undefined;
 		throw error;
 	}
 }
@@ -241,7 +245,7 @@ function bashPermissionRequests(command: string, cwd: string): PermissionRequest
 }
 
 /** The `eval` class a cell carries on its own, used when its tool-owned parser names anything narrower. */
-export function fallbackEvalPermissionRequest(): PermissionRequest {
+function fallbackEvalPermissionRequest(): PermissionRequest {
 	return { permission: "eval", patterns: ["*"], always: ["*"] };
 }
 

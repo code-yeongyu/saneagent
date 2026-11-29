@@ -14,7 +14,7 @@ export const RUNTIME_GATED = {
 			"removedSkillEntries",
 			/\n {2}<skill>\n {4}<name>bun<\/name>\n {4}<description>[^<]*<\/description>\n {4}<location>r\d+\/bun\/SKILL\.md<\/location>\n {2}<\/skill>/g,
 		],
-		["removedKernelRuntimeLines", /\nJS runs in-process on Bun \d+\.\d+\.\d+: [^\n]*/g],
+		["removedKernelRuntimeLines", /\nJS runs in-process on (?:Bun \d+\.\d+\.\d+|<child-runtime>): [^\n]*/g],
 	],
 	node: [["removedKernelRuntimeLines", /\nJS runs under Node\.js worker: [^\n]*/g]],
 };
