@@ -1,6 +1,6 @@
 {
 	"name": "@code-yeongyu/senpi",
-	"version": "2026.11.26",
+	"version": "2026.11.28-2",
 	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
 	"type": "module",
 	"piConfig": {
@@ -75,6 +75,45 @@
 		"./tools-core": {
 			"types": "./dist/tools-core.d.ts",
 			"import": "./dist/tools-core.js"
+		},
+		"./cli": {
+			"import": "./dist/cli.js"
+		},
+		"./valid-cwd": {
+			"import": "./dist/valid-cwd.js"
+		},
+		"./private-fd-startup-release": {
+			"import": "./dist/private-fd-startup-release.js"
+		},
+		"./session-worker": {
+			"import": "./dist/modes/rpc/session-worker.js"
+		},
+		"./kill-guard-command": {
+			"types": "./dist/cli/kill-guard-command.d.ts",
+			"import": "./dist/cli/kill-guard-command.js"
+		},
+		"./kill-guard": {
+			"types": "./dist/core/kill-guard/index.d.ts",
+			"import": "./dist/core/kill-guard/index.js"
+		},
+		"./host-probe": {
+			"types": "./dist/modes/rpc/host-probe.d.ts",
+			"import": "./dist/modes/rpc/host-probe.js"
+		},
+		"./supervisor-route": {
+			"types": "./dist/modes/rpc/supervisor-route.d.ts",
+			"import": "./dist/modes/rpc/supervisor-route.js"
+		},
+		"./config": {
+			"types": "./dist/config.d.ts",
+			"import": "./dist/config.js"
+		},
+		"./model-coverage": {
+			"types": "./dist/model-coverage.d.ts",
+			"import": "./dist/model-coverage.js"
+		},
+		"./runtime-manifest.json": {
+			"default": "./dist/bundle/runtime-manifest.json"
 		}
 	},
 	"files": [
@@ -83,6 +122,7 @@
 		"!dist/experimental",
 		"!dist/cli/experimental",
 		"docs",
+		"!docs/images",
 		"examples",
 		"native/socket-secret",
 		"containerization.md",
@@ -103,12 +143,12 @@
 	},
 	"dependencies": {
 		"@earendil-works/chord": "0.99.1",
-		"@earendil-works/pi-agent-core": "^2026.11.26",
-		"@earendil-works/pi-ai": "^2026.11.26",
-		"@earendil-works/pi-client": "^2026.11.26",
-		"@earendil-works/pi-protocol": "^2026.11.26",
-		"@earendil-works/pi-realm-registry": "^2026.11.26",
-		"@earendil-works/pi-tui": "^2026.11.26",
+		"@earendil-works/pi-agent-core": "^2026.11.28-2",
+		"@earendil-works/pi-ai": "^2026.11.28-2",
+		"@earendil-works/pi-client": "^2026.11.28-2",
+		"@earendil-works/pi-protocol": "^2026.11.28-2",
+		"@earendil-works/pi-realm-registry": "^2026.11.28-2",
+		"@earendil-works/pi-tui": "^2026.11.28-2",
 		"@silvia-odwyer/photon-node": "0.3.4",
 		"ajv": "8.20.0",
 		"chalk": "6.0.0",
@@ -129,9 +169,9 @@
 		"yaml": "2.9.1",
 		"@anthropic-ai/claude-agent-sdk": "0.3.321",
 		"@anthropic-ai/sdk": "0.127.0",
-		"@code-yeongyu/senpi-codemode": "^2026.11.26",
-		"@code-yeongyu/senpi-machine-ops": "^2026.11.26",
-		"@earendil-works/pi-pty": "^2026.11.26",
+		"@code-yeongyu/senpi-codemode": "^2026.11.28-2",
+		"@code-yeongyu/senpi-machine-ops": "^2026.11.28-2",
+		"@earendil-works/pi-pty": "^2026.11.28-2",
 		"@modelcontextprotocol/sdk": "1.32.1",
 		"@mozilla/readability": "0.6.0",
 		"linkedom": "0.18.13",

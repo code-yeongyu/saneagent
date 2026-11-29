@@ -1,3 +1,95 @@
+## 2026-11-28 - The npm tarball ships the engine-socket goldens again (senpi#7660)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` no longer excludes `docs/engine-socket/fixtures`; `docs/images` stays excluded.
+
+### Why
+
+- Those goldens are the shared engine and desktop conformance fixtures (senpi#4272): the desktop decoder and parity tests outside the engine read them from the installed package, and two package-contract tests that assert they ship had failed on `main` since senpi#7652.
+
+### Why an extension could not handle it
+
+- The published file list is package metadata; no runtime surface controls it.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array in `packages/coding-agent/package.json`.
+
+## 2026-11-28 - Export every engine path an embedding launcher reaches, plus the bundle's runtime manifest (senpi#7657)
+
+### What changed
+
+- `packages/coding-agent/package.json`: adds the exports `./cli`, `./valid-cwd`, `./private-fd-startup-release`, `./session-worker` (programs and launcher entries, `import` only) and `./kill-guard-command`, `./kill-guard`, `./host-probe`, `./supervisor-route`, `./config`, `./model-coverage` (with their `.d.ts`), each at the compiled file an embedder used to import by path. `./runtime-manifest.json` names `dist/bundle/runtime-manifest.json` under the `default` condition.
+- `packages/coding-agent/src/model-coverage.ts` (new): re-exports what a launcher needs to check model coverage without booting the engine: `builtinProviders`, `ModelRuntime`, `AuthStorage`, `ReadOnlyAuthStorage`, `InMemoryCodingAgentModelsStore`, `SettingsManager`, `registerAnthropicSubscriptionExtension`, `loadAnthropicSubscriptionProviderSettings`.
+- `packages/coding-agent/test/package-distribution.test.ts`: a data export must name a JSON file inside `dist/bundle/`; every other export keeps the compiled-source-with-types rule.
+
+### Why
+
+- oh-my-openagent imports `dist/cli.js`, `dist/modes/rpc/host-probe.js`, `dist/cli/kill-guard-command.js`, `dist/modes/rpc/supervisor-route.js`, `dist/config.js`, `dist/valid-cwd.js`, `dist/private-fd-startup-release.js`, `dist/private-fds.js`, `dist/core/{model-runtime,auth-storage,models-store,settings-manager}.js`, `dist/core/extensions/virtual-modules.js` and the anthropic-subscription modules by relative path, compiles `dist/modes/rpc/session-worker.js` and `dist/core/kill-guard/index.js` into its binary, and checks `dist/core/brand.js` to detect a partial install. Every one of those is per-file output that the next stage stops shipping; exported subpaths keep the same targets now and can move to the bundle later without another launcher change. `runtime-manifest.json` sits in `dist/bundle/` in both layouts, so its presence and the `cli.js` beside it stay a stable launcher check.
+
+### Why an extension could not handle it
+
+- The package's export map is its distribution contract.
+
+### Expected merge conflict zones
+
+- LOW: the end of the `exports` map in `package.json`.
+
+## 2026-11-28 - The npm tarball no longer ships README images or test goldens (senpi#7652)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` excludes `docs/images` and `docs/engine-socket/fixtures`. Every other docs page still ships.
+
+### Why
+
+- No installed runtime reads either path: the images are README art, and the fixtures are goldens for tests and regeneration scripts. The package is the largest we publish (72.3 MB), and npm's slow processing step hits large packages (code-yeongyu/oh-my-openagent#15400).
+
+### Why an extension could not handle it
+
+- The published file list is package metadata; no runtime surface controls it.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array in `packages/coding-agent/package.json`.
+
+## 2026-11-27 - Publish the OSC 7577 hand-off entry for embedders (senpi#7537)
+
+### What changed
+
+- `packages/coding-agent/package.json`: adds the export `./program-resume-startup` (`./dist/program-resume-startup.js` and its `.d.ts`), the side-effect module that runs the OSC 7577 token hand-off (senpi#7494).
+
+### Why
+
+- The hand-off re-execs the process with its current argv. An embedding program that rewrites argv or the environment before it imports `dist/cli.js` would run that work twice. Importing this entry first, before anything else, keeps the re-exec at the launch the program was given.
+
+### Why an extension could not handle it
+
+- The hand-off has to run before any extension or the CLI loads, at the very start of the process; only a package export lets an embedding program import it first.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map in `packages/coding-agent/package.json` (one entry after `./private-fds`).
+
+## 2026-11-25 - Typed engine functions export (senpi#7450)
+
+### What changed
+
+- `packages/coding-agent/package.json`: a `./engine` entry in `exports` (`dist/engine/index.js` and its types), the entry the typed engine functions and `ENGINE_COMMANDS` ship from.
+
+### Why
+
+- The omo SDK needs an importable call for every engine command its launcher forwards as argv (oh-my-openagent#14943, slice E1a), so it never starts the CLI as a child for them.
+
+### Why an extension could not handle it
+
+- A package `exports` entry is package metadata; an extension cannot add one.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map, one added key.
+
 ## 2026-11-20 - `todo.firstTurnPlan` documents its per-preset default (#7110, senpi#7101)
 
 ### What changed
