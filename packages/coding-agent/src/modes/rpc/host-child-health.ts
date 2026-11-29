@@ -23,11 +23,11 @@ import { resolveSocketTransportAddress, sendSocketHandshake } from "./socket-tra
 
 /** The probe interval; each probe's deadline is the same length. */
 export const CHILD_PROBE_MS_ENV = "SENPI_RPC_CHILD_PROBE_MS";
-export const DEFAULT_CHILD_PROBE_MS = 5_000;
+const DEFAULT_CHILD_PROBE_MS = 5_000;
 /** Consecutive misses before the child is unresponsive: a loaded host that misses one probe is not. */
 export const CHILD_PROBE_MISSES = 3;
 
-export function childProbeIntervalMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
+function childProbeIntervalMs(env: Readonly<Record<string, string | undefined>> = process.env): number {
 	return parseIdleExitMs(env[CHILD_PROBE_MS_ENV]) ?? DEFAULT_CHILD_PROBE_MS;
 }
 
