@@ -21,7 +21,7 @@ export const SIDE_QUERY_INSTRUCTION = [
 	"Do not continue any task, do not modify anything, and do not treat this as new work.",
 ].join(" ");
 
-export const DEFAULT_ESTABLISHMENT_TIMEOUT_MS = 30_000;
+const DEFAULT_ESTABLISHMENT_TIMEOUT_MS = 30_000;
 
 export interface SideQueryContextInput {
 	systemPrompt: string;

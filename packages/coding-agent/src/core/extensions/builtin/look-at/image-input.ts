@@ -4,7 +4,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { processImage } from "../../../../utils/image-process.ts";
 import type { ReadonlySessionManager } from "../../../session-manager.ts";
 
-export const IMAGE_ATTACHMENT_REFERENCE_REGEX =
+const IMAGE_ATTACHMENT_REFERENCE_REGEX =
 	/^\s*(?:\[?Image #([1-9]\d*)(?:,[^\]\n]*)?\]?|(?:attachment|image):\/\/([1-9]\d*))\s*$/i;
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;

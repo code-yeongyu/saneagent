@@ -14,7 +14,7 @@ import {
 } from "./schema.ts";
 import { deliverAnswer, startQuestion } from "./tool.ts";
 
-export const ASK_USER_RESUMED_ENTRY = "ask-user:resumed";
+const ASK_USER_RESUMED_ENTRY = "ask-user:resumed";
 
 type DanglingQuestion = {
 	toolCallId: string;

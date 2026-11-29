@@ -33,8 +33,8 @@ export interface ReapResult {
 }
 
 /** Start instants further apart than this are different processes, even on the same pid. */
-export const OWNER_START_TOLERANCE_MS = 2_000;
-export const DEFAULT_KILL_GRACE_MS = 1_000;
+const OWNER_START_TOLERANCE_MS = 2_000;
+const DEFAULT_KILL_GRACE_MS = 1_000;
 /** `ps -o lstart=` is always `Www Mmm dd hh:mm:ss yyyy`; the command follows. */
 const LSTART_LENGTH = 24;
 
@@ -42,7 +42,7 @@ function errorCode(error: unknown): unknown {
 	return typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
 }
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;

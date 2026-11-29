@@ -15,11 +15,11 @@ export const HANDOFF_HINT_ENTRY_TYPE = "handoff-hint";
 export const HANDOFF_BRIEF_MESSAGE_TYPE = "handoff-brief";
 export const HANDOFF_HINT_EVENT = "handoff_hint";
 export const HANDOFF_HINT_WIDGET_KEY = "handoff-hint";
-export const HANDOFF_COMMAND = "handoff";
+const HANDOFF_COMMAND = "handoff";
 export const START_FRESH_LABEL = "Start fresh with a handoff";
 export const KEEP_GOING_LABEL = "Keep going";
 
-export const DEFAULT_HANDOFF_HINT_SETTINGS = { enabled: true, minContextTokens: 200_000, minSavingUsd: 1 };
+const DEFAULT_HANDOFF_HINT_SETTINGS = { enabled: true, minContextTokens: 200_000, minSavingUsd: 1 };
 
 export type HandoffHintAction = "shown" | "accepted" | "dismissed";
 

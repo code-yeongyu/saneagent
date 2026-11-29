@@ -11,7 +11,7 @@
  */
 import { spawn } from "node:child_process";
 
-export const SUPERVISOR_TIMEOUT_EXIT = 124;
+const SUPERVISOR_TIMEOUT_EXIT = 124;
 
 const [timeoutArg, bin, ...args] = process.argv.slice(2);
 const timeoutMs = Number(timeoutArg);

@@ -3,7 +3,7 @@ export interface RemovedToolHintRegistrar {
 	registerRemovedToolHint(name: string, hint: string): void;
 }
 
-export const WAIT_REMOVED_TOOL_HINT =
+const WAIT_REMOVED_TOOL_HINT =
 	"wait is not a tool; inside a cell use the wait(handles) helper (tool_schema('eval:wait')), or let detached cells notify.";
 
 export function registerRemovedToolHints(pi: RemovedToolHintRegistrar): void {

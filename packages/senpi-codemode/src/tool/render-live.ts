@@ -33,14 +33,13 @@ const FRAME_HEADER_PREFIX: PrefixStyle = { prefix: "╭─ ", continuation: "│
 const FRAME_INNER_PREFIX: PrefixStyle = { prefix: "│ ", continuation: "│ ", color: "borderMuted" };
 const FRAME_SECTION_PREFIX: PrefixStyle = { prefix: "├─ ", continuation: "│  ", color: "dim" };
 
-export const LIVE_CODE_WINDOW_LINES = 6;
 // The live block's total height never changes: header + 6 body rows + border. When output or
 // status events exist, they take a fixed tail section and the code window shrinks inside the
 // same total (review MEDIUM-2): 6 code rows alone, or 3 code + 3 tail rows.
 const LIVE_BODY_ROWS = 6;
 const LIVE_TAIL_ROWS = 3;
 
-export function isLiveCellStatus(status: CellStatus): boolean {
+function isLiveCellStatus(status: CellStatus): boolean {
 	return status === "pending" || status === "running";
 }
 

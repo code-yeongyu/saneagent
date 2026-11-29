@@ -110,4 +110,3 @@ export default function toolSearchExtension(pi: ExtensionAPI): void | Promise<vo
 }
 
 export { getToolSearchService, ToolSearchService } from "./service.ts";
-export { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool.ts";

@@ -18,7 +18,7 @@ import { type Goal, goalDisplayStatus } from "./types.ts";
 export const TODO_OWED_CUSTOM_TYPE = "senpi.todo-owed";
 export const TODO_OWED_REMINDER_EVENT = "todo_owed_reminder";
 export const TODO_OWED_CHAIN_LIMIT = 2;
-export const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
+const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
 
 /** One-shot, non-interactive runs; the same set `terminal/notify.ts` never wakes. */
 const NON_INTERACTIVE_MODES: ReadonlySet<ExtensionMode> = new Set(["print", "json"]);

@@ -6,7 +6,7 @@ import { type MovedPath, readJsonFileSync } from "./breadcrumb-trust.ts";
 import { currentPathPlatform, type PathPlatform } from "./path-match.ts";
 import { failedReply, movedPathWalk, type ResolverStep } from "./walk.ts";
 
-export { type MovedPath, movedPathReason } from "./breadcrumb-trust.ts";
+export { type MovedPath } from "./breadcrumb-trust.ts";
 
 /** The path a step would probe lies under an unmounted automount trigger. */
 export function offThisMachine(step: ResolverStep): boolean {

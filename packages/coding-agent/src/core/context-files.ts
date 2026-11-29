@@ -42,8 +42,8 @@ export interface ContextFileLimits {
 	globalPath?: string;
 }
 
-export const DEFAULT_CONTEXT_FILE_MAX_BYTES = 64 * 1024;
-export const DEFAULT_CONTEXT_FILES_MAX_TOTAL_BYTES = 128 * 1024;
+const DEFAULT_CONTEXT_FILE_MAX_BYTES = 64 * 1024;
+const DEFAULT_CONTEXT_FILES_MAX_TOTAL_BYTES = 128 * 1024;
 const MIN_USEFUL_BYTES = 1024;
 
 function loadContextFileFromDir(dir: string): ContextFile | null {

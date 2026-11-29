@@ -57,7 +57,7 @@ export function sweepDrain(host: RouterContext): void {
 	host.onEmptyExit?.();
 }
 
-export function parkForHandoff(
+function parkForHandoff(
 	host: RouterContext,
 	sessionId: string,
 	reason: "handoff_parked" | "session_dir_removed",
@@ -123,7 +123,7 @@ export function sweepIdleSessions(host: RouterContext): void {
  * (`session_parked`) instead of reporting a close nobody requested. The teardown
  * itself is identical - retention never outlives the idle window.
  */
-export async function evictIdleSession(
+async function evictIdleSession(
 	host: RouterContext,
 	sessionId: string,
 	reason?: RpcSessionClosedReason,

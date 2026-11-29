@@ -148,7 +148,7 @@ export interface ConfigReloadExtensionOptions {
  * The optional options are test seams. Production registration uses the default
  * filesystem event source and agent directory.
  */
-export function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExtensionOptions = {}): void {
+function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExtensionOptions = {}): void {
 	const sessionOwned = (() => {
 		try {
 			bindToProviderScope(() => undefined);

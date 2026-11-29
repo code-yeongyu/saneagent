@@ -296,7 +296,7 @@ function blockedReasonForContinuationGuard(
 	}
 }
 
-export function queueHiddenGoalPrompt(pi: ExtensionAPI, content: string): void {
+function queueHiddenGoalPrompt(pi: ExtensionAPI, content: string): void {
 	pi.sendMessage(
 		{ customType: GOAL_CONTINUATION_MESSAGE_TYPE, content, display: false },
 		{ triggerTurn: true, deliverAs: "followUp" },

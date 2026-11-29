@@ -20,7 +20,7 @@ import { type GoalContinuationFireNowResult, publishGoalContinuationEvent } from
 
 export {
 	GOAL_MONITOR_BACKSTOP_DEFAULT_DELAY_MS,
-	GOAL_MONITOR_CONTINUATION_FALLBACK_DELAY_MS,
+	
 } from "./cache-warm.ts";
 
 import {
@@ -80,7 +80,7 @@ const ASK_USER_DEFAULT_TIMEOUT_MINUTES = 30;
 export const GOAL_CONTINUATION_SCHEDULED_EVENT = "goal_continuation_scheduled";
 export const GOAL_CONTINUATION_RESUMED_EVENT = "goal_continuation_resumed";
 export const GOAL_CONTINUATION_TIMER_STATE_EVENT = "goal_continuation_timer_state";
-export const GOAL_MONITOR_STALL_EVENT = "goal_monitor_continuation_stall";
+const GOAL_MONITOR_STALL_EVENT = "goal_monitor_continuation_stall";
 /** A limit outlasted GOAL_LIMIT_WAIT_WAKE_LIMIT re-checks: the goal waits for a sign-in, a block reset or input. */
 const GOAL_LIMIT_WAIT_PARKED_EVENT = "goal_limit_wait_parked";
 

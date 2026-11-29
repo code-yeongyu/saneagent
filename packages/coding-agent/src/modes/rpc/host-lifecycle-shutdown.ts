@@ -27,8 +27,6 @@ import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
 import type { SocketFileIdentity } from "./socket-ownership.ts";
 
-export { CHILD_STOP_TIMEOUT_MS } from "./host-stop-intent.ts";
-
 /** Win32 named-pipe shutdown can leave supervisor handles live after close starts. */
 const WINDOWS_SUPERVISOR_SHUTDOWN_HARD_EXIT_MS = 2_000;
 
@@ -70,7 +68,7 @@ export function supervisorSender(instanceId: string): HostStopSender {
 	return { pid: process.pid, kind: "supervisor", generation: instanceId };
 }
 
-export function childExited(child: ChildProcess): boolean {
+function childExited(child: ChildProcess): boolean {
 	return child.exitCode !== null || child.signalCode !== null;
 }
 
@@ -230,7 +228,7 @@ async function reapChildAfterFailure(context: SupervisorShutdown, termAttempted 
 		throw new Error(`host child pid ${pid} exit unobserved ${CHILD_KILL_EXIT_TIMEOUT_MS}ms after recovery SIGKILL`);
 }
 
-export function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+function waitForChildExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 	if (childExited(child)) return Promise.resolve(true);
 	return new Promise((resolve) => {
 		const timer = setTimeout(() => {

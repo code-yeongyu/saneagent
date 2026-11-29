@@ -3783,14 +3783,6 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream-protocol.ts#sdkTools": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream-protocol.ts#toolExecutionDeniedMessage": {
-			"class": "constant",
-			"reason": "value computed or aliased at load; never written after load"
-		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/tool-watch.ts#toolWatch": {
 			"class": "per-copy-safe",
 			"reason": "stateful instance used only through this copy's module API; holds no A1-A3 asset"
@@ -4726,10 +4718,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/config.ts#trustedEnv": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/elicitation.ts#legacyUiProvider": {
-			"class": "per-copy-safe",
-			"reason": "test seam or dependency override set and read inside one copy"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/errors.ts#RETRIABLE_NUMERIC_CODES": {
 			"class": "constant",
@@ -6184,10 +6172,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/websearch/websearch/tool.ts#Params": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/websearch/websearch/tool.ts#web_search": {
-			"class": "constant",
-			"reason": "extension factory or entry value built once; holds no module-level state"
 		},
 		"packages/coding-agent/src/core/extensions/bun-extension-commonjs.ts#commonJsByPath": {
 			"class": "per-copy-safe",
@@ -10717,10 +10701,6 @@
 		"packages/senpi-codemode/src/kernels/js/permission-slots.mjs#encoder": {
 			"class": "constant",
 			"reason": "stateless helper instance; holds no mutable state"
-		},
-		"packages/senpi-codemode/src/kernels/js/prelude.ts#JAVASCRIPT_KERNEL_PRELUDE": {
-			"class": "constant",
-			"reason": "value derived from constants at load; never written after load"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#DRAINER": {
 			"class": "per-copy-safe",

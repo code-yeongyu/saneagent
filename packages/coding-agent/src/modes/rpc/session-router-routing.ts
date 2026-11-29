@@ -114,7 +114,7 @@ function otherAttachments(host: RouterContext, caller: string | undefined, sessi
 	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
-export async function dispatch(
+async function dispatch(
 	host: RouterContext,
 	command: Exclude<RpcCommand, { type: "warm" | "park_session" }>,
 ): Promise<RpcResponse | undefined> {
@@ -291,7 +291,7 @@ export async function dispatch(
 }
 
 /** Any attached connection may patch; a host with no per-connection identity (stdio) owns every session. */
-export function setSessionContext(
+function setSessionContext(
 	host: RouterContext,
 	command: Extract<RpcCommand, { type: "set_session_context" }>,
 ): RpcResponse {

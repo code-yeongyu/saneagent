@@ -245,7 +245,7 @@ function bashPermissionRequests(command: string, cwd: string): PermissionRequest
 }
 
 /** The `eval` class a cell carries on its own, used when its tool-owned parser names anything narrower. */
-export function fallbackEvalPermissionRequest(): PermissionRequest {
+function fallbackEvalPermissionRequest(): PermissionRequest {
 	return { permission: "eval", patterns: ["*"], always: ["*"] };
 }
 

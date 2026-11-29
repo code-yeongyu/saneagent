@@ -75,16 +75,16 @@ import {
 } from "./session-move-wire.ts";
 
 /** `unload_session` and `session_parked.reason` (senpi#3225). */
-export const UNLOAD_SESSION_CAPABILITY = "unload_session";
+const UNLOAD_SESSION_CAPABILITY = "unload_session";
 
 /** `unload_session { deliveries: "refuse" }` and `pending.deliveries` on its `work_pending` refusal (senpi#7004). */
 const UNLOAD_REFUSE_DELIVERIES_CAPABILITY = "unload_refuse_deliveries";
 
 /** `get_subscription_limits` and the `subscription_limits` host record (senpi#3370). */
-export const SUBSCRIPTION_LIMITS_CAPABILITY = "subscription_limits";
+const SUBSCRIPTION_LIMITS_CAPABILITY = "subscription_limits";
 
 /** `resolve_path`: which file a message's path means, the engine's one rule (senpi#3415). */
-export const RESOLVE_PATH_CAPABILITY = "resolve_path";
+const RESOLVE_PATH_CAPABILITY = "resolve_path";
 
 /** `find_session`: which session file of this host carries a durable id, read-only (senpi#6429). */
 const FIND_SESSION_CAPABILITY = "find_session";

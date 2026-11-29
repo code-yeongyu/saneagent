@@ -1520,7 +1520,7 @@ export function getMcpService(): McpService {
 	return service;
 }
 
-export function shouldDisposeMcpService(reason: SessionShutdownEvent["reason"]): reason is McpDisposeReason {
+function shouldDisposeMcpService(reason: SessionShutdownEvent["reason"]): reason is McpDisposeReason {
 	return reason === "quit" || reason === "reload";
 }
 

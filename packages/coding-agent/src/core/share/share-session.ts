@@ -50,7 +50,7 @@ export interface PreparedShare {
 	readonly omittedOutputs: number;
 }
 
-export async function prepareShare(
+async function prepareShare(
 	render: ShareDependencies["render"],
 	context: ShareRedactionContext,
 	includeOutputs = false,
@@ -87,7 +87,7 @@ function describeTally(tally: ShareRedactionTally): string {
 	return parts.length === 0 ? "nothing matched the redaction rules" : parts.join(", ");
 }
 
-export function describeShare(prepared: PreparedShare, viewerBase: string | undefined): string {
+function describeShare(prepared: PreparedShare, viewerBase: string | undefined): string {
 	const kilobytes = Math.max(1, Math.round(Buffer.byteLength(prepared.html) / 1024));
 	const viewer =
 		viewerBase === undefined

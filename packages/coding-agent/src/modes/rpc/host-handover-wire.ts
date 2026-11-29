@@ -95,7 +95,7 @@ export function beginHandoverResponse(id: unknown, answer: HandoverAnswer | stri
 	};
 }
 
-export function handoverWire(view: HandoverView): Record<string, unknown> {
+function handoverWire(view: HandoverView): Record<string, unknown> {
 	return {
 		operation_id: view.operationId,
 		state: view.state,
