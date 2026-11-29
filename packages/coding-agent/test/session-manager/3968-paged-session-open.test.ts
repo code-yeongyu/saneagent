@@ -3,9 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryReducer } from "../../src/core/session-history-reduce.ts";
-import { SessionFilePages } from "../../src/core/session-file-pages.ts";
+import { SessionPageReader } from "../../src/core/session-page-reader.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { RESIDENT_STRING_PREFIX } from "../../src/core/session-resident-store.ts";
+import { ESCAPED_TURNS, escaped, longestString, residentMirror, writeEscapedSession } from "./3968-fixtures.ts";
 
 // senpi#3968: opening a session must keep a content-free index of its entries and read bodies back by byte range.
 // The session is shaped like a long tool run (prompt, tool call, 16 KiB tool result, answer per turn) and large
@@ -70,46 +71,6 @@ function writeToolSession(dir: string): { file: string; entries: number } {
 	return { file, entries: lines.length - 1 };
 }
 
-const ESCAPED_TURNS = 50;
-const escaped = (turn: number) =>
-	`${turn}\tconst label = "tool \\"out\\"";\n// C:\\work\\f-${turn}.ts — ü 한\n`.repeat(400);
-
-/** One escaped tool-result body per entry, each long enough to be paged. */
-function writeEscapedSession(dir: string): string {
-	const lines = [
-		JSON.stringify({ type: "session", version: 3, id: "s3968e", timestamp: "2026-01-01T00:00:00.000Z", cwd: dir }),
-	];
-	let parentId: string | null = null;
-	for (let turn = 0; turn < ESCAPED_TURNS; turn++) {
-		const id = (turn + 1).toString(16).padStart(8, "0");
-		const message = {
-			role: "toolResult",
-			toolCallId: `call-${turn}`,
-			toolName: "read",
-			content: [{ type: "text", text: escaped(turn) }],
-			isError: false,
-			timestamp: 1,
-		};
-		lines.push(JSON.stringify({ type: "message", id, parentId, timestamp: "2026-01-01T00:00:00.000Z", message }));
-		parentId = id;
-	}
-	const file = join(dir, "2026-01-01T00-00-00-000Z_s3968e.jsonl");
-	writeFileSync(file, `${lines.join("\n")}\n`);
-	return file;
-}
-
-function residentMirror(manager: SessionManager): unknown[] {
-	return (manager as unknown as { fileEntries: unknown[] }).fileEntries;
-}
-
-function longestString(value: unknown): number {
-	if (typeof value === "string") return value.length;
-	if (typeof value !== "object" || value === null) return 0;
-	let longest = 0;
-	for (const item of Object.values(value)) longest = Math.max(longest, longestString(item));
-	return longest;
-}
-
 function expectBodiesPagedOut(manager: SessionManager, entries: number): void {
 	const mirror = residentMirror(manager);
 	expect(longestString(mirror)).toBeLessThan(PAGE_MIN_CHARS);
@@ -119,13 +80,9 @@ function expectBodiesPagedOut(manager: SessionManager, entries: number): void {
 }
 
 async function toolResultTexts(manager: SessionManager): Promise<string[]> {
-	return (await manager
-		.buildSessionContext())
-		.messages.flatMap((message) =>
-			message.role === "toolResult"
-				? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
-				: [],
-		);
+	return (await manager.buildSessionContext()).messages.flatMap((message) =>
+		message.role === "toolResult" ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])) : [],
+	);
 }
 
 describe("senpi#3968 opening a large session keeps entry bodies on disk", () => {
@@ -171,8 +128,7 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 	it("a full read decodes every paged body from its own bytes, escapes included", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
 		try {
-			const texts = (await manager
-				.getEntries())
+			const texts = (await manager.getEntries())
 				.flatMap((entry) =>
 					entry.type === "message" && entry.message.role === "toolResult" ? entry.message.content : [],
 				)
@@ -190,7 +146,7 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 	// read back when the fold reaches its entry, so at most one entry's bodies are resident at a time, and none is kept.
 	it("a cold history fold reads each paged body as it reaches it and keeps no view", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
-		const reads = vi.spyOn(SessionFilePages.prototype, "read");
+		const reads = vi.spyOn(SessionPageReader.prototype, "read");
 		try {
 			const readsSeen: HistoryReducer<{ readsAtEntry: number[]; texts: string[] }> = {
 				initial: () => ({ readsAtEntry: [], texts: [] }),
@@ -206,7 +162,7 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 			expect(readsAtEntry).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => turn + 1));
 			expect(texts).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => escaped(turn)));
 			expect(manager.holdsMaterializedHistory()).toBe(false);
-			expect((manager as unknown as { compactView: unknown }).compactView).toBeNull();
+			expect(longestString(residentMirror(manager))).toBeLessThan(PAGE_MIN_CHARS);
 		} finally {
 			reads.mockRestore();
 			manager.dispose();
