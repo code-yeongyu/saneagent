@@ -1,8 +1,12 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { fauxAssistantMessage, fauxToolCall, type ToolResultMessage } from "@earendil-works/pi-ai";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+	TOOL_RESULT_PLACEHOLDER,
+	type ToolResultMessage,
+} from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import compactionExtension from "../../../src/core/extensions/builtin/compaction/index.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import toolSearchExtension from "../../../src/core/extensions/builtin/tool-search/index.ts";
 import type { ExtensionAPI, ExtensionError } from "../../../src/core/extensions/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "../harness.ts";
