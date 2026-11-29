@@ -1,5 +1,6 @@
 import { type AnyModel, resolvePromptCacheTtlSeconds } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "../../../session-manager.ts";
+import { SessionDisposedError } from "../../../session-read-errors.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionFactory } from "../../types.ts";
 import { CACHE_WARM_PING_EVENT } from "../cache-keepalive/index.ts";
 import { baseThresholdRatioForWindow } from "../compaction/policy.ts";
@@ -168,7 +169,7 @@ export function createHandoffHintExtension(
 				return undefined;
 			const goal = await goalOf(current);
 			if (goal?.status === "active") return undefined;
-			const fresh = promptTokensOfFirstReply(current.sessionManager.getFullBranch()) ?? tokens;
+			const fresh = promptTokensOfFirstReply(await current.sessionManager.getFullBranch()) ?? tokens;
 			const estimate = estimateHandoff(model, tokens, fresh, now());
 			if (estimate === undefined || estimate.savingUsd < settings.minSavingUsd) return undefined;
 			return estimate;
@@ -194,7 +195,14 @@ export function createHandoffHintExtension(
 			const ttlSeconds = resolvePromptCacheTtlSeconds(model);
 			if (ttlSeconds === undefined) return;
 			const delayMs = Math.max(0, lastRequestAtMs + ttlSeconds * 1000 - now());
-			timer = setTimeout(() => void showIfDue(), delayMs);
+			timer = setTimeout(
+				() =>
+					void showIfDue().catch((error: unknown) => {
+						// The session may close while the hint reads its history; a closed session shows no hint.
+						if (!(error instanceof SessionDisposedError)) throw error;
+					}),
+				delayMs,
+			);
 		}
 
 		async function startFresh(current: ExtensionCommandContext): Promise<void> {
@@ -202,7 +210,7 @@ export function createHandoffHintExtension(
 			const usage = current.getContextUsage();
 			const goal = await goalOf(current);
 			const brief = buildHandoffBrief({
-				entries: current.sessionManager.getFullBranch(),
+				entries: await current.sessionManager.getFullBranch(),
 				goal,
 				cwd: current.cwd,
 				modelLabel: current.model ? `${current.model.provider}/${current.model.id}` : undefined,
@@ -253,14 +261,14 @@ export function createHandoffHintExtension(
 			},
 		});
 
-		pi.on("session_start", (event, next) => {
+		pi.on("session_start", async (event, next) => {
 			ctx = next;
 			const accepted = event.reason === "new" ? acceptances.take(event.previousSessionFile) : undefined;
 			if (accepted !== undefined) pi.events?.emit(HANDOFF_HINT_EVENT, accepted);
 			disarm();
 			visible = undefined;
 			shownThisCrossing = false;
-			const branch = next.sessionManager.getFullBranch();
+			const branch = await next.sessionManager.getFullBranch();
 			dismissed = wasDismissed(branch);
 			// A session opened with history (a resume, `--continue`, a reload) belongs to whoever opened it, and its
 			// cache aged from the last reply. Arm from there, so reopening a big session the next day warns before

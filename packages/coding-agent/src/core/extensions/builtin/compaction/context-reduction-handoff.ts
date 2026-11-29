@@ -1,8 +1,25 @@
+import { SessionDisposedError } from "../../../session-read-errors.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 
 /** Own only the current branch's in-flight handoff, never a persisted request. */
 export function createReductionHandoff(pi: ExtensionAPI, customInstructions: string) {
 	let active: { sessionId: string; leaf: string | null } | undefined;
+	const resumeAfterCompaction = async (ctx: ExtensionContext, request: { sessionId: string; leaf: string | null }) => {
+		if (
+			ctx.sessionManager.getSessionId() !== request.sessionId ||
+			(request.leaf && !(await ctx.sessionManager.getBranch()).some((entry) => entry.id === request.leaf)) ||
+			ctx.hasPendingMessages()
+		)
+			return;
+		pi.sendMessage(
+			{
+				customType: "senpi.context-reduction.resume",
+				content: "Continue the current task using the compacted context.",
+				display: false,
+			},
+			{ triggerTurn: true, deliverAs: "followUp" },
+		);
+	};
 	return {
 		isPending: () => active !== undefined,
 		reset: () => {
@@ -23,20 +40,10 @@ export function createReductionHandoff(pi: ExtensionAPI, customInstructions: str
 				onComplete: () => {
 					if (active !== request) return;
 					active = undefined;
-					if (
-						ctx.sessionManager.getSessionId() !== request.sessionId ||
-						(request.leaf && !ctx.sessionManager.getBranch().some((entry) => entry.id === request.leaf)) ||
-						ctx.hasPendingMessages()
-					)
-						return;
-					pi.sendMessage(
-						{
-							customType: "senpi.context-reduction.resume",
-							content: "Continue the current task using the compacted context.",
-							display: false,
-						},
-						{ triggerTurn: true, deliverAs: "followUp" },
-					);
+					// A session closed while its branch was read has nothing left to resume.
+					void resumeAfterCompaction(ctx, request).catch((error: unknown) => {
+						if (!(error instanceof SessionDisposedError)) throw error;
+					});
 				},
 			});
 		},

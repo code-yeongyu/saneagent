@@ -155,7 +155,7 @@ export async function resumeDanglingQuestion(
 		getPendingQuestions(ctx.sessionManager.getSessionId()).map((entry) => entry.request.requestId),
 	);
 	const timeoutMs = (ctx.getAskUserSettings?.().timeoutMinutes ?? DEFAULT_ASK_USER_TIMEOUT_MS / 60_000) * 60_000;
-	for (const dangling of findDanglingQuestions(ctx.sessionManager.getBranch())) {
+	for (const dangling of findDanglingQuestions(await ctx.sessionManager.getBranch())) {
 		if (pending.has(dangling.toolCallId)) continue;
 		pending.add(dangling.toolCallId);
 		pi.appendEntry(ASK_USER_RESUMED_ENTRY, { toolCallId: dangling.toolCallId });

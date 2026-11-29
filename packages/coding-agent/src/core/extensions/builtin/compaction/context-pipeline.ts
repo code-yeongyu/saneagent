@@ -12,7 +12,7 @@ import { type EmergencyPruneLatch, hardLimitEmergencyPrune } from "./speculative
 
 export { createContextReductionState, readContextReductionState } from "./context-reduction-state.ts";
 
-export function buildCompactionContext(input: {
+export async function buildCompactionContext(input: {
 	event: ContextEvent;
 	ctx: ExtensionContext;
 	contextWindow: number;
@@ -85,7 +85,7 @@ export function buildCompactionContext(input: {
 	}
 	const marked = markOpenAiRemoteReplayBoundary(emergency.messages, {
 		model: input.ctx.model,
-		branchEntries: input.ctx.sessionManager.getBranch(),
+		branchEntries: await input.ctx.sessionManager.getBranch(),
 	});
 	const outgoing = repairOrphanedToolResults(convertToLlm(marked));
 	const overhead = input.contextOverheadTokens ?? 0;

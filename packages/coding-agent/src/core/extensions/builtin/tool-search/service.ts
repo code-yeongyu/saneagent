@@ -218,13 +218,13 @@ export class ToolSearchService {
 	 * promotions it holds and keeps them across extension generations, so a later replay reads only the entries appended
 	 * since instead of the whole file. A reader without the session's fold (a test double) folds its entries once.
 	 */
-	maybeRehydrateFromSessionHistory(history: SessionHistory): string[] {
+	async maybeRehydrateFromSessionHistory(history: SessionHistory): Promise<string[]> {
 		const catalog = this.getCatalog();
 		if (catalog.length === 0 || this.#historyScannedGeneration === this.#registryGeneration) return [];
 		this.#historyScannedGeneration = this.#registryGeneration;
-		const promotions =
-			history.reduceHistory?.(activationMarkers) ??
-			history.getEntries().reduce(activationMarkers.add, activationMarkers.initial());
+		const promotions = history.reduceHistory
+			? await history.reduceHistory(activationMarkers)
+			: (await history.getEntries()).reduce(activationMarkers.add, activationMarkers.initial());
 		return this.#rehydrate(promotions.values(), catalog);
 	}
 

@@ -38,20 +38,26 @@ export function registerContextReductionLifecycle(
 	let state = createContextReductionState();
 	let sessionId: string | undefined;
 	let pending: (ContextReductionRequest & { leaf: string | null }) | undefined;
+	// One branch read restores a session's record; a reset retires a read still pending.
+	let restoring: Promise<void> | undefined;
+	let resets = 0;
 	const handoff = createReductionHandoff(pi, options.emergencyInstructions);
 	const reset = () => {
 		state = createContextReductionState();
 		sessionId = undefined;
 		pending = undefined;
+		restoring = undefined;
+		resets++;
 	};
 	const persist = (before: string) => {
 		const saved = snapshotReductionState(state);
 		if (JSON.stringify(saved) !== before) pi.appendEntry(CONTEXT_REDUCTION_ENTRY_TYPE, saved);
 	};
-	const restore = (ctx: ExtensionContext) => {
-		if (sessionId === ctx.sessionManager.getSessionId()) return;
+	const restoreFromBranch = async (ctx: ExtensionContext, generation: number) => {
+		const restoringSessionId = ctx.sessionManager.getSessionId();
+		const branch = await ctx.sessionManager.getBranch();
+		if (generation !== resets) return;
 		state = createContextReductionState();
-		const branch = ctx.sessionManager.getBranch();
 		for (let index = branch.length - 1; index >= 0; index--) {
 			const entry = branch[index];
 			if (entry.type === "compaction") break;
@@ -60,7 +66,15 @@ export function registerContextReductionLifecycle(
 				break;
 			}
 		}
-		sessionId = ctx.sessionManager.getSessionId();
+		sessionId = restoringSessionId;
+	};
+	const restore = async (ctx: ExtensionContext) => {
+		if (sessionId === ctx.sessionManager.getSessionId()) return;
+		const generation = resets;
+		restoring ??= restoreFromBranch(ctx, generation).finally(() => {
+			if (generation === resets) restoring = undefined;
+		});
+		await restoring;
 	};
 
 	// Navigation reloads the destination branch's own record; the frontier
@@ -72,11 +86,13 @@ export function registerContextReductionLifecycle(
 	pi.on("session_start", resetForNavigation);
 	pi.on("session_tree", resetForNavigation);
 	pi.on("session_shutdown", resetForNavigation);
-	pi.on("message_end", (event, ctx) => {
+	pi.on("message_end", async (event, ctx) => {
 		const request = pending;
 		if (!request || sessionId !== ctx.sessionManager.getSessionId() || event.message.role !== "assistant") return;
 		if (event.message.stopReason === "aborted" || event.message.stopReason === "error") return;
-		if (request.leaf && !ctx.sessionManager.getBranch().some((entry) => entry.id === request.leaf)) return;
+		if (request.leaf && !(await ctx.sessionManager.getBranch()).some((entry) => entry.id === request.leaf)) return;
+		// Another request may have replaced this one while the branch was read.
+		if (pending !== request) return;
 		const before = JSON.stringify(snapshotReductionState(state));
 		const usage = event.message.usage;
 		recordReductionUsage(
@@ -91,8 +107,8 @@ export function registerContextReductionLifecycle(
 	});
 	pi.on(
 		"context",
-		(event, ctx) => {
-			restore(ctx);
+		async (event, ctx) => {
+			await restore(ctx);
 			// The journal may not yet contain the current user/tool message.
 			// The dispatcher, not transcript equality, owns request provenance.
 			const live = event.source !== "projection";
@@ -120,7 +136,7 @@ export function registerContextReductionLifecycle(
 				usage !== undefined &&
 				usage.tokens >= contextWindow * computeEffectiveThreshold(contextWindow, policy.lastYield);
 			if (breakerFallback) options.logBreakerFallback(ctx, usage.tokens ?? 0);
-			const messages = buildCompactionContext({
+			const messages = await buildCompactionContext({
 				event,
 				ctx,
 				contextWindow,

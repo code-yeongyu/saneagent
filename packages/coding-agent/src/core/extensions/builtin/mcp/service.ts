@@ -233,7 +233,7 @@ export class McpService {
 			// per-turn context event fires, so the context-event replay alone lands
 			// one turn late. Doing it here puts restored tools on the very first
 			// wire payload after a --continue/resume.
-			if (binding !== undefined) this.#rehydrateFromSessionHistory(binding);
+			if (binding !== undefined) await this.#rehydrateFromSessionHistory(binding);
 			// An unbound attach (no `pi`) still reports its own config; a session released while this attach ran reports
 			// nothing, so no snapshot outlives its release.
 			if (shouldCaptureWireStatus(ctx)) {
@@ -670,9 +670,9 @@ export class McpService {
 		this.#bindingFor(pi)?.registration?.activate(names);
 	}
 
-	#rehydrateFromSessionHistory(binding: McpSessionBinding): void {
+	async #rehydrateFromSessionHistory(binding: McpSessionBinding): Promise<void> {
 		const manager = binding.context.sessionManager;
-		if (manager) this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
+		if (manager) await this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
 	}
 
 	async handleSessionShutdown(event: SessionShutdownEvent): Promise<void> {
@@ -998,7 +998,7 @@ export class McpService {
 									// A raced attach ran its history replay before this catalog
 									// existed; replay now so restored tools still land on the
 									// first turn's payload (idempotent: already-active names skip).
-									this.#rehydrateFromSessionHistory(live);
+									await this.#rehydrateFromSessionHistory(live);
 								} catch (error) {
 									failures.push(error);
 								}
