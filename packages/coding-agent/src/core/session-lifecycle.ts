@@ -14,6 +14,7 @@ import type {
 	LifecycleWaits,
 	SessionLifecycle,
 } from "./session-lifecycle-types.ts";
+import type { EntryIdSet } from "./session-entry-id-set.ts";
 import type { SessionEntry } from "./session-manager.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
 import type { WorkCustodyRecord } from "./work-custody-record.ts";
@@ -30,6 +31,8 @@ export interface LifecycleRuntimeFacts {
 export interface SessionLifecycleOptions extends LifecyclePersistence {
 	/** The restoration history; read by the constructor only, never kept (senpi#7603). */
 	readonly entries: readonly SessionEntry[];
+	/** The tickets whose custody the restoration history closed (senpi#7784); the registry keeps adding to them. */
+	readonly closedTickets?: EntryIdSet;
 	readRuntime(): LifecycleRuntimeFacts;
 	appendChild(report: ChildLifecycleReport): void;
 	appendCustody(record: WorkCustodyRecord): void;
@@ -40,7 +43,7 @@ export class SessionLifecycleController {
 	readonly ledger: LifecycleLedger;
 	readonly obligations: SessionWorkObligations;
 	readonly children: LifecycleChildren;
-	private readonly options: Omit<SessionLifecycleOptions, "entries">;
+	private readonly options: Omit<SessionLifecycleOptions, "entries" | "closedTickets">;
 	private idleBoundaryPassed = false;
 	private pendingHuman = false;
 	/** A host restart continues the engine-started run it cut short (senpi#7020); cleared when that run starts. */
@@ -60,7 +63,7 @@ export class SessionLifecycleController {
 	private readonly restoredRunId: string | undefined;
 
 	// `entries` is destructured away so no closure below keeps the restoration history alive.
-	constructor({ entries, ...options }: SessionLifecycleOptions) {
+	constructor({ entries, closedTickets, ...options }: SessionLifecycleOptions) {
 		this.options = options;
 		this.ledger = new LifecycleLedger(
 			{
@@ -91,6 +94,7 @@ export class SessionLifecycleController {
 				changed: () => this.recompute(),
 			},
 			entries,
+			closedTickets,
 		);
 		this.children = new LifecycleChildren(
 			{

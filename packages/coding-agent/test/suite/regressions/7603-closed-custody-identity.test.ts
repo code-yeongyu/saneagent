@@ -43,9 +43,11 @@ function oldFormatSession(): SessionManager {
 /** Restores the session's lifecycle from the fold, as the session binding does, and records what custody it writes. */
 async function restore(manager: SessionManager) {
 	const written: WorkCustodyRecord[] = [];
+	const fold = await manager.reduceHistory(lifecycleHistory);
 	const controller = new SessionLifecycleController({
 		sessionId: manager.getSessionId(),
-		entries: await manager.reduceHistory(lifecycleHistory),
+		entries: fold.entries,
+		closedTickets: fold.closedTickets(manager.getSessionId()),
 		append: () => {},
 		appendChild: () => {},
 		appendCustody: (record) => written.push(record),
@@ -68,7 +70,7 @@ async function restore(manager: SessionManager) {
 }
 
 async function foldedCustody(manager: SessionManager, id: string): Promise<unknown> {
-	for (const entry of await manager.reduceHistory(lifecycleHistory)) {
+	for (const entry of (await manager.reduceHistory(lifecycleHistory)).entries) {
 		if (entry.type !== "custom" || entry.customType !== "work-custody") continue;
 		if (typeof entry.data === "object" && entry.data !== null && Reflect.get(entry.data, "id") === id)
 			return entry.data;
@@ -113,18 +115,15 @@ it("answers the same admission for every ticket of a journal whose closing recor
 	]);
 });
 
-it("keeps a closed record's identity, not its payload, in the fold and the registry, and writes closing records as before", async () => {
+it("keeps only a closed record's ticket in the fold and the registry, and writes closing records as before (senpi#7784)", async () => {
 	const manager = oldFormatSession();
-	expect(await foldedCustody(manager, "custody-settled")).toEqual({
-		id: "custody-settled",
-		key: "delivery:settled",
-		kind: "background",
-		state: "settled",
-		ticketId: "ticket-settled",
-		sessionId: manager.getSessionId(),
-	});
-	expect(await foldedCustody(manager, "custody-held")).toMatchObject({ state: "held", noticeId: "notice-held" });
-	expect(await foldedCustody(manager, "custody-held")).not.toHaveProperty("payload");
+	// A closed record leaves the fold; its ticket is all admission reads of it.
+	for (const name of ["settled", "held", "cancelled", "passive"])
+		expect(await foldedCustody(manager, `custody-${name}`), name).toBeUndefined();
+	const closed = (await manager.reduceHistory(lifecycleHistory)).closedTickets(manager.getSessionId());
+	for (const name of ["settled", "held", "cancelled", "passive"])
+		expect(closed.has(`ticket-${name}`), name).toBe(true);
+	for (const name of ["consumed", "admitted", "delivering"]) expect(closed.has(`ticket-${name}`), name).toBe(false);
 	expect(await foldedCustody(manager, "custody-admitted")).toMatchObject({ state: "queued", payload });
 
 	const { controller, written } = await restore(manager);

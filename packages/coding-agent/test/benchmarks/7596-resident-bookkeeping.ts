@@ -45,7 +45,7 @@ if (writeInto !== undefined) {
 		const manager = SessionManager.open(written.file, dir);
 		const openMs = performance.now() - openStarted;
 		const branchEntries = (await manager.getBranch()).length;
-		const foldedEntries = (await manager.reduceHistory(lifecycleHistory)).length;
+		const foldedEntries = (await manager.reduceHistory(lifecycleHistory)).entries.length;
 		manager.dropMaterializedCaches();
 		const residentHeap = collect() - empty;
 		const rounds = 20;

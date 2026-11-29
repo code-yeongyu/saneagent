@@ -9,6 +9,20 @@ export interface ChildLifecycleStore {
 	changed(): void;
 }
 
+/**
+ * Whether `report` takes the place of the report a task already has: a newer run epoch always does; within one, a newer
+ * generation does until the task reported a terminal, which is final for that epoch.
+ */
+export function replacesChildReport(previous: ChildLifecycleReport | undefined, report: ChildLifecycleReport): boolean {
+	return (
+		previous === undefined ||
+		report.runEpoch > previous.runEpoch ||
+		(report.runEpoch === previous.runEpoch &&
+			previous.terminal === undefined &&
+			report.generation > previous.generation)
+	);
+}
+
 export class LifecycleChildren {
 	private readonly records = new Map<string, ChildLifecycleReport>();
 	private readonly store: ChildLifecycleStore;
@@ -38,14 +52,7 @@ export class LifecycleChildren {
 	}
 
 	private accept(report: ChildLifecycleReport, persist: boolean): boolean {
-		const previous = this.records.get(report.taskId);
-		if (
-			previous &&
-			(report.runEpoch < previous.runEpoch ||
-				(report.runEpoch === previous.runEpoch &&
-					(previous.terminal !== undefined || report.generation <= previous.generation)))
-		)
-			return false;
+		if (!replacesChildReport(this.records.get(report.taskId), report)) return false;
 		// A terminal is final within its run epoch; only a new run epoch replaces it.
 		// Human waits remain runner-owned until an explicit child-to-human bridge exists.
 		const accepted: ChildLifecycleReport = {
@@ -149,7 +156,7 @@ export function readWaits(value: unknown): LifecycleWaits | undefined {
 	};
 }
 
-function readChildReport(value: unknown): ChildLifecycleReport | undefined {
+export function readChildReport(value: unknown): ChildLifecycleReport | undefined {
 	if (!isRecord(value)) return undefined;
 	const state = readLifecycleState(value.state);
 	if (
