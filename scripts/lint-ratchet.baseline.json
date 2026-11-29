@@ -3651,9 +3651,6 @@
   "packages/coding-agent/test/suite/rpc-delegated-roles-worker.test.ts": {
     "senpi-testing/no-flake-masking": 6
   },
-  "packages/coding-agent/test/suite/rpc-docs-parity.test.ts": {
-    "typescript/no-non-null-assertion": 1
-  },
   "packages/coding-agent/test/suite/rpc-edit-assistant-message.test.ts": {
     "senpi-testing/no-module-mock": 3
   },
