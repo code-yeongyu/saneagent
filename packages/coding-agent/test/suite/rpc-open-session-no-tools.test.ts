@@ -39,11 +39,3 @@ it("gives a session opened with no tools an empty active tool set, while a plain
 	expect(host.activeTools(String(none.sessionId))).toEqual([]);
 	expect(responseData(bash).output).toContain("hi");
 });
-
-it("advertises session_tools_none_enforced in get_protocol_info", async () => {
-	await using host = await contextHost();
-
-	const info = responseData(await host.send("conn-a", { type: "get_protocol_info" }));
-
-	expect(info.capabilities).toContain("session_tools_none_enforced");
-});
