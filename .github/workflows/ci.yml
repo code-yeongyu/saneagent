@@ -1655,56 +1655,6 @@ jobs:
         run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
 
-  rpc-owner-lifetime:
-    name: RPC supervisor exit (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 6
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Require the POSIX exit-event compiler
-        shell: bash
-        run: |
-          command -v cc >/dev/null || { echo "::error::Missing C compiler 'cc' on PATH for POSIX process-exit tests"; exit 1; }
-          cc --version
-      # 3044's bun-owner case spawns `bun` as the RPC owner (#4845), so this job needs the pinned bun on PATH.
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-      - name: Build workspace package entries
-        run: npm run build
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Supervisor owner, normal-stop and compiler regressions
-        working-directory: packages/coding-agent
-        run: >
-          node ../../scripts/run-tests.mjs vitest run
-          test/suite/regressions/3044-rpc-owner-lifetime.test.ts
-          test/suite/regressions/3045-owner-review.test.ts
-          test/suite/regressions/3054-supervisor-child-exit.test.ts
-          test/suite/regressions/3054-process-exit-compiler.test.ts
-          test/suite/regressions/3054-legacy-drain-deadline.test.ts
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
   # Fan-in gate carrying the exact context name branch protection requires
   # ("Check and test"). It succeeds only when every check/test job above passed,
   # so the required-status contract is unchanged while the work runs in parallel.
@@ -1718,7 +1668,6 @@ jobs:
         codemode-tests,
         test-coding-agent,
         fused-equivalence,
-        rpc-owner-lifetime,
         macos-combined,
         grep-native-contract,
         hooks-trust-storage-windows,
@@ -1732,6 +1681,8 @@ jobs:
         webview-kernel,
         python-kernel-windows,
         bash-grandchild-console-windows,
+        terminal-cross-os,
+        inspector-handoff,
         test-workspaces,
         test-scripts,
       ]
@@ -1800,7 +1751,6 @@ jobs:
             echo "- test-coding-agent: ${{ needs.test-coding-agent.result }}"
             echo "- coding-agent shard coverage: ${{ steps.shard-coverage.outcome }}"
             echo "- fused-equivalence: ${{ needs.fused-equivalence.result }}"
-            echo "- rpc-owner-lifetime: ${{ needs.rpc-owner-lifetime.result }}"
             echo "- macos-combined: ${{ needs.macos-combined.result }}"
             echo "- grep-native-contract: ${{ needs.grep-native-contract.result }}"
             echo "- hooks-trust-storage-windows: ${{ needs.hooks-trust-storage-windows.result }}"
@@ -1811,6 +1761,8 @@ jobs:
             echo "- webview-kernel: ${{ needs.webview-kernel.result }}"
             echo "- python-kernel-windows: ${{ needs.python-kernel-windows.result }}"
             echo "- bash-grandchild-console-windows: ${{ needs.bash-grandchild-console-windows.result }}"
+            echo "- terminal-cross-os: ${{ needs.terminal-cross-os.result }}"
+            echo "- inspector-handoff: ${{ needs.inspector-handoff.result }}"
             echo "- test-workspaces: ${{ needs.test-workspaces.result }}"
             echo "- test-scripts: ${{ needs.test-scripts.result }}"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -2063,15 +2015,14 @@ jobs:
         shell: bash
         run: node scripts/test-temp-guard.mjs check local-ignore/webview-test-temp-before.json
 
+  # Windows only, for a full run (senpi#3957). On Linux the PTY suite runs in test-workspaces and these coding-agent
+  # files run in the test-coding-agent shards, so a Linux leg here ran them a second time (senpi#6637, senpi#7700);
+  # macos-combined runs them on macOS.
   terminal-cross-os:
-    name: Terminal tools (${{ matrix.os }})
+    name: Terminal tools (Windows)
     needs: platform-scope
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows only for a full run (senpi#3957); Linux always.
-        os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    if: needs.platform-scope.outputs.full == 'true'
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -2108,15 +2059,13 @@ jobs:
         run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
 
+  # Windows only, for a full run (senpi#3957). On Linux the test-coding-agent shards run this file, so a Linux leg here
+  # ran it a second time (senpi#7700); macos-combined runs it on macOS.
   inspector-handoff:
-    name: Inspector handoff (${{ matrix.os }})
+    name: Inspector handoff (Windows)
     needs: platform-scope
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows only for a full run (senpi#3957); Linux always.
-        os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    if: needs.platform-scope.outputs.full == 'true'
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Checkout
@@ -2149,7 +2098,7 @@ jobs:
         run: |
           {
             echo "## Inspector handoff"
-            echo "- OS: ${{ matrix.os }}"
+            echo "- OS: ${{ runner.os }}"
             echo "- Node: 24"
             echo "- Test: inspector-endpoint-handoff.test.ts"
           } >> "$GITHUB_STEP_SUMMARY"

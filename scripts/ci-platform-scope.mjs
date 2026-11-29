@@ -27,6 +27,8 @@ export const PLATFORM_JOBS = [
 	"claude-executable-windows",
 	"bash-grandchild-console-windows",
 	"python-kernel-windows",
+	"terminal-cross-os",
+	"inspector-handoff",
 ];
 
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target", "merge_group"]);

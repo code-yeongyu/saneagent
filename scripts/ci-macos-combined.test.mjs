@@ -7,7 +7,9 @@ import { parse } from "yaml";
 
 const { jobs } = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 const combined = jobs["macos-combined"];
-const originals = ["process-kernel", "rpc-owner-lifetime", "terminal-cross-os", "inspector-handoff", "webview-kernel"];
+// The jobs whose macOS legs this job replaced and whose other legs still run the same commands. The RPC supervisor exit
+// regressions have no such job: on Linux the coding-agent shards run them (senpi#7700), so this job owns their command.
+const originals = ["process-kernel", "terminal-cross-os", "inspector-handoff", "webview-kernel"];
 const suites = combined?.steps.filter((step) => step.id && /run-tests\.mjs|npm run test/.test(step.run ?? ""));
 
 // Runner allocation and required-status wiring are CI configuration contracts (#3130).
@@ -19,20 +21,18 @@ test("CI allocates one macOS runner while retaining the other matrix legs", () =
 	assert.deepEqual(Object.keys(jobs).filter((name) =>
 		JSON.stringify(jobs[name]["runs-on"]).includes("macos") ||
 		jobs[name].strategy?.matrix.os?.includes("macos-latest")), ["macos-combined"]);
-	for (const name of originals) {
-		const os = jobs[name].strategy.matrix.os;
-		if (["webview-kernel", "terminal-cross-os", "inspector-handoff"].includes(name)) {
-			// Linux always, Windows only for a full run (senpi#3957); never macOS.
-			assert.match(os, /^\$\{\{ fromJSON\(.*'\["ubuntu-latest", "windows-latest"\]' \|\| '\["ubuntu-latest"\]'\) \}\}$/, name);
-		} else {
-			assert.deepEqual(os, ["ubuntu-latest"]);
-		}
+	// Linux always, Windows only for a full run (senpi#3957); never macOS.
+	assert.match(jobs["webview-kernel"].strategy.matrix.os,
+		/^\$\{\{ fromJSON\(.*'\["ubuntu-latest", "windows-latest"\]' \|\| '\["ubuntu-latest"\]'\) \}\}$/);
+	assert.deepEqual(jobs["process-kernel"].strategy.matrix.os, ["ubuntu-latest"]);
+	// Windows only, for a full run: their Linux suites run in test-workspaces and the coding-agent shards (senpi#7700).
+	for (const name of ["terminal-cross-os", "inspector-handoff"]) {
+		assert.equal(jobs[name]["runs-on"], "windows-latest", name);
+		assert.equal(jobs[name].if, "needs.platform-scope.outputs.full == 'true'", name);
 	}
 	assert.ok(jobs["check-and-test"].needs.includes("macos-combined"));
 	assert.ok(jobs["check-and-test"].steps.some((step) => step.run?.includes("needs.macos-combined.result")));
-	for (const name of ["process-kernel", "terminal-cross-os", "inspector-handoff"]) {
-		assert.ok(!jobs["check-and-test"].needs.includes(name), name);
-	}
+	assert.ok(!jobs["check-and-test"].needs.includes("process-kernel"));
 });
 
 test("shared setup preserves the toolchain pins and installs and builds once", () => {
@@ -71,6 +71,14 @@ test("all original commands and execution guards remain with WebView last", () =
 			assert.ok(combined.steps.some((candidate) => candidate.name === step.name && candidate.run === step.run), step.name);
 		}
 	}
+	// The RPC supervisor exit regressions and their compiler preflight, owned here alone (senpi#7700).
+	const rpc = suites.find((step) => step.id === "rpc");
+	for (const file of ["3044-rpc-owner-lifetime", "3045-owner-review", "3054-supervisor-child-exit",
+		"3054-process-exit-compiler", "3054-legacy-drain-deadline"]) {
+		assert.ok(rpc.run.includes(`test/suite/regressions/${file}.test.ts`), file);
+	}
+	assert.ok(combined.steps.some((step) => step.name === "Require the POSIX exit-event compiler" &&
+		step.run.includes("command -v cc")));
 	assert.equal(combined.steps.filter((step) => step.run?.includes("test-temp-guard.mjs snapshot")).length, 5);
 	assert.equal(combined.steps.filter((step) => step.run?.includes("test-temp-guard.mjs check")).length, 5);
 });
