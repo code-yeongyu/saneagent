@@ -3752,7 +3752,7 @@
     "senpi-testing/no-flake-masking": 6
   },
   "packages/coding-agent/test/suite/rpc-open-session-retry-fallback.test.ts": {
-    "senpi-testing/no-flake-masking": 7
+    "senpi-testing/no-flake-masking": 6
   },
   "packages/coding-agent/test/suite/rpc-owner-gate.test.ts": {
     "senpi-testing/no-flake-masking": 1
