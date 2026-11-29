@@ -1463,6 +1463,11 @@ export interface ResourcesDiscoverResult {
 	themePaths?: ResourceDiscoverEntry[];
 	/** Hook config paths discovered after initial session_start; visible to later hooks and reloads. */
 	hookPaths?: ResourceDiscoverEntry[];
+	/**
+	 * Names of the only skills to list, whatever their source: default roots, packages, the CLI, any extension's
+	 * `skillPaths`. Every list returned narrows the set (their intersection); each reload starts from none.
+	 */
+	skillAllowList?: readonly string[];
 }
 
 /**
