@@ -26,7 +26,7 @@ const FIND_SESSION_FILE_LIMIT = 20_000;
 const HEADER_READ_BYTES = 64 * 1024;
 const READERS = 16;
 
-class FindSessionTooManyError extends Error {
+export class FindSessionTooManyError extends Error {
 	readonly code = "find_session_too_many";
 
 	constructor(limit: number) {
@@ -197,7 +197,7 @@ async function carrying(
 	return matches;
 }
 
-async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
+export async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
 	const files = await sessionFiles(options.agentDir);
 	const suffix = `_${options.durableSessionId}.jsonl`;
 	const named = files.filter((file) => basename(file).endsWith(suffix));

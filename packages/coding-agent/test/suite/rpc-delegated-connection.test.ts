@@ -44,7 +44,8 @@ import {
 // omo-desktop-app#7981 adds read_user_skill_file and write_user_skill_file (device_admin).
 // senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
 // senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
-const DIGEST_ON_BASE = "055a33b1d791ce6d0edc996161b19c8298e257d90878f4347bcad7ba8d919f73";
+// oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
+const DIGEST_ON_BASE = "4075fa718eb3fc2c6a0b2336786361a810730aacbc27691a2adc35066ab9420d";
 const FORWARDABLE = [
 	"observe",
 	"drive",

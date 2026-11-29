@@ -101,6 +101,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_persistence_none",
 					"session_tools_none_enforced",
 					"session_retirement",
+					"retire_session",
 					"telemetry_consent", // senpi#7446: each session's telemetry follows its own callers' answers.
 					"permission_preset_accept_edits",
 					"permission_preset_auto",

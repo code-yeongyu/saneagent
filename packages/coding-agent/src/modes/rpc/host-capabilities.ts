@@ -42,6 +42,7 @@ import {
 	SESSION_PERSISTENCE_NONE_CAPABILITY,
 	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
 	SESSION_RETIREMENT_CAPABILITY,
+	RETIRE_SESSION_CAPABILITY,
 	TELEMETRY_CONSENT_CAPABILITY,
 	SESSION_ENV_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
@@ -218,6 +219,7 @@ export function multiSessionHostCapabilities(options: {
 			// A no-tools session's `bash` is refused with `tools_disabled`, not only hidden from its model (senpi#7567).
 			SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
 			SESSION_RETIREMENT_CAPABILITY,
+			RETIRE_SESSION_CAPABILITY,
 			// Each session's telemetry is decided from the host's setting and its own callers' answers (senpi#7446).
 			TELEMETRY_CONSENT_CAPABILITY,
 			ACCEPT_EDITS_PERMISSION_PRESET_CAPABILITY,

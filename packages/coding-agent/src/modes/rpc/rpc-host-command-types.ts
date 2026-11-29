@@ -259,6 +259,16 @@ type RpcCommandBody =
 	  }
 	| {
 			id?: string;
+			/**
+			 * Retires the session this host holds only as a file under `durableSessionId`, without opening it
+			 * (oh-my-openagent#15268). A session an engine of this host holds is refused `session_live`.
+			 * Capability `retire_session`.
+			 */
+			type: "retire_session";
+			durableSessionId: string;
+	  }
+	| {
+			id?: string;
 			type: "list_sessions";
 			/**
 			 * Include `kind: "worker"` rows, each with its `context` (default false). A

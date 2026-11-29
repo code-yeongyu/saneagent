@@ -3202,6 +3202,18 @@ the named file or directory rather than treating the error as an absent marker. 
 for any other write error. The marker is not a boundary against another process running as the same
 user: that process can write or remove it.
 
+#### Retiring a file-only session by id (`retire_session`)
+
+`retire_session { durableSessionId }` retires a session this host holds only as a file, without opening it, so a
+controller on another device can retire a thread nothing runs. It has the authority of `close_session` (method class
+`thread`): it names no host path and answers none. It answers `{ retirement: { retiredAt, reason: "requested" },
+alreadyRetired }`; a repeat keeps and answers the first record with `alreadyRetired: true`. Refusals:
+`session_live` (an engine of this host holds the session, or an open admitted before the mark made it resident: close it
+with `close_session { retire: true }`, which drains its turn), `session_not_found` (no session file of this host carries
+the id), `session_ambiguous` (two do), `invalid_argument`, `retire_session_unsupported` (the host keeps no agent
+directory), `find_session_too_many`, and the store faults above. Probe the host capability `retire_session` first: an
+engine without it refuses the record type before it runs.
+
 #### Instructions and tool policy per session (`session_persona`)
 
 `open_session.persona: { appendSystemPrompt?: string, tools?: string[], excludeTools?: string[] }` gives THIS session
