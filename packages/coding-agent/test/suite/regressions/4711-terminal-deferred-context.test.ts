@@ -47,7 +47,6 @@ function fixture() {
 	const monitor = new MonitorNotifier({
 		...deps,
 		getSettings: () => TERMINAL_SETTINGS_DEFAULTS.monitor,
-		pauseMonitors: () => [],
 	});
 	const completion = new TerminalNotifier(deps);
 	const state = {

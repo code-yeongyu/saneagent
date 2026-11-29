@@ -35,6 +35,14 @@
 			"types": "./dist/oauth.d.ts",
 			"import": "./dist/oauth.js"
 		},
+		"./oauth/load": {
+			"types": "./dist/auth/oauth/load.d.ts",
+			"import": "./dist/auth/oauth/load.js"
+		},
+		"./oauth/chatgpt-subscription": {
+			"types": "./dist/auth/oauth/chatgpt-subscription.d.ts",
+			"import": "./dist/auth/oauth/chatgpt-subscription.js"
+		},
 		"./auth/pool/*": {
 			"types": "./dist/auth/pool/*.d.ts",
 			"import": "./dist/auth/pool/*.js"

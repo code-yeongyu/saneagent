@@ -45,6 +45,7 @@ const STATUS_FIELDS = [
 	"sessions",
 	"shard",
 	"socket",
+	"unresponsive",
 	"zombies",
 ];
 

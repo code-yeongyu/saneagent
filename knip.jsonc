@@ -1540,6 +1540,8 @@
         "src/cli.ts",
         "src/rpc-entry.ts",
         "src/client/index.ts",
+        // Embedder contract entries (package.json exports ./mcp, ./extension-host, ...; senpi#7691).
+        "src/contracts/*.ts",
         // The Bun-compiled binary entry (build-binaries.sh).
         "src/bun/cli.ts",
         // Bundled as separate entries or started by path (build-coding-agent-bundle.mjs, worker URLs, child spawns).
