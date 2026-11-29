@@ -18,8 +18,6 @@
   "ignoreIssues": {
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
       "scripts/build-binaries-release-recovery.test.mjs": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/bun-bundle-provider-coverage.test.ts": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
       "scripts/ci-coding-agent-shards.test.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
@@ -32,34 +30,20 @@
       "scripts/ci-platform-scope.test.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
       "scripts/ci-test-temp-workflow.test.mjs": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/compiled-extension-load.test.ts": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/compiled-provider-probe.test.ts": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages left, right
       "scripts/copy-codemode-sidecar-closure.test.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages fake-dependency, workspace-dependency, consumer-left, consumer-right; imports that do not resolve ./index.js
       "scripts/copy-codemode-sidecar.test.mjs": ["unlisted","unresolved"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
       "scripts/model-catalog-opengateway-workflows.test.mjs": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/node-bundle-reinstall.test.ts": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/node-bundle-smoke.test.ts": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages semver
       "scripts/publish-registry-dependencies.test.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages typebox
       "scripts/qa/omp-item8-fixture.ts": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/qa/webfetch-compiled.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @xterm/headless
       "scripts/qa/xterm-render.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
       "scripts/read-summary-release-contract.test.mjs": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/release-graph-codemode.test.ts": ["unlisted"],
-      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
-      "scripts/release-graph-exclusions.test.ts": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages jiti
       "scripts/run-tests.test.mjs": ["unlisted"],
       // pre-existing at origin main aceb1cc1d9: imports of undeclared packages chalk

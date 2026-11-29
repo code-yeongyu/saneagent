@@ -162,16 +162,13 @@ function writeTrustFile(path: string, data: TrustFile): void {
 			sorted[key] = value;
 		}
 	}
-	// 0700 whatever the umask: this can be the first write under a fresh agent dir, which the RPC host takes as its key
-	// root (senpi#6560). The mode alone suffices (umask only clears bits); no chmod, the RPC session path's sync
-	// baseline is frozen (no-sync-in-session-path.baseline.json).
-	mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(path, `${JSON.stringify(sorted, null, 2)}\n`, "utf-8");
 }
 
 function acquireTrustLockSync(path: string): () => void {
 	const trustDir = dirname(path);
-	mkdirSync(trustDir, { recursive: true, mode: 0o700 });
+	mkdirSync(trustDir, { recursive: true });
 	const maxAttempts = 10;
 	const delayMs = 20;
 	let lastError: unknown;
