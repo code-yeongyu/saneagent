@@ -18,7 +18,7 @@
  */
 import { open } from "node:fs/promises";
 import type { SessionEntryPager } from "./session-entry-file.ts";
-import { skeletonOf } from "./session-entry-skeleton.ts";
+import { historyStub, skeletonOf } from "./session-entry-skeleton.ts";
 import { LoadFolds } from "./session-history-reduce.ts";
 import type { FileEntry } from "./session-manager.ts";
 import { type PagedLine, SessionPageReader } from "./session-page-reader.ts";
@@ -44,13 +44,16 @@ export class SessionFilePages implements SessionEntryPager {
 	readonly key = String(nextPagerKey++);
 	readonly filePath: string;
 	private readonly currentVersion: number;
-	// The line of each paged entry, by its token index: parallel arrays, so the index costs no object per entry.
+	// The line of each loaded entry, by its token index: parallel arrays, so the index costs no object per entry.
 	private readonly ids: string[] = [];
 	private readonly offsets: number[] = [];
 	private readonly lengths: number[] = [];
 	// Only a current-version header turns paging on: an older file is migrated in memory, so its lines differ.
 	private pagingOn = false;
 	private readonly interned = new Map<string, string>();
+	private pagedEntries = 0;
+	// Each loaded entry's token, held only until the load ends: a history the load trims becomes stubs (`stub`).
+	private readonly loadTokens = new Map<FileEntry, string>();
 	/** The registered synchronous folds, fed each entry of a paged load with its bodies before it is paged. */
 	readonly folds: LoadFolds | undefined;
 
@@ -62,7 +65,7 @@ export class SessionFilePages implements SessionEntryPager {
 
 	/** How many entries the load left with bodies on disk. */
 	get count(): number {
-		return this.ids.length;
+		return this.pagedEntries;
 	}
 
 	/** Whether the file's header turned paging on: the loaded entries then hold no body of their own. */
@@ -75,16 +78,29 @@ export class SessionFilePages implements SessionEntryPager {
 			this.pagingOn = (entry.version ?? 1) >= this.currentVersion;
 			return entry;
 		}
-		if (!this.pagingOn || !isObject(entry)) return entry;
+		// A non-object or id-less line (a v1 array, a malformed record) stays exactly as parsed.
+		if (!this.pagingOn || !isObject(entry) || Array.isArray(entry) || typeof entry.id !== "string") return entry;
 		this.folds?.add(entry);
 		const token = `${PAGE_TOKEN_PREFIX}${this.key}.${this.ids.length}`;
-		// The parsed entry stays whole for whatever a fold kept of it; the skeleton is a new object, the mirror's.
-		const skeleton = skeletonOf(entry, token, this.interned);
-		if (skeleton === undefined) return entry;
 		this.ids.push(entry.id);
 		this.offsets.push(offset);
 		this.lengths.push(length);
-		return skeleton;
+		// The parsed entry stays whole for whatever a fold kept of it; the resident form is a new object, the mirror's.
+		const resident = skeletonOf(entry, token, this.interned);
+		if (resident.paged) this.pagedEntries++;
+		this.loadTokens.set(resident.entry, token);
+		return resident.entry;
+	}
+
+	/** An entry of this load reduced to its history stub (`historyStub`); any other entry as it is. */
+	stub<T extends FileEntry>(entry: T): T {
+		const token = this.loadTokens.get(entry);
+		return token === undefined ? entry : historyStub(entry, token);
+	}
+
+	/** Ends the load: its entries' tokens are no longer held beside them. */
+	endLoad(): void {
+		this.loadTokens.clear();
 	}
 
 	/** One read session over the file: a handle, a reused buffer, and at most one re-index. */
