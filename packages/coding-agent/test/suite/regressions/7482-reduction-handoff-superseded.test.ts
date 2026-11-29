@@ -10,7 +10,7 @@ import { createHarness, type Harness } from "../harness.ts";
 
 const summaries = () => Array.from({ length: 8 }, () => fauxAssistantMessage("<summary>Earlier work.</summary>"));
 
-function seed(harness: Harness): void {
+async function seed(harness: Harness): Promise<void> {
 	const model = harness.getModel();
 	for (let index = 0; index < 4; index++) {
 		harness.sessionManager.appendMessage({
@@ -36,7 +36,7 @@ function seed(harness: Harness): void {
 			timestamp: index * 2 + 1,
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 type Ending = "complete" | "error";
@@ -52,7 +52,7 @@ async function setup() {
 		],
 	});
 	if (!api) throw new Error("extension api not captured");
-	seed(harness);
+	await seed(harness);
 	const live = harness.getExtensionRunner().createContext();
 	const aborts: string[] = [];
 	const endings: Ending[] = [];
@@ -97,7 +97,7 @@ describe("#7482 every terminal path of an extension compaction reports to its ca
 
 	async function expectHandoffRecovers(target: Awaited<ReturnType<typeof setup>>) {
 		expect(target.handoff.isPending()).toBe(false);
-		seed(target.harness);
+		await seed(target.harness);
 		target.harness.setResponses(summaries());
 		const next = target.nextEnding();
 		target.handoff.request(target.ctx);
