@@ -5,6 +5,7 @@
 import { replacementLaunchProfile } from "../../core/opener-approvals.ts";
 import { SESSION_PATH_RETRY_AFTER_MS, type SessionPathReservations } from "./host-reservations.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { type RpcSessionEntry, RpcSessionRegistryError } from "./session-registry-types.ts";
 
 /** Opens between their in-process reservation and their entry, by path: their cross-generation claim is in flight. */
@@ -95,7 +96,7 @@ export function syncRuntimeMetadata(
 		const manager = entry.runtime?.session.sessionManager;
 		if (!manager) continue;
 		const currentPath = manager.getSessionFile();
-		const currentKey = currentPath ? canonicalSessionPath(currentPath) : undefined;
+		const currentKey = currentPath ? canonicalSessionPath(currentPath, outsideThisMachine) : undefined;
 		// Preserve the originally canonicalized key while the runtime still points at
 		// the same path. SessionManager may expose a symlink-resolved spelling after
 		// opening a file that did not exist yet; treating that as replacement would

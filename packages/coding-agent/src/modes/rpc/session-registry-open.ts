@@ -7,6 +7,7 @@ import { EffectLedger } from "./effect-ledger.ts";
 import { assertRequestedModelResolved } from "./open-session-model.ts";
 
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { SessionAcceptanceLane } from "./session-acceptance-lane.ts";
 import { structuredLaneEnabled } from "./structured-session-records.ts";
 import { setSessionRecoveryEpoch } from "../../core/session-recovery-identity.ts";
@@ -49,7 +50,7 @@ export async function openRegistrySession(
 	host.validateProfile(requested);
 	const profile = resolveMovedProfile(requested);
 	host.syncRuntimeMetadata();
-	const sessionPath = profile.sessionPath ? canonicalSessionPath(profile.sessionPath) : undefined;
+	const sessionPath = profile.sessionPath ? canonicalSessionPath(profile.sessionPath, outsideThisMachine) : undefined;
 	// Taken SYNCHRONOUSLY, before any await, exactly like the path reservation below: a
 	// concurrent open naming the same durable id must find this one already recorded rather
 	// than a window between the decision and the record of it. Two LIVE sessions may never
