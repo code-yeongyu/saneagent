@@ -10730,6 +10730,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/process-entry.js#controlThread": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#drainSequence": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
@@ -10750,19 +10754,11 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
-		"packages/senpi-codemode/src/kernels/js/process-entry.js#frameLines": {
-			"class": "per-copy-safe",
-			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
-		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#frameLock": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#framePrefix": {
-			"class": "per-copy-safe",
-			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
-		},
-		"packages/senpi-codemode/src/kernels/js/process-entry.js#frameReader": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
@@ -10783,6 +10779,10 @@
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#markKernelProcessMode": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/process-entry.js#outputThread": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
@@ -10807,6 +10807,10 @@
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
 		"packages/senpi-codemode/src/kernels/js/process-entry.js#textPipe": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
+		"packages/senpi-codemode/src/kernels/js/process-entry.js#tokenArrived": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},

@@ -11,7 +11,9 @@
 //
 // `--cli` is this checkout's src/cli.ts by default; a compiled engine binary works too, with `--host-arg` passing its
 // launch arguments through. `--lean` adds the --no-skills/--no-context-files flags. `--inventory <file>` also writes
-// the thread, descriptor and descendant tallies, to diff between two session counts.
+// the thread, descriptor and descendant tallies, to diff between two session counts. `--codemode <json>` is the
+// fixture user's codemode.json (for example '{"memory":{"idleParkMinutes":0.05}}', so an idle eval kernel retires
+// within the settle time) and `--env KEY=VALUE` adds to the host's environment.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -56,7 +58,16 @@ Object.assign(env, {
 	...(values("tool")[0] === undefined ? {} : { BENCH_TOOL_NAME: values("tool")[0] }),
 	...(values("tool-args")[0] === undefined ? {} : { BENCH_TOOL_ARGS: values("tool-args")[0] }),
 });
+for (const pair of values("env")) {
+	const at = pair.indexOf("=");
+	if (at > 0) env[pair.slice(0, at)] = pair.slice(at + 1);
+}
 mkdirSync(join(root, "xdg"), { mode: 0o700 });
+const codemodeSettings = values("codemode")[0];
+if (codemodeSettings !== undefined) {
+	mkdirSync(join(home, ".senpi", "agent"), { recursive: true, mode: 0o700 });
+	writeFileSync(join(home, ".senpi", "agent", "codemode.json"), `${codemodeSettings}\n`);
+}
 const socket = join(root, "h.sock");
 const hostArgs = [
 	"--mode",
