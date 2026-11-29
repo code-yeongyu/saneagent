@@ -475,6 +475,21 @@ describe("PermissionService", () => {
 			await expect(Promise.all([firstPromise, secondPromise])).resolves.toEqual([undefined, undefined]);
 		});
 
+		it("returns a defensive copy from list", async () => {
+			// given
+			const { service } = createService([{ permission: "bash", pattern: "*", action: "ask" }]);
+			const request = createRequest();
+			const askPromise = service.ask(request);
+
+			// when
+			service.list()[0]?.patterns.push("modified");
+
+			// then
+			expect(service.list()[0]?.patterns).toEqual(["git commit"]);
+			service.reply({ requestID: request.id, reply: "once" });
+			await expect(askPromise).resolves.toBeUndefined();
+		});
+
 		it("returns a defensive copy from getApproved", () => {
 			// given
 			const { service } = createService([], [{ permission: "bash", pattern: "git *", action: "allow" }]);
