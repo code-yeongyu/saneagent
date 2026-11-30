@@ -8,6 +8,7 @@ import { type StartupPhase, startStartupController } from "../../src/modes/rpc/h
 import {
 	SLOW_STARTUP_STEP_MS,
 	StepTimer,
+	startupMarkLine,
 	slowStartupLines,
 	startupPhaseSpans,
 } from "../../src/modes/rpc/host-startup-timeline.ts";
@@ -71,5 +72,42 @@ describe("startup timeline (senpi#7818)", () => {
 		const slow = slowStartupLines(timer.stepsMs, []);
 		expect(slow).toHaveLength(1);
 		expect(slow[0]).toContain("probe_after");
+	});
+
+	it("names each accepted phase AS it completes, so an ensure its caller ends mid-start still says how far it got", () => {
+		const clock = virtualClock();
+		const written: string[] = [];
+		const controller = startStartupController({
+			launchKind: "initial",
+			clock,
+			onMark: (mark) => written.push(startupMarkLine(mark)),
+		});
+		clock.advanceTo(300);
+		controller.complete("supervisor_bootstrap");
+		clock.advanceTo(500);
+		controller.complete("supervisor_setup");
+		expect(controller.complete("supervisor_setup")).toBe("ignored");
+		clock.advanceTo(900);
+		controller.complete("host_bootstrap");
+		// The caller ends the ensure here, 20 s into host_runtime: what was written already names the phase reached.
+
+		expect(written).toEqual([
+			"senpi host ensure: startup phase supervisor_bootstrap done at 300 ms",
+			"senpi host ensure: startup phase supervisor_setup done at 500 ms",
+			"senpi host ensure: startup phase host_bootstrap done at 900 ms",
+		]);
+	});
+
+	it("names a slow step the moment it finishes, before the next step starts", async () => {
+		let now = 0;
+		const written: string[] = [];
+		const timer = new StepTimer(() => now, (line) => written.push(line));
+		await timer.step("probe_before", async () => {
+			now += 5;
+		});
+		await timer.step("ensure", async () => {
+			now += 9_100;
+		});
+		expect(written).toEqual(["senpi host ensure: step ensure took 9100 ms"]);
 	});
 });
