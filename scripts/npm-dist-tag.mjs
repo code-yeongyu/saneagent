@@ -125,7 +125,7 @@ function summary(input, result) {
 	return `${lines.join("\n")}\n`;
 }
 
-export async function moveDistTag(env) {
+async function moveDistTag(env) {
 	const input = {
 		version: env.VERSION ?? "",
 		distTag: env.DIST_TAG ?? "",
