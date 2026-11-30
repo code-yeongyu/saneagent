@@ -96,7 +96,9 @@ Default `true`. Disabled servers stay in config but never spawn.
 
 ### `lifecycle`
 `"lazy"` (default: connect on first use), `"eager"` (connect at session start),
-`"keep-alive"` (eager + 30s pings + automatic reconnect; never idles out).
+`"keep-alive"` (eager + a liveness probe every 30s + automatic reconnect; never idles out). The probe is `ping` on
+legacy servers and `server/discover` on MCP 2026-07-28 servers, which have no `ping`; senpi never sends `ping` to a
+modern server, and a modern connection is not probed before each call.
 
 ### `idleTimeoutMin`
 Minutes of zero in-flight calls before a connected server is shut down (its
@@ -449,6 +451,18 @@ schema validation and compatibility conversion.
   requests. Unsupported client features terminate locally.
 - Continuation state and drafts are not persisted or resumed after restart.
   MRTR does not enable the Tasks extension.
+- Errors from a 2026-07-28 server reach the model with the server's code and
+  message (printable, at most 500 characters, configured secrets redacted;
+  `error.data` is never shown), and HTTP failures name their status. Once an
+  operation has sent a form answer, server error text, progress text and log
+  text for the rest of that operation are suppressed, because they could echo
+  the answer.
+- A `discover` result without `serverInfo` is accepted; the server's identity is
+  then reported as empty, never as the configured server name.
+- A header-mirrored (`x-mcp-header`) argument that is `null` or absent sends no
+  `Mcp-Param-*` header. When a server answers a tool call with `HeaderMismatch`
+  (-32020) before any input round, senpi lists tools again once and resends the
+  call once.
 
 ## Auth
 

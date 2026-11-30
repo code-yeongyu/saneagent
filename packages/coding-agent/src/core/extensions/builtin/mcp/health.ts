@@ -7,9 +7,11 @@ import {
 	isRetriableMcpError,
 	SessionExpiredError,
 } from "./errors.ts";
+import { probeMcpLiveness } from "./liveness.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
 import { McpMrtrError } from "./modern/errors.ts";
+import { isModernMcpClient } from "./modern/request.ts";
 
 const MCP_PING_STALE_MS = 30_000;
 const MCP_PING_TIMEOUT_MS = 2_000;
@@ -45,6 +47,8 @@ export async function ensureMcpToolCallConnection(
 			return;
 		}
 	}
+	// A modern connection has no session to validate; a failed request reports a dead server by itself.
+	if (isModernMcpClient(connection.client)) return;
 	// A request on the wire is itself the liveness evidence; a single-threaded server could not answer a probe now.
 	if (health.requestsInFlight > 0) return;
 	const lastSuccessfulPingAtMs = health.lastSuccessfulPingAtMs;
@@ -130,7 +134,7 @@ function healthStateFor(connection: ServerConnection): McpHealthState {
 
 async function pingOrRenew(connection: ServerConnection, health: McpHealthState): Promise<void> {
 	try {
-		await connection.client.ping({ timeout: MCP_PING_TIMEOUT_MS });
+		await probeMcpLiveness(connection, { timeoutMs: MCP_PING_TIMEOUT_MS });
 		health.lastSuccessfulPingAtMs = Date.now();
 	} catch (error) {
 		// An unanswered probe proves nothing while the transport is open: the server may be slow or busy.
