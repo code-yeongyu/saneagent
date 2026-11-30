@@ -49,7 +49,12 @@ describe("find_session reads only the header it needs (senpi#6553)", () => {
 			`${JSON.stringify({ type: "session", version: 3, id: ID, cwd: folder })}\n${"x".repeat(70 * 1024)}\n`,
 		);
 
-		const answer = await findSessionFile({ agentDir: agent, durableSessionId: ID, hosted: [], openFile: recordingOpen });
+		const answer = await findSessionFile({
+			agentDir: agent,
+			durableSessionId: ID,
+			hosted: [],
+			openFile: recordingOpen,
+		});
 
 		expect(answer).toEqual({ found: { sessionPath: file, cwd: folder, open: false } });
 		expect(reads).toEqual([4 * 1024]);
@@ -61,7 +66,12 @@ describe("find_session reads only the header it needs (senpi#6553)", () => {
 		const header = { type: "session", version: 3, id: ID, cwd: folder, padding: "p".repeat(8 * 1024) };
 		writeFileSync(file, `${JSON.stringify(header)}\n${"x".repeat(70 * 1024)}\n`);
 
-		const answer = await findSessionFile({ agentDir: agent, durableSessionId: ID, hosted: [], openFile: recordingOpen });
+		const answer = await findSessionFile({
+			agentDir: agent,
+			durableSessionId: ID,
+			hosted: [],
+			openFile: recordingOpen,
+		});
 
 		expect(answer).toEqual({ found: { sessionPath: file, cwd: folder, open: false } });
 		expect(reads.reduce((sum, bytes) => sum + bytes, 0)).toBe(64 * 1024);
