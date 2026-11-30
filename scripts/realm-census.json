@@ -6706,6 +6706,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/model-runtime.ts#exactWindows": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
 		"packages/coding-agent/src/core/models-store.ts#sharedModelsFileReadState": {
 			"class": "per-copy-safe",
 			"reason": "credential-bearing client or read cache of the copy that makes the call; each copy re-reads and re-validates from the store"
