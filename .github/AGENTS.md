@@ -21,6 +21,7 @@ upstream.json  Accepted upstream baseline recorded by merges (read by scripts)
 |---|---|
 | CI parity for local checks | `workflows/ci.yml` (Node 24, `npm ci --ignore-scripts`, bun 1.4.4 pinned through `oven-sh/setup-bun` in the jobs that run bun, fan-in job named exactly `Check and test`) |
 | npm publish path | `workflows/publish-npm.yml` (the ONLY publisher; triggered after release tag) |
+| Roll back or move an npm dist-tag | `workflows/npm-dist-tag.yml` (`scripts/npm-dist-tag.mjs`; `latest` needs confirm, reason, main, admin/maintain; writes use the `NPM_TOKEN` secret) |
 | Binary/native builds | `workflows/build-binaries.yml`, `workflows/native-prebuilds.yml` |
 | PR changelog gate | `workflows/changelog-gate.yml` (drives `scripts/check-pr-changelog.mjs`) |
 | macOS/Windows coverage | Pull requests run Linux only; the `run-full-ci` label (`workflows/ci-full-label.yml`) is the one opt-in for the macOS/Windows legs. Main pushes, releases and dispatches always run them; `workflows/platform-red.yml` files one tracking issue when one fails on main, and the release refuses meanwhile (`scripts/ci-platform-red.mjs`, senpi#6834) |
