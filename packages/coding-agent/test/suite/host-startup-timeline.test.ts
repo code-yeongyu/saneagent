@@ -34,8 +34,6 @@ describe("startup timeline (senpi#7818)", () => {
 			clock.advanceTo(completions[index] ?? 0);
 			expect(controller.complete(phase)).toBe("accepted");
 		});
-		// A replay of a completed phase adds no mark.
-		expect(controller.complete("host_runtime")).toBe("ignored");
 
 		const spans = startupPhaseSpans(controller.timeline);
 

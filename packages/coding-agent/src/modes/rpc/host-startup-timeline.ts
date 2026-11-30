@@ -58,6 +58,9 @@ export function slowStartupLines(
 			.map(([name, ms]) => `senpi host ensure: step ${name} took ${ms} ms`),
 		...phases
 			.filter((span) => span.took_ms >= thresholdMs)
-			.map((span) => `senpi host ensure: startup phase ${span.phase} took ${span.took_ms} ms (done at ${span.at_ms} ms)`),
+			.map(
+				(span) =>
+					`senpi host ensure: startup phase ${span.phase} took ${span.took_ms} ms (done at ${span.at_ms} ms)`,
+			),
 	];
 }
