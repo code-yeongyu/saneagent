@@ -51,7 +51,7 @@ describe("an idle-sweep park of a session opened without launch choices", () => 
 		const reopenedId = await restarted.open(sessionPath);
 		expect(restarted.registry.peek(reopenedId)?.runtime?.launchProfile?.permissionPreset).toBe("ask");
 		expect(
-			restarted.session.sessionManager.buildSessionContext().messages.some((message) => message.role === "user"),
+			(await restarted.session.sessionManager.buildSessionContext()).messages.some((message) => message.role === "user"),
 		).toBe(true);
 
 		const before = restarted.harness.faux.state.callCount;
