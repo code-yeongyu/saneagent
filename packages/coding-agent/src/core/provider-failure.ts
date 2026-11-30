@@ -93,7 +93,7 @@ export function refusesProvider(message: AssistantMessage): boolean {
 }
 
 /** An `auth` failure on a credential that served a response moments before: the request was refused, not the key. */
-export function isRequestLevelRefusal(message: AssistantMessage): boolean {
+function isRequestLevelRefusal(message: AssistantMessage): boolean {
 	return (
 		message.credentialServedRecently === true &&
 		sanitizeProviderDiagnostic(message.providerDiagnostic)?.category === "auth"
