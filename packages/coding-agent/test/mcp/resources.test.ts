@@ -80,6 +80,7 @@ async function connectLegacy(slug: string, args: string[] = []) {
 		server: "fx",
 		connection,
 		resources: [{ uri: "fixture://resource/one", name: "fixture-resource" }],
+		resourceTemplates: [],
 	};
 	return { ...fixture, connection, server };
 }
@@ -255,7 +256,10 @@ describe("mcp resources", () => {
 		const first = shared.attach(fx.options, {}, "first");
 		const second = shared.attach(fx.options, {}, "second");
 		await shared.connect();
-		await readMcpResourceAsText({ server: "fx", connection: first, resources: [] }, "fixture://resource/one");
+		await readMcpResourceAsText(
+			{ server: "fx", connection: first, resources: [], resourceTemplates: [] },
+			"fixture://resource/one",
+		);
 		await waitForCondition(() => fx.uris("resources/subscribe").length === 1, 10_000);
 		await first.dispose();
 		await second.client.ping();
