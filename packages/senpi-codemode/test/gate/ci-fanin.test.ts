@@ -46,24 +46,29 @@ it.skipIf(process.platform === "win32").each(["success", "failure", "cancelled"]
 );
 
 // senpi#7904: a pull request runs the light set (full=false, heavy=false); the gate accepts exactly those skips.
-it.skipIf(process.platform === "win32")("the required fan-in passes a light pull request run with the heavy and platform jobs skipped", async () => {
-	const parsed = await runProcess(
-		[
-			"bun",
-			"-e",
-			'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text()).jobs["check-and-test"]))',
-			resolve(root, ".github/workflows/ci.yml"),
-		],
-		root,
-	);
-	expect(parsed.exitCode, parsed.stderr).toBe(0);
-	const job: unknown = JSON.parse(parsed.stdout);
-	if (!Check(jobSchema, job)) throw new TypeError("Invalid fan-in job");
-	const step = job.steps.find((candidate) => candidate.run?.includes("ci-platform-scope.mjs verify"));
-	if (!step?.run) throw new TypeError("Missing executable fan-in step");
-	const skipped = new Set<string>([...HEAVY_JOBS, ...PLATFORM_JOBS]);
-	const needs = Object.fromEntries(job.needs.map((name) => [name, { result: skipped.has(name) ? "skipped" : "success" }]));
-	const script = step.run.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.(full|heavy)\s*\}\}/gu, "false");
-	const run = await runProcess(["env", `NEEDS_JSON=${JSON.stringify(needs)}`, "bash", "-c", script], root);
-	expect(run.exitCode).toBe(0);
-});
+it.skipIf(process.platform === "win32")(
+	"the required fan-in passes a light pull request run with the heavy and platform jobs skipped",
+	async () => {
+		const parsed = await runProcess(
+			[
+				"bun",
+				"-e",
+				'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text()).jobs["check-and-test"]))',
+				resolve(root, ".github/workflows/ci.yml"),
+			],
+			root,
+		);
+		expect(parsed.exitCode, parsed.stderr).toBe(0);
+		const job: unknown = JSON.parse(parsed.stdout);
+		if (!Check(jobSchema, job)) throw new TypeError("Invalid fan-in job");
+		const step = job.steps.find((candidate) => candidate.run?.includes("ci-platform-scope.mjs verify"));
+		if (!step?.run) throw new TypeError("Missing executable fan-in step");
+		const skipped = new Set<string>([...HEAVY_JOBS, ...PLATFORM_JOBS]);
+		const needs = Object.fromEntries(
+			job.needs.map((name) => [name, { result: skipped.has(name) ? "skipped" : "success" }]),
+		);
+		const script = step.run.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.(full|heavy)\s*\}\}/gu, "false");
+		const run = await runProcess(["env", `NEEDS_JSON=${JSON.stringify(needs)}`, "bash", "-c", script], root);
+		expect(run.exitCode).toBe(0);
+	},
+);
