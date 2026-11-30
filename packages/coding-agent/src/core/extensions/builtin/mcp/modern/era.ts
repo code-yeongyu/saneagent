@@ -15,6 +15,8 @@ export interface ProbeOptions {
 	readonly clientInfo: ModernClientInfo;
 	readonly clientCapabilities: Readonly<Record<string, unknown>>;
 	readonly supportedVersions: readonly string[];
+	/** Requested server log level for modern requests when the server declares `logging` (stdio). */
+	readonly logLevel?: string;
 }
 export type ProbeRequest = ModernRequest;
 const discoverySchema = z
