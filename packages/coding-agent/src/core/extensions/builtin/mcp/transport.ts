@@ -169,6 +169,7 @@ function createConnection(
 							elicitationEnabled: options.elicitationEnabled,
 							logger: options.logger,
 							onStart: captureRootPid,
+							serverName: options.serverName,
 							sink: asyncErrorSink,
 							spec: current,
 						},

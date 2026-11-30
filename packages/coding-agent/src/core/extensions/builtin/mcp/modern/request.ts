@@ -11,11 +11,12 @@ import {
 import { AuthError } from "../errors.ts";
 import { loadMcpSdkProtocol, loadMcpSdkTypes, loadMcpSdkZodCompat } from "../sdk.lazy.ts";
 import { type McpClock, mcpElapsedClock, mcpInterrupted as interrupted, onMcpClientClose } from "../wrap.ts";
-import { collectMrtrForm, type MrtrInputResponse } from "./elicitation.ts";
+import { collectMrtrForm } from "./elicitation.ts";
 import { isRecord, validateMrtrForm } from "./form-schema.ts";
 import { McpMrtrError } from "./errors.ts";
 import { queuedForm } from "./consent-queue.ts";
 import { parseInputs } from "./inputs.ts";
+import { collectUrlConsent, MCP_ELICITATION_FORM_AND_URL, type McpInputResponse } from "./url-elicitation.ts";
 import { ParameterHeaderValidationError } from "./parameter-headers.ts";
 import { type ModernPrivacy, readModernServerError } from "./diagnostics.ts";
 import { HEADER_MISMATCH, relistForHeaderMismatch } from "./header-mismatch.ts";
@@ -162,20 +163,26 @@ export function installModernRequestAdapter(
 			const { safeParse } = await interrupted(loadMcpSdkZodCompat(), operation.signal);
 			// Use the SDK's own Zod identity, including when npm installs another copy for this package.
 			const { ResultSchema } = await interrupted(loadMcpSdkTypes(), operation.signal);
+			// Private presenters show forms only; a host presentation also shows URL-mode consent.
 			const requestCapabilities = () => ({
-				...((origin?.privateFormsEnforced ? origin.privateForm?.ready() : !presentationLost && origin?.presentation)
-					? { elicitation: {} }
-					: {}),
+				...(origin?.privateFormsEnforced
+					? origin.privateForm?.ready()
+						? { elicitation: {} }
+						: {}
+					: !presentationLost && origin?.presentation
+						? MCP_ELICITATION_FORM_AND_URL
+						: {}),
 				...(tasksEnabled ? { extensions: { [MCP_TASK_EXTENSION]: {} } } : {}),
 			});
 			const collectInputs = async (result: Record<string, unknown>, activeSignal = operation.signal, round = 0) => {
 				const inputs = parseInputs(result);
-				const responses: Record<string, MrtrInputResponse> = Object.create(null);
+				const responses: Record<string, McpInputResponse> = Object.create(null);
 				let cancelled = false;
 				for (const [key, input] of inputs ?? []) {
+					const params = input.params;
 					await resolveAuthority();
 					activeSignal.throwIfAborted();
-					if (input.params.mode === "url") {
+					if (params.mode === "url" && origin?.privateFormsEnforced) {
 						throw new McpMrtrError("MCP_MRTR_UNSUPPORTED_INPUT");
 					} else if (cancelled) {
 						throw new McpMrtrError("MCP_MRTR_CANCELLED");
@@ -183,7 +190,7 @@ export function installModernRequestAdapter(
 						throw new McpMrtrError("MCP_MRTR_PROCESSING_UNAVAILABLE");
 					} else if (origin?.privateFormsEnforced) {
 						const presenter = origin.privateForm;
-						const schema = input.params.requestedSchema;
+						const schema = params.mode === "url" ? undefined : params.requestedSchema;
 						if (!presenter?.ready() || !validateMrtrForm(schema))
 							throw new McpMrtrError("MCP_MRTR_PROCESSING_UNAVAILABLE");
 						const began = clock.now();
@@ -192,7 +199,7 @@ export function installModernRequestAdapter(
 							inputId: key,
 							round,
 							server: { label: origin.serverLabel, source: origin.serverSource ?? "user" },
-							message: input.params.message,
+							message: params.message,
 							schema,
 							operationSignal: activeSignal,
 							presentationSignal: presenter.signal,
@@ -216,14 +223,12 @@ export function installModernRequestAdapter(
 						let presented = false;
 						try {
 							const answer = await interrupted(
-								queuedForm(origin.binding, signal, () => {
+								queuedForm<McpInputResponse>(origin.binding, signal, () => {
 									presented = true;
-									return collectMrtrForm(
-										origin.presentation as NonNullable<McpRequestOrigin["presentation"]>,
-										origin.serverLabel,
-										{ message: input.params.message, requestedSchema: input.params.requestedSchema },
-										signal,
-									);
+									const presentation = origin.presentation as NonNullable<McpRequestOrigin["presentation"]>;
+									return params.mode === "url"
+										? collectUrlConsent(presentation, origin.serverLabel, params, signal)
+										: collectMrtrForm(presentation, origin.serverLabel, params, signal);
 								}),
 								activeSignal,
 							);

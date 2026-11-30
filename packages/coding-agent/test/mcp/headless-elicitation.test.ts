@@ -47,6 +47,7 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			protocol: { legacy: true },
 			clientInfo: mcpClientInfo(),
 			uiProvider: undefined,
+			serverLabel: "fixture",
 		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -80,6 +81,7 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			protocol: { legacy: true },
 			clientInfo: mcpClientInfo(),
 			uiProvider: provider,
+			serverLabel: "fixture",
 		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -129,12 +131,16 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 	] as const)(
 		"presents legacy forms during %s with %s operations and enforcement off",
 		async (method, count, schema, params) => {
-			const tui = mrtrTui(async () => "No");
+			// "No" is an automated boolean answer; the dialog still needs Continue and Submit.
+			const tui = mrtrTui(async (_title, choices) =>
+				choices.includes("Continue") ? "Continue" : choices.includes("Submit") ? "Submit" : "No",
+			);
 			const provider = Object.assign(() => tui.ui, { enforced: () => privateMcpForms(tui.ui) !== undefined });
 			const client = await createMcpRequestClient({
 				protocol: { legacy: true },
 				clientInfo: mcpClientInfo(),
 				uiProvider: provider,
+				serverLabel: "fixture",
 			});
 			const server = new Server(
 				{ name: "fixture", version: "1" },
@@ -188,7 +194,7 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			);
 			const server = new Server({ name: "server", version: "1" }, { capabilities: {} });
 			const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-			await configureMcpElicitation(client, undefined, undefined, elicitationEnabled);
+			await configureMcpElicitation(client, undefined, undefined, elicitationEnabled, "fixture");
 			await server.connect(serverTransport);
 			try {
 				await client.connect(clientTransport);
@@ -225,7 +231,9 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 		const ui = {
 			confirm: vi.fn(async () => false),
 			input: vi.fn(async () => undefined),
-			select: vi.fn(async () => "No"),
+			select: vi.fn(async (_title: string, choices: string[]) =>
+				choices.includes("Continue") ? "Continue" : choices.includes("Submit") ? "Submit" : "No",
+			),
 		};
 		for (const handler of extension.handlers.get("before_agent_start") ?? []) {
 			await handler(
@@ -238,14 +246,16 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			setRequestHandler: (_schema: unknown, handler: typeof handle) => {
 				handle = handler;
 			},
+			setNotificationHandler: () => {},
 		} as unknown as Client;
-		await configureMcpElicitation(client, service);
+		await configureMcpElicitation(client, service, undefined, undefined, "fixture");
 		if (handle === undefined) throw new Error("elicitation handler was not installed");
 		if (hasUI) expect(await handle(booleanForm)).toEqual({ action: "accept", content: { confirmed: false } });
 		else await expect(handle(booleanForm)).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined });
 		expect(ui.confirm).not.toHaveBeenCalled();
 		expect(ui.input).not.toHaveBeenCalled();
-		expect(ui.select).toHaveBeenCalledTimes(hasUI ? 1 : 0);
+		// Continue, the boolean field, then the review's Submit.
+		expect(ui.select).toHaveBeenCalledTimes(hasUI ? 3 : 0);
 	});
 
 	it.each(["legacy", "modern"] as const)(
@@ -304,7 +314,8 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 				expect(await service.whenAttachSettled(10_000)).toBe("settled");
 				expect(service.getConnection("fixture")?.state).toBe("connected");
 				// Modern discovery/catalog has no issuing human, regardless of a process mode label.
-				const expected = era === "modern" || mode === "print" || mode === "json" ? {} : { elicitation: {} };
+				const expected =
+					era === "modern" || mode === "print" || mode === "json" ? {} : { elicitation: { form: {}, url: {} } };
 				if (era === "legacy") {
 					const initialize = requests.find((request) => request.method === "initialize");
 					expect(initialize?.params.capabilities).toEqual(expected);
