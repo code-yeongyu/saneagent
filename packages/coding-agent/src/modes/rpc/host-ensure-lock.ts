@@ -8,9 +8,10 @@
  * that address, so two spellings of one socket exclude each other too.
  */
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { canonicalEndpointPath } from "./host-daemon-paths.ts";
 import { acquireOwnershipSafeLock } from "./ownership-safe-lock.ts";
 import { resolveSocketTransportAddress } from "./socket-transport.ts";
@@ -18,14 +19,54 @@ import { resolveSocketTransportAddress } from "./socket-transport.ts";
 /** Each SQLite busy wait stays short: it blocks the event loop, so a same-process holder could never finish. */
 const LOCK_BUSY_WAIT_MS = 100;
 
+/**
+ * The directory every endpoint lock lives in: one per OS user. A single shared directory in the shared temp dir was
+ * created by whichever user started an engine first, and every other user of the computer could then not start one.
+ */
+function hostLockDirectory(): string {
+	const uid = process.getuid?.();
+	return join(tmpdir(), uid === undefined ? "senpi-rpc-host-locks" : `senpi-rpc-host-locks-${uid}`);
+}
+
 /** The endpoint lock every ensure of `socket` serializes on, without its `.lock` suffix. */
 export function hostEnsureLockTarget(socket: string): string {
-	return join(tmpdir(), "senpi-rpc-host-locks", createSocketLockName(socket));
+	return join(hostLockDirectory(), createSocketLockName(socket));
+}
+
+class HostLockDirUnsafeError extends Error {
+	readonly code = "host_lock_dir_unsafe";
+	constructor(directory: string) {
+		super(`host_lock_dir_unsafe: ${directory} is not a private directory of this user`);
+	}
+}
+
+/**
+ * Creates the lock directory 0700, or proves an existing one is a real directory of this user: opened without following
+ * a symlink and checked through that handle, so nothing planted at the predictable name is ever used or changed.
+ * Anything else is refused with `host_lock_dir_unsafe` instead of an unexplained start failure.
+ */
+export async function prepareHostLockDirectory(): Promise<void> {
+	const directory = hostLockDirectory();
+	if (process.platform === "win32") {
+		await mkdir(directory, { recursive: true });
+		return;
+	}
+	await mkdir(directory, { recursive: true, mode: 0o700 });
+	const handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW).catch(() => {
+		throw new HostLockDirUnsafeError(directory);
+	});
+	try {
+		const stat = await handle.stat();
+		if (!stat.isDirectory() || stat.uid !== process.getuid?.()) throw new HostLockDirUnsafeError(directory);
+		if ((stat.mode & 0o077) !== 0) await handle.chmod(0o700);
+	} finally {
+		await handle.close();
+	}
 }
 
 export async function acquireHostEnsureLock(socket: string, waitMs: number): Promise<() => Promise<void>> {
 	const lockTarget = hostEnsureLockTarget(socket);
-	await mkdir(dirname(lockTarget), { recursive: true });
+	await prepareHostLockDirectory();
 	await writeFile(lockTarget, "", { flag: "a", mode: 0o600 });
 	return acquireOwnershipSafeLock(`${lockTarget}.lock`, hostEnsureLockOptions(waitMs));
 }
