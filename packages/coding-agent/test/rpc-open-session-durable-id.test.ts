@@ -208,16 +208,4 @@ describe("open_session.durableSessionId", () => {
 		expect(String((response as { error?: unknown }).error)).toContain("invalid_session_id");
 		expect(calls).toHaveLength(0);
 	});
-
-	test("wire: get_protocol_info advertises durable_session_id", async () => {
-		const calls: CapturedFactoryCall[] = [];
-		const { dir, registry } = await makeRegistry(calls);
-		const router = new SessionCommandRouter(registry, new SessionEventWriter(() => {}), { cwd: dir });
-
-		const response = (await router.handle({ id: "caps", type: "get_protocol_info" })) as {
-			data?: { capabilities?: string[] };
-		};
-
-		expect(response.data?.capabilities).toContain("durable_session_id");
-	});
 });

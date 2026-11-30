@@ -9,7 +9,7 @@ async function controllerOn(manager: SessionManager, runtime: { pendingMessages:
 	const { SessionLifecycleController } = await import("../../../src/core/session-lifecycle.ts");
 	const controller = new SessionLifecycleController({
 		sessionId: manager.getSessionId(),
-		entries: manager.getEntries(),
+		entries: await manager.getEntries(),
 		append: (record) => {
 			manager.appendCustomEntry("session-lifecycle", record);
 		},
@@ -37,9 +37,8 @@ async function controllerOn(manager: SessionManager, runtime: { pendingMessages:
 	return controller;
 }
 
-function lifecycleRecords(manager: SessionManager): LifecycleRecord[] {
-	return manager
-		.getEntries()
+async function lifecycleRecords(manager: SessionManager): Promise<LifecycleRecord[]> {
+	return (await manager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => (entry as { data: LifecycleRecord }).data);
 }
@@ -53,7 +52,7 @@ it("records a later run in an already-open epoch as active, so a crash during it
 	controller.noteRunAdmitted();
 	controller.admissionSettled();
 	controller.startRun();
-	const firstRunId = lifecycleRecords(manager).at(-1)?.runId;
+	const firstRunId = (await lifecycleRecords(manager)).at(-1)?.runId;
 	runtime.pendingMessages = 1;
 	controller.idle();
 	expect(controller.snapshot.state).toBe("running");
@@ -63,7 +62,7 @@ it("records a later run in an already-open epoch as active, so a crash during it
 	controller.startRun("automatic");
 
 	// Then the latest record carries that run as active under its own id.
-	const latest = lifecycleRecords(manager).at(-1);
+	const latest = (await lifecycleRecords(manager)).at(-1);
 	expect(latest?.runActive).toBe(true);
 	expect(latest?.runId).toBeDefined();
 	expect(latest?.runId).not.toBe(firstRunId);

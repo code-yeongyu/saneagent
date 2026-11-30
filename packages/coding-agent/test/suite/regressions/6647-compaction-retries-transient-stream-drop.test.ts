@@ -30,7 +30,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		};
 	}
 
-	function seedCompactableSession(harness: Harness): void {
+	async function seedCompactableSession(harness: Harness): Promise<void> {
 		harness.settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
 		const now = Date.now();
 		harness.sessionManager.appendMessage({
@@ -48,7 +48,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 		};
 		assistant.content = [{ type: "text", text: "assistant response to compact" }];
 		harness.sessionManager.appendMessage(assistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	}
 
 	/** streamFn that responds with the given sequence of assistant messages across calls. */
@@ -82,7 +82,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 	it("retries a transient `terminated` summarization error and compacts successfully", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 0 } });
 
 		const model = harness.getModel();
@@ -114,7 +114,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 	it("does not retry a non-retryable error (insufficient_quota)", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 3, baseDelayMs: 0 } });
 
 		const error: AssistantMessage = {
@@ -131,7 +131,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 	it("does not retry when retry is disabled", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.settingsManager.applyOverrides({ retry: { enabled: false, maxRetries: 3, baseDelayMs: 0 } });
 
 		const error: AssistantMessage = {
@@ -148,7 +148,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 	it("stops retrying after maxRetries and reports failure", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 2, baseDelayMs: 0 } });
 
 		const error: AssistantMessage = {
@@ -169,7 +169,7 @@ describe("#6647 compaction retries transient summarization failures", () => {
 	it("aborts an in-flight retry backoff via abortCompaction", async () => {
 		const harness = await createHarness({ withConfiguredAuth: false });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.settingsManager.applyOverrides({ retry: { enabled: true, maxRetries: 5, baseDelayMs: 30_000 } });
 
 		const error: AssistantMessage = {

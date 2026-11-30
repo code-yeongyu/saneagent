@@ -27,7 +27,7 @@ export interface SkillAllowedSet {
 	readonly files: readonly string[];
 	readonly digest: string;
 }
-export const EMPTY_SKILL_ALLOWED_SET: SkillAllowedSet = { roots: [], files: [], digest: "" };
+const EMPTY_SKILL_ALLOWED_SET: SkillAllowedSet = { roots: [], files: [], digest: "" };
 
 export function skillProjectRoot(cwd: string): string {
 	let current = resolve(cwd);

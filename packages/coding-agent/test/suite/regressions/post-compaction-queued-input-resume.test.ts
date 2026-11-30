@@ -422,7 +422,7 @@ describe("post-compaction queued input recovery", () => {
 		});
 		const overflowAssistant = createOverflowResponse(harness);
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const failCompactionProvider: FauxResponseFactory = () => {
 			throw new Error("forced compaction provider failure");
 		};

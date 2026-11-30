@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 
 /** The codemode extension's kernel registry key (kernel-registry.ts publishes under it). */
-export const KERNEL_REGISTRY_KEY = Symbol.for("senpi.codemode.kernel-registry");
+const KERNEL_REGISTRY_KEY = Symbol.for("senpi.codemode.kernel-registry");
 
 /** One kernel's memory as the host reports it: every consumer renders this same shape. */
 export interface HostKernelMemoryRow {

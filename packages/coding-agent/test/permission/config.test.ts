@@ -136,6 +136,17 @@ describe("permission config transforms", () => {
 			// then
 			expect(result).toBe(path);
 		});
+
+		it("does not expand a tilde in the middle of a path", () => {
+			// given
+			const path = "/some/~/path";
+
+			// when
+			const result = expand(path);
+
+			// then
+			expect(result).toBe(path);
+		});
 	});
 
 	describe("fromConfig", () => {
@@ -396,8 +407,23 @@ describe("permission config transforms", () => {
 
 		it("ignores non-wildcard patterns even with deny action", () => {
 			// given
-			const tools = ["read", "write"];
-			const ruleset: Ruleset = [{ permission: "write", pattern: "*.txt", action: "deny" }];
+			const tools = ["read", "bash"];
+			const ruleset: Ruleset = [{ permission: "bash", pattern: "rm *", action: "deny" }];
+
+			// when
+			const result = disabled(tools, ruleset);
+
+			// then
+			expect(result).toEqual(new Set());
+		});
+
+		it("does not disable a tool whose last matching rule allows after a wildcard deny", () => {
+			// given
+			const tools = ["bash"];
+			const ruleset: Ruleset = [
+				{ permission: "bash", pattern: "*", action: "deny" },
+				{ permission: "bash", pattern: "echo *", action: "allow" },
+			];
 
 			// when
 			const result = disabled(tools, ruleset);

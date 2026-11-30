@@ -12,7 +12,7 @@ export type CursorCliModelProbeInput = {
 
 export type CursorCliModelProbe = (input: CursorCliModelProbeInput) => Promise<void>;
 
-export class CursorCliModelProbeTimeoutError extends Error {
+class CursorCliModelProbeTimeoutError extends Error {
 	readonly timeoutMs: number;
 
 	constructor(timeoutMs: number) {
@@ -22,7 +22,7 @@ export class CursorCliModelProbeTimeoutError extends Error {
 	}
 }
 
-export class CursorCliModelProbeExitError extends Error {
+class CursorCliModelProbeExitError extends Error {
 	readonly exitCode: number | null;
 	readonly signal: NodeJS.Signals | null;
 
