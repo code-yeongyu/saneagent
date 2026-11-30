@@ -121,7 +121,6 @@ Consistent names: CLI binary is `senpi`, config directory is `.senpi`, npm packa
   or log snippets.
 - MCP config values are not shell-expanded. Don't document or imply `$VAR` substitution in
   JSON config examples.
-- `mcp.md` must not advertise URL-mode elicitation; it's not a shipped feature.
 
 ### Anti-patterns
 
