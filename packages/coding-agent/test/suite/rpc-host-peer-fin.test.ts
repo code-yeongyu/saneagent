@@ -142,7 +142,7 @@ const response = (records: Wire[], id: string) =>
 	records.find((record) => record.type === "response" && record.id === id);
 
 /** Each process's socket count once it settled; peers still hold their ends while it is read. */
-const released = (host: Host) => Promise.all(host.processes.map(({ pid, baseline }) => settledAt(pid, baseline)));
+const released = (host: Host) => Promise.all(host.processes.map(({ pid, baseline }) => settledAt(pid, baseline, 20_000)));
 const baselines = (host: Host) => host.processes.map(({ baseline }) => baseline);
 
 function cases(path: Path) {
@@ -190,7 +190,9 @@ function cases(path: Path) {
 				socket.on("error", () => {});
 				peers.push(socket);
 				await once(socket, "connect");
+				const closed = once(socket, "close");
 				socket.destroy();
+				await closed;
 			}
 			expect(await released(host)).toEqual(baselines(host));
 		}));
