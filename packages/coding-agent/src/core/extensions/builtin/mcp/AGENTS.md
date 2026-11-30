@@ -12,11 +12,13 @@ Fork-native builtin MCP client. Registration #39 in `builtin/index.ts` — kept 
 
 TypeBox schema in `config-schema.ts`. Config loader in `config.ts`: reads global `<agentDir>/mcp.json`, project `.senpi/mcp.json`, and optional Claude `.mcp.json` (only when `importConfigs` includes `"claude"`). Skill MCP sidecars are a fourth source.
 
-`${VAR}` interpolation only. Command substitution is rejected: values starting with `!` or containing `$(` throw `McpConfigValidationError` at load time.
+Validation is per entry (`config-entries.ts`): a bad entry becomes `state: "invalid"` with a `problem`, unknown keys and settings are ignored with a diagnostic, and only a broken envelope (not an object, or `settings`/`mcpServers` not objects) throws `McpConfigValidationError`. pi's keys are mapped in `applyPiServerAliases` (`config-normalize.ts`). A project or Claude-import entry without `command`, `url` and `type` overrides only `enabled`, `exposure`, `directTools`, `includeTools`, `excludeTools` of the server defined above it.
+
+`${VAR}` interpolation only; nothing in config is ever executed. The one refusal is a whole `env.*` or `headers.*` value starting with `!` (pi would run it): that entry is invalid. Everywhere else `!` and `$(` are literal text.
 
 ## COMMANDS AND TRANSPORT
 
-`/mcp` command namespace lives in `commands.ts`. Transport in `transport.ts`: stdio + Streamable HTTP. Stdio command is never shell-evaluated; child spawned with explicit env. Shutdown sequences `reapProcessTree` to reap descendant processes.
+`/mcp` command namespace lives in `commands.ts` (`login` is an alias of `auth`). The shell command `senpi mcp add|remove|list|login|logout` is `cli.ts` (`cli-args.ts`, `cli-list.ts`), routed from `src/main.ts`; it shares `config-edit.ts` writes and the auth runners with `/mcp`. Transport in `transport.ts`: stdio + Streamable HTTP. Stdio command is never shell-evaluated; child spawned with explicit env. Shutdown sequences `reapProcessTree` to reap descendant processes.
 
 ## EXPOSURE MODES
 
