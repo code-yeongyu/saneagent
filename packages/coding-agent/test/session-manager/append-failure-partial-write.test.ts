@@ -96,7 +96,7 @@ function captureError(run: () => unknown): unknown {
 	return undefined;
 }
 
-function expectCompleteLinesMatchingMemory(session: SessionManager, file: string): void {
+async function expectCompleteLinesMatchingMemory(session: SessionManager, file: string): Promise<void> {
 	const text = readFileSync(file, "utf8");
 	expect(text.endsWith("\n")).toBe(true);
 	const onDisk = text
@@ -106,11 +106,11 @@ function expectCompleteLinesMatchingMemory(session: SessionManager, file: string
 		.filter((entry) => entry.type !== "session");
 	const diskIds = new Set(onDisk.map((entry) => entry.id));
 	expect(onDisk.filter((entry) => entry.parentId && !diskIds.has(entry.parentId))).toEqual([]);
-	expect(session.getEntries().map((entry) => entry.id)).toEqual(onDisk.map((entry) => entry.id));
+	expect((await session.getEntries()).map((entry) => entry.id)).toEqual(onDisk.map((entry) => entry.id));
 }
 
 describe("SessionManager after a write that failed part-way", () => {
-	it("cuts the partial line an interrupted append left before appending the next entry", () => {
+	it("cuts the partial line an interrupted append left before appending the next entry", async () => {
 		// Given a flushed transcript
 		const session = newSession();
 		session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -126,10 +126,10 @@ describe("SessionManager after a write that failed part-way", () => {
 		// Then the failure reached the caller, the fragment is gone, and the next line stands on its own
 		expect(error).toMatchObject({ code: "ENOSPC" });
 		expect(tornTail).toBe(true);
-		expectCompleteLinesMatchingMemory(session, file);
+		await expectCompleteLinesMatchingMemory(session, file);
 	});
 
-	it("removes a first flush that failed part-way so the next flush can create the file", () => {
+	it("removes a first flush that failed part-way so the next flush can create the file", async () => {
 		// Given a new session whose setup entry is still buffered in memory (the first user message
 		// itself flushes the file since #10000, so a setup entry is what stays buffered)
 		const session = newSession();
@@ -145,11 +145,11 @@ describe("SessionManager after a write that failed part-way", () => {
 		// Then the failed flush left no file behind and the retry wrote one complete transcript
 		expect(error).toMatchObject({ code: "ENOSPC" });
 		expect(leftBehind).toBe(false);
-		expectCompleteLinesMatchingMemory(session, file);
-		expect(session.getEntries().map((entry) => entry.type)).toEqual(["custom", "message"]);
+		await expectCompleteLinesMatchingMemory(session, file);
+		expect((await session.getEntries()).map((entry) => entry.type)).toEqual(["custom", "message"]);
 	});
 
-	it("still removes a failed first flush and reports the write error when closing the file fails too", () => {
+	it("still removes a failed first flush and reports the write error when closing the file fails too", async () => {
 		// Given a new session whose setup entry is still buffered in memory (see above, #10000)
 		const session = newSession();
 		session.appendCustomEntry("setup", { n: 0 });
@@ -166,6 +166,6 @@ describe("SessionManager after a write that failed part-way", () => {
 		expect(error).toBeInstanceOf(AggregateError);
 		expect(error).toMatchObject({ errors: [{ code: "ENOSPC" }, { code: "EIO" }] });
 		expect(leftBehind).toBe(false);
-		expectCompleteLinesMatchingMemory(session, file);
+		await expectCompleteLinesMatchingMemory(session, file);
 	});
 });

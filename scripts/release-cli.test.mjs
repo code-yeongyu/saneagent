@@ -193,7 +193,15 @@ if (${JSON.stringify(name)} === "gh") {
 			assert.equal(commands.some(isForcedSuiteStep), false);
 			// senpi#2287: the release ships the catalog main committed and CI tested; it never regenerates or re-checks it.
 			assert.equal(commands.some((args) => args.includes("generate-models") || args.includes("check:provider-defaults")), false, JSON.stringify(commands));
-			assert.ok(commands.some((args) => args[0] === "git" && args[1] === "merge"), result.stderr);
+			// senpi#2943: the tag and the next-cycle commit come before main is synchronized, so a late main merge never
+			// reaches the tagged commit, and main is pushed only after that merge.
+			const last = (predicate) => commands.findLastIndex(predicate);
+			const tag = last((args) => args[0] === "git" && args[1] === "tag");
+			const nextCycle = last((args) => args[0] === "git" && args[1] === "commit" && args.at(-1) === "Add [Unreleased] section for next cycle");
+			const sync = last((args) => args[0] === "git" && args[1] === "merge" && args.at(-1) === "origin/main");
+			const pushMain = last((args) => args[0] === "git" && args[1] === "push" && args[3] === "main");
+			assert.ok(tag >= 0 && nextCycle >= 0 && tag < sync && nextCycle < sync, JSON.stringify(commands));
+			if (mergeStatus === 0) assert.ok(sync < pushMain, JSON.stringify(commands));
 			assert.equal(result.status, mergeStatus, result.stderr);
 			assert.deepEqual(commands.filter((args) => args[1] === "push"), mergeStatus === 0 ? [
 				["git", "push", "origin", "main"],

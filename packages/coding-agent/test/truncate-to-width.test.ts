@@ -8,38 +8,16 @@ import { describe, expect, it } from "vitest";
  * Unicode characters that have different byte vs display widths.
  */
 describe("truncateToWidth", () => {
-	it("should truncate messages with Unicode characters correctly", () => {
-		// This message contains a checkmark (✔) which may have display width > 1 byte
-		const message = '✔ script to run › dev $ concurrently "vite" "node --import tsx ./';
-		const width = 67;
-		const maxMsgWidth = width - 2; // Account for cursor
-
-		const truncated = truncateToWidth(message, maxMsgWidth);
-		const truncatedWidth = visibleWidth(truncated);
-
-		expect(truncatedWidth).toBeLessThanOrEqual(maxMsgWidth);
-	});
-
-	it("should handle emoji characters", () => {
-		const message = "🎉 Celebration! 🚀 Launch 📦 Package ready for deployment now";
-		const width = 40;
+	// Each width leaves 2 columns for the cursor.
+	it.each([
+		// a checkmark (✔) whose display width differs from its byte length
+		["Unicode symbols", '✔ script to run › dev $ concurrently "vite" "node --import tsx ./', 67],
+		["emoji", "🎉 Celebration! 🚀 Launch 📦 Package ready for deployment now", 40],
+		["mixed ASCII and wide characters", "Hello 世界 Test 你好 More text here that is long", 30],
+	])("keeps a message with %s within the width", (_case, message, width) => {
 		const maxMsgWidth = width - 2;
 
-		const truncated = truncateToWidth(message, maxMsgWidth);
-		const truncatedWidth = visibleWidth(truncated);
-
-		expect(truncatedWidth).toBeLessThanOrEqual(maxMsgWidth);
-	});
-
-	it("should handle mixed ASCII and wide characters", () => {
-		const message = "Hello 世界 Test 你好 More text here that is long";
-		const width = 30;
-		const maxMsgWidth = width - 2;
-
-		const truncated = truncateToWidth(message, maxMsgWidth);
-		const truncatedWidth = visibleWidth(truncated);
-
-		expect(truncatedWidth).toBeLessThanOrEqual(maxMsgWidth);
+		expect(visibleWidth(truncateToWidth(message, maxMsgWidth))).toBeLessThanOrEqual(maxMsgWidth);
 	});
 
 	it("should not truncate messages that fit", () => {

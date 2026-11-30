@@ -17,7 +17,7 @@ export const MAX_HANDED_PAGES_CHARACTERS = 6 * 1024 * 1024;
 
 export const SHOW_HTML_PAGE_NAME = "show_html_page";
 
-export type HandedPageSession = Pick<ReadonlySessionManager, "getEntries">;
+export type HandedPageSession = Pick<ReadonlySessionManager, "entries">;
 
 /**
  * Pages handed but not yet in the session's entries, by tool call id: calls in one turn run concurrently,
@@ -33,10 +33,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Characters of inlined pages this session already hands to the host, across every branch. */
-function inlinedPageCharacters(session: HandedPageSession, pending: PendingHandedPages): number {
+async function inlinedPageCharacters(session: HandedPageSession, pending: PendingHandedPages): Promise<number> {
 	let total = 0;
 	const recorded = new Set<string>();
-	for (const entry of session.getEntries()) {
+	for await (const entry of session.entries()) {
 		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
 		if (entry.message.toolName !== SHOW_HTML_PAGE_NAME) continue;
 		recorded.add(entry.message.toolCallId);
@@ -51,6 +51,14 @@ function inlinedPageCharacters(session: HandedPageSession, pending: PendingHande
 	return total;
 }
 
+interface HandedPageReservation {
+	readonly inlined: boolean;
+	readonly alreadyHanded: number;
+}
+
+/** The last reservation against each ledger: concurrent calls reserve one after another, so two pages never both fit. */
+const reservations = new WeakMap<PendingHandedPages, Promise<HandedPageReservation>>();
+
 /**
  * Whether a page of `characters` inlined characters still fits the session's budget, and what the session already
  * hands. A page that fits is held in `pending` until its result is in the entries.
@@ -60,11 +68,18 @@ export function reserveHandedPage(
 	pending: PendingHandedPages,
 	toolCallId: string,
 	characters: number,
-): { readonly inlined: boolean; readonly alreadyHanded: number } {
-	const alreadyHanded = inlinedPageCharacters(session, pending);
-	const inlined = alreadyHanded + characters <= MAX_HANDED_PAGES_CHARACTERS;
-	if (inlined) pending.set(toolCallId, characters);
-	return { inlined, alreadyHanded };
+): Promise<HandedPageReservation> {
+	const reserve = async (): Promise<HandedPageReservation> => {
+		const alreadyHanded = await inlinedPageCharacters(session, pending);
+		const inlined = alreadyHanded + characters <= MAX_HANDED_PAGES_CHARACTERS;
+		if (inlined) pending.set(toolCallId, characters);
+		return { inlined, alreadyHanded };
+	};
+	const prior = reservations.get(pending);
+	// A prior reservation's failure is its own caller's; this one still runs.
+	const reservation = prior === undefined ? reserve() : prior.then(reserve, reserve);
+	reservations.set(pending, reservation);
+	return reservation;
 }
 
 /** What a page result says when its images were inlined for the viewer. */

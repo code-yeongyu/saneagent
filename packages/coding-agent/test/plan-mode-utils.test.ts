@@ -9,80 +9,66 @@ import {
 } from "../examples/extensions/plan-mode/utils.ts";
 
 describe("isSafeCommand", () => {
-	describe("safe commands", () => {
-		it("allows basic read commands", () => {
-			expect(isSafeCommand("ls -la")).toBe(true);
-			expect(isSafeCommand("cat file.txt")).toBe(true);
-			expect(isSafeCommand("head -n 10 file.txt")).toBe(true);
-			expect(isSafeCommand("tail -f log.txt")).toBe(true);
-			expect(isSafeCommand("grep pattern file")).toBe(true);
-			expect(isSafeCommand("find . -name '*.ts'")).toBe(true);
-		});
-
-		it("allows git read commands", () => {
-			expect(isSafeCommand("git status")).toBe(true);
-			expect(isSafeCommand("git log --oneline")).toBe(true);
-			expect(isSafeCommand("git diff")).toBe(true);
-			expect(isSafeCommand("git branch")).toBe(true);
-		});
-
-		it("allows npm/yarn read commands", () => {
-			expect(isSafeCommand("npm list")).toBe(true);
-			expect(isSafeCommand("npm outdated")).toBe(true);
-			expect(isSafeCommand("yarn info react")).toBe(true);
-		});
-
-		it("allows other safe commands", () => {
-			expect(isSafeCommand("pwd")).toBe(true);
-			expect(isSafeCommand("echo hello")).toBe(true);
-			expect(isSafeCommand("wc -l file.txt")).toBe(true);
-			expect(isSafeCommand("du -sh .")).toBe(true);
-			expect(isSafeCommand("df -h")).toBe(true);
-		});
+	it.each([
+		// read commands
+		"ls -la",
+		"cat file.txt",
+		"head -n 10 file.txt",
+		"tail -f log.txt",
+		"grep pattern file",
+		"find . -name '*.ts'",
+		// git read commands
+		"git status",
+		"git log --oneline",
+		"git diff",
+		"git branch",
+		// npm/yarn read commands
+		"npm list",
+		"npm outdated",
+		"yarn info react",
+		// other safe commands
+		"pwd",
+		"echo hello",
+		"wc -l file.txt",
+		"du -sh .",
+		"df -h",
+	])("allows %s", (command) => {
+		expect(isSafeCommand(command)).toBe(true);
 	});
 
-	describe("destructive commands", () => {
-		it("blocks file modification commands", () => {
-			expect(isSafeCommand("rm file.txt")).toBe(false);
-			expect(isSafeCommand("rm -rf dir")).toBe(false);
-			expect(isSafeCommand("mv old new")).toBe(false);
-			expect(isSafeCommand("cp src dst")).toBe(false);
-			expect(isSafeCommand("mkdir newdir")).toBe(false);
-			expect(isSafeCommand("touch newfile")).toBe(false);
-		});
-
-		it("blocks git write commands", () => {
-			expect(isSafeCommand("git add .")).toBe(false);
-			expect(isSafeCommand("git commit -m 'msg'")).toBe(false);
-			expect(isSafeCommand("git push")).toBe(false);
-			expect(isSafeCommand("git checkout main")).toBe(false);
-			expect(isSafeCommand("git reset --hard")).toBe(false);
-		});
-
-		it("blocks package manager installs", () => {
-			expect(isSafeCommand("npm install lodash")).toBe(false);
-			expect(isSafeCommand("yarn add react")).toBe(false);
-			expect(isSafeCommand("pip install requests")).toBe(false);
-			expect(isSafeCommand("brew install node")).toBe(false);
-		});
-
-		it("blocks redirects", () => {
-			expect(isSafeCommand("echo hello > file.txt")).toBe(false);
-			expect(isSafeCommand("cat foo >> bar")).toBe(false);
-			expect(isSafeCommand(">file.txt")).toBe(false);
-		});
-
-		it("blocks dangerous commands", () => {
-			expect(isSafeCommand("sudo rm -rf /")).toBe(false);
-			expect(isSafeCommand("kill -9 1234")).toBe(false);
-			expect(isSafeCommand("reboot")).toBe(false);
-		});
-
-		it("blocks editors", () => {
-			expect(isSafeCommand("vim file.txt")).toBe(false);
-			expect(isSafeCommand("nano file.txt")).toBe(false);
-			expect(isSafeCommand("code .")).toBe(false);
-		});
+	it.each([
+		// file modification
+		"rm file.txt",
+		"rm -rf dir",
+		"mv old new",
+		"cp src dst",
+		"mkdir newdir",
+		"touch newfile",
+		// git writes
+		"git add .",
+		"git commit -m 'msg'",
+		"git push",
+		"git checkout main",
+		"git reset --hard",
+		// package manager installs
+		"npm install lodash",
+		"yarn add react",
+		"pip install requests",
+		"brew install node",
+		// redirects
+		"echo hello > file.txt",
+		"cat foo >> bar",
+		">file.txt",
+		// dangerous commands
+		"sudo rm -rf /",
+		"kill -9 1234",
+		"reboot",
+		// editors
+		"vim file.txt",
+		"nano file.txt",
+		"code .",
+	])("blocks %s", (command) => {
+		expect(isSafeCommand(command)).toBe(false);
 	});
 
 	describe("edge cases", () => {
@@ -194,29 +180,14 @@ Plan:
 });
 
 describe("extractDoneSteps", () => {
-	it("extracts single DONE marker", () => {
-		const message = "I've completed the first step [DONE:1]";
-		expect(extractDoneSteps(message)).toEqual([1]);
-	});
-
-	it("extracts multiple DONE markers", () => {
-		const message = "Did steps [DONE:1] and [DONE:2] and [DONE:3]";
-		expect(extractDoneSteps(message)).toEqual([1, 2, 3]);
-	});
-
-	it("handles case insensitivity", () => {
-		const message = "[done:1] [DONE:2] [Done:3]";
-		expect(extractDoneSteps(message)).toEqual([1, 2, 3]);
-	});
-
-	it("returns empty array with no markers", () => {
-		const message = "No markers here";
-		expect(extractDoneSteps(message)).toEqual([]);
-	});
-
-	it("ignores malformed markers", () => {
-		const message = "[DONE:abc] [DONE:] [DONE:1]";
-		expect(extractDoneSteps(message)).toEqual([1]);
+	it.each([
+		["a single marker", "I've completed the first step [DONE:1]", [1]],
+		["multiple markers", "Did steps [DONE:1] and [DONE:2] and [DONE:3]", [1, 2, 3]],
+		["markers in any case", "[done:1] [DONE:2] [Done:3]", [1, 2, 3]],
+		["no markers", "No markers here", []],
+		["malformed markers next to a valid one", "[DONE:abc] [DONE:] [DONE:1]", [1]],
+	])("extracts the step numbers from %s", (_case, message, steps) => {
+		expect(extractDoneSteps(message)).toEqual(steps);
 	});
 });
 

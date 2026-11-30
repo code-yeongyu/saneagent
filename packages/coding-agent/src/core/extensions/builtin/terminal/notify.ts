@@ -27,10 +27,7 @@ export interface TerminalNotifierDeps {
 export const NOTICE_TAIL_MAX_CHARS = 2000;
 
 export interface TerminalNotificationDelivery {
-	readonly send: (
-		content: string,
-		options?: { readonly forceWake?: boolean; readonly nextTurn?: boolean; readonly details?: unknown },
-	) => void;
+	readonly send: (content: string, options?: { readonly nextTurn?: boolean; readonly details?: unknown }) => void;
 }
 
 /** Shared terminal-notification guard and notify-mode mapping. */
@@ -55,10 +52,7 @@ export function getTerminalNotificationDelivery(
 				},
 				options?.nextTurn === true
 					? { triggerTurn: false, deliverAs: "nextTurn" }
-					: {
-							triggerTurn: true,
-							deliverAs: mode === "wake" || options?.forceWake === true ? "steer" : "followUp",
-						},
+					: { triggerTurn: true, deliverAs: mode === "wake" ? "steer" : "followUp" },
 			),
 	};
 }
