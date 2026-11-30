@@ -112,6 +112,12 @@ OAuth tuning:
   or `[::1]`, with any path; without a port the listener uses `callbackPort`
   or a free port.
 - `callbackPort`: fixed listener port (default: a free port).
+- `authServerMetadataUrl`: the authorization server metadata document to use
+  instead of discovery, for servers whose protected-resource or well-known
+  metadata is missing or broken. It must be `https`, or `http` on a loopback
+  host; the document is trusted as configured, its `issuer` must be `https`
+  (or loopback) and it must still list `S256`. Changing it requires a new
+  sign-in.
 - `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless
   machine-to-machine).
 
@@ -499,12 +505,16 @@ schema validation and compatibility conversion.
   the listener. An unused listener closes after 5 minutes.
 - **Discovery**: sign-in follows the `resource_metadata` URL of the server's
   `401` challenge (seen while connecting, or asked for with one unauthenticated
-  request when nothing is recorded), then the well-known metadata URLs. A
+  request when nothing is recorded), then the well-known metadata URLs;
+  `oauth.authServerMetadataUrl` replaces all of these lookups. A
   server whose metadata names another resource (another origin, or a path that
   does not contain the server's) is refused before any token is requested.
   The metadata's `resource` is sent exactly as written.
-- **Scopes**: sign-in requests the challenge's `scope`, else the server's
-  `scopes_supported`, else `oauth.scopes`. When a tool call is refused with
+- **Scopes**: sign-in requests `oauth.scopes` when set (together with the
+  challenge's `scope`, if any), else the challenge's `scope`, else the
+  server's `scopes_supported`, else no scope. When a scope is sent and the
+  authorization server lists `offline_access`, it is added so the server
+  issues a refresh token. When a tool call is refused with
   `403 insufficient_scope`, the server is marked as needing sign-in and the
   next `/mcp auth <name>` asks for the granted scopes plus the missing ones
   (`client_credentials` servers re-run the grant instead).

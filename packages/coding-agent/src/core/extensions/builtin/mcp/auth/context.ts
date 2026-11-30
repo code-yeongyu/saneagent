@@ -59,6 +59,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		// A reference object is resolved by the connection generation or the auth command before it gets here.
 		clientSecret: typeof clientSecret === "string" ? clientSecret : undefined,
 		clientMetadataUrl: deps.config.oauth?.clientMetadataUrl,
+		authServerMetadataUrl: deps.config.oauth?.authServerMetadataUrl,
 		clientRegistration: deps.config.oauth?.clientRegistration,
 		logger: deps.logger,
 		onRedirect: deps.onRedirect,

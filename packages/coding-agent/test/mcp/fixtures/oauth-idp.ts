@@ -70,6 +70,7 @@ async function handle(
 		return writeReply(res, { status: 200 });
 	}
 	if (path.startsWith("/.well-known/") && state.options.noDiscovery) {
+		state.log({ method: req.method ?? "GET", path, note: "no-discovery" });
 		return writeReply(res, { status: 404, body: { error: "not_found", path } });
 	}
 	// The same document at a path no discovery probes, for a configured metadata URL.

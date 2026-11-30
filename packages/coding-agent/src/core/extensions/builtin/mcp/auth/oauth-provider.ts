@@ -57,6 +57,8 @@ export interface McpOAuthProviderOptions {
 	/** Resolved `oauth.clientSecret`: sent to the token endpoint, never stored. */
 	clientSecret?: string;
 	clientMetadataUrl?: string;
+	/** `oauth.authServerMetadataUrl`: the authorization server metadata document, used instead of discovery (D-13). */
+	authServerMetadataUrl?: string;
 	/** `oauth.clientRegistration`: which kinds of client a flow may use when no `clientId` is configured. */
 	clientRegistration?: "auto" | "cimd" | "dcr";
 	logger?: McpLogger;
@@ -102,6 +104,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	// Read by the SDK, which uses it only when the authorization server advertises metadata-document support.
 	get clientMetadataUrl(): string | undefined {
 		return this.#options.clientRegistration === "dcr" ? undefined : this.#options.clientMetadataUrl;
+	}
+
+	get authServerMetadataUrl(): string | undefined {
+		return this.#options.authServerMetadataUrl;
 	}
 
 	get clientMetadata(): OAuthClientMetadata & { application_type?: "native" | "web" } {

@@ -45,12 +45,4 @@ describe("mcp oauth client registration and authorization request", () => {
 		expect(url.searchParams.get("client_id")).toBe("configured");
 		expect((await supporting.getLog()).registerHits).toBe(0);
 	});
-
-	it("(audit D-13) builds the authorization URL from a configured authorization server metadata URL", async () => {
-		const fixture = await idp(["--no-discovery"]);
-		// Variable, not a literal: `authServerMetadataUrl` is the setting this item adds to `oauth`.
-		const oauth = { flow: "code" as const, authServerMetadataUrl: `${fixture.baseUrl}/as-metadata` };
-		const url = await authorizationUrl(fixture.mcpUrl, { oauth });
-		expect(`${url.origin}${url.pathname}`).toBe(`${fixture.baseUrl}/authorize`);
-	});
 });

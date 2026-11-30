@@ -69,6 +69,7 @@ function lacksMetadata(discovery: RefreshDiscovery): boolean {
 		case "absent":
 			return true;
 		case "found":
+		case "configured":
 		case "cached":
 			return false;
 		default: {
@@ -300,6 +301,7 @@ export class McpRefreshManager {
 		}
 		return discoverMcpAuthorization(this.#provider.serverUrl, {
 			resourceMetadataUrl: this.#provider.store.readUnlocked()?.discoveryState?.resourceMetadataUrl,
+			authServerMetadataUrl: this.#provider.authServerMetadataUrl,
 			fetchFn: oauthFetch(this.#options.fetchFn),
 		});
 	}
