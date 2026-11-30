@@ -5,11 +5,12 @@ import type {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
-import { isInvalidGrant, OAuthFlowError } from "./oauth-errors.ts";
+import { boundedOAuthText, describeOAuthError, isInvalidGrant, OAuthFlowError, oauthErrorCode } from "./oauth-errors.ts";
 import { oauthFetch } from "./oauth-fetch.ts";
 import { validatedAuthorizationServerIssuer } from "./oauth-issuer.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
 import { assertS256Supported } from "./oauth-refresh.ts";
+import type { McpAuthorizationFlow } from "./token-store.ts";
 
 export interface OAuthFlowOptions {
 	fetchFn?: FetchLike;
@@ -51,14 +52,7 @@ export async function completeAuthorization(
 	redirectInput: string,
 	options: OAuthFlowOptions = {},
 ): Promise<void> {
-	const { code, state, iss } = parseRedirect(redirectInput, provider);
-	if (!provider.consumeState(state)) {
-		throw new OAuthFlowError(
-			"state_mismatch",
-			`MCP server ${provider.serverName} authorization state did not match (possible CSRF or a stale/replayed link); restart with /mcp auth-start.`,
-			{ serverName: provider.serverName },
-		);
-	}
+	const { code, iss } = parseRedirect(redirectInput, provider);
 	await finishAuthorization(provider, code, options, iss);
 }
 
@@ -71,28 +65,30 @@ export async function finishAuthorization(
 	options: OAuthFlowOptions = {},
 	iss?: string,
 ): Promise<void> {
-	const discovery = assertAuthorizationResponseIssuer(provider, iss);
+	const flow = assertAuthorizationResponseIssuer(provider, iss);
 	const serverName = provider.serverName;
-	if (provider.clientInformation() === undefined) {
+	const client = provider.clientInformation();
+	if (client === undefined || (flow.clientId !== undefined && client.client_id !== flow.clientId)) {
 		throw new OAuthFlowError(
 			"needs_auth",
 			`MCP server ${serverName} has no client registration for this sign-in; restart with /mcp auth-start ${serverName}.`,
 			{ serverName },
 		);
 	}
-	const issuer = validatedAuthorizationServerIssuer(discovery, serverName);
-	const { fetchToken, selectResourceURL } = await loadMcpSdkAuth();
-	const resource = await selectResourceURL(provider.serverUrl, provider, discovery.resourceMetadata);
+	const issuer = flow.issuer;
+	const { fetchToken } = await loadMcpSdkAuth();
 	try {
 		await provider.withFreshAuthorization(async () => {
-			const tokens = await fetchToken(provider, discovery.authorizationServerUrl, {
-				metadata: discovery.authorizationServerMetadata,
-				resource,
+			const tokens = await fetchToken(provider, flow.authorizationServerUrl, {
+				metadata: flow.authorizationServerMetadata,
+				resource: new URL(flow.resource),
 				authorizationCode: code,
 				fetchFn: oauthFetch(options.fetchFn),
 			});
 			await provider.saveTokens({ ...tokens, issuer });
 		});
+		// The answer is redeemed: its verifier and flow record are spent.
+		await provider.invalidateCredentials("verifier");
 	} catch (error) {
 		if (isInvalidGrant(error) || isRejectedAuthorizationCode(error)) {
 			// A refused code is spent; a refused client cannot sign in again. Stored tokens are another grant's.
@@ -110,24 +106,21 @@ export async function finishAuthorization(
 
 // RFC 9207: an authorization response that names another authorization server, or that omits `iss`
 // although this server promises to send it, may have been injected by a mix-up attack; never exchange its code.
-function assertAuthorizationResponseIssuer(provider: McpOAuthProvider, iss: string | undefined): OAuthDiscoveryState {
-	const discovery = provider.discoveryState();
-	if (discovery === undefined) {
+// The expected issuer is the one this flow redirected to (D-22), never the store's discovery at answer time.
+export function assertAuthorizationResponseIssuer(
+	provider: McpOAuthProvider,
+	iss: string | undefined,
+): McpAuthorizationFlow {
+	const flow = provider.authorizationFlow();
+	if (flow === undefined) {
 		throw new OAuthFlowError(
 			"needs_auth",
-			`MCP server ${provider.serverName} has no trusted authorization discovery; restart with /mcp auth-start ${provider.serverName}.`,
+			`MCP server ${provider.serverName} has no record of the sign-in this answer belongs to; restart with /mcp auth-start ${provider.serverName}.`,
 			{ serverName: provider.serverName },
 		);
 	}
-	const metadata = discovery.authorizationServerMetadata;
-	const issuer = validatedAuthorizationServerIssuer(discovery, provider.serverName);
-	// The SDK keeps unknown metadata fields (loose schema) but does not type this RFC 9207 one.
-	const promised =
-		metadata !== undefined &&
-		"authorization_response_iss_parameter_supported" in metadata &&
-		metadata.authorization_response_iss_parameter_supported === true;
-	if (iss === undefined && !promised) return discovery;
-	if (iss !== undefined && iss === issuer) return discovery;
+	if (iss === undefined && !flow.issParameterSupported) return flow;
+	if (iss !== undefined && iss === flow.issuer) return flow;
 	throw new OAuthFlowError(
 		"needs_auth",
 		iss === undefined
@@ -217,7 +210,7 @@ function toDiscoveryState(info: OAuthServerInfo): OAuthDiscoveryState {
 function parseRedirect(
 	input: string,
 	provider: McpOAuthProvider,
-): { code: string; state: string | undefined; iss: string | undefined } {
+): { code: string; iss: string | undefined } {
 	const serverName = provider.serverName;
 	let url: URL;
 	try {
@@ -229,11 +222,19 @@ function parseRedirect(
 			{ serverName },
 		);
 	}
-	assertAuthorizationResponseIssuer(provider, url.searchParams.get("iss") ?? undefined);
-	const error = url.searchParams.get("error");
-	if (error !== null) {
-		throw new OAuthFlowError("needs_auth", `MCP server ${serverName} authorization failed: ${error}`, { serverName });
+	// Spec 2026-07-28 security considerations: an answer with a missing or unknown state is discarded, and the pending
+	// state stays valid for the right answer.
+	if (!provider.consumeState(url.searchParams.get("state") ?? undefined)) {
+		throw new OAuthFlowError(
+			"state_mismatch",
+			`MCP server ${serverName} authorization state did not match (possible CSRF or a stale/replayed link); paste the redirect of the current sign-in, or restart with /mcp auth-start ${serverName}.`,
+			{ serverName },
+		);
 	}
+	const iss = url.searchParams.get("iss") ?? undefined;
+	assertAuthorizationResponseIssuer(provider, iss);
+	const error = url.searchParams.get("error");
+	if (error !== null) throw authorizationDenied(serverName, error, url.searchParams.get("error_description"));
 	const code = url.searchParams.get("code");
 	if (code === null || code.length === 0) {
 		throw new OAuthFlowError(
@@ -242,28 +243,23 @@ function parseRedirect(
 			{ serverName },
 		);
 	}
-	return { code, state: url.searchParams.get("state") ?? undefined, iss: url.searchParams.get("iss") ?? undefined };
+	return { code, iss };
+}
+
+/** RFC 6749 section 4.1.2.1: the authorization server refused the sign-in; its error and description are shown. */
+export function authorizationDenied(serverName: string, error: string, description: string | null): OAuthFlowError {
+	const code = boundedOAuthText(error);
+	const detail = description === null ? "" : boundedOAuthText(description);
+	return new OAuthFlowError(
+		"authorization_denied",
+		`MCP server ${serverName} sign-in was refused by its authorization server (${code}${detail.length === 0 ? "" : `: ${detail}`}).`,
+		{ serverName, oauthError: code, oauthErrorDescription: detail.length === 0 ? undefined : detail },
+	);
 }
 
 function isRejectedClient(error: unknown): boolean {
 	const code = oauthErrorCode(error);
 	return code === "invalid_client" || code === "unauthorized_client";
-}
-
-function oauthErrorCode(error: unknown): string | undefined {
-	if (typeof error !== "object" || error === null || !("errorCode" in error)) return undefined;
-	return typeof error.errorCode === "string" ? error.errorCode : undefined;
-}
-
-// The authorization server's RFC 6749 §5.2 `error` and `error_description`: printable, one line, bounded.
-function describeOAuthError(error: unknown): string {
-	const description = (error instanceof Error ? error.message : String(error))
-		.replace(/[^\x20-\x7e]+/g, " ")
-		.trim()
-		.slice(0, 300);
-	const code = oauthErrorCode(error);
-	if (code === undefined) return description;
-	return description.length === 0 ? code : `${code}: ${description}`;
 }
 
 function isRejectedAuthorizationCode(error: unknown): boolean {
