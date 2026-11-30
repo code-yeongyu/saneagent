@@ -47,6 +47,9 @@ export interface McpStoredAuth {
 	// Authorization server that issued accessToken/refreshToken (senpi#2940). The refresh token is only ever
 	// presented to this server; a record without it binds to discoveryState.authorizationServerUrl.
 	issuer?: string;
+	// Scopes a 403 insufficient_scope challenge asked for (space-separated); the next sign-in requests them with the
+	// granted scope, and a successful authorization clears them.
+	stepUpScope?: string;
 }
 
 export interface TokenStoreLockOptions {

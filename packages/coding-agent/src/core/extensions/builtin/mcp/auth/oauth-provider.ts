@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { McpLogger } from "../log.ts";
 import { fingerprintSecret } from "../log.ts";
+import { type McpAuthChallenge, McpChallengeLedger } from "./challenge.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import {
 	freezeGrantAttribution,
@@ -53,6 +54,7 @@ export interface McpOAuthProviderOptions {
 // stay lockable across processes.
 export class McpOAuthProvider implements OAuthClientProvider {
 	readonly #options: McpOAuthProviderOptions;
+	readonly challenges: McpChallengeLedger;
 	#expectedState: string | undefined;
 	#lastAuthorizationUrl: URL | undefined;
 	#freshAuthorization = false;
@@ -63,6 +65,15 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
 	constructor(options: McpOAuthProviderOptions) {
 		this.#options = options;
+		this.challenges = new McpChallengeLedger(options.store);
+	}
+
+	recordChallenge(challenge: McpAuthChallenge): void {
+		this.challenges.record(challenge);
+	}
+
+	lastChallenge(): McpAuthChallenge | undefined {
+		return this.challenges.last();
 	}
 
 	get lastAuthorizationUrl(): URL | undefined {
