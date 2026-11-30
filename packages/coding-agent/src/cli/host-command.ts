@@ -104,7 +104,7 @@ function hostOperation(parsed: ParsedHostArgs): HostOperation {
 			return {
 				operation: "stop",
 				drain: parsed.drain,
-				...(parsed.ifIdle && { ifIdle: true }),
+				...(parsed.ifIdle && { if_idle: true }),
 				force: parsed.force,
 				immediate: parsed.immediate,
 				...(parsed.expectedGeneration !== undefined && { expected_generation: parsed.expectedGeneration }),
