@@ -64,6 +64,14 @@ describe("a sign-in store linked from another account's agent dir", () => {
 		ownerUntouched();
 	});
 
+	it("refuses a synchronous credential write (an API-key login), leaving the owner's file and the link", () => {
+		const { dori, ownerUntouched } = linkedStore({ openai: { type: "api_key", key: "sk-owner" } });
+		const storage = AuthStorage.create(join(dori, "auth.json"));
+
+		expect(() => storage.set("anthropic", { type: "api_key", key: "sk-dori" })).toThrow(LinkedSignInError);
+		ownerUntouched();
+	});
+
 	it("never runs a token exchange for an expired OAuth credential", async () => {
 		const expired = { type: "oauth", access: "a-owner", refresh: "r-owner", expires: Date.now() - 60_000 };
 		const { dori, ownerUntouched } = linkedStore({ "kimi-coding": expired });
