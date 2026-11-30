@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 
-export const LOOK_AT_USAGE = `Usage:
+const LOOK_AT_USAGE = `Usage:
 - look_at(file_path="/path/to/file", goal="what to extract")
 - look_at(file_paths=["/path/to/file-1", "/path/to/file-2"], goal="what to extract")
 - look_at(image_data="base64_encoded_data", goal="what to extract")`;

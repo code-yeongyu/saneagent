@@ -174,7 +174,7 @@ describe("session.log stuck-route instrumentation", () => {
 			timestamp: Date.now(),
 		});
 		const expectedTokens = estimateContextTokens(
-			filterContextExcludedMessages(harness.sessionManager.buildSessionContext().messages),
+			filterContextExcludedMessages((await harness.sessionManager.buildSessionContext()).messages),
 		).tokens;
 		const attemptId = "33333333-3333-4333-8333-333333333333";
 

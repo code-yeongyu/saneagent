@@ -7,7 +7,7 @@ import { STOP_RESUME_CUSTOM_TYPE } from "./stop-resume-directive.ts";
 export const MAX_ENGINE_TURNS_PER_USER_INPUT = 0;
 export const MAX_ENGINE_TURNS_PER_RESUME_WINDOW = 8;
 export const MAX_TOOL_FREE_ENGINE_TURNS_PER_WINDOW = 12;
-export const ENGINE_TURN_WINDOW_MS = 60_000;
+const ENGINE_TURN_WINDOW_MS = 60_000;
 
 /** Appended when the engine starts a turn no user message asked for; the limits count these. */
 export const ENGINE_TURN_START_ENTRY_TYPE = "engine-turn-start";
@@ -33,6 +33,20 @@ export interface EngineTurnStop {
 	readonly reason: EngineTurnStopReason;
 	readonly sinceUserInput: number;
 	readonly toolFreeInWindow: number;
+}
+
+/** The `engine-paused` reason a stop records, and the count it stopped at (senpi#7138: read by admission, state and Resume). */
+export interface EngineTurnCap {
+	readonly reason: "cap-per-resume-window" | "cap-per-message" | "cap-per-minute";
+	readonly count: number;
+}
+
+export function engineTurnCapOf(stop: EngineTurnStop): EngineTurnCap {
+	if (stop.reason === "tool-free-rate") return { reason: "cap-per-minute", count: stop.toolFreeInWindow };
+	return {
+		reason: stop.reason === "resume-window" ? "cap-per-resume-window" : "cap-per-message",
+		count: stop.sinceUserInput,
+	};
 }
 
 export function engineTurnLimitNotice(stop: EngineTurnStop): string {

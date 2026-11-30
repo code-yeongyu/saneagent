@@ -12,7 +12,7 @@ import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 import type { UserActivityKind } from "../../user-activity.ts";
 import { PROMPT_CACHE_PREWARM_ENTRY_TYPE, type PromptCachePrewarmEntryData } from "./prewarm-entry.ts";
 
-export const PROMPT_CACHE_PREWARM_TIMEOUT_MS = 30_000;
+const PROMPT_CACHE_PREWARM_TIMEOUT_MS = 30_000;
 
 export type WarmPromptCacheFn = (
 	model: Model<any>,

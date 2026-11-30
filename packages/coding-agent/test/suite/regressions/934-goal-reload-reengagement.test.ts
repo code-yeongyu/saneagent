@@ -59,7 +59,7 @@ function storeRefFor(ctx: ExtensionContext): { baseDir: string; threadId: string
 function withBranchEntries(ctx: ExtensionContext, entries: SessionEntry[]): ExtensionContext {
 	return {
 		...ctx,
-		sessionManager: { ...ctx.sessionManager, getBranch: () => entries },
+		sessionManager: { ...ctx.sessionManager, getBranch: async () => entries },
 	} as ExtensionContext;
 }
 

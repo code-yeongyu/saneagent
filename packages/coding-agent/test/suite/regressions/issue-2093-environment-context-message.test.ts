@@ -144,7 +144,7 @@ describe("senpi#2093: environment context message", () => {
 		const sessionFile = harness.sessionManager.getSessionFile();
 		if (!sessionFile) throw new Error("persisted harness has no session file");
 
-		const resumed = SessionManager.open(sessionFile).buildSessionContext().messages;
+		const resumed = (await SessionManager.open(sessionFile).buildSessionContext()).messages;
 		expect(roles(resumed)).toEqual([`custom:${ENVIRONMENT_CONTEXT_MESSAGE_TYPE}`, "user", "assistant"]);
 		expect(getMessageText(resumed[0])).toBe(expectedText(harness, DAY_ONE));
 

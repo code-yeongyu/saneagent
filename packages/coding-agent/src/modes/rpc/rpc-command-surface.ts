@@ -1,4 +1,5 @@
 import type { SourceInfo } from "../../core/source-info.ts";
+import { contentDigest } from "../../utils/content-digest.ts";
 
 export type RpcCommandSource = "extension" | "prompt" | "skill";
 
@@ -87,7 +88,7 @@ export function buildRpcCommandsForSession(session: RpcCommandSurfaceSession): R
 }
 
 export function rpcCommandListDigest(commands: readonly RpcSlashCommand[]): string {
-	return JSON.stringify(commands);
+	return contentDigest(commands);
 }
 
 export function createCommandsChangedEvent(

@@ -6,7 +6,7 @@ type SessionWithCompactionInternals = {
 	_runAutoCompaction: (reason: "overflow" | "threshold", willRetry: boolean) => Promise<boolean>;
 };
 
-function seedCompactableSession(harness: Harness): void {
+async function seedCompactableSession(harness: Harness): Promise<void> {
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
 		role: "user",
@@ -28,7 +28,7 @@ function seedCompactableSession(harness: Harness): void {
 		},
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 function runAutoCompaction(harness: Harness): Promise<boolean> {
@@ -58,7 +58,7 @@ describe("automatic compaction cancellation regressions", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.setResponses([
 			fauxAssistantMessage("", { stopReason: "error", errorMessage: "Synthetic network failure" }),
 		]);
@@ -78,7 +78,7 @@ describe("automatic compaction cancellation regressions", () => {
 	it("cancels summarization authentication", async () => {
 		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		let markAuthStarted = () => {};
 		const authStarted = new Promise<void>((resolve) => {
 			markAuthStarted = resolve;
@@ -112,7 +112,7 @@ describe("automatic compaction cancellation regressions", () => {
 	it("cancels synchronously from compaction_start", async () => {
 		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		harness.session.subscribe((event) => {
 			if (event.type === "compaction_start") harness.session.abortCompaction();
 		});
@@ -130,7 +130,7 @@ describe("automatic compaction cancellation regressions", () => {
 	] as const)("reports %s as a failure", async (_label, createError) => {
 		const harness = await createHarness({ settings: { compaction: { keepRecentTokens: 1 } } });
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		vi.spyOn(harness.session.modelRuntime, "getAuth").mockRejectedValue(createError());
 
 		await runAutoCompaction(harness);
@@ -150,7 +150,7 @@ describe("automatic compaction cancellation regressions", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		await runAutoCompaction(harness);
 

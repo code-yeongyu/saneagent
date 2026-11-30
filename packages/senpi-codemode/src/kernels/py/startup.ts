@@ -18,7 +18,7 @@ export const pythonStartupCeilingMs = 120_000;
 const stages = ["interpreter-launch", "stdlib-imports", "runtime-init", "host-init"] as const;
 export type PythonStartupStage = (typeof stages)[number];
 
-export class PythonKernelStartupError extends Error {
+class PythonKernelStartupError extends Error {
 	readonly stage: PythonStartupStage;
 
 	constructor(stage: PythonStartupStage, reason: string, cause?: Error) {

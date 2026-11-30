@@ -27,7 +27,7 @@ import { resolveForegroundWindowSeconds, SLEEP_WAIT_WINDOW_SECONDS } from "./for
 import { classifySleepWait, type SleepWaitClassification } from "./sleep-wait.ts";
 import { describeExit, type SpawnRequest, spawnCommandSession } from "./spawn.ts";
 
-export const ptyBashSchema = Type.Object({
+const ptyBashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute in a PTY-backed session." }),
 	timeout: Type.Optional(
 		Type.Number({

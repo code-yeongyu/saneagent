@@ -20,10 +20,10 @@ const MODELS = [
 	{ id: "other", name: "Other", reasoning: true },
 ];
 
-function modelChanges(harness: Harness): ModelChangeEntry[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry): entry is ModelChangeEntry => entry.type === "model_change");
+async function modelChanges(harness: Harness): Promise<ModelChangeEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry): entry is ModelChangeEntry => entry.type === "model_change",
+	);
 }
 
 // Resolves on the session's next model_changed event, so a fire-and-forget selection is awaited, not polled.
@@ -56,7 +56,7 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.setModel(other(harness));
 
-		expect(modelChanges(harness).map(({ source, actor }) => ({ source, actor }))).toEqual([
+		expect((await modelChanges(harness)).map(({ source, actor }) => ({ source, actor }))).toEqual([
 			{ source: "sdk", actor: undefined },
 		]);
 		expect(harness.settingsManager.getDefaultModel()).toBe("other");
@@ -69,7 +69,7 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.setSessionModel(other(harness), { source: "picker", actor: "model-selector" });
 
-		const [entry] = modelChanges(harness);
+		const [entry] = await modelChanges(harness);
 		expect(entry).toMatchObject({ source: "picker", actor: "model-selector", originalModelId: "main" });
 		expect(entry?.duringTurn).toBeUndefined();
 		expect(harness.settingsManager.getDefaultModel()).toBe(before);
@@ -88,7 +88,7 @@ describe("issue 2870: every model switch records its source", () => {
 		await harness.session.cycleModel("forward", { persistDefault: false });
 
 		expect(harness.session.model?.id).toBe("other");
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "cycle" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "cycle" });
 		expect(harness.settingsManager.getDefaultModel()).toBe(before);
 	});
 
@@ -99,7 +99,7 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.cycleModel("forward", { origin: { source: "rpc", actor: "cycle_model" } });
 
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "rpc", actor: "cycle_model" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "rpc", actor: "cycle_model" });
 		expect(harness.settingsManager.getDefaultModel()).toBe("other");
 	});
 
@@ -118,7 +118,7 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await api.setSessionModel(other(harness));
 
-		const [entry] = modelChanges(harness);
+		const [entry] = await modelChanges(harness);
 		expect(entry?.source).toBe("extension");
 		expect(typeof entry?.actor).toBe("string");
 		expect(entry?.actor?.length).toBeGreaterThan(0);
@@ -152,7 +152,7 @@ describe("issue 2870: every model switch records its source", () => {
 		released.resolve();
 		await turn;
 
-		expect(modelChanges(harness).at(-1)).toMatchObject({
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({
 			source: "control",
 			duringTurn: true,
 			originalModelId: "main",
@@ -171,9 +171,9 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.cycleModel("forward", { persistDefault: false });
 
-		const thinking = harness.sessionManager
-			.getEntries()
-			.filter((entry): entry is ThinkingLevelChangeEntry => entry.type === "thinking_level_change");
+		const thinking = (await harness.sessionManager.getEntries()).filter(
+			(entry): entry is ThinkingLevelChangeEntry => entry.type === "thinking_level_change",
+		);
 		expect(thinking.map((entry) => [entry.thinkingLevel, entry.triggerSource])).toEqual([
 			["low", undefined],
 			["high", "cycle"],
@@ -232,11 +232,11 @@ describe("issue 2870: every model switch records its source", () => {
 		) => Promise<void>;
 
 		await handleModelCommand.call(fakeThis, "other");
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "command", modelId: "other" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "command", modelId: "other" });
 		expect(harness.settingsManager.getDefaultModel()).toBe(before);
 
 		await handleModelCommand.call(fakeThis, "main --default");
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "command", modelId: "main" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "command", modelId: "main" });
 		expect(harness.settingsManager.getDefaultModel()).toBe("main");
 		expect(String(showStatus.mock.calls.at(-1)?.[0])).toContain("default model for new sessions");
 	});
@@ -264,7 +264,7 @@ describe("issue 2870: every model switch records its source", () => {
 		let changed = nextModelChanged(harness);
 		captured.call(undefined, other(harness), { asDefault: false });
 		await changed;
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "picker", actor: "model-selector" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "picker", actor: "model-selector" });
 		expect(harness.settingsManager.getDefaultModel()).toBe(before);
 
 		changed = nextModelChanged(harness);
@@ -286,7 +286,7 @@ describe("issue 2870: every model switch records its source", () => {
 				JSON.stringify({ id: "m1", type: "set_model", provider: harness.getModel().provider, modelId: "other" }),
 			);
 
-			expect(modelChanges(harness).at(-1)).toMatchObject({ source: "rpc", modelId: "other" });
+			expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "rpc", modelId: "other" });
 			expect(harness.settingsManager.getDefaultModel()).toBe("other");
 		} finally {
 			await handler.dispose();
@@ -315,7 +315,7 @@ describe("issue 2870: every model switch records its source", () => {
 		await harness.session.prompt("hello");
 
 		expect(harness.session.model?.id).not.toBe(primary);
-		expect(modelChanges(harness).at(-1)).toMatchObject({
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({
 			source: "fallback",
 			reason: "fallback",
 			originalModelId: "main",
@@ -329,7 +329,7 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.cycleModel("forward", { persistDefault: false });
 
-		expect(modelChanges(harness).at(-1)).toMatchObject({
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({
 			source: "cycle",
 			originalModelId: "main",
 			modelId: "other",
@@ -359,7 +359,7 @@ describe("issue 2870: every model switch records its source", () => {
 		onSelect(other(harness));
 		await changed;
 
-		expect(modelChanges(harness).at(-1)).toMatchObject({ source: "picker", actor: "favorites" });
+		expect((await modelChanges(harness)).at(-1)).toMatchObject({ source: "picker", actor: "favorites" });
 	});
 
 	it("a session switch to a model with a remembered level names the switch on the re-applied thinking entry", async () => {
@@ -370,9 +370,9 @@ describe("issue 2870: every model switch records its source", () => {
 
 		await harness.session.setSessionModel(other(harness), { source: "control" });
 
-		const thinking = harness.sessionManager
-			.getEntries()
-			.filter((entry): entry is ThinkingLevelChangeEntry => entry.type === "thinking_level_change");
+		const thinking = (await harness.sessionManager.getEntries()).filter(
+			(entry): entry is ThinkingLevelChangeEntry => entry.type === "thinking_level_change",
+		);
 		expect(thinking.map((entry) => [entry.thinkingLevel, entry.triggerSource])).toEqual([
 			["low", undefined],
 			["high", "control"],

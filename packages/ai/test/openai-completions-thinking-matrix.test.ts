@@ -5,6 +5,7 @@ import type { BuiltinProvider } from "../src/providers/all.ts";
 import type { Context, Model, ModelThinkingLevel, SimpleStreamOptions } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type CapturedPayload = {
 	reasoning?: { effort?: string };
@@ -102,6 +103,25 @@ function getOpenRouterDeepSeekReasoner(): Model<"openai-completions"> {
 	return model;
 }
 
+// Alibaba Token Plan retires DeepSeek ids too (v2026.11.30 dropped deepseek-v3.2); any of its DeepSeek-format
+// reasoners carries the two-tier high/max ladder.
+function getAlibabaDeepSeekReasoner(): Model<"openai-completions"> {
+	return catalogModel(
+		"alibaba-token-plan",
+		"openai-completions",
+		(model) => model.reasoning && model.compat?.thinkingFormat === "deepseek",
+	);
+}
+
+// The MiMo ladder keys on the `mimo` id token (openai-completions.ts), so any OpenRouter MiMo reasoner exercises it.
+function getOpenRouterMiMoReasoner(): Model<"openai-completions"> {
+	return catalogModel(
+		"openrouter",
+		"openai-completions",
+		(model) => /\bmimo\b/.test(model.id) && model.reasoning && model.compat?.thinkingFormat === "openrouter",
+	);
+}
+
 describe("OpenAI Completions thinking ladder fallbacks", () => {
 	it("infers the GPT-6 Astra ladder for map-less custom models", async () => {
 		const model = {
@@ -126,13 +146,13 @@ describe("OpenAI Completions thinking ladder fallbacks", () => {
 	it.each([
 		{
 			name: "DeepSeek's two-tier ladder on Alibaba Token Plan",
-			model: getOpenAICompletionsModel("alibaba-token-plan", "deepseek-v3.2"),
+			model: getAlibabaDeepSeekReasoner(),
 			reasoning: "minimal" as const,
 			expected: { thinking: { type: "enabled" }, reasoning_effort: "high" },
 		},
 		{
 			name: "DeepSeek's max tier on Alibaba Token Plan",
-			model: getOpenAICompletionsModel("alibaba-token-plan", "deepseek-v3.2"),
+			model: getAlibabaDeepSeekReasoner(),
 			reasoning: "xhigh" as const,
 			expected: { thinking: { type: "enabled" }, reasoning_effort: "max" },
 		},
@@ -144,7 +164,7 @@ describe("OpenAI Completions thinking ladder fallbacks", () => {
 		},
 		{
 			name: "OpenRouter MiMo's minimal-to-low mapping",
-			model: getOpenAICompletionsModel("openrouter", "xiaomi/mimo-v2.5"),
+			model: getOpenRouterMiMoReasoner(),
 			reasoning: "minimal" as const,
 			expected: { reasoning: { effort: "low" } },
 		},
