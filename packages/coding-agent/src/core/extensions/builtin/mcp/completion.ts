@@ -11,8 +11,8 @@ import type { ServerConnection } from "./connection.ts";
 import { createMcpLogger } from "./log.ts";
 import { type McpRequestOrigin, mcpRequestOptions } from "./request-origin.ts";
 
-export const MCP_COMPLETION_TIMEOUT_MS = 2_000;
-export const MCP_COMPLETION_MAX_VALUES = 100;
+const MCP_COMPLETION_TIMEOUT_MS = 2_000;
+const MCP_COMPLETION_MAX_VALUES = 100;
 
 export type McpCompletionRef =
 	| { readonly type: "ref/prompt"; readonly name: string }
