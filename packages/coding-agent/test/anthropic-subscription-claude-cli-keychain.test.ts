@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
 	claudeCliKeychainService,
+	KEYCHAIN_UNREADABLE,
 	type KeychainReaderDeps,
 	readClaudeCliKeychainToken,
 } from "../src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts";
@@ -46,6 +47,20 @@ describe("claude CLI Keychain token (#7837)", () => {
 			await readClaudeCliKeychainToken(dir, now, fake("darwin", new Error("item not found")).deps),
 		).toBeUndefined();
 		expect(await readClaudeCliKeychainToken(dir, now, fake("darwin", "not json").deps)).toBeUndefined();
+	});
+
+	it("tells a Keychain macOS refuses this process apart from a missing login", async () => {
+		// Box A: an engine started from an ssh shell gets errSecInteractionNotAllowed (exit 36), not "item not found".
+		const refused = Object.assign(new Error("security exited 36"), {
+			code: 36,
+			stderr: "User interaction is not allowed.",
+		});
+		expect(await readClaudeCliKeychainToken(dir, now, fake("darwin", refused).deps)).toBe(KEYCHAIN_UNREADABLE);
+		const missing = Object.assign(new Error("security exited 44"), {
+			code: 44,
+			stderr: "The specified item could not be found.",
+		});
+		expect(await readClaudeCliKeychainToken(dir, now, fake("darwin", missing).deps)).toBeUndefined();
 	});
 
 	it("uses Claude Code's fallback account for a user name it would not accept", async () => {

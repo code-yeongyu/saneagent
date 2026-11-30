@@ -26,7 +26,7 @@ import {
 	ensureAccountDir,
 	readClaudeCliAccessToken,
 } from "./claude-cli-account-dir.ts";
-import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
+import { KEYCHAIN_UNREADABLE, readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
@@ -62,6 +62,10 @@ const NO_MANAGED_ACCOUNTS_ERROR =
  * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
  * (oh-my-openagent#12228).
  */
+const LINKED_SIGN_IN_KEYCHAIN_ERROR =
+	"authentication_failed: claude_keychain_unreadable: the login keychain is not reachable from this session " +
+	"(it is locked, or this engine was started outside your login session); unlock the Mac or start the Dori from the app"; unlock the Mac or start it from the app";
+
 const LINKED_SIGN_IN_EXPIRED_ERROR =
 	"authentication_failed: claude_sign_in_required: the Claude sign-in this agent shares has expired; " +
 	"open OmO on this computer once to renew it";
@@ -203,6 +207,7 @@ async function prepareClaudeCliSlot(
 		const access =
 			(await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now())) ??
 			(await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()));
+		if (access === KEYCHAIN_UNREADABLE) throw new Error(LINKED_SIGN_IN_KEYCHAIN_ERROR);
 		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
 		return {
 			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },

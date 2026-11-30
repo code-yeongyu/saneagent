@@ -12,12 +12,23 @@ export interface KeychainReaderDeps {
 }
 
 const KEYCHAIN_READ_TIMEOUT_MS = 5_000;
+/** `security`'s exit status for errSecInteractionNotAllowed: no login session (an ssh shell) or a locked Keychain. */
+const INTERACTION_NOT_ALLOWED = 36;
+
+/** The Keychain exists but this process may not read it; distinct from "not signed in". */
+export const KEYCHAIN_UNREADABLE = "keychain_unreadable";
+
+function isInteractionRefused(error: unknown): boolean {
+	const { code, stderr } = error as { code?: unknown; stderr?: unknown };
+	if (code === INTERACTION_NOT_ALLOWED) return true;
+	return typeof stderr === "string" && /interaction is not allowed|keychain.*locked/i.test(stderr);
+}
 const ACCOUNT_NAME = /^[a-zA-Z0-9._-]+$/;
 
 const runSecurity: SecurityRunner = (args, timeoutMs) =>
 	new Promise((resolve, reject) => {
-		execFile("security", [...args], { timeout: timeoutMs, windowsHide: true }, (error, stdout) => {
-			if (error) reject(error);
+		execFile("security", [...args], { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+			if (error) reject(Object.assign(error, { stderr }));
 			else resolve(stdout);
 		});
 	});
@@ -61,14 +72,15 @@ function parseItem(raw: string): unknown {
 
 /**
  * The access token the claude CLI keeps for a config dir in the macOS login Keychain, as it stands: read only, never
- * refreshed or written (senpi#7837). Undefined off macOS, and when the item is missing, unreadable (a locked
- * Keychain), malformed or already expired.
+ * refreshed or written (senpi#7837). `KEYCHAIN_UNREADABLE` when macOS refuses this process the Keychain (a locked
+ * Keychain, or an engine started outside the user's login session, e.g. from ssh). Undefined off macOS, and when
+ * the item is missing, malformed or already expired.
  */
 export async function readClaudeCliKeychainToken(
 	configDir: string,
 	now: number,
 	deps: KeychainReaderDeps = defaultDeps,
-): Promise<string | undefined> {
+): Promise<string | typeof KEYCHAIN_UNREADABLE | undefined> {
 	if (deps.platform !== "darwin") return undefined;
 	const args = [
 		"find-generic-password",
@@ -81,8 +93,8 @@ export async function readClaudeCliKeychainToken(
 	let parsed: unknown;
 	try {
 		parsed = parseItem(await deps.run(args, KEYCHAIN_READ_TIMEOUT_MS));
-	} catch {
-		return undefined;
+	} catch (error) {
+		return isInteractionRefused(error) ? KEYCHAIN_UNREADABLE : undefined;
 	}
 	const oauth =
 		typeof parsed === "object" && parsed !== null ? (parsed as { claudeAiOauth?: unknown }).claudeAiOauth : undefined;
