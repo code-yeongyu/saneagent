@@ -83,7 +83,7 @@ describe("dual-era factory dispatch", () => {
 
 	// senpi#4402: after the probe selects legacy, the real SDK accepts the server's counter-offer of a legacy version it
 	// advertised (the fixture answers 2025-06-18 to the client's newer request).
-	it.each([400, 404, -32022])(
+	it.each([400, 404, -32022, "SSE"] as const)(
 		"keeps legacy requests byte-identical after an HTTP %s discovery rejection",
 		async (status) => {
 			const wire: { method: string; body: string | undefined; headers: [string, string][] }[] = [];
@@ -94,6 +94,13 @@ describe("dual-era factory dispatch", () => {
 					const request = body ? JSON.parse(body) : undefined;
 					wire.push({ method: String(init?.method), body, headers: [...new Headers(init?.headers)] });
 					if (request?.method === "server/discover") {
+						if (status === "SSE") {
+							const error = { code: -32601, message: "Method 'server/discover' is not available." };
+							const reply = { jsonrpc: "2.0", id: request.id, error };
+							return new Response(`event: message\ndata: ${JSON.stringify(reply)}\n\n`, {
+								headers: { "Content-Type": "text/event-stream" },
+							});
+						}
 						return status === -32022
 							? Response.json(
 									{
