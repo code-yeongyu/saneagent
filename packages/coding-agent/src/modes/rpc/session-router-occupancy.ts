@@ -59,7 +59,7 @@ export function sweepDrain(host: RouterContext): Promise<void> {
 
 async function drainOnce(host: RouterContext): Promise<void> {
 	// An accepted open can still be constructing a runtime or binding.
-	if (host.activeRequests.has(undefined)) return;
+	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
 	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
 	// sessions failed as a whole, exactly like one whose verdicts throw: the drain timer retries it (senpi#2285).
 	let removed: ReadonlySet<string>;
@@ -69,7 +69,7 @@ async function drainOnce(host: RouterContext): Promise<void> {
 		process.stderr.write(`senpi rpc handoff drain pass failed, retrying: ${String(cause)}\n`);
 		return;
 	}
-	if (host.activeRequests.has(undefined)) return;
+	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
