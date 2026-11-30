@@ -62,6 +62,10 @@ describe("mcp auth mode autodetect (#158)", () => {
 		expect(resolveAuthMode({ ...baseHttp(""), type: "stdio", url: undefined, command: "x" })).toBe("none");
 	});
 
+	it("(audit D-14) keeps OAuth autodetect on when only non-credential headers are configured", () => {
+		expect(resolveAuthMode(baseHttp("https://x/mcp", { headers: { "X-Tenant": "a" } }))).toBe("oauth");
+	});
+
 	it("connects a header-auth server with zero OAuth machinery", async () => {
 		const token = "ctx7-static-key";
 		const fixture = await spawnHttpFixture(["--bearer", token, "--tools", "1"]);
@@ -139,6 +143,27 @@ describe("mcp auth mode autodetect (#158)", () => {
 		await connection.connect().catch(() => undefined);
 		expect(connection.state).toBe("needs_auth");
 		await connection.dispose();
+	});
+
+	it("(audit D-11) a background connect to a token-less OAuth server registers no client", async () => {
+		const idp = await spawnOAuthIdp();
+		cleanups.push(idp.cleanup);
+		const config = baseHttp(idp.mcpUrl);
+		const plan = resolveServerAuth({
+			agentDir: `${process.env.SENPI_CODING_AGENT_DIR}/no-register-${Date.now()}`,
+			config,
+			serverName: "nr",
+		});
+		const connection = new ServerConnection({
+			serverName: "nr",
+			config,
+			logger: createMcpLogger("nr"),
+			authProvider: plan.provider,
+		});
+		cleanups.push(() => connection.dispose());
+		await connection.connect().catch(() => undefined);
+		expect(connection.state).toBe("needs_auth");
+		expect((await idp.getLog()).registerHits).toBe(0);
 	});
 
 	it("logs auth material as fingerprints only, never the raw token", () => {

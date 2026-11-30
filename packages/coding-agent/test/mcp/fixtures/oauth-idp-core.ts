@@ -77,7 +77,11 @@ export class IdpState {
 		this.discoveryHits++;
 		const protectedResource = new URL("/mcp", this.baseUrl);
 		if (resource !== undefined) protectedResource.searchParams.set("resource", resource);
-		return { status: 200, body: { resource: protectedResource.href, authorization_servers: [this.baseUrl] } };
+		const scopes = this.options.prmScopes === undefined ? {} : { scopes_supported: this.options.prmScopes };
+		return {
+			status: 200,
+			body: { resource: protectedResource.href, authorization_servers: [this.baseUrl], ...scopes },
+		};
 	}
 
 	authorizationServerMetadata(kind: "oauth" | "oidc"): HttpReply {
@@ -91,7 +95,7 @@ export class IdpState {
 			response_types_supported: ["code"],
 			grant_types_supported: ["authorization_code", "refresh_token", "client_credentials"],
 			token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
-			scopes_supported: ["mcp", "offline_access"],
+			scopes_supported: this.options.asScopes ?? ["mcp", "offline_access"],
 		};
 		if (!this.options.noS256) base.code_challenge_methods_supported = ["S256"];
 		if (this.options.cimd) base.client_id_metadata_document_supported = true;
@@ -167,10 +171,21 @@ export class IdpState {
 		return { status: 302, redirect: url.toString() };
 	}
 
-	token(params: URLSearchParams): HttpReply {
+	token(params: URLSearchParams, authorization?: string): HttpReply {
 		this.tokenHits++;
 		const grantType = params.get("grant_type") ?? "";
-		this.log({ method: "POST", path: "/token", grantType, resource: params.get("resource") ?? undefined });
+		const basic = authorization?.startsWith("Basic ") === true;
+		this.log({
+			method: "POST",
+			path: "/token",
+			grantType,
+			resource: params.get("resource") ?? undefined,
+			...(basic ? { note: "client_secret_basic" } : {}),
+		});
+		if (this.options.clientSecret !== undefined) {
+			const expected = `Basic ${Buffer.from(this.options.clientSecret).toString("base64")}`;
+			if (authorization !== expected) return { status: 401, body: { error: "invalid_client" } };
+		}
 		if (grantType === "authorization_code") return this.#authorizationCode(params);
 		if (grantType === "refresh_token") return this.#refreshToken(params);
 		if (grantType === "client_credentials") return this.#clientCredentials(params);

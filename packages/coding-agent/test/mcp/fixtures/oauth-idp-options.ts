@@ -18,6 +18,14 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
+	/** `id:secret`: the token endpoint answers 401 invalid_client unless the request carries this client_secret_basic header. */
+	readonly clientSecret?: string;
+	/** `scopes_supported` in the protected resource metadata (omitted when unset). */
+	readonly prmScopes?: string[];
+	/** Replaces the authorization server metadata `scopes_supported`. */
+	readonly asScopes?: string[];
+	/** No discovery documents: every /.well-known path answers 404 and the 401 names no resource metadata. */
+	readonly noDiscovery: boolean;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -36,7 +44,16 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
+		clientSecret: valueOf(argv, "--client-secret"),
+		prmScopes: valueOf(argv, "--prm-scopes")?.split(","),
+		asScopes: valueOf(argv, "--as-scopes")?.split(","),
+		noDiscovery: argv.includes("--no-discovery"),
 	};
+}
+
+function valueOf(argv: string[], flag: string): string | undefined {
+	const index = argv.indexOf(flag);
+	return index < 0 ? undefined : argv[index + 1];
 }
 
 function parseIssMode(argv: string[]): IdpOptions["iss"] {
