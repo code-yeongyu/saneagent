@@ -72,6 +72,11 @@ export async function openFixture(
 					return { resultType: "complete", prompts: [] };
 				case "resources/list":
 					return { resultType: "complete", resources: [{ uri: "test://data", name: "data" }] };
+				case "resources/read":
+					return {
+						resultType: "complete",
+						contents: [{ uri: message.params?.uri, mimeType: "text/plain", text: "body" }],
+					};
 				case "resources/templates/list":
 					return { resultType: "complete", resourceTemplates: [] };
 				case "tools/call":
@@ -91,6 +96,14 @@ export async function openFixture(
 		config: normalizeServer({ type: "http", url: `http://127.0.0.1:${address.port}/mcp`, auth: false }),
 		logger: createMcpLogger("triage", { logDir: root }),
 	});
+	/** Graceful server-side end of a listen stream: its final response, or a server `notifications/cancelled`. */
+	const endListen = (stream: { message: WireRequest; response: ServerResponse }, how: "response" | "cancelled") => {
+		const end =
+			how === "response"
+				? { jsonrpc: "2.0", id: stream.message.id, result: { resultType: "complete" } }
+				: { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: stream.message.id } };
+		stream.response.end(`data: ${JSON.stringify(end)}\n\n`);
+	};
 	const close = async () => {
 		try {
 			await connection.dispose();
@@ -102,7 +115,7 @@ export async function openFixture(
 	};
 	try {
 		await connection.connect();
-		return { client: connection.client, connection, requests, streams, next, close };
+		return { client: connection.client, connection, requests, streams, next, endListen, close };
 	} catch (error) {
 		await close();
 		throw error;

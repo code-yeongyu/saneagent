@@ -4283,6 +4283,42 @@
 			"class": "per-copy-safe",
 			"reason": "counter or id sequence for this copy's own objects; a split cannot collide across them"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/catalog-cache.ts#MCP_LIST_KINDS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/completion.ts#inFlight": {
+			"class": "per-copy-safe",
+			"reason": "in-flight completion requests keyed by this copy's connection objects; a split only loses request sharing between copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/subscriptions.ts#interestByMessage": {
+			"class": "per-copy-safe",
+			"reason": "resource interest attached to outgoing message objects by this copy's transport wrapper and read by the same send path; never crosses copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#dialects": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#compilers": {
+			"class": "per-copy-safe",
+			"reason": "lazy JSON Schema compiler per dialect; non-meta schemas and aliases are cleared after each attempt, and a split only repeats compilation"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/notifications.ts#refreshSources": {
+			"class": "per-copy-safe",
+			"reason": "list refresh sources keyed by this copy's connection objects, registered and read by the same copy's service"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts#interestByClient": {
+			"class": "per-copy-safe",
+			"reason": "resource interest sets keyed by this copy's SDK client objects; a split only keeps each copy's reads to itself"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts#interestByConnection": {
+			"class": "per-copy-safe",
+			"reason": "resource interest sets keyed by this copy's connection objects; a split only keeps each copy's reads to itself"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/tool-name-aliases.ts#currentNameByLegacy": {
+			"class": "per-copy-safe",
+			"reason": "legacy MCP tool-name aliases registered by the MCP builtin and read by permission evaluation of the same copy; a split only leaves a legacy exact-name rule unmatched in the other copy, never widens a grant"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/session-liveness/state.ts#OPEN_ENDED_WAKE_SOURCES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4731,6 +4767,10 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/elicitation-url-required.ts#consents": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/errors.ts#RETRIABLE_NUMERIC_CODES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4795,6 +4835,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts#serverErrors": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by error data objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/consent-queue.ts#queues": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -4819,6 +4863,10 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernOperationPrivacy": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernDispatchGuard": {
 			"class": "constant",
 			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
@@ -4826,10 +4874,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#states": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#compiler": {
-			"class": "per-copy-safe",
-			"reason": "lazy JSON Schema compiler; non-meta schemas and aliases are cleared after each attempt, and a split only repeats compilation"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#validators": {
 			"class": "per-copy-safe",
@@ -4850,6 +4894,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tools.ts#modernToolSchema": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/url-elicitation.ts#LOOPBACK_HOSTS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/notification-schemas.ts#LoggingMessageNotificationSchema": {
 			"class": "constant",
@@ -8411,6 +8459,10 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/answered-requests.ts#UNWATCHED": {
+			"class": "constant",
+			"reason": "stateless no-op watch literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/child-reaper.ts#orphanSyscalls": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
@@ -8444,6 +8496,10 @@
 			"class": "per-copy-safe",
 			"reason": "entered (multi-session-host, session-worker) and read (connection-roles, session-worker-client, compact-socket-commands, connection-handler) only by RPC host code of the serving copy (design 3.3)",
 			"ground": "i"
+		},
+		"packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts#owners": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap from this copy's own baseline answer promises to their owners; only this module reads it, and a promise never crosses copies"
 		},
 		"packages/coding-agent/src/modes/rpc/compact-admission-reply.ts#requests": {
 			"class": "per-copy-safe",
@@ -9767,10 +9823,6 @@
 		"packages/coding-agent/src/modes/rpc/tool-media-store.ts#outcomes": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/modes/rpc/tool-media-store.ts#reserved": {
-			"class": "per-copy-safe",
-			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
 		"packages/coding-agent/src/modes/rpc/ui-answer-ledger.ts#ledgers": {
 			"class": "per-copy-safe",
