@@ -336,7 +336,7 @@ describe("idle-apply (idle generation completes while still idle)", () => {
 		harness.setMessageRevision(99);
 		harness.sessionManager.appendCompaction(
 			"a boundary committed by another route",
-			harness.sessionManager.getBranch()[0].id,
+			(await harness.sessionManager.getBranch())[0].id,
 			1_000,
 		);
 		await settleIdleContinuation();

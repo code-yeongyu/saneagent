@@ -169,7 +169,7 @@ function hasPreviewChange(file: ApplyPatchPreviewFile): boolean {
 	);
 }
 
-export async function createPatchPreview(cwd: string, hunks: ParsedPatch[]): Promise<ApplyPatchPreview> {
+async function createPatchPreview(cwd: string, hunks: ParsedPatch[]): Promise<ApplyPatchPreview> {
 	const files: ApplyPatchPreviewFile[] = [];
 	for (const hunk of hunks) {
 		try {

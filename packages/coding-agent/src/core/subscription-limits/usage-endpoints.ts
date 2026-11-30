@@ -9,7 +9,7 @@ import type { LimitWindow } from "./limit-windows.ts";
 import { windowLabel } from "./limit-windows.ts";
 
 export const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
-export const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
+const CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 
 export type UsageProvider = "anthropic-subscription" | "chatgpt-subscription";
 
@@ -44,7 +44,7 @@ export const fetchUsageJson: UsageFetch = async (url, headers) => {
 	return await response.json();
 };
 
-export function retryAfterMs(value: string | null, now: number): number | undefined {
+function retryAfterMs(value: string | null, now: number): number | undefined {
 	if (value === null) return undefined;
 	const seconds = Number(value);
 	if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;

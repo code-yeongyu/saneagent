@@ -84,9 +84,9 @@ describe("senpi#3727 request-shape 400 recovers on the same model", () => {
 		expect(providerNativeBlocksSent(harness, 1)).toBeGreaterThan(0);
 		expect(providerNativeBlocksSent(harness, 2)).toBe(0);
 		expect(
-			harness.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === REQUEST_SHAPE_RECOVERY_ENTRY_TYPE),
+			(await harness.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === REQUEST_SHAPE_RECOVERY_ENTRY_TYPE,
+			),
 		).toHaveLength(1);
 	});
 
@@ -123,9 +123,9 @@ describe("senpi#3727 request-shape 400 recovers on the same model", () => {
 
 		// Then: no request-shape recovery runs; the ordinary retry handles it
 		expect(
-			harness.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === REQUEST_SHAPE_RECOVERY_ENTRY_TYPE),
+			(await harness.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === REQUEST_SHAPE_RECOVERY_ENTRY_TYPE,
+			),
 		).toEqual([]);
 		expect(harness.eventsOfType("auto_retry_end").map((event) => event.finalError)).not.toContain(
 			REQUEST_SHAPE_FAILURE_TEXT,

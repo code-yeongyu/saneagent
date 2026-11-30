@@ -5,7 +5,7 @@
  * writing. Closing the harness could flush more entries, so the stop reports `worker_failed` to the
  * server (bounded, so a dead control socket cannot hold the process open) and exits.
  */
-export const OWNERSHIP_LOST_REPORT_TIMEOUT_MS = 1_000;
+const OWNERSHIP_LOST_REPORT_TIMEOUT_MS = 1_000;
 
 export interface OwnershipLossStop {
 	report(message: string): Promise<void>;

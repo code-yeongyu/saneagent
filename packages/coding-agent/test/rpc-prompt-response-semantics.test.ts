@@ -229,45 +229,7 @@ describe("RPC prompt response semantics", () => {
 		rpcIo.lineHandler = undefined;
 	});
 
-	it("emits one failure response when prompt preflight rejects", async () => {
-		const { lineHandler, cleanup } = await startRpcMode({
-			withAuth: false,
-			model: {
-				id: "fake-model",
-				name: "Fake Model",
-				api: "openai-completions",
-				provider: "fake-provider",
-				baseUrl: "https://example.invalid",
-				reasoning: false,
-				input: [],
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: 0,
-				maxTokens: 0,
-			},
-		});
-
-		try {
-			lineHandler(JSON.stringify({ id: "b1", type: "prompt", message: "Hello" }));
-
-			await vi.waitFor(() => {
-				const responses = getPromptResponses(rpcIo.outputLines, "b1");
-				expect(responses).toHaveLength(1);
-				expect(responses[0]).toMatchObject({
-					id: "b1",
-					type: "response",
-					command: "prompt",
-					success: false,
-					error: expect.stringContaining(
-						"No API key found for fake-provider.\n\nUse /login to log into a provider via OAuth or API key. See:",
-					),
-				});
-			});
-		} finally {
-			await cleanup();
-		}
-	});
-
-	// senpi#4411: a turn that cannot start for lack of a model or credentials is refused with a typed code.
+	// senpi#4411: a turn that cannot start for lack of a model or credentials is refused with ONE typed failure.
 	const fakeProviderModel: Model<"openai-completions"> = {
 		id: "fake-model",
 		name: "Fake Model",
@@ -286,7 +248,7 @@ describe("RPC prompt response semantics", () => {
 			arrange: undefined,
 			errorCode: "provider_credentials_missing",
 			errorData: { provider: "fake-provider" },
-			error: "No API key found for fake-provider.",
+			error: "No API key found for fake-provider.\n\nUse /login to log into a provider via OAuth or API key. See:",
 		},
 		{
 			case: "the provider's OAuth credentials could not be refreshed",

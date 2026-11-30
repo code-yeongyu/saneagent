@@ -53,6 +53,7 @@ export default function nestedAgentsMd(pi: ExtensionAPI): void {
 			rootDir: ctx.cwd,
 			cache,
 			sessionKey,
+			...(ctx.instructionScope === undefined ? {} : { scope: ctx.instructionScope }),
 		});
 
 		const errorsRecorded = errorsPerSession.get(sessionKey) === true;

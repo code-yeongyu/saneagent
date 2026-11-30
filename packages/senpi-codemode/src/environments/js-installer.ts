@@ -68,13 +68,13 @@ export function absoluteSpec(spec: string, cwd: string): string {
 	return file === undefined ? absolute : `file:${absolute}`;
 }
 
-export function jsInstallArgv(installer: JsInstaller, root: string, packages: readonly string[]): string[] {
+function jsInstallArgv(installer: JsInstaller, root: string, packages: readonly string[]): string[] {
 	return installer === "bun"
 		? ["add", "--ignore-scripts", "--cwd", root, ...packages]
 		: ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", root, ...packages];
 }
 
-export function jsRemoveArgv(installer: JsInstaller, root: string, name: string): string[] {
+function jsRemoveArgv(installer: JsInstaller, root: string, name: string): string[] {
 	return installer === "bun"
 		? ["remove", "--ignore-scripts", "--cwd", root, name]
 		: ["uninstall", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", root, name];

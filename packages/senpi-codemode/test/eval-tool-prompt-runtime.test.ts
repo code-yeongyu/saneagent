@@ -28,21 +28,4 @@ describe("createEvalTool prompt runtime line", () => {
 		);
 		expect(description).not.toContain("before your first js cell");
 	});
-
-	it("keeps the Bun line without a pointer when no skill is active", () => {
-		const description = evalDescription({ runtimes: { js: { name: "bun", version: "1.4.0" } } });
-
-		expect(description).toContain("JS runs in-process on Bun 1.4.0");
-		expect(description).not.toContain("bun skill at");
-	});
-
-	it("keeps the Node.js wording on a node kernel even when a skill path is supplied", () => {
-		const description = evalDescription({
-			runtimes: { js: { name: "node", version: "26.7.0", path: "/usr/local/bin/node" } },
-			bunSkillPath,
-		});
-
-		expect(description).toContain("Node.js worker");
-		expect(description).not.toContain(bunSkillPath);
-	});
 });

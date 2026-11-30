@@ -77,7 +77,7 @@ function createInvokeBoundaryMatcher(): StreamBoundaryMatcher {
 	};
 }
 
-export function createClosingTagMatcher(tagName: "invoke" | "function_calls"): StreamBoundaryMatcher {
+function createClosingTagMatcher(tagName: "invoke" | "function_calls"): StreamBoundaryMatcher {
 	const closingTag = new RegExp(`^<\\s*\\/\\s*(?:antml:)?${tagName}\\s*>$`);
 	let tagCharacters: string[] | null = null;
 
@@ -106,7 +106,7 @@ export function createClosingTagMatcher(tagName: "invoke" | "function_calls"): S
 	};
 }
 
-export function createTagEndMatcher(): StreamBoundaryMatcher {
+function createTagEndMatcher(): StreamBoundaryMatcher {
 	return {
 		feed(text: string): boolean {
 			return text.includes(">");

@@ -258,7 +258,7 @@ export async function createLiveHost(options: LiveHostOptions): Promise<LivePerm
 				.join("\n"),
 		toolResultIsError: (toolName) => lastToolResult(runtimeHost, toolName).isError,
 		forkLastUserMessage: async () => {
-			const candidates = runtimeHost.session.getUserMessagesForForking();
+			const candidates = await runtimeHost.session.getUserMessagesForForking();
 			const last = candidates.at(-1);
 			if (!last) throw new Error("no user message to fork");
 			await runtimeHost.fork(last.entryId);

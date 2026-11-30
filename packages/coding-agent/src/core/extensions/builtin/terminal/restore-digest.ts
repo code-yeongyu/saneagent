@@ -142,6 +142,12 @@ export function createDigestSlot(): DigestSlot {
 	};
 }
 
+/** What an actionable digest adds for the model: the turn it starts has nobody to ask, so it reports and waits. */
+export const UNATTENDED_RESTORE_REMINDER =
+	"<system-reminder>This turn started by itself after a restart; nobody asked for it. Tell the user what was lost or " +
+	"is still running, then wait for them: in this turn, do not repeat, restart or start any command, file change, " +
+	"message or other call with side effects.</system-reminder>";
+
 /** Returns false (message stays pending) while no model is bound: a turn without one cannot run. */
 export function deliverRestoreDigest(
 	pi: Pick<ExtensionAPI, "sendMessage">,
@@ -151,7 +157,8 @@ export function deliverRestoreDigest(
 	if (ctx?.model === undefined) return false;
 	ctx.ui?.notify(message.content, "info");
 	const actionable = message.details.actionable;
-	pi.sendMessage(message, { triggerTurn: actionable, deliverAs: actionable ? "followUp" : "nextTurn" });
+	const sent = actionable ? { ...message, content: `${message.content}\n\n${UNATTENDED_RESTORE_REMINDER}` } : message;
+	pi.sendMessage(sent, { triggerTurn: actionable, deliverAs: actionable ? "followUp" : "nextTurn" });
 	return true;
 }
 

@@ -41,7 +41,7 @@ it.each(["agent", "run"] as const)(
 			completion: { kind },
 			settleDecision: { decisionId: expect.any(String) },
 		});
-		expect(h.sessionManager.getEntries()).toContainEqual(
+		expect(await h.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({
 				type: "custom",
 				customType: "session-lifecycle",
