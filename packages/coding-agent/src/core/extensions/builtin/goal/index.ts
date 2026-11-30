@@ -283,7 +283,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const goal = await readGoal(goalStoreRef(ctx));
 		if (goal?.status !== "active") return;
 		monitorContinuation.noteContinuationStarted();
-		const trailing = readTrailingGoalContinuations(ctx.sessionManager.getBranch());
+		const trailing = readTrailingGoalContinuations(await ctx.sessionManager.getBranch());
 		await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
 	});
 
