@@ -29,6 +29,7 @@ import type { HoldKind } from "./engine-turn-hold.ts";
 import { MAX_HELD_PEER_DELIVERIES } from "./engine-turn-hold-notices.ts";
 import type { EngineTurnCap } from "./engine-turn-limit.ts";
 import type { CustomMessage } from "./messages.ts";
+import { TurnEpochs, turnEpochArgument } from "./turn-epochs.ts";
 import { type InputTurnMark, markInputTurnOrigin } from "./turn-origin.ts";
 
 export type SessionControlDeliveryMessage = CustomMessage<SessionControlDeliveryDetails>;
@@ -93,8 +94,8 @@ export interface DeliveryStamp {
 type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | (() => boolean);
 
 export class ExternalAdmission {
-	private turnEpochValue = 0;
-	/** The epoch a delivery start was issued at; while no run has begun since, later deliveries join that start. */
+	private readonly epochs = new TurnEpochs();
+	/** The run count a delivery start was issued at; while no run has begun since, later deliveries join that start. */
 	private startIssuedAt: number | undefined;
 	private readonly pending = new Map<string, PendingLane>();
 	private readonly emitted = new Set<string>();
@@ -113,7 +114,7 @@ export class ExternalAdmission {
 	}
 
 	get turnEpoch(): number {
-		return this.turnEpochValue;
+		return this.epochs.current;
 	}
 
 	/** Why admission is closed (a release or a graceful close took the session); `undefined` while it admits. */
@@ -127,7 +128,17 @@ export class ExternalAdmission {
 
 	/** Called when an agent run begins; a steer names the epoch it was meant for. */
 	beginTurn(): void {
-		this.turnEpochValue += 1;
+		this.epochs.begin();
+	}
+
+	/** A gateway promised turn numbers up to `epoch` to queued follow-ups: every other run skips them (omo#15871). */
+	reserveTurnsThrough(epoch: number): void {
+		this.epochs.reserveThrough(turnEpochArgument("epoch", epoch));
+	}
+
+	/** The session issued turn numbers up to `epoch` before this engine started: none is issued again. */
+	restoreTurnEpoch(epoch: number): void {
+		this.epochs.restore(turnEpochArgument("epoch", epoch));
 	}
 
 	/** The terminal whose submitted-but-untaken input holds admissions; `undefined` detaches it (never held). */
@@ -194,7 +205,7 @@ export class ExternalAdmission {
 
 	gate(): SessionAdmissionGate {
 		const editor = this.editorSource?.() ?? { revision: 0 };
-		const base = { editor_revision: editor.revision, turn_epoch: this.turnEpochValue };
+		const base = { editor_revision: editor.revision, turn_epoch: this.epochs.current };
 		if (this.inputHolds.size > 0) return { can_admit: false, hold_reason: "draft", ...base };
 		return editor.hold_reason === undefined
 			? { can_admit: true, ...base }
@@ -211,7 +222,7 @@ export class ExternalAdmission {
 
 	private admitOnce(input: AdmitExternalMessageInput, stamp: DeliveryStamp): ExternalAdmissionAnswer {
 		if (this.closedReason !== undefined) throw new Error(this.closedReason);
-		const turn_epoch = this.turnEpochValue;
+		const turn_epoch = this.epochs.current;
 		const id = input.delivery_id;
 		this.releaseRestored();
 		if (this.pending.has(id) || this.emitted.has(id) || this.failed.has(id)) {
@@ -230,11 +241,20 @@ export class ExternalAdmission {
 			return { kind: "turn_conflict", turn_epoch };
 		}
 		const message = deliveryMessage(input, stamp);
+		// A follow-up a gateway reserved a turn number for opens its own run at that number, or nothing happens and it
+		// waits with its sender: it never joins, queues into or is held by another run (omo#15871).
+		const reserved =
+			input.start_turn_epoch === undefined ? undefined : turnEpochArgument("start_turn_epoch", input.start_turn_epoch);
+		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
 			const cap = holds.length > 0 ? undefined : this.port.cappedBy();
+			if (reserved !== undefined && holds.length > 0) return { kind: "busy", holds: [...holds], turn_epoch };
+			if (reserved !== undefined && cap !== undefined) return { kind: "busy", engine_turn_cap: cap, turn_epoch };
+			if (reserved !== undefined) this.epochs.startAt(reserved);
+			const opens = this.epochs.next;
 			this.pending.set(id, holds.length > 0 ? "held" : cap === undefined ? "start" : "capped");
-			this.startIssuedAt = turn_epoch;
+			this.startIssuedAt = this.epochs.begun;
 			// A start that settles without writing the entry left it queued for later (the runtime's
 			// admission-retention path): from then on it is held like any queued delivery.
 			void this.port.start(message).finally(() => {
@@ -246,7 +266,7 @@ export class ExternalAdmission {
 			// A capped start is recorded without a turn: the sender is told which cap stopped it (senpi#7138).
 			if (cap !== undefined) return { kind: "held", engine_turn_cap: cap, turn_epoch, ...this.position(id) };
 			// The start is not awaited: its run raises the epoch when it begins, so the answer names that run (senpi#7478).
-			return { kind: "started", turn_epoch: turn_epoch + 1 };
+			return { kind: "started", turn_epoch: opens };
 		}
 		// Input meant to start a turn that finds a delivery start whose run has not begun joins that start, as a prompt
 		// joins a pending prompt start: the run takes the steering queue before its first provider request (omo#14972).
@@ -351,8 +371,8 @@ export class ExternalAdmission {
 
 	/** The turn a delivery start that has not begun its run will open; `undefined` when no such start is pending. */
 	private pendingStartTurn(): number | undefined {
-		if (this.startIssuedAt !== this.turnEpochValue) return undefined;
-		for (const lane of this.pending.values()) if (lane === "start") return this.turnEpochValue + 1;
+		if (this.startIssuedAt !== this.epochs.begun) return undefined;
+		for (const lane of this.pending.values()) if (lane === "start") return this.epochs.next;
 		return undefined;
 	}
 
