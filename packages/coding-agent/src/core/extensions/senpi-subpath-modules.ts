@@ -1,6 +1,7 @@
 import * as config from "../../config.ts";
 import * as cliRouting from "../../contracts/cli-routing.ts";
 import * as hostLaunch from "../../contracts/host-launch.ts";
+import * as hostShutdownReason from "../../contracts/host-shutdown-reason.ts";
 import * as credentialAccounts from "../../contracts/credential-accounts.ts";
 import * as extensionHost from "../../contracts/extension-host.ts";
 import * as hookState from "../../contracts/hook-state.ts";
@@ -44,6 +45,7 @@ export const SENPI_SUBPATH_MODULES: Record<string, Record<string, unknown>> = {
 	"@code-yeongyu/senpi/hook-state": hookState,
 	"@code-yeongyu/senpi/host-launch": hostLaunch,
 	"@code-yeongyu/senpi/host-probe": hostProbe,
+	"@code-yeongyu/senpi/host-shutdown-reason": hostShutdownReason,
 	"@code-yeongyu/senpi/kill-guard": killGuard,
 	"@code-yeongyu/senpi/mcp-env-grants": mcpEnvGrants,
 	"@code-yeongyu/senpi/mcp": mcp,
