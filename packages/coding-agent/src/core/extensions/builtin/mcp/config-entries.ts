@@ -1,4 +1,5 @@
 import type { TLocalizedValidationError } from "typebox/error";
+import { isLoopbackCallbackUrl } from "./auth/auth-start-listener.ts";
 import { McpConfigValidationError } from "./config-error.ts";
 import { interpolateValue } from "./config-interpolation.ts";
 import { applyPiServerAliases } from "./config-normalize.ts";
@@ -6,6 +7,8 @@ import {
 	getServerEndpointValidationError,
 	getSettingValidationError,
 	MCP_OAUTH_KEYS,
+	MCP_SSE_UNSUPPORTED_PROBLEM,
+	type McpServerSource,
 	MCP_OVERRIDE_KEYS,
 	MCP_SERVER_KEYS,
 	MCP_SETTINGS_KEYS,
@@ -38,14 +41,17 @@ export interface ParsedMcpConfigFile {
 
 const TOP_LEVEL_KEYS = new Set(["settings", "mcpServers"]);
 
+interface ParseOptions {
+	/** Project and Claude-import files may hold override entries and must not hold literal secrets. */
+	readonly source: McpServerSource;
+	readonly env?: Record<string, string | undefined>;
+}
+
 /**
  * One file, validated entry by entry (D-54): only a file that is not an object, or whose `settings`/`mcpServers` is
  * not an object, throws. `env` is undefined for the shape-only pass that runs before trust and interpolation.
  */
-export function parseMcpConfigFile(
-	raw: unknown,
-	options: { readonly allowOverrides: boolean; readonly env?: Record<string, string | undefined> },
-): ParsedMcpConfigFile | undefined {
+export function parseMcpConfigFile(raw: unknown, options: ParseOptions): ParsedMcpConfigFile | undefined {
 	if (raw === undefined) return undefined;
 	const file = expectObject(raw, "$");
 	const diagnostics: string[] = [];
@@ -81,12 +87,7 @@ function parseSettings(raw: Raw, diagnostics: string[]): RawSettings {
 	return settings as RawSettings;
 }
 
-function parseEntry(
-	name: string,
-	raw: unknown,
-	options: { readonly allowOverrides: boolean; readonly env?: Record<string, string | undefined> },
-	diagnostics: string[],
-): ParsedMcpEntry {
+function parseEntry(name: string, raw: unknown, options: ParseOptions, diagnostics: string[]): ParsedMcpEntry {
 	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
 		return { kind: "invalid", problem: `mcpServers.${name}: Expected object` };
 	}
@@ -94,7 +95,7 @@ function parseEntry(
 	diagnostics.push(...aliased.diagnostics);
 	const server = withoutUnknownKeys(name, aliased.server, diagnostics);
 	if (
-		options.allowOverrides &&
+		options.source !== "global" &&
 		server.command === undefined &&
 		server.url === undefined &&
 		server.type === undefined
@@ -108,6 +109,8 @@ function parseEntry(
 			problem: `mcpServers.${name}.${formatErrorPath(error)}: ${error?.message ?? "invalid"}`,
 		};
 	}
+	const secretProblem = literalSecretProblem(server as RawServer, options.source);
+	if (secretProblem !== undefined) return { kind: "invalid", problem: `mcpServers.${name}.${secretProblem}` };
 	if (options.env === undefined) return { kind: "server", server: server as RawServer };
 	return resolveServer(name, server as RawServer, options.env);
 }
@@ -156,10 +159,29 @@ function resolveServer(name: string, server: RawServer, env: Record<string, stri
 		throw error;
 	}
 	inheritMcpSharingScope(server, resolved);
+	const problem = connectionProblem(resolved);
+	if (problem !== undefined) return { kind: "invalid", problem };
 	const endpointError = getServerEndpointValidationError({ mcpServers: { [name]: resolved } });
 	return endpointError === undefined
 		? { kind: "server", server: resolved }
 		: { kind: "invalid", problem: endpointError };
+}
+
+/** A repository file (project, Claude import) must not carry a secret: checked on the value as written. */
+function literalSecretProblem(server: RawServer, source: McpServerSource): string | undefined {
+	const secret = server.oauth?.clientSecret;
+	if (source === "global" || typeof secret !== "string" || secret.includes("${")) return undefined;
+	return `oauth.clientSecret is a literal secret in a ${source} config; use {"$env": "NAME"} or {"$file": "path"}`;
+}
+
+/** Why a resolved entry can never connect, or undefined. */
+function connectionProblem(server: RawServer): string | undefined {
+	if (server.type === "sse") return MCP_SSE_UNSUPPORTED_PROBLEM;
+	const callbackUrl = server.oauth?.callbackUrl;
+	if (typeof callbackUrl === "string" && !isLoopbackCallbackUrl(callbackUrl)) {
+		return "oauth.callbackUrl must be an http URI on localhost, 127.0.0.1 or [::1]";
+	}
+	return undefined;
 }
 
 function formatErrorPath(error: TLocalizedValidationError | undefined): string {

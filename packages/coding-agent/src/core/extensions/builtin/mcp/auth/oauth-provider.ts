@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { McpLogger } from "../log.ts";
 import { fingerprintSecret } from "../log.ts";
+import { selectClient } from "./client-selection.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import {
 	freezeGrantAttribution,
@@ -43,7 +44,11 @@ export interface McpOAuthProviderOptions {
 	requireRegisteredRedirect?: boolean;
 	scopes?: string[];
 	clientId?: string;
+	/** Resolved `oauth.clientSecret`: sent to the token endpoint, never stored. */
+	clientSecret?: string;
 	clientMetadataUrl?: string;
+	/** `oauth.clientRegistration`: which kinds of client a flow may use when no `clientId` is configured. */
+	clientRegistration?: "auto" | "cimd" | "dcr";
 	logger?: McpLogger;
 	onRedirect?: (url: URL) => void | Promise<void>;
 }
@@ -73,8 +78,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		return this.#options.redirectUrl;
 	}
 
+	// Read by the SDK, which uses it only when the authorization server advertises metadata-document support.
 	get clientMetadataUrl(): string | undefined {
-		return this.#options.clientMetadataUrl;
+		return this.#options.clientRegistration === "dcr" ? undefined : this.#options.clientMetadataUrl;
 	}
 
 	get clientMetadata(): OAuthClientMetadata & { application_type?: "native" | "web" } {
@@ -111,13 +117,21 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	clientInformation(): OAuthClientInformationMixed | undefined {
-		if (this.#options.clientId !== undefined) return { client_id: this.#options.clientId };
-		if (this.#options.clientMetadataUrl !== undefined) return { client_id: this.#options.clientMetadataUrl };
-		this.#selectedClient = registrationForFlow(this.#store.read(), this.#options);
-		return this.#selectedClient;
+		const selected = selectClient({
+			...this.#options,
+			serverName: this.serverName,
+			metadata: this.discoveryState()?.authorizationServerMetadata,
+			stored: registrationForFlow(this.#store.read(), this.#options),
+			documentUrl: this.clientMetadataUrl,
+		});
+		if (selected.kind === "registration") this.#selectedClient = selected.client;
+		return selected.client;
 	}
 
-	async saveClientInformation(info: OAuthClientInformationFull): Promise<void> {
+	async saveClientInformation(full: OAuthClientInformationFull): Promise<void> {
+		// The SDK re-saves a configured client stamped with its issuer; its secret stays in the config.
+		const { client_secret: _secret, ...withoutSecret } = full;
+		const info = this.#options.clientSecret === undefined ? full : withoutSecret;
 		const discovery = this.discoveryState();
 		const issuer =
 			discovery === undefined

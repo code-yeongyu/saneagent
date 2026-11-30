@@ -27,13 +27,13 @@ export interface ServerAuthPlan {
 	refresh?: McpRefreshManager;
 }
 
-// OAuth autodetect (#158): headers or an explicit non-oauth `auth` disable it so
-// API-key servers never trigger DCR/discovery.
+// OAuth autodetect (#158): an Authorization header, a bearer token or an explicit non-oauth `auth` disable it so
+// API-key servers never trigger DCR/discovery. Any other header (a tenant, a version) leaves OAuth on.
 export function resolveAuthMode(config: McpServerDeclaredConfig): ServerAuthMode {
 	if (config.auth === "oauth") return "oauth";
 	if (config.auth === false) return "none";
 	if (config.auth === "bearer" || config.bearerTokenEnv !== undefined) return "bearer";
-	if (config.headers !== undefined && Object.keys(config.headers).length > 0) return "none";
+	if (Object.keys(config.headers ?? {}).some((name) => name.toLowerCase() === "authorization")) return "none";
 	if (config.type === "http" && typeof config.url === "string" && config.url.length > 0) return "oauth";
 	return "none";
 }
@@ -42,6 +42,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 	const mode = resolveAuthMode(deps.config);
 	if (mode !== "oauth") return { mode };
 	const serverUrl = deps.config.url ?? "";
+	const clientSecret = deps.config.oauth?.clientSecret;
 	const store = new McpTokenStore({ agentDir: deps.agentDir, serverName: deps.serverName, serverUrl });
 	const provider = new McpOAuthProvider({
 		serverName: deps.serverName,
@@ -56,7 +57,10 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		requireRegisteredRedirect: deps.redirectUrl !== undefined,
 		scopes: deps.config.oauth?.scopes,
 		clientId: deps.config.oauth?.clientId,
+		// A reference object is resolved by the connection generation or the auth command before it gets here.
+		clientSecret: typeof clientSecret === "string" ? clientSecret : undefined,
 		clientMetadataUrl: deps.config.oauth?.clientMetadataUrl,
+		clientRegistration: deps.config.oauth?.clientRegistration,
 		logger: deps.logger,
 		onRedirect: deps.onRedirect,
 	});
@@ -76,6 +80,12 @@ export function detectLiteralBearerWarnings(serverName: string, config: McpServe
 				`MCP server ${serverName} header '${header}' appears to contain a literal secret (fp ${fingerprintSecret(value)}); use \${ENV_VAR} so the token stays out of the config file.`,
 			);
 		}
+	}
+	const secret = config.oauth?.clientSecret;
+	if (typeof secret === "string" && !secret.includes("${")) {
+		warnings.push(
+			`MCP server ${serverName} oauth.clientSecret is a literal secret (fp ${fingerprintSecret(secret)}); use {"$env": "NAME"} or {"$file": "path"} so it stays out of the config file.`,
+		);
 	}
 	return warnings;
 }

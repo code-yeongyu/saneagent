@@ -16,6 +16,9 @@ const LogLevelSchema = Type.Union([
 const OAuthSchema = Type.Object(
 	{
 		clientId: Type.Optional(Type.String()),
+		clientSecret: Type.Optional(ConfigValueSchema),
+		clientRegistration: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("cimd"), Type.Literal("dcr")])),
+		callbackUrl: Type.Optional(Type.String()),
 		callbackPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65_535 })),
 		scopes: Type.Optional(Type.Array(Type.String())),
 		clientMetadataUrl: Type.Optional(Type.String()),
@@ -101,11 +104,14 @@ export type McpServerDeclaredConfig = Omit<Static<typeof ServerSchema>, "type"> 
 	logLevel: Static<typeof LogLevelSchema>;
 };
 /** One connection generation's snapshot: every reference replaced by the text it resolved to. */
-export type McpServerConfig = Omit<McpServerDeclaredConfig, "args" | "env" | "headers"> & {
+export type McpServerConfig = Omit<McpServerDeclaredConfig, "args" | "env" | "headers" | "oauth"> & {
 	args: string[];
 	env?: Record<string, string>;
 	headers?: Record<string, string>;
+	oauth?: McpOAuthConfig;
 };
+/** The `oauth` block with `clientSecret` resolved to its text. */
+export type McpOAuthConfig = Omit<Static<typeof OAuthSchema>, "clientSecret"> & { clientSecret?: string };
 /** Public raw type for extension-declared MCP servers. */
 export type McpServerDeclaration = Static<typeof ServerSchema>;
 export type McpSettings = Required<Pick<Static<typeof SettingsSchema>, "toolPrefix">> &

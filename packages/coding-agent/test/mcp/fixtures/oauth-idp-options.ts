@@ -18,6 +18,21 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
+	/**
+	 * `--require-client-secret-basic=id:secret` or `--require-client-secret-post=id:secret`: the token endpoint answers
+	 * 401 invalid_client unless the client authenticates that way, and the metadata lists only that method.
+	 */
+	readonly clientSecret?: {
+		readonly method: "client_secret_basic" | "client_secret_post";
+		readonly id: string;
+		readonly secret: string;
+	};
+	/** `scopes_supported` in the protected resource metadata (omitted when unset). */
+	readonly prmScopes?: string[];
+	/** Replaces the authorization server metadata `scopes_supported`. */
+	readonly asScopes?: string[];
+	/** No discovery documents: every /.well-known path answers 404 and the 401 names no resource metadata. */
+	readonly noDiscovery: boolean;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -36,7 +51,27 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
+		clientSecret: parseClientSecret(argv),
+		prmScopes: valueOf(argv, "--prm-scopes")?.split(","),
+		asScopes: valueOf(argv, "--as-scopes")?.split(","),
+		noDiscovery: argv.includes("--no-discovery"),
 	};
+}
+
+function parseClientSecret(argv: string[]): IdpOptions["clientSecret"] {
+	for (const method of ["client_secret_basic", "client_secret_post"] as const) {
+		const prefix = `--require-${method.replaceAll("_", "-")}=`;
+		const value = argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+		if (value === undefined) continue;
+		const split = value.indexOf(":");
+		return { method, id: value.slice(0, split), secret: value.slice(split + 1) };
+	}
+	return undefined;
+}
+
+function valueOf(argv: string[], flag: string): string | undefined {
+	const index = argv.indexOf(flag);
+	return index < 0 ? undefined : argv[index + 1];
 }
 
 function parseIssMode(argv: string[]): IdpOptions["iss"] {

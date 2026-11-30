@@ -14,7 +14,6 @@ import { rememberMcpReferenceOrigins } from "./config-references.ts";
 import {
 	defaultSettings,
 	type LoadMcpConfigOptions,
-	MCP_SSE_UNSUPPORTED_PROBLEM,
 	type McpServerSource,
 	type McpSettings,
 	type RawConfig,
@@ -48,11 +47,9 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 	const globalPath = join(agentDir, "mcp.json");
 	const projectPath = join(options.cwd, CONFIG_DIR_NAME, "mcp.json");
 	const claudePath = join(options.cwd, ".mcp.json");
-	const globalFile = readTrustedFile(globalPath, env, readConfigJson(globalPath, true).raw, false);
+	const globalFile = readTrustedFile(globalPath, env, readConfigJson(globalPath, true).raw, "global");
 	const projectRead = readConfigJson(projectPath, options.projectTrusted);
-	const projectShape = options.projectTrusted
-		? parseMcpConfigFile(projectRead.raw, { allowOverrides: true })
-		: undefined;
+	const projectShape = options.projectTrusted ? parseMcpConfigFile(projectRead.raw, { source: "project" }) : undefined;
 	const shouldImportClaude = mergeSettings([globalFile, projectShape]).importConfigs?.includes("claude") === true;
 	const claudeRead = shouldImportClaude ? readConfigJson(claudePath, options.projectTrusted) : { raw: undefined };
 	const sources = [
@@ -60,7 +57,7 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 		{
 			file:
 				options.projectTrusted && shouldImportClaude
-					? readTrustedFile(claudePath, env, claudeRead.raw, true)
+					? readTrustedFile(claudePath, env, claudeRead.raw, "claude")
 					: undefined,
 			path: claudePath,
 			raw: claudeRead.raw,
@@ -68,7 +65,7 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 			trusted: options.projectTrusted,
 		},
 		{
-			file: options.projectTrusted ? readTrustedFile(projectPath, env, projectRead.raw, true) : undefined,
+			file: options.projectTrusted ? readTrustedFile(projectPath, env, projectRead.raw, "project") : undefined,
 			path: projectPath,
 			raw: projectRead.raw,
 			source: "project" as const,
@@ -111,9 +108,9 @@ function readTrustedFile(
 	path: string,
 	env: Record<string, string | undefined>,
 	raw: unknown,
-	allowOverrides: boolean,
+	source: McpServerSource,
 ): ParsedMcpConfigFile | undefined {
-	const file = parseMcpConfigFile(raw, { allowOverrides, env });
+	const file = parseMcpConfigFile(raw, { source, env });
 	const servers: NonNullable<RawConfig["mcpServers"]> = {};
 	for (const [name, entry] of Object.entries(file?.entries ?? {}))
 		if (entry.kind === "server") servers[name] = entry.server;
@@ -126,7 +123,7 @@ function readTrustedFile(
  * a candidate is checked with the loader's own steps before anything writes it (senpi#6485).
  */
 export function assertLoadableMcpConfig(raw: unknown, _path: string, env = trustedEnv): void {
-	parseMcpConfigFile(raw, { allowOverrides: true, env });
+	parseMcpConfigFile(raw, { source: "project", env });
 }
 
 function readConfigJson(path: string, trusted: boolean): JsonReadResult {
@@ -164,10 +161,6 @@ function addTrustedServers(
 			continue;
 		}
 		const server = entry.server;
-		if (server.type === "sse") {
-			addInvalidServer(result, { name, ...origin, problem: MCP_SSE_UNSUPPORTED_PROBLEM });
-			continue;
-		}
 		const config = normalizeServer(server);
 		inheritMcpSharingScope(server, config);
 		result.servers[name] = {
@@ -236,8 +229,12 @@ function addUntrustedServers(
 }
 
 function readServerNames(raw: unknown): string[] {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+	return Object.keys(readDeclaredServers(raw));
+}
+
+function readDeclaredServers(raw: unknown): Readonly<Record<string, unknown>> {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
 	const servers = (raw as { mcpServers?: unknown }).mcpServers;
-	if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return [];
-	return Object.keys(servers);
+	if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return {};
+	return servers as Record<string, unknown>;
 }
