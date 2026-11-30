@@ -248,14 +248,14 @@ describe("release_session and live background work (senpi#6499)", () => {
 		const { rig, sessionId, sessionPath, turn } = await quietSession("background", idleHandler);
 		await using _rig = rig;
 		turn().setWakeSource("terminal-background-sessions", 1);
-		const before = entryKinds(sessionPath);
+		const before = await entryKinds(sessionPath);
 
 		expect(await release(rig, sessionId)).toMatchObject({
 			success: false,
 			error: "session_busy",
 			errorData: { attachments: 0, busy: ["background"], background: ["terminal-background-sessions"] },
 		});
-		expect(entryKinds(sessionPath)).toEqual(before);
+		expect(await entryKinds(sessionPath)).toEqual(before);
 	});
 
 	it("with interrupt, releases and names the background work it ended in the answer and the entry", async () => {
@@ -267,9 +267,9 @@ describe("release_session and live background work (senpi#6499)", () => {
 			success: true,
 			data: { released: true, ended: { background: ["terminal-monitors"] } },
 		});
-		const sealed = SessionManager.open(sessionPath)
-			.getEntries()
-			.find((entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE);
+		const sealed = (await SessionManager.open(sessionPath).getEntries()).find(
+			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
+		);
 		expect(sealed).toMatchObject({ data: { interrupted: true, ended_background: ["terminal-monitors"] } });
 	});
 
