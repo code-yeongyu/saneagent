@@ -38,6 +38,7 @@ import {
 	createGenerationDirectory,
 	generationPaths,
 	HOST_DAEMON_LAYOUT,
+	type HostDaemonDirectory,
 	type HostDaemonPaths,
 	type HostGenerationPaths,
 	sameEndpoint,
@@ -81,7 +82,7 @@ export interface RegisteredHost {
  * The generation the pointer names, or nothing. A pointer without a readable generation record
  * describes no process, so it authorizes nothing - the next ensure overwrites it.
  */
-export async function readHostRegistration(paths: HostDaemonPaths): Promise<RegisteredHost | undefined> {
+export async function readHostRegistration(paths: HostDaemonDirectory): Promise<RegisteredHost | undefined> {
 	const pointer = parseJson(await readFileOrUndefined(paths.pointerFile));
 	if (!pointer || typeof pointer.instance_id !== "string") return undefined;
 	return readGenerationRegistration(paths, pointer.instance_id);
@@ -93,7 +94,7 @@ export async function readHostRegistration(paths: HostDaemonPaths): Promise<Regi
  * still decides whether it names a live process serving this endpoint.
  */
 export async function readGenerationRegistration(
-	paths: HostDaemonPaths,
+	paths: HostDaemonDirectory,
 	instanceId: string,
 ): Promise<RegisteredHost | undefined> {
 	const text = await readFileOrUndefined(generationPaths(paths, instanceId).pidFile);
