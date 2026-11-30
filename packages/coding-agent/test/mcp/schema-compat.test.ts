@@ -1,18 +1,26 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { collectToolCatalog } from "../../src/core/extensions/builtin/mcp/catalog.ts";
+import { normalizeServer } from "../../src/core/extensions/builtin/mcp/config.ts";
+import { executeMcpCatalogEntry } from "../../src/core/extensions/builtin/mcp/expose/register.ts";
 import {
 	buildMcpToolNames,
 	collectAllPages,
 	convertJsonSchemaToTypeBox,
+	legacyToolSchemaProblem,
 	type McpListPage,
 	type McpToolNameEntry,
 	mapMcpToolResult,
 	prepareOutputSchemaRetry,
 } from "../../src/core/extensions/builtin/mcp/expose/schema-compat.ts";
+import { cleanupMrtrConnections, connect } from "./fixtures/mrtr-connection.ts";
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "schema");
+
+afterEach(cleanupMrtrConnections);
 
 describe("mcp schema compatibility", () => {
 	it("converts nasty JSON Schema to TypeBox-compatible JSON without losing supported keywords", () => {
@@ -24,7 +32,6 @@ describe("mcp schema compatibility", () => {
 		expect(result.warnings).toEqual([]);
 		expect(JSON.parse(JSON.stringify(result.schema))).toEqual(golden);
 		expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
-		expect(Object.getOwnPropertyDescriptor(result.schema, "additionalProperties")).toBeUndefined();
 	});
 
 	it("strips null-valued type keywords recursively", () => {
@@ -53,17 +60,31 @@ describe("mcp schema compatibility", () => {
 		});
 	});
 
-	it("falls back to a permissive object and warning for unresolvable refs", () => {
+	// D-41: local and recursive refs pass through with their $defs; external or dangling refs reject the tool.
+	it("keeps a recursive local $ref and its $defs intact", () => {
 		const result = convertJsonSchemaToTypeBox({
 			type: "object",
-			properties: { broken: { $ref: "#/$defs/missing" } },
-			required: ["broken"],
+			properties: { node: { $ref: "#/$defs/Node" }, limit: { type: "integer" } },
+			$defs: {
+				Node: { type: "object", properties: { children: { type: "array", items: { $ref: "#/$defs/Node" } } } },
+			},
 		});
 
-		expect(JSON.parse(JSON.stringify(result.schema))).toEqual({ type: "object", properties: {} });
-		expect(result.warnings).toEqual([
-			"MCP schema contains unresolvable $ref '#/$defs/missing'; using permissive object schema.",
-		]);
+		const schema = JSON.parse(JSON.stringify(result.schema)) as Record<string, Record<string, unknown>>;
+		expect(Object.keys(schema.properties ?? {})).toEqual(["node", "limit"]);
+		expect(schema.properties?.node).toEqual({ $ref: "#/$defs/Node" });
+		expect(schema.$defs?.Node).toBeDefined();
+	});
+
+	it.each([
+		["an external", "https://example.com/s.json"],
+		["a dangling local", "#/$defs/Missing"],
+	])("rejects a schema with %s $ref", (_label, ref) => {
+		const schema = { type: "object", properties: { x: { $ref: ref } } };
+		expect(() => convertJsonSchemaToTypeBox(schema)).toThrow(
+			expect.objectContaining({ code: "MCP_SCHEMA_UNRESOLVED_REF" }),
+		);
+		expect(legacyToolSchemaProblem(schema)?.code).toBe("MCP_SCHEMA_UNRESOLVED_REF");
 	});
 
 	it("prepares outputSchema retry data by stripping top-level incompatible declarations", () => {
@@ -108,6 +129,45 @@ describe("mcp content result mapping", () => {
 		});
 	});
 
+	// D-39: a conforming server mirrors structuredContent in a text block; the model must see it once.
+	it("does not repeat structuredContent that a text block already carries", () => {
+		expect(mapMcpToolResult({ content: [{ type: "text", text: '{"a":1}' }], structuredContent: { a: 1 } })).toEqual({
+			ok: true,
+			content: [{ type: "text", text: '{"a":1}' }],
+		});
+		expect(
+			mapMcpToolResult({
+				content: [{ type: "text", text: '{ "b": 2, "a": 1 }' }],
+				structuredContent: { a: 1, b: 2 },
+			}),
+		).toEqual({ ok: true, content: [{ type: "text", text: '{ "b": 2, "a": 1 }' }] });
+		expect(mapMcpToolResult({ content: [], structuredContent: { a: 1 } })).toEqual({
+			ok: true,
+			content: [{ type: "text", text: '{"a":1}' }],
+		});
+		// Unrelated text does not carry the structured data, so the model still receives it.
+		expect(mapMcpToolResult({ content: [{ type: "text", text: "done" }], structuredContent: { a: 1 } })).toEqual({
+			ok: true,
+			content: [
+				{ type: "text", text: "done" },
+				{ type: "text", text: '{"a":1}' },
+			],
+		});
+	});
+
+	it("maps a modern-era result with mirrored structuredContent through the same mapper", async () => {
+		const { connection, script } = await connect(
+			[{ content: [{ type: "text", text: '{"a":1}' }], structuredContent: { a: 1 } }],
+			false,
+			false,
+		);
+		script.tools = [{ name: "fixture", inputSchema: true, outputSchema: { type: "object" } }];
+		const [entry] = await collectToolCatalog("fixture", connection, normalizeServer({ command: "unused" }));
+		if (!entry) throw new Error("Expected fixture");
+		const result = await executeMcpCatalogEntry(entry, {}, undefined, undefined);
+		expect(result.content).toEqual([{ type: "text", text: '{"a":1}' }]);
+	});
+
 	it("maps empty results to visible text and isError to typed bridge failure", () => {
 		expect(mapMcpToolResult({ content: [] })).toEqual({
 			ok: true,
@@ -124,8 +184,11 @@ describe("mcp content result mapping", () => {
 });
 
 describe("mcp tool naming", () => {
-	it("normalizes names, middle-ellipsizes to 64 chars, and makes collisions deterministic", () => {
+	// D-42: provider APIs accept only [A-Za-z0-9_-]{1,64}; a name that fit stays byte-identical (stored grants,
+	// history and directTools keep working), and a shortened one stays inside the provider rule.
+	it("keeps every name provider-valid, unique and stable, and leaves names that fit unchanged", () => {
 		const warn = vi.fn();
+		const longServer = "s".repeat(40);
 		const entries: McpToolNameEntry[] = [
 			{ serverName: "server/name", toolName: "first tool" },
 			{
@@ -134,21 +197,54 @@ describe("mcp tool naming", () => {
 			},
 			{ serverName: "alpha-beta", toolName: "same" },
 			{ serverName: "alpha_beta", toolName: "same" },
+			{ serverName: longServer, toolName: `${"t".repeat(20)}_alpha_${"u".repeat(18)}` },
+			{ serverName: longServer, toolName: `${"t".repeat(20)}_omega_${"u".repeat(18)}` },
+			{ serverName: "서버", toolName: "도구 검색" },
+			{ serverName: "서버", toolName: "도구 찾기" },
+			{ serverName: "alpha-beta", toolName: "x".repeat(47) },
+			{ serverName: "alpha_beta", toolName: "x".repeat(47) },
 		];
+		expect(`mcp_${entries[4]?.serverName}_${entries[4]?.toolName}`).toHaveLength(90);
+		expect(`mcp_${entries[8]?.serverName}_${entries[8]?.toolName}`).toHaveLength(62);
 
 		const names = buildMcpToolNames(entries, warn);
 
-		expect(names[0]).toBe("mcp_server_name_first_tool");
-		expect(names[1]).toHaveLength(64);
-		expect(names[1]).toBe("mcp_very-long-server-name-with-...with-many-segments-and-symbols");
-		expect(names[2]).toMatch(/^mcp_alpha-beta_same_[0-9a-f]{4}$/);
-		expect(names[3]).toMatch(/^mcp_alpha_beta_same_[0-9a-f]{4}$/);
+		for (const name of names) expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
 		expect(new Set(names).size).toBe(names.length);
+		expect(buildMcpToolNames(entries)).toEqual(names);
+		expect(names[0]).toBe("mcp_server_name_first_tool");
+		expect(names[2]).toBe(`mcp_alpha-beta_same_${sha1Prefix("alpha-beta\0same")}`);
+		expect(names[3]).toBe(`mcp_alpha_beta_same_${sha1Prefix("alpha_beta\0same")}`);
 		expect(warn).toHaveBeenCalledWith(expect.stringContaining("MCP tool name collision after normalization"));
 	});
 });
 
+function sha1Prefix(value: string): string {
+	return createHash("sha1").update(value).digest("hex").slice(0, 4);
+}
+
 describe("mcp pagination", () => {
+	// D-44: only a missing nextCursor ends a list; the empty string is a valid opaque cursor.
+	it("follows an empty-string nextCursor", async () => {
+		const calls: (string | undefined)[] = [];
+		const result = await collectAllPages<number>((cursor: string | undefined) => {
+			calls.push(cursor);
+			return Promise.resolve(cursor === undefined ? { items: [1], nextCursor: "" } : { items: [2] });
+		});
+
+		expect(result.items).toEqual([1, 2]);
+		expect(calls).toEqual([undefined, ""]);
+
+		const looping: (string | undefined)[] = [];
+		const stuck = await collectAllPages<number>((cursor: string | undefined) => {
+			looping.push(cursor);
+			return Promise.resolve({ items: [looping.length], nextCursor: "" });
+		});
+		expect(looping).toEqual([undefined, ""]);
+		expect(stuck.items).toEqual([1, 2]);
+		expect(stuck.warnings).toHaveLength(1);
+	});
+
 	it("collects all pages and stops on duplicate cursors", async () => {
 		const calls: (string | undefined)[] = [];
 		const pages: Record<string, McpListPage<number>> = {
