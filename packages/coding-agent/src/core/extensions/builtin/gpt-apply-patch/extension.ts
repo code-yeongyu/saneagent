@@ -133,7 +133,9 @@ export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		// The active list can survive a reload, but apply_patch can also be activated without a swap.
-		const swap = (await ctx.sessionManager.getEntries()).findLast((entry) => entry.type === "custom" && entry.customType === EDIT_TOOL_SWAP_ENTRY);
+		const swap = (await ctx.sessionManager.getEntries()).findLast(
+			(entry) => entry.type === "custom" && entry.customType === EDIT_TOOL_SWAP_ENTRY,
+		);
 		const names = swap?.type === "custom" ? swap.data : undefined;
 		state.removedEditToolNames = Array.isArray(names)
 			? names.filter((name): name is string => typeof name === "string" && EDIT_TOOL_NAMES.has(name))
