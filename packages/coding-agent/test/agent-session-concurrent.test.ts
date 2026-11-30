@@ -77,6 +77,7 @@ type TestExtensionRunner = {
 		systemPromptOptions: BuildSystemPromptOptions,
 	) => Promise<undefined>;
 	invalidate: (message?: string) => void;
+	whenRetired: () => Promise<void>;
 };
 
 function installTestExtensionRunner(session: AgentSession, runner: TestExtensionRunner): void {
@@ -470,6 +471,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 
@@ -594,6 +596,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 
