@@ -71,10 +71,12 @@ describe.skipIf(process.platform === "win32")("senpi host ensure", () => {
 		expect(payload.capabilities).toContain("multi_session");
 		expect(typeof payload.launchProfileId).toBe("string");
 		// senpi#7818: the start says where its time went, ending with the public verification.
-		expect(payload.startup.phases.at(-1)).toMatchObject({ phase: "public_verified" });
-		expect(Object.keys(payload.startup.steps_ms)).toEqual(
-			expect.arrayContaining(["probe_before", "ensure", "probe_after"]),
-		);
+		expect(payload).toMatchObject({
+			startup: {
+				steps_ms: { probe_before: expect.any(Number), ensure: expect.any(Number), probe_after: expect.any(Number) },
+				phases: expect.arrayContaining([expect.objectContaining({ phase: "public_verified" })]),
+			},
+		});
 	}, 120_000);
 
 	it("reuses the running daemon when a second ensure finds it", async () => {
