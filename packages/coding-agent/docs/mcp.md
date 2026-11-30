@@ -211,8 +211,22 @@ that stay active while the rest goes behind `tool_search`. Default: none.
 [Exposure tiers](#exposure-tiers). `auto` never selects `proxy`.
 
 ### `logLevel`
-Minimum RFC-5424 level (`debug`…`emergency`) for the server's
-`notifications/message` log stream. Default: record everything (rate-capped).
+RFC-5424 level (`debug`…`emergency`) for the server's `notifications/message`
+log stream. Default `"info"`. Messages below the level are not recorded
+(rate-capped at 10/s). When the server declares the `logging` capability, senpi
+also asks it for this level: legacy connections send `logging/setLevel` once
+after each connect.
+
+### Tool names
+Server tools register as `<toolPrefix>_<server>_<tool>`, with every character
+outside `A-Z a-z 0-9 _ -` replaced by `_`. A name longer than 64 characters
+keeps its first 55 characters and ends with `_` plus 8 hex characters of a hash
+of the server and tool names, so every name stays inside the provider tool-name
+rules. Names that fit are never changed. A tool registered earlier under a
+shortened name containing `...` keeps its promotions from session history and
+its exact-name permission rules; a call under the old name is told the new one.
+`includeTools`, `excludeTools` and `directTools` match server-side tool names
+and are unaffected.
 
 ### Reference objects
 
@@ -534,12 +548,34 @@ above.
 
 ## Resources and prompts
 
-MCP 2026-07-28 tool schemas use JSON Schema 2020-12 by default. Explicit
-2020-12 declarations are supported; other dialect declarations produce
+MCP 2026-07-28 tool schemas use JSON Schema 2020-12 by default. A `$schema`
+declaring 2020-12, 2019-09, draft-07 or draft-06 is supported, each validated
+by that dialect's engine; any other dialect produces
 `MCP_SCHEMA_UNSUPPORTED_DIALECT`. Tool discovery, the disk cache, and MCP
 exposure retain the full schema, including `$defs`, `$ref` siblings, and
 `additionalProperties`. Boolean roots use an equivalent `allOf` container
 at the object-shaped model-tool API boundary.
+
+On legacy connections, local `$ref`s (`#`, `#/...`, `#anchor`) and their
+`$defs` are passed to the model unchanged, recursion included. A tool whose
+schema has an external `$ref` or one that does not resolve is not offered
+(`MCP_SCHEMA_UNRESOLVED_REF`).
+
+A tool whose schema cannot be offered is left out on its own; its siblings
+stay. Each skipped tool is written once to the server's MCP log with its code,
+and `/mcp` status lists it as `skipped=<tool>,...`.
+
+A modern list result's `ttlMs` is honoured on access, never by polling: when
+the tools list is read at turn start, resources by `mcp_list_resources`, or
+prompts when their commands are listed after the TTL has passed, senpi refreshes
+that list once through the list-changed path (at most once per second per
+server). A cached catalog whose TTL has run out is refreshed at startup.
+`cacheScope` is recorded but has no effect: the catalog cache is already keyed
+by credential identity.
+
+When a result carries `structuredContent`, its JSON is added for the model only
+if no text block already holds the same value (servers are asked to mirror it as
+text), so mirrored data is not sent twice.
 
 Modern structured results may be any JSON value, including `null`, `false`,
 and `0`. Successful results with an `outputSchema` must contain conforming
@@ -567,8 +603,26 @@ schema validation and compatibility conversion.
 - Mention `@mcp:<server>/<uri>` in your prompt to inline a resource's content
   into the message; unknown or failing mentions are left untouched with a
   notice.
+- No resource subscription is opened at connect. Reading a resource (through
+  `mcp_read_resource` or a mention) subscribes to it when the server supports
+  subscriptions, up to 100 per connection (least recently read dropped first).
+  A `resources/updated` for it adds `[updated]` to its `mcp_list_resources`
+  line until the next read; it does not re-list tools, prompts or resources.
+  The set is cleared when the last session releases the connection and
+  restored after a reconnect. On 2026-07-28 connections the subscription
+  stream reopens after the server ends it (backoff from 1 s, doubling, capped
+  at 30 s).
 - Every server prompt registers as `/mcp:<server>:<prompt>`; invoking it
   collects the prompt's arguments and drops the rendered text into the editor.
+  Arguments can be typed inline in declared order, separated by spaces, with
+  double quotes around values that contain spaces; any argument not typed is
+  asked for in a dialog. When the server declares `completions`, Tab offers the
+  server's suggestions for the argument under the cursor (`completion/complete`,
+  2 s limit, at most 100 values).
+- Non-text prompt content is rendered as text: an embedded text resource as
+  `[resource <uri>]` followed by its text, a resource link as `<name>: <uri>`,
+  and binary resources, images and audio as a short placeholder with the MIME
+  type and size. Base64 data never enters the editor.
 - Legacy servers may ask form questions mid-call through the existing terminal
   or RPC dialog channel.
 - On MCP 2026-07-28 connections, `tools/call`, `resources/read`, and `prompts/get`

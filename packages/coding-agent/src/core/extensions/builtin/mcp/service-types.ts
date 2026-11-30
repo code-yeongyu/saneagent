@@ -135,6 +135,8 @@ export interface McpServerSnapshot {
 	lastError: string | null;
 	/** Why an `invalid` entry never connects (X-7); null otherwise. */
 	problem: string | null;
+	/** Tools the server lists that the latest catalog leaves out because their schema cannot be offered. */
+	skippedTools: string[];
 	uptimeMs: number | null;
 	counters: McpServerCounters;
 }

@@ -4,6 +4,7 @@ import { redactResolvedReferenceValues } from "../../../config-reference-redacti
 import type { ToolDefinition } from "../../types.ts";
 import type { McpToolDetails } from "./expose/register.ts";
 import { applyMcpOutputGuard } from "./guard/output-guard.ts";
+import { noteMcpListAccess } from "./notifications.ts";
 import type { McpResourceServer } from "./resources.ts";
 
 const ListTemplatesParams = Type.Object({
@@ -22,6 +23,7 @@ export function createMcpResourceTemplatesTool(servers: () => readonly McpResour
 		executionMode: "parallel",
 		async execute(_id, params: Static<typeof ListTemplatesParams>) {
 			const scoped = servers().filter((entry) => params.server === undefined || entry.server === params.server);
+			for (const entry of scoped) noteMcpListAccess(entry.connection, ["resourceTemplates"]);
 			const lines = scoped.flatMap((entry) =>
 				entry.resourceTemplates.map((template) => {
 					const label = template.title ?? template.name;

@@ -4283,6 +4283,42 @@
 			"class": "per-copy-safe",
 			"reason": "counter or id sequence for this copy's own objects; a split cannot collide across them"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/catalog-cache.ts#MCP_LIST_KINDS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/completion.ts#inFlight": {
+			"class": "per-copy-safe",
+			"reason": "in-flight completion requests keyed by this copy's connection objects; a split only loses request sharing between copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/subscriptions.ts#interestByMessage": {
+			"class": "per-copy-safe",
+			"reason": "resource interest attached to outgoing message objects by this copy's transport wrapper and read by the same send path; never crosses copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#dialects": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#compilers": {
+			"class": "per-copy-safe",
+			"reason": "lazy JSON Schema compiler per dialect; non-meta schemas and aliases are cleared after each attempt, and a split only repeats compilation"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/notifications.ts#refreshSources": {
+			"class": "per-copy-safe",
+			"reason": "list refresh sources keyed by this copy's connection objects, registered and read by the same copy's service"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts#interestByClient": {
+			"class": "per-copy-safe",
+			"reason": "resource interest sets keyed by this copy's SDK client objects; a split only keeps each copy's reads to itself"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts#interestByConnection": {
+			"class": "per-copy-safe",
+			"reason": "resource interest sets keyed by this copy's connection objects; a split only keeps each copy's reads to itself"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/permission-system/tool-name-aliases.ts#currentNameByLegacy": {
+			"class": "per-copy-safe",
+			"reason": "legacy MCP tool-name aliases registered by the MCP builtin and read by permission evaluation of the same copy; a split only leaves a legacy exact-name rule unmatched in the other copy, never widens a grant"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/session-liveness/state.ts#OPEN_ENDED_WAKE_SOURCES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4830,10 +4866,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#states": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#compiler": {
-			"class": "per-copy-safe",
-			"reason": "lazy JSON Schema compiler; non-meta schemas and aliases are cleared after each attempt, and a split only repeats compilation"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#validators": {
 			"class": "per-copy-safe",

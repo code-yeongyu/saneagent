@@ -4,7 +4,7 @@ export interface McpListPage<TItem> {
 	resources?: TItem[];
 	resourceTemplates?: TItem[];
 	prompts?: TItem[];
-	nextCursor?: string;
+	nextCursor?: string | null;
 }
 
 export interface McpPaginationResult<TItem> {
@@ -30,7 +30,8 @@ export async function collectAllPages<TItem>(
 		items.push(...getPageItems(page));
 
 		const nextCursor = page.nextCursor;
-		if (!nextCursor) {
+		// Only a missing cursor ends the list; "" is a valid opaque cursor (spec pagination).
+		if (nextCursor === undefined || nextCursor === null) {
 			return { items, warnings, pages };
 		}
 		if (seenCursors.has(nextCursor)) {

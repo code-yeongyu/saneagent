@@ -12,12 +12,15 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
 	CallToolRequestSchema,
+	CompleteRequestSchema,
 	GetPromptRequestSchema,
 	ListPromptsRequestSchema,
 	ListResourcesRequestSchema,
 	ListResourceTemplatesRequestSchema,
 	PingRequestSchema,
 	ReadResourceRequestSchema,
+	SubscribeRequestSchema,
+	UnsubscribeRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { registerListTools } from "./list-tools-gate.ts";
 import type { FixtureOptions } from "./options.ts";
@@ -45,12 +48,14 @@ export function createFixtureServer(options: FixtureOptions): Server {
 				tools: { listChanged: options.emitListChanged },
 				resources: { subscribe: true, listChanged: true },
 				prompts: { listChanged: true },
-				logging: {},
+				...(options.noLogging ? {} : { logging: {} }),
+				...(options.completions || options.completionsNeverAnswer ? { completions: {} } : {}),
 			},
 			instructions: options.instructions,
 		},
 	);
 	const tools = buildTools(options);
+	const subscribed = new Set<string>();
 	let calls = 0;
 
 	server.setRequestHandler(PingRequestSchema, () => {
@@ -70,6 +75,9 @@ export function createFixtureServer(options: FixtureOptions): Server {
 			await new Promise<never>(() => undefined);
 		}
 		const result = await callFixtureTool(request.params.name, request.params.arguments ?? {}, options);
+		if (options.emitResourceUpdated) {
+			for (const uri of subscribed) await server.sendResourceUpdated({ uri });
+		}
 		if (options.emitListChanged) {
 			await server.sendToolListChanged();
 		}
@@ -81,7 +89,11 @@ export function createFixtureServer(options: FixtureOptions): Server {
 	server.setRequestHandler(
 		ListResourcesRequestSchema,
 		(): ListResourcesResult => ({
-			resources: [{ uri: "fixture://resource/one", name: "fixture-resource", mimeType: "text/plain" }],
+			resources: Array.from({ length: options.resourceCount }, (_, index) =>
+				index === 0
+					? { uri: "fixture://resource/one", name: "fixture-resource", mimeType: "text/plain" }
+					: { uri: `fixture://resource/${index + 1}`, name: `fixture-resource-${index + 1}`, mimeType: "text/plain" },
+			),
 		}),
 	);
 	const { resourceTemplate } = options;
@@ -92,6 +104,31 @@ export function createFixtureServer(options: FixtureOptions): Server {
 				resourceTemplates: [{ uriTemplate: resourceTemplate, name: "fixture-template", mimeType: "text/plain" }],
 			}),
 		);
+	}
+	server.setRequestHandler(SubscribeRequestSchema, (request) => {
+		subscribed.add(request.params.uri);
+		return {};
+	});
+	server.setRequestHandler(UnsubscribeRequestSchema, (request) => {
+		subscribed.delete(request.params.uri);
+		return {};
+	});
+	if (options.completionsNeverAnswer) {
+		server.setRequestHandler(CompleteRequestSchema, () => new Promise<never>(() => undefined));
+	} else if (options.completions) {
+		server.setRequestHandler(CompleteRequestSchema, (request) => {
+			const ref = request.params.ref;
+			const refName = ref.type === "ref/prompt" ? ref.name : ref.uri;
+			const row = COMPLETION_TABLE[`${refName}:${request.params.argument.name}`];
+			const candidates =
+				typeof row === "function" ? row(request.params.context?.arguments ?? {}) : (row ?? ([] as const));
+			return {
+				completion: {
+					values: candidates.filter((value) => value.startsWith(request.params.argument.value)),
+					hasMore: false,
+				},
+			};
+		});
 	}
 	server.setRequestHandler(
 		ReadResourceRequestSchema,
@@ -110,21 +147,68 @@ export function createFixtureServer(options: FixtureOptions): Server {
 					description: "Fixture prompt with one argument",
 					arguments: [{ name: "name", required: true, description: "Name to include" }],
 				},
+				...(options.codeReviewPrompt
+					? [
+							{
+								name: "code_review",
+								description: "Review code",
+								arguments: [
+									{ name: "language", required: true },
+									{ name: "framework", required: false },
+								],
+							},
+						]
+					: []),
 			],
 		}),
 	);
-	server.setRequestHandler(
-		GetPromptRequestSchema,
-		(request): GetPromptResult => ({
+	server.setRequestHandler(GetPromptRequestSchema, (request): GetPromptResult => {
+		if (request.params.name === "code_review") {
+			const args = request.params.arguments ?? {};
+			return {
+				messages: [
+					{ role: "user", content: { type: "text", text: `Review ${args.language} ${args.framework ?? "-"}` } },
+				],
+			};
+		}
+		return {
 			messages: [
 				{
 					role: "user",
 					content: { type: "text", text: `Hello ${request.params.arguments?.name ?? "fixture"}` },
 				},
+				...(options.richPromptContent ? richPromptMessages() : []),
 			],
-		}),
-	);
+		};
+	});
 	return server;
+}
+
+/** `--completions` answers: `<prompt name or template uri>:<argument>` -> candidates, filtered by prefix. */
+export const COMPLETION_TABLE: Readonly<
+	Record<string, readonly string[] | ((context: Record<string, string>) => readonly string[])>
+> = {
+	"fixture_prompt:name": ["Ada", "Alice"],
+	"code_review:language": ["python", "pytorch", "go", "rust"],
+	"code_review:framework": (context) =>
+		context.language === "python" ? ["flask", "fastapi", "django"] : ["gin", "actix"],
+};
+
+/** One message per non-text PromptMessage content type (`--rich-prompt-content`). */
+export const RICH_PROMPT_IMAGE_DATA = Buffer.alloc(3000, 0x89).toString("base64");
+
+function richPromptMessages(): GetPromptResult["messages"] {
+	return [
+		{
+			role: "user",
+			content: {
+				type: "resource",
+				resource: { uri: "fixture://embedded", mimeType: "text/plain", text: "EMBEDDED RESOURCE BODY" },
+			},
+		},
+		{ role: "user", content: { type: "resource_link", uri: "fixture://linked", name: "linked-doc" } },
+		{ role: "user", content: { type: "image", data: RICH_PROMPT_IMAGE_DATA, mimeType: "image/png" } },
+	];
 }
 
 function buildTools(options: FixtureOptions): FixtureTool[] {
@@ -152,6 +236,23 @@ function buildTools(options: FixtureOptions): FixtureTool[] {
 			description: "Returns deterministic binary image output",
 			inputSchema: emptyInputSchema(),
 		});
+	}
+	if (options.refTools) {
+		const refTool = (name: string, ref: string, defs: Record<string, object> = {}): FixtureTool => ({
+			name,
+			description: `Input schema with $ref ${ref}`,
+			inputSchema: { type: "object", properties: { node: { $ref: ref }, limit: { type: "integer" } }, $defs: defs },
+		});
+		tools.push(
+			refTool("ref_recursive", "#/$defs/Node", {
+				Node: {
+					type: "object",
+					properties: { value: { type: "string" }, children: { type: "array", items: { $ref: "#/$defs/Node" } } },
+				},
+			}),
+			refTool("ref_external", "https://example.invalid/node.json"),
+			refTool("ref_dangling", "#/$defs/Missing"),
+		);
 	}
 	if (options.hugeSchemaTool) {
 		tools.push({
