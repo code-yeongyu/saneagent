@@ -286,6 +286,11 @@ describe("direct-mode MCP tools keep one order whichever server connects first (
 			connection: {} as McpToolCatalogEntry["connection"],
 		};
 	}
+	const resourceServer = {
+		server: "fxstdio",
+		resources: [{ uri: "fixture://resource/one", name: "one" }],
+		resourceTemplates: [],
+	} as never;
 	// Each server's connect re-registers the catalog of the servers connected so far.
 	function activeAfterConnects(order: readonly string[], withUtilities = false): string[] {
 		const pi = recordingPi(["read", "bash"]);
@@ -304,7 +309,7 @@ describe("direct-mode MCP tools keep one order whichever server connects first (
 					activeEntries: [...connected],
 					searchMode: false,
 					settings: defaultSettings,
-					...(withUtilities ? { utilityTools: createMcpResourceTools(() => []) } : {}),
+					...(withUtilities ? { utilityTools: createMcpResourceTools(() => [resourceServer]) } : {}),
 				},
 				toolSearchService,
 			);

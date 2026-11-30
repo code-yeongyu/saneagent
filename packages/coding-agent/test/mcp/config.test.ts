@@ -185,7 +185,7 @@ describe("mcp config", () => {
 		});
 	});
 
-	it("rejects OAuth callbackPort values outside integer TCP port range", () => {
+	it("marks an entry with an OAuth callbackPort outside the TCP port range invalid", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
 			mcpServers: {
@@ -198,9 +198,12 @@ describe("mcp config", () => {
 			},
 		});
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			/callbackPort/,
-		);
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.badPort).toMatchObject({
+			state: "invalid",
+			problem: expect.stringContaining("badPort.oauth.callbackPort"),
+		});
 	});
 
 	it("validates and round-trips keep-alive server lifecycle", () => {

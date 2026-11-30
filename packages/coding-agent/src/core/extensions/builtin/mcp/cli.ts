@@ -10,6 +10,7 @@ import { loadMcpConfig } from "./config.ts";
 import { addMcpServerEntry, getGlobalMcpConfigPath, hasMcpServerEntry, removeMcpServerEntry } from "./config-edit.ts";
 import type { McpServerDeclaration } from "./config-schema.ts";
 import { createMcpLogger } from "./log.ts";
+import { safeTimer } from "./wrap.ts";
 
 export interface McpCliDeps extends McpCliListDeps {
 	readonly openBrowser: (url: URL) => void | Promise<void>;
@@ -233,7 +234,9 @@ async function login(parsed: ParsedMcpCliArgs, deps: McpCliDeps): Promise<number
 	});
 	let timer: NodeJS.Timeout | undefined;
 	const expired = new Promise<"timeout">((resolve) => {
-		timer = setTimeout(() => resolve("timeout"), timeoutSeconds * 1000);
+		timer = safeTimer("cli.login.timeout", timeoutSeconds * 1000, () => resolve("timeout"), {
+			logger: target.logger,
+		});
 	});
 	try {
 		if ((await Promise.race([flow, expired])) === "timeout") {
