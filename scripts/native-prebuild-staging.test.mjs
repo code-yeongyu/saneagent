@@ -211,6 +211,52 @@ describe("native prebuild staging (producer -> download -> pty package)", () => 
 	});
 });
 
+// A publish-only run dispatched on main for a release commit cut before senpi#7902 checks out that commit, which has no
+// staging script: the workflow must take the other step, which packages the way that commit shipped and says so.
+describe("release staging for a release commit cut before senpi#7902", () => {
+	const scriptStep = "Stage PTY prebuilds into the pty package";
+	const legacyStep = "Stage PTY prebuilds into the pty package (release commit before senpi#7902)";
+	const stepIf = (name) => {
+		const lines = consumerWorkflow.split("\n");
+		const nameIndex = lines.findIndex((line) => line.trim() === `- name: ${name}`);
+		assert.notEqual(nameIndex, -1, `workflow step "${name}" not found`);
+		return lines[nameIndex + 1].trim();
+	};
+
+	it("runs exactly one of the two steps, chosen by whether the checked-out commit has the script", () => {
+		assert.equal(stepIf(scriptStep), "if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''");
+		assert.equal(stepIf(legacyStep), "if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''");
+	});
+
+	it("stages every downloaded PTY addon without the script and writes one summary line", () => {
+		const root = mkdtempSync(join(tmpdir(), "senpi-legacy-staging-"));
+		try {
+			const artifactDirs = targets.map((target) => {
+				const { result, artifactDir } = stageArtifact(root, target);
+				assert.equal(result.status, 0, `${target.host}: ${result.stderr}`);
+				return artifactDir;
+			});
+			const checkout = join(root, "checkout");
+			const packageDir = join(checkout, "packages/pty");
+			writePtyPackageFixture(packageDir);
+			mergeArtifacts(artifactDirs, join(packageDir, ".native-prebuild-artifacts"));
+			const summary = join(root, "step-summary.md");
+			assert.ok(!existsSync(join(checkout, "scripts/copy-native-pty-prebuilds.mjs")));
+
+			const legacy = runBash(stepRunBlock(consumerWorkflow, legacyStep), { cwd: checkout, env: { GITHUB_STEP_SUMMARY: summary } });
+
+			assert.equal(legacy.status, 0, legacy.stderr);
+			for (const target of targets) {
+				const staged = join(packageDir, "native/prebuilds", target.host, `senpi_pty.${target.host}.node`);
+				assert.deepEqual(readFileSync(staged), ptyBytes(target.host), `${target.host}: wrong or missing staged addon`);
+			}
+			assert.match(readFileSync(summary, "utf8"), /^PTY prebuilds: scripts\/copy-native-pty-prebuilds\.mjs is absent at this release commit/m);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+});
+
 // senpi#6622: a release may download every target as a reused artifact (re-uploaded by the plan job
 // from the cache, record included). The publish-only staging must still stage all six targets.
 describe("release staging from reused prebuilds", () => {

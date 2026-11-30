@@ -83,7 +83,17 @@ jobs:
           merge-multiple: true
 
       - name: Build binaries
+        if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''
         run: ./scripts/build-binaries.sh --native-prebuilds "${RUNNER_TEMP}/native-prebuild-artifacts"
+
+      # A source commit cut before senpi#7902: its build-binaries.sh takes no --native-prebuilds and packages
+      # the way it shipped then.
+      - name: Build binaries (source commit before senpi#7902)
+        if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''
+        run: |
+          set -euo pipefail
+          echo "PTY prebuilds: scripts/copy-native-pty-prebuilds.mjs is absent at this source commit (cut before senpi#7902); built with that commit's own build-binaries.sh." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          ./scripts/build-binaries.sh
 
       - name: Prepare GitHub release payload
         run: |
