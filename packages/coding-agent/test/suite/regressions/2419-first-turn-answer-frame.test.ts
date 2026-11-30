@@ -97,10 +97,10 @@ describe("first-turn tool_choice on an answer frame (senpi#2419)", () => {
 	});
 });
 
-function firstTurnEntries(harness: Harness): SessionEntry[] {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE);
+async function firstTurnEntries(harness: Harness): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE,
+	);
 }
 
 describe("first-turn reminder on an answer frame through the real AgentSession (senpi#2419)", () => {
@@ -123,12 +123,12 @@ describe("first-turn reminder on an answer frame through the real AgentSession (
 		await harness.session.prompt(ANSWER);
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// when: the user then sends a real work request
 		await harness.session.prompt("add retries to fetchUser");
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 	}, 20_000);
 });

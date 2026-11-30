@@ -21,21 +21,11 @@ import {
 	listAccounts,
 	SENTINEL_OAUTH_FIELDS,
 } from "./accounts.ts";
-import {
-	type CursorAgentExecutableDeps,
-	defaultCursorAgentExecutableDeps,
-	resolveCursorAgentExecutable,
-} from "./executable.ts";
 import { CURSOR_CLI_OAUTH_NO_APPROVAL_EXPLANATION } from "./guardrails.ts";
-import {
-	type CursorCliOauthProviderSettings,
-	loadCursorCliOauthProviderSettingsFromDisk,
-	persistCursorCliNoApprovalAcknowledgement,
-	persistCursorCliOauthEnabled,
-} from "./settings.ts";
+import type { CursorCliOauthProviderSettings } from "./settings.ts";
 
 export const CURSOR_CLI_OAUTH_PROVIDER_ID = "cursor-cli-oauth";
-export const CURSOR_CLI_OAUTH_NAME = "Cursor CLI (OAuth)";
+const CURSOR_CLI_OAUTH_NAME = "Cursor CLI (OAuth)";
 
 const NO_ACCOUNTS_MESSAGE = "no accounts: run /login cursor-cli-oauth";
 const DISABLED_MESSAGE = "disabled by settings";
@@ -75,7 +65,7 @@ export type CursorCliOauthConfigDeps = {
 	readCursorKeychain?: () => Promise<ImportedCursorCredential | undefined>;
 	/** Clock for acknowledgement timestamps; injectable so tests stay deterministic. */
 	now?: () => Date;
-	/** Persists the no-approval acknowledgement; the disk default is wired in defaultCursorCliOauthConfig. */
+	/** Persists the no-approval acknowledgement. */
 	persistAcknowledgement?: (acknowledgedAt: string) => void;
 	/** Persists explicit provider activation after a successful login. */
 	persistEnabled?: (enabled: boolean) => void;
@@ -275,7 +265,7 @@ function slotFromCredential(
 }
 
 /** The one-screen login explanation: what unattended Cursor CLI execution gives up, and the plan-mode alternative. */
-export const CURSOR_CLI_OAUTH_LOGIN_ACKNOWLEDGEMENT_EXPLANATION = `${CURSOR_CLI_OAUTH_NO_APPROVAL_EXPLANATION} Plan mode (planning only, no tool execution) is available via the executionMode setting.`;
+const CURSOR_CLI_OAUTH_LOGIN_ACKNOWLEDGEMENT_EXPLANATION = `${CURSOR_CLI_OAUTH_NO_APPROVAL_EXPLANATION} Plan mode (planning only, no tool execution) is available via the executionMode setting.`;
 
 const ACKNOWLEDGEMENT_ACCEPTANCE = new Set(["yes", "y"]);
 
@@ -497,25 +487,4 @@ export async function importNativeCursorCredential(
 		throw new Error("No stored native Cursor OAuth credential found");
 	}
 	return addAccount(current, slotFromCredential(native, nativeAccountName(listAccounts(current)), "import"));
-}
-
-export function defaultCursorCliOauthConfig(
-	cwd: string,
-	readCurrent: () => Promise<Credential | undefined>,
-): CursorCliOauthConfig {
-	return createCursorCliOauthConfig({
-		readCurrent,
-		readSettings: () => loadCursorCliOauthProviderSettingsFromDisk(cwd),
-		resolveExecutable: (settings) => {
-			const executableDeps: CursorAgentExecutableDeps = {
-				...defaultCursorAgentExecutableDeps(),
-				settings,
-			};
-			return resolveCursorAgentExecutable(executableDeps);
-		},
-		now: () => new Date(),
-		persistAcknowledgement: (acknowledgedAt: string) =>
-			persistCursorCliNoApprovalAcknowledgement(cwd, acknowledgedAt),
-		persistEnabled: (enabled: boolean) => persistCursorCliOauthEnabled(cwd, enabled),
-	});
 }

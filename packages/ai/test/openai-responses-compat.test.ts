@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts";
 import { getModel, normalizeContext } from "../src/compat.ts";
 import type { AssistantMessage, Context, Model } from "../src/types.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type CapturedHeaders = Headers | string[][] | Record<string, string | readonly string[] | undefined> | undefined;
 type ResponsePayload = { input?: Array<{ type?: string; role?: string; content?: unknown }> };
@@ -74,7 +75,7 @@ describe("openai-responses provider defaults", () => {
 	});
 
 	it("omits reasoning when no reasoning is requested", async () => {
-		const model = getModel("github-copilot", "gpt-5-mini");
+		const model = catalogModel("github-copilot", "openai-responses", (model) => model.reasoning);
 		let capturedPayload: unknown;
 
 		vi.spyOn(globalThis, "fetch").mockResolvedValue(

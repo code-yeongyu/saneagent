@@ -56,7 +56,7 @@ async function driveStaleStop(ctx: ExtensionContext, harness: GoalHarness) {
 	];
 	const sessionCtx: ExtensionContext = {
 		...ctx,
-		sessionManager: { ...ctx.sessionManager, getBranch: () => branch },
+		sessionManager: { ...ctx.sessionManager, getBranch: async () => branch },
 	};
 	const ref = goalStoreRef(sessionCtx.sessionManager, sessionCtx.cwd);
 	const created = await createGoal(ref, "Finish work");

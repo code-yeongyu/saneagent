@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { AssistantMessage, ProviderNativeContent, TextContent } from "@earendil-works/pi-ai";
 import { displayPath, GENERATED_IMAGE_DIRECTORY, sanitizeImageStem } from "../imagegen/paths.ts";
 
-export const IMAGE_GENERATION_CALL_SUBTYPE = "image_generation_call";
+const IMAGE_GENERATION_CALL_SUBTYPE = "image_generation_call";
 const MAX_COLLISION_ATTEMPTS = 100;
 
 /** The completed shape this pass externalizes. Everything else stays untouched. */
@@ -22,7 +22,7 @@ function readString(record: Record<string, unknown>, key: string): string | unde
  * Recognizes a completed native image call carrying a base64 payload. Non-completed
  * and already-scrubbed items return undefined: they carry no bytes to externalize.
  */
-export function readCompletedNativeImage(raw: unknown): CompletedNativeImage | undefined {
+function readCompletedNativeImage(raw: unknown): CompletedNativeImage | undefined {
 	if (typeof raw !== "object" || raw === null) return undefined;
 	const record: Record<string, unknown> = { ...raw };
 	if (readString(record, "type") !== IMAGE_GENERATION_CALL_SUBTYPE) return undefined;
@@ -43,7 +43,7 @@ export function readCompletedNativeImage(raw: unknown): CompletedNativeImage | u
  * contractually pin the encoding of `result`, so an undetectable payload defaults
  * to png rather than being rejected.
  */
-export function detectImageExtension(bytes: Buffer): "png" | "jpg" | "webp" {
+function detectImageExtension(bytes: Buffer): "png" | "jpg" | "webp" {
 	if (
 		bytes.length >= 8 &&
 		bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))

@@ -1,5 +1,5 @@
 /** Fraction cut from EACH end before averaging: the interquartile mean. */
-export const TRIM_FRACTION = 0.25;
+const TRIM_FRACTION = 0.25;
 
 function sorted(values: readonly number[]): number[] {
 	return [...values].sort((a, b) => a - b);

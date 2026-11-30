@@ -48,7 +48,7 @@ const DEFAULT_PORTS: Record<string, string> = { http: "80", https: "443" };
  * parser finds (#3416 review: `https://example.invalid\\@evil.test/` is example.invalid to WHATWG and
  * evil.test to curl and Python). Anything else gets no alias and no domain option, so it asks.
  */
-export function canonicalUrlOrigin(raw: string): string | undefined {
+function canonicalUrlOrigin(raw: string): string | undefined {
 	if (AMBIGUOUS_CHARACTER.test(raw)) return undefined;
 	const match = UNAMBIGUOUS_URL.exec(raw);
 	if (match === null) return undefined;
