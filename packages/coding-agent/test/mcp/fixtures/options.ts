@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+
 export interface FixtureOptions {
 	toolCount: number;
 	slowStartMs: number;
@@ -33,8 +35,8 @@ export interface FixtureOptions {
 	nullNextCursor: boolean;
 	/** Append each incoming request as a JSON line `{ method, clientInfo }` (initialize or modern `_meta` clientInfo). */
 	requestLog: string | undefined;
-	/** A request other than initialize arriving first silences the process for good, like Python mcp < 1.9.4. */
-	deafAfterEarlyRequest: boolean;
+	/** A first request other than initialize silences the process for good (still logged), like Python mcp < 1.9.4. */
+	muteAfterUnknownRequest: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -69,10 +71,21 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
 		requestLog: readStringFlag(argv, "--request-log"),
-		deafAfterEarlyRequest: argv.includes("--deaf-after-early-request"),
+		muteAfterUnknownRequest: argv.includes("--mute-after-unknown-request"),
 	};
 	validateArgs(argv, options);
 	return options;
+}
+
+/** Appends one `{ method, clientInfo }` JSON line for a request (clientInfo from initialize or modern `_meta`). */
+export function logFixtureRequest(file: string | undefined, message: unknown): void {
+	if (file === undefined || typeof message !== "object" || message === null) return;
+	const request = message as { method?: unknown; id?: unknown; params?: Record<string, unknown> };
+	if (typeof request.method !== "string" || request.id === undefined) return;
+	const meta = request.params?._meta as Record<string, unknown> | undefined;
+	const clientInfo =
+		request.method === "initialize" ? request.params?.clientInfo : meta?.["io.modelcontextprotocol/clientInfo"];
+	appendFileSync(file, `${JSON.stringify({ method: request.method, clientInfo })}\n`);
 }
 
 export function maybeWedge(options: FixtureOptions): boolean {
@@ -160,7 +173,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
-		"--deaf-after-early-request",
+		"--mute-after-unknown-request",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];
