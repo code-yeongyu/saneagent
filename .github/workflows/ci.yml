@@ -17,7 +17,10 @@ on:
 # the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
 # prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
+  # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
+  # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

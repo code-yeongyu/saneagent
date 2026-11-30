@@ -27,7 +27,7 @@ export function lookupCiCheckRuns(sha) {
 			: Array.isArray(pages.check_runs)
 				? pages.check_runs
 				: [];
-		return runs.map((run) => {
+		const checkRuns = runs.map((run) => {
 			const checkRun = {
 				id: run.id,
 				name: run.name,
@@ -42,9 +42,27 @@ export function lookupCiCheckRuns(sha) {
 			}
 			return checkRun;
 		});
+		if (checkRuns.some((run) => run.name === REQUIRED_CHECK_NAME)) return checkRuns;
+		const pushRuns = JSON.parse(
+			captureOutput("gh", ["api", `repos/{owner}/{repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=5`]),
+		).workflow_runs;
+		return [...checkRuns, ...replacedBeforeStart(sha, pushRuns)];
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * A main push run that a newer push replaced while it still waited in the queue (one CI group per branch, senpi#7910)
+ * ends cancelled before any job, so no "Check and test" check run ever reports for its commit. Report it as a
+ * cancelled fan-in, which the test gate treats as superseded and follows to the newer main commit.
+ * @param {string} sha
+ * @param {Array<{status: string, conclusion: string|null}>|undefined} pushRuns ci.yml push runs for `sha`, newest first
+ */
+export function replacedBeforeStart(sha, pushRuns) {
+	const latest = pushRuns?.[0];
+	if (latest?.status !== "completed" || latest.conclusion !== "cancelled") return [];
+	return [{ name: REQUIRED_CHECK_NAME, status: "completed", conclusion: "cancelled", head_sha: sha }];
 }
 
 function lookupWorkflowRun(checkSuiteId) {

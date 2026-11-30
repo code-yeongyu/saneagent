@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { replacedBeforeStart } from "./release-ci-evidence.mjs";
 import { awaitCiEvidence, planCiEvidence } from "./release-test-gate.mjs";
 
 const CHECK_NAME = "Check and test";
@@ -186,5 +187,20 @@ describe("awaitCiEvidence (senpi#2943)", () => {
 			() => awaitCiEvidence({ timeoutMs: 90_000, pollMs: 30_000 }, deps),
 			/no Check and test result for c1 within 2 min/,
 		);
+	});
+});
+
+// senpi#7910: a newer main push replaces a main run still waiting in the queue; it ends cancelled with no job, so no
+// "Check and test" check run ever reports for that commit.
+describe("a main run replaced before it started", () => {
+	it("is superseded, so the release follows main instead of waiting for a check run that never comes", () => {
+		const checkRuns = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns }).action, "superseded");
+	});
+
+	it("still waits while the run is queued, and never turns a missing or failed run into superseded", () => {
+		for (const runs of [[{ status: "queued", conclusion: null }], [{ status: "completed", conclusion: "failure" }], [], undefined]) {
+			assert.equal(planCiEvidence({ sha: "c1", checkRuns: replacedBeforeStart("c1", runs) }).action, "wait", JSON.stringify(runs));
+		}
 	});
 });
