@@ -34,7 +34,7 @@ export async function stageMoveRelease(
 	const manager = session.sessionManager;
 	if (sealedForMove(session, moveId)) {
 		const prior = await readDroppedInputRecord(sessionPath, moveId);
-		const attempt = sealedAttempt(manager.getEntries(), moveId);
+		const attempt = sealedAttempt(await manager.getEntries(), moveId);
 		const owed = [...prior, ...taken.user_messages];
 		if (taken.user_messages.length > 0 && attempt !== undefined)
 			await writeDroppedInputRecord(sessionPath, moveId, { sessionId: manager.getSessionId(), attempt }, owed);

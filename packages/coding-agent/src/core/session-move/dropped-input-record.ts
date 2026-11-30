@@ -17,7 +17,7 @@ import { headerSessionId, type MoveId } from "./ownership.ts";
 
 const FORMAT = 1;
 
-export class DroppedInputRecordError extends Error {
+class DroppedInputRecordError extends Error {
 	readonly code = "dropped_input_record_invalid";
 
 	constructor(detail: string) {
