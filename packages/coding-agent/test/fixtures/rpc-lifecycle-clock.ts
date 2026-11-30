@@ -5,12 +5,14 @@ import { type HostActivity, IdleExitDecider, runHostSupervisor } from "../../src
 import { HOST_IDLE_EXIT_MS_ENV } from "../../src/modes/rpc/host-lifecycle-policy.ts";
 import { createServerArgs } from "../helpers/net-server-args.ts";
 import { signalEndpointReady } from "../helpers/rpc-endpoint-ready.ts";
+import { recordShutdownReasonOnExit } from "../helpers/record-shutdown-reason.ts";
 
 // Drive the real supervisor's clock and timer independently of socket I/O. The
 // child runs in its own process, with the normal clock and transport implementation.
 const socket = process.argv[2];
 const agentDir = process.argv[3];
 if (!socket || !agentDir) throw new Error("socket and agent directory required");
+recordShutdownReasonOnExit();
 let now = 0;
 let tick: (() => void) | undefined;
 let shuttingDown = false;
