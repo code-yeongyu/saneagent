@@ -230,9 +230,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		const fresh = this.#freshAuthorization;
 		const response = {
 			tokens: { ...tokens, issuer },
+			// The flow's own resource first: a concurrent sign-in may have replaced the stored discovery since.
 			resource:
-				discovery?.resourceMetadata?.resource ??
 				this.authorizationFlow()?.resource ??
+				discovery?.resourceMetadata?.resource ??
 				serverResource(this.serverUrl),
 			fresh,
 			presented: this.#presentedGrant,
