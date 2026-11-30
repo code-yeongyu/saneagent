@@ -60,6 +60,7 @@ export async function materializeNegotiatedTransport(
 					clientCapabilities: {},
 					protocolVersion: outcome.version,
 					logger,
+					logLevel: outcome.discovery.capabilities.logging === undefined ? undefined : options.logLevel,
 				}),
 				outcome.discovery,
 				outcome.version,
@@ -92,7 +93,7 @@ export async function materializeNegotiatedTransport(
 	if (spec.kind === "stdio") {
 		probeStdioTransport(
 			legacy.transport,
-			probeOptions,
+			{ ...probeOptions, logLevel: options.logLevel },
 			logger,
 			timeoutMs,
 			serverName,
