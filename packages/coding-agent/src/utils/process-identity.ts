@@ -154,6 +154,13 @@ export async function processMatchesPidFile(
 	throw new ProcessIdentityUnreadableError(pidFile.pid, attempts, lastError);
 }
 
+/**
+ * The bound on one POSIX `ps` read when the caller names none (senpi#7823). Unbounded, a `ps` that never returns held
+ * whatever awaited it - an ensure's start, a key publication - forever; a read that runs out is an observation
+ * failure (`kind: "error"`), which every caller already treats as an unknown identity.
+ */
+export const POSIX_IDENTITY_READ_TIMEOUT_MS = 5_000;
+
 export async function readProcessIdentity(
 	pid: number,
 	platform: NodeJS.Platform = process.platform,
@@ -180,7 +187,7 @@ export async function readProcessIdentity(
 				// time but runs nothing, so it has no identity to match (senpi#4119).
 				{ executable: "ps", args: ["-o", "stat=,lstart=", "-p", String(pid)] };
 	return new Promise((resolve) => {
-		const effectiveTimeoutMs = timeoutMs ?? (platform === "win32" ? 1_000 : undefined);
+		const effectiveTimeoutMs = timeoutMs ?? (platform === "win32" ? 1_000 : POSIX_IDENTITY_READ_TIMEOUT_MS);
 		execFile(
 			command.executable,
 			command.args,
