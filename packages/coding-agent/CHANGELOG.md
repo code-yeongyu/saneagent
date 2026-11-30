@@ -1,14 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [2026.11.30] - 2026-11-30
 
 ### Breaking Changes
 
 ### Added
 
+- `@code-yeongyu/senpi/host-shutdown-reason`: an embedder's exit hook reads why the RPC host supervisor in its process ended its generation (`idle`, `owner_gone`, `handoff`, `stop_request`, `signal`, `host_exit`, `failure`) ([#7809](https://github.com/code-yeongyu/senpi/pull/7809))
+
 ### Changed
 
+- Built-in default models follow the refreshed catalog: GitHub Copilot defaults to `gpt-6.2-sol`, Mistral to `mistral-medium-latest`, and Cloudflare Workers AI and AI Gateway to GLM 5.3, because their old defaults left the catalog upstream ([#7808](https://github.com/code-yeongyu/senpi/pull/7808))
+
 ### Fixed
+
+- Opening a long session of short turns no longer keeps about the file's size in memory: every loaded entry is kept as a content-free skeleton and its content is read back from the file when needed ([#7780](https://github.com/code-yeongyu/senpi/pull/7780))
+- A long-lived session no longer keeps a record of every delivery it ever handled in memory: lifecycle restoration keeps only open work and a compact set of closed tickets ([#7788](https://github.com/code-yeongyu/senpi/pull/7788))
+- Config reload follows a symlinked `models.json`, `settings.json[c]` or `keybindings.json` in the agent dir to its regular-file target, so a changed target or a new link reloads the session without a restart; unsafe targets (another user's, group/world-writable, devices, pseudo filesystems) are refused and logged once ([#7796](https://github.com/code-yeongyu/senpi/pull/7796))
+- A bare `AgentSession.dispose()` now delivers `session_shutdown` to extensions before retiring them, so built-in timers such as the handoff hint's prompt-cache timer no longer outlive the session, hold its memory, or throw `StaleExtensionContextError` minutes later ([#7801](https://github.com/code-yeongyu/senpi/pull/7801), fixes [#7785](https://github.com/code-yeongyu/senpi/issues/7785))
+- A sign-in store whose `auth.json` links to another agent dir is never written, refreshed or signed out; a Claude subscription on it runs on the owner's current token ([#7816](https://github.com/code-yeongyu/senpi/pull/7816))
+- `./path-identity-worker` is exported, so a binary embedding the engine can compile in the permission system's path identity worker ([#7817](https://github.com/code-yeongyu/senpi/pull/7817))
+- Path permission rules fail closed when the path identity worker cannot start: a link into a denied directory is refused instead of matching by spelling only
+- A one-shot `--print` run that used a path rule exits after its answer instead of hanging on the path identity worker
 
 ### Removed
 

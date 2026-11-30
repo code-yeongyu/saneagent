@@ -1,3 +1,21 @@
+## 2026-11-30 - ModelsErrorCode linked_signin (senpi#7815)
+
+### What changed
+
+- `packages/ai/src/utils/models-error.ts`: `ModelsErrorCode` gains `linked_signin`.
+
+### Why
+
+- The engine's refused sign-out of a linked store needs its own code.
+
+### Why an extension could not handle it
+
+- The code union is pi-ai's.
+
+### Expected merge conflict zones
+
+- LOW: the `ModelsErrorCode` union.
+
 ## 2026-11-24 - ModelsError code stale_login (senpi#7406)
 
 ### What changed
