@@ -4,7 +4,10 @@ import goalExtension from "../../src/core/extensions/builtin/goal/index.ts";
 import { createGoal, readGoal } from "../../src/core/extensions/builtin/goal/store.ts";
 import { goalStoreRef } from "../../src/core/extensions/builtin/goal/store-ref.ts";
 import stopExtension from "../../src/core/extensions/builtin/stop/index.ts";
-import { connectSessionLiveness, type SessionLiveness } from "../../src/core/extensions/builtin/session-liveness/connect.ts";
+import {
+	connectSessionLiveness,
+	type SessionLiveness,
+} from "../../src/core/extensions/builtin/session-liveness/connect.ts";
 import sessionLivenessExtension from "../../src/core/extensions/builtin/session-liveness/index.ts";
 import registerTerminalExtension from "../../src/core/extensions/builtin/terminal/index.ts";
 import { whenRestoreDecided } from "../../src/core/extensions/builtin/terminal/restore-session.ts";
