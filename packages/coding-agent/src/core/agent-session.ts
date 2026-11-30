@@ -1892,7 +1892,7 @@ export class AgentSession {
 	private readonly _toolChildHostTargets = new Map<RegisteredHostCallKind, HostCallTarget>();
 	/** The composed filesystem policy the built-in file tools enforce; a tool child's `authorize` asks the same one. */
 	private _filesystemPolicy: FilesystemPolicyChecker | undefined;
-	/** Settles once dispose() has stopped the tool child, swept what it launched, closed its in-process offload jobs, and the fallback log's first-start removal has finished. */
+	/** Settles once dispose() has stopped the tool child, swept what it launched, closed its in-process offload jobs, the fallback log's first-start removal has finished, and the extension teardown a bare dispose() started has settled. */
 	private _toolChildClosed: Promise<void> = Promise.resolve();
 	private _fallbackLogSettled: Promise<void> = Promise.resolve();
 	private _fallbackLog: FallbackLogger | undefined;
@@ -3504,7 +3504,7 @@ export class AgentSession {
 		return this._agentDir;
 	}
 
-	/** Resolves after dispose() once the tool child has exited, its launched groups are swept and the fallback log has stopped writing; awaited by disposers. */
+	/** Resolves after dispose() once the tool child has exited, its launched groups are swept, the fallback log has stopped writing and the extensions' `session_shutdown` a bare dispose() delivered has settled; awaited by disposers. */
 	whenToolChildClosed(): Promise<void> {
 		return this._toolChildClosed;
 	}
@@ -5237,6 +5237,7 @@ export class AgentSession {
 
 		this._extensionRunner.invalidate(
 			"This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
+			{ type: "session_shutdown", reason: "quit", ...(this.closedOnRequest ? { closed: true } : {}) },
 		);
 		this._releaseToolSearchService("session disposed");
 		// In-process offload jobs are closed with the child: replacement awaits both before the next session runs.
@@ -5248,7 +5249,12 @@ export class AgentSession {
 				?.close()
 				.catch((error: unknown) => this._sessionLogger.warn("tool_child_close_failed", { error: String(error) })) ??
 			Promise.resolve();
-		this._toolChildClosed = Promise.all([inProcessClosed, childClosed, this._fallbackLogSettled]).then(() => undefined);
+		this._toolChildClosed = Promise.all([
+			inProcessClosed,
+			childClosed,
+			this._fallbackLogSettled,
+			this._extensionRunner.whenRetired(),
+		]).then(() => undefined);
 		this._disconnectFromAgent();
 		this._unsubscribeSettingsSource?.();
 		this._unsubscribeSettingsSource = undefined;
