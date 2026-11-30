@@ -31,6 +31,8 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** Serve one resource template (`fixture://template/{id}`) from resources/templates/list. */
+	resourceTemplate: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -64,6 +66,7 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		resourceTemplate: argv.includes("--resource-template"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -153,6 +156,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
+		"--resource-template",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

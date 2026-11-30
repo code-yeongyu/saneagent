@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -35,6 +36,29 @@ describe("mcp config security boundaries", () => {
 		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
 			/MCP config interpolation rejected command substitution at mcpServers\.subshell\.args\.0.*security/i,
 		);
+	});
+
+	// Security + config contract (audit D-57): only a whole-value '!' command is refused, per entry, never run.
+	it("keeps a literal $( argument and refuses a '!' env value for that server only", () => {
+		const root = makeRoot();
+		const marker = join(root.cwd, "bang-ran");
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				literal: { command: "node", args: ["echo $(date)"] },
+				bang: { command: "node", env: { TOKEN: `!touch ${marker}` } },
+				plain: { command: "node" },
+			},
+		});
+		const spawn = vi.fn();
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+		visitSpawnableMcpServers(result, spawn);
+
+		expect(result.servers.literal).toMatchObject({ state: "enabled", config: { args: ["echo $(date)"] } });
+		expect(result.servers.plain).toMatchObject({ state: "enabled" });
+		expect(result.diagnostics).toEqual([expect.stringContaining("bang")]);
+		expect(spawn.mock.calls.map(([name]) => name).sort()).toEqual(["literal", "plain"]);
+		expect(existsSync(marker)).toBe(false);
 	});
 
 	it.each([

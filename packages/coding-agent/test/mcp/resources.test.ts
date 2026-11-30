@@ -83,6 +83,26 @@ describe("mcp resources", () => {
 		expect(textContent(read)).toBe("resource body for fixture://resource/one");
 	});
 
+	// Model-facing tool contract (audit D-60): templated resources are discoverable through the list tool.
+	it("lists a server's resource templates with their uriTemplate", async () => {
+		const root = mcpRoot("res-template");
+		setConfig(root, { fx: stdioServer(["--tools", "1", "--resource-template"]) });
+		const pi = capturingPi();
+		await attach(root, pi);
+		await awaitMcpToolRegistration("fx");
+		await awaitMcpTool(pi, "mcp_list_resources");
+
+		const list = await registeredTool(pi, "mcp_list_resources").execute(
+			"t1",
+			{ server: "fx" },
+			undefined,
+			undefined,
+			testContext() as ExtensionToolContext,
+		);
+
+		expect(textContent(list)).toContain("fixture://template/{id}");
+	});
+
 	it("stays absent when no server lists resources", async () => {
 		const root = mcpRoot("res-none");
 		setConfig(root, {});

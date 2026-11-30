@@ -296,6 +296,66 @@ describe("mcp config", () => {
 		});
 	});
 
+	// Config contract (audit D-54): a server entry another MCP client accepts must not disable its siblings.
+	it("loads valid servers and reports one diagnostic naming an entry with an unknown key", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				good: { command: "node" },
+				foreign: { command: "node", autoApprove: ["read"] },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.good).toMatchObject({ state: "enabled", config: { command: "node" } });
+		expect(result.diagnostics).toEqual([expect.stringContaining("foreign")]);
+	});
+
+	// Config portability contract (audit D-55): pi's documented server keys normalize to senpi's fields.
+	it("normalizes pi's documented server keys without diagnostics", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				filesystem: { command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", "."], timeout: 45 },
+				docs: {
+					type: "streamable-http",
+					url: "https://example.com/mcp",
+					description: "Search and read the product documentation",
+					protocol: "2026-07-28",
+					oauth: { clientId: "my-client", callbackPort: 8765, scope: "read write" },
+				},
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.diagnostics).toEqual([]);
+		expect(result.servers.filesystem).toMatchObject({ state: "enabled", config: { requestTimeoutMs: 45_000 } });
+		expect(result.servers.docs).toMatchObject({
+			state: "enabled",
+			transport: "http",
+			config: { type: "http", oauth: { clientId: "my-client", callbackPort: 8765, scopes: ["read", "write"] } },
+		});
+	});
+
+	// Config merge contract (audit D-56): an endpoint-less project entry overrides only enabled/exposure.
+	it("applies an endpoint-less project entry as an enabled override of the global server", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: { x: { command: "global-x", args: ["--flag"], env: { TOKEN: "global-secret" }, enabled: false } },
+		});
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), { mcpServers: { x: { enabled: true } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.x).toMatchObject({
+			state: "enabled",
+			transport: "stdio",
+			config: { command: "global-x", args: ["--flag"], env: { TOKEN: "global-secret" }, enabled: true },
+		});
+	});
+
 	it("validates and round-trips output guard maxLines", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {

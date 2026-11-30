@@ -7,6 +7,7 @@ import type {
 	GetPromptResult,
 	ListPromptsResult,
 	ListResourcesResult,
+	ListResourceTemplatesResult,
 	ReadResourceResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -14,6 +15,7 @@ import {
 	GetPromptRequestSchema,
 	ListPromptsRequestSchema,
 	ListResourcesRequestSchema,
+	ListResourceTemplatesRequestSchema,
 	PingRequestSchema,
 	ReadResourceRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -82,6 +84,16 @@ export function createFixtureServer(options: FixtureOptions): Server {
 			resources: [{ uri: "fixture://resource/one", name: "fixture-resource", mimeType: "text/plain" }],
 		}),
 	);
+	if (options.resourceTemplate) {
+		server.setRequestHandler(
+			ListResourceTemplatesRequestSchema,
+			(): ListResourceTemplatesResult => ({
+				resourceTemplates: [
+					{ uriTemplate: "fixture://template/{id}", name: "fixture-template", mimeType: "text/plain" },
+				],
+			}),
+		);
+	}
 	server.setRequestHandler(
 		ReadResourceRequestSchema,
 		(request): ReadResourceResult => ({
