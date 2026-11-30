@@ -87,7 +87,14 @@ function makeContext(): Context {
 
 async function capturePayload(context: Context): Promise<AnthropicPayload> {
 	let captured: AnthropicPayload | undefined;
-	const model = { ...getModel("anthropic", "claude-opus-4-6"), baseUrl: "http://127.0.0.1:9" };
+	// A loopback base URL is not api.anthropic.com, so the tool-reference default is off there (senpi#7257); the
+	// endpoint these cases model serves tool references.
+	const base = getModel("anthropic", "claude-opus-4-6");
+	const model = {
+		...base,
+		baseUrl: "http://127.0.0.1:9",
+		compat: { ...base.compat, supportsToolReferences: true },
+	};
 	const stream = streamSimple(model, normalizeContext(context), {
 		apiKey: "fake-key",
 		onPayload: (payload) => {
