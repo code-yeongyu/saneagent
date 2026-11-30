@@ -29,7 +29,7 @@ describe("startup timeline (senpi#7818)", () => {
 	it("records each accepted phase with its time since spawn, and names the one a 20 s wait went into", () => {
 		const clock = virtualClock();
 		const controller = startStartupController({ launchKind: "initial", clock });
-		const completions = [300, 500, 900, 1_400, 1_500, 1_600, 1_700, 1_750, 21_750];
+		const completions = [300, 500, 900, 20_900, 21_000, 21_100, 21_200, 21_250, 21_750];
 		INITIAL_PATH.forEach((phase, index) => {
 			clock.advanceTo(completions[index] ?? 0);
 			expect(controller.complete(phase)).toBe("accepted");
@@ -40,11 +40,12 @@ describe("startup timeline (senpi#7818)", () => {
 		const spans = startupPhaseSpans(controller.timeline);
 
 		expect(spans.map((span) => span.phase)).toEqual(INITIAL_PATH);
-		expect(spans.at(-1)).toEqual({ phase: "public_verified", at_ms: 21_750, took_ms: 20_000 });
+		expect(spans[3]).toEqual({ phase: "host_runtime", at_ms: 20_900, took_ms: 20_000 });
 		expect(spans[0]).toEqual({ phase: "supervisor_bootstrap", at_ms: 300, took_ms: 300 });
+		expect(spans.at(-1)).toEqual({ phase: "public_verified", at_ms: 21_750, took_ms: 500 });
 		const slow = slowStartupLines({}, spans);
 		expect(slow).toHaveLength(1);
-		expect(slow[0]).toContain("public_verified");
+		expect(slow[0]).toContain("host_runtime");
 	});
 
 	it("times the ensure command's own steps, a failing one included, and flags only those at the threshold", async () => {
