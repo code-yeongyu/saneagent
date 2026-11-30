@@ -6,6 +6,7 @@ import {
 	isRetriableMcpError,
 	SessionExpiredError,
 } from "./errors.ts";
+import { OAuthFlowError } from "./auth/oauth-errors.ts";
 import { probeMcpLiveness } from "./liveness.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
@@ -190,9 +191,18 @@ function sessionExpiredError(connection: ServerConnection, cause: unknown, retri
 	});
 }
 
+function stepUpMessage(error: unknown, depth = 0): string | undefined {
+	if (error instanceof OAuthFlowError && error.oauthKind === "insufficient_scope") return error.message;
+	if (depth >= 5 || typeof error !== "object" || error === null || !("cause" in error)) return undefined;
+	return stepUpMessage(error.cause, depth + 1);
+}
+
 function headlessAuthError(connection: ServerConnection, cause?: unknown): AuthError {
+	// A step-up names the scope the server asked for; the generic hint would not say why signing in again helps.
+	const stepUp = stepUpMessage(cause);
 	return new AuthError(
-		`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
+		stepUp ??
+			`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
 		{ cause, phase: "auth", serverName: connection.serverName },
 	);
 }
