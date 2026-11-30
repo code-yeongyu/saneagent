@@ -46,6 +46,8 @@ export interface StopHostOptions {
 	readonly waitMs?: number;
 	/** Terminate even when the host still reports open sessions. */
 	readonly force?: boolean;
+	/** An owner's stop: the supervisor skips the stall wait for its child (senpi#7811). Not with `drain`. */
+	readonly immediate?: boolean;
 	readonly timeoutMs?: number;
 	/** Refuse unless the host answers both reads: a caller that judged it idle must not stop it unseen. */
 	readonly requireAnswer?: boolean;
@@ -137,6 +139,7 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 		reason: "operator_stop",
 		signal: "SIGTERM",
 		at: new Date().toISOString(),
+		...(options.immediate === true ? { immediate: true } : {}),
 	});
 	const delivered = signalGeneration(target.pid, "SIGTERM");
 	// A signal is not an exit: only the supervisor may release ownership after reaping its host.
