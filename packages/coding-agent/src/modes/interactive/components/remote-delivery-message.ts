@@ -18,7 +18,7 @@ import { sharedMarkdownTheme } from "../theme/theme.ts";
  * that does not keeps the generic heading over the text the model read. A delivery an RPC connection admitted for a
  * remote device leads with the device the engine stamped, before the sender that device's caller claimed.
  */
-export const renderRemoteDelivery: MessageRenderer = (message, _options, theme) => {
+const renderRemoteDelivery: MessageRenderer = (message, _options, theme) => {
 	const box = new Box(1, 1, (text) => theme.bg("customMessageBg", text));
 	const sender = sessionControlSenderOf(message.details);
 	const origin = sessionControlRemoteOriginOf(message.details);
@@ -48,7 +48,7 @@ export const renderRemoteDelivery: MessageRenderer = (message, _options, theme) 
 	return box;
 };
 
-export function senderLabel(sender: SessionControlSender): string {
+function senderLabel(sender: SessionControlSender): string {
 	switch (sender.kind) {
 		case "agent":
 			return sender.name === undefined || sender.name.trim() === ""

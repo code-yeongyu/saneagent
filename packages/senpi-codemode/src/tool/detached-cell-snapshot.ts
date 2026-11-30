@@ -59,7 +59,7 @@ export function queuedBehindCell(
 	];
 }
 
-export function currentDetachedResult(cell: DetachedCellResultSource): AgentToolResult<EvalToolDetails> {
+function currentDetachedResult(cell: DetachedCellResultSource): AgentToolResult<EvalToolDetails> {
 	return cell.terminalResult ?? cell.liveResult?.() ?? fallbackResult(cell.input);
 }
 

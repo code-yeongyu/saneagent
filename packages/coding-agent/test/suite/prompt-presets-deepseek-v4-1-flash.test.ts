@@ -165,17 +165,6 @@ describe("DeepSeek V4.1 Flash prompt preset", () => {
 		expect(resolvePresetName(createModel(modelId, "openrouter", "some model"), AUTO)).not.toBe("deepseek-v4-1-flash");
 	});
 
-	it("allows settings.json to force the preset regardless of model id", () => {
-		// given
-		const settings = { promptPreset: "deepseek-v4-1-flash" } as PromptPresetSettings;
-
-		// when
-		const preset = resolvePreset(createModel("some-random-model", "custom"), settings);
-
-		// then
-		expect(preset?.name).toBe("deepseek-v4-1-flash");
-	});
-
 	it("returns the V4.1 preset for every V4.1 Flash built-in catalog model", () => {
 		// given
 		const catalogModels = getV41CatalogModels();

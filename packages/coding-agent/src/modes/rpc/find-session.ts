@@ -16,8 +16,10 @@
  */
 import { open, readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { readSessionRetirement, RetirementFault, type SessionRetirement } from "../../core/session-retirement.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 
 /** Session files this host may hold before one lookup refuses rather than walking them all. */
 const FIND_SESSION_FILE_LIMIT = 20_000;
@@ -25,7 +27,7 @@ const FIND_SESSION_FILE_LIMIT = 20_000;
 const HEADER_READ_BYTES = 64 * 1024;
 const READERS = 16;
 
-class FindSessionTooManyError extends Error {
+export class FindSessionTooManyError extends Error {
 	readonly code = "find_session_too_many";
 
 	constructor(limit: number) {
@@ -42,7 +44,14 @@ class FindSessionTooManyError extends Error {
  * with `open: false`. `open` is a hint; the id is what a caller checks.
  */
 export type FindSessionAnswer =
-	| { readonly found: { readonly sessionPath: string; readonly cwd: string; readonly open: boolean } }
+	| {
+			readonly found: {
+				readonly sessionPath: string;
+				readonly cwd: string;
+				readonly open: boolean;
+				readonly retirement?: SessionRetirement;
+			};
+	  }
 	| { readonly ambiguous: true }
 	| { readonly unknown: true };
 
@@ -160,11 +169,12 @@ export async function findSession(
 			"This host keeps no agent directory, so it holds no session files to look in.",
 		);
 	try {
-		return answer(
-			command.id,
-			await findSessionFile({ agentDir: port.agentDir, durableSessionId, hosted: port.hosted() }),
-		);
+		const result = await findSessionFile({ agentDir: port.agentDir, durableSessionId, hosted: port.hosted() });
+		if (!("found" in result)) return answer(command.id, result);
+		const retirement = await readSessionRetirement(port.agentDir, durableSessionId);
+		return answer(command.id, retirement ? { found: { ...result.found, retirement } } : result);
 	} catch (cause) {
+		if (cause instanceof RetirementFault) return refusal(command.id, cause.code, JSON.stringify(cause.detail));
 		if (cause instanceof FindSessionTooManyError)
 			return refusal(command.id, RPC_ERROR_FIND_SESSION_TOO_MANY, cause.message);
 		throw cause;
@@ -188,7 +198,7 @@ async function carrying(
 	return matches;
 }
 
-async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
+export async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
 	const files = await sessionFiles(options.agentDir);
 	const suffix = `_${options.durableSessionId}.jsonl`;
 	const named = files.filter((file) => basename(file).endsWith(suffix));
@@ -197,14 +207,14 @@ async function findSessionFile(options: FindSessionOptions): Promise<FindSession
 	const byPath = new Map<string, Candidate>();
 	for (const row of options.hosted) {
 		if (row.durableSessionId !== options.durableSessionId || row.sessionPath === undefined) continue;
-		byPath.set(canonicalSessionPath(row.sessionPath), {
+		byPath.set(canonicalSessionPath(row.sessionPath, outsideThisMachine), {
 			sessionPath: row.sessionPath,
 			cwd: row.cwd ?? "",
 			open: true,
 		});
 	}
 	for (const { file, cwd } of matches) {
-		const key = canonicalSessionPath(file);
+		const key = canonicalSessionPath(file, outsideThisMachine);
 		// A hosted row for the same file already says an engine holds it; the file never takes that back.
 		if (byPath.has(key)) continue;
 		byPath.set(key, { sessionPath: file, cwd, open: false });

@@ -63,7 +63,7 @@ describe("issue #2434: a remote compaction timeout is reported to the user", () 
 		const updateCompaction = vi.fn();
 		Object.assign(harness.ctx, { ui: { notify }, updateCompaction });
 		const runtime = hungRemoteThenLocalSummaryRuntime(harness.ctx);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		if (!preparation) throw new Error("Expected a compaction preparation");
 		const signal = new AbortController().signal;

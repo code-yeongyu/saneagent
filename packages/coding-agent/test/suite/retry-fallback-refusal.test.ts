@@ -124,14 +124,12 @@ describe("retry fallback classifier refusals", () => {
 		const activeRefusals = harness.session.state.messages.filter(
 			(message) => message.role === "assistant" && message.stopDetails?.type === "refusal",
 		);
-		const historyRefusals = harness.sessionManager
-			.getEntries()
-			.filter(
-				(entry) =>
-					entry.type === "message" &&
-					entry.message.role === "assistant" &&
-					entry.message.stopDetails?.type === "refusal",
-			);
+		const historyRefusals = (await harness.sessionManager.getEntries()).filter(
+			(entry) =>
+				entry.type === "message" &&
+				entry.message.role === "assistant" &&
+				entry.message.stopDetails?.type === "refusal",
+		);
 		expect(activeRefusals).toHaveLength(1);
 		expect(activeRefusals[0]).toMatchObject({ errorMessage: "misleading_success_output" });
 		expect(historyRefusals).toHaveLength(3);

@@ -15,6 +15,7 @@ import {
 	terminalRecords,
 	writeGenerationFile,
 } from "./helpers/rpc-supervised-host.ts";
+import { stopHost } from "../src/modes/rpc/host-stop.ts";
 
 /**
  * senpi#2566 (IS-6): a graceful stop of a host that is alive but measurably stalled waits for it
@@ -75,6 +76,24 @@ describe.skipIf(process.platform === "win32")("a graceful stop of a stalled host
 			}),
 		]);
 	}, 45_000);
+
+	it("skips the stall wait for an owner's immediate stop: SIGKILL after the ordinary window (senpi#7811)", async () => {
+		const qa = await supervisedScratch("stall-immediate");
+		const { pid, instanceId } = await stallChild(qa, NO_STALL_ENV);
+
+		const started = Date.now();
+		await expect(
+			stopHost({ socket: qa.socket, agentDir: qa.agentDir, force: true, immediate: true, timeoutMs: 1_000 }),
+		).resolves.toMatchObject({ action: "stopped", pid });
+		await expectGoneWithin(pid, 20_000);
+
+		// The default stall wait would hold a stalled child for SENPI_RPC_CHILD_STALLED_STOP_MAX_MS (60 s).
+		expect(Date.now() - started).toBeLessThan(20_000);
+		expect(terminalRecords(qa, instanceId)).toEqual([
+			expect.objectContaining({ detection: "engine_stop", signal: "SIGKILL" }),
+		]);
+		expect(terminalRecords(qa, instanceId)[0]?.reason).not.toMatch(/escalated_after_stall_wait/);
+	});
 
 	it("keeps the caller's readiness teardown from killing the supervisor mid-wait", async () => {
 		const qa = await supervisedScratch("stall-caller");

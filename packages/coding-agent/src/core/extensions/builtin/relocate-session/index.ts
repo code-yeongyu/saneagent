@@ -20,7 +20,7 @@ function describeTarget(target: RelocationTarget): string {
 	return `- ${target.name} (${notes.join(", ")})`;
 }
 
-export function targetsText(result: RelocationTargetsResult): string {
+function targetsText(result: RelocationTargetsResult): string {
 	switch (result.status) {
 		case "listed":
 			return result.targets.length === 0
@@ -32,7 +32,7 @@ export function targetsText(result: RelocationTargetsResult): string {
 	}
 }
 
-export function requestText(result: RelocationRequestResult): string {
+function requestText(result: RelocationRequestResult): string {
 	switch (result.status) {
 		case "scheduled":
 			return `The session will continue on ${result.target} when this turn ends. Finish this turn with a short note for the user; the conversation and any queued messages continue on ${result.target}, so do not start new work here.`;

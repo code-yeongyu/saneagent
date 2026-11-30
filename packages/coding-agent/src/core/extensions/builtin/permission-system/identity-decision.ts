@@ -2,9 +2,10 @@ import * as path from "node:path";
 import { containsPrefix } from "./alias-detector.ts";
 import type { IdentityMatcher } from "./evaluate.ts";
 import { type CanonicalPath, identityMatches, PATH_IDENTITY_VERSION } from "./path-identity.ts";
-import type { PathIdentityResolver } from "./path-identity-host.ts";
+import { type PathIdentityResolver, resolverDeadlineMs } from "./path-identity-host.ts";
 import type { RuleIdentityCache } from "./rule-identity-cache.ts";
 import type { Rule } from "./types.ts";
+import { unavailableIdentity } from "./unavailable-identity.ts";
 import { Wildcard } from "./wildcard.ts";
 
 /** The canonical forms of one request (design 6.2): every alias names one operation, so any of them may match. */
@@ -34,17 +35,14 @@ export function pathRulesOf(rules: readonly Rule[]): Rule[] {
 
 /**
  * True when a static or approved rule of a path class could match by identity (R3-H2 gate). With the
- * resolver unavailable only a request that brings its own current canonical (a JS cell) keeps the route:
- * it needs no worker, so its decision stays exact; every other request matches by spelling only.
+ * resolver unavailable the route stays: the request is resolved in process and fails closed (unavailable-identity.ts).
  */
 export function identityWanted(
 	resolver: PathIdentityResolver | undefined,
 	rules: readonly Rule[],
 	permission: string,
-	kernel?: KernelCanonical,
 ): boolean {
 	if (!resolver || !PATH_PERMISSIONS.has(permission)) return false;
-	if (resolver.unavailable !== undefined && kernel?.canonical?.v !== PATH_IDENTITY_VERSION) return false;
 	return pathRulesOf(rules).length > 0;
 }
 
@@ -52,7 +50,7 @@ export interface IdentityContext {
 	readonly resolver: PathIdentityResolver | undefined;
 	readonly cache: RuleIdentityCache;
 	readonly mountRewrite: (value: string) => string;
-	identityWanted(permission: string, kernel?: KernelCanonical): boolean;
+	identityWanted(permission: string): boolean;
 }
 
 /**
@@ -68,7 +66,7 @@ export function prepareIdentity(
 	kernel?: KernelCanonical,
 ): IdentityInput | Promise<IdentityInput> {
 	const none: IdentityInput = { canonical: [] };
-	if (!context.identityWanted(permission, kernel) || !context.resolver) return none;
+	if (!context.identityWanted(permission) || !context.resolver) return none;
 	if (kernel?.unresolvable !== undefined && !kernel.canonical)
 		return { canonical: [], unresolvable: kernel.unresolvable };
 	const current = kernel?.canonical?.v === PATH_IDENTITY_VERSION ? kernel.canonical : undefined;
@@ -76,6 +74,9 @@ export function prepareIdentity(
 	// nothing can time out, so the kernel canonical is used as is.
 	if (current && context.resolver.unavailable !== undefined) {
 		return { canonical: [{ path: current.path, foldCase: current.foldCase }] };
+	}
+	if (context.resolver.unavailable !== undefined) {
+		return unavailableIdentity(context.cache, permission, executed, cwd, context.mountRewrite, resolverDeadlineMs());
 	}
 	const settle = context.cache.settleRules(permission);
 	const timedOut = () => context.cache.timedOutDenies(permission);

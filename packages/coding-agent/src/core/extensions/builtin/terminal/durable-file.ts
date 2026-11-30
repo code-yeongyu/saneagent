@@ -38,7 +38,7 @@ type LiveCheckpoint = NonNullable<ReturnType<MonitorRegistry["fileCheckpoint"]>>
  * The single comparison, run once per restore. `created` and `replaced` outrank `modified`:
  * an absent→present transition or a new dev/ino is a stronger statement about the same file.
  */
-export function classifyDetachedChange(saved: TerminalManifestCheckpoint, live: LiveCheckpoint): DetachedChange {
+function classifyDetachedChange(saved: TerminalManifestCheckpoint, live: LiveCheckpoint): DetachedChange {
 	if (!saved.present) return live.present ? "created" : null;
 	if (!live.present) return "gone";
 	if (live.dev !== saved.dev || live.ino !== saved.ino) return "replaced";

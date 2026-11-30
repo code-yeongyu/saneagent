@@ -23,9 +23,8 @@ async function harness(turns: number, replies = turns): Promise<Harness> {
 	return h;
 }
 
-function lifecycleRecords(h: Harness) {
-	return h.session.sessionManager
-		.getEntries()
+async function lifecycleRecords(h: Harness) {
+	return (await h.session.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => {
 			const data = (entry as { data: { state: string; epoch: number; runActive?: boolean } }).data;
@@ -35,12 +34,12 @@ function lifecycleRecords(h: Harness) {
 
 it("writes only the epoch's opening and seal for a command that starts a run", async () => {
 	const h = await harness(1, 2);
-	const before = lifecycleRecords(h).length;
+	const before = (await lifecycleRecords(h)).length;
 
 	await runToAgentIdle(h, () => h.session.prompt("/go"));
 
 	const epoch = h.session.lifecycle.epoch;
-	expect(lifecycleRecords(h).slice(before)).toEqual([
+	expect((await lifecycleRecords(h)).slice(before)).toEqual([
 		{ state: "running", epoch, runActive: true },
 		{ state: "done", epoch, runActive: false },
 	]);
@@ -48,26 +47,26 @@ it("writes only the epoch's opening and seal for a command that starts a run", a
 
 it.each([0, 1])("writes no durable record for a command that starts no run after %i turns", async (turns) => {
 	const h = await harness(turns);
-	const before = lifecycleRecords(h);
+	const before = await lifecycleRecords(h);
 	const { state, epoch, seq } = h.session.lifecycle;
 
 	await h.session.prompt("/noop");
 
-	expect(lifecycleRecords(h)).toEqual(before);
+	expect(await lifecycleRecords(h)).toEqual(before);
 	expect(h.session.lifecycle).toMatchObject({ state, epoch, seq });
 });
 
 it("measures durable lifecycle writes per 100 registered slash commands", async () => {
 	const noRun = await harness(1);
-	const noRunBefore = lifecycleRecords(noRun).length;
+	const noRunBefore = (await lifecycleRecords(noRun)).length;
 	for (let index = 0; index < 100; index++) await noRun.session.prompt("/noop");
 
 	const startsRun = await harness(1, 101);
-	const startsRunBefore = lifecycleRecords(startsRun).length;
+	const startsRunBefore = (await lifecycleRecords(startsRun)).length;
 	for (let index = 0; index < 100; index++) await runToAgentIdle(startsRun, () => startsRun.session.prompt("/go"));
 
 	expect({
-		noRun: lifecycleRecords(noRun).length - noRunBefore,
-		startsRun: lifecycleRecords(startsRun).length - startsRunBefore,
+		noRun: (await lifecycleRecords(noRun)).length - noRunBefore,
+		startsRun: (await lifecycleRecords(startsRun)).length - startsRunBefore,
 	}).toEqual({ noRun: 0, startsRun: 200 });
 });

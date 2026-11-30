@@ -29,7 +29,7 @@ it("keeps an unattended hold and its wake when persistence fails", () => {
 	expect(notices.length).toBeGreaterThan(0);
 });
 
-it("persists one consumption transition per entry and ignores repeated acknowledgements", () => {
+it("persists one consumption transition per entry and ignores repeated acknowledgements", async () => {
 	const manager = SessionManager.inMemory();
 	const ledger = new EngineTurnHold(
 		[],
@@ -53,10 +53,10 @@ it("persists one consumption transition per entry and ignores repeated acknowled
 	ledger.consume(snapshot.source, snapshot.noticeIds);
 	ledger.consume(snapshot.source, snapshot.noticeIds);
 	expect(
-		manager.getEntries().filter((e) => e.type === "custom" && e.customType === "session-notices-consumed"),
+		(await manager.getEntries()).filter((e) => e.type === "custom" && e.customType === "session-notices-consumed"),
 	).toHaveLength(1);
 	const replay = new EngineTurnHold(
-		manager.getEntries(),
+		await manager.getEntries(),
 		false,
 		() => {},
 		() => {},

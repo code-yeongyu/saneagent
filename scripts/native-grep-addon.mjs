@@ -5,7 +5,7 @@
 // missing step, instead of a cold release build inside a test hook that can outrun its timeout.
 // Local runs may still build it in place.
 
-export const CI_BUILD_STEP = "Build native grep addon";
+const CI_BUILD_STEP = "Build native grep addon";
 
 /**
  * @param {{ env: Record<string, string | undefined>, localAddon: string | undefined }} input
