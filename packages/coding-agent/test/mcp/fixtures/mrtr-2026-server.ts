@@ -38,6 +38,8 @@ export class MrtrScript {
 	readonly methods = new Set(["tools/call", "resources/read", "prompts/get"]);
 	outputSchema?: Record<string, unknown>;
 	tools?: unknown[];
+	/** Extra result fields for tools/list (e.g. caching hints `ttlMs`, `cacheScope`). */
+	toolsListExtra?: Record<string, unknown>;
 	onRequest?: (request: FixtureRequest) => Promise<void>;
 	disconnectAfterRound?: number;
 	continuationStatus?: 401 | 403;
@@ -88,6 +90,7 @@ export class MrtrScript {
 			});
 		if (request.method === "tools/list")
 			return result({
+				...this.toolsListExtra,
 				tools: this.tools ?? [
 					{
 						name: "fixture",
