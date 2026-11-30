@@ -79,7 +79,8 @@ describe("MCP failure diagnosis", () => {
 	});
 
 	it("reinitializes once for HTTP session expiry and surfaces a typed error when the retry also expires", async () => {
-		const fixture = await spawnHttpFixture(["--tools", "1", "--expire-session"]);
+		// No logging capability: logging/setLevel (D-49) would otherwise be the one request before expiry.
+		const fixture = await spawnHttpFixture(["--tools", "1", "--expire-session", "--no-logging"]);
 		httpFixtures.push(fixture);
 		const root = await tmpRoot("http-expiry");
 		const connection = new ServerConnection({

@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
+import {
+	fauxAssistantMessage,
+	fauxToolCall,
+	getCurrentTools,
+	type ToolCall,
+	validateToolArguments,
+} from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { convertJsonSchemaToTypeBox } from "../../src/core/extensions/builtin/mcp/expose/schema-compat.ts";
 import { getMcpService, resetMcpServiceForTests } from "../../src/core/extensions/builtin/mcp/service.ts";
@@ -129,6 +135,36 @@ describe("MCP catalog + registerTool bridge", () => {
 		const expected = convertJsonSchemaToTypeBox(readSchemaFixture("nasty-input.schema.json"));
 		expect(expected.warnings).toEqual([]);
 		expect(JSON.parse(JSON.stringify(tool.parameters))).toEqual(JSON.parse(JSON.stringify(expected.schema)));
+	});
+
+	// D-41: a recursive local $ref keeps the tool's parameters; an external or dangling one keeps the tool out.
+	it("registers recursive-ref tools intact and leaves unresolvable-ref tools out with a diagnostic", async () => {
+		const root = mcpRoot("ref-tools");
+		setConfig(root, { fx: stdioServer(["--tools", "0", "--ref-tools"]) });
+		const pi = capturingPi();
+
+		await attach(root, pi);
+		await awaitMcpToolRegistration("fx");
+
+		expect(withoutMcpUtilityTools(pi.registeredTools).filter((name) => name.startsWith("mcp_fx_"))).toEqual([
+			"mcp_fx_ref_recursive",
+		]);
+		const tool = registeredTool(pi, "mcp_fx_ref_recursive");
+		const call = (args: ToolCall["arguments"]) =>
+			validateToolArguments(tool, { type: "toolCall", id: "call", name: tool.name, arguments: args });
+		expect(() =>
+			call({ node: { value: "root", children: [{ value: "leaf", children: [] }] }, limit: 2 }),
+		).not.toThrow();
+		expect(() => call({ node: { value: "root", children: [{ value: 7 }] } })).toThrow();
+		const snapshot = getMcpService()
+			.getServerSnapshots()
+			.find((server) => server.name === "fx");
+		expect(snapshot?.skippedTools).toEqual(["ref_dangling", "ref_external"]);
+		const log = getMcpService().getLogLines("fx", 200);
+		for (const name of ["ref_dangling", "ref_external"])
+			expect(log.filter((line) => line.includes(name) && line.includes("MCP_SCHEMA_UNRESOLVED_REF"))).toHaveLength(
+				1,
+			);
 	});
 
 	it("routes AbortSignal cancellation to the fixture request", async () => {

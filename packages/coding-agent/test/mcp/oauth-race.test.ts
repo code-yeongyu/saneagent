@@ -12,6 +12,7 @@ import { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oau
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import { assertWorkspaceBuildPrerequisite } from "../support/workspace-build-prerequisite.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
 assertWorkspaceBuildPrerequisite(import.meta.url);
 
@@ -89,7 +90,7 @@ async function seedNearExpiryToken(agentDir: string, mcpUrl: string): Promise<st
 	const refreshToken = store.read()?.refreshToken;
 	if (refreshToken === undefined) throw new Error("seed auth did not store a refresh token");
 	// Make the stored access token look near-expiry so both workers try to refresh.
-	await store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+	await store.update((current) => ({ ...current, ...nearExpiry() }));
 	return tokenFingerprint(refreshToken);
 }
 
@@ -98,6 +99,7 @@ interface WorkerResult {
 	ok: boolean;
 	refreshHash?: string;
 	kind?: string;
+	detail?: string;
 	postRaceOk?: boolean;
 	postRaceKind?: string;
 	postRaceRefreshHash?: string;
@@ -203,9 +205,9 @@ describe("cross-process refresh race", () => {
 		// Post-race: even the "winner" is dead. A's rotated token belongs to the
 		// now-revoked family, so its next refresh is rejected terminally.
 		if (rotatedRecord === undefined) throw new Error("worker A did not persist a rotated token record");
-		await store.update(() => ({ ...rotatedRecord, expiresAt: Date.now() + 60_000 }));
+		await store.update(() => ({ ...rotatedRecord, ...nearExpiry() }));
 		const postA = await runSingleWorker(agentDir, fixture.mcpUrl, "A-post");
-		// B's terminal invalid_grant cleared the store, so B has no credentials left.
+		// B's terminal invalid_grant dropped the grant's tokens, so B has no refresh token left.
 		const postB = await runSingleWorker(agentDir, fixture.mcpUrl, "B-post");
 		const results: WorkerResult[] = [
 			{ ...resultA, postRaceOk: postA.ok, postRaceKind: postA.kind, postRaceRefreshHash: postA.refreshHash },
