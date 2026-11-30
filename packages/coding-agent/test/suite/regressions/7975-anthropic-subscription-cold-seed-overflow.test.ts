@@ -153,8 +153,7 @@ describe("oh-my-openagent#7975 cold-seed overflow on the anthropic-subscription 
 		expect(lane.calls()).toBe(3);
 		expect(lastAssistant(lane.harness)).toMatchObject({ stopReason: "stop" });
 		// Recovery drops the rejected turn from context; the ledger keeps it with its marker.
-		const rejected = lane.harness.sessionManager
-			.getBranch()
+		const rejected = (await lane.harness.sessionManager.getBranch())
 			.flatMap((entry) => (entry.type === "message" ? [entry.message] : []))
 			.find((message) => message.role === "assistant" && message.stopReason === "error") as
 			| AssistantMessage
@@ -191,7 +190,7 @@ describe("oh-my-openagent#7975 cold-seed overflow on the anthropic-subscription 
 		};
 		lane.harness.sessionManager.appendMessage({ role: "user", content: EARLIER_WORK, timestamp: Date.now() });
 		lane.harness.sessionManager.appendMessage(persisted);
-		lane.harness.session.agent.state.messages = lane.harness.sessionManager.buildSessionContext().messages;
+		lane.harness.session.agent.state.messages = (await lane.harness.sessionManager.buildSessionContext()).messages;
 
 		await lane.harness.session.prompt("resume");
 
@@ -227,7 +226,7 @@ describe("anthropic-subscription lane: senpi-owned compaction (compactionOwner: 
 		const outcomes = compactionOutcomes(lane.harness);
 		expect(outcomes.some((outcome) => outcome.accepted)).toBe(true);
 		expect(outcomes).not.toContainEqual(expect.objectContaining({ rejectionCause: "external-owner" }));
-		expect(lane.harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await lane.harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(true);
 		expect(lane.calls()).toBe(2);
 		expect(sdkSessions[1]).not.toBe(sdkSessions[0]);
 		expect(lastAssistant(lane.harness)).toMatchObject({ stopReason: "stop" });

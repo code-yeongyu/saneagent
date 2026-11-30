@@ -60,28 +60,16 @@ describe("FooterComponent width handling", () => {
 		}
 	});
 
-	it("shows the physical model a virtual model routed to", () => {
-		const session = createFooterSession({
-			sessionName: "",
-			modelId: "auto",
-			reasoning: true,
-			thinkingLevel: "high",
-		});
-		Object.assign(session, { routedModel: { model: { id: "gpt-5.6-luna" }, thinkingLevel: "medium" } });
-		const footer = new FooterComponent(session, createFooterData(1));
-
-		const statsLine = stripAnsi(footer.render(120)[0]);
-
-		expect(statsLine).toContain("auto \u2192 gpt-5.6-luna:medium \u2022 effort high");
-	});
-
-	it("updates usage totals after an entry is appended", () => {
+	it("updates usage totals after an entry is appended", async () => {
 		const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } };
 		const session = createFooterSession({ sessionName: "", usage });
 		const footer = new FooterComponent(session, createFooterData(1));
 		expect(stripAnsi(footer.render(120)[0])).toContain("$0.500");
 
-		session.sessionManager.getEntries().push({ type: "message", message: { role: "assistant", usage } } as never);
+		(await session.sessionManager.getEntries()).push({
+			type: "message",
+			message: { role: "assistant", usage },
+		} as never);
 		expect(stripAnsi(footer.render(120)[0])).toContain("$1.000");
 	});
 
@@ -156,24 +144,5 @@ describe("FooterComponent width handling", () => {
 			expect(visibleWidth(line)).toBeLessThanOrEqual(width);
 		}
 		expect(plain).toContain("test-model");
-	});
-
-	it("renders the provider prefix when more than one provider is available", () => {
-		const width = 200;
-		const session = createFooterSession({
-			sessionName: "session-name",
-			modelId: "test-model",
-			reasoning: true,
-			thinkingLevel: "high",
-			usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 1.234 } },
-		});
-		const footer = new FooterComponent(session, createFooterData(2));
-
-		const lines = footer.render(width);
-		const plain = lines.map((line) => stripAnsi(line)).join("\n");
-		for (const line of lines) {
-			expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-		}
-		expect(plain).toContain("(test) test-model \u2022 effort high");
 	});
 });

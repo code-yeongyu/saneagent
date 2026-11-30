@@ -1,11 +1,23 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { type InstructionScope, instructionWalkStep } from "../../../../instruction-scope.ts";
 import { PROJECT_MARKERS } from "./constants.ts";
 
-export function findProjectRoot(startPath: string, markers: ReadonlyArray<string> = PROJECT_MARKERS): string | null {
+export interface FindProjectRootOptions {
+	readonly markers?: ReadonlyArray<string>;
+	/** omo#15455: the walk never reads a directory the scope stops before, nor goes above `stopAt`. */
+	readonly scope?: InstructionScope;
+}
+
+export function findProjectRoot(startPath: string, options: FindProjectRootOptions = {}): string | null {
+	const markers = options.markers ?? PROJECT_MARKERS;
+	const walkStep = options.scope === undefined ? undefined : instructionWalkStep(options.scope);
 	const normalizedStartPath = resolve(startPath);
+	// A path under an unmounted automount names nothing on this machine; probing it parks the host thread (senpi#4565).
+	if (automountTriggerPathSync(normalizedStartPath) !== undefined) return null;
 
 	if (!existsSync(normalizedStartPath)) {
 		return null;
@@ -28,13 +40,17 @@ export function findProjectRoot(startPath: string, markers: ReadonlyArray<string
 	const filesystemRoot = resolve("/");
 
 	while (true) {
+		const step = walkStep?.(currentDirectory) ?? "continue";
+		if (step === "stop") {
+			return null;
+		}
 		for (const marker of markers) {
 			if (existsSync(join(currentDirectory, marker))) {
 				return currentDirectory;
 			}
 		}
 
-		if (currentDirectory === filesystemRoot) {
+		if (step === "last" || currentDirectory === filesystemRoot) {
 			return null;
 		}
 
@@ -65,17 +81,19 @@ export function findProjectRoot(startPath: string, markers: ReadonlyArray<string
  * into every marker-less project below it. When no `.git` exists above, the
  * project root is returned unchanged (plain upstream behaviour).
  */
-export function widenToRepositoryRoot(projectRoot: string | null): string | null {
+export function widenToRepositoryRoot(projectRoot: string | null, scope?: InstructionScope): string | null {
 	if (projectRoot === null) {
 		return null;
 	}
 
 	const repositoryFilesystemRoot = resolve("/");
-	const homeDirectory = resolveExistingPath(homedir());
+	const homeDirectory = resolveExistingPath(scope?.homeDir ?? homedir());
+	const walkStep = scope === undefined ? undefined : instructionWalkStep(scope);
 	let currentDirectory = resolveExistingPath(projectRoot);
 
 	while (true) {
-		if (currentDirectory === homeDirectory) {
+		const step = walkStep?.(currentDirectory) ?? "continue";
+		if (currentDirectory === homeDirectory || step === "stop") {
 			return projectRoot;
 		}
 
@@ -83,7 +101,7 @@ export function widenToRepositoryRoot(projectRoot: string | null): string | null
 			return currentDirectory;
 		}
 
-		if (currentDirectory === repositoryFilesystemRoot) {
+		if (step === "last" || currentDirectory === repositoryFilesystemRoot) {
 			return projectRoot;
 		}
 
@@ -97,6 +115,7 @@ export function widenToRepositoryRoot(projectRoot: string | null): string | null
 }
 
 function resolveExistingPath(path: string): string {
+	if (automountTriggerPathSync(resolve(path)) !== undefined) return resolve(path);
 	try {
 		return realpathSync.native(resolve(path));
 	} catch {

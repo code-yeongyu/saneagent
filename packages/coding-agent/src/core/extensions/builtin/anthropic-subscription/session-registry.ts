@@ -16,7 +16,7 @@ import {
 } from "./session-registry-state.ts";
 
 export const SESSION_REGISTRY_IDLE_TTL_MS = 30 * 60_000;
-export const SESSION_REGISTRY_MAX_ENTRIES = 32;
+const SESSION_REGISTRY_MAX_ENTRIES = 32;
 
 export interface SessionInputController extends AsyncIterable<SDKUserMessage> {
 	push(message: SDKUserMessage): void;

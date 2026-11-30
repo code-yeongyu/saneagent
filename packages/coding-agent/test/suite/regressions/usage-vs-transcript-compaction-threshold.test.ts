@@ -13,7 +13,7 @@ function createUsage(totalTokens: number) {
 	};
 }
 
-function seedSession(harness: Harness, userText: string, usageTokens: number): void {
+async function seedSession(harness: Harness, userText: string, usageTokens: number): Promise<void> {
 	const now = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -28,7 +28,7 @@ function seedSession(harness: Harness, userText: string, usageTokens: number): v
 		model: model.id,
 		usage: createUsage(usageTokens),
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 function lastAssistant(harness: Harness) {
@@ -75,7 +75,7 @@ describe("compaction threshold with small provider usage over a large transcript
 		harnesses.push(harness);
 		// ~150k estimated tokens of transcript vs a threshold of 111,616; the
 		// provider (server-side summarized conversation) reports only 18k.
-		seedSession(harness, "x".repeat(600_000), 18_000);
+		await seedSession(harness, "x".repeat(600_000), 18_000);
 
 		expect(getAutoCompactionReason(harness)).toBe("threshold");
 
@@ -87,7 +87,7 @@ describe("compaction threshold with small provider usage over a large transcript
 	it("does not compact when both provider usage and the transcript estimate sit below the threshold", async () => {
 		const harness = await createThresholdHarness();
 		harnesses.push(harness);
-		seedSession(harness, "short prompt", 18_000);
+		await seedSession(harness, "short prompt", 18_000);
 
 		expect(getAutoCompactionReason(harness)).toBeUndefined();
 
@@ -99,7 +99,7 @@ describe("compaction threshold with small provider usage over a large transcript
 	it("still compacts on provider usage alone when the transcript estimate is small", async () => {
 		const harness = await createThresholdHarness();
 		harnesses.push(harness);
-		seedSession(harness, "short prompt", 120_000);
+		await seedSession(harness, "short prompt", 120_000);
 
 		expect(getAutoCompactionReason(harness)).toBe("threshold");
 

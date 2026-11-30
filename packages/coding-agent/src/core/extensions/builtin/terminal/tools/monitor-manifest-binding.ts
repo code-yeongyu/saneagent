@@ -10,7 +10,7 @@ const manifestWriters = new Map<string, TerminalManifestWriter>();
  * registered is lost to timing. Bounded: past the cap the oldest spec is dropped.
  */
 const pendingSpecs = new Map<string, MonitorRegistration[]>();
-export const MAX_PENDING_MONITOR_SPECS = 32;
+const MAX_PENDING_MONITOR_SPECS = 32;
 
 /** Bind the session's manifest writer so monitor tool calls can hand it specs captured at the call site. */
 export function bindTerminalManifestWriter(sessionId: string, writer: TerminalManifestWriter): void {
@@ -24,7 +24,7 @@ export function unbindTerminalManifestWriter(sessionId: string): void {
 	manifestWriters.delete(sessionId);
 }
 
-export function pendingDurableSpecCount(sessionId: string): number {
+function pendingDurableSpecCount(sessionId: string): number {
 	let count = 0;
 	for (const registration of pendingSpecs.get(sessionId) ?? []) if (registration.spec.persistent) count += 1;
 	return count;

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { API_PRESETS } from "./mock-loop-support.mjs";
 
-export const POLICY_REFUSAL =
+const POLICY_REFUSAL =
 	"This request triggered restrictions on violative cyber content and was blocked under Anthropic's Usage Policy. To learn more, see https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.";
 export const FALLBACK_MODEL_ID = "mock-claude-fallback";
 export const FINAL_MARKER = "SENPI-QA-ANTHROPIC-POLICY-FALLBACK-8a3d";

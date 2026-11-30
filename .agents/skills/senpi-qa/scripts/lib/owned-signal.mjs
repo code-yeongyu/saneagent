@@ -12,7 +12,7 @@ export class OwnedSignalRefusedError extends Error {
 }
 
 /** `{ ppid, pgid, command, cwd }` of a live POSIX process, or `undefined` when it is gone or unreadable. */
-export function inspectProcess(pid, platform = process.platform) {
+function inspectProcess(pid, platform = process.platform) {
 	if (platform === "win32") return undefined;
 	let line;
 	try {

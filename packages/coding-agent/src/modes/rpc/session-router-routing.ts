@@ -20,6 +20,7 @@ import { attachmentGate } from "./session-attachment-gate.ts";
 import { runWithSessionAttribution } from "./session-attribution.ts";
 import { dispatchSessionBinding } from "./session-held.ts";
 import { findSession } from "./find-session.ts";
+import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
 import { releaseConnection } from "./session-router-attachments.ts";
@@ -39,6 +40,7 @@ import {
 	notAttachedRefusal,
 } from "./session-status-commands.ts";
 import { unloadSession } from "./session-unload.ts";
+import { setTelemetryConsent } from "./session-router-telemetry.ts";
 
 /**
  * Every routed command runs inside its session's attribution scope, so a stall the
@@ -101,7 +103,7 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 			else host.activeRequests.delete(sessionId);
 			if (sessionId !== undefined)
 				for (const listener of host.requestSettledListeners.get(sessionId) ?? []) listener();
-			if (host.draining) sweepDrain(host);
+			if (host.draining) void sweepDrain(host);
 		}),
 	);
 }
@@ -112,7 +114,7 @@ function otherAttachments(host: RouterContext, caller: string | undefined, sessi
 	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
-export async function dispatch(
+async function dispatch(
 	host: RouterContext,
 	command: Exclude<RpcCommand, { type: "warm" | "park_session" }>,
 ): Promise<RpcResponse | undefined> {
@@ -163,6 +165,11 @@ export async function dispatch(
 		return findSession(
 			// The host's own directory when the registry carries none: a worker-runtime host runs its sessions in workers and
 			// still keeps the session files. Only this lookup reads it; `move_session` reads the registry's and stays refused.
+			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
+			command,
+		);
+	if (command.type === "retire_session")
+		return retireSessionById(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
@@ -267,6 +274,7 @@ export async function dispatch(
 			action: "unload_and_reopen",
 		});
 	if (command.type === "set_session_context") return setSessionContext(host, command);
+	if (command.type === "set_telemetry_consent") return setTelemetryConsent(host, command);
 	try {
 		const entry = host.registry.getForCommand(sessionId, command.type);
 		await dispatchSessionBinding(
@@ -283,7 +291,7 @@ export async function dispatch(
 }
 
 /** Any attached connection may patch; a host with no per-connection identity (stdio) owns every session. */
-export function setSessionContext(
+function setSessionContext(
 	host: RouterContext,
 	command: Extract<RpcCommand, { type: "set_session_context" }>,
 ): RpcResponse {
