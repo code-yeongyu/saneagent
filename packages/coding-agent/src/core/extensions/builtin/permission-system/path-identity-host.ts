@@ -107,11 +107,19 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 		() => requestRefresh(),
 	);
 
+	// A request still inside its deadline keeps the process alive; a late soft answer the worker may still send does not.
+	const syncHold = () => {
+		let waiting = false;
+		for (const entry of pending.values()) if (entry.timer !== undefined) waiting = true;
+		lifecycle.live?.hold?.(waiting);
+	};
+
 	const settle = (id: number): Pending | undefined => {
 		const entry = pending.get(id);
 		if (!entry) return undefined;
 		pending.delete(id);
 		clearTimeout(entry.timer);
+		syncHold();
 		return entry;
 	};
 
@@ -121,6 +129,7 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 			clearTimeout(entry.timer);
 			entry.reject(new ResolverTimeoutError(detail));
 		}
+		syncHold();
 	};
 
 	const lifecycle = createWorkerLifecycle({
@@ -145,6 +154,7 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 				clearTimeout(entry.timer);
 				entry.reject(new ResolverUnavailableError(detail));
 			}
+			syncHold();
 			fatal(
 				`the path identity worker could not start (${detail}); path rules now fail closed: a path reaching a deny or ask rule through a link is refused until restart`,
 			);
@@ -189,6 +199,7 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 			}, budget);
 			timer.unref?.();
 			pending.set(id, { key, soft, resolve, reject, timer });
+			syncHold();
 			transport.post({ ...request, id } as ResolverRequest);
 		});
 	};
