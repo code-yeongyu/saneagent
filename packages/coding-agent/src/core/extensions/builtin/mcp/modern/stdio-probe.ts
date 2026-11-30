@@ -237,10 +237,11 @@ export function probeStdioTransport(
 				}).catch(() => {});
 				return;
 			}
-			const privacy =
-				("id" in message && message.id !== undefined ? privateLive.has(message.id) : privateLive.size > 0)
-					? "private"
-					: "open";
+			const privacy = (
+				"id" in message && message.id !== undefined ? privateLive.has(message.id) : privateLive.size > 0
+			)
+				? "private"
+				: "open";
 			if ("id" in message && message.id !== undefined) privateLive.delete(message.id);
 			if ("id" in message && message.id !== undefined && !live.delete(message.id)) return;
 			if (!subscriptions.incoming(message)) {

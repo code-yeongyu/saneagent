@@ -105,10 +105,7 @@ export class MrtrScript {
 		return { jsonrpc: "2.0", id: request.id, error: { code: METHOD_NOT_FOUND, message: "Method not found" } };
 	}
 
-	#application(
-		request: FixtureRequest,
-		result: (value: unknown) => Record<string, unknown>,
-	): Record<string, unknown> {
+	#application(request: FixtureRequest, result: (value: unknown) => Record<string, unknown>): Record<string, unknown> {
 		const params = request.params ?? {};
 		const error =
 			typeof this.applicationError === "function" ? this.applicationError(request) : this.applicationError;

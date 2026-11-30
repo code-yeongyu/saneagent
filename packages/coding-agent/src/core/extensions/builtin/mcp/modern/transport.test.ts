@@ -165,33 +165,37 @@ describe("modern HTTP MCP transport", () => {
 	});
 
 	// MCP conformance D-26: suppression is per operation; a private one (it sent an input answer) keeps no server text.
-	it.each(["open", "private"] as const)("delivers JSON-RPC errors as messages rather than transport errors (%s)", async (privacy) => {
-		const error = {
-			jsonrpc: "2.0",
-			id: 1,
-			error: { code: -32022, message: "REMOTE_ERROR_CANARY", data: { supported: ["PRIVATE_DATA_CANARY"] } },
-		};
-		const client = transport(async () => Response.json(error, { status: 400 }));
-		const onmessage = vi.fn();
-		client.onmessage = onmessage;
-		client.onerror = vi.fn();
-		await client.start();
+	it.each(["open", "private"] as const)(
+		"delivers JSON-RPC errors as messages rather than transport errors (%s)",
+		async (privacy) => {
+			const error = {
+				jsonrpc: "2.0",
+				id: 1,
+				error: { code: -32022, message: "REMOTE_ERROR_CANARY", data: { supported: ["PRIVATE_DATA_CANARY"] } },
+			};
+			const client = transport(async () => Response.json(error, { status: 400 }));
+			const onmessage = vi.fn();
+			client.onmessage = onmessage;
+			client.onerror = vi.fn();
+			await client.start();
 
-		const params = Object.defineProperty({}, modernOperationPrivacy, { value: privacy, enumerable: true });
-		await client.send({ jsonrpc: "2.0", id: 1, method: "tools/list", params });
+			const params = Object.defineProperty({}, modernOperationPrivacy, { value: privacy, enumerable: true });
+			await client.send({ jsonrpc: "2.0", id: 1, method: "tools/list", params });
 
-		expect(onmessage).toHaveBeenCalledWith({
-			jsonrpc: "2.0",
-			id: 1,
-			error: expect.objectContaining({ code: -32022 }),
-		});
-		// The server's error.data never survives; only the server's message, and only for an open operation.
-		expect(JSON.stringify(onmessage.mock.calls)).not.toContain("PRIVATE_DATA_CANARY");
-		if (privacy === "open") expect(onmessage.mock.calls[0]?.[0]).toHaveProperty("error.message", "REMOTE_ERROR_CANARY");
-		else expect(JSON.stringify(onmessage.mock.calls)).not.toContain("CANARY");
-		expect(client.onerror).not.toHaveBeenCalled();
-		await client.close();
-	});
+			expect(onmessage).toHaveBeenCalledWith({
+				jsonrpc: "2.0",
+				id: 1,
+				error: expect.objectContaining({ code: -32022 }),
+			});
+			// The server's error.data never survives; only the server's message, and only for an open operation.
+			expect(JSON.stringify(onmessage.mock.calls)).not.toContain("PRIVATE_DATA_CANARY");
+			if (privacy === "open")
+				expect(onmessage.mock.calls[0]?.[0]).toHaveProperty("error.message", "REMOTE_ERROR_CANARY");
+			else expect(JSON.stringify(onmessage.mock.calls)).not.toContain("CANARY");
+			expect(client.onerror).not.toHaveBeenCalled();
+			await client.close();
+		},
+	);
 
 	it("aborts active POSTs on close and invokes onclose only once", async () => {
 		const entered = Promise.withResolvers<AbortSignal>();

@@ -144,7 +144,9 @@ export class ModernHttpTransport implements Transport {
 				const incoming = JSONRPCMessageSchema.parse(await response.json());
 				// Protocol errors (including modern negotiation errors on HTTP 400) stay on the RPC channel.
 				if (!response.ok && !("error" in incoming)) {
-					throw new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED", undefined, undefined, { httpStatus: response.status });
+					throw new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED", undefined, undefined, {
+						httpStatus: response.status,
+					});
 				}
 				signal.throwIfAborted();
 				this.#deliver(incoming, id, privacy);

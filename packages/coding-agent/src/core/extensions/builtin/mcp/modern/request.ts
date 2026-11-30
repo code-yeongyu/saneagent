@@ -46,7 +46,8 @@ const own = (value: object, key: string) => Object.hasOwn(value, key);
 const byteSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
 export function getModernPrivacy(params: unknown): ModernPrivacy {
-	return isRecord(params) && (params as { [modernOperationPrivacy]?: ModernPrivacy })[modernOperationPrivacy] === "private"
+	return isRecord(params) &&
+		(params as { [modernOperationPrivacy]?: ModernPrivacy })[modernOperationPrivacy] === "private"
 		? "private"
 		: "open";
 }
