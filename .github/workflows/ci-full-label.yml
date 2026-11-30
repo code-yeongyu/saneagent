@@ -14,21 +14,35 @@ permissions:
   contents: read
   pull-requests: read
 
+# Each job holds one pending or running set per pull request: a newer push or reopen replaces the superseded one. A job
+# skipped by its label check never enters its group, so an unrelated label never cancels a running set.
 jobs:
   ci:
     if: contains(github.event.pull_request.labels.*.name, 'run-full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'run-full-ci')
+    concurrency:
+      group: ci-full-label-ci-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     uses: ./.github/workflows/ci.yml
 
   read-summary-binary-parity:
     if: contains(github.event.pull_request.labels.*.name, 'run-full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'run-full-ci')
+    concurrency:
+      group: ci-full-label-read-summary-binary-parity-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     uses: ./.github/workflows/read-summary-binary-parity.yml
 
   session-worker-compile:
     if: contains(github.event.pull_request.labels.*.name, 'run-full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'run-full-ci')
+    concurrency:
+      group: ci-full-label-session-worker-compile-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     uses: ./.github/workflows/session-worker-compile.yml
 
   native-prebuilds:
     if: contains(github.event.pull_request.labels.*.name, 'run-full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'run-full-ci')
+    concurrency:
+      group: ci-full-label-native-prebuilds-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     uses: ./.github/workflows/native-prebuilds.yml
     with:
       full_ci: true

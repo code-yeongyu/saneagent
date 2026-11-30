@@ -11,7 +11,7 @@ const fanIn = workflow.match(/^  check-and-test:\n[\s\S]*?(?=^  [\w-]+:|$(?![\s\
 describe("grep native contract CI", () => {
 	it("builds the locked native crate on Linux", () => {
 		assert.ok(nativeJob, "missing grep-native-contract job");
-		assert.match(nativeJob, /runs-on: ubuntu-latest/);
+		assert.match(nativeJob, /runs-on: \$\{\{ github\.event_name == 'push' && 'instabox-medium' \|\| 'ubuntu-latest' \}\}/);
 		assert.match(nativeJob, /cargo build -p senpi-grep --release --locked/);
 		assert.match(nativeJob, /napi build --platform --release -- --locked\n\s+working-directory: crates\/senpi-grep/);
 	});

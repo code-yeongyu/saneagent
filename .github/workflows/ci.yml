@@ -20,6 +20,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Linux jobs of a push to main or a hotfix branch run on InstaBox CI (a fresh 4 vCPU / 8 GiB machine per job, deleted
+# after it; https://instabox.sh/docs/use-cases/ci): the release cut waits on that run's "Check and test", and on the
+# account's shared GitHub-hosted pool its jobs queued 30-75 minutes for 1-13 minutes of work. A pull request (only via
+# ci-full-label.yml) keeps GitHub-hosted runners, so fork code never reaches an InstaBox machine.
 env:
   SENPI_TEST_TEMP_GUARD: "1"
   CODING_AGENT_BUN_VERSION: "1.4.4"
@@ -31,7 +35,7 @@ jobs:
   # A push to main always runs the full set, and platform-red.yml files an issue when a macOS/Windows job fails there.
   platform-scope:
     name: Platform scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -54,7 +58,7 @@ jobs:
 
   codemode-gate:
     name: codemode-gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 22
     steps:
       - name: Checkout
@@ -115,7 +119,7 @@ jobs:
   # the one CI run of this package's `test` script; test-workspaces does not list it.
   codemode-tests:
     name: codemode-tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -200,7 +204,7 @@ jobs:
 
   check:
     name: Static checks
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 6
     steps:
       - name: Checkout
@@ -305,7 +309,7 @@ jobs:
   # building so that it contains only npm ci output, never generated files from a different revision.
   build-coding-agent:
     name: Build (coding-agent shards)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
       CODING_AGENT_SHARD_COUNT: "10"
@@ -389,9 +393,12 @@ jobs:
     needs: build-coding-agent
     strategy:
       fail-fast: false
+      # A main push runs on InstaBox, whose org machine cap the lanes share: the push run's peak stays at 10 machines
+      # (the 6 independent jobs still running when the build ends, 3 shards, 1 workspace group).
+      max-parallel: ${{ github.event_name == 'push' && 3 || 10 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -488,7 +495,7 @@ jobs:
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -572,7 +579,7 @@ jobs:
 
 
   grep-native-contract:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1447,6 +1454,7 @@ jobs:
     needs: build-coding-agent
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'push' && 1 || 2 }}
       matrix:
         include:
           - group: ai
@@ -1462,7 +1470,7 @@ jobs:
               --workspace packages/server
               --workspace packages/telemetry
               --workspace packages/tui
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 7
     steps:
       - name: Checkout
@@ -1526,7 +1534,7 @@ jobs:
 
   test-scripts:
     name: Test (scripts)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1647,7 +1655,7 @@ jobs:
         test-scripts,
       ]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'push' && 'instabox-medium' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Checkout the gate verifier

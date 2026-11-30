@@ -81,10 +81,11 @@ describe("pull request runners across every workflow (senpi#6834)", () => {
 	const called = prTriggered.flatMap((file) => Object.values(workflow(file).jobs).flatMap((job) =>
 		job.uses?.startsWith("./.github/workflows/") ? [job.uses.slice("./.github/workflows/".length)] : []));
 	const reachable = [...new Set([...prTriggered, ...called])].sort();
-	const LINUX = /^ubuntu-/;
+	// ci.yml's Linux jobs run on InstaBox for a push only (that exact expression); a pull request still gets ubuntu-latest.
+	const LINUX = /^(?:ubuntu-|\$\{\{ github\.event_name == 'push' && 'instabox-medium' \|\| 'ubuntu-latest' \}\}$)/;
 
 	it("PLATFORM_WORKFLOWS names exactly the pull request workflows that can reach a macOS/Windows runner", () => {
-		const platform = reachable.filter((file) => Object.values(workflow(file).jobs).some((job) => !job.uses && !/^ubuntu-/.test(String(job["runs-on"])) && !LINUX_MATRIX(job)));
+		const platform = reachable.filter((file) => Object.values(workflow(file).jobs).some((job) => !job.uses && !LINUX.test(String(job["runs-on"])) && !LINUX_MATRIX(job)));
 		assert.deepEqual(platform, Object.keys(PLATFORM_WORKFLOWS).sort());
 		for (const [file, name] of Object.entries(PLATFORM_WORKFLOWS)) assert.equal(workflow(file).name, name, file);
 	});
