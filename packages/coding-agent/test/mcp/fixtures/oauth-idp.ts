@@ -112,6 +112,7 @@ function logSnapshot(state: IdpState): Record<string, unknown> {
 		discoveryHits: state.discoveryHits,
 		familyInvalidated: state.familyInvalidated,
 		registrations: state.registrations,
+		rejectedMcpMethods: state.rejectedMcpMethods,
 	};
 }
 
@@ -126,12 +127,7 @@ async function handleMcp(
 	const body = await readJson(req);
 	if (token !== undefined && revokesNow(state, body)) state.revokeAccessToken(token);
 	if (token === undefined || !state.isAccessTokenValid(token)) {
-		state.log({
-			method: req.method ?? "POST",
-			path: "/mcp",
-			// rpcMethod stays for authorized requests only; existing assertions count those.
-			note: `unauthorized ${typeof body.method === "string" ? body.method : ""}`.trim(),
-		});
+		state.rejectedMcpMethods.push(typeof body.method === "string" ? body.method : "");
 		res.writeHead(401, {
 			"content-type": "application/json",
 			"www-authenticate": `Bearer resource_metadata="${state.baseUrl}/.well-known/oauth-protected-resource"`,

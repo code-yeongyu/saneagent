@@ -18,6 +18,7 @@ export interface IdpLog {
 	discoveryHits: number;
 	familyInvalidated: boolean;
 	registrations: { clientId: string; redirectUris: string[] }[];
+	rejectedMcpMethods: string[];
 }
 
 export interface IdpFixture {

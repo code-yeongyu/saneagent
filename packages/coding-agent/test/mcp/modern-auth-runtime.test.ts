@@ -24,7 +24,8 @@ afterEach(async () => {
 
 const refreshes = (log: IdpLog) => log.requests.filter((entry) => entry.grantType === "refresh_token").length;
 const calls = (log: IdpLog) =>
-	log.requests.filter((entry) => entry.rpcMethod === "tools/call" || entry.note === "unauthorized tools/call").length;
+	log.requests.filter((entry) => entry.rpcMethod === "tools/call").length +
+	log.rejectedMcpMethods.filter((method) => method === "tools/call").length;
 
 async function signedInModernServer(idpArgs: string[]) {
 	const fixture = await idp(["--modern", ...idpArgs]);
