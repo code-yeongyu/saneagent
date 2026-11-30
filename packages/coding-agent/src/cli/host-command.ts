@@ -104,6 +104,7 @@ function hostOperation(parsed: ParsedHostArgs): HostOperation {
 				operation: "stop",
 				drain: parsed.drain,
 				force: parsed.force,
+				immediate: parsed.immediate,
 				...(parsed.expectedGeneration !== undefined && { expected_generation: parsed.expectedGeneration }),
 				...(parsed.instanceId !== undefined && { instance: parsed.instanceId }),
 				...(parsed.waitMs !== undefined && { wait_ms: parsed.waitMs }),
