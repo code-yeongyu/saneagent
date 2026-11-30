@@ -382,9 +382,9 @@ import { requestThinkingLevel, withLiveConfigurationUpdate } from "./reasoning-b
 import type { PromptSizeInventory } from "./prompt-size-startup.ts";
 import { expandPromptTemplateWithMetadata, type PromptTemplate } from "./prompt-templates.ts";
 import {
-	isRequestLevelRefusal,
 	type ProviderFailure,
 	providerFailureOf,
+	refusesProvider,
 	type SelectedModel,
 	selectedModelOf,
 } from "./provider-failure.ts";
@@ -13825,7 +13825,7 @@ export class AgentSession {
 			!isCursorZeroTokenResourceExhausted(message) &&
 			!isClassifierRefusal(message) &&
 			!message.content.some((content) => content.type === "toolCall") &&
-			this._retryFallback.canTryFallback(isRequestLevelRefusal(message) ? message.provider : undefined)
+			this._retryFallback.canTryFallback(refusesProvider(message) ? message.provider : undefined)
 		);
 	}
 
@@ -14110,7 +14110,7 @@ export class AgentSession {
 				const reason = isBillingErrorMessage(errorMessage) ? "billing" : "hard-error";
 				switchedFallback = await tryFallback(reason, {
 					errorMessage,
-					...(isRequestLevelRefusal(message) ? { refusedProvider: message.provider } : {}),
+					...(refusesProvider(message) ? { refusedProvider: message.provider } : {}),
 				});
 				if (!switchedFallback) {
 					const exhaustedChainKey = this._retryFallback.exhaustedChainKey;
