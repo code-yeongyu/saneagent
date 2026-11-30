@@ -19,11 +19,11 @@ const napiTargetByHost = new Map([
 	["win32-x64", "x86_64-pc-windows-msvc"],
 ]);
 
-export function getHost(platform = process.platform, arch = process.arch) {
+function getHost(platform = process.platform, arch = process.arch) {
 	return `${platform}-${arch}`;
 }
 
-export function getVendoredPrebuildPath(rootDir, host) {
+function getVendoredPrebuildPath(rootDir, host) {
 	return join(rootDir, "packages", "pty", "native", "prebuilds", host, `senpi_pty.${host}.node`);
 }
 

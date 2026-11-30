@@ -7,7 +7,7 @@ export interface McpErrorOptions {
 	readonly serverName?: string;
 }
 
-export abstract class McpError extends Error {
+abstract class McpError extends Error {
 	readonly kind: McpErrorKind;
 	readonly phase?: string;
 	readonly retriable?: boolean;

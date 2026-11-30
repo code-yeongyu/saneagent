@@ -122,8 +122,10 @@ ${bashGuidance}- \`bash_output({ bash_id, filter, view })\` peeks at a session w
   (the file is rescanned and any change missed while detached reported), expires 7 days after
   creation, has no per-session cap unless the \`terminal.maxDurableMonitors\` setting sets one,
   and is accounted for in one restart-report line on session start.
-  Identical updates are deduped; repeated monitor-only wakes pause the noisy monitor(s) that
-  caused them, not all monitors. Completion still wakes the session, and
+  Identical updates are deduped. A busy watch is paced, never muted: after a few wakes you answer
+  without a tool call, each next wake waits longer (up to the persistent pace) and carries every
+  line matched meanwhile; a completion still wakes at once and your next tool call or message
+  restores the normal pace. Only the runaway guard pauses a monitor, with a wake that says so;
   \`${monitor}({ action: "rearm", bash_id })\` resumes one while \`${monitor}({ action: "rearm" })\`
   resumes all paused monitors; real user input also resumes paused monitors.
 - \`bash_input({ bash_id, input, keys, submit })\` sends stdin or named keys (e.g.

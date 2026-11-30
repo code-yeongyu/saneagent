@@ -34,8 +34,8 @@ import {
 	repairWorkspaceSpecifiers,
 } from "./bun-lock-workspace-specifiers.mjs";
 
-export const ISLAND_PREFIX = "senpi-bun-lock-island-";
-export const FORBIDDEN_ISLAND_ENTRIES = ["package-lock.json", "npm-shrinkwrap.json", "node_modules"];
+const ISLAND_PREFIX = "senpi-bun-lock-island-";
+const FORBIDDEN_ISLAND_ENTRIES = ["package-lock.json", "npm-shrinkwrap.json", "node_modules"];
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRootDefault = resolve(scriptDir, "..");
@@ -76,15 +76,15 @@ export function collectWorkspaceManifestPaths(repoRoot = repoRootDefault) {
 	return manifestPaths;
 }
 
-export function hashFile(path) {
+function hashFile(path) {
 	return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-export function hashManifests(root, manifestPaths) {
+function hashManifests(root, manifestPaths) {
 	return new Map(manifestPaths.map((manifestPath) => [manifestPath, hashFile(join(root, manifestPath))]));
 }
 
-export function diffManifestHashes(before, after) {
+function diffManifestHashes(before, after) {
 	const changed = [];
 	for (const [manifestPath, digest] of before) {
 		if (after.get(manifestPath) !== digest) changed.push(manifestPath);

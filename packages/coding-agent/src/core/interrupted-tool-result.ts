@@ -1,6 +1,6 @@
 import type { AfterToolCallResult } from "@earendil-works/pi-agent-core";
 
-export const INTERRUPTED_TOOL_TEXT =
+const INTERRUPTED_TOOL_TEXT =
 	"Interrupted by the user's Stop before it finished. Its side effects may be partial. It was not re-run.";
 
 export type StopInterrupt = { readonly pauseSeq: number; readonly at: string };
