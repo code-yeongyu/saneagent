@@ -1,9 +1,7 @@
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { denyCustomToolExecution } from "../src/core/extensions/builtin/anthropic-subscription/custom-tools.ts";
 import { jsonSchemaToZodShape } from "../src/core/extensions/builtin/anthropic-subscription/custom-tools-schema.ts";
-import { TOOL_EXECUTION_DENIED_MESSAGE } from "../src/core/extensions/builtin/anthropic-subscription/tools.ts";
 
 describe("jsonSchemaToZodShape", () => {
 	it("converts TypeBox-style object schemas with required/optional fields", () => {
@@ -56,13 +54,5 @@ describe("jsonSchemaToZodShape", () => {
 	it("produces an empty shape for missing properties", () => {
 		expect(jsonSchemaToZodShape(undefined)).toEqual({});
 		expect(jsonSchemaToZodShape({ type: "object" })).toEqual({});
-	});
-});
-
-describe("custom tool advertisement", () => {
-	it("deny handler always refuses execution with the denial message", async () => {
-		const result = await denyCustomToolExecution();
-		expect(result.isError).toBe(true);
-		expect(result.content[0]?.text).toBe(TOOL_EXECUTION_DENIED_MESSAGE);
 	});
 });

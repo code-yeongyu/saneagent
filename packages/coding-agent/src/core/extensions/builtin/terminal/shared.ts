@@ -137,7 +137,7 @@ const KEY_SEQUENCES: Record<string, string> = {
 };
 
 /** Resolve a single named key to its PTY byte sequence, or null when unknown. */
-export function resolveKeySequence(key: string): string | null {
+function resolveKeySequence(key: string): string | null {
 	const normalized = key.trim().toLowerCase();
 	if (normalized.length === 0) return null;
 	const mapped = KEY_SEQUENCES[normalized];

@@ -129,7 +129,7 @@ describe("3819 the thinking level is remembered per model per session", () => {
 		thread.session.setSessionThinkingLevel("low");
 		await thread.session.setModel(a);
 
-		const state = buildRpcSessionState(thread.session);
+		const state = await buildRpcSessionState(thread.session);
 		expect(state.thinkingLevel).toBe("high");
 		expect(state.thinkingLevelSource).toBe("session");
 		expect(state.sessionModelThinkingLevels).toEqual({

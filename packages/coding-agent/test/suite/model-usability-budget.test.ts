@@ -9,7 +9,7 @@ import { createAgentSession } from "../../src/core/sdk.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
-function seedLiveContext(harness: Harness, tokens: number): void {
+async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -56,7 +56,7 @@ function seedLiveContext(harness: Harness, tokens: number): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("model usability budget", () => {
@@ -206,14 +206,19 @@ describe("model usability budget", () => {
 		// the same holds for a switch, which only has to fit the next single request.
 		const liveContextTokens = target.contextWindow - withoutLead.requiredTokens - 1_000;
 		expect(liveContextTokens).toBeGreaterThan(target.contextWindow - withLead.requiredTokens);
-		seedLiveContext(harness, liveContextTokens + withoutLead.systemPromptTokens + withoutLead.activeToolSchemaTokens);
+		await seedLiveContext(
+			harness,
+			liveContextTokens + withoutLead.systemPromptTokens + withoutLead.activeToolSchemaTokens,
+		);
 
 		// when
 		await harness.session.setModel(target);
 
 		// then
 		expect(harness.session.model?.id).toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toHaveLength(
+			1,
+		);
 	});
 
 	it("holds a downswitch before committing when live context exceeds the target budget", async () => {
@@ -227,7 +232,7 @@ describe("model usability budget", () => {
 		harnesses.push(harness);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing downswitch target fixture");
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 
 		// when
 		await harness.session.setModel(target);
@@ -267,7 +272,7 @@ describe("model usability budget", () => {
 		);
 		expect(harness.session.model?.id).toBe("million");
 		expect(harness.settingsManager.getDefaultModel()).not.toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([]);
 	});
 
 	it("accepts a downswitch when live context fits the target budget", async () => {
@@ -279,7 +284,7 @@ describe("model usability budget", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 200_000);
+		await seedLiveContext(harness, 200_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing accepted downswitch target fixture");
 
@@ -311,7 +316,7 @@ describe("model usability budget", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing compact-retry target fixture");
 
@@ -321,7 +326,9 @@ describe("model usability budget", () => {
 
 		// then
 		expect(harness.session.model?.id).toBe("372k");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toHaveLength(
+			1,
+		);
 	});
 
 	it("rejects an unusable initial model after SDK session assembly", async () => {

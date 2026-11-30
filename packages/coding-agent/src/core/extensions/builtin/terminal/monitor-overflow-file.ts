@@ -16,7 +16,7 @@ function overflowDir(terminalDir: string): string {
 	return join(terminalDir, "overflow");
 }
 
-export function monitorOverflowPath(terminalDir: string, monitorId: string): string {
+function monitorOverflowPath(terminalDir: string, monitorId: string): string {
 	return join(overflowDir(terminalDir), `${monitorId}.log`);
 }
 

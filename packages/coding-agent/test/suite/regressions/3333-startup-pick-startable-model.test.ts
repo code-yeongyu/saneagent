@@ -83,12 +83,13 @@ describe("senpi#3333 an automatic startup pick that cannot start", () => {
 
 		const created = await startWithoutDefault(harness, sessionManager);
 
-		const modelEntries = sessionManager
-			.getEntries()
+		const modelEntries = (await sessionManager.getEntries())
 			.filter((entry) => entry.type === "model_change")
 			.map((entry) => (entry as { modelId?: string }).modelId);
 		expect(modelEntries).toEqual(["roomy"]);
-		expect(sessionManager.getEntries().filter((entry) => entry.type === "thinking_level_change")).toHaveLength(1);
+		expect(
+			(await sessionManager.getEntries()).filter((entry) => entry.type === "thinking_level_change"),
+		).toHaveLength(1);
 		created.session.dispose();
 	});
 });

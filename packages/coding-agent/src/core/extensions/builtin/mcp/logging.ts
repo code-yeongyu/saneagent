@@ -10,10 +10,12 @@
 // the bucket refills continuously.
 
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { LoggingLevel } from "@modelcontextprotocol/sdk/types.js";
 import type { McpLogger } from "./log.ts";
+import { isModernMcpClient } from "./modern/request.ts";
 import { LoggingMessageNotificationSchema, registerMcpNotificationHandler } from "./notification-schemas.ts";
 
-export const MCP_LOG_RATE_LIMIT_PER_SECOND = 10;
+const MCP_LOG_RATE_LIMIT_PER_SECOND = 10;
 
 /** RFC-5424 severity order, most→least severe. */
 const LEVEL_ORDER = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const;
@@ -45,6 +47,23 @@ export interface McpLoggingOptions {
 	readonly ratePerSecond?: number;
 	/** Test seam for deterministic bucket refill. */
 	readonly now?: () => number;
+}
+
+/**
+ * Ask a legacy server that declares `logging` for the effective level, once per connection generation, so `logLevel`
+ * also controls what the server sends. Modern connections carry the level per request instead (logging/setLevel was
+ * removed in 2026-07-28). A failure is logged at debug and never fails the connect.
+ */
+export async function requestMcpServerLogLevel(
+	client: Client,
+	options: { readonly logLevel: LoggingLevel; readonly logger: McpLogger; readonly timeoutMs: number },
+): Promise<void> {
+	if (isModernMcpClient(client) || client.getServerCapabilities()?.logging === undefined) return;
+	try {
+		await client.setLoggingLevel(options.logLevel, { timeout: options.timeoutMs });
+	} catch (error) {
+		options.logger.debug(`logging/setLevel failed: ${error instanceof Error ? error.message : String(error)}`);
+	}
 }
 
 export function subscribeMcpServerLogging(client: Client, options: McpLoggingOptions): void {

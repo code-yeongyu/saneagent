@@ -33,7 +33,7 @@ import { HOST_INSTANCE_ID_ENV } from "./host-identity-env.ts";
 import { ageOf, readJsonObject, writeJsonAtomic } from "./host-state-json.ts";
 
 /** An intent older than this describes some earlier stop, not the death being recorded now. */
-export const STOP_INTENT_MAX_AGE_MS = 120_000;
+const STOP_INTENT_MAX_AGE_MS = 120_000;
 
 /** Shared with callers so they never kill a supervisor while it is reaping its child. */
 export const CHILD_STOP_TIMEOUT_MS = 5_000;
@@ -58,6 +58,8 @@ export interface HostStopIntent {
 	readonly reason: string;
 	readonly signal: string;
 	readonly at: string;
+	/** An owner's stop: the supervisor skips the stall wait (SIGTERM, then SIGKILL after the ordinary window; senpi#7811). */
+	readonly immediate?: true;
 }
 
 export async function writeStopIntent(
@@ -96,7 +98,7 @@ export async function consumeStopIntent(
 	return intent;
 }
 
-export async function clearStopIntent(generation: HostGenerationPaths): Promise<void> {
+async function clearStopIntent(generation: HostGenerationPaths): Promise<void> {
 	await rm(generation.stopIntentFile, { force: true }).catch(() => undefined);
 }
 
@@ -118,6 +120,7 @@ export function layeredSupervisorIntent(
 		reason: `${outer.reason} -> ${stop.reason}`,
 		signal: "SIGTERM",
 		at: stop.at,
+		...(outer.immediate === true ? { immediate: true } : {}),
 	};
 }
 
@@ -133,6 +136,7 @@ function parseStopIntent(raw: Record<string, unknown>): HostStopIntent | undefin
 		reason: raw.reason,
 		signal: typeof raw.signal === "string" ? raw.signal : "SIGTERM",
 		at: raw.at,
+		...(raw.immediate === true ? { immediate: true } : {}),
 	};
 }
 
@@ -155,7 +159,7 @@ export const DRAIN_REQUEST_POLL_MS = 1_000;
  * The backup poll while the directory watch is armed (senpi#3747): the watch delivers a request as it lands,
  * so an idle generation no longer reads the file every second; the poll only covers an event the watch missed.
  */
-export const DRAIN_REQUEST_WATCHED_POLL_MS = 5_000;
+const DRAIN_REQUEST_WATCHED_POLL_MS = 5_000;
 
 export interface HostDrainRequest {
 	readonly sender: HostStopSender;
@@ -232,7 +236,7 @@ export function watchDrainRequest(
 }
 
 /** The request at `file`, or nothing when it is absent or does not parse as one. */
-export async function readDrainRequest(file: string): Promise<HostDrainRequest | undefined> {
+async function readDrainRequest(file: string): Promise<HostDrainRequest | undefined> {
 	const raw = await readJsonObject(file);
 	if (raw === undefined) return undefined;
 	const sender = parseSender(raw.sender);

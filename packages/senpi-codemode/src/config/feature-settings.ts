@@ -4,8 +4,8 @@ import { runtimeNameOf } from "../kernels/js/runtime-name.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-export const JS_ISOLATION_ENVIRONMENT_FLAG = "SENPI_CODEMODE_JS_ISOLATION";
-export const SANDBOX_MEMORY_ENVIRONMENT_FLAG = "SENPI_CODEMODE_SANDBOX_MEMORY_MB";
+const JS_ISOLATION_ENVIRONMENT_FLAG = "SENPI_CODEMODE_JS_ISOLATION";
+const SANDBOX_MEMORY_ENVIRONMENT_FLAG = "SENPI_CODEMODE_SANDBOX_MEMORY_MB";
 
 export const featureSettingsProperties = {
 	environments: Type.Optional(

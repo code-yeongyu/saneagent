@@ -67,7 +67,7 @@ function isStringArray(value: unknown): value is string[] {
 	return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
-export function isConfigWatchTarget(value: unknown): value is ConfigWatchTarget {
+function isConfigWatchTarget(value: unknown): value is ConfigWatchTarget {
 	return (
 		isRecord(value) &&
 		typeof value.path === "string" &&

@@ -6,10 +6,10 @@ import { CURRENT_SESSION_VERSION, type SessionHeader, type SessionManager } from
 type TrailingEntries = (parentId: string | null, timestamp: string) => readonly object[];
 
 /** Serialize the current branch, read whole from the file for a compacted session, and optional export-only entries as JSONL. */
-export function serializeSessionBranch(
+export async function serializeSessionBranch(
 	sessionManager: SessionManager,
 	createTrailingEntries?: TrailingEntries,
-): string {
+): Promise<string> {
 	const timestamp = new Date().toISOString();
 	const header: SessionHeader = {
 		type: "session",
@@ -20,7 +20,7 @@ export function serializeSessionBranch(
 	};
 	const entries: object[] = [header];
 	let parentId: string | null = null;
-	for (const entry of sessionManager.getFullBranch()) {
+	for (const entry of await sessionManager.getFullBranch()) {
 		entries.push({ ...entry, parentId });
 		parentId = entry.id;
 	}
@@ -29,17 +29,17 @@ export function serializeSessionBranch(
 }
 
 /** Write the current session branch and optional export-only entries as JSONL. */
-export function exportSessionToJsonl(
+export async function exportSessionToJsonl(
 	sessionManager: SessionManager,
 	outputPath?: string,
 	createTrailingEntries?: TrailingEntries,
-): string {
+): Promise<string> {
 	const filePath = resolvePath(
 		outputPath ?? `session-${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`,
 		process.cwd(),
 	);
 	const dir = dirname(filePath);
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-	writeFileSync(filePath, serializeSessionBranch(sessionManager, createTrailingEntries));
+	writeFileSync(filePath, await serializeSessionBranch(sessionManager, createTrailingEntries));
 	return filePath;
 }

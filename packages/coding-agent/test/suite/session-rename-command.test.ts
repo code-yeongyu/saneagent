@@ -56,21 +56,11 @@ describe("app.session.renameCurrent keybinding", () => {
 });
 
 describe("InteractiveMode rename command dispatch", () => {
-	it("renames the session when /rename carries a name", async () => {
+	it.each(["/rename", "/name"])("renames the session when %s carries a name", async (command) => {
 		const context = createRenameSubmitContext();
 		interactiveModeInternals.setupEditorSubmitHandler.call(context);
 
-		await context.defaultEditor.onSubmit?.("/rename Ship it");
-
-		expect(context.session.renameCalls).toEqual(["Ship it"]);
-		expect(context.editorTexts).toEqual([""]);
-	});
-
-	it("renames the session when the /name alias carries a name", async () => {
-		const context = createRenameSubmitContext();
-		interactiveModeInternals.setupEditorSubmitHandler.call(context);
-
-		await context.defaultEditor.onSubmit?.("/name Ship it");
+		await context.defaultEditor.onSubmit?.(`${command} Ship it`);
 
 		expect(context.session.renameCalls).toEqual(["Ship it"]);
 		expect(context.editorTexts).toEqual([""]);
@@ -94,21 +84,11 @@ describe("InteractiveMode rename command dispatch", () => {
 		expect(context.warnings).toEqual(['Session name was normalized from "ship\\nit" to "ship it"']);
 	});
 
-	it("opens the inline rename editor for a bare /rename", async () => {
+	it.each(["/rename", "/name"])("opens the inline rename editor for a bare %s", async (command) => {
 		const context = createRenameSubmitContext("Old Name");
 		interactiveModeInternals.setupEditorSubmitHandler.call(context);
 
-		await context.defaultEditor.onSubmit?.("/rename");
-
-		expect(context.renameEditorOpens).toBe(1);
-		expect(context.session.renameCalls).toEqual([]);
-	});
-
-	it("opens the inline rename editor for a bare /name", async () => {
-		const context = createRenameSubmitContext("Old Name");
-		interactiveModeInternals.setupEditorSubmitHandler.call(context);
-
-		await context.defaultEditor.onSubmit?.("/name");
+		await context.defaultEditor.onSubmit?.(command);
 
 		expect(context.renameEditorOpens).toBe(1);
 		expect(context.session.renameCalls).toEqual([]);

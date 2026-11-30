@@ -25,6 +25,7 @@ import {
 	type ExtensionRpcEvent,
 } from "../event-bus.ts";
 import { type InputOrigin, inputAttributionOf, inputOriginOf } from "../input-origin.ts";
+import type { InstructionScope } from "../instruction-scope.ts";
 import type { KeybindingsConfig } from "../keybindings.ts";
 import { inheritMcpMrtrPresentation } from "../mcp-mrtr-presentations.ts";
 import type { NamedMemoryReporter } from "../memory-report/memory-report-registry.ts";
@@ -60,6 +61,7 @@ import {
 import { activeKernelToolInvoker, activeKernelTools, type ExtensionKernelTools } from "./kernel-tools-context.ts";
 import { drainPendingProviderRegistrations } from "./loader.ts";
 import { emitReportedToolResult, type ReportedToolResult } from "./reported-tool-result.ts";
+import { startShutdownHandlersOnRetirement } from "./retirement-shutdown.ts";
 import { runSessionMoveHandlers, type SessionMoveEmission, type SessionMoveFailure } from "./session-move-emit.ts";
 import type { RuntimeUiBroker } from "../runtime/ui-broker.ts";
 import { isPresentationOnly } from "./ui-presentation.ts";
@@ -115,6 +117,7 @@ import type {
 	ProjectTrustEventResult,
 	ProviderConfig,
 	ProviderRequestPreparation,
+	RefreshToolsHandler,
 	RegisteredChildModule,
 	RegisteredCommand,
 	RegisteredMcpServerDeclaration,
@@ -149,6 +152,7 @@ import {
 	type ToolEventDispatchOptions,
 	twoSidedExtensions,
 } from "./two-sided-forwarding.ts";
+import { narrowSkillAllowList } from "../skill-allow-list.ts";
 import { combinedToolCallSignal } from "./tool-call-signal.ts";
 import { toolResultHandlerTimeoutMs, waitForToolHook } from "./tool-hook-wait.ts";
 
@@ -749,6 +753,7 @@ export class ExtensionRunner {
 	private getPromptCachePrefixRequestFn: ExtensionContextActions["getPromptCachePrefixRequest"] = undefined;
 	private onUserActivityFn: ExtensionContextActions["onUserActivity"];
 	private getAgentDirFn: () => string = () => getAgentDir();
+	private getInstructionScopeFn: (() => InstructionScope) | undefined;
 	private executeToolFn: ExtensionContextActions["executeTool"];
 	private offloadFn: ExtensionContextActions["offload"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
@@ -773,6 +778,9 @@ export class ExtensionRunner {
 	private shortcutDiagnostics: ResourceDiagnostic[] = [];
 	private commandDiagnostics: ResourceDiagnostic[] = [];
 	private staleMessage: string | undefined;
+	/** Set once `session_shutdown` dispatch began for this generation, by the host or by `invalidate()`. */
+	private shutdownStarted = false;
+	private retirementShutdown: Promise<void> = Promise.resolve();
 	private toolHookLifecycleObserver: ExtensionToolHookLifecycleObserver | undefined;
 	private nextToolHookRunIndex = 0;
 	private uiPromptDepth = 0;
@@ -807,6 +815,8 @@ export class ExtensionRunner {
 	 */
 	bindSessionlessFacts(facts: {
 		readonly getAllTools: GetAllToolsHandler;
+		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
+		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
 		/** The loop facts of the loop-hook call in progress on a hand (S33), if any. */
 		readonly loopHookCall?: () => LoopHookCallFacts | undefined;
@@ -829,6 +839,7 @@ export class ExtensionRunner {
 		readonly promptSurfaceOf?: (toolCallId: string) => PromptSurface | undefined;
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
+		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
 		this.loopHookCallFn = facts.loopHookCall;
@@ -974,6 +985,7 @@ export class ExtensionRunner {
 		this.getSystemPromptStablePrefixFn = contextActions.getSystemPromptStablePrefix ?? (() => undefined);
 		this.getLoadedHookSourcesFn = contextActions.getLoadedHookSources;
 		if (contextActions.getAgentDir) this.getAgentDirFn = contextActions.getAgentDir;
+		this.getInstructionScopeFn = contextActions.getInstructionScope;
 		this.getSystemPromptOptionsFn = contextActions.getSystemPromptOptions ?? (() => ({ cwd: this.cwd }));
 		this.getPromptCachePrefixRequestFn = contextActions.getPromptCachePrefixRequest;
 		this.onUserActivityFn = contextActions.onUserActivity;
@@ -1419,11 +1431,42 @@ export class ExtensionRunner {
 
 	invalidate(
 		message = "This extension ctx is stale after session replacement or reload. Do not use a captured pi or command ctx after ctx.newSession(), ctx.fork(), ctx.switchSession(), or ctx.reload(). For newSession, fork, and switchSession, move post-replacement work into withSession and use the ctx passed to withSession. For reload, do not use the old ctx after await ctx.reload().",
+		shutdown: SessionShutdownEvent = { type: "session_shutdown", reason: "quit" },
 	): void {
-		if (!this.staleMessage) {
-			this.staleMessage = message;
-			this.runtime.invalidate(message);
+		if (this.staleMessage) return;
+		// A generation never retires without its session_shutdown (senpi#7785): a bare dispose() skipped every
+		// extension's teardown and left its timers armed against this generation's ctx.
+		if (!this.shutdownStarted) this.startShutdownOnRetirement(shutdown);
+		this.staleMessage = message;
+		this.runtime.invalidate(message);
+	}
+
+	/** Settles once the `session_shutdown` handlers `invalidate()` started (if any) have settled or run out of budget. */
+	whenRetired(): Promise<void> {
+		return this.retirementShutdown;
+	}
+
+	private startShutdownOnRetirement(event: SessionShutdownEvent): void {
+		this.shutdownStarted = true;
+		const handlers = flattenHandlers(this.extensions, "session_shutdown");
+		if (handlers.length === 0) {
+			reclaimRunnerHandles(this);
+			return;
 		}
+		this.retirementShutdown = startShutdownHandlersOnRetirement(
+			handlers.map(({ path, handler }) => ({
+				extensionPath: path,
+				call: (signal: AbortSignal) => handler({ ...event, signal }, this.createContext(path)),
+			})),
+			this.resolveSessionShutdownBudget().handler,
+			(extensionPath, error) =>
+				this.emitError({
+					extensionPath,
+					event: "session_shutdown",
+					error: error instanceof Error ? error.message : String(error),
+					stack: error instanceof Error ? error.stack : undefined,
+				}),
+		).then(() => reclaimRunnerHandles(this));
 	}
 
 	get isActive(): boolean {
@@ -1809,6 +1852,10 @@ export class ExtensionRunner {
 			get agentDir() {
 				runner.assertActive();
 				return runner.getAgentDirFn();
+			},
+			get instructionScope() {
+				runner.assertActive();
+				return runner.getInstructionScopeFn?.();
 			},
 			get loadedExtensionPaths() {
 				runner.assertActive();
@@ -2411,6 +2458,7 @@ export class ExtensionRunner {
 		// handlers without a cap (ask-user and approval dialogs legitimately block).
 		// The shutdown budget is resolved lazily so runners with no shutdown handler read no settings.
 		const isSessionShutdown = event.type === "session_shutdown";
+		if (isSessionShutdown) this.shutdownStarted = true;
 		let shutdownBudget: SessionShutdownBudget | undefined;
 		let quitDeadline: QuitDeadline | undefined;
 		const timer = event.type === "session_start" && openTimingEnabled() ? startOpenTimer("session_start") : undefined;
@@ -3035,7 +3083,9 @@ export class ExtensionRunner {
 		promptPaths: DiscoveredResourceEntry[];
 		themePaths: DiscoveredResourceEntry[];
 		hookPaths: DiscoveredResourceEntry[];
+		skillAllowList?: readonly string[];
 	}> {
+		let skillAllowList: readonly string[] | undefined;
 		const skillPaths: DiscoveredResourceEntry[] = [];
 		const promptPaths: DiscoveredResourceEntry[] = [];
 		const themePaths: DiscoveredResourceEntry[] = [];
@@ -3066,6 +3116,9 @@ export class ExtensionRunner {
 					if (result?.hookPaths?.length) {
 						hookPaths.push(...result.hookPaths.map((entry) => toEntry(entry, ext.path)));
 					}
+					if (result?.skillAllowList !== undefined) {
+						skillAllowList = narrowSkillAllowList(skillAllowList, result.skillAllowList);
+					}
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					const stack = err instanceof Error ? err.stack : undefined;
@@ -3079,7 +3132,13 @@ export class ExtensionRunner {
 			}
 		}
 
-		return { skillPaths, promptPaths, themePaths, hookPaths };
+		return {
+			skillPaths,
+			promptPaths,
+			themePaths,
+			hookPaths,
+			...(skillAllowList === undefined ? {} : { skillAllowList }),
+		};
 	}
 
 	/** Awaits every `provider_login_start` handler in order; a failing handler is reported and the login goes on. */

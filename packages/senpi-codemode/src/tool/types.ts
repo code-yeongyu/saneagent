@@ -247,6 +247,12 @@ export interface EvalKernel {
 	isAlive?(): boolean;
 	/** Hands over, and forgets, every queued cell of a dead kernel that never started. */
 	drainPending?(): readonly PendingCell[];
+	/**
+	 * Ends the kernel only when nothing is alive in it. True: it ended itself and is closed exactly as after `close()`.
+	 * False: something a cell left is alive, or a cell is running or queued; the kernel stays, state intact. Only a
+	 * kernel whose runtime can tell (JavaScript) has it.
+	 */
+	retireIfIdle?(): Promise<boolean>;
 	/** Describes this kernel's registered kernel tools; only an in-process JS kernel has them. */
 	describeKernelTools?(names: readonly string[]): Promise<KernelToolsDescribeResult>;
 	/** Invokes one of this kernel's kernel tools; present exactly when `describeKernelTools` is. */
