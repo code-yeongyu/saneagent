@@ -63,10 +63,20 @@ export interface HostedSession {
 	readonly cwd?: string | undefined;
 }
 
+/** The descriptor calls a header read makes. */
+export interface HeaderFile {
+	read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
+	close(): Promise<void>;
+}
+
+/** Opens a session file for its header read; tests pass one that records the size of each read (senpi#6553). */
+export type OpenSessionFile = (path: string) => Promise<HeaderFile>;
+
 export interface FindSessionOptions {
 	readonly agentDir: string;
 	readonly durableSessionId: string;
 	readonly hosted: readonly HostedSession[];
+	readonly openFile?: OpenSessionFile;
 }
 
 interface Candidate {
@@ -78,10 +88,10 @@ interface Candidate {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 /** The file's first line, read whole or not at all; anything that is not a session header is not a candidate. */
-async function headerOf(file: string): Promise<{ id: string; cwd: string } | undefined> {
-	let handle: Awaited<ReturnType<typeof open>>;
+async function headerOf(file: string, openFile: OpenSessionFile): Promise<{ id: string; cwd: string } | undefined> {
+	let handle: HeaderFile;
 	try {
-		handle = await open(file, "r");
+		handle = await openFile(file);
 	} catch {
 		return undefined;
 	}
@@ -192,11 +202,12 @@ export async function findSession(
 async function carrying(
 	files: readonly string[],
 	durableSessionId: string,
+	openFile: OpenSessionFile,
 ): Promise<{ readonly file: string; readonly cwd: string }[]> {
 	const matches: { file: string; cwd: string }[] = [];
 	for (let index = 0; index < files.length; index += READERS) {
 		const batch = files.slice(index, index + READERS);
-		const headers = await Promise.all(batch.map((file) => headerOf(file)));
+		const headers = await Promise.all(batch.map((file) => headerOf(file, openFile)));
 		batch.forEach((file, offset) => {
 			const header = headers[offset];
 			if (header?.id === durableSessionId) matches.push({ file, cwd: header.cwd });
@@ -209,8 +220,9 @@ export async function findSessionFile(options: FindSessionOptions): Promise<Find
 	const files = await sessionFiles(options.agentDir);
 	const suffix = `_${options.durableSessionId}.jsonl`;
 	const named = files.filter((file) => basename(file).endsWith(suffix));
-	let matches = await carrying(named, options.durableSessionId);
-	if (matches.length === 0) matches = await carrying(files, options.durableSessionId);
+	const openFile = options.openFile ?? ((path: string) => open(path, "r"));
+	let matches = await carrying(named, options.durableSessionId, openFile);
+	if (matches.length === 0) matches = await carrying(files, options.durableSessionId, openFile);
 	const byPath = new Map<string, Candidate>();
 	for (const row of options.hosted) {
 		if (row.durableSessionId !== options.durableSessionId || row.sessionPath === undefined) continue;
