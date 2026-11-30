@@ -99,13 +99,22 @@ const isImageBytes = (bytes: Uint8Array) => {
 
 const READ_CHUNK_BYTES = 256 * 1024;
 
+/** The descriptor calls the bounded image read makes. */
+export interface ImageFile {
+	read(buffer: Buffer, offset: number, length: number, position: null): Promise<{ bytesRead: number }>;
+	close(): Promise<void>;
+}
+
+/** Opens an image for reading; tests pass one that counts the bytes served through its descriptor (senpi#2840). */
+export type OpenImageFile = (path: string) => Promise<ImageFile>;
+
 /**
  * Reads an image from its own descriptor, at most MAX_IMAGE_BYTES + 1 bytes (senpi#2840): the size
  * check and the read share one open file, so an image that grows after the check cannot make the
  * read unbounded — past the cap the read stops and the image is refused.
  */
-async function readImageWithinLimit(path: string): Promise<Uint8Array> {
-	const handle = await open(path, "r");
+async function readImageWithinLimit(path: string, openFile: OpenImageFile): Promise<Uint8Array> {
+	const handle = await openFile(path);
 	const chunks: Buffer[] = [];
 	let total = 0;
 	try {
@@ -128,7 +137,10 @@ async function readImageWithinLimit(path: string): Promise<Uint8Array> {
  * Replaces every local image the page loads with a data URI. A loaded path that cannot be read as an
  * image stays as written and is returned in `missing`; the caller decides what that means.
  */
-export async function inlineLocalImages(html: string): Promise<{ html: string; missing: string[] }> {
+export async function inlineLocalImages(
+	html: string,
+	openFile: OpenImageFile = (path) => open(path, "r"),
+): Promise<{ html: string; missing: string[] }> {
 	const references = findLocalImages(html);
 	const uniquePaths = [...new Set(references.map((reference) => reference.path))];
 	const images = new Map<string, Uint8Array>();
@@ -136,7 +148,7 @@ export async function inlineLocalImages(html: string): Promise<{ html: string; m
 	for (const path of uniquePaths) {
 		let bytes: Uint8Array;
 		try {
-			bytes = await readImageWithinLimit(filePathFor(path));
+			bytes = await readImageWithinLimit(filePathFor(path), openFile);
 		} catch (error) {
 			if (error instanceof HtmlRenderImageTooLargeError) throw error;
 			continue;
