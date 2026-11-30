@@ -150,6 +150,10 @@ export type RpcAbortAnswer = Extract<RpcResponse, { command: "abort"; success: t
 export type RpcEffectStatusAnswer = Extract<RpcResponse, { command: "get_effect_status"; success: true }>["data"];
 /** `get_pending_inputs`: pending inputs in durable custody, and an outcome for each known id. */
 export type RpcPendingInputsAnswer = Extract<RpcResponse, { command: "get_pending_inputs"; success: true }>["data"];
+/** `get_auth_providers`: one row per provider (auth status, `loginId`), never a credential. */
+export type RpcAuthProvidersAnswer = Extract<RpcResponse, { command: "get_auth_providers"; success: true }>["data"];
+/** `logout`: user-facing notices and a remote revocation status; absent when there is nothing to say. */
+export type RpcLogoutAnswer = Extract<RpcResponse, { command: "logout"; success: true }>["data"];
 
 export class RpcClientOpenInFlightError extends Error {
 	readonly code = "open_session_in_flight" as const;
@@ -1261,6 +1265,22 @@ export class RpcClient {
 		return this.getData<RpcEvalCellSnapshot>(await this.send({ type: "eval_cells.stop", cellId }));
 	}
 
+	/** Every provider the session can sign in to, with its auth status and stored sign-in `loginId`; never a credential. */
+	async getAuthProviders(): Promise<RpcAuthProvidersAnswer> {
+		return this.getData<RpcAuthProvidersAnswer>(await this.send({ type: "get_auth_providers" }));
+	}
+
+	/**
+	 * Sign the provider (or its one `slotId` account) out. With `expectedLoginId` the engine refuses `stale_login` unless
+	 * the stored sign-in still carries that id; a linked sign-in store refuses `linked_signin`.
+	 */
+	async logout(
+		provider: string,
+		options: { slotId?: string; expectedLoginId?: string } = {},
+	): Promise<RpcLogoutAnswer> {
+		return this.getData<RpcLogoutAnswer>(await this.send({ type: "logout", provider, ...options }));
+	}
+
 	/** List safe metadata for the named provider's configured account slots. */
 	async getProviderAccounts(provider: string): Promise<RpcProviderAccount[]> {
 		const response = await this.send({ type: "get_provider_accounts", provider });
@@ -1290,11 +1310,17 @@ export class RpcClient {
 	 * Remove a persisted provider account slot. Environment slots are read-only. `notice` is set when the account was
 	 * removed but something could not be cleaned up (a Claude CLI sign-out that could not run, a malformed slot).
 	 */
-	async removeProviderAccount(provider: string, name: string): Promise<{ notice?: string }> {
-		const data = this.getData<{ notice: string } | undefined>(
+	async removeProviderAccount(
+		provider: string,
+		name: string,
+	): Promise<{ notice?: string; next?: { name: string } | null }> {
+		const data = this.getData<{ notice?: string; next?: { name: string } | null } | undefined>(
 			await this.send({ type: "account_remove", provider, name }),
 		);
-		return data === undefined ? {} : { notice: data.notice };
+		return {
+			...(data?.notice === undefined ? {} : { notice: data.notice }),
+			...(data?.next === undefined ? {} : { next: data.next }),
+		};
 	}
 
 	/** Reset one account's local health on a host advertising `account_reset`; rejects with RpcCommandError on failure. */

@@ -22,7 +22,7 @@ import {
 	SubscribeRequestSchema,
 	UnsubscribeRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { registerListTools } from "./list-tools-gate.ts";
+import { passGate, registerListTools } from "./list-tools-gate.ts";
 import type { FixtureOptions } from "./options.ts";
 
 const fixturesDir = dirname(fileURLToPath(import.meta.url));
@@ -60,12 +60,14 @@ export function createFixtureServer(options: FixtureOptions): Server {
 
 	server.setRequestHandler(PingRequestSchema, () => {
 		incrementCounterFile(options.pingCounterFile);
+		if (options.dropPing) return new Promise<never>(() => undefined);
 		return {};
 	});
 	registerListTools(server, options.listToolsGate, tools, options.nullNextCursor);
 	server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
 		calls++;
 		incrementCounterFile(options.callCounterFile);
+		if (options.toolCallGate !== undefined) await passGate(options.toolCallGate, "tools/call");
 		if (options.slowToolCallMs > 0) {
 			await sendProgress(extra, request.params.name);
 			await delayToolCall(options, request.params.name, extra.signal);

@@ -1,3 +1,214 @@
+## 2026-11-30 - account removal refusals carry a code (senpi#7900)
+
+### What changed
+
+- `packages/coding-agent/src/core/credential-accounts.ts`, `credential-account-remove-error.ts`: `removeCredentialAccount` refuses an unknown or environment-defined account with `CredentialAccountRemoveError` (`code` `account_not_found` or `env_account`; same messages as before).
+
+### Why
+
+- RPC clients branch on the refusal's code, never on its message.
+
+### Why an extension could not handle it
+
+- The removal and its refusals live in the core credential-account module every entry point shares.
+
+### Expected merge conflict zones
+
+- LOW: the two `throw` lines of `removeCredentialAccount`.
+
+## 2026-11-30 - Reserved turn epochs for gateway follow-ups (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/core/turn-epochs.ts` (new): `TurnEpochs` owns the session's turn numbers: the current run's number, the highest number issued, the reservation floor (`reserveThrough`), an explicit next start (`startAt`), the restored high-water (`restore`) and a run count. An ordinary run takes `max(highest issued, reserved floor) + 1`.
+- `packages/coding-agent/src/core/external-admission.ts`: numbering delegates to `TurnEpochs`. `admit` takes `start_turn_epoch`: on an idle session the delivery starts its own run at exactly that number (`started` with it); otherwise it answers `busy` and enqueues nothing; a number a run already took (begun here, or restored) answers `turn_conflict`, so no turn id is issued twice. A pending delivery start is tracked by run count instead of epoch value. New `reserveTurnsThrough(n)` and `restoreTurnEpoch(n)`.
+- `packages/coding-agent/src/core/session-control-actions.ts`: `pi.session.reserveTurnsThrough` / `restoreTurnEpoch` reach the session's admission.
+
+### Why
+
+- oh-my-openagent#15871 (FAP host conformance): a queued `follow_up` must be its own turn with the turn id its receipt promised. The gateway reserves that id when it queues the message, so the engine must start the follow-up at that id, keep every other run off reserved ids, and never reissue an id after an engine restart (the counter restarted at 0).
+
+### Why an extension could not handle it
+
+- The turn number is issued inside `AgentSession`'s run start (`_beginAgentRun` -> `ExternalAdmission.beginTurn`); no extension hook can choose or skip it.
+
+### Expected merge conflict zones
+
+- LOW: `external-admission.ts` around `admitOnce`'s start branch and `pendingStartTurn`.
+
+## 2026-11-30 - a credential refusal never falls back within its provider (senpi#7832)
+
+### What changed
+
+- `packages/coding-agent/src/core/provider-failure.ts`: `refusesProvider(message)` is true for any `auth` provider diagnostic.
+- `packages/coding-agent/src/core/agent-session.ts`: the hard-error fallback eligibility and walk refuse the failed provider through `refusesProvider` instead of only for a request-level refusal.
+
+### Why
+
+- A 401 walked to another model of the same provider and credential, which cannot succeed and hid the original 401.
+
+### Why an extension could not handle it
+
+- The fallback walk is decided inside the session's retry path.
+
+### Expected merge conflict zones
+
+- LOW: the two `refusedProvider` call sites in `agent-session.ts`.
+
+## 2026-11-30 - a sync credential write refuses a linked sign-in store (senpi#7869)
+
+### What changed
+
+- `packages/coding-agent/src/core/auth-storage.ts`: `FileAuthStorageBackend.withLock` throws `LinkedSignInError` before writing when `auth.json` is a link to another agent dir's store.
+
+### Why
+
+- The sync write path renamed a temp file over the link, leaving a copy of the other account's sign-in in this agent dir; the async paths already refused (senpi#7815).
+
+### Why an extension could not handle it
+
+- Credential storage is core.
+
+### Expected merge conflict zones
+
+- LOW: `withLock` in `auth-storage.ts`.
+
+## 2026-11-30 - abort { keepQueued } starts the input queued behind the aborted run (senpi#7861)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: `abort()` takes `keepQueued`. A keepQueued abort that ended a run starts the queue left behind it once the session is idle (`_runKeptQueue`: a prompt's run bookkeeping, then the joined-input continuation from the same queue entries) instead of releasing its deliveries as `aborted`. It does so only while no run is active, no Stop or run hold pauses the session and no human continuation is required; otherwise it behaves as a plain abort. Without the option nothing changes.
+
+### Why
+
+- A client that aborts a turn whose model went silent had no way to keep the input it had queued behind that turn: a user abort leaves the queue waiting until some later input wakes the session.
+
+### Why an extension could not handle it
+
+- The queue, the abort's continuation suppression and the run bookkeeping a turn needs to settle are private to `AgentSession`.
+
+### Expected merge conflict zones
+
+- LOW: `_abortWithProvenance` (the `releaseStranded` closure) and the two private helpers beside `waitForIdle`.
+
+## 2026-11-24 - Install telemetry honors DO_NOT_TRACK and OMO_DISABLE_TELEMETRY (oh-my-openagent#14920)
+
+### What changed
+
+- `packages/coding-agent/src/core/telemetry.ts`: `isInstallTelemetryEnabled` takes an optional `env` (default `process.env`) and returns `false` when `DO_NOT_TRACK` or `OMO_DISABLE_TELEMETRY` is truthy (`1`/`true`/`yes`), before the brand `TELEMETRY` env and the `enableInstallTelemetry` setting are consulted.
+
+### Why
+
+- One opt-out must stop every sender (oh-my-openagent#14920): the install ping and the provider attribution headers ignored the two machine-wide switches every omo product honors, so a user who opted out machine-wide was still pinged by standalone senpi.
+
+### Why an extension could not handle it
+
+- The gate is read inside `interactive-mode.ts` and `provider-attribution.ts` before any extension point runs; an extension cannot remove a header the core send path adds.
+
+### Expected merge conflict zones
+
+- LOW: `core/telemetry.ts` is small and additive; a conflict only arises if upstream changes `isInstallTelemetryEnabled`'s signature in the same window.
+
+## 2026-11-22 - Claude pool account names are display-only for fallback (senpi#4712)
+
+### What changed
+
+- `packages/coding-agent/src/core/retry-fallback/classification-text.ts` keeps the fixed pool refusal heading, optional model-limit prelude, and trailing retry marker in the classifier input.
+- `packages/coding-agent/src/core/retry-fallback/billing.ts`, `packages/coding-agent/src/core/retry-fallback/usage-limit.ts`, and `packages/coding-agent/src/core/retry-fallback/circuit-probes.ts` classify that input, including when the session formats exhausted rungs.
+- `packages/coding-agent/src/core/retry-fallback/circuit.ts`, `packages/coding-agent/src/core/retry-fallback/cooldown.ts`, `packages/coding-agent/src/core/retry-fallback/limit-reset.ts`, and `packages/coding-agent/src/core/retry-fallback/transient-network.ts` use the same input for circuit, cooldown, reset, and network-blip decisions.
+- `packages/coding-agent/src/core/turn-retry-eligibility.ts` and `packages/coding-agent/src/core/agent-session.ts` exclude the account list from turn retry and delay checks. The held-pool account summary is still appended only when displaying the already classified account limit.
+
+### Why
+
+- An account named `billing-team` or `Opus weekly limit` could turn an authentication error into a billing or usage-limit fallback.
+
+### Why an extension could not handle it
+
+- The core fallback engine classifies failures and formats exhausted rungs, including errors already stored as text.
+
+### Expected merge conflict zones
+
+- LOW: fallback classifier entry points and the session's turn retry checks.
+
+## 2026-11-22 - Keep-alives restart the retry watchdog (#5018)
+
+### What changed
+- `packages/coding-agent/src/core/provider-timeout-retry.ts`: before a retried request streams, each transport byte restarts the watchdog bound, capped by `keepAliveTimeoutMs`. `packages/coding-agent/src/core/agent-session.ts` passes `Agent.onTransportActivity` and `streamKeepAliveTimeoutMs` to it.
+
+### Why
+- `packages/coding-agent/src/core/provider-timeout-retry.ts` cleared only on the first assistant event, so `packages/coding-agent/src/core/agent-session.ts` aborted a retried request at the watchdog bound while keep-alives proved the provider alive.
+
+### Why an extension could not handle it
+- The retry continuation and its watchdog run inside `packages/coding-agent/src/core/agent-session.ts` and `packages/coding-agent/src/core/provider-timeout-retry.ts`; extensions do not own provider retries.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/provider-timeout-retry.ts`: `BoundedRetryContinuation` and `runBoundedRetryContinuation`; `packages/coding-agent/src/core/agent-session.ts`: the `runBoundedRetryContinuation` call.
+
+## 2026-11-22 - Remove a delivered image-only input by its queue identity (#4064)
+
+### What changed
+- `packages/coding-agent/src/core/agent-session.ts`: delivery removes the identified queue record and its matching occurrence in the visible text list.
+
+### Why
+- `packages/coding-agent/src/core/agent-session.ts`: image-only inputs share empty text. Text-first removal could leave the delivered image’s queue ID listed instead of the one still pending.
+
+### Why an extension could not handle it
+- `packages/coding-agent/src/core/agent-session.ts` owns both the delivery event and the internal queue records updated before subscribers see that event.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/agent-session.ts`: `message_start` handling, `_removeQueuedInput`, and `_changeQueuedInput`.
+
+## 2026-11-22 - Preserve queued input before a move manifest exists (#7262)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-move/dropped-input-record.ts` stores the messages a move release took, per session file and move, tagged with the session id and the release attempt. It counts only while that session's own seal names the attempt, so a release refused before its seal leaves no owed copy behind. `packages/coding-agent/src/core/session-move/extension-state.ts` exports the move-state root and the sealed-attempt lookup it uses.
+- `packages/coding-agent/src/core/session-move/export.ts` uses the record for the manifest; `packages/coding-agent/src/core/session-move/finish.ts` requeues from it when reclaiming and removes only that session's record.
+
+### Why
+
+- Losing the release reply or failing to write a manifest previously left reclaim without the queued messages. The queued input must also have exactly one owner: a refusal hands it to the caller, so the move may not carry it as well, and two sessions in one folder must never share a record.
+
+### Why an extension could not handle it
+
+- The engine drains the queue and owns the move manifest, reclaim journal, and per-message replay IDs.
+
+### Expected merge conflict zones
+
+- Move staging cleanup, manifest construction, and reclaim journaling.
+
+## 2026-11-22 - Emit each selected skill root once (#4215)
+
+### What changed
+- `packages/coding-agent/src/core/package-manager.ts` emits one entry per distinct `(kind, selectedRoot, projectRoot)` in first-seen order. `packages/coding-agent/src/core/skill-access.ts` documents that the walker compares exact path spellings.
+
+### Why
+- `packages/coding-agent/src/core/package-manager.ts` previously emitted the same selected root once per skill. The comment in `packages/coding-agent/src/core/skill-access.ts` implied the walk applied ignore rules.
+
+### Why an extension could not handle it
+- `packages/coding-agent/src/core/package-manager.ts` constructs the resolved paths before consumers receive them; `packages/coding-agent/src/core/skill-access.ts` owns the walker.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/package-manager.ts`: `toResolvedPaths`; `packages/coding-agent/src/core/skill-access.ts`: the exact-spelling deduplication comment.
+
+## 2026-11-22 - Keep frequently read skill sources in the bounded cache (#4444)
+
+### What changed
+
+`packages/coding-agent/src/core/skill-source-cache.ts` refreshes map order on hits and skips cache insertion for files with zero change time.
+
+### Why
+
+`packages/coding-agent/src/core/skill-source-cache.ts` previously evicted entries by insertion time, even if read recently, and reused a same-size backdated rewrite when no ctime was available.
+
+### Why an extension could not handle it
+
+`packages/coding-agent/src/core/skill-source-cache.ts` owns the process-wide map used during discovery before an extension can observe the read.
+
+### Expected merge conflict zones
+
+`packages/coding-agent/src/core/skill-source-cache.ts`: cache-hit order, timestamp admission and byte-budget eviction.
+
 ## 2026-11-30 - a sign-in store linked from another agent dir is read-only (senpi#7815)
 
 ### What changed

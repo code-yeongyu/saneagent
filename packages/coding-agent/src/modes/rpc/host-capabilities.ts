@@ -9,6 +9,7 @@ import {
 	AUTO_PERMISSION_PRESET_CAPABILITY,
 } from "../../core/extensions/builtin/permission-system/config.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
+import { PROMPT_ANSWERER_CAPABILITY } from "./prompt-answerer.ts";
 import {
 	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
@@ -31,6 +32,7 @@ import {
 	MEDIA_PLACEHOLDERS_CAPABILITY,
 	MOVED_PATH_GUARD_CAPABILITY,
 	OBSERVE_READS_CAPABILITY,
+	OPEN_SESSION_FORK_CAPABILITY,
 	OPEN_SESSION_HEADER_CWD_CAPABILITY,
 	PROMPT_SURFACE_CAPABILITY,
 	PROMPT_SURFACE_CHAT_CAPABILITY,
@@ -51,6 +53,7 @@ import {
 	SESSION_KIND_CAPABILITY,
 	SESSION_RELOCATION_CAPABILITY,
 	SESSION_STATUS_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	UNLOAD_GRACEFUL_CAPABILITY,
 	WARM_CAPABILITY,
@@ -146,6 +149,7 @@ export function multiSessionHostCapabilities(options: {
 			"session_row_hold",
 			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
+			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
 			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
 			PERSON_INPUTS_CAPABILITY,
@@ -153,6 +157,8 @@ export function multiSessionHostCapabilities(options: {
 			OBSERVE_READS_CAPABILITY,
 			ENTRIES_TAIL_CAPABILITY,
 			SET_PERMISSION_PRESET_CAPABILITY,
+			// senpi#7572: only a run's designated answerer resolves its prompts (`answerKey`, `prompt_answerer_required`).
+			PROMPT_ANSWERER_CAPABILITY,
 			// Host capabilities, not client opt-ins: only a multi-session host owns the
 			// attachment refcount `open_session.retain_on_disconnect` detaches from, the
 			// per-session launch profile `context`/`auto_title` travel on, and the session
@@ -160,6 +166,8 @@ export function multiSessionHostCapabilities(options: {
 			RETAIN_ON_DISCONNECT_CAPABILITY,
 			// An open by path with no `cwd` resumes the session where its file's header says, not where this host runs.
 			OPEN_SESSION_HEADER_CWD_CAPABILITY,
+			// An open with `forkFrom` forks a session file of this host instead of starting a blank session (omo#13031).
+			OPEN_SESSION_FORK_CAPABILITY,
 			// Only a multi-session host tracks attachments per connection, so only it can drop them on request.
 			DETACH_CONNECTION_CAPABILITY,
 			// Its host core decides every inbound line of a delegated connection before dispatch (senpi#5632).

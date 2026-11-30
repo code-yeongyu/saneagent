@@ -332,6 +332,7 @@ export function probeStdioTransport(
 				options.clientCapabilities,
 				version,
 				message.params,
+				"id" in message && discovery.capabilities.logging !== undefined ? options.logLevel : undefined,
 			);
 			if ("id" in message) {
 				live.add(message.id);

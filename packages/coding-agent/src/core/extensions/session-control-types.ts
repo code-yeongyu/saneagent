@@ -94,6 +94,12 @@ export interface AdmitExternalMessageInput {
 	 * turn, like an RPC `steer`/`follow_up` with `whenIdle: "queue"`.
 	 */
 	readonly whenIdle?: "start" | "queue";
+	/**
+	 * The turn number a gateway reserved for this follow-up (`reserveTurnsThrough`): it starts its own turn at exactly
+	 * that number, or is answered `busy` and nothing happens (oh-my-openagent#15871). A number a run already took is
+	 * answered `turn_conflict`: the gateway reserves a fresh one, so no turn id is ever issued twice.
+	 */
+	readonly start_turn_epoch?: number;
 }
 
 /**
@@ -108,6 +114,8 @@ export interface AdmitExternalMessageInput {
  *                      stopped by the engine-turn cap (`engine_turn_cap` names it): recorded without a turn, it is
  *                      answered by the turn that a person's message or Resume starts (senpi#7138)
  * - `already_admitted` this runtime already holds or already wrote this `delivery_id`
+ * - `busy`             a `start_turn_epoch` delivery that cannot open its own turn now (a run is active or starting, or
+ *                      a hold or the engine-turn cap would keep it): nothing was enqueued; it stays with its sender
  */
 export type ExternalAdmissionKind =
 	| "started"
@@ -116,7 +124,8 @@ export type ExternalAdmissionKind =
 	| "turn_conflict"
 	| "held_draft"
 	| "held"
-	| "already_admitted";
+	| "already_admitted"
+	| "busy";
 
 export interface ExternalAdmissionResult {
 	readonly queue_position?: number | null;
@@ -200,6 +209,10 @@ export interface SessionControlActions {
 	 */
 	admitExternalMessage(input: AdmitExternalMessageInput): ExternalAdmissionResult;
 	listAdmittedDeliveries(): AdmittedDeliveries;
+	/** Turn numbers up to `epoch` are promised to queued follow-ups: no other turn takes them. */
+	reserveTurnsThrough(epoch: number): void;
+	/** The session issued turn numbers up to `epoch` before this engine started: none is issued again. */
+	restoreTurnEpoch(epoch: number): void;
 	/** Writes the session header now, so the session id is durable before anything exposes it. */
 	persistHeaderNow(): Promise<void>;
 	/** Whether the session's host offers continuing it on another computer right now. */
