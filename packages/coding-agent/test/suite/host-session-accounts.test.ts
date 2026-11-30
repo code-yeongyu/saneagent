@@ -94,7 +94,7 @@ describe("host session accounts and logout", () => {
 		expect(readFileSync(join(qa.agentDir, "auth.json"), "utf8")).not.toContain(SECRET);
 		const after = await runHostSessionRequest({ action: "accounts", target, ref });
 		expect(after.payload.accounts).not.toContainEqual(expect.objectContaining({ provider: "openai" }));
-	}, 120_000);
+	});
 
 	it.each([{ action: "accounts" as const }, { action: "logout" as const, provider: "openai" }])(
 		"answers $action with host_unavailable and starts no host",
