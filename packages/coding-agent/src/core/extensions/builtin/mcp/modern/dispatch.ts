@@ -57,6 +57,7 @@ export async function materializeNegotiatedTransport(
 				});
 			}
 			protocol.version = outcome.version;
+			protocol.http = true;
 			if (remembers) era.memory.remember({ kind: "modern", version: outcome.version });
 			const client = await createMcpRequestClient({
 				protocol,
