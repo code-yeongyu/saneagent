@@ -59,4 +59,4 @@ What the run does:
 3. The tag push runs Build Binaries and the publish-only run as for any release: build, smoke on Linux, macOS and Windows, npm publish with provenance, registry read-back, GitHub Release.
 4. After the push, CI runs the full matrix on `hotfix/v<version>`. A red run files a `Hotfix <version>: post-publish ... is red` issue (`platform-red.yml`); judge it there.
 
-A pick that does not apply to the base stops the run before anything is pushed. Then push a hand-made backport as a `hotfix/*` branch off the base tag and release it with `sha` plus `ci_basis_receipt`, or cut a normal release. The fix's changelog fragments stay pending on `main` and ship again with the next normal release.
+A pick that does not apply to the base stops the run before anything is pushed. Then add the merged PRs the fix builds on to `--prs`, or cut a normal release (`sha` plus `ci_basis_receipt` releases a main commit without waiting for its CI). The fix's changelog fragments stay pending on `main` and ship again with the next normal release.

@@ -201,7 +201,7 @@ describe("buildHotfixTree on a real repository", () => {
 	it("stops on a pick that does not apply, names the fallback and leaves no cherry-pick in progress", () => {
 		assert.throws(
 			() => buildHotfixTree({ base: "v2026.1.1", picks: [{ number: 2, sha: conflicting }], dispatchSha: dispatch, branch: "hotfix/v2026.1.3", run, capture, log: () => {} }),
-			/#2 .* does not apply cleanly to v2026\.1\.1\. Push a hand-made backport/,
+			/#2 .* does not apply cleanly to v2026\.1\.1\. Add the merged PRs it builds on/,
 		);
 		assert.equal(existsSync(join(repo, ".git", "CHERRY_PICK_HEAD")), false);
 		assert.equal(git("status", "--porcelain").trim(), "");

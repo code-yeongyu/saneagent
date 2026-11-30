@@ -187,7 +187,7 @@ export function buildHotfixTree({ base, picks, dispatchSha, branch, run, capture
 				// Nothing to abort when the pick failed before it started.
 			}
 			throw new Error(
-				`#${number} (${sha.slice(0, 12)}) does not apply cleanly to ${base}. Push a hand-made backport as a hotfix/* branch off ${base} and release it with sha + ci_basis_receipt, or cut a normal release`,
+				`#${number} (${sha.slice(0, 12)}) does not apply cleanly to ${base}. Add the merged PRs it builds on to hotfix_prs, or cut a normal release (sha + ci_basis_receipt for a main commit)`,
 				{ cause: error },
 			);
 		}
