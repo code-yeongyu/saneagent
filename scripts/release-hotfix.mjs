@@ -18,14 +18,14 @@ const FULL_SHA = /^[0-9a-f]{40}$/;
  * The workflows a tag push and the publish-only run execute from the tag's own tree. The hotfix tree takes them, and
  * every script they reach, from the dispatch commit, so a hotfix of an old tag is released by today's release tooling.
  */
-export const HOTFIX_TOOLING_WORKFLOWS = [
+const HOTFIX_TOOLING_WORKFLOWS = [
 	".github/workflows/build-binaries.yml",
 	".github/workflows/publish-npm.yml",
 	".github/workflows/native-prebuilds.yml",
 ];
 
 /** The gates a hotfix release does not run before publishing, printed in its record. */
-export const HOTFIX_SKIPPED_GATES = [
+const HOTFIX_SKIPPED_GATES = [
 	"main's macOS/Windows legs green (a hotfix does not certify main's tip)",
 	"the release commit's hosted \"Check and test\" run or the forced suite (the full matrix runs on the hotfix branch after the push)",
 	"main's changelog and merge-back (main already has the picked PRs)",
