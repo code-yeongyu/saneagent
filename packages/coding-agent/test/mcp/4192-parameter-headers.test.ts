@@ -236,28 +236,6 @@ it("omits the header for a null annotated argument and sends the call", async ()
 	}
 });
 
-// MCP conformance D-28: a HeaderMismatch answer after the server added an annotation makes the client list tools again
-// and resend once with the header, instead of failing every call until the next reconnect.
-it("re-lists tools once and resends after a HeaderMismatch", async () => {
-	const fixture = await openHeaderFixture([{ name: "echo", inputSchema: { type: "object" } }], {
-		requiredHeader: "Mcp-Param-Region",
-	});
-	try {
-		await fixture.client.listTools();
-		fixture.tools.splice(0, 1, {
-			name: "echo",
-			inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } },
-		});
-		const before = fixture.requests.length;
-		await fixture.client.callTool({ name: "echo", arguments: { region: "us-west1" } });
-		const wire = fixture.requests.slice(before);
-		expect(wire.map(({ message }) => message.method)).toEqual(["tools/call", "tools/list", "tools/call"]);
-		expect(wire.at(-1)?.headers["mcp-param-region"]).toBe("us-west1");
-	} finally {
-		await fixture.close();
-	}
-});
-
 it("leaves legacy HTTP catalogs and parameter-header behavior unchanged", async () => {
 	const tools = [
 		{

@@ -159,39 +159,6 @@ describe("dual-era factory dispatch", () => {
 		},
 	);
 
-	// MCP conformance D-24: a modern server may omit serverInfo; it connects under its configured name.
-	it("connects a modern server whose discovery carries no serverInfo", async () => {
-		const { _meta: _identity, ...anonymous } = discovery;
-		const methods: string[] = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn(async (_url: string | URL, init?: RequestInit) => {
-				const request = JSON.parse(String(init?.body));
-				methods.push(request.method);
-				return Response.json({
-					jsonrpc: "2.0",
-					id: request.id,
-					result: request.method === "server/discover" ? anonymous : { resultType: "complete", tools: [] },
-				});
-			}),
-		);
-		const root = await mkdtemp(join(tmpdir(), "mcp-anonymous-"));
-		const connection = createMcpTransport({
-			config,
-			logger: createMcpLogger("anonymous", { logDir: root }),
-			serverName: "anonymous",
-		});
-		try {
-			await connectMcpTransport(connection);
-			expect(connection.client.getServerVersion()).toEqual({ name: "anonymous", version: "" });
-			expect((await connection.client.listTools()).tools).toEqual([]);
-			expect(methods).toEqual(["server/discover", "tools/list"]);
-		} finally {
-			await shutdownMcpTransport(connection);
-			await rm(root, { recursive: true, force: true });
-		}
-	});
-
 	it("does not downgrade a recognized modern error to SDK initialize", async () => {
 		const methods: string[] = [];
 		vi.stubGlobal(

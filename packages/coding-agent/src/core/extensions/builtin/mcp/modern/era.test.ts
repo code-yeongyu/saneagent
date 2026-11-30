@@ -85,6 +85,16 @@ describe("discovery without server identity", () => {
 		const outcome = await probeStdioEra(async (request) => ({ ...reply200, id: request.id }), options);
 		expect(outcome).toMatchObject({ kind: "modern-OK", discovery: anonymous });
 	});
+	it("still rejects a serverInfo that is present but malformed", async () => {
+		const malformed = {
+			...discovery,
+			result: { ...anonymous, _meta: { "io.modelcontextprotocol/serverInfo": { name: 1 } } },
+		};
+		const http = await probeHttpEra(new URL("https://fixture.test/mcp"), async () => reply(malformed), options);
+		expect(http).toMatchObject({ kind: "indeterminate", reason: "invalid-discovery" });
+		const stdio = await probeStdioEra(async (request) => ({ ...malformed, id: request.id }), options);
+		expect(stdio.kind).not.toBe("modern-OK");
+	});
 });
 
 describe("HTTP era detection", () => {

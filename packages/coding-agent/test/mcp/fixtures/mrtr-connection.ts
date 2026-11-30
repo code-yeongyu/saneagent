@@ -25,8 +25,14 @@ export async function connect(
 	sse: boolean | "stdio" = false,
 	human = true,
 	failure?: 401 | 403,
-	setup?: (script: MrtrScript) => void,
+	options: {
+		/** Adjusts the in-process script before connecting (HTTP). */
+		readonly setup?: (script: MrtrScript) => void;
+		/** Extra argv for the stdio fixture process (`--anonymous`, `--method-log <file>`). */
+		readonly stdioFlags?: readonly string[];
+	} = {},
 ) {
+	const { setup, stdioFlags = [] } = options;
 	const script = new MrtrScript(results);
 	script.continuationStatus = failure;
 	setup?.(script);
@@ -55,6 +61,7 @@ export async function connect(
 							"tsx",
 							fileURLToPath(new URL("./mrtr-2026-server.ts", import.meta.url)),
 							JSON.stringify(results),
+							...stdioFlags,
 						],
 						auth: false,
 					}
