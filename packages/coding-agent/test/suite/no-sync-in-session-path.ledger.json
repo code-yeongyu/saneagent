@@ -47,6 +47,13 @@
 		},
 		{
 			"file": "src/core/auth-storage.ts",
+			"api": "lstatSync",
+			"symbol": "isLinkedSignInStoreSync",
+			"count": 1,
+			"note": "one lstat of auth.json inside the sync `withLock` write, which already reads and renames the file synchronously; refuses a store linked from another agent dir before the rename would replace the link with a copy of that account's sign-in (senpi#7815). Goes async with the sync withLock follow-up."
+		},
+		{
+			"file": "src/core/auth-storage.ts",
 			"api": "writeFileSync",
 			"symbol": "backupAuthFile",
 			"count": 1,
