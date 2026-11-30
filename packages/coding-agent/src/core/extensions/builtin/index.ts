@@ -57,6 +57,7 @@ import vertexModelGardenExtension from "./vertex-model-garden/index.ts";
 import videoInExtension from "./video-in/index.ts";
 import webfetchExtension from "./webfetch/index.ts";
 import websearchExtension from "./websearch/index.ts";
+import { globalDefaultExtensionIds } from "./global-default-extension-ids.ts";
 
 export interface BuiltinExtensionFactory {
 	id: string;
@@ -70,7 +71,7 @@ export interface BuiltinExtensionFactory {
 	internal?: true;
 }
 
-export const globalDefaultExtensionIds = ["diff", "files", "prompt-url-widget", "tps"] as const;
+export { globalDefaultExtensionIds };
 
 export const globalDefaultExtensionFactories = {
 	diff: diffExtension,
