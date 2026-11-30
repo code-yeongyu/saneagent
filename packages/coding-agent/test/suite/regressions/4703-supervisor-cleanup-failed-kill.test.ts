@@ -55,7 +55,9 @@ describe("stopSupervisor when the tree stop and a fallback signal fail (senpi#47
 		const child = await sigtermIgnoringSupervisor();
 		const sent = signalBoundary(child, ["SIGTERM"]);
 
-		await expect(stopSupervisor(child, once(child, "exit"), () => "last line\n", failedTreeStop)).resolves.toBeUndefined();
+		await expect(
+			stopSupervisor(child, once(child, "exit"), () => "last line\n", failedTreeStop),
+		).resolves.toBeUndefined();
 
 		expect(sent).toEqual(["SIGTERM", "SIGKILL"]);
 		expect(child.signalCode).toBe("SIGKILL");
@@ -88,7 +90,9 @@ describe("stopSupervisor when the tree stop and a fallback signal fail (senpi#47
 		const never = spawn("/nonexistent/senpi-4703", []);
 		const spawnFailed = once(never, "error");
 		expect(never.pid).toBeUndefined();
-		await expect(stopSupervisor(never, Promise.reject(new Error("spawn failed")), () => "", failedTreeStop)).resolves.toBeUndefined();
+		await expect(
+			stopSupervisor(never, Promise.reject(new Error("spawn failed")), () => "", failedTreeStop),
+		).resolves.toBeUndefined();
 		await expect(spawnFailed).resolves.toBeDefined();
 	});
 });
