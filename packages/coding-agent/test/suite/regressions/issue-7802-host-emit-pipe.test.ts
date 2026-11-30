@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-const HOST_EMIT = fileURLToPath(new URL("../../../src/cli/host-emit.ts", import.meta.url));
+const HOST_EMIT = new URL("../../../src/cli/host-emit.ts", import.meta.url).href;
 
 // omo#14896: `omo host session list --json | cat` arrived cut at exactly 65,536 bytes. Once a process touches
 // process.stdout, libuv leaves a pipe on fd 1 non-blocking, so one writeSync stops at whatever the pipe buffer holds
