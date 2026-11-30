@@ -134,7 +134,7 @@ describe.skipIf(process.platform === "win32")("planned shutdown reason (senpi#78
 		supervisor.child.send({ now: 800, tick: true });
 		expect(await supervisor.exited).toEqual([0, null]);
 		expect(reasonOf(qa)).toMatchObject({ role: "supervisor", kind: "idle", exitCode: 0 });
-	}, 60_000);
+	});
 
 	it("reports owner_gone when the lifetime owner dies and its grace elapses", async () => {
 		const r = await ownedSupervisor("owner", true);
@@ -143,14 +143,14 @@ describe.skipIf(process.platform === "win32")("planned shutdown reason (senpi#78
 		expect((await r.tick(2_000)).exit).toBe(true);
 		expect(await r.supervisor.exited).toEqual([0, null]);
 		expect(reasonOf(r.qa)).toMatchObject({ role: "supervisor", kind: "owner_gone", exitCode: 0 });
-	}, 60_000);
+	});
 
 	it("reports handoff when a drain ends the generation", async () => {
 		const r = await ownedSupervisor("drain", false);
 		r.supervisor.child.kill("SIGUSR1");
 		expect(await r.supervisor.exited).toEqual([0, null]);
 		expect(reasonOf(r.qa)).toMatchObject({ role: "supervisor", kind: "handoff", exitCode: 0 });
-	}, 60_000);
+	});
 
 	it("reports stop_request, naming the stop, when host stop ends the generation", async () => {
 		const r = await ownedSupervisor("stop", false);
@@ -165,7 +165,7 @@ describe.skipIf(process.platform === "win32")("planned shutdown reason (senpi#78
 			requestedBy: "stop",
 			exitCode: 143,
 		});
-	}, 60_000);
+	});
 
 	it("reports a bare signal nobody announced as signal", async () => {
 		const r = await ownedSupervisor("signal", false);
@@ -177,5 +177,5 @@ describe.skipIf(process.platform === "win32")("planned shutdown reason (senpi#78
 			detail: "signal:SIGTERM",
 			exitCode: 143,
 		});
-	}, 60_000);
+	});
 });
