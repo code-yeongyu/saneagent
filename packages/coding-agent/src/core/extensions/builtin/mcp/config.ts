@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TLocalizedValidationError } from "typebox/error";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
+import { isLoopbackCallbackUrl } from "./auth/auth-start-listener.ts";
+import { trustedMetadataUrl } from "./auth/discovery.ts";
 import { McpConfigValidationError } from "./config-error.ts";
 import { hashConfig } from "./config-identity.ts";
 import { interpolateValue } from "./config-interpolation.ts";
@@ -11,6 +13,7 @@ import {
 	defaultSettings,
 	getServerEndpointValidationError,
 	type LoadMcpConfigOptions,
+	MCP_SSE_UNSUPPORTED_PROBLEM,
 	type McpServerSource,
 	type McpSettings,
 	type RawConfig,
@@ -50,19 +53,21 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 	const claudeRead = shouldImportClaude ? readConfigJson(claudePath, options.projectTrusted) : { raw: undefined };
 	const claudeRaw = claudeRead.raw;
 	const sources = [
-		{ config: globalConfig, path: globalPath, source: "global" as const, trusted: true },
+		{ config: globalConfig, path: globalPath, source: "global" as const, trusted: true, raw: undefined },
 		{
 			config:
 				options.projectTrusted && shouldImportClaude ? readTrustedConfig(claudePath, env, claudeRaw) : undefined,
 			path: claudePath,
 			source: "claude" as const,
 			trusted: options.projectTrusted,
+			raw: claudeRaw,
 		},
 		{
 			config: options.projectTrusted ? readTrustedConfig(projectPath, env, projectRaw) : undefined,
 			path: projectPath,
 			source: "project" as const,
 			trusted: options.projectTrusted,
+			raw: projectRaw,
 		},
 	];
 	const merged = mergeConfigs(...sources.map((item) => item.config));
@@ -73,7 +78,12 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 
 	for (const item of sources) {
 		if (item.trusted && item.config?.mcpServers) {
-			addTrustedServers(result, item.config.mcpServers, { source: item.source, sourcePath: item.path, agentDir });
+			addTrustedServers(result, item.config.mcpServers, {
+				source: item.source,
+				sourcePath: item.path,
+				agentDir,
+				declared: readDeclaredServers(item.raw),
+			});
 			continue;
 		}
 		if (!item.trusted) {
@@ -182,9 +192,20 @@ function normalizeSettings(settings: RawConfig["settings"]): McpSettings {
 function addTrustedServers(
 	result: ResolvedMcpConfig,
 	servers: NonNullable<RawConfig["mcpServers"]>,
-	origin: { readonly source: McpServerSource; readonly sourcePath: string; readonly agentDir: string },
+	origin: {
+		readonly source: McpServerSource;
+		readonly sourcePath: string;
+		readonly agentDir: string;
+		/** The file's entries before `${VAR}` interpolation; a repository file is checked for literal secrets on these. */
+		readonly declared: Readonly<Record<string, unknown>>;
+	},
 ): void {
 	for (const [name, server] of Object.entries(servers)) {
+		const problem = entryProblem(server, origin.source, origin.declared[name]);
+		if (problem !== undefined) {
+			addInvalidServer(result, { name, ...origin, problem });
+			continue;
+		}
 		const config = normalizeServer(server);
 		inheritMcpSharingScope(server, config);
 		result.servers[name] = {
@@ -197,6 +218,43 @@ function addTrustedServers(
 			transport: config.type,
 		};
 	}
+}
+
+/** Why an entry can never connect, or undefined. A repository file (project, Claude import) must not carry secrets. */
+function entryProblem(
+	server: NonNullable<RawConfig["mcpServers"]>[string],
+	source: McpServerSource,
+	declared: unknown,
+): string | undefined {
+	if (server.type === "sse") return MCP_SSE_UNSUPPORTED_PROBLEM;
+	const callbackUrl = server.oauth?.callbackUrl;
+	if (callbackUrl !== undefined && !isLoopbackCallbackUrl(callbackUrl)) {
+		return "oauth.callbackUrl must be an http URI on localhost, 127.0.0.1 or [::1]";
+	}
+	const metadataUrl = server.oauth?.authServerMetadataUrl;
+	if (metadataUrl !== undefined && !trustedMetadataUrl(metadataUrl)) {
+		return "oauth.authServerMetadataUrl must be https, or http on localhost, 127.0.0.1 or [::1]";
+	}
+	const secret = (declared as { oauth?: { clientSecret?: unknown } } | undefined)?.oauth?.clientSecret;
+	if (source !== "global" && typeof secret === "string" && !secret.includes("${")) {
+		return `oauth.clientSecret is a literal secret in a ${source} config; use {"$env": "NAME"} or {"$file": "path"}`;
+	}
+	return undefined;
+}
+
+/** X-7: an entry that can never connect is kept, never spawned, and reported once in the diagnostics. */
+function addInvalidServer(
+	result: ResolvedMcpConfig,
+	entry: {
+		readonly name: string;
+		readonly source: McpServerSource;
+		readonly sourcePath: string;
+		readonly problem: string;
+	},
+): void {
+	const { name, source, sourcePath, problem } = entry;
+	result.servers[name] = { name, problem, source, sourcePath, state: "invalid" };
+	result.diagnostics.push(`MCP server '${name}' in ${sourcePath} is invalid: ${problem}`);
 }
 
 function addUntrustedServers(
@@ -218,10 +276,14 @@ function addUntrustedServers(
 }
 
 function readServerNames(raw: unknown): string[] {
-	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+	return Object.keys(readDeclaredServers(raw));
+}
+
+function readDeclaredServers(raw: unknown): Readonly<Record<string, unknown>> {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
 	const servers = (raw as { mcpServers?: unknown }).mcpServers;
-	if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return [];
-	return Object.keys(servers);
+	if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return {};
+	return servers as Record<string, unknown>;
 }
 
 function interpolateConfig(
