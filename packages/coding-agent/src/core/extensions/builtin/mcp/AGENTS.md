@@ -5,7 +5,7 @@ Fork-native builtin MCP client. Registration #39 in `builtin/index.ts` — kept 
 ## SUBTREES
 
 - `auth/` OAuth 2.1: discovery, PKCE S256, RFC 8707 resource binding, loopback callback or paste flow. Token store in `auth/token-store.ts`: `<agentDir>/mcp-auth/<sha256(serverUrl)>/tokens.json`, dir 0700, files 0600, cross-process lock via `proper-lockfile`.
-- `expose/` Tool naming (`naming.ts`), exposure policy (`policy.ts`), pagination, BM25 search, proxy gateway, schema compat. Tool names: `mcp_<server>_<tool>`, sanitized, 64-char hard cap (`MCP_TOOL_NAME_MAX_LENGTH = 64`), hash suffix on collision.
+- `expose/` Tool naming (`naming.ts`), exposure policy (`policy.ts`), pagination, BM25 search, proxy gateway, schema compat. Tool names: `mcp_<server>_<tool>`, sanitized, 64-char hard cap (`MCP_TOOL_NAME_MAX_LENGTH = 64`): a longer name keeps 55 chars plus `_` and an 8-hex sha256 suffix, never `...`; hash suffix on collision; `assertMcpToolNames` enforces `[A-Za-z0-9_-]{1,64}` and uniqueness.
 - `guard/output-guard.ts` Output size limits + spill file creation.
 
 ## CONFIG

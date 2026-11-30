@@ -41,6 +41,7 @@ function formatRow(row: McpStatusRow): string {
 		`latency=${averageLatencyMs}ms`,
 		`reconnects=${snapshot.counters.reconnectCount}`,
 		snapshot.lastError ? `lastError=${snapshot.lastError}` : "",
+		snapshot.skippedTools.length > 0 ? `skipped=${snapshot.skippedTools.join(",")}` : "",
 		row.exposure.hint ? `hint=${row.exposure.hint}` : "",
 	]
 		.filter((part) => part.length > 0)

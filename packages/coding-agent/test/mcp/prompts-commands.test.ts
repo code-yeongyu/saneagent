@@ -16,6 +16,7 @@ import { getMcpService, resetMcpServiceForTests } from "../../src/core/extension
 import { attach, awaitMcpPromptRegistration, capturingPi, mcpRoot as makeMcpRoot } from "./fixtures/register-call.ts";
 import { defaultEditorTheme } from "../../../tui/test/test-themes.ts";
 import { VirtualTerminal } from "../../../tui/test/virtual-terminal.ts";
+import { RICH_PROMPT_IMAGE_DATA } from "./fixtures/sdk-server.ts";
 import { cleanupRoots, setConfig, stdioServer, type TestRoot } from "./fixtures/service-lifecycle.ts";
 
 const cleanupTasks: Array<() => Promise<void>> = [];
@@ -64,6 +65,7 @@ function fakeCommandCtx(answers: Array<string | undefined>) {
 		ctx: {
 			ui: {
 				input: async () => answers.shift(),
+				select: async () => undefined,
 				notify: (message: string) => {
 					notices.push(message);
 				},
@@ -329,5 +331,34 @@ describe("mcp prompts as slash commands", () => {
 		await command?.handler("", aborted.ctx);
 		expect(aborted.getEditorText()).toBe("");
 		expect(aborted.notices[0]).toContain("required argument 'name'");
+	});
+
+	async function promptCommand(slug: string, extraArgs: string[]): Promise<FakeCommand> {
+		const root = mcpRoot(slug);
+		setConfig(root, { fx: stdioServer(["--tools", "1", ...extraArgs]) });
+		const promptRegistration = awaitMcpPromptRegistration("fx", "fixture_prompt");
+		await attach(root, capturingPi());
+		await promptRegistration;
+		const recorder = commandRecorder();
+		registerMcpPromptCommands(recorder as never, getMcpService().getMcpPromptServers());
+		const command = recorder.commands.get("mcp:fx:fixture_prompt");
+		if (!command) throw new Error("fixture prompt command missing");
+		return command;
+	}
+
+	// D-47: non-text prompt content reaches the editor as readable text, never raw JSON or base64.
+	it("renders embedded resources, resource links and binary content as text", async () => {
+		const command = await promptCommand("prompts-rich", ["--rich-prompt-content"]);
+		const run = fakeCommandCtx(["World"]);
+		await command.handler("", run.ctx);
+		const text = run.getEditorText();
+		expect(text).toContain("Hello World");
+		expect(text).toContain("EMBEDDED RESOURCE BODY");
+		expect(text).toContain("fixture://linked");
+		expect(text).not.toContain(RICH_PROMPT_IMAGE_DATA.slice(0, 64));
+		expect(text).not.toContain('"type"');
+		// The image is replaced by its decoded size, never its payload.
+		expect(text).toContain("3000 bytes");
+		expect(text.length).toBeLessThan(400);
 	});
 });

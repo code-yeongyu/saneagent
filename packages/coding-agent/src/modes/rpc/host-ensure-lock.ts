@@ -23,14 +23,17 @@ const LOCK_BUSY_WAIT_MS = 100;
  * The directory every endpoint lock lives in: one per OS user. A single shared directory in the shared temp dir was
  * created by whichever user started an engine first, and every other user of the computer could then not start one.
  */
-function hostLockDirectory(): string {
-	const uid = process.getuid?.();
-	return join(tmpdir(), uid === undefined ? "senpi-rpc-host-locks" : `senpi-rpc-host-locks-${uid}`);
+function hostLockDirectory(uid: number | undefined): string {
+	return join(tmpdir(), `senpi-rpc-host-locks-${uid ?? 0}`);
 }
 
 /** The endpoint lock every ensure of `socket` serializes on, without its `.lock` suffix. */
-export function hostEnsureLockTarget(socket: string): string {
-	return join(hostLockDirectory(), createSocketLockName(socket));
+export function hostEnsureLockTarget(socket: string, uid: number | undefined = process.getuid?.()): string {
+	// senpi#6738: the OS temp directory is shared by every user of the machine, and the first user's root
+	// directory is not writable by a second one, so the same socket's ensure lock deadlocked across users
+	// (EACCES). The root is per user; the socket name inside it is unchanged, so existing single-user
+	// installs keep their lock files' names.
+	return join(hostLockDirectory(uid), createSocketLockName(socket));
 }
 
 class HostLockDirUnsafeError extends Error {
@@ -46,7 +49,7 @@ class HostLockDirUnsafeError extends Error {
  * Anything else is refused with `host_lock_dir_unsafe` instead of an unexplained start failure.
  */
 export async function prepareHostLockDirectory(): Promise<void> {
-	const directory = hostLockDirectory();
+	const directory = hostLockDirectory(process.getuid?.());
 	if (process.platform === "win32") {
 		await mkdir(directory, { recursive: true });
 		return;
