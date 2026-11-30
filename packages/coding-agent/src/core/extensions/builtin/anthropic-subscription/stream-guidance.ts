@@ -8,6 +8,7 @@ import {
 	allAccountsBlockedGuidance,
 	claudeCodeVersionFloorGuidance,
 	exhaustedPoolGuidance,
+	ownerSignInGuidance,
 	sdkErrorGuidance,
 	singleAccountUnavailableGuidance,
 	switchAccountLine,
@@ -31,7 +32,11 @@ export function withAuthGuidance(error: unknown, message: string, ran?: ClaudeCo
 	}
 	const kind = classifySdkError(error).kind;
 	const account = errorAccountContext(error instanceof ClassifiedSdkError ? error.original : error);
-	let guidance = sdkErrorGuidance(kind);
+	// A linked account's login is the owner's: the CLI's own verdict on it, never the per-account remedy.
+	let guidance =
+		(account?.ownerSignIn === true && error instanceof ClassifiedSdkError
+			? ownerSignInGuidance(error.classification)
+			: undefined) ?? sdkErrorGuidance(kind);
 	if (account && (kind === "billing" || /\bout of extra usage\b/i.test(message))) {
 		const selected = `Claude account '${account.accountLabel}' (source: ${account.accountSource}).`;
 		const action =

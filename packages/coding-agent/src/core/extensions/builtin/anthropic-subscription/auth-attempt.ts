@@ -20,6 +20,8 @@ export type AuthenticatedAttemptInput = {
 	 * answer 401 "token has been revoked".
 	 */
 	credentialDigest?: string;
+	/** A claude-cli account the CLI runs on the owner's macOS login: a login it cannot read is the owner's to fix. */
+	ownerSignIn?: true;
 	/**
 	 * Checks the CLI's `initializationResult()` before the prompt is consumed; throwing fails the attempt closed
 	 * (a `claude-cli` account that initialized on an inherited credential, senpi#4436).

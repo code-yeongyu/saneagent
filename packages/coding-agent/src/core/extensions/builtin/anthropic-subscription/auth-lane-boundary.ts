@@ -9,6 +9,8 @@ type AuthLaneBoundary = {
 	env: () => NodeJS.ProcessEnv;
 	getAgentDir: () => string;
 	now: () => number;
+	/** The host platform: a linked claude-cli account on macOS runs on the owner's Keychain login through the CLI. */
+	platform: () => NodeJS.Platform;
 	/** `claude auth status` for one CLI-store account dir: the auth-block re-probe of a `claude-cli` slot. */
 	claudeCliAuthStatus: (configDir: string, env: NodeJS.ProcessEnv) => Promise<ClaudeCliAuthStatus>;
 };
@@ -18,6 +20,7 @@ const defaultBoundary: AuthLaneBoundary = {
 	env: () => process.env,
 	getAgentDir,
 	now: () => Date.now(),
+	platform: () => process.platform,
 	claudeCliAuthStatus: (configDir, env) =>
 		readClaudeCliAuthStatus({
 			executable: resolveClaudeCodeExecutable({ ...defaultExecutableDeps(), env: (key) => env[key] }),

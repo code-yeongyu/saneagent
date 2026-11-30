@@ -1,7 +1,7 @@
 import { ACCOUNT_POOL_REFUSAL_NOTE } from "../../../credential-pool/classify.ts";
 import { CLAUDE_POOL_BLOCKED_HEADING } from "../../../retry-fallback/classification-text.ts";
 import type { BlockedAccountState, PinSource, UnavailableAccount } from "./affinity.ts";
-import type { SdkErrorKind } from "./errors.ts";
+import type { SdkErrorClassification, SdkErrorKind } from "./errors.ts";
 import type { ClaudeCodeRun } from "./executable.ts";
 
 const PROVIDER = "anthropic-subscription";
@@ -179,6 +179,20 @@ export function claudeCodeVersionFloorGuidance(text: string, ran?: ClaudeCodeRun
 	}
 	if (/\bmodel_not_found\b|unrecognized_model|not found for provider/i.test(text)) {
 		return "The bundled Claude Code binary does not know this model id; update senpi/omo or set CLAUDE_CODE_EXECUTABLE to a newer Claude Code binary.";
+	}
+	return undefined;
+}
+
+/**
+ * A Claude CLI failure on an account that runs on the owner's macOS Claude login (the CLI read the owner's item
+ * itself), led by a machine-stable code; undefined for a failure that says nothing about that login.
+ */
+export function ownerSignInGuidance(classification: SdkErrorClassification): string | undefined {
+	if (classification.kind === "login_unreadable") {
+		return "claude_linked_sign_in_missing: no Claude sign-in was found for your omo account on this Mac; sign in to Claude for this Dori";
+	}
+	if (classification.signInRequired === "login_expired") {
+		return "claude_linked_sign_in_expired: your Claude sign-in on this Mac has expired and could not be renewed; open omo and send one message, or sign in to Claude for this Dori";
 	}
 	return undefined;
 }

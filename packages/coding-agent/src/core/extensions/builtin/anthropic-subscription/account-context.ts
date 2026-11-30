@@ -11,6 +11,7 @@ type AccountContext = {
 	readonly accountLabel: string;
 	readonly accountSource: "login" | "import" | "env" | "ambient" | "unknown";
 	readonly pinSource?: PinSource;
+	readonly ownerSignIn?: true;
 };
 
 // Context follows the actual SDK event/error, not the session: overlapping turns and failover
@@ -30,6 +31,7 @@ export function attemptAccountContext(auth: AuthenticatedAttemptInput): AccountC
 				? "ambient"
 				: (auth.accounts.find((account) => account.name === auth.accountName)?.source ?? "unknown"),
 		...(auth.pinSource === undefined ? {} : { pinSource: auth.pinSource }),
+		...(auth.ownerSignIn === true ? { ownerSignIn: true as const } : {}),
 	};
 }
 
