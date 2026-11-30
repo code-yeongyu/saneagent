@@ -4,7 +4,7 @@ import { bindMcpFormPresented } from "../../../../mcp-form-types.ts";
 import { openBrowser } from "../../../../../utils/open-browser.ts";
 import type { MrtrInputResponse } from "./elicitation.ts";
 
-export type UrlElicitationResponse = { action: "accept" | "decline" | "cancel" };
+type UrlElicitationResponse = { action: "accept" | "decline" | "cancel" };
 export type McpInputResponse = MrtrInputResponse | UrlElicitationResponse;
 /** Declared only where a human-facing host can show both the form and the URL consent dialogs. */
 export const MCP_ELICITATION_FORM_AND_URL = { elicitation: { form: {}, url: {} } } as const;

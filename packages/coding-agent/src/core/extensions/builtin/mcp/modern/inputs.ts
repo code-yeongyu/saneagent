@@ -5,7 +5,7 @@ import { parseElicitationUrl } from "./url-elicitation.ts";
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 const byteSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-export type Input =
+type Input =
 	| { method: "elicitation/create"; params: { mode?: "form"; message: string; requestedSchema: unknown } }
 	| { method: "elicitation/create"; params: { mode: "url"; message: string; url: URL } };
 export function parseInputs(result: Record<string, unknown>): Map<string, Input> | undefined {
