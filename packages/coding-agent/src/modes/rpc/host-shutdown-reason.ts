@@ -34,7 +34,7 @@ export const OWNER_GONE_SHUTDOWN = "owner_gone";
 const SLOT = Symbol.for("senpi.rpc-host.shutdown-reason");
 type ReasonSlot = { [SLOT]?: HostShutdownReason };
 
-const HANDOFF_SENDERS: ReadonlySet<HostStopSender["kind"]> = new Set(["handoff", "successor"]);
+const isHandoffSender = (kind: HostStopSender["kind"]): boolean => kind === "handoff" || kind === "successor";
 
 /**
  * The kind of a supervisor shutdown. A signal is a stop request only when a fresh stop intent names THIS process;
@@ -49,7 +49,7 @@ export function describeSupervisorShutdown(
 	if (reason.startsWith("signal:")) {
 		const intent = context.intent;
 		if (intent === undefined || intent.targetPid !== context.pid) return { ...base, kind: "signal" };
-		const kind = HANDOFF_SENDERS.has(intent.sender.kind) ? "handoff" : "stop_request";
+		const kind = isHandoffSender(intent.sender.kind) ? "handoff" : "stop_request";
 		return { ...base, kind, detail: intent.reason, requestedBy: intent.sender.kind };
 	}
 	if (exitCode !== 0) return { ...base, kind: "failure" };
