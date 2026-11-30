@@ -6807,6 +6807,10 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/provider-composer.ts#unknownContextWindow": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
 		"packages/coding-agent/src/core/provider-default-selection.ts#SUBSCRIPTION_LANES": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
