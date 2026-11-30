@@ -116,10 +116,13 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 	const provider = spec.authProvider;
 	const transport = new StreamableHTTPClientTransport(spec.url, {
 		authProvider: provider === undefined ? undefined : withoutRefreshToken(provider),
-		fetch: provider === undefined ? undefined : challengeAwareFetch((url, init) => fetch(url, init), provider),
+		// Retries wrap the challenge handling, so every resent attempt goes through it and is authorized afresh.
+		fetch: retryingMcpFetch(
+			provider === undefined
+				? (url, init) => fetch(url, init)
+				: challengeAwareFetch((url, init) => fetch(url, init), provider),
+		),
 		requestInit: spec.requestInit,
-		// The SDK adds credentials before calling this fetch and re-authorizes outside it.
-		fetch: retryingMcpFetch((url, init) => fetch(url, init)),
 		reconnectionOptions: MCP_STREAM_RECONNECTION,
 	});
 	dropNullNextCursor(transport);
