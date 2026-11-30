@@ -779,6 +779,7 @@ export class ExtensionRunner {
 	private staleMessage: string | undefined;
 	/** Set once `session_shutdown` dispatch began for this generation, by the host or by `invalidate()`. */
 	private shutdownStarted = false;
+	private retirementShutdown: Promise<void> = Promise.resolve();
 	private toolHookLifecycleObserver: ExtensionToolHookLifecycleObserver | undefined;
 	private nextToolHookRunIndex = 0;
 	private uiPromptDepth = 0;
@@ -1436,13 +1437,24 @@ export class ExtensionRunner {
 		this.runtime.invalidate(message);
 	}
 
+	/** Settles once the `session_shutdown` handlers `invalidate()` started (if any) have settled or run out of budget. */
+	whenRetired(): Promise<void> {
+		return this.retirementShutdown;
+	}
+
 	private startShutdownOnRetirement(event: SessionShutdownEvent): void {
 		this.shutdownStarted = true;
-		startShutdownHandlersOnRetirement(
-			flattenHandlers(this.extensions, "session_shutdown").map(({ path, handler }) => ({
+		const handlers = flattenHandlers(this.extensions, "session_shutdown");
+		if (handlers.length === 0) {
+			reclaimRunnerHandles(this);
+			return;
+		}
+		this.retirementShutdown = startShutdownHandlersOnRetirement(
+			handlers.map(({ path, handler }) => ({
 				extensionPath: path,
-				call: () => handler(event, this.createContext(path)),
+				call: (signal: AbortSignal) => handler({ ...event, signal }, this.createContext(path)),
 			})),
+			this.resolveSessionShutdownBudget().handler,
 			(extensionPath, error) =>
 				this.emitError({
 					extensionPath,
@@ -1450,8 +1462,7 @@ export class ExtensionRunner {
 					error: error instanceof Error ? error.message : String(error),
 					stack: error instanceof Error ? error.stack : undefined,
 				}),
-		);
-		reclaimRunnerHandles(this);
+		).then(() => reclaimRunnerHandles(this));
 	}
 
 	get isActive(): boolean {

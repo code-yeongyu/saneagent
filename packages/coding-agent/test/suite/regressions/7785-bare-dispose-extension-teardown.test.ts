@@ -42,6 +42,7 @@ describe("a bare dispose() tears extensions down (senpi#7785)", () => {
 
 		// When the host disposes the session without emitting session_shutdown
 		harness.session.dispose();
+		await harness.session.whenToolChildClosed();
 		const timersAfterDispose = vi.getTimerCount();
 		await vi.advanceTimersByTimeAsync(PROMPT_CACHE_TTL_MS + 1_000);
 		process.off("unhandledRejection", onUnhandled);
