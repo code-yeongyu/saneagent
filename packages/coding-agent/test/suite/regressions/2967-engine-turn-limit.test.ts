@@ -204,7 +204,10 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 
 				// Let the synchronous custody write succeed; the cap is already known at admission (senpi#7138).
 				chmodSync(sessionFile, 0o644);
-				expect(admission.admit(delivery)).toMatchObject({ kind: "held", engine_turn_cap: { reason: "cap-per-minute" } });
+				expect(admission.admit(delivery)).toMatchObject({
+					kind: "held",
+					engine_turn_cap: { reason: "cap-per-minute" },
+				});
 				lockSessionFile();
 				await drain(harness);
 			} finally {

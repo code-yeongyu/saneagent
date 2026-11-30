@@ -60,7 +60,9 @@ it("acknowledges committed custody when an entry subscriber throws", async () =>
 	expect(await admitExternalMessage(h.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
 	const restored = await reopen(h);
 	expect(restored.session.workObligations.active.filter((record) => record.external)).toHaveLength(1);
-	expect(await admitExternalMessage(restored.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
+	expect(await admitExternalMessage(restored.session, command, peer)).toMatchObject({
+		data: { kind: "already_admitted" },
+	});
 	restored.setResponses([fauxAssistantMessage("ready"), fauxAssistantMessage("received")]);
 	await restored.session.prompt("take queued work");
 	expect(await deliveredBriefs(restored)).toEqual([command.text]);
