@@ -423,7 +423,7 @@ describe("mcp config", () => {
 					timeout: 45,
 					description: "d",
 					protocol: "2026-07-28",
-					oauth: { scope: "a b" },
+					oauth: { scope: "a b", clientName: "n" },
 				},
 			},
 		});
@@ -439,7 +439,7 @@ describe("mcp config", () => {
 				requestTimeoutMs: 45_000,
 				description: "d",
 				protocol: "2026-07-28",
-				oauth: { scopes: ["a", "b"] },
+				oauth: { scopes: ["a", "b"], clientName: "n" },
 			},
 		});
 	});

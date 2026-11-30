@@ -61,6 +61,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		clientSecret: typeof clientSecret === "string" ? clientSecret : undefined,
 		clientMetadataUrl: deps.config.oauth?.clientMetadataUrl,
 		clientRegistration: deps.config.oauth?.clientRegistration,
+		clientName: deps.config.oauth?.clientName,
 		logger: deps.logger,
 		onRedirect: deps.onRedirect,
 	});

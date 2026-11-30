@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import { type McpCliDeps, runMcpCli } from "../../src/core/extensions/builtin/mcp/cli.ts";
+import { loadMcpConfig } from "../../src/core/extensions/builtin/mcp/config.ts";
 import { getMcpService, resetMcpServiceForTests } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { cleanups, followAuthorize, idp } from "./fixtures/oauth-headless-harness.ts";
 import { cleanupRoots, makeRoot, setConfig, stdioServer, type TestRoot } from "./fixtures/service-lifecycle.ts";
@@ -121,6 +122,43 @@ describe("senpi mcp CLI", () => {
 
 		expect(await runMcpCli(["add", "fs", "--", "node", "other.js"], recorded.deps)).toBe(1);
 		expect(readFileSync(join(root.agentDir, "mcp.json"), "utf8")).toBe(written);
+	});
+
+	it("writes every --oauth-* flag to the entry and the loader reads it back", async () => {
+		const root = makeRoot("cli-add-oauth", cleanupTasks);
+		const recorded = cliDeps(root);
+
+		const code = await runMcpCli(
+			[
+				"add",
+				"docs",
+				"--url",
+				"https://docs.example/mcp",
+				"--oauth-client-id",
+				"client-1",
+				"--oauth-client-secret-env",
+				"DOCS_SECRET",
+				"--oauth-callback-port",
+				"8765",
+				"--oauth-client-name",
+				"Claude Code",
+				"--oauth-client-registration",
+				"dcr",
+			],
+			recorded.deps,
+		);
+
+		const oauth = {
+			clientId: "client-1",
+			clientSecret: { $env: "DOCS_SECRET" },
+			callbackPort: 8765,
+			clientName: "Claude Code",
+			clientRegistration: "dcr",
+		};
+		expect(code).toBe(0);
+		expect(globalServers(root).docs).toEqual({ url: "https://docs.example/mcp", oauth });
+		const loaded = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: false });
+		expect(loaded.servers.docs).toMatchObject({ state: "enabled", config: { oauth } });
 	});
 
 	it("refuses a literal client secret and writes nothing", async () => {

@@ -137,6 +137,9 @@ OAuth tuning:
   else dynamic registration), `"cimd"` (metadata document only; a server
   without support is an error) or `"dcr"` (dynamic registration only). A
   server that supports neither needs `clientId`.
+- `clientName`: the `client_name` sent when senpi registers a client
+  dynamically (default: the application name), for servers that accept only
+  known client names.
 - `callbackUrl`: the redirect URI the loopback listener serves, for clients
   registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
   or `[::1]`, with any path; without a port the listener uses `callbackPort`

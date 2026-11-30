@@ -19,6 +19,7 @@ const OAuthSchema = Type.Object(
 		clientSecret: Type.Optional(ConfigValueSchema),
 		clientRegistration: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("cimd"), Type.Literal("dcr")])),
 		callbackUrl: Type.Optional(Type.String()),
+		clientName: Type.Optional(Type.String()),
 		callbackPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65_535 })),
 		scopes: Type.Optional(Type.Array(Type.String())),
 		clientMetadataUrl: Type.Optional(Type.String()),

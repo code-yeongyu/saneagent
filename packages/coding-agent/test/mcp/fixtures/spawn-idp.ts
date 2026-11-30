@@ -17,7 +17,7 @@ export interface IdpLog {
 	registerHits: number;
 	discoveryHits: number;
 	familyInvalidated: boolean;
-	registrations: { clientId: string; redirectUris: string[] }[];
+	registrations: { clientId: string; redirectUris: string[]; clientName?: string }[];
 }
 
 export interface IdpFixture {
