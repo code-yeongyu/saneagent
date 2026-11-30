@@ -102,9 +102,9 @@ describe("leaving GPT restores the edit tools apply_patch stood in for (senpi#38
 		await withToolSelection({ tools: ["read", "edit", "write"] }, async ({ session }) => {
 			expect.soft(session.getActiveToolNames()).toEqual(["read", "edit", "write"]);
 			expect(
-				session.sessionManager
-					.getEntries()
-					.filter((entry) => entry.type === "custom" && entry.customType === "gpt-apply-patch:edit-tool-swap"),
+				(await session.sessionManager.getEntries()).filter(
+					(entry) => entry.type === "custom" && entry.customType === "gpt-apply-patch:edit-tool-swap",
+				),
 			).toEqual([]);
 		});
 	});
