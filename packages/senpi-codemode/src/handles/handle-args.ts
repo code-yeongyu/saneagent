@@ -12,7 +12,7 @@ const handleRefSchema = Type.Object(
 	{ additionalProperties: true },
 );
 
-export const WAIT_MODES = ["all", "any", "settled"] as const;
+const WAIT_MODES = ["all", "any", "settled"] as const;
 export type WaitMode = (typeof WAIT_MODES)[number];
 
 const waitArgsSchema = Type.Object(
@@ -44,7 +44,7 @@ export interface WaitRequest {
 	readonly timeoutSeconds?: number;
 }
 
-export class HandleArgumentsError extends Error {
+class HandleArgumentsError extends Error {
 	readonly name = "HandleArgumentsError";
 	readonly code = "eval_handle_invalid_arguments";
 

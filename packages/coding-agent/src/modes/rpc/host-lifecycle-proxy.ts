@@ -10,6 +10,7 @@ import type { HostAdmission } from "./host-admission.ts";
 import { proxyWithAdmission } from "./host-admission-proxy.ts";
 import type { ClientOccupancy } from "./host-client-occupancy.ts";
 import { listen as bindOwnedSocket } from "./host-socket-bind.ts";
+import { errorMessage, supervisorLog } from "./host-supervisor-log.ts";
 import { connectInternalConnection } from "./internal-channel.ts";
 import { attachJsonlLineReader, MAX_RPC_LINE_CHARACTERS } from "./jsonl.ts";
 import { PublicRpcConnection } from "./rpc-public-auth.ts";
@@ -46,16 +47,21 @@ export interface PublicProxyOptions {
 
 export function createPublicProxy(options: PublicProxyOptions): Server {
 	const { internalSocket, internalSecret, publicSecret, clients } = options;
-	return createServer((client) => {
+	// Every client is refused while the host is unreachable; the supervisor says so once per outage, not once per client.
+	let refused = 0;
+	// Half-open: the proxy ends a client after the host side ended, so a reply still in flight at the client's FIN is
+	// delivered (proxyWithAdmission bounds that wait).
+	return createServer({ allowHalfOpen: true }, (client) => {
 		const auth = options.publicEndpoint ? new PublicRpcConnection(client, options.publicEndpoint) : undefined;
 		const accept = async (): Promise<void> => {
 			// Teardown is terminal even for an accept that raced socket shielding/server.close.
 			if (!clients.admit(client)) return;
 			client.pause();
-			// Draining peers can still probe and receive typed open refusals, without a child hop.
-			const internal = options.admission.stopping
-				? undefined
-				: createConnection(resolveSocketTransportAddress(internalSocket, process.platform, internalSecret));
+			// Draining peers can still probe and receive typed open refusals, without a child hop; so can every client
+			// while the child does not answer new connections (oh-my-openagent#14659).
+			const internal = options.admission.acceptsHop
+				? createConnection(resolveSocketTransportAddress(internalSocket, process.platform, internalSecret))
+				: undefined;
 			if (internal && internalSecret) sendSocketHandshake(internal, internalSecret);
 			// A readiness exchange can begin and end between ticks: the client is recorded the
 			// moment its first request line arrives, before a later tick can reuse the preceding
@@ -71,23 +77,71 @@ export function createPublicProxy(options: PublicProxyOptions): Server {
 			client.once("close", detach);
 			client.once("error", detach);
 			try {
+				// Both hop kinds settle on the connection's real outcome, so a failure of either reaches the catch below.
 				const hop =
-					internal && options.internalKey
-						? await connectInternalConnection(internal, options.internalKey)
-						: internal;
+					internal &&
+					(await unlessUnresponsive(
+						options.internalKey ? connectInternalConnection(internal, options.internalKey) : connected(internal),
+						internal,
+						options.admission,
+					));
+				if (refused > 0) supervisorLog(`connections to the host succeed again after ${refused} failed`);
+				refused = 0;
 				if (client.destroyed) {
 					hop?.destroy();
 					return;
 				}
+				// Answered by the supervisor, not attached: like a refused hop it does not hold the idle exit (senpi#7425).
+				if (!hop && options.admission.unresponsive) clients.refuse(client);
 				proxyWithAdmission(client, hop, options.admission, auth, publicSecret !== undefined);
 				// An authenticated endpoint resumes the client itself once its key record is published.
 				if (!auth) client.resume();
-			} catch {
-				detach();
+			} catch (cause) {
+				// The client never reached the host: say why, on stderr and to the client, instead of a bare reset (senpi#7388).
+				internal?.destroy();
+				const detail = errorMessage(cause);
+				if (refused++ === 0) {
+					supervisorLog(
+						`connection to the host failed: ${detail}; refusing clients with host_unavailable until it succeeds again`,
+					);
+				}
+				if (client.destroyed || !client.writable) return detach();
+				// Refused, not attached: this connection can never reach the host, so it does not hold its idle exit (senpi#7425).
+				clients.refuse(client);
+				proxyWithAdmission(client, undefined, options.admission, auth, false, detail);
+				if (!auth) client.resume();
 			}
 		};
 		if (publicSecret) authenticateSocket(client, publicSecret, () => void accept());
 		else void accept();
+	});
+}
+
+/**
+ * A hop the child never completes holds its client silent forever; once the child is judged unresponsive the hop is
+ * dropped and the client is answered by the supervisor instead (oh-my-openagent#14659).
+ */
+function unlessUnresponsive<T>(hop: Promise<T>, internal: Socket, admission: HostAdmission): Promise<T | undefined> {
+	let unsubscribe = (): void => {};
+	const gaveUp = new Promise<undefined>((resolve) => {
+		unsubscribe = admission.onUnresponsive(() => {
+			internal.destroy();
+			resolve(undefined);
+		});
+	});
+	return Promise.race([
+		hop.catch((cause: unknown) => (admission.unresponsive ? undefined : Promise.reject(cause))),
+		gaveUp,
+	]).finally(unsubscribe);
+}
+
+function connected(socket: Socket): Promise<Socket> {
+	return new Promise((resolve, reject) => {
+		socket.once("error", reject);
+		socket.once("connect", () => {
+			socket.off("error", reject);
+			resolve(socket);
+		});
 	});
 }
 

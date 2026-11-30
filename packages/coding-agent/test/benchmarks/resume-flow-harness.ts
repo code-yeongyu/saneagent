@@ -84,7 +84,7 @@ async function measureIteration(fixture: ResumeBenchFixture): Promise<IterationM
 	const session = opened.value;
 
 	const contextStart = performance.now();
-	const entries = session.buildContextEntries();
+	const entries = await session.buildContextEntries();
 	const messages = entries.flatMap(sessionEntryToContextMessages);
 	const contextMs = performance.now() - contextStart;
 
@@ -102,7 +102,7 @@ async function measureIteration(fixture: ResumeBenchFixture): Promise<IterationM
 		renderMs,
 		endToEndMs: performance.now() - endToEndStart,
 		eventLoopGapMs: opened.maxGapMs,
-		entryCount: session.getEntries().length,
+		entryCount: (await session.getEntries()).length,
 		messageCount: messages.length,
 		digest: digestRestoredTexts(messages),
 	};

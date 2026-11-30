@@ -1,5 +1,25 @@
 # Permission System Builtin Extension
 
+## 2026-11-29 - Deny rules hold for every entry a search or listing walks (senpi#7687)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/walk-entry-policy.ts`: new `createWalkEntryPolicy`, a filesystem policy whose `excludesEntry` judges each entry a `grep`, `find`, `glob` or `ls` walks with the service's `dispatchDecision` (grep entries under `grep` and `read`, listing entries under `list`), using the entry as walked, its symlink-resolved path, its cwd-relative spelling and its canonical identity; `prunesBelow` answers `hasDenyRule`; with no attached service every entry is excluded.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: registers the walk-entry policy with the current service and the session's working directory.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/service.ts`: `hasDenyRule(permissions)` over the static, persisted and session rules.
+
+### Why
+
+- A deny rule was checked only against the path a search or listing tool was called with, so a call rooted above a denied directory listed its files and returned their matching lines.
+
+### Why an extension could not handle it
+
+- The deny rules and their decision live in the builtin permission system; the walkers' per-entry filter is fed only by registered filesystem policies, so the permission system has to register one.
+
+### Expected merge conflict zones
+
+- LOW: the `pi.registerFilesystemPolicy` line and the `walkCwd` assignments at `session_start` / `attachWithoutSession` in `index.ts`; the method block before `ask` in `service.ts`.
+
 ## 2026-11-21 - Case recovery lists a directory only when the spelling can differ (senpi#7150)
 
 ### What changed

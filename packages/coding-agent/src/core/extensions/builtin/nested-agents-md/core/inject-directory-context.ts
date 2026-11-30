@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { InstructionScope } from "../../../../instruction-scope.ts";
 import { resolveAndContain } from "./containment.ts";
 import { InjectionFileReadError } from "./errors.ts";
 import { findAgentsMdUp } from "./find-agents-md-up.ts";
@@ -22,6 +23,7 @@ export interface InjectDirectoryContextInput {
 	cache: InjectionCache;
 	sessionKey: string;
 	config?: Partial<InjectionConfig>;
+	scope?: InstructionScope;
 }
 
 const EMPTY_RESULT: InjectionResult = Object.freeze({
@@ -43,6 +45,7 @@ export async function injectDirectoryContext(input: InjectDirectoryContextInput)
 		startDir: dirname(contained.canonicalPath),
 		rootDir: contained.canonicalRoot,
 		fileNames: config.fileNames,
+		...(input.scope === undefined ? {} : { scope: input.scope }),
 	});
 
 	const injectedFiles: InjectedFileInfo[] = [];

@@ -137,7 +137,7 @@ describe("summarization provider failure authorizes the deterministic fallback",
 			const handlers = createCompactionHandlers();
 			const harness = createBlockingContext({ usageTokens: 9_900 });
 			const summarizationCalls = installThrowingSummarizationRuntime(harness.ctx, thrown);
-			const branchEntries = harness.ctx.sessionManager.getBranch();
+			const branchEntries = await harness.ctx.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 			expect(preparation).toBeDefined();
 
@@ -181,7 +181,7 @@ describe("summarization provider failure authorizes the deterministic fallback",
 				compaction.details,
 				true,
 			);
-			const retained = JSON.stringify(harness.sessionManager.buildSessionContext().messages);
+			const retained = JSON.stringify((await harness.sessionManager.buildSessionContext()).messages);
 			expect(retained).toContain("Keep latest request");
 			expect(retained).not.toContain("Old assistant context");
 		},
@@ -196,7 +196,7 @@ describe("summarization provider failure authorizes the deterministic fallback",
 				errorMessage: `${TURN_RETRY_SUPPRESSION_PREFIX}Codex error: stream ended with an error response`,
 			}),
 		]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 
 		const result = await handlers.sessionBeforeCompact(
@@ -234,7 +234,7 @@ describe("summarization provider failure authorizes the deterministic fallback",
 				errorMessage: "models/gemini-2.5-flash is no longer available to new users (404 NOT_FOUND)",
 			}),
 		]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		if (!preparation) throw new Error("Expected a compaction preparation");
 
@@ -271,7 +271,7 @@ describe("summarization provider failure authorizes the deterministic fallback",
 		(harness.ctx as unknown as { ui: { notify: typeof notify } }).ui = { notify };
 		const failure = markerBearingFailover();
 		installThrowingSummarizationRuntime(harness.ctx, failure);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 
 		await handlers.sessionBeforeCompact(
