@@ -1,0 +1,100 @@
+import type { OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { loadMcpSdkAuth, loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
+import { OAuthFlowError } from "./oauth-errors.ts";
+
+export interface McpAuthorizationInfo extends OAuthServerInfo {
+	/** The protected resource metadata URL that answered; absent when no document was found. */
+	readonly resourceMetadataUrl?: string;
+}
+
+/**
+ * `found`: a protected resource metadata document was fetched and parsed. `absent`: every candidate URL answered
+ * 404 (or another refusal below 500), and the authorization server is the MCP server's origin (legacy fallback).
+ */
+export type McpAuthorizationDiscovery =
+	| { readonly kind: "found"; readonly info: McpAuthorizationInfo }
+	| { readonly kind: "absent"; readonly info: McpAuthorizationInfo };
+
+export interface DiscoverMcpAuthorizationOptions {
+	/** `resource_metadata` of the server's 401 challenge, or the URL an earlier discovery used. */
+	readonly resourceMetadataUrl?: string;
+	readonly fetchFn?: FetchLike;
+}
+
+const TRANSIENT_STATUS = (status: number): boolean => status === 408 || status === 429 || status >= 500;
+
+/**
+ * The one discovery path for sign-in and refresh (RFC 9728 section 3, MCP authorization server discovery). Unlike
+ * SDK 1.32.1 `discoverOAuthServerInfo`, a metadata URL that cannot be reached is a transient failure, never
+ * "the server publishes no metadata".
+ */
+export async function discoverMcpAuthorization(
+	serverUrl: string,
+	options: DiscoverMcpAuthorizationOptions = {},
+): Promise<McpAuthorizationDiscovery> {
+	const found = await fetchProtectedResourceMetadata(serverUrl, options);
+	const authorizationServerUrl = found?.metadata.authorization_servers?.[0] ?? new URL("/", serverUrl).href;
+	const { discoverAuthorizationServerMetadata } = await loadMcpSdkAuth();
+	const authorizationServerMetadata = await discoverAuthorizationServerMetadata(authorizationServerUrl, {
+		fetchFn: options.fetchFn,
+	});
+	const info: McpAuthorizationInfo = {
+		authorizationServerUrl,
+		authorizationServerMetadata,
+		resourceMetadata: found?.metadata,
+		...(found === undefined ? {} : { resourceMetadataUrl: found.url }),
+	};
+	return found === undefined ? { kind: "absent", info } : { kind: "found", info };
+}
+
+// Lookup order (MCP spec MUST): the challenge's URL, then the path-inserted well-known URL, then the root one.
+function candidateUrls(serverUrl: string, resourceMetadataUrl: string | undefined): string[] {
+	const server = new URL(serverUrl);
+	const path = server.pathname.replace(/\/$/, "");
+	const wellKnown = [
+		...(path.length > 0 ? [new URL(`/.well-known/oauth-protected-resource${path}`, server).href] : []),
+		new URL("/.well-known/oauth-protected-resource", server).href,
+	];
+	return [...new Set([...(resourceMetadataUrl === undefined ? [] : [resourceMetadataUrl]), ...wellKnown])];
+}
+
+async function fetchProtectedResourceMetadata(
+	serverUrl: string,
+	options: DiscoverMcpAuthorizationOptions,
+): Promise<{ url: string; metadata: OAuthProtectedResourceMetadata } | undefined> {
+	const [{ OAuthProtectedResourceMetadataSchema, fetchWithinOrigin }, { LATEST_PROTOCOL_VERSION }] = await Promise.all(
+		[loadMcpSdkResourceDiscovery(), loadMcpSdkTypes()],
+	);
+	const fetch = fetchWithinOrigin(options.fetchFn);
+	for (const url of candidateUrls(serverUrl, options.resourceMetadataUrl)) {
+		let response: Response;
+		try {
+			response = await fetch(url, { headers: { "MCP-Protocol-Version": LATEST_PROTOCOL_VERSION } });
+		} catch (error) {
+			throw unreachable(url, String(error), error);
+		}
+		if (TRANSIENT_STATUS(response.status)) {
+			await response.body?.cancel();
+			throw unreachable(url, `HTTP ${response.status}`);
+		}
+		if (!response.ok) {
+			await response.body?.cancel();
+			continue;
+		}
+		const parsed = OAuthProtectedResourceMetadataSchema.safeParse(await response.json().catch(() => undefined));
+		if (!parsed.success) {
+			throw new OAuthFlowError("needs_auth", `MCP protected resource metadata at ${url} is not a valid document.`);
+		}
+		return { url, metadata: parsed.data };
+	}
+	return undefined;
+}
+
+function unreachable(url: string, reason: string, cause?: unknown): OAuthFlowError {
+	return new OAuthFlowError("transient", `MCP protected resource metadata at ${url} could not be read (${reason}).`, {
+		cause,
+		retriable: true,
+	});
+}
