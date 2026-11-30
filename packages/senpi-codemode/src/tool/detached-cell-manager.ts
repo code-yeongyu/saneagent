@@ -265,16 +265,25 @@ export class EvalDetachedCellManager {
 		return this.#snapshot(cell);
 	}
 
-	async dispose(): Promise<void> {
+	/**
+	 * Stop every detached cell, queued ones included, and return what was stopped. With `silent`, a stopped cell queues
+	 * no completion notice: a session stop (oh-my-openagent#14390) must not wake the session it just stopped.
+	 */
+	async stopDetached(
+		reason: string,
+		{ silent = false }: { readonly silent?: boolean } = {},
+	): Promise<readonly { readonly cellId: string; readonly summary: string | undefined }[]> {
 		const detached = [...this.#detached.values()];
+		if (silent) for (const cell of detached) cell.notificationQueued = true;
 		// Dequeue first: interrupting an active run can synchronously start its next waiter.
-		for (const cell of detached) {
-			if (cell.state === "queued") this.#cancelQueued(cell, "Session ended; detached eval cell cancelled");
-		}
-		await Promise.allSettled(
-			detached.map(async (cell) => await this.stop(cell.cellId, "Session ended; detached eval cell cancelled")),
-		);
+		for (const cell of detached) if (cell.state === "queued") this.#cancelQueued(cell, reason);
+		await Promise.allSettled(detached.map(async (cell) => await this.stop(cell.cellId, reason)));
 		if (detached.length === 0) this.#emitWakeSourceState([]);
+		return detached.map((cell) => ({ cellId: cell.cellId, summary: cell.input.summary }));
+	}
+
+	async dispose(): Promise<void> {
+		await this.stopDetached("Session ended; detached eval cell cancelled");
 		await this.#notificationQueue.flush();
 		this.#cells.clear();
 		this.#terminalSnapshots.clear();

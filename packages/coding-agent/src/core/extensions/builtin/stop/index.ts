@@ -63,6 +63,12 @@ export default function stopExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			try {
+				// A person's stop also ends the turn in flight first: commands dispatch mid-turn, and a turn left running could
+				// arm a monitor or spawn a child right after the owners were stopped.
+				if (!ctx.isIdle()) {
+					ctx.abort("user");
+					await ctx.waitForIdle();
+				}
 				const report = await stopSession(ctx, "user");
 				const failed = report.owners.some((owner) => owner.failed.length > 0);
 				ctx.ui.notify(formatStopReport(report), failed ? "warning" : "info");
