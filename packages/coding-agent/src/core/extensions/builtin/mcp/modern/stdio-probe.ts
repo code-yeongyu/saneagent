@@ -18,10 +18,13 @@ import { ModernSubscriptions } from "./subscriptions.ts";
 import { sanitizeModernMessage } from "./diagnostics.ts";
 import { McpMrtrError } from "./errors.ts";
 import { getModernDispatchGuard, getModernPrivacy } from "./request.ts";
+import { type McpAsyncErrorSink, safeTimer } from "../wrap.ts";
 import { MODERN_PROTOCOL_VERSION, modernizeRequest } from "./wire.ts";
 
 /** How long a stdio child gets to answer discovery (at most a quarter of the connect timeout) before it is treated as legacy. */
 const STDIO_PROBE_MS = 2_000;
+/** Longest a silently probed child gets to answer `initialize` before it is restarted without a probe (D-35). */
+const SILENT_INITIALIZE_MS = 5_000;
 
 /**
  * Probe the SDK's own child before initialize. A modern child keeps its process: `initialize` is answered
@@ -39,19 +42,30 @@ export function probeStdioTransport(
 	onModern?: (version: string) => void,
 	probeMs = STDIO_PROBE_MS,
 	onLegacy?: () => void,
+	requireModern?: (reason: string) => Error,
 ): void {
 	const start = transport.start.bind(transport);
 	const close = transport.close.bind(transport);
 	const send = transport.send.bind(transport);
 	const abort = new AbortController();
+	const sink: McpAsyncErrorSink = { logger };
 	transport.close = async () => {
 		abort.abort();
 		await close();
 	};
+	let startedAt = 0;
 	transport.start = async () => {
+		startedAt = Date.now();
 		await start();
 		const outcome = await probeStdioEra(exchange, options);
 		abort.signal.throwIfAborted();
+		if (outcome.kind === "legacy-fallback" && requireModern) {
+			const failure = requireModern(
+				outcome.silent ? "no discovery answer in time" : "discovery found a legacy server",
+			);
+			logger.error(failure.message);
+			throw new ConnectError(failure.message, { phase: "modern-stdio", serverName, cause: failure.cause });
+		}
 		if (outcome.kind === "legacy-fallback") {
 			if (outcome.restart) await restart();
 			else if (outcome.silent) awaitLateDiscovery();
@@ -61,7 +75,9 @@ export function probeStdioTransport(
 		if (outcome.kind === "indeterminate" || !outcome.discovery) {
 			const reason =
 				outcome.kind === "indeterminate" ? `${outcome.reason}. ${outcome.action}` : outcome.error?.message;
-			const message = `MCP server ${serverName} modern discovery failed: ${reason}`;
+			const message = requireModern
+				? requireModern(`modern discovery failed: ${reason}`).message
+				: `MCP server ${serverName} modern discovery failed: ${reason}`;
 			logger.error(message);
 			throw new ConnectError(message, { phase: "modern-stdio", serverName });
 		}
@@ -72,7 +88,15 @@ export function probeStdioTransport(
 	/** One discovery exchange, bounded; never reaches the SDK's handlers. */
 	async function exchange(request: ProbeRequest): Promise<unknown> {
 		const reply = Promise.withResolvers<unknown>();
-		const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(Math.min(probeMs, Math.floor(timeoutMs / 4)))]);
+		// A plain timer (not AbortSignal.timeout) so the window follows the process clock, fake timers included.
+		const window = new AbortController();
+		const silence = safeTimer(
+			"stdio-probe.window",
+			Math.min(probeMs, Math.floor(timeoutMs / 4)),
+			() => window.abort(),
+			sink,
+		);
+		const signal = AbortSignal.any([abort.signal, window.signal]);
 		const onabort = () => reply.reject(abort.signal.aborted ? abort.signal.reason : new StdioProbeSilence());
 		const { onmessage, onclose, onerror } = transport;
 		signal.addEventListener("abort", onabort, { once: true });
@@ -87,6 +111,7 @@ export function probeStdioTransport(
 			void send(request).catch(reply.reject);
 			return await reply.promise;
 		} finally {
+			clearTimeout(silence);
 			signal.removeEventListener("abort", onabort);
 			transport.onmessage = onmessage;
 			transport.onclose = onclose;
@@ -133,7 +158,10 @@ export function probeStdioTransport(
 		let initializeId: string | number | undefined;
 		// Set while the child is replaced; sends that arrive meanwhile wait for the fresh process.
 		let restarting: Promise<void> | undefined;
+		let unanswered: ReturnType<typeof setTimeout> | undefined;
+		abort.signal.addEventListener("abort", () => clearTimeout(unanswered), { once: true });
 		const settle = () => {
+			clearTimeout(unanswered);
 			transport.onmessage = deliver;
 			transport.onclose = onclose;
 			transport.onerror = onerror;
@@ -195,6 +223,21 @@ export function probeStdioTransport(
 			if ("method" in message && message.method === "initialize" && "id" in message) {
 				initialize = message;
 				initializeId = message.id;
+				// A legacy server that went silent for good after the probe never answers; restart it once, unprobed.
+				const remaining = timeoutMs - (Date.now() - startedAt);
+				unanswered ??= safeTimer(
+					"stdio-probe.initialize",
+					Math.max(0, Math.min(SILENT_INITIALIZE_MS, Math.floor(remaining / 2))),
+					() => {
+						if (restarting || abort.signal.aborted) return;
+						logger.info(
+							`MCP server ${serverName}: no initialize answer after a silent probe; restarting it without a probe`,
+						);
+						onLegacy?.();
+						unclean(() => undefined);
+					},
+					sink,
+				);
 			}
 			if (restarting) await restarting;
 			return send(message, sendOptions);

@@ -20,6 +20,26 @@ RPC mode enables headless operation of the coding agent via a JSON protocol over
 
 **Note for Node.js/TypeScript users**: If you're building a Node.js application, consider using `AgentSession` directly from `@code-yeongyu/senpi` instead of spawning a subprocess. See [`src/core/agent-session.ts`](../src/core/agent-session.ts) for the API. For a subprocess-based TypeScript client, see [`src/modes/rpc/rpc-client.ts`](../src/modes/rpc/rpc-client.ts).
 
+## Forking a session on open
+
+`open_session` accepts `forkFrom` on a host that advertises the capability `open_session_fork` (omo#13031).
+It names the session to fork, either by its durable id, looked up in this host's own session folder as
+`find_session` does, or by an absolute session file path. The host writes a new session file with a new id
+(`durableSessionId` when the open gives one), the source's entries up to now, and `parentSession` naming the
+source. It then opens that file like any open by path, so the answer is the fork's: a new `sessionId` and
+`state.sessionId`, with the source's history. The source file is only read. Without `cwd`, the fork works in the
+folder the source records.
+
+A source the host cannot read is refused, and nothing is opened or left behind:
+
+- `fork_source_not_local`: no session file of this host carries that id. It may live on another device or in
+  another agent directory.
+- `fork_source_not_found`: no readable session file at that path, or two files carry that id.
+
+`errorData.forkFrom` repeats what was asked. `forkFrom` with `sessionPath` is `invalid_launch_profile`. An open
+that fails after the fork was written removes the fork's file. `claim_session` and a move's import open do not take
+`forkFrom`.
+
 ## Unattended opens and Resume
 
 `open_session` accepts optional `"attended": false` (other supplied values are
@@ -449,7 +469,7 @@ ChatGPT Subscription OAuth accounts also report `route: "siwc" | "legacy"`, opti
 
 `logout` deletes the provider's stored credential. For Anthropic Subscription it first signs every Claude CLI account out of the Claude CLI by its config dir (the same removal as `account_remove`), and its `data` is absent unless one could not be signed out cleanly, in which case it is `{ "notices": string[] }`, one user-facing sentence per account, as for `account_remove`.
 
-`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
+`account_remove` answers `success: true` once the account is gone. Its `data` carries `next` when the engine can name what serves the session's next turn on that provider: `{ "name": string }`, the account the rotation stream picks first now (the pin, else the user's account order, else the session's affinity order, skipping blocked accounts), or the one unblocked account left when the stream no longer rotates; `null` when no remaining account could serve it. `next` is absent when the provider's own lane picks among several accounts per request: the account is then decided by the provider when the next request is sent, so nothing can be named ahead of it. `data` also carries `notice` when something could not be cleaned up, and is absent when it has neither; `notice` is a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
 
 A blocked account also says why: `blockedReason` is `auth_error` (the provider rejected the key; it is skipped until one request re-probes it at `blockedUntil`, or until a re-login when `blockedUntil` is absent), `rate_limit` (a cooldown that ends at `blockedUntil`) or `disabled` (no end time; replace the credential). Both fields appear only while `blocked` is true, and `blockedReason` is absent when the stored block names no reason. A client choosing an account for a new request should skip `auth_error` accounts rather than send a request that will fail with 401.
 
@@ -2159,6 +2179,15 @@ nested `node_modules`, `.d.ts`/`.map` files and the build/snapshot manifests are
 after the host started leaves the host's id unchanged, while a client started from the new bundle computes a
 different one. A host whose runtime cannot be read reports no id (unverified) and still starts.
 
+The host also reports `installPath` (the runtime root it runs: the compiled executable, or the package's
+`dist`/`src` tree) and `installPresent` (whether that path still exists when it answers; read at each answer).
+Two installs of one build share a `runtimeBuildId`, so a host started from one keeps serving while the other
+asks: neither `host ensure` nor an idle handover moves a host to an install of its own build while its own
+install is present, and two live installs of one build never hand the host back and forth (senpi#7086). Once the
+serving install is gone (`installPresent: false`), `host ensure --policy upgrade` from a client of the same
+engine whose extension set covers the host's hands it over (`reason: "install_gone"`), and an idle handover to
+the same build is accepted and waits for the host's idle point like any other.
+
 `host ensure` and `host handoff` also print `clientRuntimeBuildId`: the id a host launched from that launch
 spec by THIS client would report. A client compares it with `runtimeBuildId` to know whether the host serving
 the socket runs its runtime.
@@ -2167,7 +2196,8 @@ A POSIX socket host with an id advertises `runtime_identity_handover` and accept
 `senpi host handoff --when idle --operation <id> --if-instance <instanceId> --if-generation <n>
 --target-build <runtimeBuildId>`. The CLI refuses `target_build_mismatch` unless the target is its own
 `clientRuntimeBuildId` (the successor runs the CLI's runtime), `stale_generation` unless the socket is served
-by the named generation, `handover_unsupported` when the host does not advertise the capability, and
+by the named generation, `already_current` when the named generation already runs the target build and its
+install is present (nothing moves; exit 3), `handover_unsupported` when the host does not advertise the capability, and
 `foreign_agent_dir` when the host belongs to another agent dir (the same check as the generation handoff's,
 `detail` naming both). It then sends the host `begin_handover`, carrying its own `agent_dir`, and the HOST
 owns the operation:
@@ -2383,7 +2413,7 @@ which prints the bare socket path).
   This is process-local state, not an environment marker, so a shell child remains free to run the explicit
   `senpi host handoff` command.
 - `status` prints `{ reachable, refusal, lifecycle, socket, pid, pid_source, instanceId, generation, engineVersion, capabilities,
-  launchProfile, runtimeBuildId, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
+  launchProfile, runtimeBuildId, binaryPath, installPresent, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
   zombies, rss_mb, host_rss_mb, host_footprint_mb, open_fds, memory_pressure, path_identity_resolver, env_keys, generations, pointer, crashes, shard, session_rows,
   claims_live, claims }` and exits 3 when nothing answers - with the same
   field set, so a caller parses one shape and branches on one boolean. `pid` is the process that owns the endpoint,
@@ -2762,7 +2792,9 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   with their code as `reason`: `stale_login` (the stored sign-in no longer carries `--expected-login`; nothing
   changed) and `linked_signin` (the session's sign-in store is linked from another account's agent dir).
 - `remove-account <ref> <provider> <name>` sends `account_remove { provider, name }` (the removal `/account remove`
-  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice? }`. Its refusals exit `3`:
+  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice?, next? }`, `next` being the
+  engine's `{ name }` of the account that takes over, `null` for none, or absent when the account is decided by the
+  provider when the next request is sent. Its refusals exit `3`:
   `account_not_found`, `env_account` and `linked_signin`.
   `get_auth_providers`, `get_provider_accounts`, `logout` and `account_remove` are `device_admin` methods.
 - `list` prints `{ action: "list", socket, sessions }`, an observe-only read of `list_sessions`.
@@ -3960,7 +3992,8 @@ registrant opens no socket and writes no registry directory.
   runs a command; input goes through the terminal's admission (`steer`/`follow_up`/`prompt` below), so the
   user's draft still holds it.
   - `get_protocol_info`: `mode: "tui"`, `endpoint_kind: "tui"`, `capabilities: ["tui_control", "session_status",
-    "tui_observer", "observe_reads", "entries_tail"]` (`tui_observer`: the observe-and-drive set below), `generation: 0`, the endpoint's
+    "tui_observer", "observe_reads", "entries_tail", "stream_start_timeout_state", "snapshot_cursor", "ui_answer_ledger", "unload_graceful"]`
+    (`tui_observer`: the observe-and-drive set below; `stream_start_timeout_state`: see [get_state](#get_state)), `generation: 0`, the endpoint's
     `instanceId`, `commands`: every command this endpoint accepts, and `method_classes`: the same table and digest a
     host's answer carries (one builder serves both). A terminal from before the session controls below lists no
     `commands`; one from before senpi#6158 carries no `method_classes`.
@@ -5486,6 +5519,7 @@ Response:
     "autoCompactionEnabled": true,
     "messageCount": 5,
     "pendingMessageCount": 0,
+    "streamStartTimeoutMs": 300000,
     "pendingDialogs": [],
     "permissionPreset": "ask",
     "permissionPresetSource": "client",
@@ -5505,6 +5539,8 @@ Each gated decision picks its preset in this order:
 2. Work a remote device started asks: a turn started by a `prompt`, `follow_up` or `steer` (`whenIdle: "start"`) from a delegated connection, and engine-started work (extension messages, goal and loop turns, `continue_from_leaf`, `wake`, restored input) on a session a remote device has driven. A session counts as remote-driven once a delegated connection sends it any record whose method class is `drive` or `device_admin`; the engine's method-class table decides, so every run starter is covered. That includes records that start no turn, such as `abort`, `set_session_name` or `clear_queue`, and the mark lasts for the session's lifetime on purpose: telling which drive records can shape later engine-started work would need a second hand-kept list beside the table, and a wrong guess there would run remote-influenced work without asking, so the engine errs toward asking. When the operator named no `--permission-preset`, it uses the preset a client recorded in the session file instead. An embedder's host-level preset is the host default, not a launch flag. This rule is decided before `spawnedBy`: a parent named in `open_session`, real or not, never takes a remote device's work off it.
 3. A child session (`spawnedBy`) follows its live parent's current mode, including later changes to it. A child whose parent is not live in this process asks, unless the operator named a preset for it with `--permission-preset`.
 4. Everything else uses the host's own default. A local connection's turn keeps the host default even on a session a remote device has driven, and a `steer` never changes the origin of the turn it joins.
+
+`streamStartTimeoutMs` (capability `stream_start_timeout_state`) is the provider stream-start timeout, in integer milliseconds, that the session's next provider request runs with: the longest the engine waits for a request's first stream event before it fails the attempt with a retryable stream-start timeout. It comes from `retry.provider.streamStartTimeoutMs` (default 300000, never above the provider idle timeout) and is read live, so a settings change made in a running terminal shows up in the next `get_state`; a run already in flight keeps the bound it started with. `0` means the guard is off. The same field is in `open_session`'s `state`, in `get_snapshot.state` and on a terminal's control endpoint, so a client can bound a silent run by the engine's own clock instead of guessing. A retry after a stream-start timeout has its own watchdog, `retry.provider.streamRetryTimeoutMs`, reconciled to `max(cap, streamStartTimeoutMs)` (with a 10% grace) so the granted stream-start budget is never cut short; a client bounding a whole silent stretch must allow for that retry as well. Hosts without the capability omit the field.
 
 `currentTurnId` is the id of the running turn, present only while one runs; a steer or follow-up names it as `expectedTurnId` (on `prompt`, `steer` or `follow_up`).
 

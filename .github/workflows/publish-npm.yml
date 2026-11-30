@@ -308,12 +308,20 @@ jobs:
 
       # The merged download root is untracked scratch. Copy every target's PTY prebuild
       # into the loader tree explicitly (native/prebuilds/<target>/senpi_pty.<target>.node)
-      # so the pack check below fails on a missing addon instead of packing the scratch
-      # root, which holds the grep addon and manifest files as well.
+      # instead of packing the scratch root, which holds the grep addon and manifest files as
+      # well. The script fails on a missing required target and prints each staged sha256;
+      # build-binaries.sh stages the standalone archives with the same script (senpi#7902).
       - name: Stage PTY prebuilds into the pty package
-        if: inputs.publish-only == true
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''
+        run: |
+          node scripts/copy-native-pty-prebuilds.mjs --artifacts packages/pty/.native-prebuild-artifacts --dest packages/pty
+
+      # A release commit cut before senpi#7902 has no staging script; it packages the way it shipped then.
+      - name: Stage PTY prebuilds into the pty package (release commit before senpi#7902)
+        if: inputs.publish-only == true && hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''
         run: |
           set -euo pipefail
+          echo "PTY prebuilds: scripts/copy-native-pty-prebuilds.mjs is absent at this release commit (cut before senpi#7902); staged with that commit's own copy step." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
           artifacts="packages/pty/.native-prebuild-artifacts"
           for prebuild in "${artifacts}"/native/prebuilds/*/senpi_pty.*.node; do
             test -f "${prebuild}" || continue

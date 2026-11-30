@@ -122,6 +122,7 @@ export type RpcMcpServerStatus =
 	| "enabled"
 	| "disabled"
 	| "untrusted"
+	| "invalid"
 	| "idle"
 	| "connecting"
 	| "connected"
@@ -233,6 +234,11 @@ export interface RpcSessionState extends Partial<PermissionMode> {
 	contextUsage?: ContextUsage;
 	retryAttempt: number;
 	retryWait?: RetryWait;
+	/**
+	 * The provider stream-start timeout the session's next request runs with (`retry.provider.streamStartTimeoutMs`,
+	 * read live from the agent); 0 means the guard is off. A retry after a stream-start timeout has its own watchdog.
+	 */
+	streamStartTimeoutMs: number;
 	isBashRunning: boolean;
 	/** Open question prompts awaiting an answer. Absent when none are pending. */
 	pendingQuestions?: RpcQuestionUiRequest[];

@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
+import { delaySlowStart, logFixtureRequest, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
 
 interface SessionEntry {
@@ -37,6 +37,7 @@ async function main(): Promise<void> {
 				return;
 			}
 			const body = await readJsonBody(req);
+			logFixtureRequest(options.requestLog, body);
 			const entry = createOrFindSession(body, req, sessions);
 			if (!entry || entry.expired) {
 				writeJson(res, 404, { error: "fixture session expired" });

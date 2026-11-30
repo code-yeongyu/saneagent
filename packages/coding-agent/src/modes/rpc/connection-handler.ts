@@ -46,6 +46,7 @@ import { CredentialAccountNotFoundError, resetCredentialAccount } from "../../co
 import { pinCredentialAccount, removeCredentialAccount, selectedOAuthAccount } from "../../core/credential-accounts.ts";
 import { CredentialAccountRemoveError } from "../../core/credential-account-remove-error.ts";
 import { LinkedSignInError } from "../../core/linked-sign-in.ts";
+import { nextAccountAfterRemoval } from "./account-remove-next.ts";
 import { AssistantEditError, SessionStreamingError } from "../../core/edited-assistant-message.ts";
 import { UserEditError } from "../../core/edited-user-message.ts";
 import {
@@ -124,6 +125,7 @@ import {
 	RESUME_SESSION_CAPABILITY,
 	RETRY_FALLBACK_COMMAND_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	TASK_PARENT_CAPABILITY,
 } from "./custom-capability.ts";
@@ -1437,6 +1439,7 @@ export function createRpcConnectionHandler(
 								USER_ACTIVITY_CAPABILITY,
 								SESSION_MODEL_SCOPE_CAPABILITY,
 								RESUME_SESSION_CAPABILITY,
+								STREAM_START_TIMEOUT_STATE_CAPABILITY,
 								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
@@ -2618,7 +2621,11 @@ export function createRpcConnectionHandler(
 						);
 					throw cause;
 				}
-				return success(id, "account_remove", removed.notice === undefined ? undefined : { notice: removed.notice });
+				const data = {
+					...(removed.notice === undefined ? {} : { notice: removed.notice }),
+					...(await nextAccountAfterRemoval(session, command.provider)),
+				};
+				return success(id, "account_remove", Object.keys(data).length === 0 ? undefined : data);
 			}
 
 			case "test_provider_account": {
