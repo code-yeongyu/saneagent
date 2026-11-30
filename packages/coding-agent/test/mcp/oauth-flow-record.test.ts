@@ -5,7 +5,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AuthCommandDeps, runAuthComplete, runAuthStart } from "../../src/core/extensions/builtin/mcp/auth/commands-auth.ts";
+import {
+	type AuthCommandDeps,
+	runAuthComplete,
+	runAuthStart,
+} from "../../src/core/extensions/builtin/mcp/auth/commands-auth.ts";
 import { resolveServerAuth } from "../../src/core/extensions/builtin/mcp/auth/context.ts";
 import type { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oauth-provider.ts";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
@@ -89,7 +93,10 @@ describe("authorization flow record (D-22)", () => {
 
 		expect(await tokenRequests(other)).toBe(0);
 		expect((await tokenRequests(original)) - before).toBe(1);
-		expect(store.read()).toMatchObject({ accessToken: expect.stringMatching(/^SENTINEL_AT_/), issuer: original.baseUrl });
+		expect(store.read()).toMatchObject({
+			accessToken: expect.stringMatching(/^SENTINEL_AT_/),
+			issuer: original.baseUrl,
+		});
 	});
 
 	it("refuses an answer naming the re-discovered issuer and sends the code nowhere", async () => {

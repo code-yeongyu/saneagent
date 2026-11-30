@@ -307,7 +307,13 @@ export class McpOAuthProvider implements OAuthClientProvider {
 			if (scope === "tokens") return withoutGrantTokens(current);
 			const next: McpStoredAuth = { ...current };
 			if (scope === "client") {
-				return { ...next, scope: undefined, refreshScope: undefined, authorization: undefined, clientInfo: undefined };
+				return {
+					...next,
+					scope: undefined,
+					refreshScope: undefined,
+					authorization: undefined,
+					clientInfo: undefined,
+				};
 			}
 			if (scope === "verifier") {
 				next.codeVerifier = undefined;

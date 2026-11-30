@@ -67,8 +67,8 @@ afterAll(async () => {
 	);
 });
 
-async function idp(args: string[] = []): Promise<IdpFixture> {
-	const fixture = await spawnOAuthIdp(["--rotate-refresh", ...args]);
+async function idp(): Promise<IdpFixture> {
+	const fixture = await spawnOAuthIdp(["--rotate-refresh"]);
 	cleanups.push(fixture.cleanup);
 	return fixture;
 }
@@ -92,18 +92,6 @@ async function seedNearExpiryToken(agentDir: string, mcpUrl: string): Promise<st
 	// Make the stored access token look near-expiry so both workers try to refresh.
 	await store.update((current) => ({ ...current, ...nearExpiry() }));
 	return tokenFingerprint(refreshToken);
-}
-
-// D-17: tokens without an expiry whose access token the server revoked early; only a 401 shows it.
-async function seedRevokedAccessToken(agentDir: string, mcpUrl: string): Promise<string> {
-	const initialRefreshHash = await seedNearExpiryToken(agentDir, mcpUrl);
-	const store = new McpTokenStore({ agentDir, serverName: "race", serverUrl: mcpUrl });
-	await store.update((current) =>
-		current === undefined
-			? undefined
-			: { ...current, accessToken: "AT_revoked_early", expiresAt: undefined, obtainedAt: undefined },
-	);
-	return initialRefreshHash;
 }
 
 interface WorkerResult {
@@ -189,30 +177,6 @@ describe("cross-process refresh race", () => {
 		});
 	}, 30_000);
 
-	// D-17: the refresh a 401 triggers takes the same cross-process lock, and the second process uses the token the
-	// first stored instead of presenting the rotated-away refresh token.
-	it("serializes two processes meeting a 401 together to exactly one refresh request", async () => {
-		const fixture = await idp(["--no-expires-in"]);
-		const agentDir = await mkdtemp(join(tmpdir(), "mcp-race-401-"));
-		cleanups.push(() => rm(agentDir, { force: true, recursive: true }));
-		const initialRefreshHash = await seedRevokedAccessToken(agentDir, fixture.mcpUrl);
-		const before = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
-
-		const results = await runWorkers(agentDir, fixture.mcpUrl, false);
-		const log = await fixture.getLog();
-		const stored = new McpTokenStore({ agentDir, serverName: "race", serverUrl: fixture.mcpUrl }).read();
-
-		expect(results.map((result) => ({ ok: result.ok, kind: result.kind, detail: result.detail }))).toEqual([
-			{ ok: true, kind: undefined, detail: undefined },
-			{ ok: true, kind: undefined, detail: undefined },
-		]);
-		expect(log.requests.filter((entry) => entry.grantType === "refresh_token").length - before).toBe(1);
-		expect(log.familyInvalidated).toBe(false);
-		expect(results[0]?.refreshHash).toBe(results[1]?.refreshHash);
-		expect(results[0]?.refreshHash).not.toBe(initialRefreshHash);
-		expect(stored?.accessToken).toMatch(/^SENTINEL_AT_/);
-	}, 30_000);
-
 	it("control case (lock OFF) trips family invalidation — the disaster the lock prevents", async () => {
 		const fixture = await idp();
 		const agentDir = await mkdtemp(join(tmpdir(), "mcp-race-off-"));
@@ -243,7 +207,7 @@ describe("cross-process refresh race", () => {
 		if (rotatedRecord === undefined) throw new Error("worker A did not persist a rotated token record");
 		await store.update(() => ({ ...rotatedRecord, ...nearExpiry() }));
 		const postA = await runSingleWorker(agentDir, fixture.mcpUrl, "A-post");
-		// B's terminal invalid_grant cleared the store, so B has no credentials left.
+		// B's terminal invalid_grant dropped the grant's tokens, so B has no refresh token left.
 		const postB = await runSingleWorker(agentDir, fixture.mcpUrl, "B-post");
 		const results: WorkerResult[] = [
 			{ ...resultA, postRaceOk: postA.ok, postRaceKind: postA.kind, postRaceRefreshHash: postA.refreshHash },

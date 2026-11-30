@@ -202,7 +202,11 @@ export class McpRefreshManager {
 
 	// A refusal decides what is dropped (RFC 6749 section 5.2): a spent grant loses its tokens and keeps the client; a
 	// refused client loses both; any other refusal keeps the record and asks for a new sign-in.
-	#refused(failure: "grant_rejected" | "client_rejected" | "refused", error: unknown, refreshToken: string): OAuthTokens {
+	#refused(
+		failure: "grant_rejected" | "client_rejected" | "refused",
+		error: unknown,
+		refreshToken: string,
+	): OAuthTokens {
 		const serverName = this.#provider.serverName;
 		const latest = this.#provider.store.readUnlocked();
 		// A refresh that lost a race: another holder (one that does not take this lock) already stored the next grant.

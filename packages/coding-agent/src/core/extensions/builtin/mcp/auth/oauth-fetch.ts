@@ -46,7 +46,9 @@ export function oauthFetch(
 			timeoutMs,
 			() =>
 				bound.abort(
-					new Error(`MCP OAuth request to ${new URL(input instanceof Request ? input.url : String(input)).origin} timed out after ${timeoutMs / 1000} s`),
+					new Error(
+						`MCP OAuth request to ${new URL(input instanceof Request ? input.url : String(input)).origin} timed out after ${timeoutMs / 1000} s`,
+					),
 				),
 			NO_ASYNC_ERRORS,
 		);

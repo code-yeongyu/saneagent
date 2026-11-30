@@ -5,7 +5,13 @@ import type {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
-import { boundedOAuthText, describeOAuthError, isInvalidGrant, OAuthFlowError, oauthErrorCode } from "./oauth-errors.ts";
+import {
+	boundedOAuthText,
+	describeOAuthError,
+	isInvalidGrant,
+	OAuthFlowError,
+	oauthErrorCode,
+} from "./oauth-errors.ts";
 import { oauthFetch } from "./oauth-fetch.ts";
 import { validatedAuthorizationServerIssuer } from "./oauth-issuer.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
@@ -207,10 +213,7 @@ function toDiscoveryState(info: OAuthServerInfo): OAuthDiscoveryState {
 	};
 }
 
-function parseRedirect(
-	input: string,
-	provider: McpOAuthProvider,
-): { code: string; iss: string | undefined } {
+function parseRedirect(input: string, provider: McpOAuthProvider): { code: string; iss: string | undefined } {
 	const serverName = provider.serverName;
 	let url: URL;
 	try {

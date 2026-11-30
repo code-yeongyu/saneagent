@@ -14,7 +14,10 @@ import { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oau
 import { refreshManagerFor } from "../../src/core/extensions/builtin/mcp/auth/oauth-refresh.ts";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import { createMcpLogger, fingerprintSecret } from "../../src/core/extensions/builtin/mcp/log.ts";
-import { type McpHttpTransportSpec, materializeMcpTransport } from "../../src/core/extensions/builtin/mcp/transport-sdk.ts";
+import {
+	type McpHttpTransportSpec,
+	materializeMcpTransport,
+} from "../../src/core/extensions/builtin/mcp/transport-sdk.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -142,7 +145,9 @@ describe("refresh after a 401 (D-17)", () => {
 		const other = holderOfSignIn(agentDir, fixture.mcpUrl);
 		await refreshManagerFor(other).refresh({ rejectedTokenFingerprint: fingerprintSecret("AT_revoked_early") });
 		const replaced = other.store.read()?.accessToken;
-		const refreshesBefore = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
+		const refreshesBefore = (await fixture.getLog()).requests.filter(
+			(entry) => entry.grantType === "refresh_token",
+		).length;
 		const holder = holderOfSignIn(agentDir, fixture.mcpUrl);
 
 		const outcome = await respondToAuthChallenge({
@@ -157,7 +162,9 @@ describe("refresh after a 401 (D-17)", () => {
 		expect(outcome).toBe("retry");
 		expect(replaced).toMatch(/^SENTINEL_AT_/);
 		expect(holder.tokens()?.access_token).toBe(replaced);
-		const refreshesAfter = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
+		const refreshesAfter = (await fixture.getLog()).requests.filter(
+			(entry) => entry.grantType === "refresh_token",
+		).length;
 		expect(refreshesAfter).toBe(refreshesBefore);
 	});
 });

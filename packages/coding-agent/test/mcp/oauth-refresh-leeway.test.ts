@@ -43,23 +43,22 @@ describe("refresh leeway (D-18)", () => {
 	it.each([
 		{ lifetimeSec: 300, freshAtSec: [0, 200, 269], staleAtSec: 271 },
 		{ lifetimeSec: 20, freshAtSec: [0, 10], staleAtSec: 19 },
-	])("a $lifetimeSec s token is used as is until $staleAtSec s, then refreshed once", async ({
-		lifetimeSec,
-		freshAtSec,
-		staleAtSec,
-	}) => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		const issuedAt = Date.now();
-		const { fixture, manager } = await signedIn(lifetimeSec);
+	])(
+		"a $lifetimeSec s token is used as is until $staleAtSec s, then refreshed once",
+		async ({ lifetimeSec, freshAtSec, staleAtSec }) => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			const issuedAt = Date.now();
+			const { fixture, manager } = await signedIn(lifetimeSec);
 
-		for (const atSec of freshAtSec) {
-			vi.setSystemTime(issuedAt + atSec * 1000);
+			for (const atSec of freshAtSec) {
+				vi.setSystemTime(issuedAt + atSec * 1000);
+				await manager.ensureFresh();
+			}
+			expect(await refreshRequests(fixture)).toBe(0);
+
+			vi.setSystemTime(issuedAt + staleAtSec * 1000);
 			await manager.ensureFresh();
-		}
-		expect(await refreshRequests(fixture)).toBe(0);
-
-		vi.setSystemTime(issuedAt + staleAtSec * 1000);
-		await manager.ensureFresh();
-		expect(await refreshRequests(fixture)).toBe(1);
-	});
+			expect(await refreshRequests(fixture)).toBe(1);
+		},
+	);
 });

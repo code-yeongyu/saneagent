@@ -20,7 +20,9 @@ afterEach(async () => {
 
 // Signed in through dynamic registration, so the record holds a registered client and a discovery record, with an
 // access token close enough to expiry that the next use refreshes it.
-async function signedInNearExpiry(tokenError: string): Promise<{ fixture: IdpFixture; store: McpTokenStore; manager: McpRefreshManager }> {
+async function signedInNearExpiry(
+	tokenError: string,
+): Promise<{ fixture: IdpFixture; store: McpTokenStore; manager: McpRefreshManager }> {
 	const fixture = await spawnOAuthIdp([`--token-error=${tokenError}`]);
 	cleanups.push(fixture.cleanup);
 	const agentDir = await mkdtemp(join(tmpdir(), "mcp-refresh-class-"));
@@ -52,33 +54,39 @@ async function refreshFailure(manager: McpRefreshManager): Promise<unknown> {
 }
 
 describe("refresh failure classes (D-19)", () => {
-	it.each(["invalid_grant", "invalid_token"])("%s drops the grant's tokens and keeps the client registration", async (code) => {
-		const { store, manager } = await signedInNearExpiry(code);
-		const before = store.read();
+	it.each(["invalid_grant", "invalid_token"])(
+		"%s drops the grant's tokens and keeps the client registration",
+		async (code) => {
+			const { store, manager } = await signedInNearExpiry(code);
+			const before = store.read();
 
-		const failure = await refreshFailure(manager);
+			const failure = await refreshFailure(manager);
 
-		expect(failure).toMatchObject({ oauthKind: "invalid_grant", terminal: true, oauthError: code });
-		const after = store.read();
-		expect(after?.accessToken).toBeUndefined();
-		expect(after?.refreshToken).toBeUndefined();
-		expect(after?.clientInfo).toEqual(before?.clientInfo);
-		expect(after?.discoveryState).toEqual(before?.discoveryState);
-	});
+			expect(failure).toMatchObject({ oauthKind: "invalid_grant", terminal: true, oauthError: code });
+			const after = store.read();
+			expect(after?.accessToken).toBeUndefined();
+			expect(after?.refreshToken).toBeUndefined();
+			expect(after?.clientInfo).toEqual(before?.clientInfo);
+			expect(after?.discoveryState).toEqual(before?.discoveryState);
+		},
+	);
 
-	it.each(["invalid_client", "unauthorized_client"])("%s drops the tokens and the client registration, keeps discovery", async (code) => {
-		const { store, manager } = await signedInNearExpiry(code);
-		const before = store.read();
+	it.each(["invalid_client", "unauthorized_client"])(
+		"%s drops the tokens and the client registration, keeps discovery",
+		async (code) => {
+			const { store, manager } = await signedInNearExpiry(code);
+			const before = store.read();
 
-		const failure = await refreshFailure(manager);
+			const failure = await refreshFailure(manager);
 
-		expect(failure).toMatchObject({ oauthKind: "needs_auth", terminal: true, oauthError: code });
-		const after = store.read();
-		expect(after?.accessToken).toBeUndefined();
-		expect(after?.refreshToken).toBeUndefined();
-		expect(after?.clientInfo).toBeUndefined();
-		expect(after?.discoveryState).toEqual(before?.discoveryState);
-	});
+			expect(failure).toMatchObject({ oauthKind: "needs_auth", terminal: true, oauthError: code });
+			const after = store.read();
+			expect(after?.accessToken).toBeUndefined();
+			expect(after?.refreshToken).toBeUndefined();
+			expect(after?.clientInfo).toBeUndefined();
+			expect(after?.discoveryState).toEqual(before?.discoveryState);
+		},
+	);
 
 	it.each(["invalid_target", "invalid_scope", "invalid_request", "unsupported_grant_type"])(
 		"%s asks for a new sign-in and leaves the record as it was",
