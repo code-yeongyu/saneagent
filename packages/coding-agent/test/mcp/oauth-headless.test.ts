@@ -26,6 +26,7 @@ import {
 	poisonRefreshToken,
 	writeMcpConfig,
 } from "./fixtures/oauth-headless-harness.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
 afterEach(async () => {
 	await Promise.all(cleanups.splice(0).map((fn) => fn()));
@@ -184,7 +185,7 @@ describe("headless oauth flows", () => {
 		const harness = makeHarness(dir, fixture.mcpUrl);
 		const redirect = await followAuthorize(await runAuthStart(harness.deps));
 		await runAuthComplete(harness.deps, redirect);
-		await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await harness.store.update((current) => ({ ...current, ...nearExpiry() }));
 		const authPlan = resolveServerAuth({ agentDir: dir, config: harness.deps.config, serverName: "fix" });
 		const connection = new ServerConnection({
 			authProvider: authPlan.provider,
@@ -237,7 +238,7 @@ describe("headless oauth flows", () => {
 				setActiveTools: (names) => pi.setActiveTools([...names]),
 			}),
 		);
-		await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await harness.store.update((current) => ({ ...current, ...nearExpiry() }));
 		const tool = registeredTool(pi, "mcp_fix_tool_1");
 		const beforeCalls = (await fixture.getLog()).tokenHits;
 
@@ -286,7 +287,10 @@ describe("headless oauth flows", () => {
 		expect(connection.state).toBe("needs_auth");
 		expect(connection.lastError?.message).toMatch(/\/mcp auth-start fix/);
 		expect(entry.cachedCatalog).toBeUndefined();
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 
 	it("keeps attachSession alive with needs_auth guidance when startup refresh sees revoked credentials", async () => {
@@ -321,7 +325,10 @@ describe("headless oauth flows", () => {
 			},
 		]);
 		expect(pi.registeredTools).toEqual([]);
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 
 	it("surfaces auth-start guidance on manual reconnect when refresh credentials were rotated away", async () => {
@@ -356,7 +363,10 @@ describe("headless oauth flows", () => {
 				name: "fix",
 			},
 		]);
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 });
 

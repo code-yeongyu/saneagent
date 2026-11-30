@@ -185,7 +185,6 @@ it.each([
 	["integer", 2 ** 53],
 	["integer", 1.5],
 	["boolean", "false"],
-	["string", null],
 ])("rejects a present argument that is not a valid %s", async (type, value) => {
 	const fixture = await openHeaderFixture([
 		{
@@ -213,6 +212,25 @@ it.each([
 			type === "string" ? "ok" : type === "boolean" ? "false" : "5",
 		);
 		expect(fixture.logger.getRingBuffer()).toEqual(logsBefore);
+	} finally {
+		await fixture.close();
+	}
+});
+
+// MCP conformance D-27: for a null value the client omits the header and still sends the request.
+it("omits the header for a null annotated argument and sends the call", async () => {
+	const fixture = await openHeaderFixture([
+		{
+			name: "echo",
+			inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } },
+		},
+	]);
+	try {
+		await fixture.client.listTools();
+		await fixture.client.callTool({ name: "echo", arguments: { region: null } });
+		const wire = fixture.requests.at(-1);
+		expect(wire?.message.method).toBe("tools/call");
+		expect(wire?.headers["mcp-param-region"]).toBeUndefined();
 	} finally {
 		await fixture.close();
 	}

@@ -31,6 +31,24 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** Append every incoming request as one JSON line `{ method, params }` to this file. */
+	requestLog: string | undefined;
+	/** Number of resources resources/list returns (default 1). */
+	resourceCount: number;
+	/** Declare `completions` and answer completion/complete from `COMPLETION_TABLE` in sdk-server.ts. */
+	completions: boolean;
+	/** Declare `completions` but never answer completion/complete. */
+	completionsNeverAnswer: boolean;
+	/** Also list prompt `code_review(language, framework)`. */
+	codeReviewPrompt: boolean;
+	/** prompts/get returns text, embedded text resource, resource link and image messages. */
+	richPromptContent: boolean;
+	/** Add legacy tools whose input schemas use a recursive local, an external and a dangling $ref. */
+	refTools: boolean;
+	/** Leave the `logging` capability out of initialize. */
+	noLogging: boolean;
+	/** Before answering tools/call, send notifications/resources/updated for every subscribed URI. */
+	emitResourceUpdated: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -64,6 +82,15 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		requestLog: readStringFlag(argv, "--request-log"),
+		resourceCount: readIntegerFlag(argv, "--resources", 1),
+		completions: argv.includes("--completions"),
+		completionsNeverAnswer: argv.includes("--completions-never-answer"),
+		codeReviewPrompt: argv.includes("--code-review-prompt"),
+		richPromptContent: argv.includes("--rich-prompt-content"),
+		refTools: argv.includes("--ref-tools"),
+		noLogging: argv.includes("--no-logging"),
+		emitResourceUpdated: argv.includes("--emit-resource-updated"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -138,6 +165,8 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--bearer",
 		"--list-tools-gate",
 		"--auth-log",
+		"--request-log",
+		"--resources",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -153,6 +182,13 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
+		"--completions",
+		"--completions-never-answer",
+		"--code-review-prompt",
+		"--rich-prompt-content",
+		"--ref-tools",
+		"--no-logging",
+		"--emit-resource-updated",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];
