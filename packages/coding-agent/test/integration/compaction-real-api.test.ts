@@ -234,7 +234,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real AP
 
 		const afterEvent = compactEvents[0];
 		if (afterEvent.type === "session_compact") {
-			const entries = session.sessionManager.getEntries();
+			const entries = await session.sessionManager.getEntries();
 			const hasCompactionEntry = entries.some((e: { type: string }) => e.type === "compaction");
 			expect(hasCompactionEntry).toBe(true);
 		}
@@ -401,7 +401,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("Compaction extensions (real AP
 		expect(typeof session.sessionManager.getEntries).toBe("function");
 		expect(typeof session.modelRuntime.getAuth).toBe("function");
 
-		const entries = session.sessionManager.getEntries();
+		const entries = await session.sessionManager.getEntries();
 		expect(Array.isArray(entries)).toBe(true);
 		expect(entries.length).toBeGreaterThan(0);
 	}, 120000);
@@ -685,7 +685,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("AgentSession compaction e2e", 
 
 		await session.compact();
 
-		const entries = sessionManager.getEntries();
+		const entries = await sessionManager.getEntries();
 
 		const compactionEntries = entries.filter((e) => e.type === "compaction");
 		expect(compactionEntries.length).toBe(1);
@@ -713,7 +713,7 @@ describe.skipIf(!process.env.PI_RUN_INTEGRATION)("AgentSession compaction e2e", 
 		expect(result.summary).toBeDefined();
 		expect(result.summary.length).toBeGreaterThan(0);
 
-		const entries = sessionManager.getEntries();
+		const entries = await sessionManager.getEntries();
 		const compactionEntries = entries.filter((e) => e.type === "compaction");
 		expect(compactionEntries.length).toBe(1);
 	}, 120000);

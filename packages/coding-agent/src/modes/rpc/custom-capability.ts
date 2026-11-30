@@ -96,6 +96,12 @@ export const DETACH_CONNECTION_CAPABILITY = "detach_connection";
  * client's own `set_client_info` and fixed at that first declaration (see `connection-roles.ts`).
  */
 export const INTERACTIVE_USER_CAPABILITY = "interactive_user";
+/**
+ * Connection role, and the HOST capability that names it in `get_protocol_info`: the connection may mark an individual
+ * `prompt` / `steer` / `follow_up` as a person's with `origin: "person"`; its unmarked input stays automatic. For a client
+ * that carries several senders over one connection. Declared and fixed like `interactive_user`.
+ */
+export const PERSON_INPUTS_CAPABILITY = "person_inputs";
 /** `get_state` and `get_entries` accept `observe: true` and then never count as an attachment (senpi#4267). */
 export const OBSERVE_READS_CAPABILITY = "observe_reads";
 /** `get_entries` accepts `before` and `tail` and answers `next_before` (senpi#4267). */
@@ -194,6 +200,37 @@ export const SESSION_ENV_CAPABILITY = "session_env";
  * never written to a settings file and never seen by another session on the host.
  */
 export const RETRY_FALLBACK_PROFILE_CAPABILITY = "retry_fallback_profile";
+
+/**
+ * HOST capability: this host honors `open_session.persona` (`{ appendSystemPrompt?, tools?, excludeTools? }`). The
+ * persona is that session's own: it narrows the host's tool flags (never widens them), its prompt is appended as
+ * literal text, a successor generation reopens the session with it, and an attach naming another persona is refused.
+ * A caller sends a persona only to a host that names this.
+ */
+export const SESSION_PERSONA_CAPABILITY = "session_persona";
+export const SESSION_RETIREMENT_CAPABILITY = "session_retirement";
+/** `retire_session`: retire a session this host holds only as a file, by its durable id (oh-my-openagent#15268). */
+export const RETIRE_SESSION_CAPABILITY = "retire_session";
+
+/**
+ * HOST capability: this host honors `open_session.persistence: "none"` (senpi#7567), a session that lives in memory
+ * only and never creates or extends a file. A host without it would ignore the field and persist the session, so a
+ * controller that needs an unwritten session refuses to start on a host that does not name this.
+ */
+export const SESSION_PERSISTENCE_NONE_CAPABILITY = "session_persistence_none";
+
+/**
+ * HOST capability: a session opened with no tools (`open_session.persona.tools: []`) is refused, with `tools_disabled`,
+ * every RPC command that would run a process for it (`bash`), not only the tools its model sees (senpi#7567).
+ */
+export const SESSION_TOOLS_NONE_ENFORCED_CAPABILITY = "session_tools_none_enforced";
+
+/**
+ * HOST capability: this host takes each caller's live telemetry answer (senpi#7446) on `open_session.telemetry`,
+ * `attach_session.telemetry` and `set_telemetry_consent`, and decides a session's telemetry from the host's own
+ * setting AND every caller of that session. A caller sends its answer only to a host that names this.
+ */
+export const TELEMETRY_CONSENT_CAPABILITY = "telemetry_consent";
 
 /**
  * SINGLE-SESSION capability: this `--mode rpc` process accepts `set_retry_fallback` (the

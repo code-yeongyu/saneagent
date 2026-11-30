@@ -4,7 +4,7 @@ import type { ToolResultEvent } from "../../../types.ts";
 
 import { TRACKED_BUILTIN_TOOL_SET } from "./constants.ts";
 
-export function isTrackedTool(toolName: string): boolean {
+function isTrackedTool(toolName: string): boolean {
 	return TRACKED_BUILTIN_TOOL_SET.has(toolName);
 }
 

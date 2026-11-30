@@ -5,7 +5,7 @@ export type ModelWithPromptPresetMetadata = Pick<Model<Api>, "id" | "provider"> 
 	promptPreset?: string;
 };
 
-export function normalizeModelId(modelId: string): string {
+function normalizeModelId(modelId: string): string {
 	return modelId.toLowerCase().replace(/\s+/g, "-");
 }
 
@@ -20,7 +20,7 @@ export function normalizeModelId(modelId: string): string {
 // the display names "GPT-6 Sol" / "GPT-6.1 Sol" / "GPT-6 Luna". Bare "gpt-6", "gpt-6.1",
 // "gpt-61", "gpt-6-mini" and a lone tier word stay out: an unknown sibling deserves its own
 // decision, and the dotless form is accepted only with a single digit right after the 6.
-export function hasGpt6FamilySignal(value: string): boolean {
+function hasGpt6FamilySignal(value: string): boolean {
 	return /(?:^|[/@:._-])gpt[._-]?6(?:[._-]\d+|\d)?[._-](?:astra|sol|luna)(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 
@@ -72,7 +72,7 @@ export function extractGpt5Version(modelId: string): Gpt5Version | undefined {
 	return undefined;
 }
 
-export function hasKimiK26Signal(value: string): boolean {
+function hasKimiK26Signal(value: string): boolean {
 	return /(?:^|[/@._-])kimi-k2(?:[._-]|p)6(?:$|[/@._:-])/.test(normalizeModelId(value));
 }
 
@@ -84,10 +84,10 @@ export function isKimiK26Model(model: ModelWithPromptPresetMetadata): boolean {
 // Moonshot upgraded `kimi-for-coding` to K2.8 Preview in place on 2026-09-11 and
 // left `kimi-for-coding-highspeed` on K2.7 Code HighSpeed.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html (checked 2026-09-18)
-export const KIMI_CODE_K27_MODEL_ID = "kimi-for-coding-highspeed";
-export const KIMI_CODE_K28_MODEL_ID = "kimi-for-coding";
+const KIMI_CODE_K27_MODEL_ID = "kimi-for-coding-highspeed";
+const KIMI_CODE_K28_MODEL_ID = "kimi-for-coding";
 
-export function hasKimiK27Signal(value: string): boolean {
+function hasKimiK27Signal(value: string): boolean {
 	const normalized = normalizeModelId(value);
 	return normalized === KIMI_CODE_K27_MODEL_ID || /(?:^|[/@._-])kimi-k2(?:[._-]|p)7(?:$|[/@._:-])/.test(normalized);
 }
@@ -96,7 +96,7 @@ export function isKimiK27Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasKimiK27Signal(model.id) || (model.name !== undefined && hasKimiK27Signal(model.name));
 }
 
-export function hasKimiK28Signal(value: string): boolean {
+function hasKimiK28Signal(value: string): boolean {
 	const normalized = normalizeModelId(value);
 	return normalized === KIMI_CODE_K28_MODEL_ID || /(?:^|[/@._-])kimi-k2(?:[._-]|p)8(?:$|[/@._:-])/.test(normalized);
 }
@@ -108,7 +108,7 @@ export function isKimiK28Model(model: ModelWithPromptPresetMetadata): boolean {
 // Kimi K3.1 ids: `k3.1-pro` / `k3.1-pro-highspeed` on Kimi Code, `kimi-k3.1-pro` / `kimi-k3.1-pro-highspeed` on the
 // Kimi API (kimi.com/code/docs models + platform.kimi.com K3.1 Pro quickstart, checked 2026-10-24), plus the
 // dotless `k3p1` spelling OpenCode-style catalogs use. Checked before K3: every K3.1 id also carries the K3 signal.
-export function hasKimiK31Signal(value: string): boolean {
+function hasKimiK31Signal(value: string): boolean {
 	return /(?:^|[/@._-])(?:kimi-)?k3(?:[._-]|p)1(?:$|[/@._:-])/.test(normalizeModelId(value));
 }
 
@@ -116,7 +116,7 @@ export function isKimiK31Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasKimiK31Signal(model.id) || (model.name !== undefined && hasKimiK31Signal(model.name));
 }
 
-export function hasKimiK3Signal(value: string): boolean {
+function hasKimiK3Signal(value: string): boolean {
 	const normalized = normalizeModelId(value);
 	return normalized === "k3" || /(?:^|[/@._-])kimi-k3(?:$|[/@._:-])/.test(normalized);
 }
@@ -126,7 +126,7 @@ export function isKimiK3Model(model: ModelWithPromptPresetMetadata): boolean {
 }
 
 // Exactly the SWE-2 lanes Devin's Cascade serves; every other swe-2 uid is refused upstream (#2306).
-export function hasSWE2Signal(value: string): boolean {
+function hasSWE2Signal(value: string): boolean {
 	return /(?:^|[/@:._-])swe-2-(?:medium|high|max)(?:$|[/@:._])/.test(normalizeModelId(value));
 }
 
@@ -139,7 +139,7 @@ export function isSWE2Model(model: ModelWithPromptPresetMetadata): boolean {
 // deepseek/deepseek-v4-flash-0731, deepseek-ai/DeepSeek-V4-Pro,
 // accounts/fireworks/models/deepseek-v4-flash, aihubmix's alicloud-deepseek-v4-*,
 // and trailing tags (:free, -free, :thinking, -nothinking, -cheaper, -lightning, -el).
-export function hasDeepseekV4Flash0731Signal(value: string): boolean {
+function hasDeepseekV4Flash0731Signal(value: string): boolean {
 	return /(?:^|[/@:._-])deepseek[._-]v4[._-]flash[._-]0731(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 
@@ -149,7 +149,7 @@ export function isDeepseekV4Flash0731Model(model: ModelWithPromptPresetMetadata)
 	);
 }
 
-export function hasDeepseekV4FlashSignal(value: string): boolean {
+function hasDeepseekV4FlashSignal(value: string): boolean {
 	return /(?:^|[/@:._-])deepseek[._-]v4[._-]flash(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 
@@ -163,7 +163,7 @@ export function isDeepseekV4FlashModel(model: ModelWithPromptPresetMetadata): bo
 // Vercel, requesty, kilo, ...), deepseek-ai/DeepSeek-V4.1-Flash (Hugging Face,
 // DeepInfra), accounts/fireworks/models/deepseek-v4p1-flash, venice's
 // deepseek-v4-1-flash, and the display name "DeepSeek V4.1 Flash".
-export function hasDeepseekV41FlashSignal(value: string): boolean {
+function hasDeepseekV41FlashSignal(value: string): boolean {
 	const normalized = normalizeModelId(value);
 	return (
 		/(?:^|[/@:._-])deepseek[._-]v4(?:[._-]1|p1)[._-]flash(?:$|[/@:._-])/.test(normalized) ||
@@ -171,12 +171,12 @@ export function hasDeepseekV41FlashSignal(value: string): boolean {
 	);
 }
 
-export const DEEPSEEK_OFFICIAL_PROVIDER = "deepseek";
+const DEEPSEEK_OFFICIAL_PROVIDER = "deepseek";
 
 // DeepSeek retired V4 Flash on 2026-09-10: on the official API, deepseek-v4-flash
 // and deepseek-v4-flash-vision-exp are served by V4.1 Flash. Every other
 // provider still hosts the V4 weights under those names.
-export function isRetiredOfficialDeepseekV4FlashAlias(model: ModelWithPromptPresetMetadata): boolean {
+function isRetiredOfficialDeepseekV4FlashAlias(model: ModelWithPromptPresetMetadata): boolean {
 	return model.provider === DEEPSEEK_OFFICIAL_PROVIDER && hasDeepseekV4FlashSignal(model.id);
 }
 
@@ -188,7 +188,7 @@ export function isDeepseekV41FlashModel(model: ModelWithPromptPresetMetadata): b
 	);
 }
 
-export function hasDeepseekV4ProSignal(value: string): boolean {
+function hasDeepseekV4ProSignal(value: string): boolean {
 	return /(?:^|[/@:._-])deepseek[._-]v4[._-]pro(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 
@@ -196,7 +196,7 @@ export function isDeepseekV4ProModel(model: ModelWithPromptPresetMetadata): bool
 	return hasDeepseekV4ProSignal(model.id) || (model.name !== undefined && hasDeepseekV4ProSignal(model.name));
 }
 
-export function hasGlm52Signal(value: string): boolean {
+function hasGlm52Signal(value: string): boolean {
 	return /(?:^|[/@._-])glm(?:[._-]|p)5(?:[._-]|p)2(?:$|[/@._:-])/.test(normalizeModelId(value));
 }
 
@@ -204,7 +204,7 @@ export function isGlm52Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasGlm52Signal(model.id) || (model.name !== undefined && hasGlm52Signal(model.name));
 }
 
-export function hasGlm53Signal(value: string): boolean {
+function hasGlm53Signal(value: string): boolean {
 	return /(?:^|[/@._-])glm(?:[._-]|p)5(?:[._-]|p)3(?:$|[/@._:-])/.test(normalizeModelId(value));
 }
 
@@ -212,7 +212,7 @@ export function isGlm53Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasGlm53Signal(model.id) || (model.name !== undefined && hasGlm53Signal(model.name));
 }
 
-export function hasGrok45Signal(value: string): boolean {
+function hasGrok45Signal(value: string): boolean {
 	// Match any Grok 4.5 id shape: grok-4.5, grok4.5, grok45, grok-4p5, provider:model,
 	// path/prefix ids, and trailing tags (:thinking, -latest). Keep 4.3 / 4.20 / 3 out.
 	return /(?:^|[/@:._-])grok(?:[._-]|p)?4(?:[._-]|p)?5(?:$|[/@._:-])/.test(normalizeModelId(value));
@@ -222,7 +222,7 @@ export function isGrok45Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasGrok45Signal(model.id) || (model.name !== undefined && hasGrok45Signal(model.name));
 }
 
-export function hasGrok46Signal(value: string): boolean {
+function hasGrok46Signal(value: string): boolean {
 	// Same id shapes as hasGrok45Signal with a 4.6 minor version. Keep 4.5 / 4.3 / 4.20 / 3 out.
 	return /(?:^|[/@:._-])grok(?:[._-]|p)?4(?:[._-]|p)?6(?:$|[/@._:-])/.test(normalizeModelId(value));
 }
@@ -231,7 +231,7 @@ export function isGrok46Model(model: ModelWithPromptPresetMetadata): boolean {
 	return hasGrok46Signal(model.id) || (model.name !== undefined && hasGrok46Signal(model.name));
 }
 
-export function hasGrok47Signal(value: string): boolean {
+function hasGrok47Signal(value: string): boolean {
 	// Same id shapes as hasGrok46Signal with a 4.7 minor version, including venice's dashed
 	// grok-4-7. Keep 4.6 / 4.5 / 4.3 / 4.20 / 3 out.
 	return /(?:^|[/@:._-])grok(?:[._-]|p)?4(?:[._-]|p)?7(?:$|[/@._:-])/.test(normalizeModelId(value));
@@ -247,8 +247,8 @@ export function isGrok47Model(model: ModelWithPromptPresetMetadata): boolean {
 // so Mythos ids route to the matching Fable preset.
 // The minor version must end at the 2: a dated Fable 5 id (claude-fable-5-20260601) also starts with "fable-5-2".
 const CLAUDE_FABLE_52_PATTERN = /(?:fable|mythos)-5[.-]2(?!\d)/;
-export const CLAUDE_FABLE_51_MARKERS = ["fable-5-1", "fable-5.1", "mythos-5-1", "mythos-5.1"] as const;
-export const CLAUDE_FABLE_5_MARKERS = ["fable-5", "mythos-5"] as const;
+const CLAUDE_FABLE_51_MARKERS = ["fable-5-1", "fable-5.1", "mythos-5-1", "mythos-5.1"] as const;
+const CLAUDE_FABLE_5_MARKERS = ["fable-5", "mythos-5"] as const;
 
 export function isClaudeFable52Model(modelId: string): boolean {
 	return CLAUDE_FABLE_52_PATTERN.test(normalizeModelId(modelId));
@@ -264,7 +264,7 @@ export function isClaudeFable5Model(modelId: string): boolean {
 	return CLAUDE_FABLE_5_MARKERS.some((marker) => normalized.includes(marker));
 }
 
-export const CLAUDE_OPUS_55_MARKERS = ["opus-5-5", "opus-5.5"] as const;
+const CLAUDE_OPUS_55_MARKERS = ["opus-5-5", "opus-5.5"] as const;
 
 export function isClaudeOpus55Model(modelId: string): boolean {
 	const normalized = normalizeModelId(modelId);
@@ -276,7 +276,7 @@ export function isClaudeOpus5Model(modelId: string): boolean {
 }
 
 // Sonnet 5 keeps the default dynamic prompt; only the 5.5 release has a tuned core.
-export const CLAUDE_SONNET_55_MARKERS = ["sonnet-5-5", "sonnet-5.5"] as const;
+const CLAUDE_SONNET_55_MARKERS = ["sonnet-5-5", "sonnet-5.5"] as const;
 
 export function isClaudeSonnet55Model(modelId: string): boolean {
 	const normalized = normalizeModelId(modelId);
@@ -284,7 +284,7 @@ export function isClaudeSonnet55Model(modelId: string): boolean {
 }
 
 // Haiku 4.5 and older keep the default dynamic prompt; only the 5.5 release has a tuned core.
-export const CLAUDE_HAIKU_55_MARKERS = ["haiku-5-5", "haiku-5.5"] as const;
+const CLAUDE_HAIKU_55_MARKERS = ["haiku-5-5", "haiku-5.5"] as const;
 
 export function isClaudeHaiku55Model(modelId: string): boolean {
 	const normalized = normalizeModelId(modelId);
@@ -297,7 +297,7 @@ export function isClaudeHaiku55Model(modelId: string): boolean {
 // opencode-go's gemini-4-argon-contributor, the Antigravity -low/-medium/-high
 // SKUs, and the catalog display names of the plain and batch rows.
 // Bare gemini-4, other generations of the family and unknown siblings stay out.
-export function hasGemini4ArgonSignal(value: string): boolean {
+function hasGemini4ArgonSignal(value: string): boolean {
 	return /(?:^|[/@:._-])gemini[._-]?4[._-]argon(?:$|[/@:._-])/.test(normalizeModelId(value));
 }
 

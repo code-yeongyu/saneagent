@@ -17,7 +17,11 @@ oh-my-pi, plus the `/todo` command suite and the `todo-sidebar` widget. Fully di
   `prompt.ts` (`TODO_TOOL_DESCRIPTION`, `TASK_MANAGEMENT_SECTION`), `markdown.ts`.
 - **First turn**: `first-turn.ts` (gate, named tool_choice wire shapes, `FIRST_TURN_REMINDER`).
 - **UI**: `todo-widget.ts` (10-line window model), `todo-widget-component.ts`
-  (completion strike animation), `native-todo-mirror.ts`.
+  (completion strike animation), `native-todo-mirror.ts`, `session-working.ts` (reads whether the
+  session is working from the session's one liveness watcher, `../session-liveness/`, the same
+  answer the herdr pane report publishes; while it is not, the widget draws no active item and its
+  title reads paused with the open count of the whole list, senpi#1146; stored state is unchanged;
+  with no watcher bound every item draws as before).
 
 ## ASK / NOW / NEXT
 
@@ -67,5 +71,4 @@ no `Task_Management` block after it: the rule keeps one home either way.
 covers the Ask/Now/Next contract and `todo-first-turn.test.ts` the first-turn gate and
 tool_choice injection (handlers driven through the faux `pi` in `todo-first-turn-harness.ts`, shared
 with `regressions/2419-first-turn-answer-frame.test.ts`). `test/compaction/todo-*.test.ts`
-covers the snapshot bridge, and `test/suite/fixtures/task-management-section.txt` is the
-golden copy of `TASK_MANAGEMENT_SECTION`. No real providers.
+covers the snapshot bridge. No real providers.

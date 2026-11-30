@@ -39,6 +39,7 @@ const steerOrFollowUp = <const T extends "steer" | "follow_up">(type: T) =>
 		clientTurnId: OptId,
 		expectedTurnId: OptId,
 		chainCount: Opt(ChainCount),
+		origin: Opt(literals("person")),
 	});
 
 const editMessage = <const T extends "edit_assistant_message" | "edit_user_message">(type: T) =>
@@ -68,6 +69,7 @@ const PROMPTING_SCHEMAS = {
 		expectedLeafId: OptId,
 		toolBarrier: Opt(Type.Object({ id: Id, deadlineMs: Num })),
 		chainCount: Opt(ChainCount),
+		origin: Opt(literals("person")),
 	}),
 	release_tool_barrier: session("release_tool_barrier", { barrierId: Id }),
 	send_custom_message: session("send_custom_message", {
@@ -275,8 +277,8 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 	login_start: session("login_start", { provider: Id, slotId: OptId }),
 	login_cancel: session("login_cancel", { provider: Id }),
 	login_api_key: session("login_api_key", { provider: Id, key: Secret, region: OptId }),
-	logout: session("logout", { provider: Id, slotId: OptId }),
-	verify_api_key: session("verify_api_key", { provider: Id, key: Secret }),
+	logout: session("logout", { provider: Id, slotId: OptId, expectedLoginId: OptId }),
+	verify_api_key: session("verify_api_key", { provider: Id, key: Secret, region: OptId }),
 	get_provider_accounts: session("get_provider_accounts", { provider: Id }),
 	account_pin: session("account_pin", { provider: Id, name: Type.Union([Id, Type.Null()]) }),
 	account_remove: session("account_remove", { provider: Id, name: Id }),

@@ -11,7 +11,11 @@ export type OAuthFailureKind =
 	| "expired_code"
 	| "no_verifier"
 	| "headless"
-	| "missing_env";
+	| "missing_env"
+	// A 403 insufficient_scope challenge: a sign-in with the larger scope set is needed (step-up).
+	| "insufficient_scope"
+	// The same operation was refused for scope again inside the step-up window: permanent for that operation.
+	| "step_up_exhausted";
 
 export class OAuthFlowError extends AuthError {
 	readonly oauthKind: OAuthFailureKind;
@@ -34,6 +38,7 @@ const TERMINAL_KINDS = new Set<OAuthFailureKind>([
 	"no_verifier",
 	"headless",
 	"missing_env",
+	"insufficient_scope",
 ]);
 
 const TERMINAL_OAUTH_CODES = new Set(["invalid_grant", "invalid_token", "invalid_client", "unauthorized_client"]);

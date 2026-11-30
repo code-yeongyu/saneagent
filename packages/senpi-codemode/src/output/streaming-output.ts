@@ -4,11 +4,9 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "../host-sdk.
 import { formatMiddleElisionMarker } from "./output-meta.ts";
 import { TailBuffer, TailLineRing, truncateHeadBytes } from "./streaming-output-buffer.ts";
 
-export { artifactNotice, formatMiddleElisionMarker, resolveSessionArtifactsDir } from "./output-meta.ts";
-export { truncateHeadBytes, truncateTailBytes } from "./streaming-output-buffer.ts";
+export { artifactNotice, resolveSessionArtifactsDir } from "./output-meta.ts";
+export { truncateTailBytes } from "./streaming-output-buffer.ts";
 export { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TailBuffer, TailLineRing, truncateTail };
-
-export const ARTIFACT_DEFAULT_HEAD_BYTES = 3 * 1024 * 1024;
 
 export interface OutputSummary {
 	readonly output: string;

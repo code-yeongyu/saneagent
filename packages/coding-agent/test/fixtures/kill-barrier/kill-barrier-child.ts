@@ -21,17 +21,15 @@ if (!isScenarioName(scenarioName) || root === undefined) {
 const scenario = KILL_BARRIER_SCENARIOS[scenarioName];
 const sessionManager = SessionManager.create(root, join(root, "sessions"));
 
-function report(toolCallId: string): void {
+async function report(toolCallId: string): Promise<void> {
 	const sessionFile = sessionManager.getSessionFile();
 	if (sessionFile === undefined) throw new Error("kill-barrier child has no session file");
-	const callIsRecorded = sessionManager
-		.getEntries()
-		.some(
-			(entry) =>
-				entry.type === "message" &&
-				entry.message.role === "assistant" &&
-				entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId),
-		);
+	const callIsRecorded = (await sessionManager.getEntries()).some(
+		(entry) =>
+			entry.type === "message" &&
+			entry.message.role === "assistant" &&
+			entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId),
+	);
 	const line: KillBarrierReport = {
 		toolCallId,
 		durable: callIsRecorded && sessionManager.isTranscriptFlushed(),

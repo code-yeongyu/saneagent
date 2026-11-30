@@ -25,7 +25,7 @@ import {
 import { fetchUsageJson, readUsage, type UsageFetch, UsageHttpError, type UsageProvider } from "./usage-endpoints.ts";
 
 /** Claude's numbers move in five-hour blocks and its endpoint is the stricter one, so it is read half as often. */
-export const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
+const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
 	"anthropic-subscription": 300_000,
 	"chatgpt-subscription": 150_000,
 };
