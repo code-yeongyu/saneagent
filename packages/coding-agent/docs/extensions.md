@@ -350,6 +350,7 @@ user sends prompt ────────────────────�
   │   │   LLM responds, may call tools:            │       │
   │   │     ├─► tool_execution_start               │       │
   │   │     ├─► tool_call (can block)              │       │
+  │   │     ├─► tool_call_ready (final arguments)  │       │
   │   │     ├─► tool_execution_update              │       │
   │   │     ├─► tool_result (can modify)           │       │
   │   │     └─► tool_execution_end                 │       │
@@ -443,6 +444,8 @@ pi.on("resources_discover", async (event, _ctx) => {
   };
 });
 ```
+
+`skillAllowList` names the only skills to list, whatever their source: default roots, packages, the CLI, or any extension's `skillPaths` (an extension-contributed skill included). Several lists narrow, giving their intersection. Each reload starts from none, so a handler returns it on every discovery. An embedder that runs a narrow assistant sets it to that assistant's skill names, so a skill a later version adds stays hidden until it is named.
 
 Each entry in `skillPaths`, `promptPaths`, `themePaths`, and `hookPaths` is a `ResourceDiscoverEntry`: either a path string or `{ path, scope? }`.
 
@@ -1237,6 +1240,16 @@ pi.on("tool_call", (event) => {
 });
 ```
 
+#### tool_call_ready
+
+Fired once for each call about to run, before the tool executes: after its whole `tool_call` chain let it run, or at once when no `tool_call` handler is registered. `event.input` is a deep copy of the arguments the tool runs with, after the `tool_call` handlers' changes, so an observer sees a path a handler redirected. Observe only: what a handler returns or changes is ignored. Not fired for a blocked call. The call waits for these handlers; Stop (the turn's abort) ends that wait and the call does not run. On a split session it fires where the call runs, not where a forwarded `tool_call` handler is served. The event type is exported as `ToolCallReadyEvent`.
+
+```typescript
+pi.on("tool_call_ready", (event) => {
+  if (event.toolName === "write") reserve(event.toolCallId, event.input.path);
+});
+```
+
 #### tool_result
 
 Fired after tool execution finishes and before `tool_execution_end` plus the final tool result message events are emitted. **Can modify result.**
@@ -1426,21 +1439,74 @@ Read-only access to session state. See [Session Format](session-format.md) for t
 
 For `tool_call`, this state is synchronized through the current assistant message before handlers run. In parallel tool execution mode it is still not guaranteed to include sibling tool results from the same assistant message.
 
-```typescript
-ctx.sessionManager.getEntries()             // All entries
-ctx.sessionManager.getBranch()              // Current branch (from the latest compaction window once the session compacted)
-ctx.sessionManager.getFullBranch()          // Current branch over the whole history, read from the session file
-ctx.sessionManager.reduceHistory(reducer)   // Fold every entry (like getEntries()) without holding the history; see below
-ctx.sessionManager.buildContextEntries()    // Active branch entries with compaction applied
-ctx.sessionManager.getLeafId()              // Current leaf entry ID
-```
+An opened session keeps entry bodies (message text, tool results, summaries) in its session file, not in memory. Every read that can return a body is therefore asynchronous and accepts `{ signal }`; the reads that return no body stay synchronous. The type is `ReadonlySessionManager`.
 
-A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`: on a compacted session `getEntries()` reads and keeps the whole history. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
+| Member | Returns | Notes |
+|---|---|---|
+| `getEntries(options?)` | `Promise<SessionEntry[]>` | Whole history in append order |
+| `getBranch(fromId?, options?)` | `Promise<SessionEntry[]>` | Root to leaf (from the latest compaction window once the session compacted) |
+| `getFullBranch(fromId?, options?)` | `Promise<SessionEntry[]>` | Root to leaf over the whole history |
+| `getEntry(id, options?)` | `Promise<SessionEntry \| undefined>` | |
+| `getLeafEntry(options?)` | `Promise<SessionEntry \| undefined>` | |
+| `getTree(options?)` | `Promise<SessionTreeNode[]>` | |
+| `buildContextEntries(options?)` | `Promise<SessionEntry[]>` | Active branch entries with compaction applied |
+| `buildSessionContext(options?)` | `Promise<SessionContext>` | Messages, thinking level and model of the leaf |
+| `buildSessionProjection(options?)` | `Promise<SessionProjection>` | |
+| `reduceHistory(reducer, options?)` | `Promise<S>` | Fold every entry without holding the history; see below |
+| `entries({ branch?, signal? })` | `AsyncIterableIterator<SessionEntry>` | Streams one entry's bodies at a time: the whole history, or root to `branch` |
+| `getEntryCount()` | `number` | Synchronous; reads no body |
+| `getUsageTotals()` | `UsageTotals` | Synchronous; reads no body |
+| `getLeafId()`, `getLabel(id)`, `getSessionName()`, `getHeader()`, `getCwd()`, `getSessionDir()`, `getSessionId()`, `getSessionFile()` | as before | Synchronous |
+
+`options` is `{ readonly signal?: AbortSignal }`. Each read covers the history as of the call; entries appended while it is pending are not included, and the arrays it returns are yours. Aborting the signal rejects the read with `signal.reason` (an `AbortError` when none is given). The free functions `buildSessionContext(entries, leafId)` and `buildSessionProjection(entries, leafId)` stay synchronous folds over entries you already read.
+
+Two errors are exported from `@code-yeongyu/senpi`:
+
+- `SessionDisposedError` (`name === "SessionDisposedError"`): the session was disposed (unloaded, switched, reloaded or closed) while the read or an iterator's `next()` was pending. It never resolves with partial data. A read awaited inside a handler finishes before the event completes, so it settles with data; a read that is not awaited (a timer, a watcher, fire-and-forget) can reject with this error and must catch it.
+- `SessionTranscriptUnreadableError` (`name === "SessionTranscriptUnreadableError"`, plus `entryId`): the session file no longer holds a body its index recorded (deleted, truncated or rewritten), even after one re-index. A read never returns a placeholder.
+
+A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since, without reading the file again. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
 
 ```typescript
 const latestNote = { initial: () => undefined, add: (latest, entry) => (entry.type === "custom" && entry.customType === "note" ? entry : latest) };
-const note = ctx.sessionManager.reduceHistory(latestNote);
+const note = await ctx.sessionManager.reduceHistory(latestNote);
 ```
+
+#### Migrating from synchronous reads
+
+```typescript
+// before
+pi.on("agent_end", (_event, ctx) => {
+  capture(ctx.sessionManager.getBranch());
+});
+// after
+pi.on("agent_end", async (_event, ctx) => {
+  capture(await ctx.sessionManager.getBranch());
+});
+```
+
+- A handler that reads bodies becomes `async` and awaits the read. The runner awaits async handlers, so the read still finishes before the event completes.
+- Fold a long history with `for await (const entry of ctx.sessionManager.entries({ signal }))` instead of `await getEntries()`: it holds one entry's bodies at a time. A `break` closes the read early.
+- `reduceHistory(reducer)` becomes `await reduceHistory(reducer)`; reducer objects and their memo semantics are unchanged.
+- Timers and watchers that read bodies await the read and catch `SessionDisposedError`, because the session can close while they wait:
+
+```typescript
+import { SessionDisposedError } from "@code-yeongyu/senpi";
+
+pi.on("session_start", async (_event, ctx) => {
+  const sessionManager = ctx.sessionManager;
+  const timer = setInterval(async () => {
+    try {
+      report(sessionManager.getEntryCount(), await sessionManager.getLeafEntry());
+    } catch (error) {
+      if (!(error instanceof SessionDisposedError)) throw error;
+      clearInterval(timer);
+    }
+  }, 60_000);
+});
+```
+
+- Do not touch a stale `ctx` after an await; the read's promise itself stays valid and settles with data or `SessionDisposedError`.
 
 ### ctx.goalStoreFile
 
@@ -1906,7 +1972,7 @@ runtime's steering or follow-up queue like the user's queued input. The protocol
 |---|---|---|
 | `registerControlEndpoint({ inboxDir, drain, isSessionReferenced? })` | `Promise<SessionControlRegistration>` | POSIX interactive session: binds the `tui` control endpoint and answers `{ status: "registered", socket, dispose }`. On a multi-session host with a public socket it binds nothing and `socket` is the host's. Otherwise `{ status: "unsupported", reason: "unsupported_platform" \| "unsupported_mode" }`, or `{ status: "failed", reason }` when a registration step failed. `drain(event)` runs on every [`session_control_wake`](#session_control_wake) edge and answers `{ admitted: [{ delivery_id, kind }] }`. `inboxDir` is created 0700 and its entry creations and deletions wake the drain. At clean exit a header-only session file is removed unless `isSessionReferenced()` answers `true`. An endpoint lives for one extension generation: a reload disposes the endpoints the retiring generation registered (also one whose registration finishes after the reload began, which answers `failed`), so register again from `session_start` with reason `reload`. Repeated failures of `drain` show one notice until a pass succeeds. |
 | `admissionGate()` | `{ can_admit, hold_reason?, editor_revision, turn_epoch }` | Read-only pre-check; `hold_reason` is `draft` while input the user submitted is still on its way into the runtime. A draft still in the composer never holds a delivery (senpi#7043). |
-| `admitExternalMessage({ delivery_id, text, deliverAs, expected_turn_id?, sender?, display_text?, whenIdle? })` | `{ kind, turn_epoch, holds? }` | Decides and acts in one synchronous call. `whenIdle` (`start`, the default, or `queue`) is what an idle session does with it: start a turn, or hold it (`queued`) in the `deliverAs` queue for the next turn. `kind` is `started`, `queued`, `steered`, `turn_conflict` (stale epoch, or a steer without one), `held_draft` (nothing enqueued; retry on the next wake), `held` (with `holds`: the session is idle under a person's Stop, an interrupted run or a parent's run hold, which a peer cannot release; the delivery is kept as a held notice and starts once that hold is released; an `unattended` hold alone is released by the delivery, senpi#6490) or `already_admitted` (also for a delivery whose entry the file refused, until the run that refused it has settled and the file's last write succeeded). The delivery becomes a `custom` entry `session_control_delivery` whose `details.delivery_id` proves it was applied. Throws once a host started handing the session over (`release_session`). `sender` (`{ kind: "agent", session_id, name? }`, `{ kind: "command_line", user? }` or `{ kind: "external", platform, author? }`) and `display_text` (the message as written) go to the entry's `details`: the terminal labels the message by its sender over `display_text`, while the model reads `text`. |
+| `admitExternalMessage({ delivery_id, text, deliverAs, expected_turn_id?, sender?, display_text?, whenIdle? })` | `{ kind, turn_epoch, holds?, engine_turn_cap? }` | Decides and acts in one synchronous call. `whenIdle` (`start`, the default, or `queue`) is what an idle session does with it: start a turn, or hold it (`queued`) in the `deliverAs` queue for the next turn. `kind` is `started`, `queued`, `steered`, `turn_conflict` (stale epoch, or a steer without one), `held_draft` (nothing enqueued; retry on the next wake), `held` (with `holds`: the session is idle under a person's Stop, an interrupted run or a parent's run hold, which a peer cannot release; the delivery is kept as a held notice and starts once that hold is released; an `unattended` hold alone is released by the delivery, senpi#6490; or with `engine_turn_cap` `{ reason, count }`: the engine-turn cap stops its turn, the delivery is recorded and the turn a person's message or Resume starts answers it, senpi#7138) or `already_admitted` (also for a delivery whose entry the file refused, until the run that refused it has settled and the file's last write succeeded). The delivery becomes a `custom` entry `session_control_delivery` whose `details.delivery_id` proves it was applied; a resume that releases several held deliveries of one sender as one turn writes one entry for them, whose `details.folded_delivery_ids` names the others and whose `details.chain_count` is the highest hop among them. Throws once a host started handing the session over (`release_session`), and throws an error whose `code` is `held_deliveries_full` while the session already holds 64 peer deliveries (one a log records twice counts once): either way nothing is written and the delivery stays with the caller, so send it again once the session is resumed. A `delivery_id` the session already holds still answers `already_admitted`. `sender` (`{ kind: "agent", session_id, name? }`, `{ kind: "command_line", user? }` or `{ kind: "external", platform, author? }`) and `display_text` (the message as written) go to the entry's `details`: the terminal labels the message by its sender over `display_text`, while the model reads `text`. |
 | `listAdmittedDeliveries()` | `{ pending, emitted, failed? }` | The process-lifetime ledger: `pending` is held by the runtime, `emitted` has its transcript entry written, `failed` (present only when non-empty, `[{ delivery_id, error }]`) had its entry refused by the session file: no longer held, still with its sender, admissible again once the run that refused it has settled and the file's last write succeeded. |
 | `persistHeaderNow()` | `Promise<void>` | Writes the session header now, so the session id is durable before anything exposes it. |
 | `relocationOffered()` | `boolean` | Whether the session's host offers continuing it on another computer right now. The builtin relocation tools are active only while it is `true`. |
@@ -2374,7 +2440,7 @@ pi.appendEntry("status-card", { title: "Indexed files", count: 17 });
 
 // Restore on reload
 pi.on("session_start", async (_event, ctx) => {
-  for (const entry of ctx.sessionManager.getEntries()) {
+  for await (const entry of ctx.sessionManager.entries()) {
     if (entry.type === "custom" && entry.customType === "my-state") {
       // Reconstruct from entry.data
     }
@@ -2433,7 +2499,7 @@ If multiple extensions register the same command name, senpi keeps them all and 
 pi.registerCommand("stats", {
   description: "Show session statistics",
   handler: async (args, ctx) => {
-    const count = ctx.sessionManager.getEntries().length;
+    const count = ctx.sessionManager.getEntryCount();
     ctx.ui.notify(`${count} entries`, "info");
   }
 });
@@ -2966,7 +3032,7 @@ export default function (pi: ExtensionAPI) {
   // Reconstruct state from session
   pi.on("session_start", async (_event, ctx) => {
     items = [];
-    for (const entry of ctx.sessionManager.getBranch()) {
+    for (const entry of await ctx.sessionManager.getBranch()) {
       if (entry.type === "message" && entry.message.role === "toolResult") {
         if (entry.message.toolName === "my_tool") {
           items = entry.message.details?.items ?? [];
@@ -3493,6 +3559,8 @@ Add these fields to `pi.registerTool(...)`:
 **Important:** You cannot register a tool named `tool_search` yourself; it is a reserved name.
 
 A tool can run other tools with `ctx.executeTool(name, args, { signal, onUpdate })`. Nested calls go through argument validation and the `tool_call` and `tool_result` handlers like model-issued calls; their events carry `parentToolCallId` and ids of the form `<calling id>/<n>`. They do not appear in the transcript: a bounded record is kept as `nestedCalls` on the calling tool's result, and their usage counts toward the session cost.
+
+A tool that already did the work itself can still run the `tool_result` handlers for it with `ctx.reportToolResult({ toolName, input, content, details?, isError? })`. No tool runs and no `tool_call` handler is asked; the event carries `parentToolCallId` and an id of the form `<calling id>/reported-<n>`. It resolves to `{ toolCallId, result, failures }`: `result` is what the handlers changed (undefined when none changed anything), and `failures` lists the handlers that threw, timed out or were interrupted, which never rejects the call. Code mode uses it for the files an `eval` cell wrote without calling `write` or `edit`.
 
 `ctx.issuedByModel` says whether the model issued the running call, either through the agent loop or through a provider's exec channel (Cursor), so its result joins the transcript. On a hand (brain/hand split), a call the brain's agent loop dispatched counts too. It is `false` for a call made through `ctx.executeTool()` or `pi.executeTool()`.
 

@@ -31,7 +31,6 @@ function notifier(options: {
 }) {
 	const scheduler = new CountingScheduler();
 	const sent: string[] = [];
-	const paused: string[] = [];
 	const instance = new MonitorNotifier({
 		sendMessage: (message) => sent.push(message.content),
 		getContext: () => ({ mode: "tui", model: { id: "mock", api: "openai-completions" } }) as never,
@@ -44,15 +43,11 @@ function notifier(options: {
 			wakeBudget: options.wakeBudget ?? 5,
 			wakesPerHour: 12,
 		}),
-		pauseMonitors: (ids) => {
-			paused.push(...ids);
-			return ids;
-		},
 		wakesPerHour: (id) => options.paced?.[id],
 		...(options.spill === undefined ? {} : { spillOverflow: options.spill }),
 		scheduler,
 	});
-	return { instance, scheduler, sent, paused };
+	return { instance, scheduler, sent };
 }
 
 /** A line of about 70 characters that is still unique and easy to find in a wake. */
@@ -122,7 +117,7 @@ describe("monitors that finish together never clip each other", () => {
 		}
 	});
 
-	it("keeps a first monitor with the full wrapper (long rotated notice + pause notice) inside the cap, deferring its tail", () => {
+	it("keeps a first monitor with the full wrapper (long rotated notice + pacing notice) inside the cap, deferring its tail", () => {
 		const longPath = `/state/${"deep/".repeat(150)}overflow/mon_long.log`;
 		const spilled: string[] = [];
 		const { instance, scheduler, sent } = notifier({
@@ -133,7 +128,7 @@ describe("monitors that finish together never clip each other", () => {
 			},
 		});
 		for (let index = 0; index < 400; index += 1) instance.notifyEvent(line("bash_long", "long", wide("l", index)));
-		scheduler.inner.advanceBy(120_000);
+		scheduler.inner.advanceBy(60 * 60 * 1000);
 
 		for (const content of sent) {
 			expect(content.length).toBeLessThanOrEqual(MAX_CHARS);
@@ -146,10 +141,10 @@ describe("monitors that finish together never clip each other", () => {
 	});
 });
 
-describe("a session wake-budget pause keeps other monitors' held lines", () => {
-	it("still delivers a paced monitor's queued and overflow lines after another monitor trips the budget", () => {
+describe("the session's paced wake streak keeps every monitor's held lines", () => {
+	it("still delivers a paced monitor's queued and overflow lines after another monitor runs the streak past the budget", () => {
 		const spilled: string[] = [];
-		const { instance, scheduler, sent, paused } = notifier({
+		const { instance, scheduler, sent } = notifier({
 			paced: { bash_slow: 1 },
 			wakeBudget: 5,
 			spill: (_id, lines) => {
@@ -161,13 +156,11 @@ describe("a session wake-budget pause keeps other monitors' held lines", () => {
 		instance.notifyEvent(line("bash_slow", "slow", "s-first"));
 		scheduler.inner.advanceBy(2_000);
 		for (let index = 0; index < 80; index += 1) instance.notifyEvent(line("bash_slow", "slow", `s-${index}`));
-		// An unpaced monitor wakes until the session-global budget pauses it.
+		// An unpaced monitor wakes past the session-global budget.
 		for (let wake = 0; wake < 6; wake += 1) {
 			instance.notifyEvent(line("bash_fast", "fast", `f-${wake}`));
 			scheduler.inner.advanceBy(5_000);
 		}
-		expect(paused).toContain("bash_fast");
-		expect(paused).not.toContain("bash_slow");
 
 		scheduler.inner.advanceBy(60 * 60 * 1000);
 		const slow = [...delivered(sent, "s"), ...spilled.filter((value) => /^s-\d+$/.test(value))];

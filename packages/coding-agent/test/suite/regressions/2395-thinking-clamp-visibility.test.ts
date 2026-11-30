@@ -66,8 +66,10 @@ describe("explicit thinking level clamps stay visible (#2395)", () => {
 		return session;
 	}
 
-	function lastThinkingEntrySelection(session: AgentSession): unknown {
-		const entries = session.sessionManager.getEntries().filter((entry) => entry.type === "thinking_level_change");
+	async function lastThinkingEntrySelection(session: AgentSession): Promise<unknown> {
+		const entries = (await session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "thinking_level_change",
+		);
 		return entries.at(-1)?.thinkingSelection;
 	}
 
@@ -85,7 +87,7 @@ describe("explicit thinking level clamps stay visible (#2395)", () => {
 		const clamped = { level: "off", source: "explicit", requested: "high", clampReason: "model-not-reasoning" };
 		expect(session.thinkingLevel).toBe("off");
 		expect(session.thinkingSelection).toEqual(clamped);
-		expect(lastThinkingEntrySelection(session)).toEqual(clamped);
+		expect(await lastThinkingEntrySelection(session)).toEqual(clamped);
 		expect(session.startupThinkingClamp).toEqual({
 			provider: PROVIDER,
 			modelId: "plain-model",
@@ -99,7 +101,7 @@ describe("explicit thinking level clamps stay visible (#2395)", () => {
 		const session = await startSession("reasoning-model", "high");
 
 		expect(session.thinkingSelection).toEqual({ level: "high", source: "explicit" });
-		expect(lastThinkingEntrySelection(session)).toEqual({ level: "high", source: "explicit" });
+		expect(await lastThinkingEntrySelection(session)).toEqual({ level: "high", source: "explicit" });
 		expect(session.startupThinkingClamp).toBeUndefined();
 	});
 
@@ -168,7 +170,7 @@ describe("explicit thinking level clamps stay visible (#2395)", () => {
 			{ ...warning, requestedLevel: "high", reason: "model-not-reasoning" },
 			{ ...warning, requestedLevel: "medium", reason: "model-not-reasoning" },
 		]);
-		expect(lastThinkingEntrySelection(session)).toEqual({
+		expect(await lastThinkingEntrySelection(session)).toEqual({
 			level: "off",
 			source: "explicit",
 			requested: "medium",
@@ -197,6 +199,6 @@ describe("explicit thinking level clamps stay visible (#2395)", () => {
 		session.setThinkingLevel("off");
 
 		expect(session.thinkingSelection).toEqual({ level: "off", source: "explicit" });
-		expect(lastThinkingEntrySelection(session)).toEqual({ level: "off", source: "explicit" });
+		expect(await lastThinkingEntrySelection(session)).toEqual({ level: "off", source: "explicit" });
 	});
 });

@@ -59,8 +59,10 @@ const refusalRecords: HistoryReducer<Set<string>> = {
 	},
 };
 
-export function hasOpenerRefusal(session: Pick<SessionManager, "getSessionId" | "reduceHistory">): boolean {
-	return session.reduceHistory(refusalRecords).has(session.getSessionId());
+export async function hasOpenerRefusal(
+	session: Pick<SessionManager, "getSessionId" | "reduceHistory">,
+): Promise<boolean> {
+	return (await session.reduceHistory(refusalRecords)).has(session.getSessionId());
 }
 
 /**
@@ -73,7 +75,7 @@ export async function recordOpenerRefusal(
 	session: RecordingSession,
 	durability: JournalDurability = fsJournalDurability(),
 ): Promise<void> {
-	const recorded = hasOpenerRefusal(session);
+	const recorded = await hasOpenerRefusal(session);
 	const record = { sessionId: session.getSessionId() };
 	if (!session.isPersisted()) {
 		if (!recorded) session.appendCustomEntry(REFUSE_APPROVALS_ENTRY_TYPE, record);

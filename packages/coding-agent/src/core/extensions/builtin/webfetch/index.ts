@@ -26,7 +26,7 @@ function parseEnableEnv(envVar: string): boolean {
 	return true;
 }
 
-export function isWebfetchEnabled(): boolean {
+function isWebfetchEnabled(): boolean {
 	return parseEnableEnv(ENABLE_ENV);
 }
 

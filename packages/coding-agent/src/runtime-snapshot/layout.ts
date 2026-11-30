@@ -11,7 +11,7 @@ export interface RuntimeManifest {
 	readonly externals: readonly string[];
 }
 
-export class RuntimeSnapshotLayoutError extends Error {
+class RuntimeSnapshotLayoutError extends Error {
 	readonly packageName: string;
 
 	constructor(packageName: string) {

@@ -19,7 +19,7 @@ export type DeliveryId = string;
 export const LOOP_STATE_VERSION = 1;
 export type LoopStateVersion = typeof LOOP_STATE_VERSION;
 
-export const LOOP_KINDS = ["fixed", "dynamic"] as const;
+const LOOP_KINDS = ["fixed", "dynamic"] as const;
 export type LoopKind = (typeof LOOP_KINDS)[number];
 
 export const LOOP_SENTINELS = [

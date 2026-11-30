@@ -32,7 +32,3 @@ export function refusalError(message: SDKMessage): ClaudeSdkRefusalError | undef
 	const details = refusalDetails(message);
 	return details ? new ClaudeSdkRefusalError(details.content, details.category) : undefined;
 }
-
-export function isClaudeSdkRefusal(error: unknown): error is ClaudeSdkRefusalError {
-	return error instanceof ClaudeSdkRefusalError;
-}

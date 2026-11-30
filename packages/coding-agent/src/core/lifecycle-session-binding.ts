@@ -7,7 +7,7 @@ import type { Goal } from "./extensions/builtin/goal/types.ts";
 import type { ExtensionRunner } from "./extensions/runner.ts";
 import { StaleExtensionContextError } from "./extensions/stale-context-error.ts";
 import type { AgentEndEvent } from "./extensions/types.ts";
-import { deliveryIdOf, writtenDeliveryIds } from "./external-admission.ts";
+import { deliveryIdOf, writtenDeliveryIds } from "./delivery-ids.ts";
 import { consumeLifecycleDelivery, lifecycleDeliveryEntries, messageTicket } from "./lifecycle-delivery.ts";
 import { readLifecycleGoal } from "./lifecycle-goal.ts";
 import { lastRunEnd, lifecycleHistory } from "./lifecycle-history.ts";
@@ -16,6 +16,8 @@ import type { LifecycleRecord } from "./lifecycle-record.ts";
 import { readLifecycleRuntimeFacts } from "./lifecycle-runtime-facts.ts";
 import { goalGuardAfter, type RunStopFacts } from "./lifecycle-stop.ts";
 import { wakeSourceItems } from "./lifecycle-wait-items.ts";
+import { primedHistory } from "./session-history-reduce.ts";
+import { SessionDisposedError } from "./session-read-errors.ts";
 import { SessionLifecycleController } from "./session-lifecycle.ts";
 import type { SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import type { TurnDeadlineKind } from "./turn-deadline.ts";
@@ -59,19 +61,20 @@ export class LifecycleSessionBinding {
 		this.session = session;
 		this.host = host;
 		this.sessionId = session.sessionId;
-		const runEnd = session.sessionManager.reduceHistory(lastRunEnd);
+		// Folded when the session was created (senpi#3968), so the binding is built synchronously without IO.
+		const runEnd = primedHistory(session.sessionManager, lastRunEnd);
+		const restoration = primedHistory(session.sessionManager, lifecycleHistory);
 		this.controller = new SessionLifecycleController({
 			...(runEnd.ended && runEnd.runId !== undefined ? { endedRunId: runEnd.runId } : {}),
 			sessionId: session.sessionId,
 			spawnedBy: session.sessionManager.getHeader()?.spawnedBy,
-			entries: session.sessionManager
-				.reduceHistory(lifecycleHistory)
-				.filter(
-					(entry) =>
-						entry.type !== "custom" ||
-						(entry.customType !== "work-custody" && entry.customType !== "child-lifecycle") ||
-						(isRecord(entry.data) && entry.data.sessionId === session.sessionId),
-				),
+			closedTickets: restoration.closedTickets(session.sessionId),
+			entries: restoration.entries.filter(
+				(entry) =>
+					entry.type !== "custom" ||
+					(entry.customType !== "work-custody" && entry.customType !== "child-lifecycle") ||
+					(isRecord(entry.data) && entry.data.sessionId === session.sessionId),
+			),
 			append: (record: LifecycleRecord) => {
 				this.write(() => host.append("session-lifecycle", record));
 			},
@@ -88,7 +91,7 @@ export class LifecycleSessionBinding {
 		});
 		// A crashed receiver may have durable custody but no transcript entry yet. Recovery owns that
 		// delivery already; register it before session_start can let the gateway enqueue a second carrier.
-		const deliveries = session.sessionManager.reduceHistory(lifecycleDeliveryEntries);
+		const deliveries = primedHistory(session.sessionManager, lifecycleDeliveryEntries);
 		const claimedIds = new Set<string>();
 		// A Stop Resume consumes held briefs together. Their notice handoff is the durable identity even when
 		// the transcript has a single combined resume entry rather than individual delivery entries.
@@ -116,7 +119,7 @@ export class LifecycleSessionBinding {
 			const message = { role: "custom" as const, ...record.payload.message, timestamp: 0 };
 			const deliveryId = deliveryIdOf(message);
 			if (deliveryId === undefined) continue;
-			const written = session.sessionManager.reduceHistory(writtenDeliveryIds).has(deliveryId);
+			const written = primedHistory(session.sessionManager, writtenDeliveryIds).has(deliveryId);
 			// Older receivers could journal several tickets for one delivery. A written entry or held
 			// notice wins; otherwise only the first queued ticket gets a carrier.
 			if (!deliveries.has(ticketId) && (written || claimedIds.has(deliveryId)))
@@ -128,7 +131,7 @@ export class LifecycleSessionBinding {
 					deliveryId,
 					() =>
 						// Consumption writes the entry before message_end observes it in external admission.
-						session.sessionManager.reduceHistory(lifecycleDeliveryEntries).has(ticketId) ||
+						primedHistory(session.sessionManager, lifecycleDeliveryEntries).has(ticketId) ||
 						(record.external !== undefined && host.heldDelivery(ticketId) !== undefined) ||
 						this.controller.obligations.active.some(
 							(current) => current.ticketId === ticketId && current.state === "queued",
@@ -203,7 +206,7 @@ export class LifecycleSessionBinding {
 	consumedEntry(message: AgentMessage): string | undefined {
 		if (message.role !== "custom") return undefined;
 		const ticketId = messageTicket(message);
-		return ticketId ? this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries).get(ticketId) : undefined;
+		return ticketId ? primedHistory(this.session.sessionManager, lifecycleDeliveryEntries).get(ticketId) : undefined;
 	}
 
 	/** `event` is the extension agent_end, never the session-level stamp; `end` is the core event bound at emission. */
@@ -213,7 +216,8 @@ export class LifecycleSessionBinding {
 		this.lastEndGuard =
 			guardStartLeafId === undefined
 				? undefined
-				: goalGuardAfter(this.session.sessionManager.getBranch(), guardStartLeafId);
+				: // Guard records are small state entries appended in this run: the branch's structure answers (senpi#3968).
+					goalGuardAfter(this.session.sessionManager.getBranchStructure(), guardStartLeafId);
 		await this.refreshFacts();
 	}
 
@@ -227,7 +231,7 @@ export class LifecycleSessionBinding {
 		} catch (error) {
 			// A collector registered by an extension generation that a reload or session replacement
 			// retired reads through a stale ctx; the next session_start registers the live one.
-			if (error instanceof StaleExtensionContextError) return;
+			if (isRetiredRead(error)) return;
 			throw error;
 		}
 		const goal = collected
@@ -241,17 +245,23 @@ export class LifecycleSessionBinding {
 		// the replacing session owns lifecycle facts from then on.
 		if (!input && end && this.session.extensionRunner.isActive) {
 			const ctx = this.session.extensionRunner.createContext();
-			input = collectTurnEndLivenessInput(ctx, end, {
-				goal,
-				todoOutcome: undefined,
-				deadlineStop: false,
-				continuationPending: false,
-				monitor: {
-					liveWakeSources: () => [...this.session.activeWakeSources],
-					scheduledContinuation: () => undefined,
-					hasStagedRecovery: () => false,
-				},
-			});
+			try {
+				input = await collectTurnEndLivenessInput(ctx, end, {
+					goal,
+					todoOutcome: undefined,
+					deadlineStop: false,
+					continuationPending: false,
+					monitor: {
+						liveWakeSources: () => [...this.session.activeWakeSources],
+						scheduledContinuation: () => undefined,
+						hasStagedRecovery: () => false,
+					},
+				});
+			} catch (error) {
+				// The session was replaced or reloaded while the liveness read was pending: its facts are no longer wanted.
+				if (isRetiredRead(error)) return;
+				throw error;
+			}
 		}
 		if (input && saved)
 			input = {
@@ -287,7 +297,7 @@ export class LifecycleSessionBinding {
 		await this.refreshFacts();
 		// dispose() may land while the facts are read; a disposed binding restores nothing.
 		if (this.disposed) return;
-		const entries = this.session.sessionManager.reduceHistory(lifecycleHistory);
+		const { entries } = await this.session.sessionManager.reduceHistory(lifecycleHistory);
 		// A run this process started (a restored monitor's wake that ran while the extensions bound, senpi#7033) is live:
 		// only work of a run from before the restart can have been interrupted by it.
 		const liveRun = this.controller.runStartedHere;
@@ -295,8 +305,9 @@ export class LifecycleSessionBinding {
 			if (!record.ticketId) continue;
 			if (liveRun !== undefined && record.runId === liveRun) continue;
 			const ticketId = record.ticketId;
-			const entryId = this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries).get(ticketId);
-			const transcript = entryId ? this.session.sessionManager.getEntry(entryId) : undefined;
+			const entryId = (await this.session.sessionManager.reduceHistory(lifecycleDeliveryEntries)).get(ticketId);
+			const transcript = entryId ? await this.session.sessionManager.getEntry(entryId) : undefined;
+			if (this.disposed) return;
 			if (record.state !== "consumed" && !transcript) continue;
 			if (transcript && record.state !== "consumed")
 				this.controller.obligations.consumed(ticketId, {
@@ -314,7 +325,8 @@ export class LifecycleSessionBinding {
 				)
 			)
 				this.hostAppendInterruption(ticketId, record.runId);
-			this.recordInterruptedTools(transcript?.id ?? record.transcriptEntryId);
+			await this.recordInterruptedTools(transcript?.id ?? record.transcriptEntryId);
+			if (this.disposed) return;
 		}
 		this.restored = true;
 		// Recovery may discover interruption after bindExtensions' initial hold check. Install the hold before
@@ -378,13 +390,14 @@ export class LifecycleSessionBinding {
 		);
 	}
 
-	private recordInterruptedTools(transcriptEntryId: string | undefined): void {
+	private async recordInterruptedTools(transcriptEntryId: string | undefined): Promise<void> {
 		if (!transcriptEntryId) return;
-		const entries = this.session.sessionManager.getEntries();
-		const start = entries.findIndex((entry) => entry.id === transcriptEntryId);
-		if (start < 0) return;
+		let started = false;
 		const pending = new Map<string, { readonly id: string; readonly name: string }>();
-		for (const entry of entries.slice(start)) {
+		// One entry at a time from the consuming transcript entry on: the tool calls it left without a result.
+		for await (const entry of this.session.sessionManager.entries()) {
+			started ||= entry.id === transcriptEntryId;
+			if (!started) continue;
 			if (entry.type !== "message") continue;
 			if (entry.message.role === "assistant") {
 				for (const part of entry.message.content) if (part.type === "toolCall") pending.set(part.id, part);
@@ -407,8 +420,9 @@ export class LifecycleSessionBinding {
 					timestamp: Date.now(),
 				}),
 			);
+		if (this.disposed) return;
 		if (pending.size > 0)
-			this.session.agent.state.messages = this.session.sessionManager.buildSessionContext().messages;
+			this.session.agent.state.messages = (await this.session.sessionManager.buildSessionContext()).messages;
 	}
 
 	private hostAppendInterruption(ticketId: string, runId: string | undefined): void {
@@ -453,4 +467,9 @@ export class LifecycleSessionBinding {
 		this.unsubscribeAdmission();
 		this.unsubscribeGoal();
 	}
+}
+
+/** A read through an extension ctx or a session that a replacement, reload or disposal retired while it was pending. */
+function isRetiredRead(error: unknown): boolean {
+	return error instanceof StaleExtensionContextError || error instanceof SessionDisposedError;
 }

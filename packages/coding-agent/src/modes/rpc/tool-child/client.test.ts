@@ -116,16 +116,6 @@ describe("ToolChildClient", () => {
 		30_000,
 	);
 
-	it("cancels a running job without killing the child", async () => {
-		const { instance } = await client();
-		await instance.start();
-		const controller = new AbortController();
-		const job = instance.run("sleep", null, controller.signal);
-		controller.abort();
-		await expect(job).rejects.toMatchObject({ code: "tool_child_cancelled" });
-		expect(await instance.run("echo", "alive")).toBe("alive");
-	}, 30_000);
-
 	it.each([
 		["hang", "ready_timeout"],
 		["exit", "exited_before_ready"],

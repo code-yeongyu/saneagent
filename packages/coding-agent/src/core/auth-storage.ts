@@ -66,6 +66,7 @@ import {
 	signInRequiredMessage,
 } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { lockWithLossHandling } from "./file-lock.ts";
+import { isLinkedSignInStore, LinkedSignInError } from "./linked-sign-in.ts";
 import {
 	CredentialStoreBusyError,
 	FILE_STORAGE_LOCK_OPTIONS,
@@ -376,6 +377,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		fn: (signal: AbortSignal) => Promise<T>,
 		options?: AuthOperationOptions,
 	): Promise<T> {
+		// Before the lock and the exchange: a refresh on a linked store would rotate the owner's refresh token.
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		this.ensureParentDir();
 		const identity = createHash("sha256")
 			.update(JSON.stringify([providerId, slotName]))
@@ -402,6 +405,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	 * within the async lock budget (#6849 review L4). Other errors, and every error elsewhere, throw.
 	 */
 	private async writeAuthFileWhenFree(content: string, checkLock: () => void, signal?: AbortSignal): Promise<void> {
+		// A store linked from another agent dir is never written: the rename would replace the link with a fork.
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		const startedAt = Date.now();
 		for (let attempt = 0; ; attempt++) {
 			// Every attempt is made under the lock: one lost during a wait writes nothing (#6849 review L5).

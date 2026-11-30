@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 export const GC_SKIP_INITIAL_BACKOFF_MS = 10 * 60_000;
-export const GC_SKIP_MAX_BACKOFF_MS = 24 * 60 * 60_000;
+const GC_SKIP_MAX_BACKOFF_MS = 24 * 60 * 60_000;
 
 const skipEntrySchema = z.object({ skipUntil: z.number(), backoffMs: z.number() });
 

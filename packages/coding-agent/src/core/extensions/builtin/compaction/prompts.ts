@@ -28,7 +28,7 @@ const TASK_INTENT_UPDATE_ANCHOR_GPT = `<task-intent>
 Immutable provenance of the original task. Do not rewrite it. Newer explicit user steering overrides it.
 </task-intent>`;
 
-export const MERGED_COMPACTION_PROMPT_SYSTEM = `[SYSTEM DIRECTIVE: OH-MY-OPENCODE - COMPACTION CONTEXT]
+const MERGED_COMPACTION_PROMPT_SYSTEM = `[SYSTEM DIRECTIVE: OH-MY-OPENCODE - COMPACTION CONTEXT]
 
 You are the COMPACTION ARCHIVIST. Create a structured handoff summary that lets the next agent continue this exact session without restarting, re-searching, or losing constraints.
 
@@ -93,7 +93,7 @@ Create a structured handoff summary of this conversation for seamless continuati
 Verification: Before finalizing, confirm the summary clearly states the user's original request. If not, restate it verbatim.
 IMPORTANT: Respond with ONLY the <task-intent>...</task-intent> and <summary>...</summary> blocks as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_UPDATE = `[USER]
+const MERGED_COMPACTION_PROMPT_UPDATE = `[USER]
 <previous-summary>
 {{previousSummary}}
 </previous-summary>
@@ -144,7 +144,7 @@ Update the structured handoff summary. The structured output portion MUST be wra
 
 IMPORTANT: Respond with ONLY the <task-intent>...</task-intent> and <summary>...</summary> blocks as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_BRANCH = `[USER]
+const MERGED_COMPACTION_PROMPT_BRANCH = `[USER]
 [INTERNAL BRANCH SUMMARY INSTRUCTION: NOT CONVERSATION HISTORY]
 Create a structured summary of this conversation branch for context when returning later. This is a branch-level handoff, so reorient §2 toward the branched intent and why this branch exists.
 
@@ -191,7 +191,7 @@ Create a structured branch handoff summary. The structured output portion MUST b
 
 IMPORTANT: Respond with ONLY the <summary>...</summary> block as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_TURN_PREFIX = `[USER]
+const MERGED_COMPACTION_PROMPT_TURN_PREFIX = `[USER]
 [INTERNAL TURN-PREFIX SUMMARY INSTRUCTION: NOT CONVERSATION HISTORY]
 Create a compact prefix summary for the next turn. Emit only the sections listed below.
 
