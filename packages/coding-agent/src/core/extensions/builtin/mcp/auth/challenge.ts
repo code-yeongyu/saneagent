@@ -1,6 +1,9 @@
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { fingerprintSecret } from "../log.ts";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
-import type { McpRefreshManager } from "./oauth-refresh.ts";
+import type { McpOAuthProvider } from "./oauth-provider.ts";
+import { type McpRefreshManager, refreshManagerFor } from "./oauth-refresh.ts";
 import { scopeUnion } from "./scope.ts";
 import type { McpTokenStore } from "./token-store.ts";
 
@@ -95,6 +98,8 @@ export interface RespondToAuthChallengeOptions {
 	readonly retried?: boolean;
 	/** `(method, name)` of the operation, the key of the step-up retry limit. */
 	readonly operation: string;
+	/** The access token the refused request carried; the refresh is skipped when another holder already replaced it. */
+	readonly rejectedAccessToken?: string;
 }
 
 /** The one place that decides what a 401 or 403 answer means for an OAuth server. */
@@ -110,8 +115,11 @@ export async function respondToAuthChallenge(options: RespondToAuthChallengeOpti
 	if (challenge !== undefined) provider.challenges.record(challenge);
 	const stored = await provider.store.readAsync();
 	if (options.retried === true || stored?.refreshToken === undefined) throw needsSignIn(provider.serverName);
-	const tokens = await options.refresh.refresh();
-	if (tokens.access_token === stored.accessToken) throw needsSignIn(provider.serverName);
+	const rejected = options.rejectedAccessToken ?? stored.accessToken;
+	const tokens = await options.refresh.refresh(
+		rejected === undefined ? {} : { rejectedTokenFingerprint: fingerprintSecret(rejected) },
+	);
+	if (tokens.access_token === rejected) throw needsSignIn(provider.serverName);
 	return options.replayable ? "retry" : "refreshed";
 }
 
@@ -145,4 +153,48 @@ function needsSignIn(serverName: string): OAuthFlowError {
 			serverName,
 		},
 	);
+}
+
+// A 401 or 403 answer goes to respondToAuthChallenge (the locked, coalesced refresh); on "retry" the request is
+// resent once with the refreshed token, and a second 401 ends as needs-auth there.
+export function challengeAwareFetch(base: FetchLike, provider: McpOAuthProvider): FetchLike {
+	const refresh = refreshManagerFor(provider);
+	return async (url, init) => {
+		let request = init;
+		for (let retried = false; ; retried = true) {
+			const response = await base(url, request);
+			if (response.status !== 401 && response.status !== 403) return response;
+			const sent = new Headers(request?.headers).get("authorization")?.replace(/^bearer\s+/i, "");
+			const outcome = await respondToAuthChallenge({
+				provider,
+				refresh,
+				response,
+				replayable: true,
+				retried,
+				operation: operationOf(request),
+				rejectedAccessToken: sent,
+			});
+			if (outcome !== "retry") return response;
+			await response.body?.cancel();
+			const headers = new Headers(request?.headers);
+			const tokens = provider.tokens();
+			if (tokens !== undefined) headers.set("authorization", `Bearer ${tokens.access_token}`);
+			request = { ...request, headers };
+		}
+	};
+}
+
+// The JSON-RPC method and tool/prompt/resource name of a request: the key of the step-up retry limit.
+function operationOf(init: RequestInit | undefined): string {
+	if (typeof init?.body !== "string") return init?.method ?? "GET";
+	try {
+		const message: unknown = JSON.parse(init.body);
+		if (typeof message !== "object" || message === null || !("method" in message)) return "POST";
+		const params =
+			"params" in message && typeof message.params === "object" && message.params !== null ? message.params : {};
+		const name = "name" in params ? params.name : "uri" in params ? params.uri : undefined;
+		return typeof name === "string" ? `${String(message.method)}:${name}` : String(message.method);
+	} catch {
+		return "POST";
+	}
 }
