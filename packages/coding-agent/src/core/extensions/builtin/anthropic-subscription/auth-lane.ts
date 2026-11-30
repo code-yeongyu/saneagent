@@ -72,11 +72,11 @@ const LINKED_KEYCHAIN_ERRORS = {
 		"authentication_failed: claude_linked_sign_in_missing: There's no Claude sign-in on this computer for Dori " +
 		"to use. Sign in to Claude, here or in OmO.",
 	unreadable:
-		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read the Claude sign-in on this " +
-		"computer. Sign in to Claude for this Dori.",
+		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
+		"computer. Unlock your Mac and try again, or sign in to Claude for this Dori.",
 	stale:
-		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer needs a refresh. " +
-		"Open OmO here and send it one message, then try again.",
+		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
+		"Open OmO here and send it one message to renew it, then try again.",
 } as const;
 
 const UNUSABLE_STORED_ACCOUNT_ERROR =
