@@ -38,6 +38,7 @@ it.each([
 				disabledBuiltinExtensions: ["codemode"],
 				defaultProvider: "qa-local",
 				defaultModel: "qa-model",
+				retry: { enabled: false },
 			}),
 		);
 		writeFileSync(
@@ -86,8 +87,9 @@ it.each([
 		expect(catalogWarning).toMatchObject({ type: "warning" });
 		if (!catalogWarning) throw new Error("The catalog size warning fixture was not loaded");
 
-		// When: run the actual CLI with closed stdin and no prompt, so no provider request is made.
-		const stderr = await new Promise<string>((resolve, reject) => {
+		// When: run the actual CLI with closed stdin. Print and JSON need a prompt (senpi#3521), so they send one to
+		// the loopback provider, which refuses the connection; RPC sends nothing.
+		const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
 			const child = execFile(
 				"bun",
 				[
@@ -99,6 +101,7 @@ it.each([
 					"--no-prompt-templates",
 					"--mode",
 					mode,
+					...(mode === "rpc" ? [] : ["say hi"]),
 				],
 				{
 					cwd,
@@ -113,11 +116,17 @@ it.each([
 						PI_OFFLINE: "1",
 					},
 				},
-				(error, _stdout, output) => (error ? reject(error) : resolve(output)),
+				(error, _stdout, output) => {
+					if (error && typeof error.code !== "number") reject(error);
+					else resolve({ code: error ? Number(error.code) : 0, stderr: output });
+				},
 			);
 			child.stdin?.end();
 		});
 
+		// Print and JSON fail on the refused provider connection, not on the empty-prompt usage check.
+		expect(code).toBe(mode === "rpc" ? 0 : 1);
+		expect(stderr).not.toContain("print mode needs a prompt");
 		// Then: each budget warning is emitted once, with paths retained, and legacy warnings stay silent.
 		expect(stderr).not.toContain(validation.message);
 		const lines = stderr.split("\n");
