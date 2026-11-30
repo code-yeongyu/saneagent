@@ -11,7 +11,7 @@ import {
 
 type WritableMcpServer = NonNullable<RawConfig["mcpServers"]>[string];
 
-export function getGlobalMcpConfigPath(agentDir = getAgentDir()): string {
+function getGlobalMcpConfigPath(agentDir = getAgentDir()): string {
 	return join(agentDir, "mcp.json");
 }
 

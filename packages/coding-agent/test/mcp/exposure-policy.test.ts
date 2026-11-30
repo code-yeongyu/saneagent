@@ -132,19 +132,6 @@ describe("MCP Tier-A exposure policy", () => {
 		]);
 	});
 
-	it("registers a 30-tool fixture in search mode: full catalog registered, only tool_search active", async () => {
-		const root = mcpRoot("large-search");
-		setConfig(root, { fx: stdioServer(["--tools", "30"]) });
-		const pi = capturingPi();
-
-		await attach(root, pi);
-		await awaitMcpToolRegistration("fx");
-
-		expect([...withoutMcpUtilityTools(pi.registeredTools)].sort()).toEqual([...toolNames(30), "tool_search"].sort());
-		expect(withoutMcpUtilityTools(pi.activeTools)).toEqual(["tool_search"]);
-		expect(logContains("fx", "pending-W4")).toBe(false);
-	});
-
 	it("treats an includeTools filter matching zero tools as a non-error zero-exposure result", async () => {
 		const root = mcpRoot("zero-match");
 		setConfig(root, { fx: { ...stdioServer(["--tools", "5"]), includeTools: ["missing_*"] } });

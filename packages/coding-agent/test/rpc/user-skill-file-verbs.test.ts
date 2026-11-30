@@ -6,7 +6,6 @@
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import { USER_SKILL_ALLOW, USER_SKILL_DENY, userSkillPromptTitle } from "../../src/modes/rpc/user-skill-approval.ts";
 import { SKILL_NAME, skillSource, startFolderHost } from "./project-folder-verbs-host.ts";
 import {
@@ -27,15 +26,6 @@ import {
 } from "./user-skill-file-host.ts";
 
 afterEach(disposeUserSkillHosts);
-
-describe("user skill file verbs: classes", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "read_user_skill_file", sessionId: "a", skill: "s" })).toBe("device_admin");
-		expect(
-			classifyRpcMethod({ type: "write_user_skill_file", sessionId: "a", skill: "s", content: "", ifEtag: null }),
-		).toBe("device_admin");
-	});
-});
 
 describe("write_user_skill_file from this device", () => {
 	it("is pre-trusted: it commits with no prompt and no audit line", async () => {

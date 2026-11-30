@@ -148,7 +148,7 @@ export function appendDomainFilters(query: string, allowedDomains?: string[], bl
 	return parts.join(" ");
 }
 
-export function unique(values: string[]): string[] {
+function unique(values: string[]): string[] {
 	return [...new Set(values)];
 }
 

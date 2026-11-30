@@ -14,7 +14,7 @@ export type SessionListProgress = (
 
 const MAX_CONCURRENT_SESSION_INFO_LOADS = 10;
 /** Loaded-row counts between partial-list publications: one directory, and every directory. */
-export const CURRENT_SESSION_LIST_PUBLISH_INTERVAL = 10;
+const CURRENT_SESSION_LIST_PUBLISH_INTERVAL = 10;
 export const ALL_SESSION_LIST_PUBLISH_INTERVAL = 100;
 
 /** Newest activity first. */
@@ -103,7 +103,7 @@ async function buildSessionInfosWithConcurrency(
 }
 
 /** Build picker rows for an explicit file list, dropping files that are not sessions. */
-export async function listSessionInfos(
+async function listSessionInfos(
 	files: readonly string[],
 	onLoaded: (info: SessionInfo | null) => void,
 	store?: SessionSummaryStore,

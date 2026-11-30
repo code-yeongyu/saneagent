@@ -43,37 +43,23 @@ function registeredEligibility(current: CursorCliOauthProviderSettings): boolean
 }
 
 describe("cursor-cli-oauth fallback eligibility", () => {
-	it("declares the lane ineligible while the unacknowledged --force gate guarantees a refusal", () => {
-		expect(registeredEligibility(settings())).toBe(false);
-	});
-
-	it("declares the lane eligible once the acknowledgement is persisted", () => {
-		expect(registeredEligibility(settings({ noApprovalAcknowledgedAt: "2026-08-19T00:00:00.000Z" }))).toBe(true);
-	});
-
-	it("declares the lane eligible in plan mode, which never forces", () => {
-		expect(registeredEligibility(settings({ executionMode: "plan" }))).toBe(true);
-	});
-
-	it("declares the lane eligible when force execution is disabled", () => {
-		expect(registeredEligibility(settings({ forceExecution: false }))).toBe(true);
-	});
-
-	it("declares the lane ineligible under the verbatim enabled:false kill switch", () => {
-		expect(
-			registeredEligibility(
-				settings({
-					enabled: false,
-					explicitlyDisabled: true,
-					noApprovalAcknowledgedAt: "2026-08-19T00:00:00.000Z",
-				}),
-			),
-		).toBe(false);
-	});
-
-	it("keeps a merely flagless lane eligible - an explicit login is the opt-in", () => {
-		expect(
-			registeredEligibility(settings({ enabled: false, noApprovalAcknowledgedAt: "2026-08-19T00:00:00.000Z" })),
-		).toBe(true);
+	const ACKNOWLEDGED = "2026-08-19T00:00:00.000Z";
+	it.each<[string, Partial<CursorCliOauthProviderSettings>, boolean]>([
+		["ineligible while the unacknowledged --force gate guarantees a refusal", {}, false],
+		["eligible once the acknowledgement is persisted", { noApprovalAcknowledgedAt: ACKNOWLEDGED }, true],
+		["eligible in plan mode, which never forces", { executionMode: "plan" }, true],
+		["eligible when force execution is disabled", { forceExecution: false }, true],
+		[
+			"ineligible under the verbatim enabled:false kill switch",
+			{ enabled: false, explicitlyDisabled: true, noApprovalAcknowledgedAt: ACKNOWLEDGED },
+			false,
+		],
+		[
+			"eligible when merely flagless - an explicit login is the opt-in",
+			{ enabled: false, noApprovalAcknowledgedAt: ACKNOWLEDGED },
+			true,
+		],
+	])("declares the lane %s", (_name, overrides, eligible) => {
+		expect(registeredEligibility(settings(overrides))).toBe(eligible);
 	});
 });

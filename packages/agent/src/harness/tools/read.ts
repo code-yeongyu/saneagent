@@ -13,7 +13,8 @@ import {
 	type TruncationResult,
 	truncateHead,
 } from "../utils/truncate.ts";
-import { detectSupportedImageMimeType, encodeBase64 } from "./image.ts";
+import { encodeBase64 } from "../../execution/device-files.ts";
+import { detectSupportedImageMimeType } from "./image.ts";
 import { resolveReadToolPath } from "./path-utils.ts";
 import type { ExecutionToolContext } from "./tool-context.ts";
 

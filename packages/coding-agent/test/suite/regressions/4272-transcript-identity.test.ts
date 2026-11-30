@@ -146,7 +146,7 @@ it.each(["header", "atomic replacement"] as const)(
 			return realStat(...args);
 		});
 		if (id) {
-			const file = String(manager.createBranchedSession(id));
+			const file = String(await manager.createBranchedSession(id));
 			fs.writeFileSync(`${file}.next`, fs.readFileSync(file));
 			fs.renameSync(`${file}.next`, file);
 		}
@@ -209,7 +209,7 @@ it("captures once for each create and atomic replacement, never for appends or r
 	for (let index = 0; index < 8; index++) manager.appendCustomEntry("next", { index });
 	await manager.persistHeaderNow();
 	expect(stat).toHaveBeenCalledTimes(1);
-	manager.createBranchedSession(id);
+	await manager.createBranchedSession(id);
 	const pending = snapshot(manager);
 	expect(pending.freeze().transcript.tail.persistence).toBeNull();
 	await manager.persistHeaderNow();

@@ -93,7 +93,7 @@ describe.skipIf(!API_KEY)("AgentSession forking", () => {
 		await session.prompt("Say hello");
 		await session.agent.waitForIdle();
 
-		const userMessages = session.getUserMessagesForForking();
+		const userMessages = await session.getUserMessagesForForking();
 		expect(userMessages.length).toBe(1);
 		expect(userMessages[0].text).toBe("Say hello");
 
@@ -115,7 +115,7 @@ describe.skipIf(!API_KEY)("AgentSession forking", () => {
 		await session.prompt("Say hi");
 		await session.agent.waitForIdle();
 
-		const userMessages = session.getUserMessagesForForking();
+		const userMessages = await session.getUserMessagesForForking();
 		expect(userMessages.length).toBe(1);
 		expect(session.messages.length).toBeGreaterThan(0);
 
@@ -140,7 +140,7 @@ describe.skipIf(!API_KEY)("AgentSession forking", () => {
 		await session.prompt("Say three");
 		await session.agent.waitForIdle();
 
-		const userMessages = session.getUserMessagesForForking();
+		const userMessages = await session.getUserMessagesForForking();
 		expect(userMessages.length).toBe(3);
 
 		const secondMessage = userMessages[1];

@@ -14,7 +14,7 @@ import {
 } from "./schema.ts";
 import { deliverAnswer, startQuestion } from "./tool.ts";
 
-export const ASK_USER_RESUMED_ENTRY = "ask-user:resumed";
+const ASK_USER_RESUMED_ENTRY = "ask-user:resumed";
 
 type DanglingQuestion = {
 	toolCallId: string;
@@ -125,13 +125,13 @@ function settleUnrestorable(
 	deliverAnswer(pi, ctx, lost, response, dangling.variant);
 }
 
-export async function resumeDanglingQuestion(
-	pi: Pick<ExtensionAPI, "appendEntry" | "sendUserMessage" | "events">,
+/** Whether this `session_start` restores the branch's dangling questions; its caller reads the branch only then. */
+export function resumesDanglingQuestions(
 	event: Pick<SessionStartEvent, "reason" | "sizesOnly">,
-	ctx: ExtensionContext,
-): Promise<void> {
+	ctx: Pick<ExtensionContext, "hasUI">,
+): boolean {
 	// Diagnostic sizes-only startup starts no turn, so it restores nothing.
-	if (event.sizesOnly) return;
+	if (event.sizesOnly) return false;
 	// senpi#4764: the CLI's initial runtime passes no explicit session_start
 	// event, so a restarted CLI opening an existing session file arrives with
 	// reason "startup" — the same as a fresh session. That is safe to include:
@@ -149,13 +149,21 @@ export async function resumeDanglingQuestion(
 	// question, unlike runtime `/fork` (reason "fork", excluded above). The
 	// event carries no signal telling a forked startup from a plain restart,
 	// so this divergence is documented, not filtered.
-	if (event.reason !== "resume" && event.reason !== "reload" && event.reason !== "startup") return;
-	if (event.reason === "startup" && !ctx.hasUI) return;
+	if (event.reason !== "resume" && event.reason !== "reload" && event.reason !== "startup") return false;
+	return event.reason !== "startup" || ctx.hasUI;
+}
+
+/** Publishes the dangling questions of `branch`, read before publishing so it never waits on a read (senpi#4827). */
+export function resumeDanglingQuestion(
+	pi: Pick<ExtensionAPI, "appendEntry" | "sendUserMessage" | "events">,
+	ctx: ExtensionContext,
+	branch: readonly SessionEntry[],
+): void {
 	const pending = new Set(
 		getPendingQuestions(ctx.sessionManager.getSessionId()).map((entry) => entry.request.requestId),
 	);
 	const timeoutMs = (ctx.getAskUserSettings?.().timeoutMinutes ?? DEFAULT_ASK_USER_TIMEOUT_MS / 60_000) * 60_000;
-	for (const dangling of findDanglingQuestions(ctx.sessionManager.getBranch())) {
+	for (const dangling of findDanglingQuestions(branch)) {
 		if (pending.has(dangling.toolCallId)) continue;
 		pending.add(dangling.toolCallId);
 		pi.appendEntry(ASK_USER_RESUMED_ENTRY, { toolCallId: dangling.toolCallId });

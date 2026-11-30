@@ -8,6 +8,7 @@ import { installSessionCwd } from "./worker-cwd.js";
 import { installPackageResolver } from "./worker-package-resolve.js";
 import { createHeapProbe } from "./worker-heap.js";
 import { createRejectionReports } from "./rejection-reports.js";
+import { createRetireOffer } from "./retire-offer.js";
 import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
@@ -158,7 +159,21 @@ export function createWorkerCore(transport, options) {
 		emit({ type: "status", event: { op: INTERRUPT_ACK_OP, cellId: activeCell.cellId, shellWaitActive: runtime.shellWaitActive } });
 	}
 
+	// A tool a cell defined stays callable between cells, so its kernel is never retired.
+	const retire = createRetireOffer({
+		transport,
+		emit,
+		occupied: () =>
+			activeCell !== null || pendingTools.size > 0 || nestedInvokes.size > 0 || (runtime?.kernelTools.defined().length ?? 0) > 0,
+	});
+
 	function onMessage(message) {
+		// The host holds every message back while an offer is open; one arriving anyway ends the offer first.
+		retire.end();
+		if (message.type === "retire-offer") {
+			retire.offer();
+			return;
+		}
 		if (message.type === "run" || message.type === "interrupt" || message.type === "close") memory?.cancelIdle();
 		if (kernelTools.handle(message)) return;
 		if (message.type === "kernel-tools-names") {
@@ -194,6 +209,7 @@ export function createWorkerCore(transport, options) {
 				hostToolNames: message.hostToolNames ?? [],
 				foreignLanguageNames: message.foreignLanguageNames ?? [],
 				kernelToolsDisabled: message.kernelToolsDisabled === true,
+				scopeHelper: message.scopeHelper === true,
 				...(killGuard?.guard === undefined ? {} : { killGuard: killGuard.guard }),
 				onChildEvent: (event) => emit({ type: "status", event: { op: CHILD_LIFECYCLE_OP, ...event } }),
 				onShellWaitChange: () => {
