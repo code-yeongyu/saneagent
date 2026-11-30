@@ -224,8 +224,8 @@ describe("K8: every record local clients send today is accepted (X14 corpus)", (
 			const { record } = corpusRequest(method, row, opened, tmp);
 			outcomes[method] = validateRpcInboundRecord({ ...record, id: `x14-${++serial}` });
 		}
-		const answerRecords = ["extension_ui_progress", "extension_ui_response", "host_response"];
-		expect([...Object.keys(TODAY), ...answerRecords].sort()).toEqual(Object.keys(RPC_METHOD_CLASS).sort());
+		const otherInboundRecords = ["drain_if_idle", "extension_ui_progress", "extension_ui_response", "host_response"];
+		expect([...Object.keys(TODAY), ...otherInboundRecords].sort()).toEqual(Object.keys(RPC_METHOD_CLASS).sort());
 		// senpi#6429 adds find_session and senpi#7446 set_telemetry_consent to the table, so the corpus runs two records more;
 		// oh-my-openagent#15268 adds retire_session, one more; senpi#7107 adds read_extension_state, one more.
 		expect(serial).toBe(137);

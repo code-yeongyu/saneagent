@@ -1,9 +1,4 @@
-import type {
-	OAuthClientProvider,
-	OAuthDiscoveryState,
-	OAuthServerInfo,
-} from "@modelcontextprotocol/sdk/client/auth.js";
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import {
 	boundedOAuthText,
@@ -17,35 +12,38 @@ import { validatedAuthorizationServerIssuer } from "./oauth-issuer.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
 import { assertS256Supported } from "./oauth-refresh.ts";
 import type { McpAuthorizationFlow } from "./token-store.ts";
+import { selectMcpResource } from "./resource.ts";
+import { scopeUnion, selectAuthorizationScope } from "./scope.ts";
+import { discoverForSignIn, type SignInDiscoveryOptions } from "./sign-in-discovery.ts";
 
-export interface OAuthFlowOptions {
-	fetchFn?: FetchLike;
-	discover?: (serverUrl: string) => Promise<OAuthServerInfo>;
-}
+export type OAuthFlowOptions = SignInDiscoveryOptions;
 
 export interface BeginAuthResult {
 	status: "redirect" | "authorized";
 	authorizationUrl: URL | undefined;
 }
 
-// Pre-flight: discover the authorization server and REFUSE (typed) if it does
-// not advertise PKCE S256. Runs before any authorize redirect.
-async function assertAuthorizable(
-	provider: McpOAuthProvider,
-	options: OAuthFlowOptions = {},
-): Promise<OAuthServerInfo> {
-	const info = await discover(provider, options);
-	assertS256Supported(info.authorizationServerMetadata, provider.serverName);
-	return info;
-}
-
+// Pre-flight: discover the authorization server and REFUSE (typed) if it does not advertise PKCE S256, or if its
+// metadata names another resource. Runs before any authorize redirect.
 export async function beginAuthorization(
 	provider: McpOAuthProvider,
 	options: OAuthFlowOptions = {},
 ): Promise<BeginAuthResult> {
-	await assertAuthorizable(provider, options);
+	const { info, challenge } = await discoverForSignIn(provider, options);
+	assertS256Supported(info.authorizationServerMetadata, provider.serverName);
+	const stepUpScope = provider.challenges.stepUpScope();
+	const scope = selectAuthorizationScope({
+		stepUpScope,
+		grantedScope: provider.store.read()?.scope,
+		challengeScope: challenge?.scope,
+		configuredScopes: provider.scopes,
+		scopesSupported: info.resourceMetadata?.scopes_supported,
+		authorizationServerScopes: info.authorizationServerMetadata?.scopes_supported,
+		refreshTokenGrant: provider.clientMetadata.grant_types?.includes("refresh_token") === true,
+	});
 	const { auth } = await loadMcpSdkAuth();
-	const result = await auth(provider, { serverUrl: provider.serverUrl, fetchFn: oauthFetch(options.fetchFn) });
+	const run = () => auth(provider, { serverUrl: provider.serverUrl, scope, fetchFn: oauthFetch(options.fetchFn) });
+	const result = stepUpScope === undefined ? await run() : await provider.withoutStoredGrant(run);
 	return {
 		status: result === "AUTHORIZED" ? "authorized" : "redirect",
 		authorizationUrl: provider.lastAuthorizationUrl,
@@ -87,7 +85,8 @@ export async function finishAuthorization(
 		await provider.withFreshAuthorization(async () => {
 			const tokens = await fetchToken(provider, flow.authorizationServerUrl, {
 				metadata: flow.authorizationServerMetadata,
-				resource: new URL(flow.resource),
+				// RFC 8707: the resource this flow authorized with, byte for byte (D-04).
+				resource: flow.resource,
 				authorizationCode: code,
 				fetchFn: oauthFetch(options.fetchFn),
 			});
@@ -140,7 +139,7 @@ export async function clientCredentialsGrant(
 	provider: McpOAuthProvider,
 	options: OAuthFlowOptions = {},
 ): Promise<void> {
-	const info = await discover(provider, options);
+	const { info } = await discoverForSignIn(provider, { ...options, probe: false });
 	const clientInformation = provider.clientInformation();
 	if (clientInformation === undefined) {
 		throw new OAuthFlowError(
@@ -151,7 +150,7 @@ export async function clientCredentialsGrant(
 			},
 		);
 	}
-	const requestedScope = provider.scopes?.join(" ");
+	const requestedScope = scopeUnion(provider.scopes, provider.challenges.stepUpScope());
 	// Explicit delegate: spreading the class instance would drop its getters.
 	const credentialsProvider: OAuthClientProvider = {
 		get redirectUrl() {
@@ -178,11 +177,11 @@ export async function clientCredentialsGrant(
 		},
 	};
 	const { fetchToken } = await loadMcpSdkAuth();
-	await provider.validateResourceURL(provider.serverUrl, provider.serverUrl);
+	const resource = await selectMcpResource(provider.serverUrl, info.resourceMetadata, provider.serverName);
 	await provider.withFreshAuthorization(async () => {
 		const tokens = await fetchToken(credentialsProvider, info.authorizationServerUrl, {
 			metadata: info.authorizationServerMetadata,
-			resource: new URL(provider.serverUrl),
+			resource,
 			fetchFn: oauthFetch(options.fetchFn),
 		});
 		await provider.saveTokens({ ...tokens, issuer: validatedAuthorizationServerIssuer(info, provider.serverName) });
@@ -191,26 +190,6 @@ export async function clientCredentialsGrant(
 
 export async function logout(provider: McpOAuthProvider): Promise<void> {
 	await provider.store.clear();
-}
-
-async function discover(provider: McpOAuthProvider, options: OAuthFlowOptions): Promise<OAuthServerInfo> {
-	const cached = provider.discoveryState();
-	if (cached !== undefined) return cached;
-	const { discoverOAuthServerInfo } = await loadMcpSdkAuth();
-	const info =
-		options.discover !== undefined
-			? await options.discover(provider.serverUrl)
-			: await discoverOAuthServerInfo(provider.serverUrl, { fetchFn: oauthFetch(options.fetchFn) });
-	await provider.saveDiscoveryState(toDiscoveryState(info));
-	return info;
-}
-
-function toDiscoveryState(info: OAuthServerInfo): OAuthDiscoveryState {
-	return {
-		authorizationServerUrl: info.authorizationServerUrl,
-		authorizationServerMetadata: info.authorizationServerMetadata,
-		resourceMetadata: info.resourceMetadata,
-	};
 }
 
 function parseRedirect(input: string, provider: McpOAuthProvider): { code: string; iss: string | undefined } {

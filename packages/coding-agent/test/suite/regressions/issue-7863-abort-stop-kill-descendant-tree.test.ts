@@ -87,8 +87,10 @@ const setsidAvailable = posix && (await hasBinary("setsid"));
 const TREE_COMMAND = [
 	"timeout 90 tail -f /dev/null &",
 	"T=$!",
-	...(setsidAvailable ? ["setsid tail -f /dev/null &"] : []),
+	...(setsidAvailable ? ["setsid tail -f /dev/null &", "S=$!"] : []),
 	'until pgrep -P "$T" >/dev/null; do :; done',
+	// Ready only once the `setsid` child really leads its own session: right after `&` it can still be in ours.
+	...(setsidAvailable ? ['until [ "$(ps -o sid= -p "$S" | tr -d " ")" = "$S" ]; do :; done'] : []),
 	"echo TREE_READY",
 	"wait",
 ].join("\n");

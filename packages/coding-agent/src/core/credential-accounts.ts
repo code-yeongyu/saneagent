@@ -13,6 +13,7 @@ import {
 	renameSlotDisplayName,
 } from "@earendil-works/pi-ai/auth/pool/slots";
 import type { AuthStorage } from "./auth-storage.ts";
+import { CredentialAccountRemoveError } from "./credential-account-remove-error.ts";
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
@@ -519,9 +520,9 @@ export async function removeCredentialAccount(
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
-	if (!account) throw new Error(`Provider account not found: ${name}`);
+	if (!account) throw new CredentialAccountRemoveError("account_not_found", `Provider account not found: ${name}`);
 	if (account.source === "env") {
-		throw new Error(`Environment provider account cannot be removed: ${name}`);
+		throw new CredentialAccountRemoveError("env_account", `Environment provider account cannot be removed: ${name}`);
 	}
 	const notice = await signOutAndDropSlot(storage, provider, name, env, repo);
 	emitProviderAccountsChanged(provider);

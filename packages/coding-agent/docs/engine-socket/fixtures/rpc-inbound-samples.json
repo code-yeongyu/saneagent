@@ -1,6 +1,6 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "4685ef21720f025ded06a05b230f845b63ba4676d648ea7b56416e6296b00248",
+	"methodClassesDigest": "cff6c8e55210a1f729896050806698b68b348ac6ee16784b0dfdd24e5533f08d",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
 	"methodCount": 140,
@@ -283,6 +283,16 @@
 			"connectionLocal": true,
 			"sample": {
 				"type": "detach_connection"
+			}
+		},
+		{
+			"method": "drain_if_idle",
+			"class": "connection_local",
+			"sampleClass": "connection_local",
+			"connectionLocal": true,
+			"sample": {
+				"type": "drain_if_idle",
+				"instanceId": "00000000-0000-7000-8000-000000000000"
 			}
 		},
 		{
@@ -829,7 +839,7 @@
 		{
 			"method": "open_session",
 			"class": "dynamic",
-			"dynamicVersion": 2,
+			"dynamicVersion": 3,
 			"sampleClass": "thread",
 			"connectionLocal": false,
 			"sample": {
@@ -870,17 +880,6 @@
 			"sample": {
 				"type": "prompt",
 				"message": "Sample prompt."
-			}
-		},
-		{
-			"method": "read_extension_state",
-			"class": "observe",
-			"sampleClass": "observe",
-			"connectionLocal": false,
-			"sample": {
-				"type": "read_extension_state",
-				"name": "rpc-inbound-sample",
-				"observe": true
 			}
 		},
 		{
