@@ -11,15 +11,15 @@ export class ExtensionRpcRequestNotFoundError extends Error {
 export type ObservableReadRefusal = "unknown_observable_request" | "ambiguous_observable_request";
 
 export class ObservableReadError extends Error {
-	constructor(
-		readonly code: ObservableReadRefusal,
-		name: string,
-	) {
+	readonly code: ObservableReadRefusal;
+
+	constructor(code: ObservableReadRefusal, name: string) {
 		super(
 			code === "unknown_observable_request"
 				? `No extension answers ${name} as an observable read`
 				: `${name} answers for one session; name the session to read it`,
 		);
+		this.code = code;
 		this.name = "ObservableReadError";
 	}
 }

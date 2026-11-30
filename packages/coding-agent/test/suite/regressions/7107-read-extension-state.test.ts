@@ -41,7 +41,7 @@ it("answers a device-scoped read from a loaded session without attaching, emitti
 	expect(session?.attachments).toBe(1);
 	expect(session?.idleMs).toBe(5_000);
 	expect(host.inbox("observer").filter((record) => record.type !== "response")).toEqual([]);
-}, 120_000);
+});
 
 it("without a session name, the oldest loaded session answers", async () => {
 	await using host = await contextHost({ extension });
@@ -50,7 +50,7 @@ it("without a session name, the oldest loaded session answers", async () => {
 
 	expect(responseData(await read(host, "probe.device")).label).toBe("first");
 	expect(responseData(await read(host, "probe.device")).label).toBe("first");
-}, 120_000);
+});
 
 it("a session-scoped handler refuses a read that names no session and answers the session it names", async () => {
 	await using host = await contextHost({ extension });
@@ -60,7 +60,7 @@ it("a session-scoped handler refuses a read that names no session and answers th
 	const unnamed = await read(host, "probe.session");
 	expect(unnamed).toMatchObject({ success: false, errorCode: "ambiguous_observable_request" });
 	expect(responseData(await read(host, "probe.session", second))).toEqual({ hasContext: false, label: "second" });
-}, 120_000);
+});
 
 it("a handler not registered as observable is refused exactly like an unknown name", async () => {
 	await using host = await contextHost({ extension });
@@ -71,7 +71,7 @@ it("a handler not registered as observable is refused exactly like an unknown na
 
 	expect(write).toMatchObject({ success: false, errorCode: "unknown_observable_request" });
 	expect(missing).toMatchObject({ success: false, errorCode: "unknown_observable_request" });
-}, 120_000);
+});
 
 it("the handler gets no request context even when the caller is the session's own attached owner", async () => {
 	await using host = await contextHost({ extension });
@@ -87,7 +87,7 @@ it("the handler gets no request context even when the caller is the session's ow
 
 	expect(responseData(asRequest).hasContext).toBe(true);
 	expect(responseData(asRead).hasContext).toBe(false);
-}, 120_000);
+});
 
 it("with nothing loaded, or a session the host has closed, it answers extension_runtime_unavailable and loads nothing", async () => {
 	await using host = await contextHost({ extension });
@@ -101,4 +101,4 @@ it("with nothing loaded, or a session the host has closed, it answers extension_
 		error: "extension_runtime_unavailable",
 	});
 	expect(await host.list("owner")).toEqual([]);
-}, 120_000);
+});
