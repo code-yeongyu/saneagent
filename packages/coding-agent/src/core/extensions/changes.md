@@ -1,3 +1,22 @@
+## 2026-11-30 - `pi.session` reserves and restores turn numbers (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `AdmitExternalMessageInput.start_turn_epoch`, admission kind `busy`, `SessionControlActions.reserveTurnsThrough(epoch)` and `restoreTurnEpoch(epoch)`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `pi.session.reserveTurnsThrough` and `pi.session.restoreTurnEpoch` forward to the bound session.
+
+### Why
+
+- oh-my-openagent#15871: the omo gateway, an extension, reserves turn ids for queued follow-ups and restores the session's issued ids after an engine restart.
+
+### Why an extension could not handle it
+
+- `pi.session` is the engine's own surface; the numbers live in the session's admission.
+
+### Expected merge conflict zones
+
+- LOW: the `session:` block of `loader.ts`'s API object.
+
 ## 2026-11-30 - Retiring an extension generation delivers its session_shutdown first (senpi#7785)
 
 ### What changed
