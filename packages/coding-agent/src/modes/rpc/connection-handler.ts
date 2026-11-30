@@ -103,6 +103,7 @@ import { runInRecordScope } from "../../core/turn-origin.ts";
 import { recordTurnOrigin } from "./delegated-drive-origin.ts";
 import { ConnectionRoles, DELEGATION_INCARNATION_STALE, roleConnection } from "./connection-roles.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
 	AUTO_TITLE_SESSIONS_CAPABILITY,
@@ -597,6 +598,20 @@ export function createRpcConnectionHandler(
 			...(details === undefined ? {} : { errorData: details }),
 		};
 	};
+
+	// `keepQueued` keeps the queue for the next turn: a Stop holds that turn and `clearQueue` empties the queue.
+	const keepQueuedConflict = (
+		id: string | undefined,
+		command: "abort" | "interrupt",
+		reason: "intent_stop" | "clear_queue",
+	): RpcResponse =>
+		error(
+			id,
+			command,
+			`keep_queued_conflict: keepQueued cannot be combined with ${reason === "intent_stop" ? 'intent "stop"' : "clearQueue"}`,
+			"keep_queued_conflict",
+			{ reason },
+		);
 
 	// Pending extension UI requests waiting for response
 	const uiRequestChanged = (change?: UiRequestChange): void => {
@@ -1397,6 +1412,7 @@ export function createRpcConnectionHandler(
 								EFFECT_LEDGER_CAPABILITY,
 								STEER_WHEN_IDLE_CAPABILITY,
 								CONTINUE_FROM_LEAF_CAPABILITY,
+								ABORT_KEEP_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
 								PROVIDER_ACCOUNT_TEST_CAPABILITY,
@@ -1547,6 +1563,8 @@ export function createRpcConnectionHandler(
 			}
 
 			case "abort":
+				if (command.keepQueued === true && (command.intent === "stop" || command.clearQueue === true))
+					return keepQueuedConflict(id, "abort", command.intent === "stop" ? "intent_stop" : "clear_queue");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1555,13 +1573,18 @@ export function createRpcConnectionHandler(
 					);
 				secretInputs.cancelAll();
 				return runAbort(effectContext(), command, () =>
-					(command.intent === "stop" ? session.stop() : session.abort()).catch((cause: unknown) => {
+					(command.intent === "stop"
+						? session.stop()
+						: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
+					).catch((cause: unknown) => {
 						// Report quiesce failures out of band; the answer never waits on them.
 						outputEvent({ type: "rpc_error", error: String(cause) });
 					}),
 				);
 
 			case "interrupt":
+				if (command.keepQueued === true && command.intent === "stop")
+					return keepQueuedConflict(id, "interrupt", "intent_stop");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1590,7 +1613,7 @@ export function createRpcConnectionHandler(
 						command.turnId,
 						() => {
 							ClientAdmissions.forSession(session).noteAbort(effectContext().by);
-							return session.abort();
+							return session.abort(command.keepQueued === true ? { keepQueued: true } : undefined);
 						},
 						command.background,
 					),
