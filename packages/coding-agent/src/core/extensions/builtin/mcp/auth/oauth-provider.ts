@@ -43,6 +43,11 @@ export interface McpOAuthProviderOptions {
 	redirectUrl?: string | URL;
 	/** This flow sends an authorize request: reuse only a stored registration naming `redirectUrl` (senpi#6327). */
 	requireRegisteredRedirect?: boolean;
+	/**
+	 * Background connects and health refresh (audit D-11): the provider only refreshes an existing grant. It never
+	 * registers a client, prepares an authorization or requests a token without a refresh token.
+	 */
+	refreshOnly?: boolean;
 	scopes?: string[];
 	clientId?: string;
 	/** Resolved `oauth.clientSecret`: sent to the token endpoint, never stored. */
@@ -128,6 +133,16 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	clientInformation(): OAuthClientInformationMixed | undefined {
+		// Without a refresh token the SDK would register a client or request a token; a refresh-only provider stops here.
+		if (this.#options.refreshOnly === true && this.#store.read()?.refreshToken === undefined) {
+			throw new OAuthFlowError(
+				"needs_auth",
+				`MCP server ${this.serverName} needs authentication; run /mcp auth ${this.serverName}.`,
+				{
+					serverName: this.serverName,
+				},
+			);
+		}
 		const selected = selectClient({
 			...this.#options,
 			serverName: this.serverName,

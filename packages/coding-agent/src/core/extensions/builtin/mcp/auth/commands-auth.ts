@@ -71,6 +71,7 @@ async function buildProvider(
 		onRedirect,
 		redirectUrl,
 		serverName: deps.serverName,
+		signIn: true,
 	});
 	if (plan.provider === undefined) {
 		throw new OAuthFlowError("headless", `MCP server ${deps.serverName} could not build an OAuth provider.`, {
