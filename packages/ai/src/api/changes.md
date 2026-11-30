@@ -1,3 +1,21 @@
+## 2026-11-30 - OpenAI completions replays Google tool-call signatures
+
+### What changed
+
+- `packages/ai/src/api/openai-completions.ts`: capture and replay `extra_content.google.thought_signature` on the same tool call, independently of `provider_specific_fields.thought_signature`.
+
+### Why
+
+- `packages/ai/src/api/openai-completions.ts`: Google-backed gateways can require the exact signature field they sent when continuing after a tool result.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-completions.ts`: the adapter owns both the incoming tool-call deltas and the outgoing tool-call serialization.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/api/openai-completions.ts`: tool-call delta capture and same-model signature replay.
+
 ## 2026-11-22 - OpenAI-family SSE reports transport activity (senpi#4608)
 
 ### What changed

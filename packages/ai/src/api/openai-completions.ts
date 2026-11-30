@@ -423,16 +423,38 @@ function parseLegacyEncryptedReasoningDetail(
 	}
 }
 
-/**
- * Replays a thought signature that an OpenAI-compatible proxy returned in a tool call's
- * `provider_specific_fields` (LiteLLM serving Gemini) on the same field, so the replayed call
- * keeps it even though its id is normalized. A legacy encrypted reasoning detail sharing the
- * `thoughtSignature` slot travels through `reasoning_details` instead.
- */
+// Keep the wire location in the existing opaque transcript slot without rewriting legacy signatures.
+function parseProxyGoogleThoughtSignature(signature: string | undefined) {
+	if (!signature?.startsWith("{")) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(signature);
+		if (isRecord(parsed) && typeof parsed.openAICompletionsGoogleThoughtSignature === "string") {
+			return {
+				google: parsed.openAICompletionsGoogleThoughtSignature,
+				providerSpecific: typeof parsed.providerSpecific === "string" ? parsed.providerSpecific : undefined,
+			};
+		}
+	} catch {
+		// A signature from older history may be opaque text rather than JSON.
+		return undefined;
+	}
+	return undefined;
+}
+
 function withProviderThoughtSignature<TCall extends ChatCompletionMessageToolCall>(
 	call: TCall,
 	thoughtSignature: string | undefined,
 ): TCall {
+	const googleSignature = parseProxyGoogleThoughtSignature(thoughtSignature);
+	if (googleSignature) {
+		return {
+			...call,
+			extra_content: { google: { thought_signature: googleSignature.google } },
+			...(googleSignature.providerSpecific === undefined
+				? {}
+				: { provider_specific_fields: { thought_signature: googleSignature.providerSpecific } }),
+		};
+	}
 	if (!thoughtSignature || parseLegacyEncryptedReasoningDetail(thoughtSignature) !== undefined) return call;
 	return { ...call, provider_specific_fields: { thought_signature: thoughtSignature } };
 }
@@ -673,6 +695,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				function?: { name?: string; arguments?: string };
 				custom?: { name?: string; input?: string };
 				provider_specific_fields?: { thought_signature?: unknown };
+				extra_content?: { google?: { thought_signature?: unknown } };
 			};
 
 			let textBlock: TextContent | null = null;
@@ -1002,8 +1025,26 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 								block.name = name;
 							}
 							const thoughtSignature = toolCall.provider_specific_fields?.thought_signature;
-							if (typeof thoughtSignature === "string" && thoughtSignature.length > 0) {
-								block.thoughtSignature = thoughtSignature;
+							const googleThoughtSignature = toolCall.extra_content?.google?.thought_signature;
+							const legacy =
+								typeof thoughtSignature === "string" && thoughtSignature ? thoughtSignature : undefined;
+							const google =
+								typeof googleThoughtSignature === "string" && googleThoughtSignature
+									? googleThoughtSignature
+									: undefined;
+							if (legacy !== undefined || google !== undefined) {
+								const previous = parseProxyGoogleThoughtSignature(block.thoughtSignature);
+								const googleSignature = google ?? previous?.google;
+								const providerSpecific =
+									legacy ?? (previous ? previous.providerSpecific : block.thoughtSignature);
+								if (googleSignature !== undefined) {
+									block.thoughtSignature = JSON.stringify({
+										openAICompletionsGoogleThoughtSignature: googleSignature,
+										providerSpecific,
+									});
+								} else {
+									block.thoughtSignature = providerSpecific;
+								}
 							}
 
 							let delta = "";
