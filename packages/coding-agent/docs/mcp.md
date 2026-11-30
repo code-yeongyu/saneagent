@@ -497,6 +497,20 @@ schema validation and compatibility conversion.
   its own; from another browser/machine, paste the final redirect URL with
   `/mcp auth-complete <name> <redirect-url>` in the same session, which closes
   the listener. An unused listener closes after 5 minutes.
+- **Discovery**: sign-in follows the `resource_metadata` URL of the server's
+  `401` challenge (seen while connecting, or asked for with one unauthenticated
+  request when nothing is recorded), then the well-known metadata URLs. A
+  server whose metadata names another resource (another origin, or a path that
+  does not contain the server's) is refused before any token is requested.
+  The metadata's `resource` is sent exactly as written.
+- **Scopes**: sign-in requests the challenge's `scope`, else the server's
+  `scopes_supported`, else `oauth.scopes`. When a tool call is refused with
+  `403 insufficient_scope`, the server is marked as needing sign-in and the
+  next `/mcp auth <name>` asks for the granted scopes plus the missing ones
+  (`client_credentials` servers re-run the grant instead).
+- A refresh that cannot reach the server's metadata keeps the sign-in and
+  retries on next use; tokens are discarded only when the server names another
+  authorization server.
 - `/mcp logout <name>` clears stored tokens.
 
 ## Troubleshooting
