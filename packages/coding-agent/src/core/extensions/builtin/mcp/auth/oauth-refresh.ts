@@ -29,7 +29,7 @@ export interface RefreshManagerOptions {
 	discover?: (serverUrl: string) => Promise<OAuthServerInfo>;
 }
 
-export function isTokenStale(record: McpStoredAuth | undefined, now: number): boolean {
+function isTokenStale(record: McpStoredAuth | undefined, now: number): boolean {
 	const token = record?.accessToken;
 	if (token === undefined || token.length === 0) return true;
 	if (record?.expiresAt === undefined) return false;

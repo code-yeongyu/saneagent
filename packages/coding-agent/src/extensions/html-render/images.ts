@@ -21,14 +21,14 @@ export class HtmlRenderImagesNotFoundError extends Error {
 	}
 }
 
-export class HtmlRenderImageTooLargeError extends Error {
+class HtmlRenderImageTooLargeError extends Error {
 	constructor(path: string, sizeBytes: number) {
 		super(`${path} is ${(sizeBytes / MIB).toFixed(1)} MiB; each local image must be at most 10 MiB.`);
 		this.name = "HtmlRenderImageTooLargeError";
 	}
 }
 
-export class HtmlRenderPageTooLargeError extends Error {
+class HtmlRenderPageTooLargeError extends Error {
 	constructor(sizeBytes: number) {
 		super(
 			`With its images inlined the page is ${(sizeBytes / MIB).toFixed(1)} MiB; the limit is 25 MiB. Use smaller images.`,

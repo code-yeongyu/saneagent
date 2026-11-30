@@ -150,8 +150,7 @@ it("retains the held wake count after a second unattended reopen", async () => {
 	await c.session.bindExtensions({ mode: "rpc", shutdownHandler: () => {} });
 	expect(c.faux.state.callCount).toBe(before);
 	expect(
-		c.sessionManager
-			.getEntries()
+		(await c.sessionManager.getEntries())
 			.filter((e) => e.type === "custom" && e.customType === "session-notice")
 			.map((e) => e.type === "custom" && e.data),
 	).toHaveLength(3);
@@ -172,13 +171,11 @@ it("retains the held wake count after a second unattended reopen", async () => {
 	expect(c.faux.state.callCount - before).toBe(1);
 	expect(c.session.holds).toEqual([]);
 	expect(
-		c.sessionManager
-			.getEntries()
-			.findLast(
-				(entry) =>
-					entry.type === "custom" &&
-					entry.customType === "session-hold" &&
-					(entry.data as { op?: string }).op === "release",
-			),
+		(await c.sessionManager.getEntries()).findLast(
+			(entry) =>
+				entry.type === "custom" &&
+				entry.customType === "session-hold" &&
+				(entry.data as { op?: string }).op === "release",
+		),
 	).toMatchObject({ data: { keys: ["unattended", "unattended:park"] } });
 });

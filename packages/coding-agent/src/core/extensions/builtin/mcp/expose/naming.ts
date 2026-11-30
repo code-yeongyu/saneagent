@@ -5,7 +5,7 @@ export interface McpToolNameEntry {
 	toolName: string;
 }
 
-export const MCP_TOOL_NAME_MAX_LENGTH = 64;
+const MCP_TOOL_NAME_MAX_LENGTH = 64;
 
 type WarnFn = (message: string) => void;
 

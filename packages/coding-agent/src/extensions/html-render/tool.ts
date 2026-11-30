@@ -171,18 +171,23 @@ export async function writeHtmlPage(
  * every show_html_page result, whether the standalone writer or a host route produced it, because the
  * session's transcript carries both.
  */
-function handHtmlPage(
+async function handHtmlPage(
 	toolCallId: string,
 	params: Static<typeof Params>,
 	ctx: ExtensionToolContext,
 	pending: PendingHandedPages,
 	result: ShowHtmlPageResult,
-): ShowHtmlPageResult {
+): Promise<ShowHtmlPageResult> {
 	const { details } = result;
 	// A hand (brain/hand split) has no session: the transcript its page joins is the brain's, which counts the page
 	// when the result arrives (`withHandPageBudget`, senpi#6921); here it is held to the per-page cap alone.
 	if (!details.imagesInlined || !ctx.issuedByModel || ctx.sessionManager === undefined) return result;
-	const { inlined, alreadyHanded } = reserveHandedPage(ctx.sessionManager, pending, toolCallId, details.html.length);
+	const { inlined, alreadyHanded } = await reserveHandedPage(
+		ctx.sessionManager,
+		pending,
+		toolCallId,
+		details.html.length,
+	);
 	if (inlined) return result;
 	const overBudget = overSessionBudgetText(alreadyHanded);
 	return {
@@ -215,13 +220,13 @@ const isShowHtmlPageDetails = (details: unknown): details is ShowHtmlPageDetails
  * handHtmlPage for a result a host route produced in another process: its params and details are checked
  * here, and a result of another shape is recorded as the host returned it.
  */
-export function handRoutedHtmlPage(
+export async function handRoutedHtmlPage(
 	toolCallId: string,
 	params: unknown,
 	ctx: ExtensionToolContext,
 	pending: PendingHandedPages,
 	result: Awaited<ReturnType<ToolDefinition["execute"]>>,
-): Awaited<ReturnType<ToolDefinition["execute"]>> {
+): Promise<Awaited<ReturnType<ToolDefinition["execute"]>>> {
 	const { details } = result;
 	if (!Check(Params, params) || !isShowHtmlPageDetails(details)) return result;
 	return handHtmlPage(toolCallId, params, ctx, pending, { ...result, details });

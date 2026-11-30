@@ -23,7 +23,7 @@ export async function sweepLedger(path: string): Promise<SweepOutcome[]> {
 
 /** Sweeps and removes every generation ledger left in a session's tool-child directory. */
 /** The file in a generation's directory naming the pid of the child that generation started. */
-export const GENERATION_CHILD_FILE = "child.pid";
+const GENERATION_CHILD_FILE = "child.pid";
 
 /** Records the child a generation started, so a later start can tell a live generation from a stale one. */
 export async function recordGenerationChild(dir: string, generation: number, pid: number): Promise<void> {

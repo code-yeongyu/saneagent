@@ -19,7 +19,7 @@ export interface WebViewReadinessPolicy {
 // of a cold runner); two bounded launches fit inside the eval cell's 60 s default budget.
 export const DEFAULT_READINESS: WebViewReadinessPolicy = { attachBoundMs: 20_000, launchAttempts: 2 };
 
-export const READINESS_URL = "about:blank";
+const READINESS_URL = "about:blank";
 
 export type ReadinessEvent =
 	| { readonly type: "ready"; readonly launch: number; readonly attachMs: number }

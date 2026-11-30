@@ -2,7 +2,7 @@ import picomatch from "picomatch";
 
 import type { TtsrScope, TtsrStreamSource, TtsrToolScope } from "./types.ts";
 
-export const ANY_TOOL_NAME = "*";
+const ANY_TOOL_NAME = "*";
 
 const PICOMATCH_OPTIONS = { dot: true };
 

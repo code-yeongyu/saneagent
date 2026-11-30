@@ -30,7 +30,7 @@ for (const enabled of [false, true]) {
 			);
 			expect(Object.getOwnPropertySymbols(copy)).toEqual([]);
 			const id = manager.appendOwnedMessage(message, { recoveryOwner: carrier });
-			const entry = manager.getEntry(id);
+			const entry = await manager.getEntry(id);
 			if (!entry) throw new Error("missing committed entry");
 			const file = manager.getSessionFile();
 			if (!file) throw new Error("missing transcript");

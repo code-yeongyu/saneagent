@@ -12,7 +12,7 @@ import {
 } from "./context-reduction-state.ts";
 import { estimateTotalTokens } from "./overflow-retry.ts";
 
-export function projectedReductionTokens(
+function projectedReductionTokens(
 	messages: AgentMessage[],
 	state: ContextReductionState,
 	unreducedMessages: AgentMessage[],

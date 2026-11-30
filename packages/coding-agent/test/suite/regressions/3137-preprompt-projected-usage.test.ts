@@ -80,7 +80,7 @@ async function setup(contextWindow = 400_000, outcome: "accept" | "fail" | "reje
 	});
 	const stale = answerWithUsage(contextWindow - 19_000);
 	harness.sessionManager.appendMessage(stale);
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	await harness.session.bindExtensions({});
 	return { harness, attempts, stale, oldId };
 }
@@ -103,7 +103,7 @@ function reportUsageOnProviderTurns(harness: Harness, inputs: number[]): void {
 	};
 }
 
-function addTail(harness: Harness, text = "extension note"): void {
+async function addTail(harness: Harness, text = "extension note"): Promise<void> {
 	harness.sessionManager.appendMessage({
 		role: "custom",
 		customType: "extension-note",
@@ -111,7 +111,7 @@ function addTail(harness: Harness, text = "extension note"): void {
 		display: false,
 		timestamp: Date.now(),
 	});
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("#3137: pre-prompt admission uses current projected context", () => {
@@ -119,7 +119,7 @@ describe("#3137: pre-prompt admission uses current projected context", () => {
 		// Given: an accepted checkpoint retains a tiny reply with old, over-limit usage.
 		const { harness, attempts } = await setup(window);
 		await harness.session.compact();
-		addTail(harness);
+		await addTail(harness);
 		harness.setResponses([answerWithUsage(1_000)]);
 
 		// When: a real prompt passes both pre-provider admission gates.
@@ -141,33 +141,31 @@ describe("#3137: pre-prompt admission uses current projected context", () => {
 		expect(attempts).toEqual(["manual"]);
 	});
 
-	it("reuses the admission projection while the invalidated-usage branch is unchanged", async () => {
+	it("projects the admission context from the branch structure without reading the session's bodies", async () => {
+		// senpi#3968: admission runs on every prompt, so it must not read the session file; it projects the branch's
+		// structure and measures the session's context in memory.
 		const { harness } = await setup();
 		await harness.session.compact();
-		addTail(harness);
+		await addTail(harness);
 		harness.setResponses([answerWithUsage(1_000)]);
-		const buildProjection = harness.sessionManager.buildSessionProjection.bind(harness.sessionManager);
-		const sampledBranches: ReturnType<typeof harness.sessionManager.getBranch>[] = [];
-		const projections = vi.spyOn(harness.sessionManager, "buildSessionProjection").mockImplementation(() => {
-			sampledBranches.push(harness.sessionManager.getBranch());
-			return buildProjection();
-		});
+		const projections = vi.spyOn(harness.sessionManager, "buildSessionProjection");
+		const contexts = vi.spyOn(harness.sessionManager, "buildSessionContext");
 
 		await harness.session.prompt("continue");
 
 		expect(harness.faux.getCallLog()).toHaveLength(1);
-		expect(projections).toHaveBeenCalled();
-		expect(new Set(sampledBranches).size).toBe(sampledBranches.length);
+		expect(projections).not.toHaveBeenCalled();
+		expect(contexts).not.toHaveBeenCalled();
 	});
 
 	it.each(["fail", "reject", "abort"] as const)("keeps old usage and refuses when compaction %ss", async (outcome) => {
 		const { harness } = await setup(400_000, outcome);
 		await expect(harness.session.compact()).rejects.toThrow();
-		expect(harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(false);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
 		expect(
 			estimateProjectedContextTokens(
-				harness.sessionManager.buildSessionProjection(),
-				harness.sessionManager.getBranch(),
+				await harness.sessionManager.buildSessionProjection(),
+				await harness.sessionManager.getBranch(),
 			).usageTokens,
 		).toBeGreaterThanOrEqual(381_000);
 		const callsBefore = harness.faux.getCallLog().length;
@@ -242,15 +240,17 @@ describe("#3137: pre-prompt admission uses current projected context", () => {
 	it("does not recompact usage invalidated by a context edit in the inline threshold check", async () => {
 		const { harness, attempts, oldId } = await setup();
 		const leafId = harness.sessionManager.getLeafId();
-		for (const entry of harness.sessionManager.getBranch()) {
+		for (const entry of await harness.sessionManager.getBranch()) {
 			if (entry.type === "message" && entry.id !== leafId) {
 				harness.sessionManager.appendContextEdit(entry.id, null);
 			}
 		}
 		expect(
-			harness.sessionManager.getBranch().some((entry) => entry.type === "context_edit" && entry.targetId === oldId),
+			(await harness.sessionManager.getBranch()).some(
+				(entry) => entry.type === "context_edit" && entry.targetId === oldId,
+			),
 		).toBe(true);
-		addTail(harness);
+		await addTail(harness);
 		harness.setResponses([answerWithUsage(1_000)]);
 
 		await harness.session.prompt("continue");
@@ -262,7 +262,7 @@ describe("#3137: pre-prompt admission uses current projected context", () => {
 	it("refuses truly oversized post-compaction custom content", async () => {
 		const { harness } = await setup();
 		await harness.session.compact();
-		addTail(harness, "large tail ".repeat(160_000));
+		await addTail(harness, "large tail ".repeat(160_000));
 
 		await expect(harness.session.prompt("continue")).rejects.toThrow(/compaction threshold/);
 
