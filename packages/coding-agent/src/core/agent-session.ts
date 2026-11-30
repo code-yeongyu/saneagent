@@ -3775,12 +3775,7 @@ export class AgentSession {
 		if (this._lifecycleBinding.controller.requiresHumanContinuation)
 			throw new Error("The previous run was interrupted. Human input or Resume is required before another turn.");
 		deferredTurnClaim?.resolve("started");
-		this._lifecycleBinding.prepareRun();
-		if (!this._isAgentRunActive) {
-			this.externalAdmission.beginTurn();
-			this._queuedInputAges.noteRunStarted();
-		}
-		this._isAgentRunActive = true;
+		this._beginAgentRun();
 		try {
 			onTurnAdmitted?.();
 			// A new turn admitted: arm the inactivity lease and the hard max-runtime cap.
@@ -9677,14 +9672,24 @@ export class AgentSession {
 		);
 	}
 
-	/** The kept queue starts a run with a prompt's run bookkeeping (`_promptAgent`), from the queue entries themselves. */
+	/** The kept queue starts a run as a prompt does (`_promptAgent`), from the queue entries themselves. */
 	private _runKeptQueue(): void {
-		this._lifecycleBinding.prepareRun();
-		this.externalAdmission.beginTurn();
-		this._queuedInputAges.noteRunStarted();
-		this._isAgentRunActive = true;
+		this._beginAgentRun();
 		this._deadlineTracker.arm();
 		this._drainJoinedInput();
+	}
+
+	/**
+	 * The run bookkeeping every run start shares; a run already active keeps its admission turn. The deadline is armed
+	 * by each caller once its turn is admitted (`_promptAgent` arms it after `onTurnAdmitted`).
+	 */
+	private _beginAgentRun(): void {
+		this._lifecycleBinding.prepareRun();
+		if (!this._isAgentRunActive) {
+			this.externalAdmission.beginTurn();
+			this._queuedInputAges.noteRunStarted();
+		}
+		this._isAgentRunActive = true;
 	}
 
 	async waitForIdle(): Promise<void> {
