@@ -354,7 +354,9 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
 	// A linked store is the owner's and never written: its account blocks live for this turn only.
-	const linkedStore = (await linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json"))) !== undefined;
+	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
+		(owner) => owner === undefined,
+	);
 	yield* runFailover({
 		accounts: pool.accounts,
 		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
@@ -410,7 +412,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		errorFromEvent: sdkFailure,
 		isVisibleDelta: visibleSdkMessage,
 		signal,
-		...(input.probe === true || linkedStore ? { persistBlocks: false } : {}),
+		persistBlocks: input.probe === true ? false : ownStore,
 		onFailover: ({ account, nextAccount, classification }) => {
 			if (input.probe === true) return;
 			emitProviderAccountsChanged(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID);
