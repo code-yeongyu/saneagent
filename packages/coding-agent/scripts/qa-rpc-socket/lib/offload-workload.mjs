@@ -32,7 +32,7 @@ function round(n) {
 	];
 }
 
-export function workload(n) {
+function workload(n) {
 	const one = round(n);
 	return [...one.slice(0, -1), ...round(n).slice(0, -1), one.at(-1)];
 }

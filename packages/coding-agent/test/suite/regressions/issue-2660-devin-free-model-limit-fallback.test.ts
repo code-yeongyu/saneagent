@@ -48,7 +48,7 @@ describe("senpi#2660: a model's free-tier limit moves the turn to the next model
 							timestamp: Date.now() - 2_000,
 						});
 					}
-					harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+					harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 				}
 				return originalStream(...args);
 			};

@@ -34,7 +34,7 @@ export interface BridgeServerOptions {
 	onCall: (request: BridgeHttpCallRequest) => Promise<unknown>;
 	onEmit: (event: BridgeHttpEmitEvent, signal: AbortSignal) => Promise<void>;
 	onCompletion: (request: BridgeHttpCompletionRequest) => Promise<unknown>;
-	/** Decides a kernel's kill-guard check (senpi#5349); needs no permission token, so it works in full-access mode. */
+	/** Decides a kernel's kill-guard check (senpi#5349): the session bearer token, but no permission token, so it works in full-access mode. */
 	onKillGuardCheck?: (request: unknown) => unknown;
 }
 
@@ -96,12 +96,9 @@ async function handleRequest(
 		sendJson(response, 404, { ok: false, error: transportError("not_found", "Bridge route was not found") });
 		return;
 	}
+	// Every route, the kernel shims' permission and kill-guard checks included, needs the session's bearer token.
 	const auth = parseBearerToken(request.headers.authorization);
-	if (
-		route !== "/permission_check" &&
-		route !== "/kill_guard_check" &&
-		(!auth || !verifyBridgeToken(token, auth).ok)
-	) {
+	if (!auth || !verifyBridgeToken(token, auth).ok) {
 		sendJson(response, 401, { ok: false, error: transportError("unauthorized", "Bridge authorization failed") });
 		return;
 	}

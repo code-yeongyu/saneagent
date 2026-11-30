@@ -12,7 +12,7 @@ export interface RunBudgetOptions {
 	readonly onExhausted: (event: RunBudgetEvent) => void;
 }
 
-export function runBudgetError(cellId: string, budgetSeconds: number): Error {
+function runBudgetError(cellId: string, budgetSeconds: number): Error {
 	const error = new Error(
 		`Eval cell ${cellId} exhausted its ${budgetSeconds}s run budget (own execution time; host tool calls excluded) and was killed.`,
 	);

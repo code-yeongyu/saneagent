@@ -7,7 +7,7 @@
  */
 import { ENGINE_TURN_START_ENTRY_TYPE, isUserDirectedTurn, resetsEngineTurnHistory } from "./engine-turn-limit.ts";
 import type { SessionHold } from "./engine-turn-hold.ts";
-import { SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/session-control-types.ts";
+import { SESSION_CONTROL_DELIVERY_TYPE, sessionControlSenderOf } from "./extensions/session-control-types.ts";
 import type { SessionEntry } from "./session-manager.ts";
 import { STOP_RESUME_CUSTOM_TYPE } from "./stop-resume-directive.ts";
 
@@ -41,6 +41,16 @@ function isProgress(entry: SessionEntry): boolean {
 	return (message.details as { interrupted?: unknown } | undefined)?.interrupted === undefined;
 }
 
+/**
+ * A delivery a person sent: a terminal command, or a client or connector sending for them. It starts a person's run,
+ * which a restart leaves held for that person; another agent's delivery starts an engine run (senpi#7768).
+ */
+function isPersonDelivery(entry: SessionEntry): boolean {
+	if (entry.type !== "custom_message" || entry.customType !== SESSION_CONTROL_DELIVERY_TYPE) return false;
+	const sender = sessionControlSenderOf(entry.details);
+	return sender?.kind === "command_line" || sender?.kind === "external";
+}
+
 /** A person's input or a peer delivery: what a session that keeps continuing after restarts never sends itself. */
 function isNewInput(entry: SessionEntry): boolean {
 	if (entry.type === "message") return entry.message.role === "user";
@@ -65,6 +75,7 @@ function restartVerdict(branch: readonly SessionEntry[]): RestartVerdict {
 		if (isRestartContinuation(entry)) continuations++;
 		else if (entry.type === "message" && entry.message.role === "user") engineStarted = false;
 		else if (entry.type === "custom_message" && isUserDirectedTurn(entry.customType)) engineStarted = false;
+		else if (isPersonDelivery(entry)) engineStarted = false;
 		else if (entry.type === "custom" && entry.customType === ENGINE_TURN_START_ENTRY_TYPE) engineStarted = true;
 	}
 	if (engineStarted !== true) return { continue: false };

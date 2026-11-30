@@ -89,7 +89,7 @@ function contextWithBranch(ctx: ExtensionContext, branch: SessionEntry[]): Exten
 		...ctx,
 		sessionManager: {
 			...ctx.sessionManager,
-			getBranch: () => branch,
+			getBranch: async () => branch,
 		},
 	} as ExtensionContext;
 }
@@ -135,7 +135,7 @@ describe("issue #447: goal continuation guardrails", () => {
 				false,
 			);
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("the live continuation was received")]);
 
 		await harness.session.prompt("make the next provider request");

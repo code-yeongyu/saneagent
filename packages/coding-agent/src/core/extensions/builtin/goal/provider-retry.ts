@@ -3,8 +3,8 @@ import { parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint"
 import { lastAssistantMessage } from "./last-assistant-message.ts";
 
 export const PROVIDER_RETRY_BASE_MS = 15_000;
-export const PROVIDER_RETRY_CAP_MS = 30 * 60_000;
-export const PROVIDER_RETRY_WAKE_CAP_MS = 6 * 60 * 60_000;
+const PROVIDER_RETRY_CAP_MS = 30 * 60_000;
+const PROVIDER_RETRY_WAKE_CAP_MS = 6 * 60 * 60_000;
 const WAKE_MARGIN_MS = 1_000;
 // setTimeout fires at once for any delay above a signed 32-bit millisecond count.
 const MAX_TIMER_DELAY_MS = 2_147_483_647;

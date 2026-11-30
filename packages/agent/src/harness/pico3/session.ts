@@ -60,7 +60,7 @@ import {
 const docKey = (ref: DocRef) => (ref.doc === "session" ? "session" : `${ref.doc}:${ref.conversationId}`);
 
 /** Remove matching elements from a tracked array IN PLACE (never `arr = arr.filter(...)` on a tracked doc). */
-export function removeWhere<T>(arr: T[], pred: (item: T) => boolean): void {
+function removeWhere<T>(arr: T[], pred: (item: T) => boolean): void {
 	for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i]!)) arr.splice(i, 1);
 }
 

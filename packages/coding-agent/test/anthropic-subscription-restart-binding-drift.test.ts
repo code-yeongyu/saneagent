@@ -12,6 +12,8 @@ import {
 
 // oh-my-openagent#7884: restart-binding fingerprint drift flattened the whole
 // conversation with a bare `options_changed`; the live path reattaches on the same drift.
+// The single-field drift outcomes (prompt, toolset, model, shared-root account, config-dir account) are owned by
+// anthropic-subscription-restored-security.test.ts; this file owns drift ordering and its interplay with other gates.
 
 const FINGERPRINT = { systemPromptHash: "prompt-v1", toolsetHash: "tools-v1" };
 
@@ -44,32 +46,6 @@ function input(overrides: Partial<ContinuityDecisionInput> = {}): ContinuityDeci
 }
 
 describe("claude-sdk-oauth restart binding drift (#7884)", () => {
-	it("reattaches with system_prompt_changed when only the prompt hash drifted", () => {
-		const decision = decideNativeContinuity(
-			input({ fingerprint: { systemPromptHash: "prompt-v2", toolsetHash: FINGERPRINT.toolsetHash } }),
-		);
-
-		expect(decision).toEqual({
-			kind: "reattach",
-			sdkSessionId: "sdk-1",
-			from: 2,
-			reason: "system_prompt_changed",
-		});
-	});
-
-	it("reattaches with toolset_changed when only the toolset hash drifted", () => {
-		const decision = decideNativeContinuity(
-			input({ fingerprint: { systemPromptHash: FINGERPRINT.systemPromptHash, toolsetHash: "tools-v2" } }),
-		);
-
-		expect(decision).toEqual({
-			kind: "reattach",
-			sdkSessionId: "sdk-1",
-			from: 2,
-			reason: "toolset_changed",
-		});
-	});
-
 	it("reports the prompt first when both fingerprint halves drifted", () => {
 		const decision = decideNativeContinuity(
 			input({ fingerprint: { systemPromptHash: "prompt-v2", toolsetHash: "tools-v2" } }),
@@ -112,31 +88,6 @@ describe("claude-sdk-oauth restart binding drift (#7884)", () => {
 
 		expect(decision.kind).not.toBe("flatten");
 		expect(decision.kind === "reattach" && decision.reason).not.toBe("system_prompt_changed");
-	});
-
-	it("still flattens fail-closed when the model drifts", () => {
-		expect(decideNativeContinuity(input({ modelId: "claude-sonnet-5" }))).toEqual({
-			kind: "flatten",
-			reason: "model_changed",
-		});
-	});
-
-	// senpi#1432: a failover to another account on a shared-root lane must not
-	// re-send the conversation; the binding path reattaches like the live path.
-	it("reattaches with account_changed when the account drifts on a shared-root lane", () => {
-		expect(decideNativeContinuity(input({ accountName: "secondary" }))).toEqual({
-			kind: "reattach",
-			sdkSessionId: "sdk-1",
-			from: 2,
-			reason: "account_changed",
-		});
-	});
-
-	it("flattens with cross_root_unsupported when the account drifts on the config-dir lane", () => {
-		expect(decideNativeContinuity(input({ accountName: "secondary", crossAccountResumeSupported: false }))).toEqual({
-			kind: "flatten",
-			reason: "cross_root_unsupported",
-		});
 	});
 
 	it("still flattens transcript_missing before any drift is considered", () => {

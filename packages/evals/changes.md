@@ -1,5 +1,23 @@
 # changes — evals
 
+## 2026-11-29 - The eval harness awaits session stats (senpi#3968)
+
+### What changed
+
+- `packages/evals/src/harness.ts`: `runPiCodingAgent` awaits `session.getSessionStats()`, which reads the session asynchronously.
+
+### Why
+
+- senpi#3968: session body reads became asynchronous, and `AgentSession.getSessionStats` with them.
+
+### Why an extension could not handle it
+
+- The harness calls the core `AgentSession` API directly.
+
+### Expected merge conflict zones
+
+- LOW: the stats read in `runPiCodingAgent`.
+
 ## 2026-10-10 - Test-run temporary storage has an owner (senpi#3064)
 
 ### What changed

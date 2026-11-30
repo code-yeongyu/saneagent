@@ -8,6 +8,7 @@ import {
 	decodeKittyPrintable,
 	decodePrintableKey,
 	Key,
+	type KeyId,
 	matchesKey,
 	parseKey,
 	setKittyProtocolActive,
@@ -38,53 +39,63 @@ function withEnvVars(vars: Record<string, string | undefined>, fn: () => void): 
 	run(0);
 }
 
+type MatchRow = readonly [sequence: string, keyId: KeyId, expected: boolean];
+type ParseRow = readonly [sequence: string, expected: string | undefined];
+
+function describeMatchRows(kittyActive: boolean, rows: readonly MatchRow[]): void {
+	for (const [sequence, keyId, expected] of rows) {
+		it(`${expected ? "matches" : "does not match"} ${keyId} for ${JSON.stringify(sequence)}`, () => {
+			setKittyProtocolActive(kittyActive);
+			try {
+				assert.strictEqual(matchesKey(sequence, keyId), expected);
+			} finally {
+				setKittyProtocolActive(false);
+			}
+		});
+	}
+}
+
+function describeParseRows(kittyActive: boolean, rows: readonly ParseRow[]): void {
+	for (const [sequence, expected] of rows) {
+		it(`parses ${JSON.stringify(sequence)} as ${String(expected)}`, () => {
+			setKittyProtocolActive(kittyActive);
+			try {
+				assert.strictEqual(parseKey(sequence), expected);
+			} finally {
+				setKittyProtocolActive(false);
+			}
+		});
+	}
+}
+
 describe("matchesKey", () => {
 	describe("Kitty protocol with alternate keys (non-Latin layouts)", () => {
-		// Kitty protocol flag 4 (Report alternate keys) sends:
-		// CSI codepoint:shifted:base ; modifier:event u
-		// Where base is the key in standard PC-101 layout
-
-		it("should match Ctrl+c when pressing Ctrl+С (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic 'с' = codepoint 1089, Latin 'c' = codepoint 99
-			// Format: CSI 1089::99;5u (codepoint::base;modifier with ctrl=4, +1=5)
-			const cyrillicCtrlC = "\x1b[1089::99;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlC, "ctrl+c"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should match Ctrl+d when pressing Ctrl+В (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic 'в' = codepoint 1074, Latin 'd' = codepoint 100
-			const cyrillicCtrlD = "\x1b[1074::100;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlD, "ctrl+d"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should match Ctrl+z when pressing Ctrl+Я (Cyrillic) with base layout key", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic 'я' = codepoint 1103, Latin 'z' = codepoint 122
-			const cyrillicCtrlZ = "\x1b[1103::122;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlZ, "ctrl+z"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should match Ctrl+Shift+p with base layout key", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic 'з' = codepoint 1079, Latin 'p' = codepoint 112
-			// ctrl=4, shift=1, +1 = 6
-			const cyrillicCtrlShiftP = "\x1b[1079::112;6u";
-			assert.strictEqual(matchesKey(cyrillicCtrlShiftP, "ctrl+shift+p"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should still match direct codepoint when no base layout key", () => {
-			setKittyProtocolActive(true);
-			// Latin ctrl+c without base layout key (terminal doesn't support flag 4)
-			const latinCtrlC = "\x1b[99;5u";
-			assert.strictEqual(matchesKey(latinCtrlC, "ctrl+c"), true);
-			setKittyProtocolActive(false);
-		});
+		// Kitty flag 4 (report alternate keys) sends CSI codepoint:shifted:base ; modifier:event u,
+		// where base is the key on the standard PC-101 layout (Cyrillic с=1089, в=1074, я=1103, з=1079).
+		describeMatchRows(true, [
+			["\x1b[1089::99;5u", "ctrl+c", true],
+			["\x1b[1074::100;5u", "ctrl+d", true],
+			["\x1b[1103::122;5u", "ctrl+z", true],
+			["\x1b[1079::112;6u", "ctrl+shift+p", true],
+			// Direct codepoint when the terminal does not report a base layout key
+			["\x1b[99;5u", "ctrl+c", true],
+			// Shifted key, event type (release), and the full shifted:base;modifier:event form
+			["\x1b[99:67:99;2u", "shift+c", true],
+			["\x1b[1089::99;5:3u", "ctrl+c", true],
+			["\x1b[1089:1057:99;6:2u", "ctrl+shift+c", true],
+			// Latin letters and symbols prefer the codepoint over a differing base layout (Dvorak)
+			["\x1b[107::118;5u", "ctrl+k", true],
+			["\x1b[107::118;5u", "ctrl+v", false],
+			["\x1b[47::91;5u", "ctrl+/", true],
+			["\x1b[47::91;5u", "ctrl+[", false],
+			// The base layout key never matches a different key or modifier set
+			["\x1b[1089::99;5u", "ctrl+d", false],
+			["\x1b[1089::99;5u", "ctrl+shift+c", false],
+			["\x1b[69;2u", "shift+e", true],
+			// Linefeed is shift+enter while the Kitty protocol is active
+			["\n", "shift+enter", true],
+			["\n", "enter", false],
+		]);
 
 		it("should match super-modified Kitty bindings, including combined modifiers", () => {
 			setKittyProtocolActive(true);
@@ -153,205 +164,95 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1b[57426u"), "delete");
 			setKittyProtocolActive(false);
 		});
-
-		it("should handle shifted key in format", () => {
-			setKittyProtocolActive(true);
-			// Format with shifted key: CSI codepoint:shifted:base;modifier u
-			// Latin 'c' with shifted 'C' (67) and base 'c' (99)
-			const shiftedKey = "\x1b[99:67:99;2u"; // shift modifier = 1, +1 = 2
-			assert.strictEqual(matchesKey(shiftedKey, "shift+c"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should handle event type in format", () => {
-			setKittyProtocolActive(true);
-			// Format with event type: CSI codepoint::base;modifier:event u
-			// Cyrillic ctrl+c release event (event type 3)
-			const releaseEvent = "\x1b[1089::99;5:3u";
-			assert.strictEqual(matchesKey(releaseEvent, "ctrl+c"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should handle full format with shifted key, base key, and event type", () => {
-			setKittyProtocolActive(true);
-			// Full format: CSI codepoint:shifted:base;modifier:event u
-			// Cyrillic 'С' (shifted) with base 'c', Ctrl+Shift pressed, repeat event
-			// Cyrillic 'с' = 1089, Cyrillic 'С' = 1057, Latin 'c' = 99
-			// ctrl=4, shift=1, +1 = 6, repeat event = 2
-			const fullFormat = "\x1b[1089:1057:99;6:2u";
-			assert.strictEqual(matchesKey(fullFormat, "ctrl+shift+c"), true);
-			setKittyProtocolActive(false);
-		});
-
-		it("should prefer codepoint for Latin letters even when base layout differs", () => {
-			setKittyProtocolActive(true);
-			// Dvorak Ctrl+K reports codepoint 'k' (107) and base layout 'v' (118)
-			const dvorakCtrlK = "\x1b[107::118;5u";
-			assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+k"), true);
-			assert.strictEqual(matchesKey(dvorakCtrlK, "ctrl+v"), false);
-			setKittyProtocolActive(false);
-		});
-
-		it("should prefer codepoint for symbol keys even when base layout differs", () => {
-			setKittyProtocolActive(true);
-			// Dvorak Ctrl+/ reports codepoint '/' (47) and base layout '[' (91)
-			const dvorakCtrlSlash = "\x1b[47::91;5u";
-			assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+/"), true);
-			assert.strictEqual(matchesKey(dvorakCtrlSlash, "ctrl+["), false);
-			setKittyProtocolActive(false);
-		});
-
-		it("should not match wrong key even with base layout", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic ctrl+с with base 'c' should NOT match ctrl+d
-			const cyrillicCtrlC = "\x1b[1089::99;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlC, "ctrl+d"), false);
-			setKittyProtocolActive(false);
-		});
-
-		it("should not match wrong modifiers even with base layout", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic ctrl+с should NOT match ctrl+shift+c
-			const cyrillicCtrlC = "\x1b[1089::99;5u";
-			assert.strictEqual(matchesKey(cyrillicCtrlC, "ctrl+shift+c"), false);
-			setKittyProtocolActive(false);
-		});
 	});
 
 	describe("modifyOtherKeys matching", () => {
-		it("should match xterm modifyOtherKeys Ctrl+c", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;99~", "ctrl+c"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;99~"), "ctrl+c");
-		});
-
-		it("should match xterm modifyOtherKeys Ctrl+d", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;100~", "ctrl+d"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;100~"), "ctrl+d");
-		});
-
-		it("should match xterm modifyOtherKeys Ctrl+z", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;122~", "ctrl+z"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;122~"), "ctrl+z");
-		});
-
-		it("should match xterm modifyOtherKeys Enter variants", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;13~", "ctrl+enter"), true);
-			assert.strictEqual(matchesKey("\x1b[27;2;13~", "shift+enter"), true);
-			assert.strictEqual(matchesKey("\x1b[27;3;13~", "alt+enter"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;13~"), "ctrl+enter");
-			assert.strictEqual(parseKey("\x1b[27;2;13~"), "shift+enter");
-			assert.strictEqual(parseKey("\x1b[27;3;13~"), "alt+enter");
-		});
-
-		it("should match xterm modifyOtherKeys Tab variants", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;2;9~", "shift+tab"), true);
-			assert.strictEqual(matchesKey("\x1b[27;5;9~", "ctrl+tab"), true);
-			assert.strictEqual(matchesKey("\x1b[27;3;9~", "alt+tab"), true);
-			assert.strictEqual(parseKey("\x1b[27;2;9~"), "shift+tab");
-			assert.strictEqual(parseKey("\x1b[27;5;9~"), "ctrl+tab");
-			assert.strictEqual(parseKey("\x1b[27;3;9~"), "alt+tab");
-		});
-
-		it("should match xterm modifyOtherKeys Backspace variants", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;1;127~", "backspace"), true);
-			assert.strictEqual(matchesKey("\x1b[27;5;127~", "ctrl+backspace"), true);
-			assert.strictEqual(matchesKey("\x1b[27;3;127~", "alt+backspace"), true);
-			assert.strictEqual(parseKey("\x1b[27;1;127~"), "backspace");
-			assert.strictEqual(parseKey("\x1b[27;5;127~"), "ctrl+backspace");
-			assert.strictEqual(parseKey("\x1b[27;3;127~"), "alt+backspace");
-		});
-
-		it("should match xterm modifyOtherKeys Escape", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;1;27~", "escape"), true);
-			assert.strictEqual(parseKey("\x1b[27;1;27~"), "escape");
-		});
-
-		it("should match xterm modifyOtherKeys Space variants", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;1;32~", "space"), true);
-			assert.strictEqual(matchesKey("\x1b[27;5;32~", "ctrl+space"), true);
-			assert.strictEqual(parseKey("\x1b[27;1;32~"), "space");
-			assert.strictEqual(parseKey("\x1b[27;5;32~"), "ctrl+space");
-		});
-
-		it("should match xterm modifyOtherKeys symbol combos", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;47~", "ctrl+/"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;47~"), "ctrl+/");
-		});
-
-		it("should match xterm modifyOtherKeys digit combos", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;5;49~", "ctrl+1"), true);
-			assert.strictEqual(matchesKey("\x1b[27;2;49~", "shift+1"), true);
-			assert.strictEqual(parseKey("\x1b[27;5;49~"), "ctrl+1");
-			assert.strictEqual(parseKey("\x1b[27;2;49~"), "shift+1");
-		});
-
-		it("should match xterm modifyOtherKeys shifted uppercase letters", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;2;69~", "shift+e"), true);
-			assert.strictEqual(matchesKey("\x1b[27;6;69~", "ctrl+shift+e"), true);
-			assert.strictEqual(parseKey("\x1b[27;2;69~"), "shift+e");
-			assert.strictEqual(parseKey("\x1b[27;6;69~"), "shift+ctrl+e");
-		});
-
-		it("should match Ctrl+Alt+letter via CSI-u when kitty inactive", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[104;7u", "ctrl+alt+h"), true);
-			assert.strictEqual(parseKey("\x1b[104;7u"), "ctrl+alt+h");
-		});
-
-		it("should match Ctrl+Alt+letter via xterm modifyOtherKeys", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x1b[27;7;104~", "ctrl+alt+h"), true);
-			assert.strictEqual(parseKey("\x1b[27;7;104~"), "ctrl+alt+h");
-		});
+		describeMatchRows(false, [
+			["\x1b[27;5;99~", "ctrl+c", true],
+			["\x1b[27;5;100~", "ctrl+d", true],
+			["\x1b[27;5;122~", "ctrl+z", true],
+			["\x1b[27;5;13~", "ctrl+enter", true],
+			["\x1b[27;2;13~", "shift+enter", true],
+			["\x1b[27;3;13~", "alt+enter", true],
+			["\x1b[27;2;9~", "shift+tab", true],
+			["\x1b[27;5;9~", "ctrl+tab", true],
+			["\x1b[27;3;9~", "alt+tab", true],
+			["\x1b[27;1;127~", "backspace", true],
+			["\x1b[27;5;127~", "ctrl+backspace", true],
+			["\x1b[27;3;127~", "alt+backspace", true],
+			["\x1b[27;1;27~", "escape", true],
+			["\x1b[27;1;32~", "space", true],
+			["\x1b[27;5;32~", "ctrl+space", true],
+			["\x1b[27;5;47~", "ctrl+/", true],
+			["\x1b[27;5;49~", "ctrl+1", true],
+			["\x1b[27;2;49~", "shift+1", true],
+			["\x1b[27;2;69~", "shift+e", true],
+			["\x1b[27;6;69~", "ctrl+shift+e", true],
+			// Ctrl+Alt+letter via CSI-u while Kitty is inactive, and via modifyOtherKeys
+			["\x1b[104;7u", "ctrl+alt+h", true],
+			["\x1b[27;7;104~", "ctrl+alt+h", true],
+		]);
+		describeParseRows(false, [
+			["\x1b[27;5;99~", "ctrl+c"],
+			["\x1b[27;5;100~", "ctrl+d"],
+			["\x1b[27;5;122~", "ctrl+z"],
+			["\x1b[27;5;13~", "ctrl+enter"],
+			["\x1b[27;2;13~", "shift+enter"],
+			["\x1b[27;3;13~", "alt+enter"],
+			["\x1b[27;2;9~", "shift+tab"],
+			["\x1b[27;5;9~", "ctrl+tab"],
+			["\x1b[27;3;9~", "alt+tab"],
+			["\x1b[27;1;127~", "backspace"],
+			["\x1b[27;5;127~", "ctrl+backspace"],
+			["\x1b[27;3;127~", "alt+backspace"],
+			["\x1b[27;1;27~", "escape"],
+			["\x1b[27;1;32~", "space"],
+			["\x1b[27;5;32~", "ctrl+space"],
+			["\x1b[27;5;47~", "ctrl+/"],
+			["\x1b[27;5;49~", "ctrl+1"],
+			["\x1b[27;2;49~", "shift+1"],
+			["\x1b[27;2;69~", "shift+e"],
+			["\x1b[27;6;69~", "shift+ctrl+e"],
+			["\x1b[104;7u", "ctrl+alt+h"],
+			["\x1b[27;7;104~", "ctrl+alt+h"],
+		]);
 	});
 
 	describe("Legacy key matching", () => {
-		it("should match legacy Ctrl+c", () => {
-			setKittyProtocolActive(false);
-			// Ctrl+c sends ASCII 3 (ETX)
-			assert.strictEqual(matchesKey("\x03", "ctrl+c"), true);
-		});
-
-		it("should match legacy Ctrl+d", () => {
-			setKittyProtocolActive(false);
-			// Ctrl+d sends ASCII 4 (EOT)
-			assert.strictEqual(matchesKey("\x04", "ctrl+d"), true);
-		});
-
-		it("should match escape key", () => {
-			assert.strictEqual(matchesKey("\x1b", "escape"), true);
-		});
-
-		it("should match legacy linefeed as enter", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\n", "enter"), true);
-			assert.strictEqual(parseKey("\n"), "enter");
-		});
-
-		it("should treat linefeed as shift+enter when kitty active", () => {
-			setKittyProtocolActive(true);
-			assert.strictEqual(matchesKey("\n", "shift+enter"), true);
-			assert.strictEqual(matchesKey("\n", "enter"), false);
-			assert.strictEqual(parseKey("\n"), "shift+enter");
-			setKittyProtocolActive(false);
-		});
-
-		it("should parse ctrl+space", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(matchesKey("\x00", "ctrl+space"), true);
-			assert.strictEqual(parseKey("\x00"), "ctrl+space");
-		});
+		describeMatchRows(false, [
+			// Legacy control bytes: Ctrl+c is ETX (3), Ctrl+d is EOT (4)
+			["\x03", "ctrl+c", true],
+			["\x04", "ctrl+d", true],
+			["\x1b", "escape", true],
+			["\n", "enter", true],
+			["\x00", "ctrl+space", true],
+			["1", "1", true],
+			["\x1b[A", "up", true],
+			["\x1b[B", "down", true],
+			["\x1b[C", "right", true],
+			["\x1b[D", "left", true],
+			["\x1bOA", "up", true],
+			["\x1bOB", "down", true],
+			["\x1bOC", "right", true],
+			["\x1bOD", "left", true],
+			["\x1bOH", "home", true],
+			["\x1bOF", "end", true],
+			["\x1b[1;5H", "ctrl+home", true],
+			["\x1b[1;5F", "ctrl+end", true],
+			["\x1b[5;5~", "ctrl+pageUp", true],
+			["\x1b[6;5~", "ctrl+pageDown", true],
+			["\x1bOP", "f1", true],
+			["\x1b[24~", "f12", true],
+			["\x1b[E", "clear", true],
+			["\x1bp", "alt+up", true],
+			["\x1bp", "up", false],
+			// rxvt modifier sequences
+			["\x1b[a", "shift+up", true],
+			["\x1bOa", "ctrl+up", true],
+			["\x1b[2$", "shift+insert", true],
+			["\x1b[2^", "ctrl+insert", true],
+			["\x1b[7$", "shift+home", true],
+		]);
 
 		it("should match legacy Ctrl+symbol", () => {
 			setKittyProtocolActive(false);
@@ -483,52 +384,6 @@ describe("matchesKey", () => {
 			assert.strictEqual(parseKey("\x1by"), "alt+y");
 			setKittyProtocolActive(false);
 		});
-
-		it("should match arrow keys", () => {
-			assert.strictEqual(matchesKey("\x1b[A", "up"), true);
-			assert.strictEqual(matchesKey("\x1b[B", "down"), true);
-			assert.strictEqual(matchesKey("\x1b[C", "right"), true);
-			assert.strictEqual(matchesKey("\x1b[D", "left"), true);
-		});
-
-		it("should match SS3 arrows and home/end", () => {
-			assert.strictEqual(matchesKey("\x1bOA", "up"), true);
-			assert.strictEqual(matchesKey("\x1bOB", "down"), true);
-			assert.strictEqual(matchesKey("\x1bOC", "right"), true);
-			assert.strictEqual(matchesKey("\x1bOD", "left"), true);
-			assert.strictEqual(matchesKey("\x1bOH", "home"), true);
-			assert.strictEqual(matchesKey("\x1bOF", "end"), true);
-		});
-
-		it("should match xterm Ctrl-modified viewport navigation", () => {
-			assert.strictEqual(matchesKey("\x1b[1;5H", "ctrl+home"), true);
-			assert.strictEqual(matchesKey("\x1b[1;5F", "ctrl+end"), true);
-			assert.strictEqual(matchesKey("\x1b[5;5~", "ctrl+pageUp"), true);
-			assert.strictEqual(matchesKey("\x1b[6;5~", "ctrl+pageDown"), true);
-			assert.strictEqual(parseKey("\x1b[1;5H"), "ctrl+home");
-			assert.strictEqual(parseKey("\x1b[1;5F"), "ctrl+end");
-			assert.strictEqual(parseKey("\x1b[5;5~"), "ctrl+pageUp");
-			assert.strictEqual(parseKey("\x1b[6;5~"), "ctrl+pageDown");
-		});
-
-		it("should match legacy function keys and clear", () => {
-			assert.strictEqual(matchesKey("\x1bOP", "f1"), true);
-			assert.strictEqual(matchesKey("\x1b[24~", "f12"), true);
-			assert.strictEqual(matchesKey("\x1b[E", "clear"), true);
-		});
-
-		it("should match alt+arrows", () => {
-			assert.strictEqual(matchesKey("\x1bp", "alt+up"), true);
-			assert.strictEqual(matchesKey("\x1bp", "up"), false);
-		});
-
-		it("should match rxvt modifier sequences", () => {
-			assert.strictEqual(matchesKey("\x1b[a", "shift+up"), true);
-			assert.strictEqual(matchesKey("\x1bOa", "ctrl+up"), true);
-			assert.strictEqual(matchesKey("\x1b[2$", "shift+insert"), true);
-			assert.strictEqual(matchesKey("\x1b[2^", "ctrl+insert"), true);
-			assert.strictEqual(matchesKey("\x1b[7$", "shift+home"), true);
-		});
 	});
 });
 
@@ -559,95 +414,51 @@ describe("decodePrintableKey", () => {
 
 describe("parseKey", () => {
 	describe("Kitty protocol with alternate keys", () => {
-		it("should return Latin key name when base layout key is present", () => {
-			setKittyProtocolActive(true);
-			// Cyrillic ctrl+с with base layout 'c'
-			const cyrillicCtrlC = "\x1b[1089::99;5u";
-			assert.strictEqual(parseKey(cyrillicCtrlC), "ctrl+c");
-			setKittyProtocolActive(false);
-		});
-
-		it("should prefer codepoint for Latin letters when base layout differs", () => {
-			setKittyProtocolActive(true);
-			// Dvorak Ctrl+K reports codepoint 'k' (107) and base layout 'v' (118)
-			const dvorakCtrlK = "\x1b[107::118;5u";
-			assert.strictEqual(parseKey(dvorakCtrlK), "ctrl+k");
-			setKittyProtocolActive(false);
-		});
-
-		it("should prefer codepoint for symbol keys when base layout differs", () => {
-			setKittyProtocolActive(true);
-			// Dvorak Ctrl+/ reports codepoint '/' (47) and base layout '[' (91)
-			const dvorakCtrlSlash = "\x1b[47::91;5u";
-			assert.strictEqual(parseKey(dvorakCtrlSlash), "ctrl+/");
-			setKittyProtocolActive(false);
-		});
-
-		it("should return key name from codepoint when no base layout", () => {
-			setKittyProtocolActive(true);
-			const latinCtrlC = "\x1b[99;5u";
-			assert.strictEqual(parseKey(latinCtrlC), "ctrl+c");
-			setKittyProtocolActive(false);
-		});
-
-		it("should parse shifted uppercase CSI-u letters as shift+letter", () => {
-			setKittyProtocolActive(true);
-			assert.strictEqual(matchesKey("\x1b[69;2u", "shift+e"), true);
-			assert.strictEqual(parseKey("\x1b[69;2u"), "shift+e");
-			setKittyProtocolActive(false);
-		});
-
-		it("should ignore Kitty CSI-u with unsupported modifiers", () => {
-			setKittyProtocolActive(true);
-			assert.strictEqual(parseKey("\x1b[99;17u"), undefined);
-			setKittyProtocolActive(false);
-		});
+		describeParseRows(true, [
+			// Cyrillic ctrl+с with base layout 'c' reports the Latin key name
+			["\x1b[1089::99;5u", "ctrl+c"],
+			// Dvorak: Latin letters and symbols prefer the codepoint over the base layout
+			["\x1b[107::118;5u", "ctrl+k"],
+			["\x1b[47::91;5u", "ctrl+/"],
+			["\x1b[99;5u", "ctrl+c"],
+			["\x1b[69;2u", "shift+e"],
+			// Unsupported modifiers are ignored
+			["\x1b[99;17u", undefined],
+			["\n", "shift+enter"],
+		]);
 	});
 
 	describe("Legacy key parsing", () => {
-		it("should parse legacy Ctrl+letter", () => {
-			setKittyProtocolActive(false);
-			assert.strictEqual(parseKey("\x03"), "ctrl+c");
-			assert.strictEqual(parseKey("\x04"), "ctrl+d");
-		});
-
-		it("should parse special keys", () => {
-			assert.strictEqual(parseKey("\x1b"), "escape");
-			assert.strictEqual(parseKey("\t"), "tab");
-			assert.strictEqual(parseKey("\r"), "enter");
-			assert.strictEqual(parseKey("\n"), "enter");
-			assert.strictEqual(parseKey("\x00"), "ctrl+space");
-			assert.strictEqual(parseKey(" "), "space");
-			assert.strictEqual(parseKey("1"), "1");
-			assert.strictEqual(matchesKey("1", "1"), true);
-		});
-
-		it("should parse arrow keys", () => {
-			assert.strictEqual(parseKey("\x1b[A"), "up");
-			assert.strictEqual(parseKey("\x1b[B"), "down");
-			assert.strictEqual(parseKey("\x1b[C"), "right");
-			assert.strictEqual(parseKey("\x1b[D"), "left");
-		});
-
-		it("should parse SS3 arrows and home/end", () => {
-			assert.strictEqual(parseKey("\x1bOA"), "up");
-			assert.strictEqual(parseKey("\x1bOB"), "down");
-			assert.strictEqual(parseKey("\x1bOC"), "right");
-			assert.strictEqual(parseKey("\x1bOD"), "left");
-			assert.strictEqual(parseKey("\x1bOH"), "home");
-			assert.strictEqual(parseKey("\x1bOF"), "end");
-		});
-
-		it("should parse legacy function and modifier sequences", () => {
-			assert.strictEqual(parseKey("\x1bOP"), "f1");
-			assert.strictEqual(parseKey("\x1b[24~"), "f12");
-			assert.strictEqual(parseKey("\x1b[E"), "clear");
-			assert.strictEqual(parseKey("\x1b[2^"), "ctrl+insert");
-			assert.strictEqual(parseKey("\x1bp"), "alt+up");
-		});
-
-		it("should parse double bracket pageUp", () => {
-			assert.strictEqual(parseKey("\x1b[[5~"), "pageUp");
-		});
+		describeParseRows(false, [
+			["\x03", "ctrl+c"],
+			["\x04", "ctrl+d"],
+			["\x1b", "escape"],
+			["\t", "tab"],
+			["\r", "enter"],
+			["\n", "enter"],
+			["\x00", "ctrl+space"],
+			[" ", "space"],
+			["1", "1"],
+			["\x1b[A", "up"],
+			["\x1b[B", "down"],
+			["\x1b[C", "right"],
+			["\x1b[D", "left"],
+			["\x1bOA", "up"],
+			["\x1bOB", "down"],
+			["\x1bOC", "right"],
+			["\x1bOD", "left"],
+			["\x1bOH", "home"],
+			["\x1bOF", "end"],
+			["\x1b[1;5H", "ctrl+home"],
+			["\x1b[1;5F", "ctrl+end"],
+			["\x1b[5;5~", "ctrl+pageUp"],
+			["\x1b[6;5~", "ctrl+pageDown"],
+			["\x1bOP", "f1"],
+			["\x1b[24~", "f12"],
+			["\x1b[E", "clear"],
+			["\x1b[2^", "ctrl+insert"],
+			["\x1bp", "alt+up"],
+			["\x1b[[5~", "pageUp"],
+		]);
 	});
 });

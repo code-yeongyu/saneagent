@@ -14,7 +14,10 @@ describe("InteractiveMode.showHighReasoningWarning", () => {
 		initTheme("dark");
 	});
 
-	test("renders a scary warning box naming the model+level and urging ultrabrain", () => {
+	test.each([
+		["gpt-5.6-sol", "xhigh"],
+		["openai/gpt-5.6-sol-pro", "max"],
+	] as const)("renders a scary warning box naming %s at %s and urging ultrabrain", (modelId, thinkingLevel) => {
 		const fakeThis = {
 			chatContainer: new Container(),
 			toolOutputExpanded: false,
@@ -26,9 +29,9 @@ describe("InteractiveMode.showHighReasoningWarning", () => {
 
 		const event = {
 			type: "high_reasoning_warning",
-			modelId: "gpt-5.6-sol",
+			modelId,
 			provider: "openai",
-			thinkingLevel: "xhigh",
+			thinkingLevel,
 		} as Extract<AgentSessionEvent, { type: "high_reasoning_warning" }>;
 
 		(
@@ -38,34 +41,10 @@ describe("InteractiveMode.showHighReasoningWarning", () => {
 		expect(fakeThis.chatContainer.children).toHaveLength(2);
 		const rendered = stripAnsi(renderAll(fakeThis.chatContainer));
 		expect(rendered).toMatch(/WARNING/i);
-		expect(rendered).toContain("gpt-5.6-sol");
-		expect(rendered).toContain("xhigh");
+		expect(rendered).toContain(modelId);
+		expect(rendered).toContain(thinkingLevel);
 		expect(rendered).toMatch(/ultrabrain/i);
 		expect(rendered).toMatch(/responsibilit/i);
 		expect(rendered).toMatch(/stop|loop/i);
-	});
-
-	test("reflects the max level for a sol variant when max is selected", () => {
-		const fakeThis = {
-			chatContainer: new Container(),
-			toolOutputExpanded: false,
-			ui: { requestRender: vi.fn() },
-			showNoticeBox(spec: unknown): void {
-				(InteractiveMode as any).prototype.showNoticeBox.call(fakeThis, spec);
-			},
-		};
-		const event = {
-			type: "high_reasoning_warning",
-			modelId: "openai/gpt-5.6-sol-pro",
-			provider: "openai",
-			thinkingLevel: "max",
-		} as Extract<AgentSessionEvent, { type: "high_reasoning_warning" }>;
-
-		(
-			InteractiveMode as unknown as { prototype: { showHighReasoningWarning(this: unknown, event: unknown): void } }
-		).prototype.showHighReasoningWarning.call(fakeThis, event);
-
-		expect(stripAnsi(renderAll(fakeThis.chatContainer))).toContain("max");
-		expect(stripAnsi(renderAll(fakeThis.chatContainer))).toContain("openai/gpt-5.6-sol-pro");
 	});
 });

@@ -80,7 +80,7 @@ describe("Given a warm speculative summary and idle-time message appends", () =>
 		// history that no longer exists in the branch it would be applied to.
 		harness.sessionManager.appendCompaction(
 			"a different summary already committed by another route",
-			harness.sessionManager.getBranch()[0].id,
+			(await harness.sessionManager.getBranch())[0].id,
 			1_000,
 		);
 		// A compaction record as the branch tip makes prepareCompaction bail, so the
@@ -108,7 +108,7 @@ describe("Given a warm speculative summary and idle-time message appends", () =>
 });
 
 describe("Given a session that has already been compacted once", () => {
-	it("Then a warm summary whose new anchor precedes the existing compaction record stays valid", () => {
+	it("Then a warm summary whose new anchor precedes the existing compaction record stays valid", async () => {
 		// Given: compaction records are appended AFTER the entries they summarize, so an
 		// existing boundary sits later in the branch than the next cut point.
 		const sessionManager = SessionManager.inMemory();
@@ -116,11 +116,11 @@ describe("Given a session that has already been compacted once", () => {
 		sessionManager.appendMessage(userEntry("e1", 2));
 		sessionManager.appendMessage(userEntry("e2", 3));
 		sessionManager.appendMessage(userEntry("e3", 4));
-		const beforeCompaction = sessionManager.getBranch();
+		const beforeCompaction = await sessionManager.getBranch();
 		sessionManager.appendCompaction("summary from the first compaction", beforeCompaction[1].id, 1_000);
 		sessionManager.appendMessage(userEntry("kept after the boundary", 5));
 
-		const branch = sessionManager.getBranch();
+		const branch = await sessionManager.getBranch();
 		const anchorId = branch[3].id;
 		const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
 		expect(compactionIndex).toBeGreaterThan(3);
@@ -131,21 +131,21 @@ describe("Given a session that has already been compacted once", () => {
 
 		// Then: the warm summary must remain applicable.
 		expect(warmAnchor).toBeDefined();
-		expect(warmAnchor && isWarmSummaryAnchorValid(warmAnchor, sessionManager.getBranch())).toBe(true);
+		expect(warmAnchor && isWarmSummaryAnchorValid(warmAnchor, await sessionManager.getBranch())).toBe(true);
 	});
 
-	it("Then a newly landed compaction boundary still invalidates the warm summary", () => {
+	it("Then a newly landed compaction boundary still invalidates the warm summary", async () => {
 		const sessionManager = SessionManager.inMemory();
 		sessionManager.appendMessage(userEntry("e0", 1));
 		sessionManager.appendMessage(userEntry("e1", 2));
 		sessionManager.appendMessage(userEntry("e2", 3));
-		const snapshotBranch = sessionManager.getBranch();
+		const snapshotBranch = await sessionManager.getBranch();
 		const anchorId = snapshotBranch[2].id;
 
 		const warmAnchor = createWarmAnchorSnapshot(anchorId, snapshotBranch);
 		sessionManager.appendCompaction("a boundary that landed after the snapshot", snapshotBranch[1].id, 1_000);
 
 		expect(warmAnchor).toBeDefined();
-		expect(warmAnchor && isWarmSummaryAnchorValid(warmAnchor, sessionManager.getBranch())).toBe(false);
+		expect(warmAnchor && isWarmSummaryAnchorValid(warmAnchor, await sessionManager.getBranch())).toBe(false);
 	});
 });
