@@ -27,6 +27,8 @@ import {
 import {
 	grantForFlow,
 	registrationForFlow,
+	usesStagedRegistration,
+	withoutStagedFlowCredentials,
 	withPromotedRegistration,
 	withRegistration,
 } from "./registered-redirect.ts";
@@ -57,6 +59,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	#resource: string | undefined;
 	#presentedGrant: McpStoredAuth | undefined;
 	#selectedClient: McpClientRegistration | undefined;
+	#codeVerifier: string | undefined;
 
 	constructor(options: McpOAuthProviderOptions) {
 		this.#options = options;
@@ -208,12 +211,17 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		this.#logFingerprint("saveTokens", tokens.access_token);
 	}
 
+	// The verifier belongs to the flow that sent the authorize request (senpi#7827). Every connect that meets a
+	// token-less 401 starts an authorization too, so a shared slot was overwritten under an in-flight sign-in; only a
+	// flow that can redeem a code records its verifier, and it redeems with its own.
 	async saveCodeVerifier(codeVerifier: string): Promise<void> {
+		this.#codeVerifier = codeVerifier;
+		if (this.#options.requireRegisteredRedirect !== true) return;
 		await this.#store.update((current) => ({ ...(current ?? {}), codeVerifier }));
 	}
 
 	codeVerifier(): string {
-		const verifier = this.#store.read()?.codeVerifier;
+		const verifier = this.#codeVerifier ?? this.#store.read()?.codeVerifier;
 		if (verifier === undefined || verifier.length === 0) {
 			throw new OAuthFlowError("no_verifier", `Missing PKCE code verifier for MCP server ${this.serverName}`, {
 				serverName: this.serverName,
@@ -235,6 +243,14 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
+		if (scope === "all" || scope === "verifier") this.#codeVerifier = undefined;
+		if (
+			(scope === "all" || scope === "client" || scope === "tokens") &&
+			usesStagedRegistration(this.#store.read(), this.#options)
+		) {
+			await this.#store.update((current) => withoutStagedFlowCredentials(current, scope));
+			return;
+		}
 		if (scope === "all") {
 			await this.#store.clear();
 			return;

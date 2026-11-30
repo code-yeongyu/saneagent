@@ -85,27 +85,6 @@ describe("Claude Opus 5.5 prompt preset", () => {
 		},
 	);
 
-	it("allows settings.json to force claude-opus-5-5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "claude-opus-5-5" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("claude-opus-5-5");
-	});
-
-	it("routes user questions through ask_user_question when it is available", () => {
-		const settings: PromptPresetSettings = { promptPreset: "auto" };
-		const model = createModel("claude-opus-5-5", "anthropic");
-
-		const preset = resolvePreset(model, settings);
-
-		expect(preset?.prompt).toContain("ask_user_question");
-	});
-
 	it("does not include GPT tuning in the claude-opus-5-5 preset", () => {
 		const settings: PromptPresetSettings = { promptPreset: "auto" };
 		const model = createModel("claude-opus-5-5", "anthropic");

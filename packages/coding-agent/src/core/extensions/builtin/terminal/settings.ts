@@ -69,7 +69,7 @@ export const TERMINAL_SETTINGS_DEFAULTS: ResolvedTerminalSettings = {
 };
 
 /** Upper bound of a wake rate (setting or per-monitor override): one wake a second on average. */
-export const MAX_MONITOR_WAKES_PER_HOUR = 3600;
+const MAX_MONITOR_WAKES_PER_HOUR = 3600;
 
 function positiveInt(value: unknown, fallback: number, maximum = Number.MAX_SAFE_INTEGER): number {
 	if (typeof value !== "number" || !Number.isFinite(value) || value < 1) return fallback;

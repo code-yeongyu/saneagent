@@ -38,4 +38,23 @@ describe("RPC command surface updates", () => {
 			commands: changedCommands,
 		});
 	});
+
+	it("keeps a digest of the same size however large the command list is", () => {
+		const commandsOf = (count: number) =>
+			buildRpcCommands({
+				extensionCommands: Array.from({ length: count }, (_, index) => ({
+					name: `command-${index}`,
+					description: "d".repeat(200),
+					sourceInfo,
+				})),
+				promptTemplates: [],
+				skills: [],
+			});
+		const one = rpcCommandListDigest(commandsOf(1));
+		const many = rpcCommandListDigest(commandsOf(400));
+
+		expect(many).toHaveLength(one.length);
+		expect(many).not.toBe(one);
+		expect(rpcCommandListDigest(commandsOf(400))).toBe(many);
+	});
 });

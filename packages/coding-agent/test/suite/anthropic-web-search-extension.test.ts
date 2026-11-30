@@ -35,15 +35,18 @@ afterEach(() => {
 });
 
 describe("anthropic-web-search builtin extension", () => {
-	it("is a no-op when model api is not anthropic-messages", () => {
-		const payload = {
-			tools: [{ name: "web_search", description: "function tool" }],
-		};
+	it.each(["openai-responses", "openai-completions"] as const)(
+		"is a no-op that keeps a function-tool web_search when model api is %s",
+		(api) => {
+			const payload = {
+				tools: [{ name: "web_search", description: "pi-websearch function" }],
+			};
 
-		const result = addAnthropicWebSearchToPayload("openai-responses", payload);
+			const result = addAnthropicWebSearchToPayload(api, payload);
 
-		expect(result).toBe(payload);
-	});
+			expect(result).toBe(payload);
+		},
+	);
 
 	it("injects the native Anthropic web_search tool with default max_uses", () => {
 		const payload = {
@@ -88,16 +91,6 @@ describe("anthropic-web-search builtin extension", () => {
 		const webSearchTools = result.tools.filter((tool) => tool.name === "web_search");
 		expect(webSearchTools).toHaveLength(1);
 		expect(webSearchTools[0]).toEqual({ type: "web_search_20250305", name: "web_search", max_uses: 8 });
-	});
-
-	it("does not strip function-tool web_search when api is non-anthropic", () => {
-		const payload = {
-			tools: [{ name: "web_search", description: "pi-websearch function" }],
-		};
-
-		const result = addAnthropicWebSearchToPayload("openai-completions", payload);
-
-		expect(result).toBe(payload);
 	});
 
 	it("adds configured domain filters to the injected web_search tool", () => {
@@ -188,22 +181,6 @@ describe("anthropic-web-search builtin extension", () => {
 		const result = addAnthropicWebSearchToPayload(ANTHROPIC_MODEL, payload);
 
 		expect(result).toBe(payload);
-	});
-
-	it("keeps the first-party default on when the environment override is unset", () => {
-		const payload = {
-			tools: [{ name: "other_tool" }],
-		};
-
-		const result = addAnthropicWebSearchToPayload(ANTHROPIC_MODEL, payload) as {
-			tools: Array<Record<string, unknown>>;
-		};
-
-		expect(result.tools).toContainEqual({
-			type: "web_search_20250305",
-			name: "web_search",
-			max_uses: 8,
-		});
 	});
 });
 

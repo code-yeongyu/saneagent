@@ -28,7 +28,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			// The whole path from leaf to root, including entries before the latest compaction
-			const branch = ctx.sessionManager.getFullBranch();
+			const branch = await ctx.sessionManager.getFullBranch();
 
 			// First pass: collect tool calls (id -> {path, name}) from assistant messages
 			const toolCalls = new Map<string, { paths: string[]; name: FileToolName; timestamp: number }>();

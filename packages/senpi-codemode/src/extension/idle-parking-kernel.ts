@@ -12,6 +12,13 @@ import { hasKernelTools, type KernelToolsMethods } from "./kernel-tools-probe.ts
 
 export type RestartParkedKernel = () => Promise<EvalKernel>;
 
+/**
+ * The idle window for a kernel that can tell whether anything is alive in it, when `memory.idleParkMinutes` is unset.
+ * It equals the RPC host's idle-session window (`DEFAULT_SESSION_IDLE_EVICTION_MS` in coding-agent's
+ * `host-idle-policy.ts`): in-memory state lives 30 idle minutes whether or not something else keeps the session loaded.
+ */
+const DEFAULT_RETIRE_IDLE_MINUTES = 30;
+
 class IdleParkingKernelClosedError extends Error {
 	readonly name = "IdleParkingKernelClosedError";
 
@@ -25,11 +32,12 @@ interface WaitingCell {
 }
 
 /**
- * Opt-in (`memory.idleParkMinutes` > 0): once no cell has been running or queued on the session's kernel for
- * the configured time, closes it to give its memory back, and starts a fresh one when the next cell arrives.
- * That cell's result says the kernel was restarted and every global is gone. A cell submitted while the
- * kernel is being parked or restarted waits for the fresh kernel; a restart that fails settles that cell
- * with the reason, and the next cell tries again.
+ * Once no cell has been running or queued on the session's kernel for the idle window, gives its memory back and
+ * starts a fresh kernel when the next cell arrives; that cell's result says the kernel was restarted and every global
+ * is gone. A kernel with `retireIfIdle` is only offered retirement: one that something a cell left still keeps alive
+ * declines, stays as it is, and the window starts over. Any other kernel is closed. A cell submitted while the kernel
+ * is being offered, parked or restarted waits for the outcome; a restart that fails settles that cell with the
+ * reason, and the next cell tries again.
  */
 export class IdleParkingKernel implements EvalKernel {
 	readonly #language: EvalLanguage;
@@ -226,17 +234,27 @@ export class IdleParkingKernel implements EvalKernel {
 			this.#arm();
 			return;
 		}
+		// The kernel stays current until it is gone: a declined offer keeps it, and cells wait for the outcome.
+		const gone = kernel.retireIfIdle?.() ?? kernel.close().then(() => true);
+		const outcome = gone.then(
+			(retired) => {
+				if (retired) this.#parked();
+			},
+			(error: unknown) => {
+				this.#parked();
+				this.#parkFailure = `the idle ${this.#language} kernel could not be stopped: ${errorText(error)}; run the cell again to start a fresh kernel`;
+			},
+		);
+		const parking = outcome.finally(() => {
+			if (this.#parking === parking) this.#parking = null;
+			this.#arm();
+		});
+		this.#parking = parking;
+	}
+
+	#parked(): void {
 		this.#kernel = null;
 		this.#onParked();
-		const parking = kernel
-			.close()
-			.catch((error: unknown) => {
-				this.#parkFailure = `the idle ${this.#language} kernel could not be stopped: ${errorText(error)}; run the cell again to start a fresh kernel`;
-			})
-			.finally(() => {
-				if (this.#parking === parking) this.#parking = null;
-			});
-		this.#parking = parking;
 	}
 
 	#cancelWaiting(cellId: string, reason: string): boolean {
@@ -249,7 +267,7 @@ export class IdleParkingKernel implements EvalKernel {
 
 	#parkReason(): string {
 		const minutes = this.#idleMs / 60_000;
-		return `idling for ${minutes} minute${minutes === 1 ? "" : "s"} (memory.idleParkMinutes)`;
+		return `being idle for ${minutes} minute${minutes === 1 ? "" : "s"} with nothing running in it (memory.idleParkMinutes)`;
 	}
 
 	#restartFailure(error: unknown): string {
@@ -257,14 +275,19 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 }
 
+/**
+ * `idleMinutes` is `memory.idleParkMinutes`: unset wraps only a kernel that can tell whether anything is alive in it,
+ * with the default window; 0 wraps nothing; N wraps every kernel with window N.
+ */
 export function parkWhenIdle(
 	language: EvalLanguage,
-	idleMinutes: number,
+	idleMinutes: number | undefined,
 	kernel: EvalKernel,
 	restart: RestartParkedKernel,
 	onParked?: () => void,
 ): EvalKernel {
-	return idleMinutes > 0 ? new IdleParkingKernel(language, idleMinutes, kernel, restart, onParked) : kernel;
+	const minutes = idleMinutes ?? (kernel.retireIfIdle === undefined ? 0 : DEFAULT_RETIRE_IDLE_MINUTES);
+	return minutes > 0 ? new IdleParkingKernel(language, minutes, kernel, restart, onParked) : kernel;
 }
 
 function errorText(error: unknown): string {

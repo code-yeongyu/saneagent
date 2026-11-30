@@ -18,7 +18,7 @@ it("starts a prompt's run only after a tree navigation's branch summary has been
 	h.setResponses([fauxAssistantMessage("Reply 1."), fauxAssistantMessage("Reply 2.")]);
 	await runToAgentIdle(h, () => h.session.prompt("Request 1"));
 	await runToAgentIdle(h, () => h.session.prompt("Request 2"));
-	const target = h.session.sessionManager.getEntries().find((entry) => entry.type === "message");
+	const target = (await h.session.sessionManager.getEntries()).find((entry) => entry.type === "message");
 	if (!target) throw new Error("expected a message entry to navigate to");
 
 	// The summary ends at the first of two signals: the prompt's run started (the race), or the prompt is parked
