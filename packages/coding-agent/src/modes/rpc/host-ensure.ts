@@ -27,6 +27,7 @@ import {
 	upgradeGeneration,
 } from "./host-ensure-handoff.ts";
 import { startHost } from "./host-ensure-start.ts";
+import { readStopIntent } from "./host-stop-intent.ts";
 import { delay, matchesPidFileOrUnknown, resolvePidFileOwnership, STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { EnsuredHost, EnsureHostOptions } from "./host-ensure-types.ts";
 import { settleUnansweredGeneration } from "./host-ensure-unanswered.ts";
@@ -131,15 +132,28 @@ async function ensureHostLocked(
 		if (!registeredHere || !registered || registered.instanceId !== protocol.instanceId)
 			throw new HostEnsureRefusedError(socket, "host_stopping", protocol, "no matching registered generation");
 		const generation = generationPaths(paths, registered.instanceId);
+		// A generation that is about to exit is waited for briefly, so a stop followed by a start still starts. One
+		// still draining (a stop during a running turn) is refused at once, never waited out under this lock: the
+		// caller hears `host_stopping` with what is left of the stop's budget and asks again (senpi#7811).
+		const graceDeadline = Math.min(stopDeadline, Date.now() + (testOptions?.stoppingGraceMs ?? STOPPING_GRACE_MS));
 		for (;;) {
 			if (
 				(await resolvePidFileOwnership(registered.record, testOptions?.readProcessStartTime)) === "gone" &&
 				!(await hostChildAlive(generation))
 			)
 				return ensureHostLocked(paths, socket, options, stopDeadline);
-			const remaining = stopDeadline - Date.now();
-			if (remaining <= 0)
-				throw new HostEnsureRefusedError(socket, "host_stopping", protocol, "generation exit exceeded stop budget");
+			const remaining = graceDeadline - Date.now();
+			if (remaining <= 0) {
+				const left = await stoppingBudgetLeft(generation, STOP_WAIT_BUDGET_MS);
+				throw new HostEnsureRefusedError(
+					socket,
+					"host_stopping",
+					protocol,
+					`still stopping; up to ${Math.ceil(left / 1000)}s of its stop budget left, ask again when it has exited`,
+					undefined,
+					left,
+				);
+			}
 			await delay(Math.min(50, remaining));
 		}
 	}
@@ -210,6 +224,16 @@ async function ensureHostLocked(
 		);
 	if (registeredHere) await clearHostRegistration(paths);
 	return startHost(paths, socket, options);
+}
+
+/** How long an ensure waits for a stopping generation to exit before it refuses with `host_stopping`. */
+const STOPPING_GRACE_MS = 2_000;
+
+/** How long is left of a stopping generation's budget, from its recorded stop intent; the whole budget without one. */
+async function stoppingBudgetLeft(generation: ReturnType<typeof generationPaths>, budgetMs: number): Promise<number> {
+	const intent = await readStopIntent(generation).catch(() => undefined);
+	const started = intent === undefined ? Number.NaN : Date.parse(intent.at);
+	return Number.isFinite(started) ? Math.max(0, started + budgetMs - Date.now()) : budgetMs;
 }
 
 /** Whether a registration is about this endpoint. A record written before the field existed is. */

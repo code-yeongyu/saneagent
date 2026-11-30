@@ -3555,6 +3555,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts#defaultDeps": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-login-outcome.ts#outcomes": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -11913,6 +11917,14 @@
 		"packages/coding-agent/src/core/session-entry-skeleton.ts#interned": {
 			"class": "per-copy-safe",
 			"reason": "bounded pool of repeated structural strings this copy's skeletons share; a string from another copy's pool is equal by value, so no reader depends on which copy interned it"
+		},
+		"packages/coding-agent/src/modes/rpc/host-spare-hop.ts#SPARE_RETRY_DELAYS_MS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/socket-transport.ts#CHALLENGE_BUDGET_MS": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
 		}
 	}
 }
