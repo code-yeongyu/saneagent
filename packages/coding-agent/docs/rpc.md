@@ -2657,6 +2657,8 @@ senpi host session steer  <ref> <text|@file> [--socket <path>] [--json]
 senpi host session abort  <ref> [--socket <path>] [--json]
 senpi host session read   <ref> [--tail <N>] [--since <entryId>] [--messages] [--socket <path>] [--json]
 senpi host session state  <ref> [--socket <path>] [--json]
+senpi host session accounts <ref> [--socket <path>] [--json]
+senpi host session logout <ref> <provider> [--slot <id>] [--expected-login <id>] [--socket <path>] [--json]
 senpi host session list   [--socket <path>] [--json]
 senpi host session wait   <ref> [--until idle|done] [--timeout <ms>] [--socket <path>] [--json]
 ```
@@ -2667,7 +2669,7 @@ the line.
 
 | Exit | Meaning |
 |---|---|
-| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `list`, `wait`) |
+| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `accounts`, `logout`, `list`, `wait`) |
 | `1` | it failed: `{ action: "error", reason, detail }` with `reason` one of `transport_gone`, `wait_timeout`, `open_failed`, or `host_error` (a host failure that carries no code; `detail` is the host's text) |
 | `2` | the command line is unusable: `{ action: "error", reason: "usage" \| "prompt_file_unreadable", detail }` |
 | `3` | refused: `{ action: "refuse", reason, detail, data? }` - every host error code (`unknown_session`, `host_draining`, `session_held` with `holders`, `model_not_found`, ...; the host's `streaming` reads `busy` and `not_found` reads `unknown_cursor`) plus the CLI's own `ambiguous_session` (with `candidates`), `host_unavailable` (no host answers the socket and the verb is not `open`) and `unsupported_endpoint_kind` (the socket is a terminal's control endpoint, refused before any connection) |
@@ -2726,6 +2728,16 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   never the right value to pass as the next `--since`. An unknown `--since` id is refused `unknown_cursor`.
 - `state <ref>` prints `{ action: "state", sessionId, durableSessionId, state }`, the session's `get_state` object
   untouched.
+- `accounts <ref>` prints `{ action: "accounts", sessionId, accounts }`: one `{ provider, slotId, loginId, label }`
+  per account slot of every configured provider (`get_auth_providers`, then `get_provider_accounts` per provider),
+  and one row with `slotId: null` for a configured provider that has no slots. `loginId` is the provider's stored
+  sign-in id (`null` when none), the value `logout --expected-login` takes. The four fields are copied by name; no
+  other field of the engine's rows (key hints, profile, tokens) is ever printed.
+- `logout <ref> <provider> [--slot <id>] [--expected-login <id>]` sends `logout { provider, slotId?, expectedLoginId? }`
+  and prints `{ action: "logout", sessionId, provider, slotId?, notices?, status? }`. The engine's refusals exit `3`
+  with their code as `reason`: `stale_login` (the stored sign-in no longer carries `--expected-login`; nothing
+  changed) and `linked_signin` (the session's sign-in store is linked from another account's agent dir).
+  `get_auth_providers`, `get_provider_accounts` and `logout` are `device_admin` methods.
 - `list` prints `{ action: "list", socket, sessions }`, an observe-only read of `list_sessions`.
 - `wait <ref> [--until idle|done] [--timeout <ms>]` (defaults: `idle`, `600000`) blocks on the session's real
   settle events, never on a poll: `--until done` resolves on the first `agent_settled` (or a synthetic one from a
