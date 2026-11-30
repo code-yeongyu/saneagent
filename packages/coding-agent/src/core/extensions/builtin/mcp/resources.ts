@@ -1,8 +1,8 @@
 // MCP resources (todo 39): list/read/subscribe + @mcp: input-mention expansion.
 //
-// Model-facing access is two utility tools — mcp_list_resources and
-// mcp_read_resource — registered ONLY when at least one connected server
-// actually lists resources (no dead tools). User-facing convenience is the
+// Model-facing access is utility tools — mcp_list_resources, mcp_read_resource
+// and mcp_list_resource_templates — each registered ONLY when at least one
+// connected server lists what it serves (no dead tools). User-facing convenience is the
 // `@mcp:<server>/<uri>` mention, expanded through the sanctioned `input` event
 // transform: recognized mentions are replaced inline with the fetched resource
 // body (output-guarded); unrecognized or failing mentions pass through
@@ -25,6 +25,7 @@ import { applyMcpOutputGuard } from "./guard/output-guard.ts";
 import { ResourceUpdatedNotificationSchema, registerMcpNotificationHandler } from "./notification-schemas.ts";
 import { type McpRequestOrigin, mcpRequestOptions } from "./request-origin.ts";
 import { McpMrtrError } from "./modern/errors.ts";
+import { createMcpResourceTemplatesTool } from "./resource-templates.ts";
 import { ensureMcpToolCallConnection } from "./health.ts";
 import { isModernMcpClient } from "./modern/request.ts";
 
@@ -38,6 +39,7 @@ export interface McpResourceServer {
 	readonly outputGuard?: Parameters<typeof applyMcpOutputGuard>[1]["outputGuard"];
 	readonly requestTimeoutMs?: number;
 	readonly resources: NonNullable<McpCachedServerCatalog["resources"]>;
+	readonly resourceTemplates: NonNullable<McpCachedServerCatalog["resourceTemplates"]>;
 }
 
 /** Route resource updated notifications into the shared refresh path. */
@@ -108,13 +110,25 @@ const ListParams = Type.Object({
 });
 const ReadParams = Type.Object({
 	server: Type.String({ description: "MCP server name (from mcp_list_resources)." }),
-	uri: Type.String({ description: "Resource URI to read." }),
+	uri: Type.String({
+		description:
+			"Resource URI to read; for a template from mcp_list_resource_templates, its uriTemplate with every {variable} filled in.",
+	}),
 });
 
 type McpUtilityTool = ToolDefinition<typeof ListParams | typeof ReadParams, McpToolDetails | undefined, unknown>;
 
-/** The two model-facing utility tools. Register only when servers() is non-empty. */
+/** The model-facing utility tools: list and read when a server lists resources or templates, templates when one lists templates. */
 export function createMcpResourceTools(servers: () => readonly McpResourceServer[]): McpUtilityTool[] {
+	const tools: McpUtilityTool[] = [];
+	if (servers().some((entry) => entry.resources.length > 0)) tools.push(listResourcesTool(servers));
+	if (servers().some((entry) => entry.resourceTemplates.length > 0))
+		tools.push(createMcpResourceTemplatesTool(servers) as McpUtilityTool);
+	tools.push(readResourceTool(servers));
+	return tools;
+}
+
+function listResourcesTool(servers: () => readonly McpResourceServer[]): McpUtilityTool {
 	const list: ToolDefinition<typeof ListParams, McpToolDetails | undefined, unknown> = {
 		name: "mcp_list_resources",
 		label: "List MCP resources",
@@ -143,6 +157,10 @@ export function createMcpResourceTools(servers: () => readonly McpResourceServer
 			return new Text(theme.fg("toolTitle", theme.bold(`mcp_list_resources ${args.server ?? ""}`.trim())), 0, 0);
 		},
 	};
+	return list as McpUtilityTool;
+}
+
+function readResourceTool(servers: () => readonly McpResourceServer[]): McpUtilityTool {
 	const read: ToolDefinition<typeof ReadParams, McpToolDetails | undefined, unknown> = {
 		name: "mcp_read_resource",
 		label: "Read MCP resource",
@@ -174,7 +192,7 @@ export function createMcpResourceTools(servers: () => readonly McpResourceServer
 			return new Text(theme.fg("toolTitle", theme.bold(`mcp_read_resource ${args.server}/${args.uri}`)), 0, 0);
 		},
 	};
-	return [list as McpUtilityTool, read as McpUtilityTool];
+	return read as McpUtilityTool;
 }
 
 const MENTION_PATTERN = /@mcp:([A-Za-z0-9._-]+)\/(\S+)/g;

@@ -84,13 +84,12 @@ export function createFixtureServer(options: FixtureOptions): Server {
 			resources: [{ uri: "fixture://resource/one", name: "fixture-resource", mimeType: "text/plain" }],
 		}),
 	);
-	if (options.resourceTemplate) {
+	const { resourceTemplate } = options;
+	if (resourceTemplate !== undefined) {
 		server.setRequestHandler(
 			ListResourceTemplatesRequestSchema,
 			(): ListResourceTemplatesResult => ({
-				resourceTemplates: [
-					{ uriTemplate: "fixture://template/{id}", name: "fixture-template", mimeType: "text/plain" },
-				],
+				resourceTemplates: [{ uriTemplate: resourceTemplate, name: "fixture-template", mimeType: "text/plain" }],
 			}),
 		);
 	}

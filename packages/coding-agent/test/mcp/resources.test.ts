@@ -86,13 +86,13 @@ describe("mcp resources", () => {
 	// Model-facing tool contract (audit D-60): templated resources are discoverable through the list tool.
 	it("lists a server's resource templates with their uriTemplate", async () => {
 		const root = mcpRoot("res-template");
-		setConfig(root, { fx: stdioServer(["--tools", "1", "--resource-template"]) });
+		setConfig(root, { fx: stdioServer(["--tools", "1", "--resource-template", "file:///{path}"]) });
 		const pi = capturingPi();
 		await attach(root, pi);
 		await awaitMcpToolRegistration("fx");
-		await awaitMcpTool(pi, "mcp_list_resources");
+		await awaitMcpTool(pi, "mcp_list_resource_templates");
 
-		const list = await registeredTool(pi, "mcp_list_resources").execute(
+		const list = await registeredTool(pi, "mcp_list_resource_templates").execute(
 			"t1",
 			{ server: "fx" },
 			undefined,
@@ -100,7 +100,18 @@ describe("mcp resources", () => {
 			testContext() as ExtensionToolContext,
 		);
 
-		expect(textContent(list)).toContain("fixture://template/{id}");
+		expect(textContent(list)).toContain("file:///{path}");
+	});
+
+	it("registers no template tool when no server lists templates", async () => {
+		const root = mcpRoot("res-no-template");
+		setConfig(root, { fx: stdioServer(["--tools", "1"]) });
+		const pi = capturingPi();
+		await attach(root, pi);
+		await awaitMcpToolRegistration("fx");
+		await awaitMcpTool(pi, "mcp_list_resources");
+
+		expect(pi.registeredTools).not.toContain("mcp_list_resource_templates");
 	});
 
 	it("stays absent when no server lists resources", async () => {
