@@ -1,5 +1,6 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import { answerUrlElicitationRequired } from "./elicitation-url-required.ts";
 import { isModernMcpClient } from "./modern/request.ts";
 import { callModernTool, listModernTools } from "./modern/tools.ts";
 import type { McpJsonSchema, McpListedTool, McpToolResult } from "./tool-contracts.ts";
@@ -23,6 +24,12 @@ export async function callMcpToolRequest(
 	outputSchema: McpJsonSchema | undefined,
 	options?: RequestOptions,
 ): Promise<McpToolResult> {
-	if (!isModernMcpClient(client)) return client.callTool(params, undefined, options);
-	return callModernTool(client, params, outputSchema, options);
+	if (isModernMcpClient(client)) return callModernTool(client, params, outputSchema, options);
+	try {
+		return await client.callTool(params, undefined, options);
+	} catch (error) {
+		const answered = await answerUrlElicitationRequired(client, error);
+		if (answered === undefined) throw error;
+		return answered;
+	}
 }
