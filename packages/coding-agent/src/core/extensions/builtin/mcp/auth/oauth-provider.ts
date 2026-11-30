@@ -10,6 +10,7 @@ import type {
 import type { McpLogger } from "../log.ts";
 import { fingerprintSecret } from "../log.ts";
 import { type McpAuthChallenge, McpChallengeLedger } from "./challenge.ts";
+import { selectClient } from "./client-selection.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import {
 	freezeGrantAttribution,
@@ -44,11 +45,22 @@ export interface McpOAuthProviderOptions {
 	redirectUrl?: string | URL;
 	/** This flow sends an authorize request: reuse only a stored registration naming `redirectUrl` (senpi#6327). */
 	requireRegisteredRedirect?: boolean;
+	/**
+	 * Background connects and health refresh (audit D-11): the provider only refreshes an existing grant. It never
+	 * registers a client, prepares an authorization or requests a token without a refresh token.
+	 */
+	refreshOnly?: boolean;
 	scopes?: string[];
 	/** `oauth.flow` is client_credentials: a step-up re-runs the grant instead of asking for a sign-in. */
 	clientCredentials?: boolean;
 	clientId?: string;
+	/** Resolved `oauth.clientSecret`: sent to the token endpoint, never stored. */
+	clientSecret?: string;
 	clientMetadataUrl?: string;
+	/** `oauth.authServerMetadataUrl`: the authorization server metadata document, used instead of discovery (D-13). */
+	authServerMetadataUrl?: string;
+	/** `oauth.clientRegistration`: which kinds of client a flow may use when no `clientId` is configured. */
+	clientRegistration?: "auto" | "cimd" | "dcr";
 	logger?: McpLogger;
 	onRedirect?: (url: URL) => void | Promise<void>;
 }
@@ -89,8 +101,18 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		return this.#options.redirectUrl;
 	}
 
+	// Read by the SDK, which uses it only when the authorization server advertises metadata-document support.
 	get clientMetadataUrl(): string | undefined {
-		return this.#options.clientMetadataUrl;
+		return this.#options.clientRegistration === "dcr" ? undefined : this.#options.clientMetadataUrl;
+	}
+
+	get authServerMetadataUrl(): string | undefined {
+		return this.#options.authServerMetadataUrl;
+	}
+
+	/** D-13: whether `record` was made under this config's `oauth.authServerMetadataUrl` (or both have none). */
+	grantMatchesSetting(record: McpStoredAuth | undefined): boolean {
+		return record === undefined || record.authServerMetadataUrl === this.#options.authServerMetadataUrl;
 	}
 
 	get clientMetadata(): OAuthClientMetadata & { application_type?: "native" | "web" } {
@@ -129,13 +151,31 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	clientInformation(): OAuthClientInformationMixed | undefined {
-		if (this.#options.clientId !== undefined) return { client_id: this.#options.clientId };
-		if (this.#options.clientMetadataUrl !== undefined) return { client_id: this.#options.clientMetadataUrl };
-		this.#selectedClient = registrationForFlow(this.#store.read(), this.#options);
-		return this.#selectedClient;
+		// Without a refresh token the SDK would register a client or request a token; a refresh-only provider stops here.
+		if (this.#options.refreshOnly === true && this.#store.read()?.refreshToken === undefined) {
+			throw new OAuthFlowError(
+				"needs_auth",
+				`MCP server ${this.serverName} needs authentication; run /mcp auth ${this.serverName}.`,
+				{
+					serverName: this.serverName,
+				},
+			);
+		}
+		const selected = selectClient({
+			...this.#options,
+			serverName: this.serverName,
+			metadata: this.discoveryState()?.authorizationServerMetadata,
+			stored: registrationForFlow(this.#store.read(), this.#options),
+			documentUrl: this.clientMetadataUrl,
+		});
+		if (selected.kind === "registration") this.#selectedClient = selected.client;
+		return selected.client;
 	}
 
-	async saveClientInformation(info: OAuthClientInformationFull): Promise<void> {
+	async saveClientInformation(full: OAuthClientInformationFull): Promise<void> {
+		// The SDK re-saves a configured client stamped with its issuer; its secret stays in the config.
+		const { client_secret: _secret, ...withoutSecret } = full;
+		const info = this.#options.clientSecret === undefined ? full : withoutSecret;
 		const discovery = this.discoveryState();
 		const issuer =
 			discovery === undefined
@@ -157,7 +197,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		const discoveryState = { ...state, authorizationServerUrl: issuer };
 		await this.#store.update((current) => {
 			const attributed = freezeGrantAttribution(current);
-			if (!credentialsMatchIssuer(attributed, issuer)) return { discoveryState };
+			const setting = this.#options.authServerMetadataUrl;
+			// D-13: a record made under another configured metadata document starts over, like one from another issuer.
+			if (!credentialsMatchIssuer(attributed, issuer) || !this.grantMatchesSetting(attributed)) {
+				return { discoveryState, authServerMetadataUrl: setting };
+			}
 			const clientIssuer = attributed.clientInfo?.issuer ?? storedGrantIssuer(attributed);
 			return {
 				...attributed,
@@ -167,12 +211,14 @@ export class McpOAuthProvider implements OAuthClientProvider {
 						? undefined
 						: { ...attributed.clientInfo, issuer },
 				discoveryState,
+				authServerMetadataUrl: setting,
 			};
 		});
 	}
 
 	discoveryState(): OAuthDiscoveryState | undefined {
 		const current = this.#store.read();
+		if (!this.grantMatchesSetting(current)) return undefined;
 		const state = current?.discoveryState;
 		// senpi#4924: a record that does not show where its authorization server came from is never handed out.
 		// The SDK would fetch metadata from the stored URL and post the saved grant there before anything checks
@@ -191,7 +237,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	tokens(): OAuthTokens | undefined {
-		if (this.#withholdGrant) return undefined;
+		if (this.#withholdGrant || !this.grantMatchesSetting(this.#store.read())) return undefined;
 		const grant = grantForFlow(this.#store.read(), this.#options);
 		this.#presentedGrant = withPromotedRegistration(grant, this.#options);
 		return storedAuthToTokens(grant);

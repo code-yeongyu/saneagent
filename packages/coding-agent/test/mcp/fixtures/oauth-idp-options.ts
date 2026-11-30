@@ -18,6 +18,19 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
+	/**
+	 * `--require-client-secret-basic=id:secret` or `--require-client-secret-post=id:secret`: the token endpoint answers
+	 * 401 invalid_client unless the client authenticates that way, and the metadata lists only that method.
+	 */
+	readonly clientSecret?: {
+		readonly method: "client_secret_basic" | "client_secret_post";
+		readonly id: string;
+		readonly secret: string;
+	};
+	/** `--as-scopes=a,b`: replaces the authorization server metadata `scopes_supported`. */
+	readonly asScopes?: string[];
+	/** No discovery documents: every /.well-known path answers 404 and the 401 names no resource metadata. */
+	readonly noDiscovery: boolean;
 	/** `--token-error=<code>[:status]`: every refresh-token request is refused with this OAuth error (default status 400). */
 	readonly tokenError?: { readonly code: string; readonly status: number };
 	/** `--no-expires-in`: token responses carry no `expires_in`, so only a 401 shows a token is no longer valid. */
@@ -63,6 +76,9 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
+		clientSecret: parseClientSecret(argv),
+		asScopes: flagValue(argv, "--as-scopes")?.split(","),
+		noDiscovery: argv.includes("--no-discovery"),
 		tokenError: parseTokenError(argv),
 		noExpiresIn: argv.includes("--no-expires-in"),
 		prmResource: flagValue(argv, "--prm-resource"),
@@ -76,6 +92,17 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		modern: argv.includes("--modern"),
 		revokeOn: argv.includes("--revoke-on") ? argv[argv.indexOf("--revoke-on") + 1] : undefined,
 	};
+}
+
+function parseClientSecret(argv: string[]): IdpOptions["clientSecret"] {
+	for (const method of ["client_secret_basic", "client_secret_post"] as const) {
+		const prefix = `--require-${method.replaceAll("_", "-")}=`;
+		const value = argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+		if (value === undefined) continue;
+		const split = value.indexOf(":");
+		return { method, id: value.slice(0, split), secret: value.slice(split + 1) };
+	}
+	return undefined;
 }
 
 // `--flag=value`.

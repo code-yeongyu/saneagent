@@ -2,7 +2,12 @@ import type { OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
 import { type McpAuthChallenge, parseMcpAuthChallenge } from "./challenge.ts";
-import { discoverMcpAuthorization, type McpAuthorizationInfo, toDiscoveryState } from "./discovery.ts";
+import {
+	discoverMcpAuthorization,
+	type McpAuthorizationDiscovery,
+	type McpAuthorizationInfo,
+	toDiscoveryState,
+} from "./discovery.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import { oauthFetch } from "./oauth-fetch.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
@@ -39,7 +44,8 @@ export async function discoverForSignIn(
 	}
 	let metadataUrl = challenge?.resourceMetadataUrl ?? provider.store.read()?.discoveryState?.resourceMetadataUrl;
 	let probed = false;
-	if (metadataUrl === undefined && options.probe === true) {
+	// A configured authorization server metadata document (D-13) replaces every lookup, so nothing is probed.
+	if (metadataUrl === undefined && options.probe === true && provider.authServerMetadataUrl === undefined) {
 		challenge = await probeChallenge(provider, options.fetchFn);
 		probed = true;
 		metadataUrl = challenge?.resourceMetadataUrl;
@@ -61,9 +67,13 @@ async function lookup(
 	provider: McpOAuthProvider,
 	options: SignInDiscoveryOptions,
 	resourceMetadataUrl: string | undefined,
-): Promise<{ kind: "found" | "absent"; info: McpAuthorizationInfo }> {
+): Promise<McpAuthorizationDiscovery> {
 	if (options.discover !== undefined) return { kind: "found", info: await options.discover(provider.serverUrl) };
-	return discoverMcpAuthorization(provider.serverUrl, { resourceMetadataUrl, fetchFn: oauthFetch(options.fetchFn) });
+	return discoverMcpAuthorization(provider.serverUrl, {
+		resourceMetadataUrl,
+		authServerMetadataUrl: provider.authServerMetadataUrl,
+		fetchFn: oauthFetch(options.fetchFn),
+	});
 }
 
 // The request an authorization gate answers before reading it: no Authorization header, same-origin redirects only.

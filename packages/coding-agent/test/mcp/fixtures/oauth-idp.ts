@@ -75,6 +75,15 @@ async function handle(
 		refreshGate = undefined;
 		return writeReply(res, { status: 200 });
 	}
+	if (path.startsWith("/.well-known/") && state.options.noDiscovery) {
+		state.log({ method: req.method ?? "GET", path, note: "no-discovery" });
+		return writeReply(res, { status: 404, body: { error: "not_found", path } });
+	}
+	// The same document at a path no discovery probes, for a configured metadata URL.
+	// `/as-metadata-alt`: the same document at a second URL, to change only the configured URL.
+	if (path === "/as-metadata" || path === "/as-metadata-alt") {
+		return writeReply(res, state.authorizationServerMetadata("oauth"));
+	}
 	if (path === "/__access/revoke") {
 		state.revokeAccessTokens();
 		return writeReply(res, { status: 200 });
@@ -102,7 +111,7 @@ async function handle(
 			gate.entered.resolve();
 			await gate.release.promise;
 		}
-		return writeReply(res, state.token(params));
+		return writeReply(res, state.token(params, req.headers.authorization));
 	}
 	if (path === "/__log") return writeReply(res, { status: 200, body: logSnapshot(state) });
 	if (path === "/mcp") return handleMcp(req, res, state, mcpSessions);
@@ -139,7 +148,7 @@ async function handleMcp(
 		const scope = state.options.challengeScope === undefined ? "" : `, scope="${state.options.challengeScope}"`;
 		res.writeHead(401, {
 			"content-type": "application/json",
-			"www-authenticate": `Bearer resource_metadata="${metadataUrl}"${scope}`,
+			"www-authenticate": state.options.noDiscovery ? "Bearer" : `Bearer resource_metadata="${metadataUrl}"${scope}`,
 		});
 		res.end(JSON.stringify({ error: "invalid_token" }));
 		return;

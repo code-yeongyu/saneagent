@@ -77,7 +77,8 @@ function toolOn(deps: Harness["deps"]) {
 
 describe("a 403 insufficient_scope leads to a sign-in with the larger scope set (D-06)", () => {
 	it("legacy era: the tool call reports needs_auth without a refresh, and the next sign-in grants read and write", async () => {
-		const fixture = await idp(["--insufficient-scope=tool_1:write"]);
+		// `--as-scopes=read,write`: no offline_access on offer (D-10), so only the D-06 union is under test.
+		const fixture = await idp(["--insufficient-scope=tool_1:write", "--as-scopes=read,write"]);
 		const { deps, store } = makeHarness(await agentDir(), fixture.mcpUrl, { oauth: { scopes: ["read"] } });
 		await signIn(deps);
 		const first = toolOn(deps);
@@ -146,5 +147,20 @@ describe("a 403 insufficient_scope leads to a sign-in with the larger scope set 
 			refreshes: fixture.tokenRequests("refresh_token").length,
 			stepUpScope: store.read()?.stepUpScope,
 		}).toEqual({ outcome: "needs_auth", refreshes: 0, stepUpScope: "write" });
+	});
+});
+
+// D-10 at the step-up boundary: the fixture's authorization server lists offline_access by default, so the step-up
+// sign-in requests it with the union of granted and challenged scopes.
+describe("a step-up sign-in also requests offline_access where it is offered (D-10)", () => {
+	it("legacy era: the next authorization URL carries read, write and offline_access", async () => {
+		const fixture = await idp(["--insufficient-scope=tool_1:write"]);
+		const { deps } = makeHarness(await agentDir(), fixture.mcpUrl, { oauth: { scopes: ["read"] } });
+		await signIn(deps);
+		expect(await toolOn(deps).call()).toBe("needs_auth");
+
+		const next = new URL(await runAuthStart(deps));
+
+		expect(next.searchParams.get("scope")?.split(" ").sort()).toEqual(["offline_access", "read", "write"]);
 	});
 });
