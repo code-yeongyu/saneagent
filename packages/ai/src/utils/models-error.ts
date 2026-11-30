@@ -8,7 +8,9 @@ export type ModelsErrorCode =
 	| "stream"
 	| "auth"
 	| "oauth"
-	| "stale_login";
+	| "stale_login"
+	/** A sign-out of a store linked from another account's agent dir: refused, nothing changed. */
+	| "linked_signin";
 
 export class ModelsError extends Error {
 	readonly code: ModelsErrorCode;
