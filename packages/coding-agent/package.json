@@ -101,6 +101,10 @@
 			"types": "./dist/core/kill-guard/index.d.ts",
 			"import": "./dist/bundle/kill-guard.js"
 		},
+		"./path-identity-worker": {
+			"types": "./dist/core/extensions/builtin/permission-system/path-identity-worker.d.ts",
+			"import": "./dist/bundle/path-identity-worker.js"
+		},
 		"./host-probe": {
 			"types": "./dist/modes/rpc/host-probe.d.ts",
 			"import": "./dist/bundle/host-probe.js"
