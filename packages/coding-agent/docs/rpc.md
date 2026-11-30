@@ -3960,7 +3960,8 @@ registrant opens no socket and writes no registry directory.
   runs a command; input goes through the terminal's admission (`steer`/`follow_up`/`prompt` below), so the
   user's draft still holds it.
   - `get_protocol_info`: `mode: "tui"`, `endpoint_kind: "tui"`, `capabilities: ["tui_control", "session_status",
-    "tui_observer", "observe_reads", "entries_tail"]` (`tui_observer`: the observe-and-drive set below), `generation: 0`, the endpoint's
+    "tui_observer", "observe_reads", "entries_tail", "stream_start_timeout_state", "snapshot_cursor", "ui_answer_ledger", "unload_graceful"]`
+    (`tui_observer`: the observe-and-drive set below; `stream_start_timeout_state`: see [get_state](#get_state)), `generation: 0`, the endpoint's
     `instanceId`, `commands`: every command this endpoint accepts, and `method_classes`: the same table and digest a
     host's answer carries (one builder serves both). A terminal from before the session controls below lists no
     `commands`; one from before senpi#6158 carries no `method_classes`.
@@ -5486,6 +5487,7 @@ Response:
     "autoCompactionEnabled": true,
     "messageCount": 5,
     "pendingMessageCount": 0,
+    "streamStartTimeoutMs": 300000,
     "pendingDialogs": [],
     "permissionPreset": "ask",
     "permissionPresetSource": "client",
@@ -5505,6 +5507,8 @@ Each gated decision picks its preset in this order:
 2. Work a remote device started asks: a turn started by a `prompt`, `follow_up` or `steer` (`whenIdle: "start"`) from a delegated connection, and engine-started work (extension messages, goal and loop turns, `continue_from_leaf`, `wake`, restored input) on a session a remote device has driven. A session counts as remote-driven once a delegated connection sends it any record whose method class is `drive` or `device_admin`; the engine's method-class table decides, so every run starter is covered. That includes records that start no turn, such as `abort`, `set_session_name` or `clear_queue`, and the mark lasts for the session's lifetime on purpose: telling which drive records can shape later engine-started work would need a second hand-kept list beside the table, and a wrong guess there would run remote-influenced work without asking, so the engine errs toward asking. When the operator named no `--permission-preset`, it uses the preset a client recorded in the session file instead. An embedder's host-level preset is the host default, not a launch flag. This rule is decided before `spawnedBy`: a parent named in `open_session`, real or not, never takes a remote device's work off it.
 3. A child session (`spawnedBy`) follows its live parent's current mode, including later changes to it. A child whose parent is not live in this process asks, unless the operator named a preset for it with `--permission-preset`.
 4. Everything else uses the host's own default. A local connection's turn keeps the host default even on a session a remote device has driven, and a `steer` never changes the origin of the turn it joins.
+
+`streamStartTimeoutMs` (capability `stream_start_timeout_state`) is the provider stream-start timeout, in integer milliseconds, that the session's next provider request runs with: the longest the engine waits for a request's first stream event before it fails the attempt with a retryable stream-start timeout. It comes from `retry.provider.streamStartTimeoutMs` (default 300000, never above the provider idle timeout) and is read live, so a settings change made in a running terminal shows up in the next `get_state`; a run already in flight keeps the bound it started with. `0` means the guard is off. The same field is in `open_session`'s `state`, in `get_snapshot.state` and on a terminal's control endpoint, so a client can bound a silent run by the engine's own clock instead of guessing. A retry after a stream-start timeout has its own watchdog, `retry.provider.streamRetryTimeoutMs`, reconciled to `max(cap, streamStartTimeoutMs)` (with a 10% grace) so the granted stream-start budget is never cut short; a client bounding a whole silent stretch must allow for that retry as well. Hosts without the capability omit the field.
 
 `currentTurnId` is the id of the running turn, present only while one runs; a steer or follow-up names it as `expectedTurnId` (on `prompt`, `steer` or `follow_up`).
 

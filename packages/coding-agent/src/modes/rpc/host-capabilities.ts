@@ -51,6 +51,7 @@ import {
 	SESSION_KIND_CAPABILITY,
 	SESSION_RELOCATION_CAPABILITY,
 	SESSION_STATUS_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	UNLOAD_GRACEFUL_CAPABILITY,
 	WARM_CAPABILITY,
@@ -146,6 +147,7 @@ export function multiSessionHostCapabilities(options: {
 			"session_row_hold",
 			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
+			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
 			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
 			PERSON_INPUTS_CAPABILITY,
