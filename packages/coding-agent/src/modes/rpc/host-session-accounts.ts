@@ -87,7 +87,7 @@ export async function hostSessionRemoveAccount(
 	sessionId: string | undefined,
 	request: HostSessionRemoveAccount,
 ): Promise<HostOutcome> {
-	const { notice } = await client.removeProviderAccount(request.provider, request.name);
+	const { notice, next } = await client.removeProviderAccount(request.provider, request.name);
 	return {
 		exitCode: HOST_EXIT_OK,
 		payload: {
@@ -96,6 +96,8 @@ export async function hostSessionRemoveAccount(
 			provider: request.provider,
 			name: request.name,
 			...(typeof notice === "string" && { notice }),
+			...(next === null && { next: null }),
+			...(typeof next?.name === "string" && { next: { name: next.name } }),
 		},
 	};
 }

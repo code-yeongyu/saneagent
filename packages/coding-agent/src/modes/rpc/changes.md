@@ -1,3 +1,143 @@
+## 2026-11-30 - host session accounts, logout and remove-account (senpi#7900)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/rpc-client.ts`: `getAuthProviders()` and `logout(provider, { slotId?, expectedLoginId? })` beside `getProviderAccounts()`, with the answer types `RpcAuthProvidersAnswer` and `RpcLogoutAnswer`.
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`: an `account_remove` refusal carries `errorCode` (`account_not_found`, `env_account`, `linked_signin`); the linked-store refusal answers a sentence without the store's path.
+- `packages/coding-agent/src/modes/rpc/host-session-accounts.ts`, `host-session-runner.ts`, `host-session-read.ts`, `packages/coding-agent/src/cli/host-session-command.ts`: `senpi host session accounts <ref>` prints each configured provider with its accounts reduced to `{ name, displayName?, source, blocked, blockedReason?, blockedUntil?, pinned }`, copied by name; `logout <ref> <provider> [--slot <id>] [--expected-login <id>]` sends `logout`; `remove-account <ref> <provider> <name>` sends `account_remove`. Engine refusals exit 3 with their code. The runner's `read` case moved into `host-session-read.ts` unchanged.
+
+### Why
+
+- A client that lets the user remove a connected account needs to list a session's accounts, remove one or sign a provider out without writing its own RPC client, never be handed a credential, and tell a refusal's cause from its code.
+
+### Why an extension could not handle it
+
+- `senpi host session` verbs, their argument parser and the attached client they share are owned by the RPC mode and the CLI; `RpcClient` keeps its sender private, and `account_remove`'s answer is written by the connection handler.
+
+### Expected merge conflict zones
+
+- LOW: the account methods block of `rpc-client.ts`, the answer types under `RpcPendingInputsAnswer`, and the `account_remove` case of `connection-handler.ts`.
+
+## 2026-11-30 - the host ensure lock directory is per user and private (senpi#7872)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-ensure-lock.ts`: the lock directory is `<tmpdir>/senpi-rpc-host-locks-<uid>`, created 0700 and proven (no-follow open, owner uid) before use; otherwise `host_lock_dir_unsafe`.
+- `packages/coding-agent/src/modes/rpc/host-ensure.ts`, `packages/coding-agent/src/modes/rpc/host-endpoint-owner.ts`: create it through the same check.
+
+### Why
+
+- One shared directory owned by the first user blocked every other OS user from starting a host, and a planted entry was followed.
+
+### Why an extension could not handle it
+
+- The host lifecycle is core.
+
+### Expected merge conflict zones
+
+- LOW: `hostEnsureLockTarget` and the lock-directory creation in the three files.
+
+## 2026-11-22 - A quiet release refuses live background work; an interrupt names what it ended (senpi#6499)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-release.ts`: busy signal `background` for a live wake source (refusal names `errorData.background`); an interrupt release reports `ended.background` and records `ended_background`.
+
+### Why
+
+- A quiet release answered `released: true` and the teardown silently ended a live background job.
+
+### Why an extension could not handle it
+
+- The release decision is the RPC host's own.
+
+### Expected merge conflict zones
+
+- MEDIUM: `busySignals` and the success answer in `session-release.ts` (also touched by #6507).
+
+## 2026-11-22 - Reply when a worker grant answer is refused (senpi#4353)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-worker-client.ts` sends `grant_answer_refused` to the submitting connection when the existing grant check refuses its answer.
+
+### Why
+
+- Silently dropping the answer left the submitting client unable to distinguish refusal from acceptance.
+
+### Why an extension could not handle it
+
+- The worker binding refuses the command before any extension sees it.
+
+### Expected merge conflict zones
+
+- The grant-response branch in the worker binding.
+
+## 2026-11-16 - Conditional named drains decide inside the child (senpi#6819)
+
+### What changed
+
+- The authenticated `drain_if_idle` host command checks instance ownership, engine handoff activity, pending prompts and questions, attachments, and requests and opens in flight. It closes router admission and holds automatic turns synchronously before starting the existing socket drain announcement.
+- `--if-idle` uses this child command without a client census, signal, drain file, or fallback to an unconditional drain. Refusals have no drain side effects. Loaded worker isolates fail closed because their asynchronous snapshots cannot prove an atomic idle check.
+- Host core construction and shared output helpers move out of the socket lifecycle module. Physical opens count before the first await, including retained-session reopens without a client. Conditional drain answers participate in the existing shutdown flush barrier. The method classification, inbound schema and delegated-connection policy register the host command.
+
+### Why
+
+- An updater must not park work or disconnect an attached client based on a stale census. Both the transport and router admission gates must be closed in the same child turn that proves the generation idle.
+
+### Why an extension could not handle it
+
+- Only the host child owns transport admission, registry activity, request accounting, and the drain lifecycle.
+
+### Expected merge conflict zones
+
+- MEDIUM: host core extraction, method schema registration, router open accounting, and the stop request/outcome types.
+
+## 2026-11-13 - An answer whose admission baseline ends without writing it is still written, once (senpi#6587)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts`: an admission baseline that ends before it handed its answer to the connection's queue tells the answer's `BaselineAnswer`, which then writes the answer the ordinary way, once. An answer handed over after the baseline ended goes the ordinary way at once. Inside the queue's own cut the write waits one microtask.
+- `packages/coding-agent/src/modes/rpc/session-event-writer.ts`: `baselineAnswer(peer, socketEpoch)` now lives here, beside `enqueueControl`, which is that ordinary way. It writes only for the socket the request was made on and only for a connection that has a queue. It was in `session-event-writer-recovery.ts`.
+- `packages/coding-agent/src/modes/rpc/compact-open-admission.ts`, `compact-subscribe-admission.ts`, `compact-reset-stream.ts`: each passes the socket its request was made on.
+- `packages/coding-agent/src/modes/rpc/compact-subscribe-admission.ts`: the handler also ends its baseline on every way out (a `finally` that hands over nothing; only the first hand-over counts).
+
+### Why
+
+- The queue takes no baseline while a recovery drops records, and an overflow drops every baseline already queued. The answer of a compact `open_session`, `subscribe_sessions` or `reset_stream` travels in one, so the request got no response; in the second case the answer had been counted as given.
+- A subscribe's activation installs its baseline before the handler hands the answer over. A failure between the two left a baseline the queue had taken waiting for an answer for ever, with the rest of the connection's queue behind it (the review of senpi#6573).
+
+### Why an extension could not handle it
+
+- It is the RPC host's own answer path.
+
+### Expected merge conflict zones
+
+- MEDIUM: `BaselineAnswer` and `admissionBaseline` in `compact-admission-baseline.ts`.
+- LOW: the block above `enqueueControl` in `session-event-writer.ts`.
+
+## 2026-11-12 - An answer handed to an admission baseline is the request's one answer (senpi#6561)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts`: `BaselineAnswer` carries the answer a request writes through its admission baseline. An answer handed to a baseline the connection took is told to the record of answered requests; one handed to a baseline the connection did not take, or to none, is not.
+- `packages/coding-agent/src/modes/rpc/socket-event-fanout.ts`: `installBaseline` answers whether it took the baseline into the queue. What it takes and what it drops is unchanged.
+- `packages/coding-agent/src/modes/rpc/session-event-writer-recovery.ts`: `installAdmissionBaseline` passes that answer on, and `baselineAnswer` makes the object for a connection.
+- `packages/coding-agent/src/modes/rpc/compact-open-admission.ts`, `compact-subscribe-admission.ts`, `compact-reset-stream.ts`: each hands its answer over through that object. A compact open whose answer was handed over queues no refusal after it, and clears its route's retirement before calling it, so a retirement that throws is attempted once.
+
+### Why
+
+- An answer written through an admission baseline is written later by the connection, outside `enqueueControl`, so the record that keeps a throwing handler from being answered twice never heard of it. A compact open cancelled while it ran, whose route retirement then failed, got two responses under one id.
+
+### Why an extension could not handle it
+
+- It is the RPC host's own answer path.
+
+### Expected merge conflict zones
+
+- MEDIUM: the failure path of `compactOpen` in `compact-open-admission.ts`.
+- LOW: `installBaseline` in `socket-event-fanout.ts`, a file at 249 of 250 pure lines before and after.
+
 ## 2026-11-30 - RPC abort/interrupt { keepQueued } (senpi#7861)
 
 ### What changed
