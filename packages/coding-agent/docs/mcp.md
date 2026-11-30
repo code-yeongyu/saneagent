@@ -151,7 +151,10 @@ RFC-5424 level (`debug`…`emergency`) for the server's `notifications/message`
 log stream. Default `"info"`. Messages below the level are not recorded
 (rate-capped at 10/s). When the server declares the `logging` capability, senpi
 also asks it for this level: legacy connections send `logging/setLevel` once
-after each connect.
+after each connect, and 2026-07-28 connections carry it in every request's
+`_meta` (`io.modelcontextprotocol/logLevel`). On 2026-07-28 connections a
+server log sent during an operation that carries a private form answer is
+replaced by a fixed notice; other server logs keep their level and text.
 
 ### Tool names
 Server tools register as `<toolPrefix>_<server>_<tool>`, with every character

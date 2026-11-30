@@ -4291,6 +4291,10 @@
 			"class": "per-copy-safe",
 			"reason": "in-flight completion requests keyed by this copy's connection objects; a split only loses request sharing between copies"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts#LOG_LEVELS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/subscriptions.ts#interestByMessage": {
 			"class": "per-copy-safe",
 			"reason": "resource interest attached to outgoing message objects by this copy's transport wrapper and read by the same send path; never crosses copies"
