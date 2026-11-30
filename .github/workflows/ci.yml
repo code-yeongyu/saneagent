@@ -24,6 +24,9 @@ env:
   SENPI_TEST_TEMP_GUARD: "1"
   CODING_AGENT_BUN_VERSION: "1.4.4"
 
+# Linux jobs: a push to main and a pull request whose head branch lives in this repository (the run-full-ci label path)
+# run on this repository's own ephemeral InstaBox runners (one job per box, wiped after it); a fork PR and every other
+# event stay on GitHub-hosted runners, so fork code never reaches a self-hosted box. Windows and macOS stay hosted.
 jobs:
   # Measured 2026-11-21 over 51 CI runs: tuned job caps are ceil(2 × runner-duration p95), with a 5-minute floor.
   # Hosted macOS and Windows runners are scarce, so a pull request runs the jobs that need one only with the
@@ -31,7 +34,7 @@ jobs:
   # A push to main always runs the full set, and platform-red.yml files an issue when a macOS/Windows job fails there.
   platform-scope:
     name: Platform scope
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -54,7 +57,7 @@ jobs:
 
   codemode-gate:
     name: codemode-gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 22
     steps:
       - name: Checkout
@@ -115,7 +118,7 @@ jobs:
   # the one CI run of this package's `test` script; test-workspaces does not list it.
   codemode-tests:
     name: codemode-tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -200,7 +203,7 @@ jobs:
 
   check:
     name: Static checks
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 6
     steps:
       - name: Checkout
@@ -305,7 +308,7 @@ jobs:
   # building so that it contains only npm ci output, never generated files from a different revision.
   build-coding-agent:
     name: Build (coding-agent shards)
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     env:
       CODING_AGENT_SHARD_COUNT: "10"
@@ -391,7 +394,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -488,7 +491,7 @@ jobs:
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -572,7 +575,7 @@ jobs:
 
 
   grep-native-contract:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1462,7 +1465,7 @@ jobs:
               --workspace packages/server
               --workspace packages/telemetry
               --workspace packages/tui
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 7
     steps:
       - name: Checkout
@@ -1526,7 +1529,7 @@ jobs:
 
   test-scripts:
     name: Test (scripts)
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1647,7 +1650,7 @@ jobs:
         test-scripts,
       ]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","instabox"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Checkout the gate verifier
