@@ -14,11 +14,11 @@ import { ConnectError } from "./errors.ts";
 import { legacyMcpFormEligible } from "./elicitation.ts";
 import { isModernMcpClient, legacyMcpFormsAdvertised } from "./modern/request.ts";
 import type { McpLogger } from "./log.ts";
-import { subscribeMcpServerLogging } from "./logging.ts";
+import { requestMcpServerLogLevel, subscribeMcpServerLogging } from "./logging.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { subscribeMcpListChanged } from "./notifications.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
-import { subscribeMcpResourceUpdated } from "./resources.ts";
+import { trackMcpResourceInterest } from "./resources.ts";
 import {
 	connectMcpTransport,
 	createMcpTransport,
@@ -58,6 +58,7 @@ export class ServerConnection {
 	#renegotiatingForms: Promise<Client> | undefined;
 	#stopFormReadiness: (() => void) | undefined;
 	#lastError: Error | undefined;
+	#skippedTools: ReadonlyMap<string, string> = new Map();
 	readonly #stateListeners = new Set<ServerConnectionListener<ServerConnectionStateChangedEvent>>();
 	readonly #toolsListeners = new Set<ServerConnectionListener<ServerConnectionToolsChangedEvent>>();
 	readonly #shutdownConnections = new Map<McpTransportConnection, Promise<void>>();
@@ -90,6 +91,33 @@ export class ServerConnection {
 	}
 	get lastError(): Error | undefined {
 		return this.#lastError;
+	}
+	/** Tools left out of the latest catalog because their schema cannot be offered, by name, with the error code. */
+	get skippedTools(): ReadonlyMap<string, string> {
+		return this.#skippedTools;
+	}
+
+	/** Replace the skipped-tool record; each newly skipped tool is reported once through the server log. */
+	reportSkippedTools(skipped: ReadonlyMap<string, { code: string; message: string }>): void {
+		const previous = this.#skippedTools;
+		this.#skippedTools = new Map();
+		for (const [name, problem] of skipped) this.#recordSkippedTool(name, problem, previous);
+	}
+
+	/** Add one tool whose schema failed when first used (a cached catalog compiles lazily); reported once. */
+	reportSkippedTool(name: string, problem: { code: string; message: string }): void {
+		this.#recordSkippedTool(name, problem, this.#skippedTools);
+	}
+
+	#recordSkippedTool(
+		name: string,
+		problem: { code: string; message: string },
+		known: ReadonlyMap<string, string>,
+	): void {
+		if (known.get(name) !== problem.code) {
+			this.#logger.warn(`tool ${JSON.stringify(name)} skipped: ${problem.code}: ${problem.message}`);
+		}
+		this.#skippedTools = new Map([...this.#skippedTools, [name, problem.code]]);
 	}
 	get generation(): number {
 		return this.#generation;
@@ -391,12 +419,20 @@ export class ServerConnection {
 		// Subscribe to list_changed on the fresh client (even if the server never
 		// declared the capability) so dynamic catalog updates reach the service.
 		subscribeMcpListChanged(connection.client, () => this.markToolsChanged());
-		// Resource updates ride the same refresh path: the service re-collects the
-		// catalog (tools AND resources) on tools-changed.
-		subscribeMcpResourceUpdated(connection.client, () => this.markToolsChanged());
+		// Resource updates mark a read resource changed; they are not list changes (D-46).
+		trackMcpResourceInterest(this, connection.client, this.#logger);
 		// Server logging notifications (todo 42): RFC-5424 → the per-server
 		// logger, filtered by config.logLevel, burst-capped.
 		subscribeMcpServerLogging(connection.client, { logLevel: this.#config.logLevel, logger: this.#logger });
+		await requestMcpServerLogLevel(connection.client, {
+			logLevel: this.#config.logLevel,
+			logger: this.#logger,
+			timeoutMs: this.#config.requestTimeoutMs,
+		});
+		// A dispose or renew during the level request supersedes this attempt; its own shutdown owns the transport.
+		if (generation !== this.#generation || this.state === "disabled") {
+			throw this.#connectError(`MCP server ${this.serverName} connect was superseded`, "connect", true);
+		}
 		// Readiness can change while initialize is in flight; never publish that stale negotiation as connected.
 		if (this.#legacyFormsChanged(connection.client)) return this.renew();
 		this.#setState("connected");
