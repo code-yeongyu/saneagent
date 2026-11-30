@@ -81,7 +81,9 @@ it("RULING-126 (3) #5374 live, snapshot and persisted keys are one key, and a re
 	expect(keyOfPart(ofRole(persisted, "assistant"))).toBe(live);
 	expect(ofRole(persisted, "toolResult")?.runtimeItemKey).toBe(live);
 
-	const reloaded = SessionManager.open(file, dirname(file));
+	// The in-process host's reload: `openAsync` settles only once the file identity capture landed, so the lane bootstraps
+	// from the persisted base, not the pre-capture snapshot a sync `open` gives (senpi#7775, senpi#7906).
+	const reloaded = await SessionManager.openAsync(file, dirname(file));
 	const assistantId = (ofRole(persisted, "assistant") as { id?: string } | undefined)?.id ?? "";
 	expect(await persistedPartKeys(reloaded, assistantId)).toEqual([live]);
 	vi.restoreAllMocks();
