@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createRuntime } from "../src/extension/runtime-factory.ts";
 import type { CodemodeSessionManager } from "../src/extension/session-manager.ts";
-import { JavaScriptKernel } from "../src/kernels/js/context-manager.ts";
-import { resolveJavaScriptProcessCommand, runtimeNameOf } from "../src/kernels/js/process-worker.ts";
+import { resolveJsIsolation } from "../src/config/feature-settings.ts";
+import { defaultCodemodeSettings } from "../src/config/settings.ts";
+import { createCodemodeSessionManager } from "../src/extension/session-manager.ts";
+import type { InterpreterAvailability } from "../src/interpreters/detect.ts";
 import { type InheritedEnvironment, inheritedEnvironmentDelta } from "../src/kernels/session-env.ts";
 import { fakeExtensionContext } from "./eval/fakes.ts";
-import { NO_CELL_DEADLINE, parseJavaScriptResult, runJavaScriptCell } from "./eval/js-kernel-harness.ts";
-import { closeProcessFixtures, kernels } from "./js-process-fixtures.ts";
 import { hasPython3, liveKernel, runCell } from "./py-kernel/fixtures.ts";
 
 const SECRET = vi.hoisted(() => {
@@ -23,19 +23,16 @@ const SECRET = vi.hoisted(() => {
 	return value;
 });
 
-const bunChild = (() => {
-	try {
-		const command = resolveJavaScriptProcessCommand(undefined, process.platform, "bun", "");
-		return runtimeNameOf(command) === "bun" ? command : undefined;
-	} catch {
-		return undefined;
-	}
-})();
+const JS_ONLY: InterpreterAvailability = {
+	js: { enabled: true, detected: { ok: true, path: "node", version: "v24" } },
+	py: { enabled: false, detected: { ok: false } },
+	rb: { enabled: false, detected: { ok: false } },
+	jl: { enabled: false, detected: { ok: false } },
+};
 
 const directories: string[] = [];
 
 afterAll(async () => {
-	await closeProcessFixtures();
 	await Promise.all(directories.map((directory) => rm(directory, { recursive: true, force: true })));
 	delete process.env.SENPI_ENGINE_ONLY_ENV;
 	delete process.env.X_SECRET_SOCKET;
@@ -90,7 +87,9 @@ const READ_ENV = [
 	"const cp = process.getBuiltinModule('node:child_process');",
 	"const names = ['X_SECRET_SOCKET', 'SENPI_ENGINE_ONLY_ENV', 'ENGINE_ONLY_KEEP'];",
 	"const child = cp.execFileSync(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(' + JSON.stringify(names) + '.map((n) => process.env[n] ?? null)))'], { encoding: 'utf8' });",
-	"return { cell: names.map((n) => process.env[n] ?? null), child: JSON.parse(child) };",
+	"const fs = process.getBuiltinModule('node:fs');",
+	"const launchEnviron = process.platform === 'linux' ? fs.readFileSync('/proc/self/environ', 'utf8').split('\\0').some((entry) => entry.startsWith('X_SECRET_SOCKET=')) : 'n/a';",
+	`return { separateProcess: process.pid !== ${process.pid}, launchEnviron, cell: names.map((n) => process.env[n] ?? null), child: JSON.parse(child) };`,
 ].join("\n");
 const WITHHELD_VIEW = [null, null, "keep"];
 
@@ -107,22 +106,49 @@ describe("engine-only environment names never reach eval kernels", () => {
 		);
 	});
 
-	it.each(["worker", "process"] as const)("a %s JS kernel's cell and its child cannot read them", async (mode) => {
-		if (mode === "process" && bunChild === undefined) throw new Error("process-mode kernels need bun on PATH");
-		const inheritedEnv = await runtimeInheritedEnv();
-		const kernel = new JavaScriptKernel({
-			sessionId: `engine-only-${mode}-${crypto.randomUUID()}`,
+	// A worker or inline kernel shares the engine's process, whose launch environment (/proc/self/environ) still holds
+	// the names whatever its process.env view says, so an engine-only list forces process isolation.
+	it("forces process isolation over a worker setting and a worker env flag", () => {
+		const workerSettings = { ...defaultCodemodeSettings, isolation: { js: "worker" as const } };
+
+		expect(resolveJsIsolation(workerSettings, { SENPI_CODEMODE_JS_ISOLATION: "worker" })).toBe("process");
+		expect(
+			resolveJsIsolation(
+				workerSettings,
+				{ SENPI_CODEMODE_JS_ISOLATION: "worker" },
+				{ executable: "bun", platform: "linux" },
+			),
+		).toBe("worker");
+	});
+
+	it("a worker-configured session runs JS cells in their own process, where no channel reads them", async () => {
+		vi.stubEnv("SENPI_CODEMODE_JS_ISOLATION", "worker");
+		const manager = await createCodemodeSessionManager({
+			sessionId: `engine-only-${crypto.randomUUID()}`,
 			cwd: process.cwd(),
-			parallelPoolWidth: 1,
-			inheritedEnv,
-			...(mode === "process" && bunChild !== undefined ? { isolation: "process", processExecPath: bunChild } : {}),
+			settings: { ...defaultCodemodeSettings, isolation: { js: "worker" } },
+			availability: JS_ONLY,
+			inheritedEnv: await runtimeInheritedEnv(),
+			executeTool: async () => ({ content: [{ type: "text", text: "" }], details: {} }),
+			complete: async () => {
+				throw new Error("completion is not exercised in this test");
+			},
 		});
-		kernels.add(kernel);
+		try {
+			const kernel = await manager.getKernel("js", () => {});
+			const result = await kernel.run({ cellId: `cell-${crypto.randomUUID()}`, code: READ_ENV, timeoutMs: 25_000 });
 
-		const run = await runJavaScriptCell(kernel, READ_ENV, NO_CELL_DEADLINE);
-
-		expect(kernel.mode).toBe(mode);
-		expect(parseJavaScriptResult(run.result)).toEqual({ cell: WITHHELD_VIEW, child: WITHHELD_VIEW });
+			expect(result.ok).toBe(true);
+			const seen: unknown = JSON.parse(result.ok ? (result.valueRepr ?? "null") : "null");
+			expect(seen).toEqual({
+				separateProcess: true,
+				launchEnviron: process.platform === "linux" ? false : "n/a",
+				cell: WITHHELD_VIEW,
+				child: WITHHELD_VIEW,
+			});
+		} finally {
+			await manager.dispose();
+		}
 	});
 
 	it("a Python cell cannot read them", async (context) => {

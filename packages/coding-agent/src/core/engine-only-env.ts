@@ -17,17 +17,22 @@ const ENGINE_ONLY_ENV_SUFFIX = "ENGINE_ONLY_ENV";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
-/** The names `env` declares engine-only: every valid entry of the list, plus the list variable names themselves. */
-export function engineOnlyEnvNames(env: Readonly<Record<string, string | undefined>>): readonly string[] {
-	const listed = (envValue(ENGINE_ONLY_ENV_SUFFIX, { ...env }) ?? "")
+function listedEngineOnlyNames(env: Readonly<Record<string, string | undefined>>): readonly string[] {
+	return (envValue(ENGINE_ONLY_ENV_SUFFIX, { ...env }) ?? "")
 		.split(",")
 		.map((name) => name.trim())
 		.filter((name) => ENV_NAME.test(name));
-	return [...new Set([...brandEnvNames(ENGINE_ONLY_ENV_SUFFIX), ...listed])];
+}
+
+/** The names `env` declares engine-only: every valid entry of the list, plus the list variable names themselves. */
+export function engineOnlyEnvNames(env: Readonly<Record<string, string | undefined>>): readonly string[] {
+	return [...new Set([...brandEnvNames(ENGINE_ONLY_ENV_SUFFIX), ...listedEngineOnlyNames(env)])];
 }
 
 interface EngineOnlyEnv {
 	names(): readonly string[];
+	/** Whether the launch listed at least one valid name. */
+	active(): boolean;
 }
 
 /**
@@ -38,10 +43,20 @@ const captured = realmRegistry(
 	"@code-yeongyu/senpi/engine-only-env/v1",
 	(): EngineOnlyEnv => {
 		const names = Object.freeze(engineOnlyEnvNames(process.env));
-		return { names: () => names };
+		const active = listedEngineOnlyNames(process.env).length > 0;
+		return { names: () => names, active: () => active };
 	},
-	(value): value is EngineOnlyEnv => hasFunctions(value, ["names"]),
+	(value): value is EngineOnlyEnv => hasFunctions(value, ["names", "active"]),
 );
+
+/**
+ * Whether this engine withholds any launch-listed name. The engine's own launch environment still holds them, so code
+ * running inside the engine process (an in-process eval kernel reading `/proc/self/environ`, say) can read them; such
+ * runtimes must move to a child process while this is true.
+ */
+export function engineOnlyEnvActive(): boolean {
+	return captured.active();
+}
 
 /** `env` with every name in `names` set to `undefined` (unset); matched case-insensitively on win32. */
 export function withoutEngineOnlyEnv(
