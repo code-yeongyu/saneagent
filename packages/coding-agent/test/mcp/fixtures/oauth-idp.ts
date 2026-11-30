@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { MrtrScript } from "./mrtr-2026-server.ts";
 import { type HttpReply, IdpState } from "./oauth-idp-core.ts";
 import { parseIdpOptions } from "./oauth-idp-options.ts";
 import { parseFixtureOptions } from "./options.ts";
@@ -21,6 +22,11 @@ let refreshGate:
 			readonly release: ReturnType<typeof Promise.withResolvers<void>>;
 	  }
 	| undefined;
+
+// `--modern-state-round`: the first application request answers a state-only input_required (no human needed).
+const modernScript = new MrtrScript(
+	process.argv.includes("--modern-state-round") ? [{ resultType: "input_required", requestState: "state-1" }] : [],
+);
 
 async function main(): Promise<void> {
 	const state = new IdpState(parseIdpOptions(process.argv.slice(2)));
@@ -111,6 +117,7 @@ function logSnapshot(state: IdpState): Record<string, unknown> {
 		discoveryHits: state.discoveryHits,
 		familyInvalidated: state.familyInvalidated,
 		registrations: state.registrations,
+		rejectedMcpMethods: state.rejectedMcpMethods,
 	};
 }
 
@@ -123,7 +130,10 @@ async function handleMcp(
 	const auth = req.headers.authorization;
 	const token = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
 	const metadataUrl = `${state.baseUrl}${state.options.prmPath ?? "/.well-known/oauth-protected-resource"}`;
+	const body = await readJson(req);
+	if (token !== undefined && revokesNow(state, body)) state.revokeAccessToken(token);
 	if (token === undefined || !state.isAccessTokenValid(token)) {
+		state.rejectedMcpMethods.push(typeof body.method === "string" ? body.method : "");
 		// Only a request without credentials (a sign-in probe) is logged; a rejected token is not OAuth traffic.
 		if (token === undefined) state.log({ method: req.method ?? "POST", path: "/mcp", authorization: "none" });
 		const scope = state.options.challengeScope === undefined ? "" : `, scope="${state.options.challengeScope}"`;
@@ -134,7 +144,6 @@ async function handleMcp(
 		res.end(JSON.stringify({ error: "invalid_token" }));
 		return;
 	}
-	const body = await readJson(req);
 	const stepUp = state.options.insufficientScope;
 	const params = typeof body.params === "object" && body.params !== null ? body.params : {};
 	if (
@@ -158,6 +167,13 @@ async function handleMcp(
 		note: "authorized",
 		rpcMethod: typeof body.method === "string" ? body.method : undefined,
 	});
+	if (state.options.modern) {
+		if (body.id === undefined) return writeReply(res, { status: 202 });
+		return writeReply(res, {
+			status: 200,
+			body: modernScript.reply(body as unknown as Parameters<MrtrScript["reply"]>[0]),
+		});
+	}
 	const header = req.headers["mcp-session-id"];
 	const sessionId = Array.isArray(header) ? header[0] : header;
 	const existing = sessionId === undefined ? undefined : mcpSessions.get(sessionId);
@@ -174,6 +190,18 @@ async function handleMcp(
 	await mcpServer.connect(transport);
 	await transport.handleRequest(req, res, body);
 	if (transport.sessionId !== undefined) mcpSessions.set(transport.sessionId, { server: mcpServer, transport });
+}
+
+let revoked = false;
+
+/** `--revoke-on`: true once, for the first modern request that matches the trigger. */
+function revokesNow(state: IdpState, body: Record<string, unknown>): boolean {
+	const trigger = state.options.revokeOn;
+	if (revoked || trigger === undefined || !state.options.modern) return false;
+	const params = body.params as Record<string, unknown> | undefined;
+	const matches = trigger === "continuation" ? params?.requestState !== undefined : body.method === trigger;
+	if (matches) revoked = true;
+	return matches;
 }
 
 function writeReply(res: ServerResponse, reply: HttpReply): void {

@@ -483,7 +483,26 @@ schema validation and compatibility conversion.
   and binary resources, images and audio as a short placeholder with the MIME
   type and size. Base64 data never enters the editor.
 - Legacy servers may ask form questions mid-call through the existing terminal
-  or RPC dialog channel.
+  or RPC dialog channel. Legacy and modern forms use the same dialog: every
+  prompt starts with `MCP server: <name>` (the configured server name), the
+  first step offers Continue, Decline and Cancel, and a review step offers
+  Submit, Edit field, Decline and Cancel. Defaults, titled choices (`oneOf`,
+  `enum` with `enumNames`), multi-select arrays, and length, range and format
+  rules are honoured; an answer that breaks a rule is asked again and never sent.
+  A schema the dialog cannot show faithfully fails the request instead of being
+  shown as plain text.
+- URL mode: where a terminal or RPC dialog can answer, senpi declares
+  `elicitation: { form: {}, url: {} }` and accepts URL requests in both eras
+  (2026-07-28 `input_required` URL inputs, 2025-11-25 `elicitation/create` with
+  `mode: "url"`, and the 2025-11-25 `-32042` URL-required tool error). Only
+  `https` URLs, or `http` on `localhost`/`127.0.0.1`/`[::1]`, without user info
+  and at most 2,048 characters, are offered; others are refused before any
+  dialog. The dialog shows the server, its message, the full URL and its host,
+  and offers Open, Decline and Cancel. Nothing is opened before Open; Open
+  starts the system browser and answers accept. senpi never fetches the URL and
+  never shows it to the model. After a `-32042` error the model is told to retry
+  the tool once the user finishes; there is no automatic retry. Forms routed to
+  a private RPC form presenter declare form mode only.
 - On MCP 2026-07-28 connections, `tools/call`, `resources/read`, and `prompts/get`
   can return `input_required`. Senpi collects form input privately in the
   originating terminal session, lets you review and edit it, and continues the
