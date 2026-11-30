@@ -64,7 +64,7 @@ const NO_MANAGED_ACCOUNTS_ERROR =
  */
 const LINKED_SIGN_IN_KEYCHAIN_ERROR =
 	"authentication_failed: claude_keychain_unreadable: the login keychain is not reachable from this session " +
-	"(it is locked, or this engine was started outside your login session); unlock the Mac or start the Dori from the app"; unlock the Mac or start it from the app";
+	"(it is locked, or this engine was started outside your login session); unlock the Mac or start the Dori from the app";
 
 const LINKED_SIGN_IN_EXPIRED_ERROR =
 	"authentication_failed: claude_sign_in_required: the Claude sign-in this agent shares has expired; " +
