@@ -83,7 +83,7 @@ it("RULING-126 (3) #5374 live, snapshot and persisted keys are one key, and a re
 
 	const reloaded = SessionManager.open(file, dirname(file));
 	const assistantId = (ofRole(persisted, "assistant") as { id?: string } | undefined)?.id ?? "";
-	expect(persistedPartKeys(reloaded, assistantId)).toEqual([live]);
+	expect(await persistedPartKeys(reloaded, assistantId)).toEqual([live]);
 	vi.restoreAllMocks();
 	const lane = new SessionAcceptanceLane();
 	try {

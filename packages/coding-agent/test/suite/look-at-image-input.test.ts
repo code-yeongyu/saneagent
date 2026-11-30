@@ -22,7 +22,7 @@ function context(overrides?: Partial<LookAtImageInputContext>): LookAtImageInput
 	return {
 		cwd: tmpdir(),
 		getImageSettings: () => ({ autoResize: false, blockImages: false }),
-		sessionManager: { getBranch: () => [] } as LookAtImageInputContext["sessionManager"],
+		sessionManager: { getBranch: async () => [] } as LookAtImageInputContext["sessionManager"],
 		...overrides,
 	};
 }
@@ -54,7 +54,7 @@ describe("look_at image input loader", () => {
 		expect(parseImageAttachmentReference("Image #0")).toBeNull();
 		expect(parseImageAttachmentReference("picture.png")).toBeNull();
 		const sessionManager = {
-			getBranch: () => [
+			getBranch: async () => [
 				{
 					type: "message",
 					message: {

@@ -6,6 +6,7 @@
  * both paths refuse the same records.
  */
 import type { HoldKind } from "../../core/engine-turn-hold.ts";
+import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
 import type {
 	ExternalAdmissionKind,
 	ExternalDeliverAs,
@@ -33,11 +34,15 @@ export interface RpcAdmitExternalMessageCommand {
 }
 
 export interface RpcAdmitExternalMessageReply {
+	readonly queuePosition?: number | null;
+	readonly hold?: import("./session-row-hold.ts").SessionRowHold;
 	kind: ExternalAdmissionKind;
 	/** The session's turn when the delivery was admitted, in `get_state.currentTurnId`'s form. */
 	turnId: string;
 	/** `held` only: the kinds of the holds that keep the delivery until a person releases them (senpi#6490). */
 	holds?: HoldKind[];
+	/** `held` only: the engine-turn cap that stopped the delivery's turn (senpi#7138). */
+	engineTurnCap?: EngineTurnCap;
 }
 
 export interface RpcAdmitExternalMessageResponse {

@@ -1,7 +1,7 @@
 import { format } from "node:util";
 
 /** The longest a print-then-exit command waits for its reader before exiting anyway. */
-export const OUTPUT_DELIVERY_LIMIT_MS = 30_000;
+const OUTPUT_DELIVERY_LIMIT_MS = 30_000;
 
 const nativeLog = console.log;
 const nativeStdoutWrite = process.stdout.write;

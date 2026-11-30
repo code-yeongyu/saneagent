@@ -1,5 +1,3 @@
-import { dirname } from "node:path";
-
 export const APPROVED_MONITOR_PARENT = Symbol("approved-monitor-parent");
 
 export type MonitorPermissionInput = Record<string, unknown> & {
@@ -30,8 +28,4 @@ export function transferApprovedMonitorParent(from: unknown, to: unknown): void 
 	const parent = getApprovedMonitorParent(source);
 	if (parent === undefined || source.path !== target.path) return;
 	setApprovedMonitorParent(target, parent);
-}
-
-export function monitorParent(path: string): string {
-	return dirname(path);
 }

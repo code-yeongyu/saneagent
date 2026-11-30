@@ -10,8 +10,8 @@ import {
 import { discardBody, type ResponseBodyStream, toUint8Array } from "./response-body.ts";
 
 export const MAX_RESPONSE_SIZE_BYTES = 5 * 1024 * 1024;
-export const DEFAULT_TIMEOUT_SECONDS = 30;
-export const MAX_TIMEOUT_SECONDS = 120;
+const DEFAULT_TIMEOUT_SECONDS = 30;
+const MAX_TIMEOUT_SECONDS = 120;
 const MAX_REDIRECTS = 20;
 
 const BROWSER_USER_AGENT =
@@ -74,7 +74,7 @@ export async function fetchUrl(options: FetchOptions): Promise<FetchResult> {
 	}
 }
 
-export function validateUrl(url: string): void {
+function validateUrl(url: string): void {
 	if (!url.startsWith("http://") && !url.startsWith("https://")) {
 		throw new InvalidWebfetchUrlError("URL must start with http:// or https://");
 	}
@@ -92,7 +92,7 @@ export function clampTimeout(timeoutSeconds: number | undefined): number {
 	return Math.min(Math.ceil(timeoutSeconds), MAX_TIMEOUT_SECONDS);
 }
 
-export function buildAcceptHeader(format: WebfetchFormat): string {
+function buildAcceptHeader(format: WebfetchFormat): string {
 	switch (format) {
 		case "markdown":
 			return "text/markdown;q=1.0, text/x-markdown;q=0.9, text/plain;q=0.8, text/html;q=0.7, */*;q=0.1";

@@ -177,7 +177,7 @@ describe("required compaction recovery from summarizer tool-call hijack", () => 
 		const handlers = createCompactionHandlers();
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		harness.registration.setResponses([bareToolCallResponse()]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -235,7 +235,7 @@ describe("required compaction recovery from summarizer tool-call hijack", () => 
 			const handlers = createCompactionHandlers();
 			const harness = createBlockingContext({ usageTokens: 9_900 });
 			harness.registration.setResponses([async () => await new Promise<never>(() => undefined)]);
-			const branchEntries = harness.ctx.sessionManager.getBranch();
+			const branchEntries = await harness.ctx.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 			const resultPromise = handlers.sessionBeforeCompact(
 				{
@@ -264,7 +264,7 @@ describe("required compaction recovery from summarizer tool-call hijack", () => 
 		const handlers = createCompactionHandlers();
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		harness.registration.setResponses([bareToolCallResponse()]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		const result = await handlers.sessionBeforeCompact(
 			{
@@ -285,7 +285,7 @@ describe("required compaction recovery from summarizer tool-call hijack", () => 
 	it("keeps manual auth failures fail-closed", async () => {
 		const handlers = createCompactionHandlers();
 		const harness = createBlockingContext({ usageTokens: 9_900, withAuth: false });
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		const result = await handlers.sessionBeforeCompact(
 			{
