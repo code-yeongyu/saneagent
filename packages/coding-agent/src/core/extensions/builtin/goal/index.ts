@@ -269,7 +269,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				// Held engine turns ask nothing anyway; they keep the held wake the queue path records (senpi#3853).
 				const providerFailure =
 					(event.reason === "startup" || event.reason === "resume") && ctx.engineTurnsHeld?.() !== true
-						? readTrailingProviderFailure(ctx.sessionManager.getBranch())
+						? readTrailingProviderFailure(await ctx.sessionManager.getBranch())
 						: undefined;
 				if (providerFailure !== undefined) {
 					monitorContinuation.resumeProviderRetryAfterRestart(ctx, goal, providerFailure);

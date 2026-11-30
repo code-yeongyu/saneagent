@@ -62,7 +62,7 @@ async function restartGoalSession(thread: string, branch: SessionEntry[]) {
 		?.execute("create", { objective: "Keep working" }, undefined, undefined, ctx as ExtensionToolContext);
 	const restarted = {
 		...ctx,
-		sessionManager: { ...ctx.sessionManager, getBranch: () => branch },
+		sessionManager: { ...ctx.sessionManager, getBranch: async () => branch },
 	} as ExtensionContext;
 	await runGoalHandlers(harness.handlers, "session_start", { type: "session_start", reason: "startup" }, restarted);
 	const sent = () => harness.sent.filter((s) => s.message.customType === GOAL_CONTINUATION_MESSAGE_TYPE).length;
