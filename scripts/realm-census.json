@@ -8415,6 +8415,10 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/answered-requests.ts#UNWATCHED": {
+			"class": "constant",
+			"reason": "inert no-op watch literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/child-reaper.ts#orphanSyscalls": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
@@ -8448,6 +8452,10 @@
 			"class": "per-copy-safe",
 			"reason": "entered (multi-session-host, session-worker) and read (connection-roles, session-worker-client, compact-socket-commands, connection-handler) only by RPC host code of the serving copy (design 3.3)",
 			"ground": "i"
+		},
+		"packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts#owners": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap from this copy's own baseline answer promises to their owners; only this module reads it, and a promise never crosses copies"
 		},
 		"packages/coding-agent/src/modes/rpc/compact-admission-reply.ts#requests": {
 			"class": "per-copy-safe",
