@@ -90,7 +90,7 @@ it("with nothing loaded, or a session the host has closed, it answers extension_
 	expect(await read(host, "probe.device")).toMatchObject({ success: false, error: "extension_runtime_unavailable" });
 
 	const sessionId = await openLabelled(host, "a");
-	await host.evictIdle(sessionId);
+	expect((await host.send("owner", { type: "close_session", sessionId }))?.success).toBe(true);
 	expect(await read(host, "probe.device", sessionId)).toMatchObject({
 		success: false,
 		error: "extension_runtime_unavailable",

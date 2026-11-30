@@ -227,8 +227,8 @@ describe("K8: every record local clients send today is accepted (X14 corpus)", (
 		const answerRecords = ["extension_ui_progress", "extension_ui_response", "host_response"];
 		expect([...Object.keys(TODAY), ...answerRecords].sort()).toEqual(Object.keys(RPC_METHOD_CLASS).sort());
 		// senpi#6429 adds find_session and senpi#7446 set_telemetry_consent to the table, so the corpus runs two records more;
-		// oh-my-openagent#15268 adds retire_session, one more.
-		expect(serial).toBe(136);
+		// oh-my-openagent#15268 adds retire_session, one more; senpi#7107 adds read_extension_state, one more.
+		expect(serial).toBe(137);
 		// X14 probes set_retry_fallback with an empty profile only to reach the host's "single-session only" refusal;
 		// the one path that accepts the method refuses that profile with the same check (connection-handler.ts).
 		const emptyProfile = corpusRequest("set_retry_fallback", TODAY.set_retry_fallback, opened, tmp).record;
