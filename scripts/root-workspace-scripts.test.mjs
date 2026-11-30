@@ -49,7 +49,7 @@ function commandsOf(body) {
 	});
 }
 
-export function delegationRisk(body) {
+function delegationRisk(body) {
 	for (const tokens of commandsOf(body)) {
 		const command = tokens.join(" ");
 		if (tokens[0] === "cd") return `\`cd\` into a workspace directory (${command})`;

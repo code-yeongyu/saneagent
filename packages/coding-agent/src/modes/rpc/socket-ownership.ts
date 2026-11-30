@@ -35,7 +35,7 @@ export const PUBLIC_SOCKET_IDENTITY_FILE = "public-socket.owner";
 export type EndpointOwnership = "held" | "replaced" | "absent" | "unknown";
 
 /** Default bound on waiting for a supervisor to publish its ownership token. */
-export const SOCKET_IDENTITY_WAIT_MS = 30_000;
+const SOCKET_IDENTITY_WAIT_MS = 30_000;
 
 /**
  * `sun_path` is 104 bytes INCLUDING its terminator on macOS, so a bindable path fits in 103.

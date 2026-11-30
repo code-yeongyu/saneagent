@@ -1,4 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { isSkeleton } from "../../../session-entry-skeleton.ts";
 import { transformJson } from "../../../session-resident-json.ts";
 import { hasUnsafeRetainedContent } from "./retained-message-safety.ts";
 
@@ -33,15 +34,18 @@ export function projectRetainedMessages(messages: AgentMessage[]): AgentMessage[
 	const omittedCalls = new Set<string>();
 	return messages.map((original): AgentMessage => {
 		let message = original;
-		let safe = false;
-		try {
-			// This is the serializer used by ResidentStringStore.externalize before
-			// SessionManager writes JSONL, including toJSON, getters, Maps and Buffers.
-			message = transformJson(original, (text) => text);
-			safe = isSafeBoundedValue(message) && !hasUnsafeRetainedContent([message]);
-		} catch {
-			// A value the writer cannot serialize is not replayable either. Only the
-			// minimal identity below may survive; never put the exception in context.
+		// A loaded message's skeleton is only ever made of a message this verdict found safe (senpi#7775).
+		let safe = isSkeleton(original);
+		if (!safe) {
+			try {
+				// This is the serializer used by ResidentStringStore.externalize before
+				// SessionManager writes JSONL, including toJSON, getters, Maps and Buffers.
+				message = transformJson(original, (text) => text);
+				safe = isSafeBoundedValue(message) && !hasUnsafeRetainedContent([message]);
+			} catch {
+				// A value the writer cannot serialize is not replayable either. Only the
+				// minimal identity below may survive; never put the exception in context.
+			}
 		}
 		if (message.role === "assistant" && Array.isArray(message.content)) {
 			for (const block of message.content) {

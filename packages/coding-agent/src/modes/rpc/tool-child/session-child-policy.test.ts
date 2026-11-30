@@ -1,5 +1,6 @@
 // senpi#3566 todo 6: the session-level policy against real tool children - an idempotent job lost to a child exit is
-// retried once on a fresh generation, a non-idempotent one never is, and three exits in 5 s pause the child.
+// retried once on a fresh generation, and three exits in 5 s pause the child. That a non-idempotent job is never
+// retried is owned by job-policy-switches.test.ts (EXIT_MID_JOB).
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -42,14 +43,6 @@ describe.skipIf(process.platform === "win32")("session tool child policy", () =>
 		);
 		expect(result.generation).toBe(2);
 		expect((result.value as { pid: number }).pid).toBe(result.pid);
-	}, 60_000);
-
-	it("never retries a non-idempotent job lost to a child exit", async () => {
-		const { child, dir } = await sessionChild();
-		await expect(
-			child.runner({ modulePath, export: "dieOnce", args: { marker: join(dir, "died-once") } }, undefined),
-		).rejects.toMatchObject({ code: "tool_child_exited" });
-		expect(child.row()).toMatchObject({ state: "exited", generation: 1 });
 	}, 60_000);
 
 	it("pauses after three exits within 5 s: the next job is refused without a spawn", async () => {

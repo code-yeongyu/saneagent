@@ -1,8 +1,8 @@
 import type { HistoryReducer } from "../../../session-history-reduce.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 
-export const GOAL_STOP_PAUSED_ENTRY = "goal-stop-paused";
-export const GOAL_STOP_RESUMED_ENTRY = "goal-stop-resumed";
+const GOAL_STOP_PAUSED_ENTRY = "goal-stop-paused";
+const GOAL_STOP_RESUMED_ENTRY = "goal-stop-resumed";
 
 type Marker = { goalId: string };
 
@@ -48,6 +48,6 @@ const stopPausedGoals: HistoryReducer<Map<string, boolean>> = {
 };
 
 /** A goal the user's Stop paused (not `/goal pause`) resumes with the session (senpi#3811). */
-export function pausedByStop(ctx: ExtensionContext, goalId: string): boolean {
-	return ctx.sessionManager.reduceHistory(stopPausedGoals).get(goalId) === true;
+export async function pausedByStop(ctx: ExtensionContext, goalId: string): Promise<boolean> {
+	return (await ctx.sessionManager.reduceHistory(stopPausedGoals)).get(goalId) === true;
 }

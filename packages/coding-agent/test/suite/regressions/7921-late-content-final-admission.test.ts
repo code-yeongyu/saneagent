@@ -74,7 +74,7 @@ describe("#7921 case 5: the final admission revalidates late content", () => {
 			timestamp: now - 3_000,
 		});
 		harness.sessionManager.appendMessage(createAssistant(harness, 2_000, "earlier response", now - 2_000));
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		harness.setResponses([
 			fauxAssistantMessage("summary"),
@@ -112,7 +112,7 @@ describe("#7921 case 5: the final admission revalidates late content", () => {
 		});
 		const staleAssistant = createAssistant(harness, 9_500, "old response", now - 4_000);
 		harness.sessionManager.appendMessage(staleAssistant);
-		const firstKeptEntryId = harness.sessionManager.getEntries()[0]?.id;
+		const firstKeptEntryId = (await harness.sessionManager.getEntries())[0]?.id;
 		if (!firstKeptEntryId) throw new Error("test setup: no seeded entry to keep");
 		harness.sessionManager.appendCompaction("summary", firstKeptEntryId, 9_500, undefined, false);
 
@@ -125,7 +125,7 @@ describe("#7921 case 5: the final admission revalidates late content", () => {
 			timestamp: now,
 		};
 		harness.sessionManager.appendMessage(freshToolResult);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		// The context is now ~80k estimated tokens against a 10k window: the only
 		// thing that predates the compaction boundary is the stale usage number.

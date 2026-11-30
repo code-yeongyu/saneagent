@@ -210,59 +210,24 @@ describe("proactive idle compaction (agent_end wiring)", () => {
 		expect(summaries.filter((summary) => summary.includes("idle compaction summary"))).toHaveLength(1);
 	});
 
-	it("does not compact at idle when the run will auto-continue", async () => {
-		const harness = createIdleHarness({});
+	// The guards themselves are owned by idle-predicate.test.ts; each row proves agent_end passes its
+	// input to them, so once the idle continuation chain drains no summary was requested or applied.
+	it.each<[string, Parameters<typeof createIdleHarness>[0], Partial<AgentEndEvent>]>([
+		["the run will auto-continue", {}, { willRetry: true }],
+		["the run was aborted", {}, { aborted: true }],
+		["the session is in one-shot print mode", { mode: "print" }, {}],
+		["the session is in one-shot json mode", { mode: "json" }, {}],
+		["idleCompactionEnabled is false", { idleCompactionEnabled: false }, {}],
+		["usage is below the compaction threshold", { usageTokens: 1_000, contextWindow: 100_000 }, {}],
+	])("does not compact at idle when %s", async (_case, options, event) => {
+		const harness = createIdleHarness(options);
 		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
 
-		await harness.agentEnd(createAgentEndEvent({ willRetry: true }), harness.ctx);
+		await harness.agentEnd(createAgentEndEvent(event), harness.ctx);
+		await flushIdleApply();
 
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
+		expect(harness.registration.state.callCount).toBe(0);
 		expect(harness.applyCompaction).not.toHaveBeenCalled();
-	});
-
-	it("does not compact at idle when the run was aborted", async () => {
-		const harness = createIdleHarness({});
-		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
-
-		await harness.agentEnd(createAgentEndEvent({ aborted: true }), harness.ctx);
-
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
-	});
-
-	it("does not compact at idle in one-shot print mode", async () => {
-		const harness = createIdleHarness({ mode: "print" });
-		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
-
-		await harness.agentEnd(createAgentEndEvent(), harness.ctx);
-
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
-	});
-
-	it("does not compact at idle in one-shot json mode", async () => {
-		const harness = createIdleHarness({ mode: "json" });
-		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
-
-		await harness.agentEnd(createAgentEndEvent(), harness.ctx);
-
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
-	});
-
-	it("does not compact at idle when idleCompactionEnabled is false", async () => {
-		const harness = createIdleHarness({ idleCompactionEnabled: false });
-		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
-
-		await harness.agentEnd(createAgentEndEvent(), harness.ctx);
-
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
-	});
-
-	it("does not compact at idle when below the compaction threshold", async () => {
-		const harness = createIdleHarness({ usageTokens: 1_000, contextWindow: 100_000 });
-		harness.registration.setResponses([fauxAssistantMessage("should not be used")]);
-
-		await harness.agentEnd(createAgentEndEvent(), harness.ctx);
-
-		expect(harness.beginCompaction).not.toHaveBeenCalled();
 	});
 
 	it("skips sub-threshold local warming when the OpenAI remote lane will own threshold compaction", async () => {
