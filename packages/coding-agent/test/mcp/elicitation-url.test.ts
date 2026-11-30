@@ -7,7 +7,7 @@ import { CallToolRequestSchema, ErrorCode, UrlElicitationRequiredError } from "@
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMcpRequestClient } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
+import { createMcpRequestClient, mcpClientInfo } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
 import { parseInputs } from "../../src/core/extensions/builtin/mcp/modern/inputs.ts";
 import { callMcpToolRequest } from "../../src/core/extensions/builtin/mcp/tool-client.ts";
 import { cleanupMrtrConnections, connect } from "./fixtures/mrtr-connection.ts";
@@ -97,13 +97,12 @@ describe("legacy URL-mode elicitation", () => {
 			expect(openedUrls()).not.toContain(URL_TARGET);
 			return choice;
 		});
-		const client = await createMcpRequestClient(
-			{ legacy: true },
-			() => (ui ? { select, input: vi.fn() } : undefined),
-			undefined,
-			undefined,
-			"acme",
-		);
+		const client = await createMcpRequestClient({
+			protocol: { legacy: true },
+			clientInfo: mcpClientInfo(),
+			uiProvider: () => (ui ? { select, input: vi.fn() } : undefined),
+			serverLabel: "acme",
+		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		await server.connect(serverTransport);

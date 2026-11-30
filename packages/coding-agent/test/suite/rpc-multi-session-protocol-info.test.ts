@@ -58,6 +58,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"resume_session",
+					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
 					"person_inputs",
 					"observe_reads",
@@ -65,6 +66,7 @@ describe("multi-session RPC protocol info", () => {
 					"set_permission_preset_v1",
 					"retain_on_disconnect",
 					"open_session_header_cwd", // senpi#6427: an open by path with no cwd works where the file's header says.
+					"open_session_fork", // omo#13031: an open with forkFrom forks a session file of this host.
 					"detach_connection",
 					"delegated_connection_v1",
 					"delegation_roles_v1",

@@ -1,5 +1,23 @@
 # Permission System Builtin Extension
 
+## 2026-11-30 - exact-name rules follow a renamed MCP tool (senpi#7860)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/tool-name-aliases.ts` (new): `registerToolNameAliases` and `rulePermissionMatches`; a rule whose exact permission is a known legacy name of the tool matches it. Used by `evaluate.ts` (`evaluatePatterns`), `config.ts` (`disabled()`) and `deny-provenance.ts`.
+
+### Why
+
+- D-42 renames MCP tools whose old name contained `...`. Stored grants are append-only without a lock, and settings rules belong to the user, so the evaluation consults the alias map instead of rewriting either. Wildcard rules match as written.
+
+### Why an extension could not handle it
+
+- Rule evaluation is the permission system's own code; the MCP extension supplies only the alias map.
+
+### Expected merge conflict zones
+
+- LOW: `evaluatePatterns` in `evaluate.ts`, `disabled()` in `config.ts`, `deny-provenance.ts`.
+
 ## 2026-11-30 - path rules fail closed when the path identity worker cannot start
 
 ### What changed

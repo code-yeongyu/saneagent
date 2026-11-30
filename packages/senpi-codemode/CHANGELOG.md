@@ -12,6 +12,20 @@
 
 ### Removed
 
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- An idle Python eval kernel no longer keeps exited children of dropped `Popen` handles as zombies ([#7347](https://github.com/code-yeongyu/senpi/pull/7347))
+
+### Removed
+
 ## [2026.11.30-3] - 2026-11-30
 
 ### Breaking Changes

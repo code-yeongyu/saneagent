@@ -6358,6 +6358,7 @@
      },
      "isCompacting": false,
      "retryAttempt": 0,
+     "streamStartTimeoutMs": 300000,
      "isBashRunning": false,
      "steeringMode": "all",
      "followUpMode": "one-at-a-time",

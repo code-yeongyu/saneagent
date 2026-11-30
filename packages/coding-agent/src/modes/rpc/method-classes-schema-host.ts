@@ -76,11 +76,17 @@ const MoveInlineFile = Type.Object({
 const { sessionPath: _sessionPath, cwd: _cwd, ...moveImportOpenProperties } = openProperties;
 
 export const HOST_RECORD_SCHEMAS = {
+	drain_if_idle: command("drain_if_idle", { instanceId: Id }),
 	get_protocol_info: command("get_protocol_info", {
 		auth: Opt(Type.Object({ client_nonce: Id })),
 		observe: OptBool,
 	}),
-	open_session: command("open_session", { ...openProperties, reopenRetired: Opt(Type.Literal(true)) }),
+	// `forkFrom` belongs to the open alone: a claimed park and a move's import open never fork (omo#13031).
+	open_session: command("open_session", {
+		...openProperties,
+		forkFrom: OptPath,
+		reopenRetired: Opt(Type.Literal(true)),
+	}),
 	claim_session: command("claim_session", { ...openProperties, cwd: PathStr }),
 	park_session: command("park_session", { cwd: PathStr, kind: Opt(SessionKind), context: Opt(SessionContext) }),
 	close_session: command("close_session", { sessionId: Id, retire: OptBool }),
