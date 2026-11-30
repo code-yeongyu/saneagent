@@ -26,6 +26,7 @@ import {
 	ensureAccountDir,
 	readClaudeCliAccessToken,
 } from "./claude-cli-account-dir.ts";
+import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
@@ -197,7 +198,11 @@ async function prepareClaudeCliSlot(
 	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
 	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
 	if (ownerDir !== undefined) {
-		const access = await readClaudeCliAccessToken(accountDirFor(ownerDir, slot.dirId), activeBoundary.now());
+		const ownerAccountDir = accountDirFor(ownerDir, slot.dirId);
+		// The file store on Linux and Windows; on macOS the CLI keeps the token in the Keychain (senpi#7837).
+		const access =
+			(await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now())) ??
+			(await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()));
 		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
 		return {
 			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
