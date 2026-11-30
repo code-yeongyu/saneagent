@@ -30,7 +30,7 @@ describe("fallback context admission", () => {
 				content: [{ type: "text", text: "long context ".repeat(8_000) }],
 				timestamp: 1,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			const sessionId = harness.sessionManager.getSessionId();
 			harness.setResponses([
 				fauxAssistantMessage("", {
@@ -51,9 +51,9 @@ describe("fallback context admission", () => {
 			expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
 			expect(harness.session.retryAttempt).toBe(0);
 			expect(
-				harness.sessionManager
-					.getEntries()
-					.filter((entry) => entry.type === "model_change" && entry.modelId === "small"),
+				(await harness.sessionManager.getEntries()).filter(
+					(entry) => entry.type === "model_change" && entry.modelId === "small",
+				),
 			).toEqual([]);
 		});
 	}

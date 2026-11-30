@@ -258,6 +258,7 @@ export type {
 	ToolAnnotations,
 	ToolCallEvent,
 	ToolCallEventResult,
+	ToolCallReadyEvent,
 	ToolDefinition,
 	ToolExecutionEndEvent,
 	ToolExecutionMode,
@@ -308,6 +309,11 @@ export {
 	kernelToolsStorage,
 } from "./core/extensions/kernel-tools-context.ts";
 export { ReservedCustodyKey } from "./core/extensions/lifecycle-api.ts";
+export type {
+	ReportedToolResult,
+	ReportedToolResultFailure,
+	ReportedToolResultOutcome,
+} from "./core/extensions/reported-tool-result.ts";
 // Notice primitives
 export {
 	buildNoticeBox,
@@ -434,6 +440,7 @@ export {
 	type ProjectedSessionEntry,
 	parseSessionEntries,
 	type SessionContext,
+	SessionDisposedError,
 	type SessionEntry,
 	type SessionEntryBase,
 	type SessionHeader,
@@ -442,6 +449,7 @@ export {
 	SessionManager,
 	type SessionMessageEntry,
 	type SessionProjection,
+	SessionTranscriptUnreadableError,
 	type SessionTreeNode,
 	sessionEntryToContextMessages,
 	type ThinkingLevelChangeEntry,
@@ -721,6 +729,7 @@ export {
 // Exact-pid collection of children whose owning thread is gone (#1962)
 export { collectOrphanedChildren } from "./modes/rpc/child-reaper.ts";
 // Shell utilities
+export { readSessionRetirement, retireSession, type SessionRetirement } from "./core/session-retirement.ts";
 export { childEnvironmentOf } from "./modes/rpc/host-identity-env.ts";
 export { withBundledBunCommands } from "./utils/bundled-bun.ts";
 // Clipboard utilities

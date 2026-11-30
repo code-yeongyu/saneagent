@@ -13,9 +13,9 @@ it("closes a passive ticket immediately without claiming model consumption", asy
 			{ triggerTurn: false, ticket },
 		);
 		expect(h.session.workObligations.activeCount).toBe(0);
-		const records = h.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === "work-custody");
+		const records = (await h.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === "work-custody",
+		);
 		expect(records).toContainEqual(
 			expect.objectContaining({ data: expect.objectContaining({ state: "passive", ticketId: ticket }) }),
 		);
@@ -39,7 +39,7 @@ it("acknowledges a held ticket once through the dependency's persisted notice", 
 		await h.session.sendCustomMessage(message, { triggerTurn: true, ticket });
 		await h.session.sendCustomMessage(message, { triggerTurn: true, ticket });
 		expect(h.session.workObligations.activeCount).toBe(0);
-		const entries = h.sessionManager.getEntries();
+		const entries = await h.sessionManager.getEntries();
 		const notices = entries.filter((entry) => entry.type === "custom" && entry.customType === "session-notice");
 		expect(notices).toHaveLength(1);
 		expect(entries.filter((entry) => entry.type === "custom" && entry.customType === "work-custody")).toContainEqual(
@@ -89,7 +89,7 @@ it("queues a next-turn ticket once and consumes it once in the admitted run", as
 		expect(h.session.workObligations.activeCount).toBe(1);
 		h.setResponses([fauxAssistantMessage("Review incorporated.")]);
 		await runToAgentIdle(h, () => h.session.prompt("Incorporate it."));
-		const entries = h.sessionManager.getEntries();
+		const entries = await h.sessionManager.getEntries();
 		expect(
 			entries.filter((entry) => entry.type === "custom_message" && entry.customType === message.customType),
 		).toHaveLength(1);

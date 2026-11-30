@@ -8,7 +8,7 @@ export type KimiCodeRegion = "mainland-cn" | "global";
 export const KIMI_CODE_REGION_ENV = "KIMI_CODE_REGION";
 export const KIMI_CODE_OAUTH_HOST_ENV = "KIMI_CODE_OAUTH_HOST";
 export const KIMI_OAUTH_HOST_ENV = "KIMI_OAUTH_HOST";
-export const DEFAULT_KIMI_CODE_REGION: KimiCodeRegion = "mainland-cn";
+const DEFAULT_KIMI_CODE_REGION: KimiCodeRegion = "mainland-cn";
 
 export interface KimiCodeRegionProfile {
 	readonly id: KimiCodeRegion;
@@ -18,7 +18,7 @@ export interface KimiCodeRegionProfile {
 	readonly apiBaseUrl: string;
 }
 
-export const KIMI_CODE_REGION_PROFILES: Readonly<Record<KimiCodeRegion, KimiCodeRegionProfile>> = {
+const KIMI_CODE_REGION_PROFILES: Readonly<Record<KimiCodeRegion, KimiCodeRegionProfile>> = {
 	"mainland-cn": {
 		id: "mainland-cn",
 		label: "Mainland China (kimi.com)",
@@ -51,7 +51,7 @@ export interface KimiCodeEndpointInput {
 	readonly envRegion?: string | undefined;
 }
 
-export function isKimiCodeRegion(value: unknown): value is KimiCodeRegion {
+function isKimiCodeRegion(value: unknown): value is KimiCodeRegion {
 	return value === "mainland-cn" || value === "global";
 }
 

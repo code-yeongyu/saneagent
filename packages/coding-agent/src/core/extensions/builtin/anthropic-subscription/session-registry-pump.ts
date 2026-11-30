@@ -29,9 +29,9 @@ export type { SessionTurnResult } from "./session-turn-types.ts";
 
 import { SessionTurnAttributionError } from "./session-turn-types.ts";
 
-export const DEFAULT_PRE_REPLAY_MAX_MESSAGES = 64;
-export const DEFAULT_PRE_REPLAY_MAX_BYTES = 256 * 1024;
-export const SESSION_TURN_ABORT_GRACE_MS = 1_000;
+const DEFAULT_PRE_REPLAY_MAX_MESSAGES = 64;
+const DEFAULT_PRE_REPLAY_MAX_BYTES = 256 * 1024;
+const SESSION_TURN_ABORT_GRACE_MS = 1_000;
 /**
  * How long a turn submitted while the previous turn of the same session is still active waits for that turn to
  * settle before the submission is refused. The common case settles within the abort grace above: the agent loop

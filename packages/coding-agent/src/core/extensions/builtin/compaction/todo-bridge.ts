@@ -121,12 +121,7 @@ function normalizeSnapshotItems(value: unknown): TodoSnapshotItems | null {
 	return null;
 }
 
-function getCurrentTodoPhases(ctx: ExtensionContext): TodoPhase[] {
-	return getLatestPhasesFromBranchEntries(ctx.sessionManager.getBranch());
-}
-
-function findLatestTodoSnapshot(ctx: ExtensionContext): TodoSnapshotPayload | null {
-	const entries = ctx.sessionManager.getBranch();
+function findLatestTodoSnapshot(entries: readonly SessionEntry[]): TodoSnapshotPayload | null {
 	for (let index = entries.length - 1; index >= 0; index -= 1) {
 		const entry = entries[index];
 		if (entry.type !== "custom" || entry.customType !== TODO_SNAPSHOT_CUSTOM_TYPE) continue;
@@ -151,8 +146,8 @@ export function findTodoEntries(entries: SessionEntry[], options?: { branchId?: 
 		.flatMap(readTodosFromEntry);
 }
 
-export function createTodoSnapshot(ctx: ExtensionContext): TodoSnapshotPayload {
-	const { phases, ask } = getLatestTodoStateFromBranchEntries(ctx.sessionManager.getBranch());
+export async function createTodoSnapshot(ctx: ExtensionContext): Promise<TodoSnapshotPayload> {
+	const { phases, ask } = getLatestTodoStateFromBranchEntries(await ctx.sessionManager.getBranch());
 	return {
 		schema: TODO_SNAPSHOT_SCHEMA,
 		todos: phases,
@@ -165,13 +160,13 @@ export function persistTodoSnapshot(pi: AppendEntryTarget, snapshot: TodoSnapsho
 	pi.appendEntry(TODO_SNAPSHOT_CUSTOM_TYPE, snapshot);
 }
 
-export function captureTodoSnapshot(pi: ExtensionAPI, ctx: ExtensionContext): void;
+export function captureTodoSnapshot(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void>;
 export function captureTodoSnapshot(currentTodos: TodoSnapshotItems, pi: AppendEntryTarget, branchId?: string): void;
 export function captureTodoSnapshot(
 	piOrTodos: ExtensionAPI | TodoSnapshotItems,
 	ctxOrPi: ExtensionContext | AppendEntryTarget,
 	_branchId?: string,
-): void {
+): void | Promise<void> {
 	if (Array.isArray(piOrTodos)) {
 		const pi = ctxOrPi as AppendEntryTarget;
 		persistTodoSnapshot(pi, {
@@ -182,10 +177,10 @@ export function captureTodoSnapshot(
 		return;
 	}
 
-	persistTodoSnapshot(piOrTodos, createTodoSnapshot(ctxOrPi as ExtensionContext));
+	return createTodoSnapshot(ctxOrPi as ExtensionContext).then((snapshot) => persistTodoSnapshot(piOrTodos, snapshot));
 }
 
-export function restoreTodosIfMissing(pi: ExtensionAPI, ctx: ExtensionContext): void;
+export function restoreTodosIfMissing(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void>;
 export function restoreTodosIfMissing<T extends TodoSnapshotItems>(
 	snapshot: T,
 	currentTodos: T,
@@ -195,7 +190,7 @@ export function restoreTodosIfMissing(
 	piOrSnapshot: ExtensionAPI | TodoSnapshotItems,
 	ctxOrCurrentTodos: ExtensionContext | TodoSnapshotItems,
 	_pi?: AppendEntryTarget,
-): undefined | RestoreResult {
+): undefined | RestoreResult | Promise<void> {
 	if (Array.isArray(piOrSnapshot) && Array.isArray(ctxOrCurrentTodos)) {
 		if (ctxOrCurrentTodos.length > 0) {
 			return { applied: false, restoredTodos: ctxOrCurrentTodos };
@@ -203,11 +198,14 @@ export function restoreTodosIfMissing(
 		return { applied: piOrSnapshot.length > 0, restoredTodos: piOrSnapshot };
 	}
 
-	const pi = piOrSnapshot as SendMessageTarget;
-	const ctx = ctxOrCurrentTodos as ExtensionContext;
-	if (getCurrentTodoPhases(ctx).length > 0) return;
+	return restoreSessionTodosIfMissing(piOrSnapshot as SendMessageTarget, ctxOrCurrentTodos as ExtensionContext);
+}
 
-	const snapshot = findLatestTodoSnapshot(ctx);
+async function restoreSessionTodosIfMissing(pi: SendMessageTarget, ctx: ExtensionContext): Promise<void> {
+	const branch = await ctx.sessionManager.getBranch();
+	if (getLatestPhasesFromBranchEntries(branch).length > 0) return;
+
+	const snapshot = findLatestTodoSnapshot(branch);
 	if (!snapshot || snapshot.todos.length === 0) return;
 
 	pi.sendMessage(

@@ -24,17 +24,15 @@ const scenario = PREP_BARRIER_SCENARIOS[scenarioName];
 const trace = join(root, "trace");
 const sessionManager = SessionManager.create(root, join(root, "sessions"));
 
-function report(toolCallId: string): void {
+async function report(toolCallId: string): Promise<void> {
 	const sessionFile = sessionManager.getSessionFile();
 	if (sessionFile === undefined) throw new Error("prep-barrier child has no session file");
-	const callIsRecorded = sessionManager
-		.getEntries()
-		.some(
-			(entry) =>
-				entry.type === "message" &&
-				entry.message.role === "assistant" &&
-				entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId),
-		);
+	const callIsRecorded = (await sessionManager.getEntries()).some(
+		(entry) =>
+			entry.type === "message" &&
+			entry.message.role === "assistant" &&
+			entry.message.content.some((block) => block.type === "toolCall" && block.id === toolCallId),
+	);
 	const line: PrepBarrierReport = {
 		toolCallId,
 		durable: callIsRecorded && sessionManager.isTranscriptFlushed(),

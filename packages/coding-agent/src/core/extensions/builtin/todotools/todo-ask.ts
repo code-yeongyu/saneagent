@@ -4,7 +4,7 @@ import { sanitizeTodoText } from "./todo-format.ts";
 import { isTodoAsk } from "./todo-storage.ts";
 import { TODO_RESTORE_REQUEST_TYPE, TODO_STATE_ENTRY_TYPE, type TodoAsk } from "./todo-types.ts";
 
-export const ASK_TEXT_LIMIT = 200;
+const ASK_TEXT_LIMIT = 200;
 
 export function firstTextBlock(content: unknown): string | undefined {
 	if (typeof content === "string") return content;
@@ -17,7 +17,7 @@ export function firstTextBlock(content: unknown): string | undefined {
 	return undefined;
 }
 
-export function truncateAskText(text: string): string {
+function truncateAskText(text: string): string {
 	const codePoints = Array.from(text);
 	if (codePoints.length <= ASK_TEXT_LIMIT) return text;
 	return `${codePoints.slice(0, ASK_TEXT_LIMIT).join("")}… (+${codePoints.length - ASK_TEXT_LIMIT} chars)`;

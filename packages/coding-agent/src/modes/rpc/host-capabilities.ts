@@ -23,6 +23,7 @@ import {
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
+	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
@@ -38,6 +39,12 @@ import {
 	RETAIN_ON_DISCONNECT_CAPABILITY,
 	RETRY_FALLBACK_PROFILE_CAPABILITY,
 	SESSION_CONTEXT_CAPABILITY,
+	SESSION_PERSONA_CAPABILITY,
+	SESSION_PERSISTENCE_NONE_CAPABILITY,
+	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
+	SESSION_RETIREMENT_CAPABILITY,
+	RETIRE_SESSION_CAPABILITY,
+	TELEMETRY_CONSENT_CAPABILITY,
 	SESSION_ENV_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
 	SESSION_KIND_CAPABILITY,
@@ -69,16 +76,16 @@ import {
 } from "./session-move-wire.ts";
 
 /** `unload_session` and `session_parked.reason` (senpi#3225). */
-export const UNLOAD_SESSION_CAPABILITY = "unload_session";
+const UNLOAD_SESSION_CAPABILITY = "unload_session";
 
 /** `unload_session { deliveries: "refuse" }` and `pending.deliveries` on its `work_pending` refusal (senpi#7004). */
 const UNLOAD_REFUSE_DELIVERIES_CAPABILITY = "unload_refuse_deliveries";
 
 /** `get_subscription_limits` and the `subscription_limits` host record (senpi#3370). */
-export const SUBSCRIPTION_LIMITS_CAPABILITY = "subscription_limits";
+const SUBSCRIPTION_LIMITS_CAPABILITY = "subscription_limits";
 
 /** `resolve_path`: which file a message's path means, the engine's one rule (senpi#3415). */
-export const RESOLVE_PATH_CAPABILITY = "resolve_path";
+const RESOLVE_PATH_CAPABILITY = "resolve_path";
 
 /** `find_session`: which session file of this host carries a durable id, read-only (senpi#6429). */
 const FIND_SESSION_CAPABILITY = "find_session";
@@ -133,8 +140,12 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_MODEL_SCOPE_CAPABILITY,
 			// Both shared runtimes dispatch through the active session-writing holder guard.
 			SESSION_HELD_CAPABILITY,
+			"session_row_hold",
+			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
 			ATTENDED_CAPABILITY,
+			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
+			PERSON_INPUTS_CAPABILITY,
 			// `get_state`/`get_entries` marked `observe` never attach, and history reads page backward too (senpi#4267).
 			OBSERVE_READS_CAPABILITY,
 			ENTRIES_TAIL_CAPABILITY,
@@ -204,6 +215,16 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_ENV_CAPABILITY,
 			// Each session's fallback chain is its own in-memory settings override, never the host's file.
 			RETRY_FALLBACK_PROFILE_CAPABILITY,
+			// Each session's instructions and tool policy narrow its own runtime, held on its launch profile (omo#13057).
+			SESSION_PERSONA_CAPABILITY,
+			// A session can be opened in memory only: no file, no record, gone with its last attachment (senpi#7567).
+			SESSION_PERSISTENCE_NONE_CAPABILITY,
+			// A no-tools session's `bash` is refused with `tools_disabled`, not only hidden from its model (senpi#7567).
+			SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
+			SESSION_RETIREMENT_CAPABILITY,
+			RETIRE_SESSION_CAPABILITY,
+			// Each session's telemetry is decided from the host's setting and its own callers' answers (senpi#7446).
+			TELEMETRY_CONSENT_CAPABILITY,
 			ACCEPT_EDITS_PERMISSION_PRESET_CAPABILITY,
 			AUTO_PERMISSION_PRESET_CAPABILITY,
 			// Only an in-process runtime shares the loop a warm loads into (senpi#2314).

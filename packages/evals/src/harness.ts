@@ -398,7 +398,7 @@ async function runPiCodingAgent<TOutput extends JsonValue>(
 		// A forced prompt is not recorded in the transcript, so use the one the transform
 		// extension sent; otherwise the replayed transcript prompt is what the provider received.
 		const systemPrompt = forcedSystemPrompt ?? getCurrentSystemPrompt(session.messages);
-		const stats = session.getSessionStats();
+		const stats = await session.getSessionStats();
 		const hasPricing = [model.cost, ...(model.cost.tiers ?? [])].some(
 			({ input: inputCost, output: outputCost, cacheRead, cacheWrite }) =>
 				inputCost > 0 || outputCost > 0 || cacheRead > 0 || cacheWrite > 0,

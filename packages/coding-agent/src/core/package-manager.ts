@@ -379,9 +379,9 @@ function collectFiles(
 	return files;
 }
 
-function collectAncestorAgentsSkillDirs(startDir: string): string[] {
+function collectAncestorAgentsSkillDirs(startDir: string, stopAt?: string): string[] {
 	// The same walk the trust check uses: home and above are never project skills (#3420 review).
-	return projectAgentsSkillDirs(startDir);
+	return projectAgentsSkillDirs(startDir, stopAt);
 }
 
 function collectAutoPromptEntries(dir: string): string[] {
@@ -2387,7 +2387,11 @@ export class DefaultPackageManager implements PackageManager {
 		};
 		const userAgentsSkillsDir = join(getHomeDir(), ".agents", "skills");
 		const projectTrusted = this.settingsManager.isProjectTrusted();
-		const projectAgentsSkillDirs = projectTrusted ? collectAncestorAgentsSkillDirs(this.cwd) : [];
+		// omo#15455: under agentDirOnly the user's ~/.agents/skills stays out; stopAt bounds the ancestor walk.
+		const instructionScope = this.settingsManager.getInstructionScope(this.agentDir);
+		const projectAgentsSkillDirs = projectTrusted
+			? collectAncestorAgentsSkillDirs(this.cwd, instructionScope.stopAt)
+			: [];
 
 		const addResources = (
 			resourceType: ResourceType,
@@ -2531,7 +2535,9 @@ export class DefaultPackageManager implements PackageManager {
 			...userMetadata,
 			baseDir: userAgentsBaseDir,
 		};
-		addSkills(userAgentsSkillsDir, "agents", userAgentsMetadata, userOverrides.skills, userAgentsBaseDir);
+		if (!instructionScope.agentDirOnly) {
+			addSkills(userAgentsSkillsDir, "agents", userAgentsMetadata, userOverrides.skills, userAgentsBaseDir);
+		}
 
 		addResources(
 			"prompts",

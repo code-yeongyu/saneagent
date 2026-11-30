@@ -10,7 +10,7 @@ export interface ContinuationPromptOptions {
 	readonly modelId?: string;
 }
 
-export function isGpt6AstraReceiver(modelId: string | undefined): boolean {
+function isGpt6AstraReceiver(modelId: string | undefined): boolean {
 	return modelId !== undefined && hasGpt6AstraSignal(modelId);
 }
 

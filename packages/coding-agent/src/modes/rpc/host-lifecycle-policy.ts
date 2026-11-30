@@ -29,7 +29,7 @@ export interface HostLifecyclePolicy {
 	readonly idleExitMs: number;
 }
 
-export function parseColdStart(value: string | undefined): HostColdStart | undefined {
+function parseColdStart(value: string | undefined): HostColdStart | undefined {
 	return value === "transient" || value === "persistent" ? value : undefined;
 }
 
@@ -84,6 +84,12 @@ export class IdleExitDecider {
 		this.idleExitMs = idleExitMs;
 		this.now = now;
 		this.firstClientBy = firstClientWithinMs === undefined ? undefined : now() + firstClientWithinMs;
+	}
+
+	/** A client attached: the window starts over, even while it holds nothing yet (oh-my-openagent#14272). */
+	restart(): void {
+		this.idleSince = undefined;
+		this.firstClientBy = undefined;
 	}
 
 	update(activity: HostActivity): IdleExitDecision {

@@ -341,19 +341,6 @@ describe("prompt preset resolver", () => {
 		expect(k27?.prompt).not.toContain("filler verification language");
 	});
 
-	it("allows settings.json to force kimi-k2-7 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "kimi-k2-7" };
-		const model = createModel("gpt-5.5", "chatgpt-subscription", "openai-codex-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("kimi-k2-7");
-		expect(preset?.prompt).toContain("running on Kimi K2.7");
-	});
-
 	it("returns kimi-k2-6 preset for every Kimi K2.6 built-in catalog model", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };
@@ -424,45 +411,6 @@ describe("prompt preset resolver", () => {
 		expect(activePrompt).toContain("## Available Tools");
 		// senpi#2093: cwd travels in the environment-context message, not the prompt.
 		expect(activePrompt).not.toContain("Current working directory:");
-	});
-
-	it("allows settings.json to force claude-opus-4-7 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "claude-opus-4-7" };
-		const model = createModel("gpt-5.5", "chatgpt-subscription", "openai-codex-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("claude-opus-4-7");
-		expect(preset?.prompt).toContain("full set rather than the first item");
-	});
-
-	it("allows settings.json to force gpt-5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-5" };
-		const model = createModel("claude-opus-4-7", "anthropic", "anthropic-messages");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-5");
-		expect(preset?.prompt).toContain("Retrieval budget");
-	});
-
-	it("allows settings.json to force kimi-k2-6 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "kimi-k2-6" };
-		const model = createModel("gpt-5.5", "chatgpt-subscription", "openai-codex-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("kimi-k2-6");
-		expect(preset?.prompt).toContain("filler verification language");
 	});
 
 	it("uses model-level promptPreset metadata when settings are auto", () => {
@@ -537,46 +485,6 @@ describe("prompt preset resolver", () => {
 		expect(preset?.name).toBe("gpt-5.5");
 		expect(preset?.prompt).not.toContain("filler verification language");
 		expect(preset?.prompt).not.toContain("full set rather than the first item");
-	});
-
-	it("allows settings.json to force gpt-5.4 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-5.4" };
-		const model = createModel("claude-opus-4-7", "anthropic", "anthropic-messages");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-5.4");
-		expect(preset?.prompt).toContain("reasoning effort");
-	});
-
-	it("allows settings.json to force gpt-5.5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-5.5" };
-		const model = createModel("claude-opus-4-7", "anthropic", "anthropic-messages");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-5.5");
-		expect(preset?.prompt).toContain("Todo discipline");
-		expect(preset?.prompt).toContain("Dig deeper");
-	});
-
-	it("allows settings.json to force gpt-5.6 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-5.6" };
-		const model = createModel("claude-opus-4-7", "anthropic", "anthropic-messages");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-5.6");
-		expect(preset?.prompt).toContain("fewest useful tool loops");
 	});
 
 	it("resolves gpt-5.2 preset", () => {

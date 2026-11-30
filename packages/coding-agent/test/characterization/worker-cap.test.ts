@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../../src/cli/args.ts";
 import type { SessionWorkerClient } from "../../src/modes/rpc/session-worker-client.ts";
-import { SESSION_WORKER_LIMITS, type WorkerSnapshot } from "../../src/modes/rpc/session-worker-protocol.ts";
+import type { WorkerSnapshot } from "../../src/modes/rpc/session-worker-protocol.ts";
 import { WorkerSessionRegistry } from "../../src/modes/rpc/worker-session-registry.ts";
 
 type WorkerCallbacks = ConstructorParameters<typeof SessionWorkerClient>[0];
@@ -84,10 +84,6 @@ async function refusal(open: Promise<unknown>): Promise<unknown> {
 }
 
 describe("X4: the worker runtime's per-host session worker cap", () => {
-	it("is 20 workers", () => {
-		expect(SESSION_WORKER_LIMITS.workers).toBe(20);
-	});
-
 	it("admits 20 sessions and refuses the 21st fresh open with too_many_sessions, starting no worker", async () => {
 		// Given: a worker-runtime registry with 20 open sessions
 		const host = await workerRuntimeHost();
