@@ -1,5 +1,23 @@
 # config-reload Extension Changes
 
+## 2026-11-30 - A removed global-default shim no longer reloads every session (senpi#7830)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/generated-shim-filter.ts`: `excludeGeneratedExtensionShims` also drops a path in `<agentDir>/extensions` that is named for a global-default extension (`diff`, `files`, `prompt-url-widget`, `tps`) and no longer exists. Other removed files in that directory still pass through. The ids live in the leaf module `packages/coding-agent/src/core/extensions/builtin/global-default-extension-ids.ts` (re-exported by the builtin index) so the filter does not import the builtin index back (import cycle).
+
+### Why
+
+- Since senpi#7782 the seed step writes the default shims even when the builtin module they name is not on disk, and an engine from before #7782 removes those shims as dead (#2765). The filter recognized a shim only by reading its banner, so a removal reloaded every newer session, whose reload seeded the shims again: sessions reloaded about every 20 seconds while both engines ran.
+
+### Why an extension could not handle it
+
+- The filter is part of the config-reload builtin's own change pipeline.
+
+### Expected merge conflict zones
+
+- LOW: `excludeGeneratedExtensionShims` and the helper above it in `generated-shim-filter.ts`.
+
 ## 2026-11-29 - Follow a symlinked agent-dir config file so a changed target reloads (senpi#7795)
 
 ### What changed
