@@ -1,13 +1,11 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { stopSupervisor } from "./1370-supervisor-cleanup-support.ts";
+import { type StopTrees, stopSupervisor } from "./1370-supervisor-cleanup-support.ts";
 
 // senpi#4703: the tree stop is cleanup's first step. These cases model one that did not stop the supervisor (a failed
 // stop on win32), so only the fallback signals can end it and no assertion can be met by the tree stop alone.
-vi.mock("../../../../senpi-codemode/src/kernels/js/process-tree-host.ts", () => ({
-	terminateProcessTrees: async () => {},
-}));
+const failedTreeStop: StopTrees = async () => {};
 
 const spawned: ChildProcess[] = [];
 
@@ -57,11 +55,11 @@ describe("stopSupervisor when the tree stop and a fallback signal fail (senpi#47
 		const child = await sigtermIgnoringSupervisor();
 		const sent = signalBoundary(child, ["SIGTERM"]);
 
-		await expect(stopSupervisor(child, once(child, "exit"), () => "last line\n")).resolves.toBeUndefined();
+		await expect(stopSupervisor(child, once(child, "exit"), () => "last line\n", failedTreeStop)).resolves.toBeUndefined();
 
 		expect(sent).toEqual(["SIGTERM", "SIGKILL"]);
 		expect(child.signalCode).toBe("SIGKILL");
-	}, 30_000);
+	});
 
 	it("fails by name with the captured output and every signal failure when a rejected exit-wait leaves it running", async () => {
 		const child = await sigtermIgnoringSupervisor();
@@ -71,6 +69,7 @@ describe("stopSupervisor when the tree stop and a fallback signal fail (senpi#47
 			child,
 			Promise.reject(new Error("lost exit wait")),
 			() => "supervisor said: last line\n",
+			failedTreeStop,
 		).then(
 			() => undefined,
 			(error: unknown) => error,
@@ -83,13 +82,13 @@ describe("stopSupervisor when the tree stop and a fallback signal fail (senpi#47
 		expect(((failure as Error).cause as AggregateError).errors).toHaveLength(2);
 		expect(sent).toEqual(["SIGTERM", "SIGKILL"]);
 		expect(child.exitCode === null && child.signalCode === null).toBe(true);
-	}, 30_000);
+	});
 
 	it("returns without signalling when the spawn itself failed (no pid)", async () => {
-		const never = spawn("senpi-4703-no-such-binary", []);
+		const never = spawn("/nonexistent/senpi-4703", []);
 		const spawnFailed = once(never, "error");
 		expect(never.pid).toBeUndefined();
-		await expect(stopSupervisor(never, Promise.reject(new Error("spawn failed")), () => "")).resolves.toBeUndefined();
+		await expect(stopSupervisor(never, Promise.reject(new Error("spawn failed")), () => "", failedTreeStop)).resolves.toBeUndefined();
 		await expect(spawnFailed).resolves.toBeDefined();
-	}, 30_000);
+	});
 });

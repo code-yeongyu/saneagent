@@ -72,17 +72,25 @@ const observedExit = (supervisor: childProcess.ChildProcess) =>
 const stopped = (outcome: WaitOutcome, supervisor: childProcess.ChildProcess) =>
 	outcome.kind === "settled" || !stillRunning(supervisor);
 
+/** Stops the supervisor's process tree; a test passes one that fails to stop it, as a failed stop on win32 does. */
+export type StopTrees = (pids: readonly number[]) => Promise<void>;
+
+function stopOwnedTrees(pids: readonly number[]): Promise<void> {
+	return terminateProcessTrees(pids, { ownerPid: process.pid, graceMs: 1000 });
+}
+
 export async function stopSupervisor(
 	supervisor: childProcess.ChildProcess,
 	exited: Promise<unknown>,
 	output: () => string,
+	stopTrees: StopTrees = stopOwnedTrees,
 ) {
 	// A lost or rejected wait is not an exit: every bounded wait also watches the child's own exit event, and the
 	// rejection is observed here, before tree termination yields, so it is never reported as unhandled.
 	void exited.catch(() => {});
 	const exit = Promise.any([exited, observedExit(supervisor)]);
 	if (supervisor.pid !== undefined) {
-		await terminateProcessTrees([supervisor.pid], { ownerPid: process.pid, graceMs: 1000 });
+		await stopTrees([supervisor.pid]);
 	}
 	if (stopped(await settleWithin(SUPERVISOR_EXIT_DEADLINE_MS, exit), supervisor)) return;
 	const failures: unknown[] = [];
