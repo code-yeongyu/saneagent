@@ -23,12 +23,12 @@ function writeGlobal(agent: string, settings: unknown): void {
 const LEGACY_SETTINGS = {
 	defaultProvider: "claude-sdk-oauth",
 	defaultModel: "openai-codex/gpt-5.6-sol",
-	favoriteModels: ["anthropic-subscription/opus", "anthropic/claude-opus-4"],
+	favoriteModels: ["claude-sdk-oauth/opus", "anthropic/claude-opus-4"],
 	modelThinkingLevels: { "anthropic-subscription/opus": "high", "anthropic/claude-opus-4": "low" },
 	modelServiceTiers: { "openai-codex/gpt-5.6-sol": "priority" },
 	modelLastOnThinkingLevels: { "anthropic-subscription/opus": "medium" },
 	retry: {
-		fallbackChains: { "anthropic-subscription/opus": ["anthropic-subscription/opus", "anthropic/claude-opus-4"] },
+		fallbackChains: { "claude-sdk-oauth/opus": ["openai-codex/gpt-5.6-sol", "anthropic/claude-opus-4"] },
 	},
 	claudeSdkOauthProvider: { tokenInjection: "config-dir" },
 	chatgptSubscriptionProvider: { someSetting: true },
@@ -60,7 +60,7 @@ describe("settings provider-key migration, proved off disk (senpi#1989)", () => 
 		expect(s.modelLastOnThinkingLevels).toEqual({ "anthropic-subscription/opus": "medium" });
 		// 7. fallback chains: keys AND the providers named inside each rung
 		expect((s.retry as { fallbackChains: unknown }).fallbackChains).toEqual({
-			"anthropic-subscription/opus": ["anthropic-subscription/opus", "anthropic/claude-opus-4"],
+			"anthropic-subscription/opus": ["chatgpt-subscription/gpt-5.6-sol", "anthropic/claude-opus-4"],
 		});
 		// the settings blocks themselves
 		expect(s.anthropicSubscriptionProvider).toEqual({ tokenInjection: "config-dir" });

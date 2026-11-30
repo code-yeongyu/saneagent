@@ -6,6 +6,7 @@ import { clearRetainedRecord } from "./session-router-residency.ts";
 import { hostInstanceId } from "./protocol-identity.ts";
 import type { RpcResponse } from "./rpc-types.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionEntry } from "./session-registry-types.ts";
 import { recordAttachment, releaseDisconnectAttachment, releaseOwnerAttachment } from "./session-router-attachments.ts";
 import { claimClose, finalizeClose } from "./session-router-close.ts";
@@ -178,10 +179,14 @@ export async function reclaimSession(
 	if (draining) return draining;
 	if (typeof command.sessionPath !== "string" || command.sessionPath.length === 0)
 		return error(command.id, command.type, "unknown_session", {});
-	const key = canonicalSessionPath(command.sessionPath);
+	const key = canonicalSessionPath(command.sessionPath, outsideThisMachine);
 	const row = host.registry
 		.list()
-		.find((candidate) => candidate.sessionPath !== undefined && canonicalSessionPath(candidate.sessionPath) === key);
+		.find(
+			(candidate) =>
+				candidate.sessionPath !== undefined &&
+				canonicalSessionPath(candidate.sessionPath, outsideThisMachine) === key,
+		);
 	const entry = row && host.registry.peek(row.sessionId);
 	if (!row || !entry) return error(command.id, command.type, "unknown_session", {});
 	if (entry.state !== "open" || !host.bindings.has(row.sessionId))

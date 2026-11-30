@@ -62,7 +62,7 @@ export async function cancelScheduledJob(
 	};
 }
 
-export function occurrenceFile(id: string, occurrence: number, owner: RunnerIdentity): string {
+function occurrenceFile(id: string, occurrence: number, owner: RunnerIdentity): string {
 	return join("firing", `${id}@${occurrence}~${owner.pid}-${owner.processStartedAtMs}.json`);
 }
 

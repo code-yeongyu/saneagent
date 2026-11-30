@@ -133,10 +133,15 @@ import type { ReportedToolResult, ReportedToolResultOutcome } from "./reported-t
 import type { PermissionPresetName } from "./builtin/permission-system/types.ts";
 import type { EvalHandleHost } from "./eval-handle-host.ts";
 import type { ExtensionKernelTools } from "./kernel-tools-context.ts";
-import type { SessionControlActions, SessionControlWakeEvent } from "./session-control-types.ts";
+import type {
+	ExternalMessageAdmittedEvent,
+	SessionControlActions,
+	SessionControlWakeEvent,
+} from "./session-control-types.ts";
 import type { SessionDialogApi } from "./session-dialog-api.ts";
 import type { UserActivityKind } from "./user-activity.ts";
 import type { RunBackgroundJob } from "../run-background-jobs.ts";
+import type { InstructionScope } from "../instruction-scope.ts";
 
 export type { ExecOptions, ExecResult } from "../exec.ts";
 export type { AppKeybinding, KeybindingsManager } from "../keybindings.ts";
@@ -537,14 +542,35 @@ export type FilesystemPolicyDecision = { allow: true } | { allow: false; reason:
  *
  * `deniedRoots` is metadata for future inherited process sandbox support. The
  * built-in file tools enforce `check`; they do not interpret the metadata.
+ *
+ * `excludesEntry` prunes a walk below a root `check` allowed: `find`, `ls` and `grep` ask it for every entry they
+ * would return (its canonical path), before counting anything from it, and leave out the entries it excludes. It
+ * is synchronous, and one that throws excludes the entry. `prunesBelow` tells a walk whether anything below its
+ * root could be excluded, so a walk that cannot meet a pruned entry pays nothing for the filter; absent or throwing
+ * counts as true.
  */
 export interface FilesystemPolicy {
 	check(request: Readonly<FilesystemPolicyRequest>): FilesystemPolicyDecision | Promise<FilesystemPolicyDecision>;
+	excludesEntry?: (canonicalPath: string, toolName: string) => boolean;
+	prunesBelow?: (canonicalRoot: string, toolName: string) => boolean;
 	deniedRoots?: readonly string[];
 }
 
+/** What `registerFilesystemPolicy` answers: whether the built-in tools will consult the policy. */
+export type FilesystemPolicyRegistration =
+	| { readonly applied: true; readonly entryPruning: true }
+	| { readonly applied: false; readonly reason: string };
+
 /** Composed deny-wins checker used by built-in tool executors. */
-export type FilesystemPolicyChecker = (request: Readonly<FilesystemPolicyRequest>) => Promise<FilesystemPolicyDecision>;
+export type FilesystemPolicyChecker = ((
+	request: Readonly<FilesystemPolicyRequest>,
+) => Promise<FilesystemPolicyDecision>) & {
+	/** The entry filter for a walk below `canonicalRoot`, or undefined when no policy prunes anything there. */
+	readonly entryExclusionBelow?: (
+		canonicalRoot: string,
+		toolName: string,
+	) => ((canonicalPath: string, toolName: string) => boolean) | undefined;
+};
 
 /**
  * Context passed to extension event handlers.
@@ -569,6 +595,12 @@ export interface ExtensionContext {
 	cwd: string;
 	/** Agent state directory (settings, logs, sessions) resolved for this session. */
 	agentDir: string;
+	/**
+	 * Where instruction files may come from (omo#15455): `contextFiles.agentDirOnly` / `contextFiles.stopAt`
+	 * from the environment and the user's own settings. Every builtin that reads instruction files from disk
+	 * applies it; absent where no session backs the runner, which means the default (every walk to the root).
+	 */
+	readonly instructionScope?: InstructionScope;
 	/** Resolved paths of loaded extensions, including synthetic builtin/inline identifiers. */
 	readonly loadedExtensionPaths?: readonly string[];
 	/** Session manager (read-only) */
@@ -1431,6 +1463,11 @@ export interface ResourcesDiscoverResult {
 	themePaths?: ResourceDiscoverEntry[];
 	/** Hook config paths discovered after initial session_start; visible to later hooks and reloads. */
 	hookPaths?: ResourceDiscoverEntry[];
+	/**
+	 * Names of the only skills to list, whatever their source: default roots, packages, the CLI, any extension's
+	 * `skillPaths`. Every list returned narrows the set (their intersection); each reload starts from none.
+	 */
+	skillAllowList?: readonly string[];
 }
 
 /**
@@ -2434,6 +2471,7 @@ export type ExtensionEvent =
 	| AgentBeforeSettleEvent
 	| AgentSettledEvent
 	| SessionControlWakeEvent
+	| ExternalMessageAdmittedEvent
 	| UIPromptStartEvent
 	| UIPromptEndEvent
 	| TurnStartEvent
@@ -2902,6 +2940,11 @@ export interface ExtensionAPI {
 		options?: HandlerRegistrationOptions,
 	): () => void;
 	on(
+		event: "external_message_admitted",
+		handler: ExtensionHandler<ExternalMessageAdmittedEvent>,
+		options?: HandlerRegistrationOptions,
+	): () => void;
+	on(
 		event: "ui_prompt_start",
 		handler: ExtensionHandler<UIPromptStartEvent>,
 		options?: HandlerRegistrationOptions,
@@ -3033,9 +3076,12 @@ export interface ExtensionAPI {
 
 	/**
 	 * Register a deny-wins filesystem policy for Senpi's built-in read, write,
-	 * edit, ls, find, and grep tools. Factory-time only.
+	 * edit, ls, find, and grep tools. Factory-time only: the tools compose the
+	 * policies when the session's runtime is built, so a policy registered later
+	 * is refused (`applied: false`, with a warning) instead of silently ignored.
+	 * `entryPruning: true` says this host applies `excludesEntry`.
 	 */
-	registerFilesystemPolicy(policy: FilesystemPolicy): void;
+	registerFilesystemPolicy(policy: FilesystemPolicy): FilesystemPolicyRegistration;
 
 	/** Registers a file-backed module `ctx.offload(id, ...)` can run (see {@link ChildModuleRegistration}). */
 	registerChildModule(registration: ChildModuleRegistration): void;
@@ -3850,6 +3896,8 @@ export interface ExtensionRuntimeState {
 	isLoopRemote: () => boolean;
 	/** The device the session's tools run on, and the extension that registered it (registerDeviceMachine). */
 	deviceMachine: { readonly machine: ToolMachine; readonly extensionPath: string } | undefined;
+	/** Set once the built-in tools composed this runtime's filesystem policies; a later registration is refused. */
+	filesystemPoliciesComposed?: boolean;
 	/** Legacy provider-config registrations queued during extension loading, processed when runner binds. */
 	pendingProviderRegistrations: PendingProviderConfigRegistration[];
 	/** Native pi-ai provider registrations queued during extension loading, processed when runner binds. */
@@ -3939,6 +3987,7 @@ export interface ExtensionContextActions {
 	getEffectiveServiceTier?: () => ServiceTier | undefined;
 	getScopedModels: () => readonly ScopedModel[];
 	getAgentDir?: () => string;
+	getInstructionScope?: () => InstructionScope;
 	isIdle: () => boolean;
 	engineTurnsHeld?: () => boolean;
 	noteHeldWake?: (source: string) => void;

@@ -2,7 +2,7 @@ import { type ConfigValue, ConfigValueSchema } from "@earendil-works/pi-ai/utils
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-export const LogLevelSchema = Type.Union([
+const LogLevelSchema = Type.Union([
 	Type.Literal("debug"),
 	Type.Literal("info"),
 	Type.Literal("notice"),
@@ -16,15 +16,19 @@ export const LogLevelSchema = Type.Union([
 const OAuthSchema = Type.Object(
 	{
 		clientId: Type.Optional(Type.String()),
+		clientSecret: Type.Optional(ConfigValueSchema),
+		clientRegistration: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("cimd"), Type.Literal("dcr")])),
+		callbackUrl: Type.Optional(Type.String()),
 		callbackPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65_535 })),
 		scopes: Type.Optional(Type.Array(Type.String())),
 		clientMetadataUrl: Type.Optional(Type.String()),
+		authServerMetadataUrl: Type.Optional(Type.String()),
 		flow: Type.Optional(Type.Union([Type.Literal("code"), Type.Literal("client_credentials")])),
 	},
 	{ additionalProperties: false },
 );
 
-export const ServerSchema = Type.Object(
+const ServerSchema = Type.Object(
 	{
 		type: Type.Optional(Type.Union([Type.Literal("stdio"), Type.Literal("http")])),
 		url: Type.Optional(Type.String()),
@@ -75,7 +79,7 @@ const SettingsSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-export const ConfigSchema = Type.Object(
+const ConfigSchema = Type.Object(
 	{
 		settings: Type.Optional(SettingsSchema),
 		mcpServers: Type.Optional(Type.Record(Type.String(), ServerSchema)),
@@ -98,11 +102,14 @@ export type McpServerDeclaredConfig = Static<typeof ServerSchema> & {
 	logLevel: Static<typeof LogLevelSchema>;
 };
 /** One connection generation's snapshot: every reference replaced by the text it resolved to. */
-export type McpServerConfig = Omit<McpServerDeclaredConfig, "args" | "env" | "headers"> & {
+export type McpServerConfig = Omit<McpServerDeclaredConfig, "args" | "env" | "headers" | "oauth"> & {
 	args: string[];
 	env?: Record<string, string>;
 	headers?: Record<string, string>;
+	oauth?: McpOAuthConfig;
 };
+/** The `oauth` block with `clientSecret` resolved to its text. */
+export type McpOAuthConfig = Omit<Static<typeof OAuthSchema>, "clientSecret"> & { clientSecret?: string };
 /** Public raw type for extension-declared MCP servers. */
 export type McpServerDeclaration = Static<typeof ServerSchema>;
 export type McpSettings = Required<Pick<Static<typeof SettingsSchema>, "toolPrefix">> &

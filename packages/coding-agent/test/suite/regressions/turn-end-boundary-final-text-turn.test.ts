@@ -20,9 +20,8 @@ interface ObservedTurnEnd {
 	toolResultEntryIds: string[];
 }
 
-function persistedMessageEntryIds(harness: Harness, role: "assistant" | "toolResult"): string[] {
-	return harness.sessionManager
-		.getEntries()
+async function persistedMessageEntryIds(harness: Harness, role: "assistant" | "toolResult"): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message" && entry.message.role === role)
 		.map((entry) => entry.id);
 }
@@ -79,7 +78,7 @@ describe("turn_end boundary on a text-only final turn", () => {
 		await harness.session.prompt("hello");
 
 		expect(errors.filter((error) => error.extensionPath === "<boundary>")).toEqual([]);
-		const [assistantEntryId] = persistedMessageEntryIds(harness, "assistant");
+		const [assistantEntryId] = await persistedMessageEntryIds(harness, "assistant");
 		expect(observed).toEqual([
 			{ turnIndex: 0, stopReason: "stop", messageEntryId: assistantEntryId, toolResultEntryIds: [] },
 		]);
@@ -103,8 +102,8 @@ describe("turn_end boundary on a text-only final turn", () => {
 		await harness.session.prompt("run the tool");
 
 		expect(errors.filter((error) => error.extensionPath === "<boundary>")).toEqual([]);
-		const assistantEntryIds = persistedMessageEntryIds(harness, "assistant");
-		const toolResultEntryIds = persistedMessageEntryIds(harness, "toolResult");
+		const assistantEntryIds = await persistedMessageEntryIds(harness, "assistant");
+		const toolResultEntryIds = await persistedMessageEntryIds(harness, "toolResult");
 		expect(assistantEntryIds).toHaveLength(2);
 		expect(toolResultEntryIds).toHaveLength(1);
 		expect(observed).toEqual([

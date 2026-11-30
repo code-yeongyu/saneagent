@@ -78,25 +78,57 @@ Extra HTTP headers for `type:"http"` servers. A value may be a
 [reference object](#reference-objects).
 
 ### `auth`
-`"bearer" | "oauth" | false`. Default: autodetected — `bearerTokenEnv` or an
-`Authorization` header implies `bearer`; a 401 from an HTTP server triggers the
-OAuth flow. `false` disables auth entirely.
+`"bearer" | "oauth" | false`. Default: autodetected — `bearerTokenEnv` implies
+`bearer`, and an `Authorization` header (any letter case) turns autodetection
+off; otherwise a 401 from an HTTP server triggers the OAuth flow, whatever other
+headers (a tenant or version header, say) are configured. `false` disables auth
+entirely.
 
 ### `bearerTokenEnv`
 Name of the environment variable holding a bearer token (the value itself
 never lives in config; literal-looking tokens in config produce a warning).
 
 ### `oauth`
-OAuth tuning: `clientId`, `callbackPort` (default: ephemeral),
-`scopes`, `clientMetadataUrl`, `flow` (`"code"` default, or
-`"client_credentials"` for headless machine-to-machine).
+OAuth tuning:
+
+- `clientId`: a client registered with the authorization server ahead of time.
+  It is always used when set; senpi never registers another client.
+- `clientSecret`: that client's secret, for servers that issue one. Requires
+  `clientId`. Use a [reference object](#reference-objects) (`{"$env": "NAME"}`
+  or `{"$file": "path"}`); a literal string loads with a warning. The secret is
+  sent with `client_secret_basic` when the authorization server lists it (or
+  lists no methods), else `client_secret_post`, for the code exchange, refresh
+  and `client_credentials`. It is never written to the token store or logs.
+- `clientMetadataUrl`: the HTTPS URL of a client ID metadata document. It is
+  used only when the authorization server advertises
+  `client_id_metadata_document_supported`; otherwise senpi registers a client
+  dynamically.
+- `clientRegistration`: `"auto"` (default: metadata document when supported,
+  else dynamic registration), `"cimd"` (metadata document only; a server
+  without support is an error) or `"dcr"` (dynamic registration only). A
+  server that supports neither needs `clientId`.
+- `callbackUrl`: the redirect URI the loopback listener serves, for clients
+  registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
+  or `[::1]`, with any path; without a port the listener uses `callbackPort`
+  or a free port.
+- `callbackPort`: fixed listener port (default: a free port).
+- `authServerMetadataUrl`: the authorization server metadata document to use
+  instead of discovery, for servers whose protected-resource or well-known
+  metadata is missing or broken. It must be `https`, or `http` on a loopback
+  host; the document is trusted as configured, its `issuer` must be `https`
+  (or loopback) and it must still list `S256`. Changing it requires a new
+  sign-in.
+- `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless
+  machine-to-machine).
 
 ### `enabled`
 Default `true`. Disabled servers stay in config but never spawn.
 
 ### `lifecycle`
 `"lazy"` (default: connect on first use), `"eager"` (connect at session start),
-`"keep-alive"` (eager + 30s pings + automatic reconnect; never idles out).
+`"keep-alive"` (eager + a liveness probe every 30s + automatic reconnect; never idles out). The probe is `ping` on
+legacy servers and `server/discover` on MCP 2026-07-28 servers, which have no `ping`; senpi never sends `ping` to a
+modern server, and a modern connection is not probed before each call.
 
 ### `idleTimeoutMin`
 Minutes of zero in-flight calls before a connected server is shut down (its
@@ -145,8 +177,25 @@ that stay active while the rest goes behind `tool_search`. Default: none.
 [Exposure tiers](#exposure-tiers). `auto` never selects `proxy`.
 
 ### `logLevel`
-Minimum RFC-5424 level (`debug`…`emergency`) for the server's
-`notifications/message` log stream. Default: record everything (rate-capped).
+RFC-5424 level (`debug`…`emergency`) for the server's `notifications/message`
+log stream. Default `"info"`. Messages below the level are not recorded
+(rate-capped at 10/s). When the server declares the `logging` capability, senpi
+also asks it for this level: legacy connections send `logging/setLevel` once
+after each connect, and 2026-07-28 connections carry it in every request's
+`_meta` (`io.modelcontextprotocol/logLevel`). On 2026-07-28 connections a
+server log sent during an operation that carries a private form answer is
+replaced by a fixed notice; other server logs keep their level and text.
+
+### Tool names
+Server tools register as `<toolPrefix>_<server>_<tool>`, with every character
+outside `A-Z a-z 0-9 _ -` replaced by `_`. A name longer than 64 characters
+keeps its first 55 characters and ends with `_` plus 8 hex characters of a hash
+of the server and tool names, so every name stays inside the provider tool-name
+rules. Names that fit are never changed. A tool registered earlier under a
+shortened name containing `...` keeps its promotions from session history and
+its exact-name permission rules; a call under the old name is told the new one.
+`includeTools`, `excludeTools` and `directTools` match server-side tool names
+and are unaffected.
 
 ### Reference objects
 
@@ -159,8 +208,8 @@ it. A reference object takes the place of the whole string:
 { "$concat": ["Bearer ", { "$file": "~/.creds/token" }] }  // strings plus $file/$env, one level only
 ```
 
-- **Where.** Only `headers.*`, `env.*` and `args[]`. `url`, `command`, `cwd`
-  and `oauth` refuse them, and text such as `"Bearer {file:~/k}"` inside a
+- **Where.** Only `headers.*`, `env.*`, `args[]` and `oauth.clientSecret`.
+  `url`, `command`, `cwd` and the other `oauth` fields refuse them, and text such as `"Bearer {file:~/k}"` inside a
   string stays literal. Put secrets in `env.*` or `headers`, not `args[]`:
   resolved arguments are visible in the server's process list.
 - **Redaction.** Every resolved value is treated as sensitive for the process
@@ -230,7 +279,9 @@ the full artifact is written to disk.
 Imported servers require project trust.
 
 ### `oauthCallbackUrl`
-Override the OAuth loopback callback URL (e.g. behind port forwarding).
+Override the OAuth loopback callback URL (e.g. behind port forwarding). No local
+listener is opened; sign-in completes only with `/mcp auth-complete`. For a
+per-server loopback redirect, use `oauth.callbackUrl` instead.
 
 ### `stubSwap`
 Opt-in prompt-cache mitigation for search mode: every inactive tool registers
@@ -399,12 +450,34 @@ above.
 
 ## Resources and prompts
 
-MCP 2026-07-28 tool schemas use JSON Schema 2020-12 by default. Explicit
-2020-12 declarations are supported; other dialect declarations produce
+MCP 2026-07-28 tool schemas use JSON Schema 2020-12 by default. A `$schema`
+declaring 2020-12, 2019-09, draft-07 or draft-06 is supported, each validated
+by that dialect's engine; any other dialect produces
 `MCP_SCHEMA_UNSUPPORTED_DIALECT`. Tool discovery, the disk cache, and MCP
 exposure retain the full schema, including `$defs`, `$ref` siblings, and
 `additionalProperties`. Boolean roots use an equivalent `allOf` container
 at the object-shaped model-tool API boundary.
+
+On legacy connections, local `$ref`s (`#`, `#/...`, `#anchor`) and their
+`$defs` are passed to the model unchanged, recursion included. A tool whose
+schema has an external `$ref` or one that does not resolve is not offered
+(`MCP_SCHEMA_UNRESOLVED_REF`).
+
+A tool whose schema cannot be offered is left out on its own; its siblings
+stay. Each skipped tool is written once to the server's MCP log with its code,
+and `/mcp` status lists it as `skipped=<tool>,...`.
+
+A modern list result's `ttlMs` is honoured on access, never by polling: when
+the tools list is read at turn start, resources by `mcp_list_resources`, or
+prompts when their commands are listed after the TTL has passed, senpi refreshes
+that list once through the list-changed path (at most once per second per
+server). A cached catalog whose TTL has run out is refreshed at startup.
+`cacheScope` is recorded but has no effect: the catalog cache is already keyed
+by credential identity.
+
+When a result carries `structuredContent`, its JSON is added for the model only
+if no text block already holds the same value (servers are asked to mirror it as
+text), so mirrored data is not sent twice.
 
 Modern structured results may be any JSON value, including `null`, `false`,
 and `0`. Successful results with an `outputSchema` must contain conforming
@@ -424,10 +497,47 @@ schema validation and compatibility conversion.
 - Mention `@mcp:<server>/<uri>` in your prompt to inline a resource's content
   into the message; unknown or failing mentions are left untouched with a
   notice.
+- No resource subscription is opened at connect. Reading a resource (through
+  `mcp_read_resource` or a mention) subscribes to it when the server supports
+  subscriptions, up to 100 per connection (least recently read dropped first).
+  A `resources/updated` for it adds `[updated]` to its `mcp_list_resources`
+  line until the next read; it does not re-list tools, prompts or resources.
+  The set is cleared when the last session releases the connection and
+  restored after a reconnect. On 2026-07-28 connections the subscription
+  stream reopens after the server ends it (backoff from 1 s, doubling, capped
+  at 30 s).
 - Every server prompt registers as `/mcp:<server>:<prompt>`; invoking it
   collects the prompt's arguments and drops the rendered text into the editor.
+  Arguments can be typed inline in declared order, separated by spaces, with
+  double quotes around values that contain spaces; any argument not typed is
+  asked for in a dialog. When the server declares `completions`, Tab offers the
+  server's suggestions for the argument under the cursor (`completion/complete`,
+  2 s limit, at most 100 values).
+- Non-text prompt content is rendered as text: an embedded text resource as
+  `[resource <uri>]` followed by its text, a resource link as `<name>: <uri>`,
+  and binary resources, images and audio as a short placeholder with the MIME
+  type and size. Base64 data never enters the editor.
 - Legacy servers may ask form questions mid-call through the existing terminal
-  or RPC dialog channel.
+  or RPC dialog channel. Legacy and modern forms use the same dialog: every
+  prompt starts with `MCP server: <name>` (the configured server name), the
+  first step offers Continue, Decline and Cancel, and a review step offers
+  Submit, Edit field, Decline and Cancel. Defaults, titled choices (`oneOf`,
+  `enum` with `enumNames`), multi-select arrays, and length, range and format
+  rules are honoured; an answer that breaks a rule is asked again and never sent.
+  A schema the dialog cannot show faithfully fails the request instead of being
+  shown as plain text.
+- URL mode: where a terminal or RPC dialog can answer, senpi declares
+  `elicitation: { form: {}, url: {} }` and accepts URL requests in both eras
+  (2026-07-28 `input_required` URL inputs, 2025-11-25 `elicitation/create` with
+  `mode: "url"`, and the 2025-11-25 `-32042` URL-required tool error). Only
+  `https` URLs, or `http` on `localhost`/`127.0.0.1`/`[::1]`, without user info
+  and at most 2,048 characters, are offered; others are refused before any
+  dialog. The dialog shows the server, its message, the full URL and its host,
+  and offers Open, Decline and Cancel. Nothing is opened before Open; Open
+  starts the system browser and answers accept. senpi never fetches the URL and
+  never shows it to the model. After a `-32042` error the model is told to retry
+  the tool once the user finishes; there is no automatic retry. Forms routed to
+  a private RPC form presenter declare form mode only.
 - On MCP 2026-07-28 connections, `tools/call`, `resources/read`, and `prompts/get`
   can return `input_required`. Senpi collects form input privately in the
   originating terminal session, lets you review and edit it, and continues the
@@ -446,6 +556,18 @@ schema validation and compatibility conversion.
   requests. Unsupported client features terminate locally.
 - Continuation state and drafts are not persisted or resumed after restart.
   MRTR does not enable the Tasks extension.
+- Errors from a 2026-07-28 server reach the model with the server's code and
+  message (printable, at most 500 characters, configured secrets redacted;
+  `error.data` is never shown), and HTTP failures name their status. Once an
+  operation has sent a form answer, server error text, progress text and log
+  text for the rest of that operation are suppressed, because they could echo
+  the answer.
+- A `discover` result without `serverInfo` is accepted; the server's identity is
+  then reported as empty, never as the configured server name.
+- A header-mirrored (`x-mcp-header`) argument that is `null` or absent sends no
+  `Mcp-Param-*` header. When a server answers a tool call with `HeaderMismatch`
+  (-32020) before any input round, senpi lists tools again once and resends the
+  call once.
 
 ## Auth
 
@@ -455,11 +577,40 @@ schema validation and compatibility conversion.
   complete authorization URL stays in the transcript if the browser cannot
   open, so you can open it manually. Tokens persist under `<agentDir>` with
   `0600` permissions and refresh automatically (single-flight across
-  processes).
+  processes, also when a server answers 401). A token is refreshed a tenth of
+  its lifetime before it expires (at most one minute; 30 s for tokens saved by
+  older versions). A refused refresh token signs you out but keeps the
+  registered client; a refused client is registered again at the next sign-in;
+  any other refusal asks for `/mcp auth` and shows the server's error. Every
+  request to the authorization server gives up after 15 s.
+- The loopback callback ignores answers that do not carry the sign-in's state
+  (the sign-in keeps waiting). When you refuse the sign-in in the browser, the
+  server's `error` and `error_description` are shown. The code is always
+  redeemed at the authorization server the sign-in started with.
 - **OAuth (headless)**: `flow:"client_credentials"` for machine-to-machine, or
-  `/mcp auth-start <name>` to obtain an authorization URL, followed by
-  `/mcp auth-complete <name> <redirect-url>` to paste the final redirect URL
-  from another browser/machine in the same session.
+  `/mcp auth-start <name>` to obtain an authorization URL. Its redirect URI is
+  a real loopback listener: a browser on this machine completes the sign-in on
+  its own; from another browser/machine, paste the final redirect URL with
+  `/mcp auth-complete <name> <redirect-url>` in the same session, which closes
+  the listener. An unused listener closes after 5 minutes.
+- **Discovery**: sign-in follows the `resource_metadata` URL of the server's
+  `401` challenge (seen while connecting, or asked for with one unauthenticated
+  request when nothing is recorded), then the well-known metadata URLs;
+  `oauth.authServerMetadataUrl` replaces all of these lookups. A
+  server whose metadata names another resource (another origin, or a path that
+  does not contain the server's) is refused before any token is requested.
+  The metadata's `resource` is sent exactly as written.
+- **Scopes**: sign-in requests `oauth.scopes` when set (together with the
+  challenge's `scope`, if any), else the challenge's `scope`, else the
+  server's `scopes_supported`, else no scope. When a scope is sent and the
+  authorization server lists `offline_access`, it is added so the server
+  issues a refresh token. When a tool call is refused with
+  `403 insufficient_scope`, the server is marked as needing sign-in and the
+  next `/mcp auth <name>` asks for the granted scopes plus the missing ones
+  (`client_credentials` servers re-run the grant instead).
+- A refresh that cannot reach the server's metadata keeps the sign-in and
+  retries on next use; tokens are discarded only when the server names another
+  authorization server.
 - `/mcp logout <name>` clears stored tokens.
 
 ## Troubleshooting
@@ -471,6 +622,8 @@ schema validation and compatibility conversion.
 | `degraded` | transient failure; auto-reconnect with backoff is running | wait, or `/mcp reconnect <name>` |
 | tools missing | server filtered/disabled, or hidden behind search | check `includeTools`/`excludeTools`, ask the model to `tool_search` |
 | child exits at spawn (EOF) | bad `command`/`args`/`env` | `/mcp logs <name>` shows the captured stderr |
+| `s256_unsupported` | the authorization server's metadata does not list `S256` in `code_challenge_methods_supported`. senpi refuses to authorize without PKCE, as the MCP spec requires (stricter than pi) | fix the server metadata |
+| `issuer mismatch` (listed vs document) | the `issuer` in the authorization server's metadata is not character-for-character the URL the MCP server lists, a single trailing slash included; the MCP spec requires them to be identical | fix the server's protected-resource metadata or its `issuer` |
 | slow first call | lazy server cold boot (tools attach in the background) | raise `startupTimeoutMs`, or use `lifecycle:"eager"` / `"keep-alive"` |
 
 ## Security notes

@@ -116,7 +116,15 @@ export type RpcHostCommandResponse =
 			 * Which session file of this host carries the durable id (senpi#6429). `open` says an engine holds it now.
 			 * `ambiguous` names no file: two of them carry that id. `unknown`: no session file of this host does.
 			 */
-			data: { found: { sessionPath: string; cwd: string; open: boolean } } | { ambiguous: true } | { unknown: true };
+			data: import("./find-session.ts").FindSessionAnswer;
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "retire_session";
+			success: true;
+			/** The session's retirement record; `alreadyRetired` when an earlier retirement is the one kept. */
+			data: { retirement: import("../../core/session-retirement.ts").SessionRetirement; alreadyRetired: boolean };
 	  }
 	| {
 			id?: string;
@@ -157,6 +165,7 @@ export type RpcHostCommandResponse =
 					attachments: number;
 					/** The session outlives its last attachment; absent from hosts older than this field. */
 					retain_on_disconnect?: boolean;
+					retirement?: import("../../core/session-retirement.ts").SessionRetirement;
 					/** Milliseconds since the session's idle window was last refreshed. */
 					idleMs?: number;
 					/** The session's tool child (senpi#3566): `none` until its first job, then `live` or `exited`. */

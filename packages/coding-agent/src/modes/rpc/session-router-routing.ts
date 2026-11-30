@@ -20,6 +20,7 @@ import { attachmentGate } from "./session-attachment-gate.ts";
 import { runWithSessionAttribution } from "./session-attribution.ts";
 import { dispatchSessionBinding } from "./session-held.ts";
 import { findSession } from "./find-session.ts";
+import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
 import { releaseConnection } from "./session-router-attachments.ts";
@@ -55,6 +56,7 @@ export function handle(host: RouterContext, command: RpcCommand): Promise<RpcRes
 }
 
 function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse | undefined> {
+	if (host.conditionalDrain) return Promise.resolve(error(command.id, command.type, "host_draining"));
 	const routed = host.routes.command(command, () => admitted(host, command));
 	if (routed) return routed;
 	if ("sessionId" in command && command.sessionId !== undefined && host.registry.peek(command.sessionId)?.speculative)
@@ -102,7 +104,7 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 			else host.activeRequests.delete(sessionId);
 			if (sessionId !== undefined)
 				for (const listener of host.requestSettledListeners.get(sessionId) ?? []) listener();
-			if (host.draining) sweepDrain(host);
+			if (host.draining) void sweepDrain(host);
 		}),
 	);
 }
@@ -113,7 +115,7 @@ function otherAttachments(host: RouterContext, caller: string | undefined, sessi
 	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
-export async function dispatch(
+async function dispatch(
 	host: RouterContext,
 	command: Exclude<RpcCommand, { type: "warm" | "park_session" }>,
 ): Promise<RpcResponse | undefined> {
@@ -164,6 +166,11 @@ export async function dispatch(
 		return findSession(
 			// The host's own directory when the registry carries none: a worker-runtime host runs its sessions in workers and
 			// still keeps the session files. Only this lookup reads it; `move_session` reads the registry's and stays refused.
+			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
+			command,
+		);
+	if (command.type === "retire_session")
+		return retireSessionById(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
@@ -285,7 +292,7 @@ export async function dispatch(
 }
 
 /** Any attached connection may patch; a host with no per-connection identity (stdio) owns every session. */
-export function setSessionContext(
+function setSessionContext(
 	host: RouterContext,
 	command: Extract<RpcCommand, { type: "set_session_context" }>,
 ): RpcResponse {

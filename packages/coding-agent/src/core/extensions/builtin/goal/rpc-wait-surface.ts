@@ -3,7 +3,7 @@ import type { DelayedContinuationKind } from "./monitor-continuation-types.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 
 /** RPC request a client sends to run the armed continuation now instead of at its due time (senpi#3196). */
-export const GOAL_CONTINUATION_FIRE_NOW_REQUEST = "goal_continuation_fire_now";
+const GOAL_CONTINUATION_FIRE_NOW_REQUEST = "goal_continuation_fire_now";
 
 export type GoalContinuationFireNowResult =
 	| { readonly fired: true; readonly kind: DelayedContinuationKind }

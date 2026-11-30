@@ -3,6 +3,7 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 
+import { type InstructionScope, instructionWalkStep } from "../../../instruction-scope.ts";
 import { parseRuleFile } from "./rule-parser.ts";
 import type { TtsrRule } from "./types.ts";
 
@@ -26,18 +27,20 @@ async function isDirectory(path: string): Promise<boolean> {
 	}
 }
 
-async function findProjectRoot(cwd: string, homeDir: string): Promise<string> {
+async function findProjectRoot(cwd: string, homeDir: string, scope?: InstructionScope): Promise<string> {
 	const normalizedHome = normalize(homeDir);
+	const walkStep = scope === undefined ? undefined : instructionWalkStep(scope);
 	let current = normalize(cwd);
 	for (let depth = 0; depth <= MAX_PARENT_SEARCH_DEPTH; depth += 1) {
-		if (current === normalizedHome) {
+		const step = walkStep?.(current) ?? "continue";
+		if (current === normalizedHome || step === "stop") {
 			return cwd;
 		}
 		if (await isDirectory(join(current, SENPI_DIR_NAME))) {
 			return current;
 		}
 		const parent = dirname(current);
-		if (parent === current) {
+		if (parent === current || step === "last") {
 			return cwd;
 		}
 		current = parent;
@@ -80,12 +83,21 @@ async function loadRules(dir: string, source: RuleOrigin): Promise<TtsrDiscovery
 	return { rules, warnings };
 }
 
-export async function discoverTtsrRules(cwd: string, homeDir?: string): Promise<TtsrDiscoveryResult> {
+/**
+ * `scope` (omo#15455): with `agentDirOnly` the global `~/.senpi/ttsr` directory is not read; the project-root
+ * walk honours the scope's boundaries.
+ */
+export async function discoverTtsrRules(
+	cwd: string,
+	homeDir?: string,
+	scope?: InstructionScope,
+): Promise<TtsrDiscoveryResult> {
 	const resolvedHome = homeDir ?? homedir();
 	const globalDir = join(resolvedHome, SENPI_DIR_NAME, TTSR_DIR_NAME);
-	const projectRoot = await findProjectRoot(cwd, resolvedHome);
+	const projectRoot = await findProjectRoot(cwd, resolvedHome, scope);
 	const projectDir = join(projectRoot, SENPI_DIR_NAME, TTSR_DIR_NAME);
-	const globalResult = await loadRules(globalDir, "global");
+	const globalResult =
+		scope?.agentDirOnly === true ? { rules: [], warnings: [] } : await loadRules(globalDir, "global");
 	const projectResult =
 		projectDir === globalDir ? { rules: [], warnings: [] } : await loadRules(projectDir, "project");
 	const projectNames = new Set(projectResult.rules.map((rule) => rule.name));
@@ -101,18 +113,20 @@ function isDirectorySync(path: string): boolean {
 	}
 }
 
-function findProjectRootSync(cwd: string, homeDir: string): string {
+function findProjectRootSync(cwd: string, homeDir: string, scope?: InstructionScope): string {
 	const normalizedHome = normalize(homeDir);
+	const walkStep = scope === undefined ? undefined : instructionWalkStep(scope);
 	let current = normalize(cwd);
 	for (let depth = 0; depth <= MAX_PARENT_SEARCH_DEPTH; depth += 1) {
-		if (current === normalizedHome) {
+		const step = walkStep?.(current) ?? "continue";
+		if (current === normalizedHome || step === "stop") {
 			return cwd;
 		}
 		if (isDirectorySync(join(current, SENPI_DIR_NAME))) {
 			return current;
 		}
 		const parent = dirname(current);
-		if (parent === current) {
+		if (parent === current || step === "last") {
 			return cwd;
 		}
 		current = parent;
@@ -154,12 +168,12 @@ function loadRulesSync(dir: string, source: RuleOrigin): TtsrDiscoveryResult {
 	return { rules, warnings };
 }
 
-export function discoverTtsrRulesSync(cwd: string, homeDir?: string): TtsrDiscoveryResult {
+export function discoverTtsrRulesSync(cwd: string, homeDir?: string, scope?: InstructionScope): TtsrDiscoveryResult {
 	const resolvedHome = homeDir ?? homedir();
 	const globalDir = join(resolvedHome, SENPI_DIR_NAME, TTSR_DIR_NAME);
-	const projectRoot = findProjectRootSync(cwd, resolvedHome);
+	const projectRoot = findProjectRootSync(cwd, resolvedHome, scope);
 	const projectDir = join(projectRoot, SENPI_DIR_NAME, TTSR_DIR_NAME);
-	const globalResult = loadRulesSync(globalDir, "global");
+	const globalResult = scope?.agentDirOnly === true ? { rules: [], warnings: [] } : loadRulesSync(globalDir, "global");
 	const projectResult = projectDir === globalDir ? { rules: [], warnings: [] } : loadRulesSync(projectDir, "project");
 	const projectNames = new Set(projectResult.rules.map((rule) => rule.name));
 	const rules = [...globalResult.rules.filter((rule) => !projectNames.has(rule.name)), ...projectResult.rules];

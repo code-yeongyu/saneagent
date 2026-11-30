@@ -73,7 +73,7 @@ describe("release_session", () => {
 		const reply = await release(rig, sessionId, { reason: "move", moveId: "move-7", target: "laptop" });
 
 		expect(reply).toMatchObject({ success: true, data: { released: true, session_path: sessionPath } });
-		const released = standaloneEntries(sessionPath).filter(
+		const released = (await standaloneEntries(sessionPath)).filter(
 			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 		);
 		expect(released).toEqual([
@@ -110,7 +110,7 @@ describe("release_session", () => {
 
 		expect((await rig.list()).map((row) => row.sessionId)).toContain(sessionId);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -136,7 +136,7 @@ describe("release_session", () => {
 		expect(reply).toMatchObject({ success: false, error: "release_unsupported" });
 		expect((await rig.list()).map((row) => row.sessionId)).toContain(session.sessionId);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -167,7 +167,7 @@ describe("release_session", () => {
 			sessionPath,
 		});
 		// And: the same JSONL opens standalone, holding the exchange and the release bookkeeping entry.
-		const entries = standaloneEntries(sessionPath);
+		const entries = await standaloneEntries(sessionPath);
 		expect(entries.some((entry) => entry.type === "message" && entry.message.role === "assistant")).toBe(true);
 		const released = entries.filter(
 			(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
@@ -197,12 +197,12 @@ describe("release_session", () => {
 		await rig.settle();
 		expect(await rig.list()).toEqual([expect.objectContaining({ sessionId, sessionPath, status: "open" })]);
 		expect(
-			standaloneEntries(sessionPath).filter(
+			(await standaloneEntries(sessionPath)).filter(
 				(entry) => entry.type === "message" && entry.message.role === "assistant",
 			),
 		).toHaveLength(2);
 		expect(
-			standaloneEntries(sessionPath).some(
+			(await standaloneEntries(sessionPath)).some(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toBe(false);
@@ -224,7 +224,7 @@ describe("release_session", () => {
 		expect(reply).toMatchObject({ success: true, data: { released: true, session_path: sessionPath } });
 		expect(await rig.list()).toEqual([]);
 		expect(
-			standaloneEntries(sessionPath).filter(
+			(await standaloneEntries(sessionPath)).filter(
 				(entry) => entry.type === "custom" && entry.customType === SESSION_RELEASED_ENTRY_TYPE,
 			),
 		).toEqual([expect.objectContaining({ data: expect.objectContaining({ interrupted: true }) })]);

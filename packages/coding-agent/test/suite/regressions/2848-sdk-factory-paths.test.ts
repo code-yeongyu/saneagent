@@ -66,7 +66,7 @@ describe("senpi#2848 session-factory SDK cwd paths", () => {
 				expect(result.stopReason).toBe("stop");
 			} else if (path === "branch-summary") {
 				sessionManager.appendMessage(user);
-				const result = await generateBranchSummary(sessionManager.getEntries(), {
+				const result = await generateBranchSummary(await sessionManager.getEntries(), {
 					model,
 					signal: new AbortController().signal,
 					streamFn: session.agent.streamFunction,

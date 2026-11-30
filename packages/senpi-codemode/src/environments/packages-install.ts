@@ -8,7 +8,7 @@ export interface PackagesInstallEnvironments {
 	readonly js?: JsEnvironments;
 }
 
-export const PACKAGES_INSTALL_DEFAULT_TIMEOUT_SECONDS = 600;
+const PACKAGES_INSTALL_DEFAULT_TIMEOUT_SECONDS = 600;
 
 interface PackagesInstallRequest {
 	readonly manager: "pip" | "bun" | "npm";

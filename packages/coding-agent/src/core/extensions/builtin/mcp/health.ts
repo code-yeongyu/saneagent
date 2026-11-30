@@ -6,12 +6,15 @@ import {
 	isRetriableMcpError,
 	SessionExpiredError,
 } from "./errors.ts";
+import { OAuthFlowError } from "./auth/oauth-errors.ts";
+import { probeMcpLiveness } from "./liveness.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
 import { McpMrtrError } from "./modern/errors.ts";
+import { isModernMcpClient } from "./modern/request.ts";
 
-export const MCP_PING_STALE_MS = 30_000;
-export const MCP_PING_TIMEOUT_MS = 2_000;
+const MCP_PING_STALE_MS = 30_000;
+const MCP_PING_TIMEOUT_MS = 2_000;
 
 interface McpHealthState {
 	lastSuccessfulPingAtMs: number | undefined;
@@ -43,6 +46,8 @@ export async function ensureMcpToolCallConnection(
 			return;
 		}
 	}
+	// A modern connection has no session to validate; a failed request reports a dead server by itself.
+	if (isModernMcpClient(connection.client)) return;
 	const lastSuccessfulPingAtMs = health.lastSuccessfulPingAtMs;
 	if (lastSuccessfulPingAtMs !== undefined && Date.now() - lastSuccessfulPingAtMs <= MCP_PING_STALE_MS) {
 		return;
@@ -66,6 +71,12 @@ export async function withMcpSessionExpiryRetry<T>(
 		return await operation();
 	} catch (error) {
 		if (error instanceof McpMrtrError) throw error;
+		// D-25: a modern call whose 401 ends as needs-auth (no refresh token, or 401 again after the refresh) leaves the
+		// connection needs_auth instead of connected.
+		if (connection.state === "connected" && isModernMcpClient(connection.client)) {
+			const authError = markMcpConnectionNeedsAuth(connection, error);
+			if (authError !== undefined) throw authError;
+		}
 		if (!isMcpSessionExpiredError(error)) throw error;
 		connection.markDegraded(sessionExpiredError(connection, error, true));
 		await reconnectMcpNow(connection);
@@ -113,7 +124,7 @@ function healthStateFor(connection: ServerConnection): McpHealthState {
 
 async function pingOrRenew(connection: ServerConnection, health: McpHealthState): Promise<void> {
 	try {
-		await connection.client.ping({ timeout: MCP_PING_TIMEOUT_MS });
+		await probeMcpLiveness(connection, { timeoutMs: MCP_PING_TIMEOUT_MS });
 		health.lastSuccessfulPingAtMs = Date.now();
 	} catch (error) {
 		connection.markDegraded(error instanceof Error ? error : new Error(String(error)));
@@ -180,9 +191,18 @@ function sessionExpiredError(connection: ServerConnection, cause: unknown, retri
 	});
 }
 
+function stepUpMessage(error: unknown, depth = 0): string | undefined {
+	if (error instanceof OAuthFlowError && error.oauthKind === "insufficient_scope") return error.message;
+	if (depth >= 5 || typeof error !== "object" || error === null || !("cause" in error)) return undefined;
+	return stepUpMessage(error.cause, depth + 1);
+}
+
 function headlessAuthError(connection: ServerConnection, cause?: unknown): AuthError {
+	// A step-up names the scope the server asked for; the generic hint would not say why signing in again helps.
+	const stepUp = stepUpMessage(cause);
 	return new AuthError(
-		`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
+		stepUp ??
+			`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
 		{ cause, phase: "auth", serverName: connection.serverName },
 	);
 }

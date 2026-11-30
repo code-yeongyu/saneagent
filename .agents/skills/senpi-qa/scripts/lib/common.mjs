@@ -47,13 +47,13 @@ export function tsxEntry(root = repoRoot()) {
 }
 
 /** piConfig-derived constants (source of truth: packages/coding-agent/package.json). */
-export const APP_NAME = "senpi";
-export const CONFIG_DIR_NAME = ".senpi";
-export const ENV_AGENT_DIR = "SENPI_CODING_AGENT_DIR";
-export const ENV_SESSION_DIR = "SENPI_CODING_AGENT_SESSION_DIR";
+const APP_NAME = "senpi";
+const CONFIG_DIR_NAME = ".senpi";
+const ENV_AGENT_DIR = "SENPI_CODING_AGENT_DIR";
+const ENV_SESSION_DIR = "SENPI_CODING_AGENT_SESSION_DIR";
 
 /** Absolute path to the REAL user agent dir (must never be mutated by QA). */
-export function realAgentDir() {
+function realAgentDir() {
 	return process.env[ENV_AGENT_DIR] || join(homedir(), CONFIG_DIR_NAME, "agent");
 }
 
@@ -341,7 +341,7 @@ export function installCleanupHooks() {
 }
 
 /** Find a free TCP port by binding to 0 and reading the assigned port. */
-export function freePort() {
+function freePort() {
 	return new Promise((resolve, reject) => {
 		const srv = createServer();
 		srv.once("error", reject);
@@ -384,14 +384,14 @@ export function guardRealAuth() {
 	};
 }
 
-export { inspectProcess, OwnedSignalRefusedError, signalOwnedProcess } from "./owned-signal.mjs";
+export {   signalOwnedProcess } from "./owned-signal.mjs";
 
 // ---------------------------------------------------------------------------
 // Evidence
 // ---------------------------------------------------------------------------
 
 /** Two-digit-padded YYYYMMDD in local time. */
-export function dateStamp(d = new Date()) {
+function dateStamp(d = new Date()) {
 	const p = (n) => String(n).padStart(2, "0");
 	return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
 }
@@ -412,7 +412,7 @@ export function stripAnsi(s) {
 	return s.replace(/\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/[=>]/g, "");
 }
 
-/** Read a JSON file or return a fallback. */
+/** Parse JSONL text; a line that is not JSON becomes `{ __unparsed: line }`. Used by scenarios/ case support. */
 export function readJsonl(text) {
 	return text
 		.split("\n")

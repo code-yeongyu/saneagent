@@ -38,6 +38,7 @@ const ACCOUNT = "rpc-sample-account";
 type RpcInboundSampleTable = { readonly [K in RpcMethodType]: RpcInboundRecordOf<K> };
 
 export const RPC_INBOUND_SAMPLES = {
+	drain_if_idle: { type: "drain_if_idle", instanceId: SAMPLE_ID },
 	get_protocol_info: { type: "get_protocol_info" },
 	open_session: { type: "open_session" },
 	park_session: { type: "park_session", cwd: `${SAMPLE_PATH_ROOT}/cwd` },
@@ -50,6 +51,7 @@ export const RPC_INBOUND_SAMPLES = {
 	get_subscription_limits: { type: "get_subscription_limits" },
 	list_sessions: { type: "list_sessions" },
 	find_session: { type: "find_session", durableSessionId: SAMPLE_ID },
+	retire_session: { type: "retire_session", durableSessionId: SAMPLE_ID },
 	list_hands: { type: "list_hands" },
 	select_hand: { type: "select_hand", sessionId: SAMPLE_ID, device: null },
 	subscribe_sessions: { type: "subscribe_sessions", sessions: { ids: [SAMPLE_ID] } },
