@@ -108,7 +108,6 @@ export class McpService {
 	#mcpInstructions = "";
 	readonly #pendingAuth = new Map<string, import("./auth/oauth-provider.ts").McpOAuthProvider>();
 	readonly #interactiveAuthServers = new Set<string>();
-	readonly #promptCommandNames = new Set<string>();
 	readonly #registrationListeners = new Set<() => void>();
 	readonly #wireStatusListeners = new Set<McpWireStatusListener>();
 	#wireStatusRefreshQueue: Promise<void> = Promise.resolve();
@@ -693,17 +692,17 @@ export class McpService {
 		this.#mcpInstructions = "";
 		await closePendingAuth(this.#pendingAuth);
 		this.#interactiveAuthServers.clear();
-		this.#promptCommandNames.clear();
 		this.#registrationListeners.clear();
 		this.#wireStatusListeners.clear();
 		this.#startupWindows.clear();
 		this.#wireStatusBySession.clear();
 		this.#latestWireStatus = { servers: [] };
-		this.#deferredAttach.clear();
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
 		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this)));
+		// Cancel transports first, then let their background continuations release any catalog locks.
+		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);
 	}
 
@@ -1313,14 +1312,6 @@ export class McpService {
 				return binding === undefined || binding.capture()?.ready() === true;
 			},
 		});
-	}
-
-	isMcpPromptCommandRegistered(name: string): boolean {
-		return this.#promptCommandNames.has(name);
-	}
-
-	markMcpPromptCommandRegistered(name: string): void {
-		this.#promptCommandNames.add(name);
 	}
 
 	beginInteractiveAuth(serverName: string): boolean {

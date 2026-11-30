@@ -132,7 +132,13 @@ them from the notification text. Every hold that pauses the session emits `sessi
 (a second Stop, a re-armed hold), so the last `pauseSeq` a client saw is always the one `resume_session`
 accepts as `expectedSeq`. The release that ends the pause emits
 `session_resumed { cause: "input" | "resume_session", pauseSeq, at }` once; a run fence alone pauses nothing and
-emits neither.
+emits neither. A parent's newer pause raises a child's inherited hold in place: its `pauseSeq` rises and the hold's
+`data` changes, but neither event is emitted, since the session never stopped being held (senpi#3944).
+A held itemized batch emits one `session_notice` per item, each carrying the `noticeCount` after its own item (the
+count its stored notice shows), so a consumer reading the count per event sees it rise through the batch.
+A held extension command leaves custody when a release starts and runs then: if that release is abandoned (its input
+never reached admission) or a newer Stop overtakes it, the command is not restored and does not run again on a later
+release. A held command runs at most once (senpi#3944).
 The ordinary extension UI `notify` event shows the paused count and Resume
 instruction too. Attachment lifecycle extension events remain distinct from
 these engine pause events: attachment never releases any ledger hold.
@@ -1356,6 +1362,22 @@ declares it (at connection level or for a session); the host's launch capabiliti
 that adds or drops it is refused with `connection_role_fixed`, so the heartbeat must repeat the same list. A client that dispatches input on its own (for example a queued follow-up it sends later)
 should use a second connection without the role.
 
+#### person_inputs
+
+A client that carries several senders over one connection (for example a link client relaying its owner's chat rows
+beside mail, other members and observations) declares `person_inputs` in `set_client_info` instead. The connection's
+input stays automatic, but a single `prompt`, `steer` or `follow_up` it marks `origin: "person"` is a person's input,
+exactly as if an `interactive_user` connection had sent it: it is not held as a notice while a Stop or a run hold is
+live, it releases the Stop, and it is attributed to the user. Only that input changes; the next one without `origin`
+is automatic again. The role grants nothing else: a Stop (`intent: "stop"`) still needs `interactive_user`. It is
+declared and fixed exactly like `interactive_user` (`connection_role_fixed`), and a connection may declare both, where
+`origin` is redundant. A host that honors it names `person_inputs` in `get_protocol_info` capabilities.
+
+```json
+{"type": "set_client_info", "width": 80, "capabilities": ["person_inputs"]}
+{"type": "follow_up", "message": "Carry on", "whenIdle": "start", "origin": "person"}
+```
+
 #### media_placeholders
 
 A client that advertises `media_placeholders` in `set_client_info` tells the host it does not want
@@ -2301,7 +2323,11 @@ symmetry with other commands; the answer is always JSON (the one exception is `s
 which prints the bare socket path).
 
 - `ensure` prints `{ action, socket, pid, instanceId, generation, engineVersion, engineOrdinal,
-  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to? }`. `unit` is
+  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to?, startup }`.
+  `startup` says where the ensure's time went: `steps_ms` times its own steps in ms (`probe_before`, `ensure`,
+  `probe_after`, `env_scope` for a start, `unit`, `client_runtime_build_id`), and `phases` lists, for a generation
+  this ensure started, each startup phase as `{ phase, at_ms, took_ms }` (ms after the spawn; empty for a reuse or a
+  handoff). A step or phase that took 1 s or more is also named on stderr, one `senpi host ensure: ...` line each. `unit` is
   `{ cgroup, name, own }` for the host's supervisor on Linux (`null` elsewhere): `own: true` when it runs in its own
   `senpi-host-<instanceId>.scope`; otherwise `lifetime_tied_to` names the unit (`name`) whose stop would end the host
   (see "Supervisor unit" below). `host handoff` prints the same two fields for the successor. `--policy upgrade` (the default) allows a
@@ -3065,7 +3091,8 @@ method-class table, so `classify_record` answers `class: null` for them and the 
 #### Connection roles on a delegated connection (`delegation_roles_v1`)
 
 A host that advertises `delegation_roles_v1` also takes `roles` on `declare_delegation`: the connection roles
-(`interactive_user`, `task_parent`) the forwarder lets the principal hold. Each appears at most once; anything else is
+(`interactive_user`, `task_parent`, `peer_agent`, and `person_inputs` on a host that names it) the forwarder lets the
+principal hold. Each appears at most once; anything else is
 `delegation_malformed`. The roles themselves are still claimed by the viewer's own `set_client_info`; `roles` is the
 ceiling, and a role counts only while both the claim and the ceiling hold it.
 
@@ -3079,7 +3106,7 @@ ceiling, and a role counts only while both the claim and the ceiling hold it.
   them is `delegation_fixed`.
 - A later declaration may only narrow `roles` too (else `delegation_fixed`); omitting `roles` keeps the current set.
   Every successful reply on a role-bound connection echoes the set in force after it as `data.roles`, in the order
-  `interactive_user`, `task_parent`.
+  `interactive_user`, `task_parent`, `peer_agent`, `person_inputs`.
 - A narrowing takes effect for every record the engine reads after it, including a record that was admitted earlier
   and reaches its role check later in a session worker. Work already admitted (a held input, a turn that started)
   stays.
@@ -3898,8 +3925,8 @@ registrant opens no socket and writes no registry directory.
     `admission { clientMessageId, durableSessionId, disposition }`; a retry with the same id and the same input is
     answered from it, with `replayed: true` (and `duplicate: true`) and the original `disposition`, and delivers
     nothing; the same id with different input is refused `client_message_id_conflict`. Frames carrying
-    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt` or
-    `enqueueOrder` are refused `unsupported_field`, naming them.
+    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt`,
+    `enqueueOrder` or `origin` are refused `unsupported_field`, naming them.
   - `get_effect_status { effectId, sessionPath? }`: the same effect ledger as a host.
   - `set_client_info { width, capabilities? }`: declares the connection's roles (`interactive_user`,
     `task_parent`), fixed once declared (`connection_role_fixed`), as on a host.
@@ -5044,6 +5071,11 @@ On an idle session a plain `steer` only queues; it waits for the next turn. Pass
 {"type": "prompt", "message": "Review the plan", "chainCount": 2}
 ```
 
+**A person's input on a shared connection**: `prompt`, `steer` and `follow_up` accept `origin: "person"` from a
+connection that declared [`person_inputs`](#person_inputs) (or `interactive_user`, where it changes nothing): that one
+input is a person's. From any other connection the command is refused with `errorCode: "origin_not_permitted"` before
+anything of it is recorded; it is never quietly taken as automatic input.
+
 ```json
 {"type": "steer", "message": "Use the other file", "expectedTurnId": "3"}
 ```
@@ -5117,7 +5149,21 @@ Quiesce and queue options (both optional, combinable with `effectId`):
 {"type": "response", "command": "abort", "success": true, "data": {"effectId": "stop-2", "state": "done", "effect": {"effectId": "stop-2", "kind": "abort", "state": "done", "durableSessionId": "session-id"}, "stopped": true, "idle": true, "cleared": 1}}
 ```
 
-The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
+- `keepQueued: true` (capability `abort_keep_queued`) ends the running turn exactly as a plain abort, but the input
+  queued behind it and not yet delivered to the model stays queued and starts the next turn by itself once the
+  session is idle, one turn as for any queued follow-up. Each such input keeps its `clientMessageId`: no re-send is
+  needed, its receipt never reads `aborted`, and it ends with the outcome of the turn that ran it. Input already
+  delivered into the aborted turn still ends `aborted`. Without a running turn, or while a Stop or run hold pauses
+  the session, the queue waits as after a plain abort. A crash before that turn starts restores the input as queued
+  on reopen, as for any queued input. `keepQueued` with `intent: "stop"` or `clearQueue: true` is refused with
+  `errorCode: "keep_queued_conflict"` and `errorData: { reason: "intent_stop" | "clear_queue" }`, and nothing is
+  aborted.
+
+```json
+{"type": "abort", "keepQueued": true}
+```
+
+The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs, keepQueued })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
 
 An aborted turn's `agent_end` carries `aborted: true`, `abortSource` and, when an RPC client aborted it,
 `abortedBy: { connectionId, effectId? }`; a `session_abort` caused by a client carries the same `abortedBy`. `interrupt` records its caller the same way. An abort that reached no turn is forgotten once it settles, and a new turn starts with none, so a later system or extension abort never inherits an old client's `abortedBy`.
@@ -5151,6 +5197,10 @@ still running after TERM then KILL). An idle session, or a `turnId` naming anoth
 A stopped session's exit notice does not start a turn: the model reads `Background terminal session <id> was stopped
 when turn <turnId> was interrupted` at its next turn. Without the field nothing but the turn stops, as before.
 
+`"keepQueued": true` keeps the input queued behind the interrupted turn for the next turn, exactly as on `abort`
+(capability `abort_keep_queued`). With `"intent": "stop"` it is refused with `keep_queued_conflict`: a person's Stop
+keeps its semantics.
+
 ```json
 {"type": "interrupt", "turnId": "3", "background": "stop"}
 {"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": true, "turnId": "3", "background": {"stopped": [{"kind": "bash", "id": "bash_1", "description": "sleep 60"}], "failed": []}}}
@@ -5162,7 +5212,7 @@ continuations, task and team deliveries) are kept as notices instead of starting
 declared the `interactive_user` capability with `set_client_info` may send it; any other connection gets
 `stop_requires_interactive_client`. The capability is fixed at its first declaration on a connection. `interrupt`
 with `"intent": "stop"` also stops an automatic turn that started after the one `turnId` named, and pauses an
-idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
+idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection, or one marked `origin: "person"` on a `person_inputs` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
 reports `paused`, `pausedNoticeCount` and `pausedHeldInputCount`.
 
 ```json
