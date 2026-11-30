@@ -31,7 +31,7 @@ function withoutAbsentOptionalFields(body: unknown): unknown {
 }
 
 /** Every authorization-server request ends within this bound, so an unresponsive server cannot hold the refresh lock. */
-export const OAUTH_REQUEST_TIMEOUT_MS = 15_000;
+const OAUTH_REQUEST_TIMEOUT_MS = 15_000;
 
 const NO_ASYNC_ERRORS = { logger: { error: () => undefined } };
 
