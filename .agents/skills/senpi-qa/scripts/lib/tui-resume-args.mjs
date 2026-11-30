@@ -28,14 +28,14 @@ export function parseMessageBound(raw) {
 	return messages;
 }
 
-export const EVIDENCE_PREFIX = "local-ignore/qa-evidence/";
-export const EXACT_EVIDENCE_PATH = "local-ignore/qa-evidence/20260820-resume-performance/tui-resume";
+const EVIDENCE_PREFIX = "local-ignore/qa-evidence/";
+const EXACT_EVIDENCE_PATH = "local-ignore/qa-evidence/20260820-resume-performance/tui-resume";
 
 function isSafeSegment(segment) {
 	return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(segment);
 }
 
-export function normalizeEvidencePath(raw) {
+function normalizeEvidencePath(raw) {
 	if (typeof raw !== "string" || raw.length === 0) throw new Error("--evidence requires a value");
 	if (raw.includes("\0") || raw.includes("\\")) throw new Error("--evidence path is not allowed");
 	if (isAbsolute(raw) || raw.startsWith("/")) throw new Error("--evidence path must not be absolute");

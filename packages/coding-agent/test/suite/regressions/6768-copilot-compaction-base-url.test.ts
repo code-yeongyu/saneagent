@@ -11,7 +11,7 @@ import { createHarness, type Harness } from "../harness.ts";
 const INDIVIDUAL_BASE_URL = "https://api.individual.githubcopilot.com";
 const ENTERPRISE_BASE_URL = "https://api.enterprise.githubcopilot.com";
 
-function seedCompactableSession(harness: Harness): void {
+async function seedCompactableSession(harness: Harness): Promise<void> {
 	harness.settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
 	const now = Date.now();
 	harness.sessionManager.appendMessage({
@@ -35,7 +35,7 @@ function seedCompactableSession(harness: Harness): void {
 		},
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("issue #6768 Copilot compaction base URL", () => {
@@ -48,7 +48,7 @@ describe("issue #6768 Copilot compaction base URL", () => {
 
 	it("uses the auth-resolved base URL through the SDK-style stream wrapper", async () => {
 		harness = await createHarness();
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 		const catalogModel = { ...harness.getModel(), baseUrl: INDIVIDUAL_BASE_URL };
 		harness.session.agent.state.model = catalogModel;
 

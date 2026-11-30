@@ -24,14 +24,13 @@ afterEach(() => {
 const OAUTH = { type: "oauth", access: "a", refresh: "r", expires: 0 } as const;
 
 describe("read boundary: stored credential lookup (senpi#1989)", () => {
-	it("finds a credential stored under the legacy provider id", () => {
-		const p = authFile({ "claude-sdk-oauth": OAUTH });
-		expect(readStoredCredential("anthropic-subscription", p)).toMatchObject({ access: "a" });
-	});
-
-	it("finds a credential stored under the canonical id", () => {
-		const p = authFile({ "anthropic-subscription": OAUTH });
-		expect(readStoredCredential("anthropic-subscription", p)).toMatchObject({ access: "a" });
+	it.each([
+		["anthropic-subscription", "claude-sdk-oauth"],
+		["anthropic-subscription", "anthropic-subscription"],
+		["chatgpt-subscription", "openai-codex"],
+	])("finds the %s credential stored under the %s key", (provider, storedKey) => {
+		const p = authFile({ [storedKey]: OAUTH });
+		expect(readStoredCredential(provider, p)).toMatchObject({ access: "a" });
 	});
 
 	it("prefers the canonical entry when both spellings are present", () => {
@@ -44,11 +43,6 @@ describe("read boundary: stored credential lookup (senpi#1989)", () => {
 		expect(readStoredCredential("anthropic", p)).toMatchObject({ type: "api_key" });
 		// the subscription lane resolves its own legacy credential, not the API key
 		expect(readStoredCredential("anthropic-subscription", p)).toMatchObject({ type: "oauth" });
-	});
-
-	it("resolves the ChatGPT lane's legacy key too", () => {
-		const p = authFile({ "openai-codex": OAUTH });
-		expect(readStoredCredential("chatgpt-subscription", p)).toMatchObject({ access: "a" });
 	});
 
 	it("returns undefined for an absent provider without throwing", () => {

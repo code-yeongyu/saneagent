@@ -38,6 +38,23 @@ export interface AuthCommandDeps<Config extends McpServerDeclaredConfig = McpSer
 const PASTE_REDIRECT = "http://127.0.0.1:0/callback";
 const activeInteractiveAuthServers = new Set<string>();
 
+function callbackOverride(deps: AuthCommandDeps): string | undefined {
+	return deps.callbackUrl !== undefined && deps.callbackUrl.length > 0 ? deps.callbackUrl : undefined;
+}
+
+// `oauth.callbackPort`, unless a callback URL override replaces the listener or a client metadata document fixes
+// the redirect URIs (senpi#7827: the paste flow ignored it and always sent port 0).
+function configuredCallbackPort(deps: AuthCommandDeps): number | undefined {
+	const oauth = deps.config.oauth;
+	if (callbackOverride(deps) !== undefined || oauth?.clientMetadataUrl !== undefined) return undefined;
+	return oauth?.callbackPort;
+}
+
+function pasteRedirect(deps: AuthCommandDeps): string {
+	const port = configuredCallbackPort(deps);
+	return callbackOverride(deps) ?? (port === undefined ? PASTE_REDIRECT : `http://127.0.0.1:${port}/callback`);
+}
+
 function ensureOAuth(deps: AuthCommandDeps): void {
 	if (deps.config.auth === false || deps.config.type !== "http" || deps.config.url === undefined) {
 		throw new OAuthFlowError("headless", `MCP server ${deps.serverName} is not an OAuth HTTP server.`, {
@@ -103,19 +120,10 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 	if (deps.interactiveGuard === undefined) activeInteractiveAuthServers.add(deps.serverName);
 	let provider: McpOAuthProvider | undefined;
 	let channel: Awaited<ReturnType<typeof openCallbackChannel>> | undefined;
-	const oauth = deps.config.oauth;
-	let callbackPort: number | undefined;
-	if (
-		(deps.callbackUrl === undefined || deps.callbackUrl.length === 0) &&
-		oauth?.clientId !== undefined &&
-		oauth.clientMetadataUrl === undefined
-	) {
-		callbackPort = oauth.callbackPort;
-	}
 	try {
 		channel = await openCallbackChannel({
 			overrideUrl: deps.callbackUrl,
-			port: callbackPort,
+			port: configuredCallbackPort(deps),
 			serverName: deps.serverName,
 			validateState: (state) => provider?.consumeState(state) ?? false,
 		});
@@ -162,7 +170,7 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 // `/mcp auth-start <server>`: print the authorize URL for a browser-less paste.
 export async function runAuthStart(deps: AuthCommandDeps): Promise<string> {
 	ensureOAuth(deps);
-	const provider = buildProvider(deps, deps.callbackUrl ?? PASTE_REDIRECT);
+	const provider = buildProvider(deps, pasteRedirect(deps));
 	const begin = await beginAuthorization(provider, deps.flow);
 	const url = begin.authorizationUrl;
 	if (url === undefined) {
@@ -181,7 +189,7 @@ export async function runAuthStart(deps: AuthCommandDeps): Promise<string> {
 export async function runAuthComplete(deps: AuthCommandDeps, redirectUrl: string): Promise<void> {
 	ensureOAuth(deps);
 	const pending = deps.pending.get(deps.serverName);
-	const provider = pending ?? buildProvider(deps, deps.callbackUrl ?? PASTE_REDIRECT);
+	const provider = pending ?? buildProvider(deps, pasteRedirect(deps));
 	await completeAuthorization(provider, redirectUrl, deps.flow);
 	deps.pending.delete(deps.serverName);
 	await deps.onReconnect();

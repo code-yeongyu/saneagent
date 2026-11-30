@@ -92,7 +92,7 @@ describe("MCP catalog + registerTool bridge", () => {
 		expect(providerToolNames[0]).toEqual(
 			expect.arrayContaining(["mcp_fx_tool_1", "mcp_fx_tool_2", "mcp_fx_tool_3", "mcp_fx_tool_4", "mcp_fx_tool_5"]),
 		);
-		expect(toolResultTexts(harness, "mcp_fx_tool_1")).toEqual(["fixture tool_1 value=ok mode=alpha"]);
+		expect(await toolResultTexts(harness, "mcp_fx_tool_1")).toEqual(["fixture tool_1 value=ok mode=alpha"]);
 	});
 
 	it("surfaces MCP isError as an exact model-visible tool error result", async () => {
@@ -110,7 +110,7 @@ describe("MCP catalog + registerTool bridge", () => {
 
 		await harness.session.prompt("call error tool");
 
-		expect(toolResultTexts(harness, "mcp_fx_iserror_tool")).toEqual(["fixture isError result"]);
+		expect(await toolResultTexts(harness, "mcp_fx_iserror_tool")).toEqual(["fixture isError result"]);
 		const errorEvents = harness
 			.eventsOfType("tool_execution_end")
 			.filter((event) => event.toolName === "mcp_fx_iserror_tool");

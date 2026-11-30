@@ -46,7 +46,7 @@ import { detectParallelism, MIN_PARALLELISM_FOR_SECOND_LANE, runAlongside, secon
 
 const LABEL = "run-workspaces";
 
-export class UsageError extends Error {}
+class UsageError extends Error {}
 
 export function parseArguments(argv) {
 	const parsed = {
@@ -226,7 +226,7 @@ function parallelismOrUsageError(env) {
 	}
 }
 
-export async function runWorkspaces(argv, { rootDirectory = process.cwd(), env = process.env } = {}) {
+async function runWorkspaces(argv, { rootDirectory = process.cwd(), env = process.env } = {}) {
 	const { script, ifPresent, parallel, alongside, workspaces: selectors, forwarded } = parseArguments(argv);
 	const all = await resolveWorkspaceDirectories(rootDirectory);
 	const selected = selectWorkspaces(all, selectors);

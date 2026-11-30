@@ -2,7 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { loadEntriesFromFile, SessionManager, setSessionEntryLoaderForTesting } from "../src/core/session-manager.ts";
+import {
+	loadEntriesFromFileAsync,
+	SessionManager,
+	setSessionEntryLoaderForTesting,
+} from "../src/core/session-manager.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { assistantMsg, userMsg } from "./utilities.ts";
 
@@ -75,9 +79,9 @@ describe("InteractiveMode hook status ticker", () => {
 		const intervalHandle = setInterval(() => {}, 60_000);
 		const setIntervalSpy = vi.spyOn(globalThis, "setInterval").mockReturnValue(intervalHandle);
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const session = SessionManager.create(tempDir, tempDir);

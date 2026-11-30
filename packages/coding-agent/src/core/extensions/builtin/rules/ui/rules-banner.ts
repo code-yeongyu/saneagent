@@ -1,4 +1,3 @@
-import { Container } from "@earendil-works/pi-tui";
 import type { Theme } from "../../../../../modes/interactive/theme/theme.ts";
 import { buildNoticeBox, type NoticeLine } from "../../../notice/index.ts";
 import type { LoadedRule, RuleDiagnostic } from "../rules/types.ts";
@@ -7,23 +6,6 @@ export interface RulesBannerProps {
 	ruleCount: number;
 	diagnostics: ReadonlyArray<RuleDiagnostic>;
 	topRules?: ReadonlyArray<Pick<LoadedRule, "relativePath" | "matchReason"> & { path?: string }>;
-}
-
-export class RulesBanner extends Container {
-	private readonly props: RulesBannerProps;
-	private readonly theme: Theme;
-
-	constructor(props: RulesBannerProps, theme: Theme) {
-		super();
-		this.props = props;
-		this.theme = theme;
-	}
-
-	override render(width: number): string[] {
-		return renderBannerLines(this.props, this.theme, width);
-	}
-
-	override invalidate(): void {}
 }
 
 export function renderBannerLines(props: RulesBannerProps, theme: Theme, width: number): string[] {
@@ -69,12 +51,4 @@ export function renderBannerLines(props: RulesBannerProps, theme: Theme, width: 
 export interface StatusLineInput {
 	ruleCount: number;
 	hasErrors: boolean;
-}
-
-export function statusLineText(input: StatusLineInput, theme: Theme): string {
-	const base = `[pi-rules] ${input.ruleCount} active`;
-	if (input.hasErrors) {
-		return theme.fg("muted", `${base} · `) + theme.fg("error", "⚠ errors");
-	}
-	return theme.fg("muted", base);
 }
