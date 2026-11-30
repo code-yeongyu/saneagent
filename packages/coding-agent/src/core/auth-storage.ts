@@ -267,7 +267,6 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	 * write leaves at worst a 0o600 temp behind.
 	 */
 	private writeAuthFile(content: string): void {
-		if (isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		const temporary = `${this.authPath}.${process.pid}.tmp`;
 		try {
 			writeFileSync(temporary, content, AUTH_FILE_WRITE_OPTIONS);
@@ -379,7 +378,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		options?: AuthOperationOptions,
 	): Promise<T> {
 		// Before the lock and the exchange: a refresh on a linked store would rotate the owner's refresh token.
-		if (isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		this.ensureParentDir();
 		const identity = createHash("sha256")
 			.update(JSON.stringify([providerId, slotName]))
@@ -406,6 +405,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	 * within the async lock budget (#6849 review L4). Other errors, and every error elsewhere, throw.
 	 */
 	private async writeAuthFileWhenFree(content: string, checkLock: () => void, signal?: AbortSignal): Promise<void> {
+		// A store linked from another agent dir is never written: the rename would replace the link with a fork.
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		const startedAt = Date.now();
 		for (let attempt = 0; ; attempt++) {
 			// Every attempt is made under the lock: one lost during a wait writes nothing (#6849 review L5).

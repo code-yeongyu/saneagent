@@ -195,7 +195,7 @@ async function prepareClaudeCliSlot(
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
 	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
 	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
-	const ownerDir = linkedSignInOwnerDir(join(agentDir, "auth.json"));
+	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
 	if (ownerDir !== undefined) {
 		const access = await readClaudeCliAccessToken(accountDirFor(ownerDir, slot.dirId), activeBoundary.now());
 		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
@@ -353,6 +353,8 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	pool.accounts = pool.accounts.filter(isServableAccountSlot);
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
+	// A linked store is the owner's and never written: its account blocks live for this turn only.
+	const linkedStore = (await linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json"))) !== undefined;
 	yield* runFailover({
 		accounts: pool.accounts,
 		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
@@ -408,10 +410,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		errorFromEvent: sdkFailure,
 		isVisibleDelta: visibleSdkMessage,
 		signal,
-		// A linked store is the owner's and never written: its account blocks live for this turn only.
-		...(input.probe === true || linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")) !== undefined
-			? { persistBlocks: false }
-			: {}),
+		...(input.probe === true || linkedStore ? { persistBlocks: false } : {}),
 		onFailover: ({ account, nextAccount, classification }) => {
 			if (input.probe === true) return;
 			emitProviderAccountsChanged(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID);

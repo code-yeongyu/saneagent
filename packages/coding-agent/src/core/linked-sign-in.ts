@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from "node:fs";
+import { lstat, realpath } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /**
@@ -7,20 +7,20 @@ import { dirname } from "node:path";
  * store belongs to its owner. This engine reads it and never writes it: a write would replace the link with a forked
  * copy, and a token exchange would rotate a refresh token the owner still holds.
  */
-export function isLinkedSignInStore(authPath: string | undefined): boolean {
+export async function isLinkedSignInStore(authPath: string | undefined): Promise<boolean> {
 	if (authPath === undefined) return false;
 	try {
-		return lstatSync(authPath).isSymbolicLink();
+		return (await lstat(authPath)).isSymbolicLink();
 	} catch {
 		return false;
 	}
 }
 
 /** The agent dir that owns a linked store: the directory its `auth.json` really lives in; undefined when not linked. */
-export function linkedSignInOwnerDir(authPath: string | undefined): string | undefined {
-	if (authPath === undefined || !isLinkedSignInStore(authPath)) return undefined;
+export async function linkedSignInOwnerDir(authPath: string | undefined): Promise<string | undefined> {
+	if (authPath === undefined || !(await isLinkedSignInStore(authPath))) return undefined;
 	try {
-		return dirname(realpathSync(authPath));
+		return dirname(await realpath(authPath));
 	} catch {
 		return undefined;
 	}
