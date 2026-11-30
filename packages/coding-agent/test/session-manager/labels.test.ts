@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type LabelEntry, SessionManager } from "../../src/core/session-manager.ts";
 
 describe("SessionManager labels", () => {
-	it("sets and gets labels", () => {
+	it("sets and gets labels", async () => {
 		const session = SessionManager.inMemory();
 
 		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -15,7 +15,7 @@ describe("SessionManager labels", () => {
 		expect(session.getLabel(msgId)).toBe("checkpoint");
 
 		// Label entry should be in entries
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		const labelEntry = entries.find((e) => e.type === "label") as LabelEntry;
 		expect(labelEntry).toBeDefined();
 		expect(labelEntry.id).toBe(labelId);
@@ -36,7 +36,7 @@ describe("SessionManager labels", () => {
 		expect(session.getLabel(msgId)).toBeUndefined();
 	});
 
-	it("last label wins", () => {
+	it("last label wins", async () => {
 		const session = SessionManager.inMemory();
 
 		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -47,14 +47,14 @@ describe("SessionManager labels", () => {
 
 		expect(session.getLabel(msgId)).toBe("third");
 
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		const lastLabelEntry = entries.find((e) => e.id === lastLabelId) as LabelEntry;
-		const tree = session.getTree();
+		const tree = await session.getTree();
 		const msgNode = tree.find((n) => n.entry.id === msgId);
 		expect(msgNode?.labelTimestamp).toBe(lastLabelEntry.timestamp);
 	});
 
-	it("labels are included in tree nodes", () => {
+	it("labels are included in tree nodes", async () => {
 		const session = SessionManager.inMemory();
 
 		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -79,10 +79,10 @@ describe("SessionManager labels", () => {
 		const msg1LabelId = session.appendLabelChange(msg1Id, "start");
 		const msg2LabelId = session.appendLabelChange(msg2Id, "response");
 
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		const msg1LabelEntry = entries.find((e) => e.id === msg1LabelId) as LabelEntry;
 		const msg2LabelEntry = entries.find((e) => e.id === msg2LabelId) as LabelEntry;
-		const tree = session.getTree();
+		const tree = await session.getTree();
 
 		// Find the message nodes (skip label entries)
 		const msg1Node = tree.find((n) => n.entry.id === msg1Id);
@@ -95,7 +95,7 @@ describe("SessionManager labels", () => {
 		expect(msg2Node?.labelTimestamp).toBe(msg2LabelEntry.timestamp);
 	});
 
-	it("labels are preserved in createBranchedSession", () => {
+	it("labels are preserved in createBranchedSession", async () => {
 		const session = SessionManager.inMemory();
 
 		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -119,30 +119,30 @@ describe("SessionManager labels", () => {
 
 		const msg1LabelId = session.appendLabelChange(msg1Id, "important");
 		const msg2LabelId = session.appendLabelChange(msg2Id, "also-important");
-		const originalEntries = session.getEntries();
+		const originalEntries = await session.getEntries();
 		const msg1LabelEntry = originalEntries.find((e) => e.id === msg1LabelId) as LabelEntry;
 		const msg2LabelEntry = originalEntries.find((e) => e.id === msg2LabelId) as LabelEntry;
 
 		// Branch from msg2 (in-memory mode returns null, but updates internal state)
-		session.createBranchedSession(msg2Id);
+		await session.createBranchedSession(msg2Id);
 
 		// Labels should be preserved
 		expect(session.getLabel(msg1Id)).toBe("important");
 		expect(session.getLabel(msg2Id)).toBe("also-important");
 
 		// New label entries should exist
-		const entries = session.getEntries();
+		const entries = await session.getEntries();
 		const labelEntries = entries.filter((e) => e.type === "label") as LabelEntry[];
 		expect(labelEntries).toHaveLength(2);
 
-		const tree = session.getTree();
+		const tree = await session.getTree();
 		const msg1Node = tree.find((n) => n.entry.id === msg1Id);
 		const msg2Node = msg1Node?.children.find((n) => n.entry.id === msg2Id);
 		expect(msg1Node?.labelTimestamp).toBe(msg1LabelEntry.timestamp);
 		expect(msg2Node?.labelTimestamp).toBe(msg2LabelEntry.timestamp);
 	});
 
-	it("rewires children of removed labels when forking", () => {
+	it("rewires children of removed labels when forking", async () => {
 		const session = SessionManager.inMemory();
 
 		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -150,12 +150,12 @@ describe("SessionManager labels", () => {
 		const modelChangeId = session.appendModelChange("anthropic", "claude-test");
 		const msg2Id = session.appendMessage({ role: "user", content: "followup", timestamp: 2 });
 
-		session.createBranchedSession(msg2Id);
+		await session.createBranchedSession(msg2Id);
 
-		expect(session.getEntry(modelChangeId)?.parentId).toBe(msg1Id);
+		expect((await session.getEntry(modelChangeId))?.parentId).toBe(msg1Id);
 	});
 
-	it("labels not on path are not preserved in createBranchedSession", () => {
+	it("labels not on path are not preserved in createBranchedSession", async () => {
 		const session = SessionManager.inMemory();
 
 		const msg1Id = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
@@ -184,7 +184,7 @@ describe("SessionManager labels", () => {
 		session.appendLabelChange(msg3Id, "third");
 
 		// Branch from msg2 (excludes msg3)
-		session.createBranchedSession(msg2Id);
+		await session.createBranchedSession(msg2Id);
 
 		// Only labels for msg1 and msg2 should be preserved
 		expect(session.getLabel(msg1Id)).toBe("first");
@@ -192,13 +192,13 @@ describe("SessionManager labels", () => {
 		expect(session.getLabel(msg3Id)).toBeUndefined();
 	});
 
-	it("labels are not included in buildSessionContext", () => {
+	it("labels are not included in buildSessionContext", async () => {
 		const session = SessionManager.inMemory();
 
 		const msgId = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
 		session.appendLabelChange(msgId, "checkpoint");
 
-		const ctx = session.buildSessionContext();
+		const ctx = await session.buildSessionContext();
 		expect(ctx.messages).toHaveLength(1);
 		expect(ctx.messages[0].role).toBe("user");
 	});

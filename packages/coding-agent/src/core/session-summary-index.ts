@@ -21,7 +21,7 @@ export { SESSION_SUMMARY_INDEX_FILE } from "./session-summary-index-file.ts";
  * retained; past it the least recently active sessions are left out and stream
  * like any cache miss.
  */
-export const SESSION_SUMMARY_INDEX_MAX_BYTES = 256 * 1024 * 1024;
+const SESSION_SUMMARY_INDEX_MAX_BYTES = 256 * 1024 * 1024;
 
 export type SessionSummaryIndexOptions = {
 	readonly maxBytes?: number;

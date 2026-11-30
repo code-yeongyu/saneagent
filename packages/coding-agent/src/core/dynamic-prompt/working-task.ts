@@ -1,6 +1,6 @@
 import type { SharedSections } from "./types.ts";
 
-export const DEFAULT_WORKING_TASK_OPENING =
+const DEFAULT_WORKING_TASK_OPENING =
 	"Independent calls (reads, searches, listings, diagnostics) -> one parallel wave; thin context -> go wide now, pull anything loosely relevant, not serially later. Edits + result-dependent calls -> one at a time, each compared with intended state; result must be seen -> render after each change, look before next. Never fill missing parameters with placeholders.";
 
 const FULL_WORKING_TASK_OPENING =

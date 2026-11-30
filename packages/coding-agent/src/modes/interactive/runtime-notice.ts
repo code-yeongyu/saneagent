@@ -80,13 +80,13 @@ function uninstallCommand(method: InstallMethod, packageName: string): string | 
 }
 
 /** Clean reinstall: remove the Node-managed copy so PATH cannot keep resolving it, then add it with Bun. */
-export function bunReinstallCommand(method: InstallMethod, target: ReinstallTarget): string {
+function bunReinstallCommand(method: InstallMethod, target: ReinstallTarget): string {
 	const install = `bun add -g ${target.ignoreScripts ? "--ignore-scripts " : ""}${target.installSpec}`;
 	const uninstall = uninstallCommand(method, target.packageName);
 	return uninstall === undefined ? install : `${uninstall} && ${install}`;
 }
 
-export function installBunCommand(platform: NodeJS.Platform): string {
+function installBunCommand(platform: NodeJS.Platform): string {
 	return platform === "win32"
 		? `powershell -c "irm bun.sh/install.ps1 | iex"`
 		: "curl -fsSL https://bun.sh/install | bash";

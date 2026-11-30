@@ -34,10 +34,10 @@ function requestUpdate(seen: Array<string | undefined>): FauxResponseFactory {
 	};
 }
 
-function persistedEfforts(harness: Harness): string[] {
-	return harness.sessionManager
-		.getBranch()
-		.flatMap((entry) => (entry.type === "configuration_update" ? [entry.reasoning.effort] : []));
+async function persistedEfforts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getBranch()).flatMap((entry) =>
+		entry.type === "configuration_update" ? [entry.reasoning.effort] : [],
+	);
 }
 
 describe("a fallback rung's level is the configuration_update in force (senpi#6655)", () => {
@@ -84,6 +84,6 @@ describe("a fallback rung's level is the configuration_update in force (senpi#66
 		expect(harness.session.thinkingLevel).toBe("low");
 		expect(seen).toEqual(["low"]);
 		// A resume inside the fallback window rebuilds this context: its newest update is still the user's level.
-		expect(persistedEfforts(harness).at(-1)).toBe("high");
+		expect((await persistedEfforts(harness)).at(-1)).toBe("high");
 	});
 });

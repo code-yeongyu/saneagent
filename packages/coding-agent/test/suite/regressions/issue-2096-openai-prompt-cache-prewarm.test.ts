@@ -41,7 +41,7 @@ describe("first-activity OpenAI prompt-cache prewarm (#2096)", () => {
 
 		await within(harness.session.prompt("hello"), "the first turn");
 		expect(getAssistantTexts(harness)).toEqual(["first answer"]);
-		const statsBeforeWarm = harness.session.getSessionStats();
+		const statsBeforeWarm = await harness.session.getSessionStats();
 
 		pendingWarm.resolve({
 			supported: true,
@@ -56,7 +56,7 @@ describe("first-activity OpenAI prompt-cache prewarm (#2096)", () => {
 		});
 		const entry = await within(entryAppended, "the prewarm entry");
 		expect(entry.data).toMatchObject({ phase: "warmed", usage: { cacheWrite: 5169, cost: { total: 0.25 } } });
-		const stats = harness.session.getSessionStats();
+		const stats = await harness.session.getSessionStats();
 		expect(stats.tokens.cacheWrite - statsBeforeWarm.tokens.cacheWrite).toBe(5169);
 		expect(stats.cost - statsBeforeWarm.cost).toBeCloseTo(0.25, 12);
 	});
@@ -135,6 +135,6 @@ describe("first-activity OpenAI prompt-cache prewarm (#2096)", () => {
 		const turnCacheWrite = harness.session.messages
 			.filter((message) => message.role === "assistant")
 			.reduce((total, message) => total + message.usage.cacheWrite, 0);
-		expect(harness.session.getSessionStats().tokens.cacheWrite).toBe(turnCacheWrite);
+		expect((await harness.session.getSessionStats()).tokens.cacheWrite).toBe(turnCacheWrite);
 	});
 });

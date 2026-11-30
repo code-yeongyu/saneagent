@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { stream as streamMistral } from "../src/api/mistral-conversations.ts";
-import { getModel } from "../src/compat.ts";
-import type { FetchFunction } from "../src/types.ts";
+import type { FetchFunction, Model } from "../src/types.ts";
 import { getAssistantCapture } from "../src/utils/assistant-capture.ts";
 import { normalizeContext } from "../src/utils/transcript.ts";
 import {
@@ -14,10 +13,17 @@ import {
 	recordKinds,
 	subscribeCaptureForEachTest,
 } from "./producer-capture-records.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 subscribeCaptureForEachTest();
 
-const model = getModel("mistral", "devstral-medium-latest");
+// The recorded bytes carry the model id and the usage cost, so both stay pinned to the recording while the rest
+// of the row comes from whichever Mistral model the catalog currently ships.
+const model: Model<"mistral-conversations"> = {
+	...catalogModel("mistral", "mistral-conversations"),
+	id: "devstral-medium-latest",
+	cost: { input: 0.4, output: 2, cacheRead: 0.04, cacheWrite: 0 },
+};
 const context = normalizeContext({ messages: [{ role: "user", content: "fixture", timestamp: 1 }] });
 const stringArguments = ['{ "text": ', '"a\\tb" }'];
 const objectArguments = { n: 2, unit: "x y" };

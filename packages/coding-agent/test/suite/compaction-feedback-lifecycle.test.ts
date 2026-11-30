@@ -33,8 +33,8 @@ function createDeferred(): { promise: Promise<void>; resolve: () => void } {
 	return { promise, resolve };
 }
 
-function createManualCompactionResult(harness: Harness, summary: string) {
-	const firstEntry = harness.sessionManager.getEntries().find((entry) => entry.type === "message");
+async function createManualCompactionResult(harness: Harness, summary: string) {
+	const firstEntry = (await harness.sessionManager.getEntries()).find((entry) => entry.type === "message");
 	if (!firstEntry) throw new Error("Expected a session entry before compaction");
 	return {
 		summary,
@@ -52,7 +52,7 @@ function createPostApplyFeedbackExtension(capture: PostApplyFeedbackCapture) {
 	return (pi: ExtensionAPI): void => {
 		pi.on("before_agent_start", async (_event, ctx) => {
 			if (capture.firstSignal) return undefined;
-			const firstEntry = ctx.sessionManager.getEntries().find((entry) => entry.type === "message");
+			const firstEntry = (await ctx.sessionManager.getEntries()).find((entry) => entry.type === "message");
 			if (!firstEntry) return undefined;
 			capture.firstSignal = ctx.beginCompaction?.({ reason: "extension" });
 			capture.firstContext = ctx;
@@ -327,7 +327,9 @@ describe("compaction feedback lifecycle", () => {
 							secondExecutionStarted.resolve();
 							await releaseSecondExecution.promise;
 						}
-						return { compaction: createManualCompactionResult(harness, `manual summary ${executionCount}`) };
+						return {
+							compaction: await createManualCompactionResult(harness, `manual summary ${executionCount}`),
+						};
 					});
 				},
 			],
@@ -446,7 +448,7 @@ describe("compaction feedback lifecycle", () => {
 		harness.setResponses([fauxAssistantMessage("seed response")]);
 		await harness.session.prompt("seed context");
 
-		const firstEntry = harness.sessionManager.getEntries()[0];
+		const firstEntry = (await harness.sessionManager.getEntries())[0];
 		if (!firstEntry) throw new Error("Expected a persisted entry for precomputed compaction");
 		const expectedRevision = harness.session.getMessageRevision();
 		const precomputed = {
@@ -468,7 +470,9 @@ describe("compaction feedback lifecycle", () => {
 				expectedRevision,
 			});
 			expect(staleResult).toEqual({ applied: false, reason: "stale" });
-			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+			expect(
+				(await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction"),
+			).toHaveLength(0);
 			expect(harness.session.compactionState).toMatchObject({ status: "running", generation: 2, stage: "feedback" });
 
 			const freshResult = await contextB.applyCompaction(precomputed, {
@@ -476,7 +480,9 @@ describe("compaction feedback lifecycle", () => {
 				expectedRevision,
 			});
 			expect(freshResult).toEqual({ applied: true, reason: "ok" });
-			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+			expect(
+				(await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction"),
+			).toHaveLength(1);
 			expect(harness.session.compactionState).toMatchObject({ status: "completed" });
 		} finally {
 			contextB.endCompaction?.({ reason: "extension", signal: signalB });

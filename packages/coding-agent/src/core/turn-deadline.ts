@@ -12,9 +12,9 @@ export interface TurnDeadlineSettings {
 /** Milliseconds the abort is given to terminalize before the lease forces settlement. */
 export const TURN_DEADLINE_GRACE_MS = 10_000;
 
-export const DEFAULT_TURN_INACTIVITY_MS = 3_600_000;
-export const MIN_TURN_INACTIVITY_MS = 60_000;
-export const DEFAULT_TURN_MAX_RUNTIME_MS = 21_600_000;
+const DEFAULT_TURN_INACTIVITY_MS = 3_600_000;
+const MIN_TURN_INACTIVITY_MS = 60_000;
+const DEFAULT_TURN_MAX_RUNTIME_MS = 21_600_000;
 
 export type TurnDeadlineKind = "inactivity" | "max_runtime";
 

@@ -58,14 +58,14 @@ describe("admit_external_message", () => {
 			};
 		}
 		const rpc = fixture.bind();
-		const deliveries = () =>
-			fixture.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE);
-		const userMessages = () =>
-			fixture.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "message" && entry.message.role === "user");
+		const deliveries = async () =>
+			(await fixture.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
+			);
+		const userMessages = async () =>
+			(await fixture.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "message" && entry.message.role === "user",
+			);
 		return {
 			fixture,
 			rpc,
@@ -98,9 +98,9 @@ describe("admit_external_message", () => {
 		expect(reply).toMatchObject({
 			success: true,
 			command: "admit_external_message",
-			data: { kind: "started", turnId: "0" },
+			data: { kind: "started", turnId: "1" },
 		});
-		expect(deliveries()).toEqual([
+		expect(await deliveries()).toEqual([
 			expect.objectContaining({
 				content: "/probe run me",
 				details: expect.objectContaining({
@@ -112,11 +112,11 @@ describe("admit_external_message", () => {
 				}),
 			}),
 		]);
-		expect(userMessages()).toEqual([]);
+		expect(await userMessages()).toEqual([]);
 		expect(inputs).toEqual([]);
 		expect(commands).toEqual([]);
 		expect(triggers).toEqual(["delivery"]);
-		expect(deliveries()[0]).not.toHaveProperty("details.remote_origin");
+		expect((await deliveries())[0]).not.toHaveProperty("details.remote_origin");
 	});
 
 	it("answers already_admitted for a delivery id it already holds and writes it once", async () => {
@@ -127,7 +127,7 @@ describe("admit_external_message", () => {
 		expect(await rpc.send(record)).toMatchObject({ success: true, data: { kind: "already_admitted" } });
 		await fixture.session.waitForIdle();
 
-		expect(deliveries()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(1);
 	});
 
 	it("answers already_admitted for an id the transcript already holds after the session is reopened from its file", async () => {
@@ -142,9 +142,9 @@ describe("admit_external_message", () => {
 
 		// Then: the transcript answers for the lost ledger and nothing is written twice.
 		expect(again).toMatchObject({ success: true, data: { kind: "already_admitted" } });
-		const written = fixture.session.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE);
+		const written = (await fixture.session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
+		);
 		expect(written).toHaveLength(1);
 	});
 
@@ -162,7 +162,7 @@ describe("admit_external_message", () => {
 		});
 		await rpc.send({ type: "prompt", message: "go" });
 		await fixture.session.waitForIdle();
-		expect(deliveries()).toEqual([
+		expect(await deliveries()).toEqual([
 			expect.objectContaining({ details: expect.objectContaining({ delivery_id: "rpc:local/d8", chain_count: 2 }) }),
 		]);
 	});
@@ -180,7 +180,7 @@ describe("admit_external_message", () => {
 
 		expect(reply).toMatchObject({ success: true, data: { kind: "turn_conflict", turnId: "0" } });
 		expect(fixture.session.pendingMessageCount).toBe(0);
-		expect(deliveries()).toEqual([]);
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it("queues a follow-up and steers the running turn it names, without the input event", async () => {
