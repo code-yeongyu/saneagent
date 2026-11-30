@@ -58,6 +58,8 @@ export class IdpState {
 	discoveryHits = 0;
 	familyInvalidated = false;
 	readonly registrations: ClientRegistration[] = [];
+	/** JSON-RPC methods of /mcp requests refused with 401 (kept apart from `requests`, which logs authorized traffic). */
+	readonly rejectedMcpMethods: string[] = [];
 	readonly #codes = new Map<string, IssuedCode>();
 	readonly #refresh = new Map<string, RefreshToken>();
 	readonly #revokedFamilies = new Set<string>();
@@ -88,6 +90,10 @@ export class IdpState {
 	/** `origin` in a fixture flag stands for this fixture's origin, spelled without a trailing slash. */
 	resolveFlagUrl(value: string): string {
 		return value === "origin" ? this.baseUrl : value;
+	}
+
+	revokeAccessToken(token: string): void {
+		this.#accessTokens.delete(token);
 	}
 
 	protectedResourceMetadata(resource?: string): HttpReply {

@@ -70,7 +70,7 @@ export async function materializeNegotiatedTransport(
 			const transport = new ModernSdkBridge(
 				new ModernHttpTransport({
 					url: spec.url,
-					fetch: modernHttpFetch(spec, signal, false),
+					fetch: modernHttpFetch(spec, signal),
 					clientInfo,
 					clientCapabilities: {},
 					protocolVersion: outcome.version,
