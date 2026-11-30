@@ -104,23 +104,22 @@ describe("mcp config", () => {
 		);
 	});
 
-	it("D-38: loads the other servers when one entry declares type sse and names that entry with the /mcp hint", () => {
+	it("D-38: a type sse entry is invalid with one diagnostic and the rest of the file loads", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
 			mcpServers: {
-				legacySse: { type: "sse", url: "https://legacy.example/sse" },
-				local: { command: "local-server" },
+				old: { type: "sse", url: "https://x.example/sse" },
+				fs: { command: "node", args: ["s.js"] },
 			},
 		});
 
 		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
 
-		expect(result.servers.local).toMatchObject({ transport: "stdio", config: { command: "local-server" } });
-		expect(result.servers.legacySse?.state ?? "absent").not.toBe("enabled");
-		const sseDiagnostics = result.diagnostics.filter((d) => d.includes("legacySse"));
-		expect(sseDiagnostics).toHaveLength(1);
-		expect(sseDiagnostics[0]).toMatch(/sse/i);
-		expect(sseDiagnostics[0]).toContain("/mcp");
+		expect(result.servers.fs?.state).toBe("enabled");
+		expect(result.servers.old?.state).toBe("invalid");
+		expect(result.servers.old?.problem).toContain("/mcp");
+		expect(result.diagnostics).toHaveLength(1);
+		expect(result.diagnostics[0]).toContain("old");
 	});
 
 	it("keeps configHash stable under object key reordering", () => {

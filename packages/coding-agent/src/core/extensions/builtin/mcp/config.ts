@@ -11,6 +11,7 @@ import {
 	defaultSettings,
 	getServerEndpointValidationError,
 	type LoadMcpConfigOptions,
+	MCP_SSE_UNSUPPORTED_PROBLEM,
 	type McpServerSource,
 	type McpSettings,
 	type RawConfig,
@@ -185,6 +186,10 @@ function addTrustedServers(
 	origin: { readonly source: McpServerSource; readonly sourcePath: string; readonly agentDir: string },
 ): void {
 	for (const [name, server] of Object.entries(servers)) {
+		if (server.type === "sse") {
+			addInvalidServer(result, { name, ...origin, problem: MCP_SSE_UNSUPPORTED_PROBLEM });
+			continue;
+		}
 		const config = normalizeServer(server);
 		inheritMcpSharingScope(server, config);
 		result.servers[name] = {
@@ -197,6 +202,21 @@ function addTrustedServers(
 			transport: config.type,
 		};
 	}
+}
+
+/** X-7: an entry that can never connect is kept, never spawned, and reported once in the diagnostics. */
+function addInvalidServer(
+	result: ResolvedMcpConfig,
+	entry: {
+		readonly name: string;
+		readonly source: McpServerSource;
+		readonly sourcePath: string;
+		readonly problem: string;
+	},
+): void {
+	const { name, source, sourcePath, problem } = entry;
+	result.servers[name] = { name, problem, source, sourcePath, state: "invalid" };
+	result.diagnostics.push(`MCP server '${name}' in ${sourcePath} is invalid: ${problem}`);
 }
 
 function addUntrustedServers(
