@@ -149,3 +149,18 @@ describe("a 403 insufficient_scope leads to a sign-in with the larger scope set 
 		}).toEqual({ outcome: "needs_auth", refreshes: 0, stepUpScope: "write" });
 	});
 });
+
+// D-10 at the step-up boundary: the fixture's authorization server lists offline_access by default, so the step-up
+// sign-in requests it with the union of granted and challenged scopes.
+describe("a step-up sign-in also requests offline_access where it is offered (D-10)", () => {
+	it("legacy era: the next authorization URL carries read, write and offline_access", async () => {
+		const fixture = await idp(["--insufficient-scope=tool_1:write"]);
+		const { deps } = makeHarness(await agentDir(), fixture.mcpUrl, { oauth: { scopes: ["read"] } });
+		await signIn(deps);
+		expect(await toolOn(deps).call()).toBe("needs_auth");
+
+		const next = new URL(await runAuthStart(deps));
+
+		expect(next.searchParams.get("scope")?.split(" ").sort()).toEqual(["offline_access", "read", "write"]);
+	});
+});
