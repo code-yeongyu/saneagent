@@ -33,10 +33,26 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
-	/** Append each incoming request as a JSON line `{ method, clientInfo }` (initialize or modern `_meta` clientInfo). */
+	/** Append each request as one JSON line `{ method, params, clientInfo }` (clientInfo from initialize or modern `_meta`). */
 	requestLog: string | undefined;
 	/** A first request other than initialize silences the process for good (still logged), like Python mcp < 1.9.4. */
 	muteAfterUnknownRequest: boolean;
+	/** Number of resources resources/list returns (default 1). */
+	resourceCount: number;
+	/** Declare `completions` and answer completion/complete from `COMPLETION_TABLE` in sdk-server.ts. */
+	completions: boolean;
+	/** Declare `completions` but never answer completion/complete. */
+	completionsNeverAnswer: boolean;
+	/** Also list prompt `code_review(language, framework)`. */
+	codeReviewPrompt: boolean;
+	/** prompts/get returns text, embedded text resource, resource link and image messages. */
+	richPromptContent: boolean;
+	/** Add legacy tools whose input schemas use a recursive local, an external and a dangling $ref. */
+	refTools: boolean;
+	/** Leave the `logging` capability out of initialize. */
+	noLogging: boolean;
+	/** Before answering tools/call, send notifications/resources/updated for every subscribed URI. */
+	emitResourceUpdated: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -72,6 +88,14 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		nullNextCursor: argv.includes("--null-next-cursor"),
 		requestLog: readStringFlag(argv, "--request-log"),
 		muteAfterUnknownRequest: argv.includes("--mute-after-unknown-request"),
+		resourceCount: readIntegerFlag(argv, "--resources", 1),
+		completions: argv.includes("--completions"),
+		completionsNeverAnswer: argv.includes("--completions-never-answer"),
+		codeReviewPrompt: argv.includes("--code-review-prompt"),
+		richPromptContent: argv.includes("--rich-prompt-content"),
+		refTools: argv.includes("--ref-tools"),
+		noLogging: argv.includes("--no-logging"),
+		emitResourceUpdated: argv.includes("--emit-resource-updated"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -85,7 +109,7 @@ export function logFixtureRequest(file: string | undefined, message: unknown): v
 	const meta = request.params?._meta as Record<string, unknown> | undefined;
 	const clientInfo =
 		request.method === "initialize" ? request.params?.clientInfo : meta?.["io.modelcontextprotocol/clientInfo"];
-	appendFileSync(file, `${JSON.stringify({ method: request.method, clientInfo })}\n`);
+	appendFileSync(file, `${JSON.stringify({ method: request.method, params: request.params, clientInfo })}\n`);
 }
 
 export function maybeWedge(options: FixtureOptions): boolean {
@@ -158,6 +182,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--list-tools-gate",
 		"--auth-log",
 		"--request-log",
+		"--resources",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -174,6 +199,13 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--spawn-grandchild",
 		"--null-next-cursor",
 		"--mute-after-unknown-request",
+		"--completions",
+		"--completions-never-answer",
+		"--code-review-prompt",
+		"--rich-prompt-content",
+		"--ref-tools",
+		"--no-logging",
+		"--emit-resource-updated",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];
