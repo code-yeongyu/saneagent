@@ -6,7 +6,7 @@ import process from "node:process";
  * Upper bound on one process-table read. Past it the caller signals the process group alone, as before
  * senpi#7863: a stop must never wait on a slow `ps` or a huge /proc.
  */
-export const DESCENDANT_SNAPSHOT_TIMEOUT_MS = 1500;
+const DESCENDANT_SNAPSHOT_TIMEOUT_MS = 1500;
 
 interface ProcessRow {
 	readonly ppid: number;
