@@ -176,7 +176,7 @@ describe("cross-process refresh race", () => {
 		expect(results[0]?.refreshHash).toBe(results[1]?.refreshHash);
 		expect(results[0]?.refreshHash).not.toBe(initialRefreshHash);
 		expect(stored?.accessToken).toMatch(/^SENTINEL_AT_/);
-	}, 30_000);
+	});
 
 	it("serializes a simultaneous refresh to exactly one token request (lock ON)", async () => {
 		const fixture = await idp();
