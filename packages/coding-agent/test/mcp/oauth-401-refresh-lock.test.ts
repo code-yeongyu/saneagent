@@ -8,10 +8,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { respondToAuthChallenge } from "../../src/core/extensions/builtin/mcp/auth/challenge.ts";
 import { beginAuthorization, completeAuthorization } from "../../src/core/extensions/builtin/mcp/auth/oauth.ts";
 import { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oauth-provider.ts";
+import { refreshManagerFor } from "../../src/core/extensions/builtin/mcp/auth/oauth-refresh.ts";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
-import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
+import { createMcpLogger, fingerprintSecret } from "../../src/core/extensions/builtin/mcp/log.ts";
 import { type McpHttpTransportSpec, materializeMcpTransport } from "../../src/core/extensions/builtin/mcp/transport-sdk.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
 
@@ -133,5 +135,29 @@ describe("refresh after a 401 (D-17)", () => {
 		expect(record?.accessToken).toMatch(/^SENTINEL_AT_/);
 		expect(record?.clientInfo).toEqual(before?.clientInfo);
 		expect(second.tokens()?.access_token).toBe(record?.accessToken);
+	});
+
+	it("uses the token another holder stored after the refused request instead of refreshing again", async () => {
+		const { fixture, agentDir } = await signedInWithRevokedAccessToken();
+		const other = holderOfSignIn(agentDir, fixture.mcpUrl);
+		await refreshManagerFor(other).refresh({ rejectedTokenFingerprint: fingerprintSecret("AT_revoked_early") });
+		const replaced = other.store.read()?.accessToken;
+		const refreshesBefore = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
+		const holder = holderOfSignIn(agentDir, fixture.mcpUrl);
+
+		const outcome = await respondToAuthChallenge({
+			provider: holder,
+			refresh: refreshManagerFor(holder),
+			response: new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer error="invalid_token"' } }),
+			replayable: true,
+			operation: "tools/list",
+			rejectedAccessToken: "AT_revoked_early",
+		});
+
+		expect(outcome).toBe("retry");
+		expect(replaced).toMatch(/^SENTINEL_AT_/);
+		expect(holder.tokens()?.access_token).toBe(replaced);
+		const refreshesAfter = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
+		expect(refreshesAfter).toBe(refreshesBefore);
 	});
 });

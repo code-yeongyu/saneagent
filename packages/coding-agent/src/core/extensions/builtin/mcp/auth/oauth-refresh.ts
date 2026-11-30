@@ -248,3 +248,15 @@ export class McpRefreshManager {
 		return discoverOAuthServerInfo(this.#provider.serverUrl, { fetchFn: oauthFetch(this.#options.fetchFn) });
 	}
 }
+
+const managers = new WeakMap<McpOAuthProvider, McpRefreshManager>();
+
+/** The one refresh manager of a provider, so every caller in this process coalesces on the same refresh. */
+export function refreshManagerFor(provider: McpOAuthProvider): McpRefreshManager {
+	let manager = managers.get(provider);
+	if (manager === undefined) {
+		manager = new McpRefreshManager(provider);
+		managers.set(provider, manager);
+	}
+	return manager;
+}

@@ -2,7 +2,7 @@ import type { McpServerDeclaredConfig } from "../config-schema.ts";
 import type { McpLogger } from "../log.ts";
 import { fingerprintSecret } from "../log.ts";
 import { McpOAuthProvider } from "./oauth-provider.ts";
-import { McpRefreshManager } from "./oauth-refresh.ts";
+import { type McpRefreshManager, refreshManagerFor } from "./oauth-refresh.ts";
 import { McpTokenStore } from "./token-store.ts";
 
 export type ServerAuthMode = "none" | "bearer" | "oauth";
@@ -60,7 +60,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		logger: deps.logger,
 		onRedirect: deps.onRedirect,
 	});
-	return { mode, provider, refresh: new McpRefreshManager(provider) };
+	return { mode, provider, refresh: refreshManagerFor(provider) };
 }
 
 const LITERAL_SECRET = /(?:bearer\s+\S|sk-[a-z0-9]|[a-z0-9]{24,})/i;

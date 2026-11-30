@@ -1,3 +1,4 @@
+import { fingerprintSecret } from "../log.ts";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import type { McpRefreshManager } from "./oauth-refresh.ts";
@@ -95,6 +96,8 @@ export interface RespondToAuthChallengeOptions {
 	readonly retried?: boolean;
 	/** `(method, name)` of the operation, the key of the step-up retry limit. */
 	readonly operation: string;
+	/** The access token the refused request carried; the refresh is skipped when another holder already replaced it. */
+	readonly rejectedAccessToken?: string;
 }
 
 /** The one place that decides what a 401 or 403 answer means for an OAuth server. */
@@ -110,8 +113,11 @@ export async function respondToAuthChallenge(options: RespondToAuthChallengeOpti
 	if (challenge !== undefined) provider.challenges.record(challenge);
 	const stored = await provider.store.readAsync();
 	if (options.retried === true || stored?.refreshToken === undefined) throw needsSignIn(provider.serverName);
-	const tokens = await options.refresh.refresh();
-	if (tokens.access_token === stored.accessToken) throw needsSignIn(provider.serverName);
+	const rejected = options.rejectedAccessToken ?? stored.accessToken;
+	const tokens = await options.refresh.refresh(
+		rejected === undefined ? {} : { rejectedTokenFingerprint: fingerprintSecret(rejected) },
+	);
+	if (tokens.access_token === rejected) throw needsSignIn(provider.serverName);
 	return options.replayable ? "retry" : "refreshed";
 }
 

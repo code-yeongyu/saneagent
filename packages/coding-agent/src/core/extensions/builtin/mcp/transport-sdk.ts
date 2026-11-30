@@ -8,10 +8,13 @@
  * elicitation handler — is built here, behind `sdk.lazy.ts`, when the
  * connection is first materialized on the async connect path.
  */
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { respondToAuthChallenge } from "./auth/challenge.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
+import { refreshManagerFor } from "./auth/oauth-refresh.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
 import type { McpLogger } from "./log.ts";
 import { modernCredentialSnapshot } from "./modern/http-fetch.ts";
@@ -110,8 +113,10 @@ async function materializeStdio(
 
 async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Promise<McpMaterializedTransport> {
 	const { StreamableHTTPClientTransport } = await loadMcpSdkStreamableHttpTransport();
+	const provider = spec.authProvider;
 	const transport = new StreamableHTTPClientTransport(spec.url, {
-		authProvider: spec.authProvider,
+		authProvider: provider === undefined ? undefined : withoutRefreshToken(provider),
+		fetch: provider === undefined ? undefined : challengeAwareFetch(provider),
 		requestInit: spec.requestInit,
 	});
 	dropNullNextCursor(transport);
@@ -121,6 +126,68 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 		readPid: () => null,
 		transport,
 	};
+}
+
+// D-17: McpRefreshManager is the only sender of grant_type=refresh_token. The SDK transport sees the sign-in without
+// its refresh token, so its own auth() can never refresh outside the token-store lock.
+function withoutRefreshToken(provider: McpOAuthProvider): OAuthClientProvider {
+	return new Proxy(provider, {
+		get(target, key) {
+			if (key === "tokens") {
+				return () => {
+					const tokens = target.tokens();
+					if (tokens === undefined) return undefined;
+					const { refresh_token: _withheld, ...rest } = tokens;
+					return rest;
+				};
+			}
+			const value: unknown = Reflect.get(target, key, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
+// A 401 or 403 answer goes to respondToAuthChallenge (the locked, coalesced refresh); on "retry" the request is
+// resent once with the refreshed token, and a second 401 ends as needs-auth there.
+function challengeAwareFetch(provider: McpOAuthProvider): FetchLike {
+	const refresh = refreshManagerFor(provider);
+	return async (url, init) => {
+		let request = init;
+		for (let retried = false; ; retried = true) {
+			const response = await fetch(url, request);
+			if (response.status !== 401 && response.status !== 403) return response;
+			const sent = new Headers(request?.headers).get("authorization")?.replace(/^bearer\s+/i, "");
+			const outcome = await respondToAuthChallenge({
+				provider,
+				refresh,
+				response,
+				replayable: true,
+				retried,
+				operation: operationOf(request),
+				rejectedAccessToken: sent,
+			});
+			if (outcome !== "retry") return response;
+			await response.body?.cancel();
+			const headers = new Headers(request?.headers);
+			const tokens = provider.tokens();
+			if (tokens !== undefined) headers.set("authorization", `Bearer ${tokens.access_token}`);
+			request = { ...request, headers };
+		}
+	};
+}
+
+// The JSON-RPC method and tool/prompt/resource name of a request: the key of the step-up retry limit.
+function operationOf(init: RequestInit | undefined): string {
+	if (typeof init?.body !== "string") return init?.method ?? "GET";
+	try {
+		const message: unknown = JSON.parse(init.body);
+		if (typeof message !== "object" || message === null || !("method" in message)) return "POST";
+		const params = "params" in message && typeof message.params === "object" && message.params !== null ? message.params : {};
+		const name = "name" in params ? params.name : "uri" in params ? params.uri : undefined;
+		return typeof name === "string" ? `${String(message.method)}:${name}` : String(message.method);
+	} catch {
+		return "POST";
+	}
 }
 
 // OMP pattern: hand stdio OAuth servers the current access token via env.
