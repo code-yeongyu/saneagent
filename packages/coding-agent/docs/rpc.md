@@ -7195,6 +7195,33 @@ data as opaque; the owning extension and client must validate their payloads.
 In multi-session mode this command requires the owning routing `sessionId`. The response receives
 the same `sessionId`, and another session's extension handlers are never consulted.
 
+### read_extension_state
+
+An observing read of extension state (senpi#7107). It reaches only a handler its extension
+registered as observable with `pi.rpc.handle(name, handler, { observe: "device" | "session" })`,
+and always calls it with no request context, whatever the caller's grants:
+
+```json
+{ "id": "req-43", "type": "read_extension_state", "name": "acme.status", "observe": true }
+```
+
+Success returns the handler's value as `data`, like `extension_request`.
+
+- It never attaches: the caller does not join the session, the session's attachment count, events and
+  idle clock are unchanged, and the supervisor counts the line as an observing read (method class
+  `observe`).
+- With `sessionId`, that session must already be loaded; a parked, closed or unknown session is never
+  loaded or reopened for the read. Without `sessionId`, the oldest loaded session answers, and only a
+  `"device"`-scoped handler may answer such a read.
+
+Refusals (`errorCode`, or `error` for the routing one):
+
+| Code | Meaning |
+|---|---|
+| `unknown_observable_request` | No handler of that name is registered as observable. A handler only `extension_request` reaches answers the same way. |
+| `ambiguous_observable_request` | A `"session"`-scoped handler was read without naming the session. |
+| `extension_runtime_unavailable` | No loaded session can answer: nothing is loaded, or the named session is not loaded. |
+
 ## Events
 
 Events are streamed to stdout as JSON lines during agent operation. Events do not generally include an `id` field; `bash_execution_update` includes the `id` of its originating `bash` command when one was provided.
