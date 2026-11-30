@@ -3314,10 +3314,6 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
-		"packages/coding-agent/src/core/credential-pool/state-file.ts#TRANSIENT_RENAME_CODES": {
-			"class": "constant",
-			"reason": "lookup collection filled at load; never written after load"
-		},
 		"packages/coding-agent/src/core/credential-pool/state-file.ts#queueTails": {
 			"class": "per-copy-safe",
 			"reason": "state-file write queue; the state-file lock coordinates copies like processes (design 3.2)"
@@ -4799,6 +4795,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts#serverErrors": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by error data objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/consent-queue.ts#queues": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -4822,6 +4822,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#capableMethods": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernOperationPrivacy": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernDispatchGuard": {
 			"class": "constant",
@@ -8417,7 +8421,7 @@
 		},
 		"packages/coding-agent/src/modes/rpc/answered-requests.ts#UNWATCHED": {
 			"class": "constant",
-			"reason": "inert no-op watch literal; never written after load"
+			"reason": "stateless no-op watch literal; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/child-reaper.ts#orphanSyscalls": {
 			"class": "per-copy-safe",
@@ -8863,6 +8867,10 @@
 			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#HOST_HANDOFF_NAME_SET": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/utils/paths.ts#TRANSIENT_RENAME_CODES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
@@ -9775,10 +9783,6 @@
 		"packages/coding-agent/src/modes/rpc/tool-media-store.ts#outcomes": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/modes/rpc/tool-media-store.ts#reserved": {
-			"class": "per-copy-safe",
-			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
 		"packages/coding-agent/src/modes/rpc/ui-answer-ledger.ts#ledgers": {
 			"class": "per-copy-safe",
@@ -11937,6 +11941,14 @@
 		"packages/coding-agent/src/modes/rpc/socket-transport.ts#CHALLENGE_BUDGET_MS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-fetch.ts#NO_ASYNC_ERRORS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-refresh.ts#managers": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		}
 	}
 }

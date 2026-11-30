@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # senpi#7839: a hotfix/v<version> branch is pushed by the hotfix release route; its full matrix runs here after the
+    # publish, and platform-red.yml files an issue when it is red.
+    branches: [main, 'hotfix/v*']
   # No pull_request trigger: merges are decided on a local whole-suite receipt, so hosted PR CI runs only for a PR
   # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
   # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).

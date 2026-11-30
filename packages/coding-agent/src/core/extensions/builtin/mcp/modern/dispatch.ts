@@ -45,6 +45,7 @@ export async function materializeNegotiatedTransport(
 				});
 			}
 			protocol.version = outcome.version;
+			protocol.http = true;
 			const client = await createMcpRequestClient(
 				protocol,
 				options.elicitationUiProvider,
