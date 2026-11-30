@@ -110,6 +110,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		return this.#options.authServerMetadataUrl;
 	}
 
+	/** D-13: whether `record` was made under this config's `oauth.authServerMetadataUrl` (or both have none). */
+	grantMatchesSetting(record: McpStoredAuth | undefined): boolean {
+		return record === undefined || record.authServerMetadataUrl === this.#options.authServerMetadataUrl;
+	}
+
 	get clientMetadata(): OAuthClientMetadata & { application_type?: "native" | "web" } {
 		const redirect = this.#options.redirectUrl;
 		return {
@@ -192,7 +197,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		const discoveryState = { ...state, authorizationServerUrl: issuer };
 		await this.#store.update((current) => {
 			const attributed = freezeGrantAttribution(current);
-			if (!credentialsMatchIssuer(attributed, issuer)) return { discoveryState };
+			const setting = this.#options.authServerMetadataUrl;
+			// D-13: a record made under another configured metadata document starts over, like one from another issuer.
+			if (!credentialsMatchIssuer(attributed, issuer) || !this.grantMatchesSetting(attributed)) {
+				return { discoveryState, authServerMetadataUrl: setting };
+			}
 			const clientIssuer = attributed.clientInfo?.issuer ?? storedGrantIssuer(attributed);
 			return {
 				...attributed,
@@ -202,12 +211,14 @@ export class McpOAuthProvider implements OAuthClientProvider {
 						? undefined
 						: { ...attributed.clientInfo, issuer },
 				discoveryState,
+				authServerMetadataUrl: setting,
 			};
 		});
 	}
 
 	discoveryState(): OAuthDiscoveryState | undefined {
 		const current = this.#store.read();
+		if (!this.grantMatchesSetting(current)) return undefined;
 		const state = current?.discoveryState;
 		// senpi#4924: a record that does not show where its authorization server came from is never handed out.
 		// The SDK would fetch metadata from the stored URL and post the saved grant there before anything checks
@@ -226,7 +237,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	tokens(): OAuthTokens | undefined {
-		if (this.#withholdGrant) return undefined;
+		if (this.#withholdGrant || !this.grantMatchesSetting(this.#store.read())) return undefined;
 		const grant = grantForFlow(this.#store.read(), this.#options);
 		this.#presentedGrant = withPromotedRegistration(grant, this.#options);
 		return storedAuthToTokens(grant);

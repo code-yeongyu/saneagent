@@ -74,7 +74,10 @@ async function handle(
 		return writeReply(res, { status: 404, body: { error: "not_found", path } });
 	}
 	// The same document at a path no discovery probes, for a configured metadata URL.
-	if (path === "/as-metadata") return writeReply(res, state.authorizationServerMetadata("oauth"));
+	// `/as-metadata-alt`: the same document at a second URL, to change only the configured URL.
+	if (path === "/as-metadata" || path === "/as-metadata-alt") {
+		return writeReply(res, state.authorizationServerMetadata("oauth"));
+	}
 	if (path === "/__access/revoke") {
 		state.revokeAccessTokens();
 		return writeReply(res, { status: 200 });

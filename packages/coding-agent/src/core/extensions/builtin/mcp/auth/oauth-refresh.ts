@@ -125,6 +125,15 @@ export class McpRefreshManager {
 	#refreshLocked(request: RefreshRequest): Promise<OAuthTokens> {
 		return this.#provider.store.withLock(async () => {
 			const current = this.#provider.store.readUnlocked();
+			// D-13: a grant made under another configured metadata document is dropped, never refreshed or reused.
+			if (current !== undefined && !this.#provider.grantMatchesSetting(current)) {
+				this.#provider.store.writeUnlocked(withoutGrantTokens(current));
+				throw new OAuthFlowError(
+					"needs_auth",
+					`MCP server ${this.#provider.serverName} changed oauth.authServerMetadataUrl; run /mcp auth ${this.#provider.serverName}.`,
+					{ serverName: this.#provider.serverName },
+				);
+			}
 			if (alreadyReplaced(current, request, this.#now())) {
 				const tokens = storedAuthToTokens(current);
 				if (tokens !== undefined) return tokens;
