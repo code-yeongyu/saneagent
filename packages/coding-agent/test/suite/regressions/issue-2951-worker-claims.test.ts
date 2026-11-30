@@ -26,6 +26,8 @@ async function workerHost() {
 			file,
 			`${JSON.stringify({ type: "session", version: 3, id: randomUUID(), cwd, timestamp: new Date(0).toISOString() })}\n`,
 		);
+	// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+	await mkdir(join(root, "daemon"), { recursive: true, mode: 0o700 });
 	const daemon = createSessionPathReservations({ daemonDir: join(root, "daemon"), instanceId: "current" });
 	vi.stubEnv("SENPI_OFFLINE", "1");
 	const host = reservationHost(cwd, agentDir, undefined, { pathReservations: daemon });
