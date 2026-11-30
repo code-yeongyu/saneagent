@@ -173,9 +173,9 @@ describe("createAgentSessionFromServices", () => {
 			await created.prompt("read it");
 			expect(lines(path)).toEqual([{ pipeline, toolCallId: "call-read" }]);
 			expect(
-				sessionManager
-					.getEntries()
-					.filter((entry) => entry.type === "custom" && entry.customType === "execution-pipeline"),
+				(await sessionManager.getEntries()).filter(
+					(entry) => entry.type === "custom" && entry.customType === "execution-pipeline",
+				),
 			).toEqual([]);
 		},
 	);

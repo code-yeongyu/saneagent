@@ -35,6 +35,8 @@ function createErrorMessage(errorMessage: string, provider = "ollama"): Assistan
 	};
 }
 
+type OverflowMessageCase = [label: string, errorMessage: string, contextWindow: number | undefined, provider?: string];
+
 describe("isContextOverflow", () => {
 	// oh-my-openagent#10792: inspect the final request, not the sum of SDK requests.
 	it.each([
@@ -54,146 +56,138 @@ describe("isContextOverflow", () => {
 		expect(isContextOverflow(message, 600_000)).toBe(expected);
 	});
 
-	it("detects the local context exhaustion guard before any provider call", () => {
-		const message = createErrorMessage(
+	it.each<OverflowMessageCase>([
+		[
+			"the local context exhaustion guard before any provider call",
 			"Context window exhausted: the conversation is estimated at 995154 of 1000000 tokens, leaving fewer than 1024 tokens for a response. Compact the conversation, enable auto-compaction, or start a new session before retrying.",
-		);
-		expect(isContextOverflow(message, 1000000)).toBe(true);
-	});
-
-	it("detects the anthropic-subscription cold-seed budget refusal before the re-send is dispatched", () => {
-		const message = createErrorMessage(
+			1000000,
+		],
+		[
+			"the anthropic-subscription cold-seed budget refusal before the re-send is dispatched",
 			"The conversation is too long to resend (about 1119185 tokens, limit 1000000). Compacting it and retrying.",
-		);
-		expect(isContextOverflow(message, 1000000)).toBe(true);
-	});
-
-	it("detects explicit Ollama prompt-too-long errors", () => {
-		const message = createErrorMessage("400 `prompt too long; exceeded max context length by 100918 tokens`");
-		expect(isContextOverflow(message, 32768)).toBe(true);
-	});
-
-	it("detects z.ai prompt-too-long errors", () => {
+			1000000,
+		],
+		[
+			"explicit Ollama prompt-too-long errors",
+			"400 `prompt too long; exceeded max context length by 100918 tokens`",
+			32768,
+		],
 		// Regression for #9805.
-		const message = createErrorMessage('400 {"code":"1261","message":"Prompt too long"}', "zai");
-		expect(isContextOverflow(message, 1048576)).toBe(true);
-	});
-
-	it("detects z.ai CN endpoint prompt-exceeds-max-length errors", () => {
+		["z.ai prompt-too-long errors", '400 {"code":"1261","message":"Prompt too long"}', 1048576, "zai"],
 		// Regression for #10208.
-		const message = createErrorMessage('400 {"code":"1261","message":"Prompt exceeds max length"}', "zai");
-		expect(isContextOverflow(message, 1048576)).toBe(true);
-	});
-
-	it("detects Together AI context length errors", () => {
-		const message = createErrorMessage(
+		[
+			"z.ai CN endpoint prompt-exceeds-max-length errors",
+			'400 {"code":"1261","message":"Prompt exceeds max length"}',
+			1048576,
+			"zai",
+		],
+		[
+			"Together AI context length errors",
 			"400 The input (516368 tokens) is longer than the model's context length (262144 tokens).",
-		);
-		expect(isContextOverflow(message, 262144)).toBe(true);
-	});
-
-	it("detects LiteLLM-wrapped OpenAI maximum context length errors", () => {
-		const message = createErrorMessage(
+			262144,
+		],
+		[
+			"LiteLLM-wrapped OpenAI maximum context length errors",
 			"Error: 503 litellm.ServiceUnavailableError: litellm.MidStreamFallbackError: litellm.APIConnectionError: APIConnectionError: OpenAIException - Requested token count exceeds the model's maximum context length of 131072 tokens.",
-		);
-		expect(isContextOverflow(message, 131072)).toBe(true);
-	});
-
-	it("detects OpenAI-compatible parenthesized maximum context length errors", () => {
-		const message = createErrorMessage(
+			131072,
+		],
+		[
+			"OpenAI-compatible parenthesized maximum context length errors",
 			"Error: 400 Input length (265330) exceeds model's maximum context length (262144).",
-		);
-		expect(isContextOverflow(message, 262144)).toBe(true);
-	});
-
-	it("detects OpenAI exceeds the model's context window wording", () => {
-		const message = createErrorMessage("Your input exceeds the model's context window");
-		expect(isContextOverflow(message)).toBe(true);
-	});
-
-	it("detects OpenAI exceeds this model's context window wording", () => {
-		const message = createErrorMessage("Your input exceeds this model's context window");
-		expect(isContextOverflow(message)).toBe(true);
-	});
-
-	it("detects OpenAI exceeds the context window wording", () => {
-		const message = createErrorMessage("Your input exceeds the context window of this model");
-		expect(isContextOverflow(message)).toBe(true);
-	});
-
-	it("detects OpenRouter Poolside maximum allowed input length errors", () => {
-		const message = createErrorMessage(
+			262144,
+		],
+		["OpenAI exceeds the model's context window wording", "Your input exceeds the model's context window", undefined],
+		[
+			"OpenAI exceeds this model's context window wording",
+			"Your input exceeds this model's context window",
+			undefined,
+		],
+		["OpenAI exceeds the context window wording", "Your input exceeds the context window of this model", undefined],
+		[
+			"OpenRouter Poolside maximum allowed input length errors",
 			"Provider returned error: Input length 131393 exceeds the maximum allowed input length of 131040 tokens.",
-		);
-		expect(isContextOverflow(message, 131072)).toBe(true);
-	});
-
-	it("detects DS4 configured context size errors", () => {
-		const message = createErrorMessage(
+			131072,
+		],
+		[
+			"DS4 configured context size errors",
 			"400 Prompt has 256468 tokens, but the configured context size is 256000 tokens",
-		);
-		expect(isContextOverflow(message, 256000)).toBe(true);
-
-		const commaMessage = createErrorMessage(
+			256000,
+		],
+		[
+			"DS4 configured context size errors with comma-grouped counts",
 			"Prompt has 5,958,968 tokens, but the configured context size is 256,000 tokens",
-		);
-		expect(isContextOverflow(commaMessage, 256000)).toBe(true);
-	});
-
-	it("detects gateway 413 body-size rejections as byte-size overflow", () => {
-		// Real gateway rejections captured 2026-08-16: a compaction summarization
-		// request whose HTTP body exceeded the provider/gateway limit. These are
-		// byte-size overflows — the same class as Anthropic's request_too_large —
+			256000,
+		],
+		// Real gateway rejections captured 2026-08-16: a compaction summarization request whose HTTP body exceeded
+		// the provider/gateway limit. These are byte-size overflows, the same class as Anthropic's request_too_large,
 		// and must route into input-shrinking recovery, not a terminal error.
-		const openAiStyle = createErrorMessage(
+		[
+			"gateway 413 body-size rejections (OpenAI style) as byte-size overflow",
 			'413: {"message":"Request body too large","type":"invalid_request_error","code":"body_too_large"}',
-		);
-		expect(isContextOverflow(openAiStyle, 200000)).toBe(true);
-
-		const aiSdkStyle = createErrorMessage(
+			200000,
+		],
+		[
+			"gateway 413 body-size rejections (AI SDK style) as byte-size overflow",
 			'413: {"message":"Request Entity Too Large","type":"AI_APICallError","param":{"error":"Request Entity Too Large","statusCode":413,"name":"AI_APICallError","message":"Request Entity Too Large","isRetryable":false,"type":"AI_APICallError"}}',
-		);
-		expect(isContextOverflow(aiSdkStyle, 200000)).toBe(true);
-
-		const rfcStyle = createErrorMessage("413 Payload Too Large");
-		expect(isContextOverflow(rfcStyle, 200000)).toBe(true);
-	});
-
-	it("detects kiro-lb local payload guards across both route wrappers and units", () => {
-		const anthropicBytes = createErrorMessage(
+			200000,
+		],
+		["gateway 413 body-size rejections (RFC wording) as byte-size overflow", "413 Payload Too Large", 200000],
+		[
+			"kiro-lb local payload guards (Anthropic route, bytes)",
 			'400 {"type":"error","error":{"type":"invalid_request_error","message":"Request payload is 1095225 bytes, over the 1085435 byte limit Kiro accepts. Shorten the conversation or send fewer tools."}}',
-		);
-		const openAiTokens = createErrorMessage(
+			666667,
+		],
+		[
+			"kiro-lb local payload guards (OpenAI route, tokens)",
 			'400 {"detail":"Request payload is 800001 tokens, over the 800000 token limit Kiro accepts."}',
-		);
-		expect(isContextOverflow(anthropicBytes, 666667)).toBe(true);
-		expect(isContextOverflow(openAiTokens, 666667)).toBe(true);
-	});
-
-	it("detects Kiro upstream context overflow enhanced by kiro-lb", () => {
-		const upstream = createErrorMessage(
+			666667,
+		],
+		[
+			"Kiro upstream context overflow enhanced by kiro-lb",
 			'400 {"error":{"type":"kiro_api_error","message":"Model context limit reached. Conversation size exceeds model capacity."}}',
-		);
-		expect(isContextOverflow(upstream, 666667)).toBe(true);
+			666667,
+		],
+	])("detects %s", (_label, errorMessage, contextWindow, provider) => {
+		expect(isContextOverflow(createErrorMessage(errorMessage, provider), contextWindow)).toBe(true);
 	});
 
-	it("rejects malformed or unrelated Kiro-like payload-size prose", () => {
-		expect(
-			isContextOverflow(
-				createErrorMessage("Request payload is 1,,225 bytes, over the 1,085 byte limit Kiro accepts."),
-			),
-		).toBe(false);
-		expect(
-			isContextOverflow(
-				createErrorMessage("Request payload is 1,225 bytes, over the 1,085 byte limit Kiro accepts."),
-			),
-		).toBe(false);
-		expect(
-			isContextOverflow(
-				createErrorMessage("Payload 1095225 bytes exceeds the 1085435 byte limit; AUTO_TRIM_PAYLOAD is disabled"),
-			),
-		).toBe(false);
-		expect(isContextOverflow(createErrorMessage("Another provider reports payload size exceeded."))).toBe(false);
+	it.each<OverflowMessageCase>([
+		[
+			"malformed Kiro-like payload-size prose (doubled comma)",
+			"Request payload is 1,,225 bytes, over the 1,085 byte limit Kiro accepts.",
+			undefined,
+		],
+		[
+			"comma-grouped Kiro-like payload-size prose",
+			"Request payload is 1,225 bytes, over the 1,085 byte limit Kiro accepts.",
+			undefined,
+		],
+		[
+			"unrelated payload-trim prose",
+			"Payload 1095225 bytes exceeds the 1085435 byte limit; AUTO_TRIM_PAYLOAD is disabled",
+			undefined,
+		],
+		["another provider's payload-size prose", "Another provider reports payload size exceeded.", undefined],
+		["zero-token resource_exhausted errors", "Connect error resource_exhausted: quota exceeded", 200_000],
+		["generic non-overflow Ollama errors", "500 `model runner crashed unexpectedly`", 32768],
+		// Bedrock returns this for HTTP 429 rate limiting, NOT context overflow.
+		// formatBedrockError uses a human-readable prefix for ThrottlingException.
+		[
+			"Bedrock throttling 'Too many tokens'",
+			"Throttling error: Too many tokens, please wait before trying again.",
+			200000,
+		],
+		["Bedrock service unavailable", "Service unavailable: The service is temporarily unavailable.", 200000],
+		["generic rate limit errors", "Rate limit exceeded, please retry after 30 seconds.", 200000],
+		["HTTP 429 style errors", "Too many requests. Please slow down.", 200000],
+		["tokens-per-minute rate limits", "Too many tokens per minute for this model. Retry in 20s", 200000],
+		[
+			"exceeds-the-limit tokens-per-minute messages",
+			"This request exceeds the limit of 30000 tokens per minute",
+			200000,
+		],
+	])("does not treat %s as overflow", (_label, errorMessage, contextWindow) => {
+		expect(isContextOverflow(createErrorMessage(errorMessage), contextWindow)).toBe(false);
 	});
 
 	it("does not treat tiny token-bearing resource_exhausted usage as context overflow", () => {
@@ -247,54 +241,12 @@ describe("isContextOverflow", () => {
 		expect(isCursorZeroTokenResourceExhausted(createErrorMessage(devinLimit, "cursor"))).toBe(true);
 	});
 
-	it("keeps zero-token resource_exhausted errors out of overflow detection", () => {
-		const message = createErrorMessage("Connect error resource_exhausted: quota exceeded");
-		expect(isContextOverflow(message, 200_000)).toBe(false);
-	});
-
-	it("does not treat generic non-overflow Ollama errors as overflow", () => {
-		const message = createErrorMessage("500 `model runner crashed unexpectedly`");
-		expect(isContextOverflow(message, 32768)).toBe(false);
-	});
-
 	it("only treats bodyless 400 and 413 errors as overflow for Cerebras", () => {
 		// Regression for #9482.
 		for (const errorMessage of ["400 status code (no body)", "413 status code (no body)"]) {
 			expect(isContextOverflow(createErrorMessage(errorMessage, "cerebras"), 131072)).toBe(true);
 			expect(isContextOverflow(createErrorMessage(errorMessage, "opencode-go"), 1000000)).toBe(false);
 		}
-	});
-
-	it("does not treat Bedrock throttling 'Too many tokens' as overflow", () => {
-		// Bedrock returns this for HTTP 429 rate limiting, NOT context overflow.
-		// formatBedrockError uses a human-readable prefix for ThrottlingException.
-		const message = createErrorMessage("Throttling error: Too many tokens, please wait before trying again.");
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
-
-	it("does not treat Bedrock service unavailable as overflow", () => {
-		const message = createErrorMessage("Service unavailable: The service is temporarily unavailable.");
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
-
-	it("does not treat generic rate limit errors as overflow", () => {
-		const message = createErrorMessage("Rate limit exceeded, please retry after 30 seconds.");
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
-
-	it("does not treat HTTP 429 style errors as overflow", () => {
-		const message = createErrorMessage("Too many requests. Please slow down.");
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
-
-	it("does not treat tokens-per-minute rate limits as overflow", () => {
-		const message = createErrorMessage("Too many tokens per minute for this model. Retry in 20s");
-		expect(isContextOverflow(message, 200000)).toBe(false);
-	});
-
-	it("does not treat exceeds-the-limit tokens-per-minute messages as overflow", () => {
-		const message = createErrorMessage("This request exceeds the limit of 30000 tokens per minute");
-		expect(isContextOverflow(message, 200000)).toBe(false);
 	});
 
 	it.each([

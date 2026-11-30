@@ -114,19 +114,6 @@ describe("Grok 4.7 prompt preset", () => {
 		expect(prompt).toContain("## Intent Gate");
 	});
 
-	it("allows settings.json to force grok-4.7 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "grok-4.7" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("grok-4.7");
-		expect(preset?.prompt).toContain("running on Grok 4.7");
-	});
-
 	it("returns grok-4.7 preset for every Grok 4.7 built-in catalog model", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };

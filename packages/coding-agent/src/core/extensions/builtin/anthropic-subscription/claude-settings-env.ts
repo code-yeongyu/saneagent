@@ -1,6 +1,11 @@
 import type { ResolveSettingsOptions, ResolvedSettings, SettingSource } from "@anthropic-ai/claude-agent-sdk";
 import { loadedClaudeAgentSdk } from "./sdk-boundary.lazy.ts";
-import { type AnthropicSubscriptionProviderSettings, resolveSystemPromptMode } from "./settings.ts";
+import { claudeSettingSources } from "./claude-setting-sources.ts";
+import {
+	type AnthropicSubscriptionProviderSettings,
+	loadInstructionScopeFromDisk,
+	resolveSystemPromptMode,
+} from "./settings.ts";
 
 export type ClaudeSettingsEnvResolver = (options: ResolveSettingsOptions) => Promise<ResolvedSettings>;
 
@@ -43,9 +48,10 @@ export async function resolveQuerySettingsEnv(
 	cwd: string,
 	providerSettings: AnthropicSubscriptionProviderSettings,
 ): Promise<Readonly<Record<string, string>> | undefined> {
-	const settingSources =
-		providerSettings.settingSources ??
-		(resolveSystemPromptMode(providerSettings).mode === "preset-append" ? ["user", "project"] : []);
+	const settingSources = claudeSettingSources(providerSettings, {
+		mode: resolveSystemPromptMode(providerSettings).mode,
+		scope: loadInstructionScopeFromDisk(cwd),
+	});
 	if (settingSources.length === 0) return undefined;
 	return resolveClaudeSettingsEnv({ cwd, settingSources });
 }

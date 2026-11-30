@@ -1,3 +1,4 @@
+import { hasOpenerRefusal, refusesApprovals } from "../../../opener-approvals.ts";
 import { SettingsManager } from "../../../settings-manager.ts";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult } from "../../types.ts";
 import { combinedToolCallSignal } from "../../tool-call-signal.ts";
@@ -19,12 +20,14 @@ import {
 	permissionRequestsFor,
 	toolOwnedPermissionRequests,
 } from "./parsers.ts";
+import { decideWithPathFacts, PathFacts } from "./path-facts.ts";
 import { sharedPathIdentityResolver } from "./path-identity-host.ts";
 import { readDecisionPresetOverride, registerPermissionPresetReader } from "./preset-registry.ts";
 import { showPermissionPrompt } from "./prompt.ts";
 import { PermissionService } from "./service.ts";
 import { loadPermissionSettings } from "./settings.ts";
 import { appendApproved } from "./storage.ts";
+import { createWalkEntryPolicy } from "./walk-entry-policy.ts";
 import {
 	CorrectedError,
 	DeniedError,
@@ -145,9 +148,13 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const retireCellAuthorizers = new WeakMap<object, () => void>();
 	let cellSession: object | undefined;
 
+	const labelled = refusesApprovals(pi.sessionContext);
 	const nextRequestID = createRequestIDFactory();
 	// Rules this session already persisted at answer time; shutdown skips re-appending them.
 	const persistedAtAnswer = new Set<string>();
+
+	let walkCwd: string | undefined;
+	pi.registerFilesystemPolicy(createWalkEntryPolicy({ service: () => service, cwd: () => walkCwd }));
 
 	pi.registerFlag("permission", {
 		description: "Set permission rules (format: tool=action or tool:pattern=action)",
@@ -166,6 +173,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const contextKey = (ctx: ExtensionContext): object => ctx.sessionManager ?? runtimeKey;
 
 	pi.on("session_start", async (_event, ctx) => {
+		walkCwd = ctx.cwd;
 		attachedContexts.add(contextKey(ctx));
 		attach(ctx);
 		applyToolDenials();
@@ -175,6 +183,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	// trim; its denied calls are still refused at tool_call.
 	const attachWithoutSession = (ctx: ExtensionContext): void => {
 		if (attachedContexts.has(contextKey(ctx))) return;
+		walkCwd ??= ctx.cwd;
 		attachedContexts.add(contextKey(ctx));
 		try {
 			attach(ctx);
@@ -355,11 +364,19 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		) {
 			return undefined;
 		}
-		const permissionRequests = permissionRequestsFor(getTools, parserRegistry, event.toolName, event.input, ctx.cwd);
+		// The parse reads path facts fetched off the host thread (senpi#4565); the decisions below reuse them.
+		const facts = new PathFacts();
+		const registry = parserRegistry;
+		const permissionRequests = await decideWithPathFacts(
+			() => permissionRequestsFor(getTools, registry, event.toolName, event.input, ctx.cwd, facts),
+			facts,
+		);
 		const sessionID = ctx.sessionManager === undefined ? "" : ctx.sessionManager.getSessionId();
 		// The MCP dispatch approval is keyed by the session; a runtime with no session decides MCP calls here only.
 		const approve =
-			ctx.sessionManager === undefined ? undefined : prepareMcpDispatchApproval(pi, event, ctx, dispatchAuthorizer);
+			ctx.sessionManager === undefined
+				? undefined
+				: await prepareMcpDispatchApproval(pi, event, ctx, dispatchAuthorizer);
 
 		for (const permissionRequest of permissionRequests) {
 			const request: Request = {
@@ -381,19 +398,24 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 				callPreset === "auto"
 					? await decideAuto(event.toolName, event.input, permissionRequest, ctx.cwd)
 					: undefined;
+			const registered = Promise.withResolvers<"pending">();
 			const askResultPromise = activeService
 				.ask(request, {
+					onPending: () => registered.resolve("pending"),
 					autoApproveAsk: permissionRequest.autoApproveAsk ?? false,
 					approveBlanketAsk: auto?.approveBlanketAsk ?? false,
 					presetBound: callPreset === "auto",
 					...(permissionRequest.ruleAliases ? { ruleAliases: permissionRequest.ruleAliases } : {}),
 					...(permissionRequest.executed ? { executed: permissionRequest.executed } : {}),
+					facts,
 				})
 				.then(
 					() => ({ ok: true as const }),
 					(error: unknown) => ({ ok: false as const, error }),
 				);
-			const isPending = activeService.list().some((pendingRequest) => pendingRequest.id === request.id);
+			// The decision can resolve path identities first, so the request may register after this point: wait for
+			// whichever comes first, a decision without an ask or the pending request, before choosing how to answer.
+			const isPending = (await Promise.race([askResultPromise, registered.promise])) === "pending";
 
 			if (!isPending) {
 				const askResult = await askResultPromise;
@@ -409,7 +431,11 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 				continue;
 			}
 
-			if (ctx.hasUI) {
+			// Read at ask time: a labelled attach can record the refusal while this session is live. A runtime with no
+			// session (a hand running tools for a remote loop) has no record to read; its opener's label still applies.
+			const refusedByOpener =
+				labelled || (ctx.sessionManager !== undefined && (await hasOpenerRefusal(ctx.sessionManager)));
+			if (ctx.hasUI && !refusedByOpener) {
 				const reply = await showPermissionPrompt(ctx, request, signal);
 				activeService.reply(reply);
 				if (reply.reply === "always") {
@@ -425,6 +451,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 							}
 						},
 						presetBound: callPreset === "auto",
+						refusedByOpener,
 					}),
 				);
 			}

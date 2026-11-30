@@ -10,7 +10,7 @@ export type BunFfi = {
 };
 
 /** True when `value` carries the `bun:ffi` surface the kernel CPU readers use (`dlopen`, `FFIType`, `ptr`). */
-export function isBunFfi(value: unknown): value is BunFfi {
+function isBunFfi(value: unknown): value is BunFfi {
 	if (typeof value !== "object" || value === null) return false;
 	if (!("dlopen" in value) || typeof value.dlopen !== "function") return false;
 	if (!("ptr" in value) || typeof value.ptr !== "function") return false;

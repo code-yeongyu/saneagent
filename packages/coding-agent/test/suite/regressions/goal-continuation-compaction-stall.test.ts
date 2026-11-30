@@ -44,7 +44,7 @@ function wedgedContinuationMessage(): CustomMessage {
 	};
 }
 
-function seedConversation(harness: Harness): void {
+async function seedConversation(harness: Harness): Promise<void> {
 	const now = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -71,7 +71,7 @@ function seedConversation(harness: Harness): void {
 		model: model.id,
 		usage: createUsage(9_500),
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("goal continuation compaction stall regression", () => {
@@ -97,7 +97,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
@@ -116,7 +116,7 @@ describe("goal continuation compaction stall regression", () => {
 		expect(harness.eventsOfType("continuation_error")).toEqual([]);
 		expect(harness.faux.state.callCount).toBe(1);
 		expect(harness.session.agent.hasQueuedMessages()).toBe(false);
-		expect(harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(false);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
 	});
 
 	it("retains queued goal work without running it after cancelled extension feedback", async () => {
@@ -132,7 +132,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
@@ -168,7 +168,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
@@ -183,7 +183,7 @@ describe("goal continuation compaction stall regression", () => {
 		expect(harness.faux.state.callCount).toBe(0);
 		expect(harness.session.agent.hasQueuedMessages()).toBe(true);
 		expect(harness.eventsOfType("continuation_error")).toHaveLength(1);
-		expect(harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(false);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
 	});
 
 	it("resumes a custom triggerTurn message queued during extension feedback compaction", async () => {
@@ -201,11 +201,11 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		const preparation = prepareCompaction(
-			harness.sessionManager.getBranch(),
+			await harness.sessionManager.getBranch(),
 			harness.settingsManager.getCompactionSettings(),
 			false,
 		);
@@ -264,7 +264,7 @@ describe("goal continuation compaction stall regression", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedConversation(harness);
+		await seedConversation(harness);
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
 		harness.session.agent.followUp(wedgedContinuationMessage());
@@ -300,7 +300,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
@@ -339,7 +339,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
@@ -395,7 +395,7 @@ describe("goal continuation compaction stall regression", () => {
 			usage: createUsage(100),
 		};
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("must not reach provider")]);
 
 		await expect(

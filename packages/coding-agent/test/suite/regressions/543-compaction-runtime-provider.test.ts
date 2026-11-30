@@ -77,7 +77,7 @@ describe("issue #543: compaction with a runtime-registered provider", () => {
 			content: [{ type: "text", text: "message to keep" }],
 			timestamp: 3,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		// When the session compacts.
 		const result = await harness.session.compact();
@@ -140,7 +140,7 @@ describe("issue #543: compaction with a runtime-registered provider", () => {
 			content: [{ type: "text", text: "message to keep" }],
 			timestamp: 3,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		// When the session compacts.
 		const result = await harness.session.compact();

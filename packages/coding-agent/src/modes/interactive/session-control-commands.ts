@@ -11,6 +11,7 @@ import { VERSION } from "../../config.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { isSessionArchived, setSessionArchived } from "../../core/session-archived.ts";
+import type { SessionEntry } from "../../core/session-manager.ts";
 import {
 	parseSessionSettled,
 	readSessionSettled,
@@ -65,7 +66,7 @@ export interface ControlCommandContext {
 	readonly attachments: ControlAttachments;
 }
 
-export const TUI_CONTROL_CAPABILITY = "tui_control";
+const TUI_CONTROL_CAPABILITY = "tui_control";
 
 export const TUI_CONTROL_COMMANDS = [
 	"get_protocol_info",
@@ -118,7 +119,7 @@ export async function runControlCommand(
 			});
 		}
 		case "list_sessions":
-			return success(id, type, { sessions: [sessionRow(session)] });
+			return success(id, type, { sessions: [await sessionRow(session)] });
 		case "get_state":
 			return success(id, type, {
 				...buildRpcSessionState(session),
@@ -178,10 +179,12 @@ export async function runControlCommand(
 	}
 }
 
-function sessionRow(session: AgentSession): Readonly<Record<string, unknown>> {
+async function sessionRow(session: AgentSession): Promise<Readonly<Record<string, unknown>>> {
 	const manager = session.sessionManager;
 	const created = manager.getHeader()?.timestamp ?? null;
-	const last = manager.getEntries().at(-1);
+	// The last entry appended, on whatever branch: the leaf can sit on an earlier one after a tree navigation.
+	let last: SessionEntry | undefined;
+	for await (const entry of manager.entries()) last = entry;
 	return {
 		sessionId: session.sessionId,
 		sessionPath: session.sessionFile ?? null,

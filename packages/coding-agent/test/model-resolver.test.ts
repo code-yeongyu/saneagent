@@ -95,44 +95,31 @@ describe("parseModelPattern", () => {
 	});
 
 	describe("patterns with valid thinking levels", () => {
-		test("sonnet:high returns sonnet with high thinking level", () => {
-			const result = parseModelPattern("sonnet:high", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
-			expect(result.thinkingLevel).toBe("high");
+		test.each([
+			...["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => [
+				`sonnet:${level}`,
+				"claude-sonnet-4-5",
+				level,
+			]),
+			["gpt-4o:medium", "gpt-4o", "medium"],
+		])("%s returns %s with its thinking level", (pattern, modelId, level) => {
+			const result = parseModelPattern(pattern, allModels);
+			expect(result.model?.id).toBe(modelId);
+			expect(result.thinkingLevel).toBe(level);
 			expect(result.warning).toBeUndefined();
-		});
-
-		test("gpt-4o:medium returns gpt-4o with medium thinking level", () => {
-			const result = parseModelPattern("gpt-4o:medium", allModels);
-			expect(result.model?.id).toBe("gpt-4o");
-			expect(result.thinkingLevel).toBe("medium");
-			expect(result.warning).toBeUndefined();
-		});
-
-		test("all valid thinking levels work", () => {
-			for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
-				const result = parseModelPattern(`sonnet:${level}`, allModels);
-				expect(result.model?.id).toBe("claude-sonnet-4-5");
-				expect(result.thinkingLevel).toBe(level);
-				expect(result.warning).toBeUndefined();
-			}
 		});
 	});
 
 	describe("patterns with invalid thinking levels", () => {
-		test("sonnet:random returns sonnet with undefined thinking level and warning", () => {
-			const result = parseModelPattern("sonnet:random", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
+		test.each([
+			["sonnet:random", "claude-sonnet-4-5", "random"],
+			["gpt-4o:invalid", "gpt-4o", "invalid"],
+		])("%s returns %s with undefined thinking level and warning", (pattern, modelId, suffix) => {
+			const result = parseModelPattern(pattern, allModels);
+			expect(result.model?.id).toBe(modelId);
 			expect(result.thinkingLevel).toBeUndefined();
 			expect(result.warning).toContain("Invalid thinking level");
-			expect(result.warning).toContain("random");
-		});
-
-		test("gpt-4o:invalid returns gpt-4o with undefined thinking level and warning", () => {
-			const result = parseModelPattern("gpt-4o:invalid", allModels);
-			expect(result.model?.id).toBe("gpt-4o");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toContain("Invalid thinking level");
+			expect(result.warning).toContain(suffix);
 		});
 	});
 

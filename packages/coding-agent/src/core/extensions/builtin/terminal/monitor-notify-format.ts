@@ -7,8 +7,13 @@ import { sanitizeTerminalOutput } from "./output-format.ts";
 
 export const SYSTEM_REMINDER_OPEN = "<system-reminder>";
 export const SYSTEM_REMINDER_CLOSE = "</system-reminder>";
-export const WAKE_BUDGET_PAUSE_NOTICE =
-	"Monitor paused after repeated updates. Completion still wakes this session; peek bash_output or re-arm only for intermediate events.";
+/** The longest gap a paced wake can name: the slowest persistent-watch pace, one wake an hour. */
+export const PACED_WAKE_MAX_GAP_MS = 3_600_000;
+
+/** What a paced wake tells the model it will hear next. */
+export function pacedWakeNotice(nextGapMs: number): string {
+	return `Monitor updates are paced while you only watch: the next one comes no sooner than ${Math.ceil(nextGapMs / 1000)}s from now and carries every line matched meanwhile (lines over the batch cap go to the overflow file or stay in bash_output). An exit summary still arrives at once, your next tool call or message restores the normal pace, and kill_bash stops a watch you no longer need.`;
+}
 
 export function eventBody(event: MonitorEvent): string {
 	const value = event.type === "line" ? event.line : event.summary;

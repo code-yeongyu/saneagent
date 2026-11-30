@@ -10,7 +10,7 @@ export type LoginMethod = "oauth" | "api_key";
 
 export type LoginFailureNotice = { level: "status" | "error"; message: string };
 
-export const LOGIN_CANCELLED_NOTICE = "Login cancelled";
+const LOGIN_CANCELLED_NOTICE = "Login cancelled";
 
 /**
  * A login ends by cancellation when its abort reason is an abort: the dialog's

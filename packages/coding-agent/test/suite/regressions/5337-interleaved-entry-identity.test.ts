@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 type Rig = Awaited<ReturnType<typeof settledRig>>;
 
-function ownedAppend(rig: Rig, content: string) {
+async function ownedAppend(rig: Rig, content: string) {
 	const message = { role: "user" as const, content, timestamp: 1 };
 	const start = { type: "message_start", message };
 	rig.producer.observe(start);
@@ -22,7 +22,7 @@ function ownedAppend(rig: Rig, content: string) {
 	rig.lane.accept(start, owner);
 	const id = rig.manager.appendOwnedMessage(message, { recoveryOwner: owner });
 	rig.lane.applyTranscript(rig.manager.drainTranscript());
-	return { messageId: owner.messageId, entry: rig.manager.getEntry(id) ?? expect.unreachable() };
+	return { messageId: owner.messageId, entry: (await rig.manager.getEntry(id)) ?? expect.unreachable() };
 }
 
 /** Accepts the entry's `entry_appended`; returns the identity the writer stamps on a compact peer's copy of it. */
@@ -35,9 +35,9 @@ it("RULING-121 (#5337) two transcript batches between an append and its entry_ap
 	vi.stubEnv("SENPI_ENGINE_SOCKET_COMPACT_UPDATES", "1");
 	const rig = await settledRig();
 	try {
-		const first = ownedAppend(rig, "first");
+		const first = await ownedAppend(rig, "first");
 		// Two other batches: a second message's owned append, then an unowned custom entry.
-		const second = ownedAppend(rig, "second");
+		const second = await ownedAppend(rig, "second");
 		rig.manager.appendCustomEntry("interleaved", { n: 1 });
 		rig.lane.applyTranscript(rig.manager.drainTranscript());
 		const live = entryAppended(rig, first.entry);
@@ -119,7 +119,7 @@ it("RULING-121 (#5337) a join from an ended epoch never stamps a record of the n
 	vi.stubEnv("SENPI_ENGINE_SOCKET_COMPACT_UPDATES", "1");
 	const rig = await settledRig();
 	try {
-		const first = ownedAppend(rig, "first");
+		const first = await ownedAppend(rig, "first");
 		rig.lane.bootstrap({ transcript: rig.manager.beginTranscriptJournal() });
 		expect(entryAppended(rig, first.entry)).toBeUndefined();
 	} finally {

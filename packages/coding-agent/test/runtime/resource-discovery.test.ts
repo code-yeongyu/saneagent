@@ -45,9 +45,12 @@ describe("resource discovery without a session (senpi#5223)", () => {
 		);
 		const withoutSession = await runner.emitResourcesDiscover(harness.tempDir, "startup");
 
-		const strip = (entries: typeof fromSession) =>
+		const strip = ({ skillPaths, promptPaths, themePaths, hookPaths }: typeof fromSession) =>
 			Object.fromEntries(
-				Object.entries(entries).map(([kind, list]) => [kind, list.map(({ path, scope }) => ({ path, scope }))]),
+				Object.entries({ skillPaths, promptPaths, themePaths, hookPaths }).map(([kind, list]) => [
+					kind,
+					list.map(({ path, scope }) => ({ path, scope })),
+				]),
 			);
 		expect(strip(withoutSession)).toEqual(strip(fromSession));
 		expect(withoutSession.skillPaths).toHaveLength(2);
