@@ -1,3 +1,132 @@
+## 2026-11-30 - modern MCP requests carry the configured log level and open-operation server logs keep their text (MCP conformance D-49 modern half, senpi#7883)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/wire.ts`: `modernizeRequest` takes an optional log level and adds `_meta["io.modelcontextprotocol/logLevel"]`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/transport-sdk.ts`, `transport.ts`, `modern/dispatch.ts`, `modern/era.ts`, `modern/transport.ts`, `modern/stdio-probe.ts`: the configured `logLevel` reaches both modern transports; it is sent on requests (never notifications) only when `server/discover` declares `logging`. `logging/setLevel` is never sent on a modern connection.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts`: `notifications/message` in an open operation (no private answer sent) keeps its RFC-5424 level, a bounded logger name and bounded, redacted text; a private operation's log stays replaced by the fixed notice.
+
+### Why
+
+- MCP conformance D-49 (SPEC section 9): on 2026-07-28 the level is requested per request, and a conforming server emits no logs for a request without it, so `logLevel` produced no server logs at all; D-26 (senpi#7852) left open-operation log passthrough to this batch.
+
+### Why an extension could not handle it
+
+- These are the builtin MCP client's own modern wire and transport paths.
+
+### Expected merge conflict zones
+
+- LOW: `materializeNegotiatedTransport` option literals in `modern/dispatch.ts`; `materializeWith` in `transport.ts`; `sanitizeModernMessage` in `modern/diagnostics.ts`.
+
+## 2026-11-30 - Modern-era 401/403 go through the locked challenge path (D-25, senpi#7877)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/http-fetch.ts`: the era probe and the working transport answer a 401 or 403 only through `respondToAuthChallenge` (the locked, coalesced refresh from `refreshManagerFor`), passing the access token the refused request actually carried as `rejectedAccessToken`. The unlocked SDK `auth()` branch is removed. A request without continuation state is resent once after a refresh; a continuation (it carries `requestState` or `inputResponses`) is never resent and ends with `MCP_MRTR_CONTEXT_CHANGED`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts`: the dispatch guard moves an operation's credential baseline once, before any input round, from the credential it was refused with to exactly the one its own refresh produced; a logout or another sign-in racing the resend still ends the operation.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/transport.ts`: a 401/403 that reaches the transport (no OAuth provider, or a 403 that is not an OAuth challenge) is an HTTP failure carrying `httpStatus`, not "needs authentication".
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts`: the working transport uses the same challenge-aware fetch as the probe.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/health.ts`: a modern call whose 401 ends as needs-auth marks the connection `needs_auth`.
+
+### Why
+
+- On a modern connection only the first probe could refresh or authorize; a token revoked early (or without `expires_in`) failed every call with "use /mcp auth-start" although a refresh token was stored, and the probe's SDK `auth()` refreshed outside the cross-process token-store lock.
+
+### Why an extension could not handle it
+
+- The fetch, the MRTR request adapter and the connection state live inside the builtin MCP client.
+
+### Expected merge conflict zones
+
+- MEDIUM: `packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts` (guard in the round loop; batches G and H touch other hunks).
+- LOW: `packages/coding-agent/src/core/extensions/builtin/mcp/modern/http-fetch.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/modern/transport.ts` (401/403 branch).
+
+## 2026-11-30 - MCP OAuth: resource binding, challenge discovery, scope selection and step-up (senpi#7875)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/resource.ts` (new): `selectMcpResource` refuses protected resource metadata whose `resource` is not this server (same origin, path prefix; RFC 9728 section 3.3) and returns the metadata string verbatim.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/sign-in-discovery.ts` (new): sign-in discovery takes the metadata URL from the recorded 401 challenge, then the stored discovery record, then one unauthenticated probe (interactive commands only), and checks the resource before anything is stored.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth.ts`: `beginAuthorization` uses that discovery and requests `selectAuthorizationScope` (challenge scope, step-up union); code exchange and client_credentials send the selected resource string.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-refresh.ts`: refresh uses the cached discovery record, else `discoverMcpAuthorization`; an unreachable metadata URL keeps the sign-in (retriable), all-404 keeps a foreign-origin grant; the metadata resource is sent verbatim and re-saved with the discovery record.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: no `validateResourceURL` hook while metadata exists (the SDK checks and sends the metadata string); the stored and flow-record resource is that string; a step-up sign-in withholds the stored grant; a fresh authorization clears `stepUpScope`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/challenge.ts`: `challengeAwareFetch` re-runs a client_credentials grant on step-up and fails a refused request as `AuthError` carrying the OAuth kind.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/commands-auth.ts`, `auth/context.ts`, `auth/discovery.ts`, `auth/scope.ts`, `auth/oauth-errors.ts`: probe gating, client_credentials flag, `toDiscoveryState`, batch B scope inputs, `resource_mismatch`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/call.ts`, `health.ts`, `modern/http-fetch.ts`, `transport-sdk.ts`: a call refused for authorization marks the server `needs_auth` with the missing scope; both eras route 403 insufficient_scope through the challenge seam.
+
+### Why
+
+- MCP conformance batch A (D-01..D-06): a token could be requested for another audience, a metadata lookup failure during refresh deleted the sign-in, sign-in ignored the 401 challenge's metadata URL and scope, the resource indicator gained a trailing slash, and a 403 insufficient_scope never led to a sign-in with the larger scope.
+
+### Why an extension could not handle it
+
+- These are internals of the builtin MCP client's OAuth flow and transports.
+
+### Expected merge conflict zones
+
+- MEDIUM: `auth/oauth.ts`, `auth/oauth-refresh.ts`, `auth/oauth-provider.ts` (batches B and C edit the same files); LOW: `expose/call.ts` catch block, `health.ts` `headlessAuthError`.
+
+## 2026-11-30 - OAuth client registration, client secrets, scope selection, auth-start listener, refresh-only background connects and autodetect for MCP conformance batch B (senpi#7855)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts`: `oauth.clientSecret` (string or reference object), `oauth.clientRegistration` (`auto` | `cimd` | `dcr`), `oauth.callbackUrl` and `oauth.authServerMetadataUrl`; `McpServerConfig.oauth` carries the resolved secret as text (`McpOAuthConfig`).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-references.ts`: `oauth.clientSecret` is a reference position, so its origin is remembered and sources that refuse references refuse it.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-generation.ts`: each connection generation resolves `oauth.clientSecret` with the other references; a changed secret re-keys the connection.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/client-selection.ts` (new): registration priority per the MCP client-registration page: configured `clientId` (with its secret), then a client ID metadata document only where the authorization server advertises support, then a stored or new dynamic registration; terminal errors for `cimd` without support, for a server without registration, and for a secret the token endpoint cannot accept.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: `clientInformation()` delegates to the selection above (returning `undefined` so the SDK's own support check and fallback run); `clientMetadataUrl` is withheld in `dcr` mode; a configured secret is never written to the token store. A refresh-only provider (option `refreshOnly`) has no redirect URL and has a client only for a stored grant with a refresh token, so a background connect ends in needs_auth before any registration, authorization or token request. A record made under another `oauth.authServerMetadataUrl` presents no tokens or discovery, and a sign-in under the new setting starts that record over (D-13 binding).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/context.ts`: the `BACKGROUND_REDIRECT` placeholder (`http://127.0.0.1:0/callback`) is removed; a provider built without a redirect URL and outside a sign-in command (`signIn`) is refresh-only, so background connects and health refresh never register a client; passes `clientSecret`, `clientRegistration` and `authServerMetadataUrl` to the provider; OAuth autodetection is turned off only by an `Authorization` header (any case), `bearerTokenEnv` or `auth`, not by other headers; a literal `oauth.clientSecret` warns with a fingerprint.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/commands-auth.ts`: `/mcp auth-start` binds a real loopback listener before building the authorization URL (the `http://127.0.0.1:0/callback` placeholder is gone); the flow completes through the listener or `/mcp auth-complete`, whichever comes first; a referenced client secret is resolved when the command runs.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/auth-start-listener.ts` (new): listener options from `oauth.callbackUrl` (http on `localhost`, `127.0.0.1` or `[::1]`, any path) or `oauth.callbackPort`, and the registry of pending listeners, closed when a later auth-start, auth-complete or logout replaces them or the service is disposed.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/callback.ts`: an IPv6 loopback host binds without its URL brackets.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts`: `dispose()` closes pending auth-start listeners instead of only forgetting them.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/registered-redirect.ts`: comment only; background connects no longer register, so only sign-in flows create registrations.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/scope.ts`: X-4 rows added per SPEC: configured `oauth.scopes` replace the protected resource `scopes_supported` default and join the challenge scope; `offline_access` is appended when the authorization server lists it, a scope is being sent and the client declares the `refresh_token` grant (new inputs `authorizationServerScopes`, `refreshTokenGrant`). Batch A's `beginAuthorization` passes these inputs.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/discovery.ts`: X-2 option `authServerMetadataUrl` (https, or http on a loopback host): only that authorization server metadata document is fetched, protected-resource and well-known discovery are skipped, and the result is the new `configured` kind with the document's https (or loopback) issuer. The configured result records the server URL (without fragment) as its protected resource, so the SDK runs no protected-resource lookup either.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/sign-in-discovery.ts`: `lookup()` passes the provider's `authServerMetadataUrl`, and no challenge probe runs when it is set.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-refresh.ts`: refresh discovery passes `authServerMetadataUrl` too, and the configured kind counts as metadata found; a grant made under another `authServerMetadataUrl` (or none) is dropped and reported as needs_auth instead of being refreshed.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/token-store.ts`: the record notes the `authServerMetadataUrl` its discovery and grant were made under.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts`: `loadMcpSdkResourceDiscovery` also returns the SDK's `OAuthMetadataSchema` for the configured document.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-issuer.ts`: the issuer-mismatch error names both the listed identifier and the document's `issuer`.
+
+### Why
+
+- MCP conformance SPEC batch B (audit D-07 to D-16): a configured metadata URL was sent to servers without support (invalid_client instead of registering); static client secrets could not be configured; auth-start sent a port-0 redirect URI that exact-matching servers reject; every background connect that met a 401 registered an unused public client with that port-0 redirect URI (D-11); any header disabled OAuth, and with D-11 a non-credential header server now ends in needs_auth instead of a connect failure (D-14); configured scopes were only a fallback and `offline_access` was never requested (D-09, D-10); no setting could name the authorization server metadata (D-13); the issuer error hid the one-character difference (D-16). D-15 and D-16 keep the spec-mandated refusals (docs only).
+- `auth/scope.ts` and `auth/discovery.ts` are batch A's seams (SPEC X-4, X-2), extended here only by the rows and option SPEC assigns to batch B.
+
+### Why an extension could not handle it
+
+- These are internals of the builtin MCP client's config schema and OAuth flow.
+
+### Expected merge conflict zones
+
+- MEDIUM: `auth/oauth-provider.ts` (batch A edits the same class), `auth/scope.ts`, `auth/discovery.ts` and `auth/sign-in-discovery.ts` (batch A's seams), `auth/oauth-refresh.ts` (batches A and C), `config-schema.ts` `oauth` block (batches F and I add fields next).
+- LOW: `auth/commands-auth.ts`, `auth/context.ts`, `service.ts` `dispose()`, `config-generation.ts` resolution tuple.
+
+## 2026-11-30 - Elicitation names the server, offers Decline, honours the schema, and supports URL mode (senpi#7854)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/elicitation.ts`: legacy (2025-11-25) forms run through the modern collector, so every prompt starts with `MCP server: <configured name>`, Decline returns `decline`, and defaults, titled and multi-select choices and field constraints apply. Host UIs declare `elicitation: { form: {}, url: {} }` and answer `mode: "url"` requests through a consent dialog; `notifications/elicitation/complete` is logged at debug. `configureMcpElicitation` takes the configured server label.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/elicitation-url-required.ts` (new) and `tool-client.ts`: a legacy `-32042` tool error is answered with the same consent dialog and a tool result asking the model to retry after the user finishes; with no human the original error stands.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/url-elicitation.ts` (new): URL acceptance rules (https, or http on loopback; no userinfo; at most 2,048 characters) and the Open/Decline/Cancel consent dialog; the browser opens only after Open.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/inputs.ts`, `modern/request.ts`, `modern/tasks.ts`: 2026-07-28 URL inputs no longer need `elicitationId`, are validated, shown through the consent dialog and answered with a content-free accept; per-request capabilities declare URL mode where a host presentation exists. Private form presenters keep form-only.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/form-schema.ts`: `enum` with `enumNames` (LegacyTitledEnumSchema) is accepted and labelled.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/elicitation.ts`: automated boolean answers yes/no/y/n keep their meaning; anything else re-prompts instead of becoming `false`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/client.ts`, `transport-sdk.ts`, `transport.ts`, `modern/dispatch.ts`: thread the configured server name to the elicitation handler and choose the capability shape.
+
+### Why
+
+- MCP conformance audit D-50..D-53 (SPEC section 10): a client that declares elicitation MUST show which server asks and offer clear decline and cancel; clients SHOULD validate against the requested schema; `LegacyTitledEnumSchema` is part of the 2026-07-28 schema; URL mode is the only channel the spec allows for secrets and third-party sign-in, and 2026-07-28 removed `elicitationId`.
+
+### Why an extension could not handle it
+
+- The MCP client is a builtin extension; elicitation handlers are registered on its SDK clients at connection time, which no other extension can reach.
+
+### Expected merge conflict zones
+
+- LOW: fork-only MCP files; `modern/dispatch.ts`, `transport-sdk.ts` and `transport.ts` gain one `serverName` line each.
+
 ## 2026-11-30 - MCP tools, resources, prompts and lists follow the spec (MCP conformance batch G, D-39..D-49, senpi#7860)
 
 ### What changed
