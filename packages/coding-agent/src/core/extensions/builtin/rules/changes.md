@@ -2,6 +2,27 @@
 
 Vendored from [`code-yeongyu/pi-rules`](https://github.com/code-yeongyu/pi-rules) (see `external-versions.json`).
 
+## 2026-11-28 - Rules honour the instruction scope (omo#15455, #7665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/rules/index.ts` and `packages/coding-agent/src/core/extensions/builtin/rules/commands.ts`: copy `ctx.instructionScope` into the engine config on every hook and command.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/types.ts`: `PiRulesConfig.instructionScope?`.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/engine.ts`: with `agentDirOnly`, discovery passes `skipUserHome`; project-root lookups and `widenToRepositoryRoot` receive the scope; the candidate cache key includes `skipUserHome`.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/project-root.ts`: `findProjectRoot(startPath, { markers?, scope? })` (was a positional `markers`) and `widenToRepositoryRoot(projectRoot, scope?)` stop where the scope says.
+
+### Why
+
+- The user-home sources (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`, the `~/.pi|.omo|.opencode|.claude` rules directories) reached every session regardless of `--no-context-files`; `~/.claude/CLAUDE.md` is often a link to `~/AGENTS.md` (omo#15455).
+
+### Why an extension could not handle it
+
+- This is the builtin itself.
+
+### Expected merge conflict zones
+
+- MEDIUM: `findProjectRoot` signature (upstream pi-rules positional `markers`); the engine's discovery call sites.
+
 ## 2026-09-24 - Sync with pi-rules 0.2.0 (senpi#2079)
 
 ### What changed

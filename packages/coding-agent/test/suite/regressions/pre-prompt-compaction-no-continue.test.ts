@@ -67,7 +67,7 @@ describe("pre-prompt compaction regression", () => {
 			usage: createUsage(100),
 		};
 		harness.sessionManager.appendMessage(lengthStopAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("answered next prompt")]);
 		const continueSpy = vi.spyOn(harness.session.agent, "continue");
 
@@ -130,7 +130,7 @@ describe("pre-prompt compaction regression", () => {
 			usage: createUsage(100),
 		};
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("must not reach provider")]);
 
 		await expect(harness.session.prompt("next prompt")).rejects.toThrow(
@@ -207,7 +207,7 @@ describe("pre-prompt compaction regression", () => {
 			usage: createUsage(0),
 		};
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("recovered after compaction")]);
 		const continueSpy = vi.spyOn(harness.session.agent, "continue");
 
@@ -457,7 +457,7 @@ describe("pre-prompt compaction regression", () => {
 			usage: createUsage(100),
 		};
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("must not reach provider")]);
 
 		await expect(
@@ -516,7 +516,7 @@ describe("pre-prompt compaction regression", () => {
 			model: model.id,
 			usage: createUsage(50),
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			// Silent successful overflow (z.ai style): the provider answers with
 			// stopReason "stop" while the faux-simulated usage.input + cacheRead
@@ -611,7 +611,7 @@ describe("pre-prompt compaction regression", () => {
 			model: model.id,
 			usage: createUsage(50),
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			fauxAssistantMessage("silent overflow answer", { stopReason: "stop" }),
 			fauxAssistantMessage("silent steer answer"),
@@ -684,7 +684,7 @@ describe("pre-prompt compaction regression", () => {
 			model: model.id,
 			usage: createUsage(50),
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			// Faux-simulated usage lands above the configured threshold
 			// (13_000 - 3_000 = 10_000) without any provider-confirmed overflow
@@ -858,8 +858,8 @@ describe("pre-prompt compaction regression", () => {
 			model: model.id,
 			usage: createUsage(100),
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
-		const retainedAssistant = harness.sessionManager.getEntries().at(-1);
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+		const retainedAssistant = (await harness.sessionManager.getEntries()).at(-1);
 		if (retainedAssistant?.type !== "message") {
 			throw new Error("Expected an assistant entry to retain after compaction");
 		}

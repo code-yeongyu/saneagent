@@ -8,8 +8,10 @@ import { getBaiModels } from "./generate-models-bai.ts";
 import { fetchOpenGatewayModels } from "./generate-models-opengateway.ts";
 import { applyOpenAiInputCap } from "../src/utils/openai-input-cap.ts";
 import { MODEL_SHARD_SUFFIX, importedModelShards, isPrunableModelShard } from "./model-shards.ts";
+import { GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES } from "./github-copilot-thinking-overrides.ts";
 import { getEffortThinkingLevelMap, type ModelsDevReasoningOption } from "./models-dev-reasoning-options.ts";
 import { buildOpenRouterCatalog, type OpenRouterCatalog, type OpenRouterModelListItem } from "./openrouter-catalog.ts";
+import { CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS, OPENAI_PRIORITY_TIER_MODEL_IDS } from "./openai-priority-tier.ts";
 import {
 	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
@@ -695,50 +697,6 @@ const OPENAI_RESPONSES_NONE_REASONING_MODELS = new Set([
 	"gpt-6-sol",
 	"gpt-6-luna",
 ]);
-// OpenAI models with Priority processing support, per the OpenAI pricing page's
-// Priority table. `-fast` catalog variants are generated for exactly this set.
-const OPENAI_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6.2-astra",
-	"gpt-6.2-sol",
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-	"gpt-5.4",
-	"gpt-5.4-mini",
-	"gpt-5.2",
-	"gpt-5.1",
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-4.1",
-	"gpt-4.1-mini",
-	"gpt-4.1-nano",
-	"gpt-4o",
-	"gpt-4o-2024-05-13",
-	"gpt-4o-mini",
-	"o3",
-	"o4-mini",
-]);
-
-// Codex backend models eligible for Priority-tier -fast variants. Mirrors the
-// OpenAI priority list but restricted to GPT-5.6 reasoning models that ship on
-// the Codex Responses API; older Codex-only SKUs (gpt-5.3-codex-spark) are
-// Priority-ineligible.
-const CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6.2-astra",
-	"gpt-6.2-sol",
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-]);
 const XAI_BUILTIN_EXCLUDED_MODEL_IDS = new Set([
 	"grok-3",
 	"grok-3-fast",
@@ -820,15 +778,6 @@ const GITHUB_COPILOT_EXTENDED_CONTEXT_MODELS = new Set([
 	"gpt-6-luna",
 	"gpt-6-sol",
 ]);
-
-// Checked manually against the authenticated GitHub Copilot /models endpoint on 2026-06-15.
-// Keep this to narrow corrections over models.dev metadata instead of snapshotting Copilot's catalog.
-const GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES = {
-	"claude-opus-4.7": { minimal: "low" },
-	"claude-opus-4.8": { minimal: "low" },
-	"claude-opus-5": { minimal: "low" },
-	"claude-sonnet-4.6": { minimal: "low", max: "max" },
-} satisfies Record<string, NonNullable<Model<Api>["thinkingLevelMap"]>>;
 
 function mergeThinkingLevelMap(model: Model<any>, map: NonNullable<Model<any>["thinkingLevelMap"]>): void {
 	model.thinkingLevelMap = { ...model.thinkingLevelMap, ...map };

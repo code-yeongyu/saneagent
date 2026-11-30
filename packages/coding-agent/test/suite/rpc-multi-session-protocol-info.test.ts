@@ -44,6 +44,7 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
 					"eval_cells",
 					"auth_key_verify",
 					"provider_account_test",
@@ -53,8 +54,11 @@ describe("multi-session RPC protocol info", () => {
 					"user_activity",
 					"session_model_scope", // senpi#5933: set_model honours scope "session".
 					"session_held",
+					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
+					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"resume_session",
 					"attended",
+					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",
@@ -95,6 +99,12 @@ describe("multi-session RPC protocol info", () => {
 					"host_tools", // senpi#5045: sessions attach show_html_page through the SDK, so an app may serve it.
 					"session_env",
 					"retry_fallback_profile",
+					"session_persona",
+					"session_persistence_none",
+					"session_tools_none_enforced",
+					"session_retirement",
+					"retire_session",
+					"telemetry_consent", // senpi#7446: each session's telemetry follows its own callers' answers.
 					"permission_preset_accept_edits",
 					"permission_preset_auto",
 					"tool_runtime:in-process",

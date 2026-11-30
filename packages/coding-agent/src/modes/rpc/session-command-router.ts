@@ -76,8 +76,8 @@ export class SessionCommandRouter {
 				);
 		}
 	}
-	beginDrain(): void {
-		beginDrain(this.context);
+	beginDrain(): Promise<void> {
+		return beginDrain(this.context);
 	}
 	closeIdleDrainAdmission(instanceId: string): ConditionalDrainDecision {
 		return closeIdleDrainAdmission(this.context, instanceId);
@@ -89,8 +89,8 @@ export class SessionCommandRouter {
 		this.context.awaitingPredecessorScan = false;
 		this.context.inheritedHandover = state;
 	}
-	sweepIdleSessions(): void {
-		sweepIdleSessions(this.context);
+	sweepIdleSessions(): Promise<void> {
+		return sweepIdleSessions(this.context);
 	}
 	dispose(): Promise<void> {
 		this.context.routes.dispose();

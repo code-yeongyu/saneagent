@@ -79,17 +79,17 @@ function appendAcrossRefusedWrite(
 	return { error, followingId: following() };
 }
 
-function expectConsistent(session: SessionManager, file: string): void {
+async function expectConsistent(session: SessionManager, file: string): Promise<void> {
 	const onDisk = diskEntries(file);
 	const diskIds = new Set(onDisk.map((entry) => entry.id));
 	// Every parent the file names is in the file: the chain survives a reload.
 	expect(onDisk.filter((entry) => entry.parentId && !diskIds.has(entry.parentId))).toEqual([]);
 	// Memory holds exactly what the file holds, in the same order.
-	expect(session.getEntries().map((entry) => entry.id)).toEqual(onDisk.map((entry) => entry.id));
+	expect((await session.getEntries()).map((entry) => entry.id)).toEqual(onDisk.map((entry) => entry.id));
 }
 
 describe("SessionManager append after a refused write", () => {
-	it("keeps a refused custom entry out of memory so the next entry chains onto the last written one", () => {
+	it("keeps a refused custom entry out of memory so the next entry chains onto the last written one", async () => {
 		// Given a flushed session whose last written entry is the assistant reply
 		const { session, file } = flushedSession();
 		const lastWritten = session.getLeafId();
@@ -101,14 +101,14 @@ describe("SessionManager append after a refused write", () => {
 		);
 		// Then the caller saw the failure, and the accepted entry is a child of the last written entry
 		expect(error).toMatchObject({ code: "EACCES" });
-		expect(session.getEntry(followingId)?.parentId).toBe(lastWritten);
-		expect(session.getEntries().some((entry) => entry.type === "custom" && entry.customType === "refused")).toBe(
-			false,
-		);
-		expectConsistent(session, file);
+		expect((await session.getEntry(followingId))?.parentId).toBe(lastWritten);
+		expect(
+			(await session.getEntries()).some((entry) => entry.type === "custom" && entry.customType === "refused"),
+		).toBe(false);
+		await expectConsistent(session, file);
 	});
 
-	it("keeps a refused message out of memory, its leaf and its usage totals", () => {
+	it("keeps a refused message out of memory, its leaf and its usage totals", async () => {
 		// Given a flushed session and its usage totals
 		const { session, file } = flushedSession();
 		const lastWritten = session.getLeafId();
@@ -121,15 +121,15 @@ describe("SessionManager append after a refused write", () => {
 		);
 		// Then nothing of the refused reply is left behind in memory
 		expect(error).toMatchObject({ code: "EACCES" });
-		expect(session.getEntry(followingId)?.parentId).toBe(lastWritten);
+		expect((await session.getEntry(followingId))?.parentId).toBe(lastWritten);
 		expect(session.getUsageTotals()).toEqual(usageBefore);
-		expectConsistent(session, file);
+		await expectConsistent(session, file);
 	});
 
-	it("keeps a refused compaction entry out of memory", () => {
+	it("keeps a refused compaction entry out of memory", async () => {
 		// Given a flushed session
 		const { session, file } = flushedSession();
-		const [firstKept] = session.getEntries();
+		const [firstKept] = await session.getEntries();
 		if (!firstKept) throw new Error("test setup: no entries");
 		const lastWritten = session.getLeafId();
 		// When a compaction entry is refused and a later message is accepted
@@ -140,17 +140,17 @@ describe("SessionManager append after a refused write", () => {
 		);
 		// Then no compaction is recorded and the chain runs through the last written entry
 		expect(error).toMatchObject({ code: "EACCES" });
-		expect(session.getEntries().some((entry) => entry.type === "compaction")).toBe(false);
-		expect(session.getEntry(followingId)?.parentId).toBe(lastWritten);
-		expectConsistent(session, file);
+		expect((await session.getEntries()).some((entry) => entry.type === "compaction")).toBe(false);
+		expect((await session.getEntry(followingId))?.parentId).toBe(lastWritten);
+		await expectConsistent(session, file);
 	});
 
-	it("reopens with the whole conversation after a refused rename and a later hand-over entry", () => {
+	it("reopens with the whole conversation after a refused rename and a later hand-over entry", async () => {
 		// Given a flushed session holding a four-message conversation
 		const { session, file } = flushedSession();
 		session.appendMessage({ role: "user", content: "second question", timestamp: 3 });
 		session.appendMessage(assistant("second answer"));
-		const conversation = session.buildSessionContext().messages.length;
+		const conversation = (await session.buildSessionContext()).messages.length;
 		// When a rename is refused by the file and a later metadata entry is written
 		const { error } = appendAcrossRefusedWrite(
 			file,
@@ -160,12 +160,14 @@ describe("SessionManager append after a refused write", () => {
 		// Then opening the file again shows every message on the branch that ends at the new entry
 		expect(error).toMatchObject({ code: "EACCES" });
 		const reopened = SessionManager.open(file);
-		expect(reopened.getBranch().map((entry) => entry.id)).toEqual(session.getEntries().map((entry) => entry.id));
-		expect(reopened.buildSessionContext().messages).toHaveLength(conversation);
+		expect((await reopened.getBranch()).map((entry) => entry.id)).toEqual(
+			(await session.getEntries()).map((entry) => entry.id),
+		);
+		expect((await reopened.buildSessionContext()).messages).toHaveLength(conversation);
 		expect(conversation).toBe(4);
 	});
 
-	it("keeps a refused session name out of the name cache", () => {
+	it("keeps a refused session name out of the name cache", async () => {
 		// Given a flushed, named session
 		const { session, file } = flushedSession();
 		session.appendSessionInfo("kept");
@@ -178,6 +180,6 @@ describe("SessionManager append after a refused write", () => {
 		// Then the session still reports the name the file holds
 		expect(error).toMatchObject({ code: "EACCES" });
 		expect(session.getSessionName()).toBe("kept");
-		expectConsistent(session, file);
+		await expectConsistent(session, file);
 	});
 });

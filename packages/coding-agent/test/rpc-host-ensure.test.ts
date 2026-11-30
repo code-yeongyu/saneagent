@@ -146,6 +146,8 @@ describe("ensureHost", () => {
 			socket: qa.socket,
 			reused: false,
 			release: expect.any(Function),
+			// senpi#7818: a start it performed carries its phases; this fixture is an uncoordinated (legacy) launch.
+			startup: [{ phase: "public_verified", atMs: expect.any(Number) }],
 		});
 		expect(second).toEqual({ pid: first.pid, socket: qa.socket, reused: true, release: expect.any(Function) });
 		expect((await protocolInfo(qa.socket)).data).toMatchObject({ serverVersion: VERSION });
