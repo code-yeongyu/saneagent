@@ -12,6 +12,35 @@
 
 ### Removed
 
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- On macOS, an agent sharing another agent dir's sign-in can use its Claude CLI account: the owner's token is read from the Keychain, read only ([#7838](https://github.com/code-yeongyu/senpi/pull/7838))
+
+### Removed
+
+## [2026.11.30-2] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- MCP OAuth sign-in no longer fails as "authorization code was rejected or expired" when another connect starts an authorization while the user approves; a refused exchange now shows the authorization server's error, and `/mcp auth-start` honours `oauth.callbackPort` ([#7828](https://github.com/code-yeongyu/senpi/pull/7828))
+- Sessions no longer reload in a loop while an engine from before 2026.11.29 still runs: removing a generated default extension shim (`diff`, `files`, `prompt-url-widget`, `tps`) is no longer treated as a config change ([#7836](https://github.com/code-yeongyu/senpi/pull/7836), by @devxoul)
+
+### Removed
+
 ## [2026.11.30] - 2026-11-30
 
 ### Breaking Changes

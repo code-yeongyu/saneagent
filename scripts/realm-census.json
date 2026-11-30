@@ -3555,6 +3555,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts#defaultDeps": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-login-outcome.ts#outcomes": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -4827,9 +4831,9 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#metaSchemaChecker": {
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#compiler": {
 			"class": "per-copy-safe",
-			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+			"reason": "lazy JSON Schema compiler; non-meta schemas and aliases are cleared after each attempt, and a split only repeats compilation"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts#validators": {
 			"class": "per-copy-safe",
@@ -4891,9 +4895,9 @@
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/prompts.ts#registeredCommandNames": {
+		"packages/coding-agent/src/core/extensions/builtin/mcp/prompts.ts#registeredByRegistrar": {
 			"class": "per-copy-safe",
-			"reason": "registry populated and read through this copy's module API; a split only hides one copy's entries from the other, holds no A1-A3 asset"
+			"reason": "side table keyed by the extension API object this copy's factory receives; a key from another copy is never presented to it, holds no A1-A3 asset"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/reconnect.ts#reconnectStates": {
 			"class": "per-copy-safe",
@@ -4944,6 +4948,10 @@
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkProtocol": {
+			"class": "per-copy-safe",
+			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkResourceDiscovery": {
 			"class": "per-copy-safe",
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
 		},
@@ -11913,6 +11921,14 @@
 		"packages/coding-agent/src/core/session-entry-skeleton.ts#interned": {
 			"class": "per-copy-safe",
 			"reason": "bounded pool of repeated structural strings this copy's skeletons share; a string from another copy's pool is equal by value, so no reader depends on which copy interned it"
+		},
+		"packages/coding-agent/src/modes/rpc/host-spare-hop.ts#SPARE_RETRY_DELAYS_MS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/socket-transport.ts#CHALLENGE_BUDGET_MS": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
 		}
 	}
 }
