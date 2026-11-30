@@ -226,7 +226,7 @@ export async function startHost(
 	const result = await driveStartupToReady({ attempt, socket, childExit, presenterEnrollment, isCompatible });
 	if (result.ready) {
 		await clearStartupIntent(paths.dir);
-		return { pid: pidFile.pid, socket, reused: false, release: result.hold.release };
+		return { pid: pidFile.pid, socket, reused: false, release: result.hold.release, startup: attempt.controller.timeline };
 	}
 	await testOptions?.beforeReadinessTeardown?.();
 	// Teardown runs for the diagnostic's sake, so it must never replace it: the finalizer keeps the original
