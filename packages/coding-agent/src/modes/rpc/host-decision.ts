@@ -142,6 +142,8 @@ export class HostEnsureRefusedError extends Error {
 	readonly detail: string | undefined;
 	/** The generation in the way, when its registration names one (`foreign_writer`). */
 	readonly holder: HostHolder | undefined;
+	/** `host_stopping`: at most this long until the stopping generation's budget ends; ask again then or sooner. */
+	readonly retryAfterMs: number | undefined;
 
 	constructor(
 		socket: string,
@@ -149,6 +151,7 @@ export class HostEnsureRefusedError extends Error {
 		host: HostProtocolInfo | undefined,
 		detail?: string,
 		holder?: HostHolder,
+		retryAfterMs?: number,
 	) {
 		const heldBy = holder ? ` (held by ${describeHostHolder(holder)})` : "";
 		super(
@@ -159,6 +162,7 @@ export class HostEnsureRefusedError extends Error {
 		this.reason = reason;
 		this.detail = detail;
 		this.holder = holder;
+		this.retryAfterMs = retryAfterMs;
 	}
 }
 

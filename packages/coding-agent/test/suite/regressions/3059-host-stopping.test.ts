@@ -212,7 +212,8 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 			outcome.host.release();
 			throw new Error("a draining generation was waited out instead of refused");
 		}
-		expect(outcome.error).toMatchObject({ reason: "host_stopping" });
+		expect(outcome.error).toMatchObject({ reason: "host_stopping", retryAfterMs: expect.any(Number) });
+		expect((outcome.error as { retryAfterMs: number }).retryAfterMs).toBeGreaterThan(0);
 		expect(String((outcome.error as Error).message)).toMatch(/still stopping; up to \d+s of its stop budget left/);
 		expect(elapsed).toBeLessThan(5_000);
 		expect(r.successors).toEqual([]);

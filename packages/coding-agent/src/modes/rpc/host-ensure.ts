@@ -143,13 +143,17 @@ async function ensureHostLocked(
 			)
 				return ensureHostLocked(paths, socket, options, stopDeadline);
 			const remaining = graceDeadline - Date.now();
-			if (remaining <= 0)
+			if (remaining <= 0) {
+				const left = await stoppingBudgetLeft(generation, STOP_WAIT_BUDGET_MS);
 				throw new HostEnsureRefusedError(
 					socket,
 					"host_stopping",
 					protocol,
-					await stoppingDetail(generation, STOP_WAIT_BUDGET_MS),
+					`still stopping; up to ${Math.ceil(left / 1000)}s of its stop budget left, ask again when it has exited`,
+					undefined,
+					left,
 				);
+			}
 			await delay(Math.min(50, remaining));
 		}
 	}
@@ -225,12 +229,11 @@ async function ensureHostLocked(
 /** How long an ensure waits for a stopping generation to exit before it refuses with `host_stopping`. */
 const STOPPING_GRACE_MS = 2_000;
 
-/** What is left of a stopping generation's budget, from its recorded stop intent; the whole budget without one. */
-async function stoppingDetail(generation: ReturnType<typeof generationPaths>, budgetMs: number): Promise<string> {
+/** How long is left of a stopping generation's budget, from its recorded stop intent; the whole budget without one. */
+async function stoppingBudgetLeft(generation: ReturnType<typeof generationPaths>, budgetMs: number): Promise<number> {
 	const intent = await readStopIntent(generation).catch(() => undefined);
 	const started = intent === undefined ? Number.NaN : Date.parse(intent.at);
-	const left = Number.isFinite(started) ? Math.max(0, started + budgetMs - Date.now()) : budgetMs;
-	return `still stopping; up to ${Math.ceil(left / 1000)}s of its stop budget left, ask again when it has exited`;
+	return Number.isFinite(started) ? Math.max(0, started + budgetMs - Date.now()) : budgetMs;
 }
 
 /** Whether a registration is about this endpoint. A record written before the field existed is. */
