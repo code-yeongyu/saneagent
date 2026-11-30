@@ -7,6 +7,7 @@ import { RouterContext } from "./session-router-context.ts";
 import { beginDrain, sweepIdleSessions } from "./session-router-occupancy.ts";
 import { reopenParked } from "./session-router-open.ts";
 import { handle } from "./session-router-routing.ts";
+import { closeIdleDrainAdmission, type ConditionalDrainDecision } from "./host-conditional-drain.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import { classifyRpcMethod } from "./method-classes.ts";
 import { ATTACH_GATE_EXEMPT } from "./session-attachment-gate.ts";
@@ -77,6 +78,9 @@ export class SessionCommandRouter {
 	}
 	beginDrain(): Promise<void> {
 		return beginDrain(this.context);
+	}
+	closeIdleDrainAdmission(instanceId: string): ConditionalDrainDecision {
+		return closeIdleDrainAdmission(this.context, instanceId);
 	}
 	setMemoryPressure(pressure: boolean): void {
 		this.context.memoryPressure = pressure;

@@ -51,6 +51,28 @@ Top-level shape: `{ "settings": { ... }, "mcpServers": { "<name>": { ... } } }`.
 
 ### `type`
 `"stdio" | "http"`. Default: inferred — `http` when `url` is set, else `stdio`.
+`"sse"` (the deprecated HTTP+SSE transport) is accepted in the file but not
+supported: the entry is listed as `invalid` in `/mcp` with the reason, never
+connects, and adds one startup diagnostic, while every other entry in the file
+loads. Most such servers also serve Streamable HTTP, usually on the same host at
+path `/mcp`; set `type: "http"` with that `url`.
+
+### `protocol`
+`"auto" | "legacy" | "2026-07-28"`. Default `"auto"`: senpi first sends
+`server/discover` and uses the 2026-07-28 revision when the server answers it,
+else the `initialize` handshake. A stdio server that stays silent on the probe
+gets `initialize` on the same process; if it then does not answer within
+5 seconds (or half the remaining `connectTimeoutMs`), it is restarted once and
+initialized without a probe. The detected revision is remembered for the
+connection (reconnects skip the probe for a legacy server) and probed again when
+the server stops matching it; it is not saved to disk. `"legacy"` never sends
+`server/discover` and starts with `initialize`, which is the order pi's `auto`
+uses; pick it for a server that breaks on an unknown first request.
+`"2026-07-28"` speaks only the modern revision: a server that does not complete
+discovery is a connect error naming this setting, and no `initialize` is sent.
+
+Servers see the client as the application name, title and package version
+(`clientInfo`) on `initialize` and on every 2026-07-28 request.
 
 ### `url`
 HTTP(S) endpoint for `type:"http"` servers (Streamable HTTP with SSE fallback).
@@ -95,7 +117,9 @@ OAuth tuning:
   It is always used when set; senpi never registers another client.
 - `clientSecret`: that client's secret, for servers that issue one. Requires
   `clientId`. Use a [reference object](#reference-objects) (`{"$env": "NAME"}`
-  or `{"$file": "path"}`); a literal string loads with a warning. The secret is
+  or `{"$file": "path"}`) or a `${VAR}` string. A literal string loads with a
+  warning in your global config; in a project or imported `.mcp.json` the entry
+  is `invalid` (listed in `/mcp` with the reason, never connected). The secret is
   sent with `client_secret_basic` when the authorization server lists it (or
   lists no methods), else `client_secret_post`, for the code exchange, refresh
   and `client_credentials`. It is never written to the token store or logs.
@@ -110,12 +134,13 @@ OAuth tuning:
 - `callbackUrl`: the redirect URI the loopback listener serves, for clients
   registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
   or `[::1]`, with any path; without a port the listener uses `callbackPort`
-  or a free port.
+  or a free port. Any other value makes the entry `invalid` when the config
+  loads.
 - `callbackPort`: fixed listener port (default: a free port).
 - `authServerMetadataUrl`: the authorization server metadata document to use
   instead of discovery, for servers whose protected-resource or well-known
   metadata is missing or broken. It must be `https`, or `http` on a loopback
-  host; the document is trusted as configured, its `issuer` must be `https`
+  host; any other value makes the entry `invalid` when the config loads. The document is trusted as configured, its `issuer` must be `https`
   (or loopback) and it must still list `S256`. Changing it requires a new
   sign-in.
 - `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless

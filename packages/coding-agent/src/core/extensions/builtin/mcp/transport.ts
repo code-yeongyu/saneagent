@@ -7,6 +7,7 @@ import { ConnectError, TimeoutError } from "./errors.ts";
 import type { McpLogger } from "./log.ts";
 import { collectProcessTree, delay, reapProcessTree } from "./process-tree.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
+import { McpEraMemory, type McpEraSelection } from "./modern/era-memory.ts";
 import type { McpMaterializedTransport, McpTransportSpec } from "./transport-sdk.ts";
 import { errorMessage, mcpTransportSpec } from "./transport-spec.ts";
 import { type McpAsyncErrorSink, safeInterval, safeTimer } from "./wrap.ts";
@@ -43,6 +44,8 @@ export type CreateMcpTransportOptions = {
 	readonly authProvider?: McpOAuthProvider;
 	/** Re-reads a declaring server's references for this transport (senpi#3858). */
 	readonly resolveConfig?: () => Promise<McpServerConfig>;
+	/** The owner's remembered era (D-36); a transport without an owner starts from nothing. */
+	readonly eraMemory?: McpEraMemory;
 };
 
 /** `exit` is only for senpi's own process exit; every other shutdown lets the server finish first. */
@@ -138,6 +141,10 @@ function createConnection(
 	let materialized: McpMaterializedTransport | undefined;
 	let pending: Promise<McpMaterializedTransport> | undefined;
 	const abort = new AbortController();
+	const era: McpEraSelection = {
+		protocol: options.config.protocol ?? "auto",
+		memory: options.eraMemory ?? new McpEraMemory(),
+	};
 	let lastRootPid: number | null = null;
 	const captureRootPid = (): void => {
 		lastRootPid = materialized?.readPid() ?? lastRootPid;
@@ -183,6 +190,7 @@ function createConnection(
 						options.serverName,
 						connectTimeoutMs,
 						abort.signal,
+						era,
 					),
 				);
 			const { resolveConfig } = options;

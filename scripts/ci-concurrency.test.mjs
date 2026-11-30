@@ -27,6 +27,13 @@ function evaluate(value, run) {
 	const eventTest = (operator, event) => (operator === "==" ? run.event === event : run.event !== event);
 	const boolean = new RegExp(String.raw`^\$\{\{\s*${EVENT_TEST}\s*\}\}$`).exec(text);
 	if (boolean) return eventTest(boolean[1], boolean[2]);
+	const checkpoint = new RegExp(
+		String.raw`^([\w-]*)\$\{\{\s*\(${EVENT_TEST}\s*\|\|\s*${EVENT_TEST}\)\s*&&\s*'([\w-]+)'\s*\|\|\s*${CONTEXT}\s*\}\}$`,
+	).exec(text);
+	if (checkpoint) {
+		const [, prefix, op1, event1, op2, event2, name, context] = checkpoint;
+		return prefix + (eventTest(op1, event1) || eventTest(op2, event2) ? name : run[context]);
+	}
 	const plain = new RegExp(String.raw`^([\w-]*)\$\{\{\s*${CONTEXT}\s*\}\}$`).exec(text);
 	if (plain) return plain[1] + run[plain[2]];
 	const ternary = new RegExp(String.raw`^([\w-]*)\$\{\{\s*${EVENT_TEST}\s*&&\s*${CONTEXT}\s*\|\|\s*${CONTEXT}\s*\}\}$`).exec(text);
@@ -52,13 +59,24 @@ describe("CI concurrency (senpi#2960)", () => {
 	});
 
 	it("runs on a pull request only when the run-full-ci label workflow calls it (senpi#4968)", () => {
-		assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "workflow_call"]);
+		assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "schedule", "workflow_call", "workflow_dispatch"]);
 	});
 
 	it("keeps one group per labelled pull request, so a newer push or restack still cancels the superseded run", () => {
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
 		assert.equal(evaluate(group, pullRequest("p1")), evaluate(group, pullRequest("p2")));
 		assert.equal(evaluate(cancel, pullRequest("p1")), true);
+	});
+
+	// senpi#7914: a main push never replaces the scheduled or dispatched checkpoint run, and checkpoints queue behind
+	// each other instead of cancelling a started one.
+	it("keeps the checkpoint run in its own group that main pushes never replace", () => {
+		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
+		const checkpoint = (event, sha) => ({ event, ref: "refs/heads/main", sha });
+		assert.deepEqual(workflow.on.schedule, [{ cron: "*/30 * * * *" }]);
+		assert.equal(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, checkpoint("workflow_dispatch", "c2")));
+		assert.notEqual(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, mainPush("c1")));
+		assert.equal(evaluate(cancel, checkpoint("schedule", "c1")), false);
 	});
 
 	it("never shares a group between a labelled pull request run and a main push run", () => {

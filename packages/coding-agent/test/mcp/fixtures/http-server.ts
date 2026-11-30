@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
+import { delaySlowStart, logFixtureRequest, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
 
 interface SessionEntry {
@@ -58,10 +58,8 @@ async function main(): Promise<void> {
 				return;
 			}
 			const body = await readJsonBody(req);
-			const method = requestMethod(body);
-			if (options.requestLog && method !== undefined)
-				appendFileSync(options.requestLog, `${JSON.stringify({ method, params: requestParams(body) })}\n`);
-			if (options.failOnce && !failedOnce && method === options.failOnce.method) {
+			logFixtureRequest(options.requestLog, body);
+			if (options.failOnce && !failedOnce && requestMethod(body) === options.failOnce.method) {
 				failedOnce = true;
 				res.writeHead(options.failOnce.status, { "content-type": "text/plain", "retry-after": "0" });
 				res.end("fixture transient failure");
@@ -141,10 +139,6 @@ function createOrFindSession(
 
 function isToolCallRequest(body: unknown): boolean {
 	return typeof body === "object" && body !== null && "method" in body && body.method === "tools/call";
-}
-
-function requestParams(body: unknown): unknown {
-	return typeof body === "object" && body !== null && "params" in body ? body.params : undefined;
 }
 
 function requestMethod(body: unknown): string | undefined {

@@ -1,3 +1,5 @@
+import { appendFileSync } from "node:fs";
+
 export interface FixtureOptions {
 	toolCount: number;
 	slowStartMs: number;
@@ -51,8 +53,10 @@ export interface FixtureOptions {
 	getStreamFailures: number | null;
 	/** HTTP only: append `open` or `fail` per GET stream request. */
 	getLog: string | undefined;
-	/** Append every incoming request as one JSON line `{ method, params }` to this file. */
+	/** Append each request as one JSON line `{ method, params, clientInfo }` (clientInfo from initialize or modern `_meta`). */
 	requestLog: string | undefined;
+	/** A first request other than initialize silences the process for good (still logged), like Python mcp < 1.9.4. */
+	muteAfterUnknownRequest: boolean;
 	/** Number of resources resources/list returns (default 1). */
 	resourceCount: number;
 	/** Declare `completions` and answer completion/complete from `COMPLETION_TABLE` in sdk-server.ts. */
@@ -114,6 +118,7 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		getStreamFailures: readOptionalIntegerFlag(argv, "--get-stream-failures"),
 		getLog: readStringFlag(argv, "--get-log"),
 		requestLog: readStringFlag(argv, "--request-log"),
+		muteAfterUnknownRequest: argv.includes("--mute-after-unknown-request"),
 		resourceCount: readIntegerFlag(argv, "--resources", 1),
 		completions: argv.includes("--completions"),
 		completionsNeverAnswer: argv.includes("--completions-never-answer"),
@@ -125,6 +130,17 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 	};
 	validateArgs(argv, options);
 	return options;
+}
+
+/** Appends one `{ method, clientInfo }` JSON line for a request (clientInfo from initialize or modern `_meta`). */
+export function logFixtureRequest(file: string | undefined, message: unknown): void {
+	if (file === undefined || typeof message !== "object" || message === null) return;
+	const request = message as { method?: unknown; id?: unknown; params?: Record<string, unknown> };
+	if (typeof request.method !== "string" || request.id === undefined) return;
+	const meta = request.params?._meta as Record<string, unknown> | undefined;
+	const clientInfo =
+		request.method === "initialize" ? request.params?.clientInfo : meta?.["io.modelcontextprotocol/clientInfo"];
+	appendFileSync(file, `${JSON.stringify({ method: request.method, params: request.params, clientInfo })}\n`);
 }
 
 export function maybeWedge(options: FixtureOptions): boolean {
@@ -234,6 +250,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--serial",
 		"--ignore-sigterm",
 		"--drop-ping",
+		"--mute-after-unknown-request",
 		"--completions",
 		"--completions-never-answer",
 		"--code-review-prompt",

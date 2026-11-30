@@ -54,6 +54,7 @@ describe("TUI session control endpoint", () => {
 				"tui_observer",
 				"observe_reads",
 				"entries_tail",
+				"stream_start_timeout_state",
 				"snapshot_cursor",
 				"ui_answer_ledger",
 				"unload_graceful",

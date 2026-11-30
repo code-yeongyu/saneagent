@@ -104,6 +104,104 @@ describe("mcp config", () => {
 		);
 	});
 
+	it("D-38: a type sse entry is invalid with one diagnostic and the rest of the file loads", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				old: { type: "sse", url: "https://x.example/sse" },
+				fs: { command: "node", args: ["s.js"] },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.fs?.state).toBe("enabled");
+		expect(result.servers.old?.state).toBe("invalid");
+		expect(result.servers.old?.problem).toContain("/mcp");
+		expect(result.diagnostics).toHaveLength(1);
+		expect(result.diagnostics[0]).toContain("old");
+	});
+
+	it("D-08: a literal oauth.clientSecret makes a project entry invalid; references and global literals load", () => {
+		const root = makeRoot();
+		const secretKey = "clientSecret";
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				globalLiteral: { url: "https://g.example/mcp", oauth: { clientId: "g", [secretKey]: "s3cr3t-g" } },
+			},
+		});
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), {
+			mcpServers: {
+				leaked: { url: "https://p.example/mcp", oauth: { clientId: "p", [secretKey]: "s3cr3t-p" } },
+				referenced: { url: "https://r.example/mcp", oauth: { clientId: "r", [secretKey]: { $env: "R_SECRET" } } },
+				interpolated: { url: "https://i.example/mcp", oauth: { clientId: "i", [secretKey]: "$" + "{I_SECRET}" } },
+			},
+		});
+
+		const result = loadMcpConfig({
+			agentDir: root.agentDir,
+			cwd: root.cwd,
+			env: { I_SECRET: "from-env" },
+			projectTrusted: true,
+		});
+
+		expect(result.servers.leaked?.state).toBe("invalid");
+		expect(result.servers.interpolated?.state).toBe("enabled");
+		expect(result.servers.referenced?.state).toBe("enabled");
+		expect(result.servers.globalLiteral?.state).toBe("enabled");
+		expect(result.diagnostics.filter((d) => d.includes("leaked"))).toHaveLength(1);
+		expect(result.diagnostics.join("\n")).not.toContain("s3cr3t-p");
+	});
+
+	it("D-12: an oauth.callbackUrl that is not a loopback http URI makes the entry invalid at load", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				remote: { url: "https://a.example/mcp", oauth: { callbackUrl: "https://example.com/cb" } },
+				malformed: { url: "https://b.example/mcp", oauth: { callbackUrl: "not a url" } },
+				loopback: { url: "https://c.example/mcp", oauth: { callbackUrl: "http://localhost:8123/oauth/cb" } },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.remote?.state).toBe("invalid");
+		expect(result.servers.malformed?.state).toBe("invalid");
+		expect(result.servers.loopback?.state).toBe("enabled");
+		expect(result.diagnostics).toHaveLength(2);
+	});
+
+	it("D-13: an oauth.authServerMetadataUrl that is not https or loopback http makes the entry invalid at load", () => {
+		const root = makeRoot();
+		const key = "authServerMetadataUrl";
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				cleartext: {
+					url: "https://a.example/mcp",
+					oauth: { [key]: "http://idp.example/.well-known/oauth-authorization-server" },
+				},
+				malformed: { url: "https://b.example/mcp", oauth: { [key]: "not a url" } },
+				secure: {
+					url: "https://c.example/mcp",
+					oauth: { [key]: "https://idp.example/.well-known/oauth-authorization-server" },
+				},
+				loopback: {
+					url: "https://d.example/mcp",
+					oauth: { [key]: "http://127.0.0.1:9000/.well-known/oauth-authorization-server" },
+				},
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.cleartext?.state).toBe("invalid");
+		expect(result.servers.malformed?.state).toBe("invalid");
+		expect(result.servers.secure?.state).toBe("enabled");
+		expect(result.servers.loopback?.state).toBe("enabled");
+		expect(result.diagnostics.filter((d) => d.includes("cleartext"))).toHaveLength(1);
+		expect(result.diagnostics.filter((d) => d.includes("malformed"))).toHaveLength(1);
+	});
+
 	it("keeps configHash stable under object key reordering", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
