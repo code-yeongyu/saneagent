@@ -301,17 +301,21 @@ describe("MCP OAuth registers the redirect URI it authorizes with (senpi#6327)",
 		expect(flow.clientInformation()?.client_id).toBe("dcr-staged");
 	});
 
-	it("/mcp auth-start after a background connect reuses the matching port-0 registration", async () => {
-		// Given: a background connect registered the placeholder that auth-start also sends.
+	it("/mcp auth-start after a background connect authorizes with its own loopback registration", async () => {
+		// Given: a background connect registered the port-0 placeholder.
 		const { fixture, deps } = await harness();
 		await backgroundConnect(deps);
 
-		// When: the paste flow starts.
+		// When: the paste flow starts; its redirect URI is a real listener (audit D-12), never the placeholder.
 		const url = new URL(await runAuthStart(deps));
 
-		// Then: no second registration, and the authorize request is accepted.
-		expect((await fixture.getLog()).registrations).toHaveLength(1);
-		expect(url.searchParams.get("redirect_uri")).toBe(PLACEHOLDER);
+		// Then: the authorize request names a client registered for that redirect URI, and is accepted.
+		const redirect = url.searchParams.get("redirect_uri");
+		expect(redirect).not.toBe(PLACEHOLDER);
+		const registration = (await fixture.getLog()).registrations.find(
+			(entry) => entry.clientId === url.searchParams.get("client_id"),
+		);
+		expect(registration?.redirectUris).toEqual([redirect]);
 		expect((await fetch(url, { redirect: "manual" })).status).toBe(302);
 	});
 });

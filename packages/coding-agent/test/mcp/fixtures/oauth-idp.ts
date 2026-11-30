@@ -69,6 +69,11 @@ async function handle(
 		refreshGate = undefined;
 		return writeReply(res, { status: 200 });
 	}
+	if (path.startsWith("/.well-known/") && state.options.noDiscovery) {
+		return writeReply(res, { status: 404, body: { error: "not_found", path } });
+	}
+	// The same document at a path no discovery probes, for a configured metadata URL.
+	if (path === "/as-metadata") return writeReply(res, state.authorizationServerMetadata("oauth"));
 	if (path.startsWith("/.well-known/oauth-protected-resource"))
 		return writeReply(res, state.protectedResourceMetadata(url.searchParams.get("resource") ?? undefined));
 	if (path.startsWith("/.well-known/oauth-authorization-server")) {
@@ -87,7 +92,7 @@ async function handle(
 			gate.entered.resolve();
 			await gate.release.promise;
 		}
-		return writeReply(res, state.token(params));
+		return writeReply(res, state.token(params, req.headers.authorization));
 	}
 	if (path === "/__log") return writeReply(res, { status: 200, body: logSnapshot(state) });
 	if (path === "/mcp") return handleMcp(req, res, state, mcpSessions);
@@ -116,7 +121,9 @@ async function handleMcp(
 	if (token === undefined || !state.isAccessTokenValid(token)) {
 		res.writeHead(401, {
 			"content-type": "application/json",
-			"www-authenticate": `Bearer resource_metadata="${state.baseUrl}/.well-known/oauth-protected-resource"`,
+			"www-authenticate": state.options.noDiscovery
+				? "Bearer"
+				: `Bearer resource_metadata="${state.baseUrl}/.well-known/oauth-protected-resource"`,
 		});
 		res.end(JSON.stringify({ error: "invalid_token" }));
 		return;
