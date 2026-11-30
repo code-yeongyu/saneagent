@@ -18,8 +18,15 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
-	/** `id:secret`: the token endpoint answers 401 invalid_client unless the request carries this client_secret_basic header. */
-	readonly clientSecret?: string;
+	/**
+	 * `--require-client-secret-basic=id:secret` or `--require-client-secret-post=id:secret`: the token endpoint answers
+	 * 401 invalid_client unless the client authenticates that way, and the metadata lists only that method.
+	 */
+	readonly clientSecret?: {
+		readonly method: "client_secret_basic" | "client_secret_post";
+		readonly id: string;
+		readonly secret: string;
+	};
 	/** `scopes_supported` in the protected resource metadata (omitted when unset). */
 	readonly prmScopes?: string[];
 	/** Replaces the authorization server metadata `scopes_supported`. */
@@ -44,11 +51,22 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
-		clientSecret: valueOf(argv, "--client-secret"),
+		clientSecret: parseClientSecret(argv),
 		prmScopes: valueOf(argv, "--prm-scopes")?.split(","),
 		asScopes: valueOf(argv, "--as-scopes")?.split(","),
 		noDiscovery: argv.includes("--no-discovery"),
 	};
+}
+
+function parseClientSecret(argv: string[]): IdpOptions["clientSecret"] {
+	for (const method of ["client_secret_basic", "client_secret_post"] as const) {
+		const prefix = `--require-${method.replaceAll("_", "-")}=`;
+		const value = argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+		if (value === undefined) continue;
+		const split = value.indexOf(":");
+		return { method, id: value.slice(0, split), secret: value.slice(split + 1) };
+	}
+	return undefined;
 }
 
 function valueOf(argv: string[], flag: string): string | undefined {

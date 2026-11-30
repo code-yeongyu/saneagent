@@ -2,6 +2,7 @@
 // Pure logic (no HTTP wiring) so oauth-idp.ts stays a thin router and the
 // refresh-race / reuse-detection behaviour is unit-inspectable.
 import { createHash, randomBytes } from "node:crypto";
+import { clientAuthAccepted, presentedClientAuth } from "./oauth-idp-client-auth.ts";
 import type { IdpOptions } from "./oauth-idp-options.ts";
 
 export interface ClientRegistration {
@@ -94,7 +95,10 @@ export class IdpState {
 			registration_endpoint: `${this.baseUrl}/register`,
 			response_types_supported: ["code"],
 			grant_types_supported: ["authorization_code", "refresh_token", "client_credentials"],
-			token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
+			token_endpoint_auth_methods_supported:
+				this.options.clientSecret === undefined
+					? ["none", "client_secret_post", "client_secret_basic"]
+					: [this.options.clientSecret.method],
 			scopes_supported: this.options.asScopes ?? ["mcp", "offline_access"],
 		};
 		if (!this.options.noS256) base.code_challenge_methods_supported = ["S256"];
@@ -174,17 +178,16 @@ export class IdpState {
 	token(params: URLSearchParams, authorization?: string): HttpReply {
 		this.tokenHits++;
 		const grantType = params.get("grant_type") ?? "";
-		const basic = authorization?.startsWith("Basic ") === true;
+		const clientAuth = presentedClientAuth(params, authorization);
 		this.log({
 			method: "POST",
 			path: "/token",
 			grantType,
 			resource: params.get("resource") ?? undefined,
-			...(basic ? { note: "client_secret_basic" } : {}),
+			...(clientAuth === undefined ? {} : { note: clientAuth }),
 		});
-		if (this.options.clientSecret !== undefined) {
-			const expected = `Basic ${Buffer.from(this.options.clientSecret).toString("base64")}`;
-			if (authorization !== expected) return { status: 401, body: { error: "invalid_client" } };
+		if (!clientAuthAccepted(this.options.clientSecret, params, authorization)) {
+			return { status: 401, body: { error: "invalid_client" } };
 		}
 		if (grantType === "authorization_code") return this.#authorizationCode(params);
 		if (grantType === "refresh_token") return this.#refreshToken(params);
