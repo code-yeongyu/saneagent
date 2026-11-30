@@ -14,7 +14,11 @@ import type { InputOrigin } from "../input-origin.ts";
 import type { LifecycleApi } from "../session-lifecycle-types.ts";
 import type { UploadRedaction, UploadRedactionOptions } from "../share/upload-redaction.ts";
 import type { ContextEvent } from "./context-event.ts";
-import type { ExtensionRpcRequestHandler } from "./rpc-context.ts";
+import type {
+	ExtensionRpcHandleOptions,
+	ExtensionRpcObserveScope,
+	ExtensionRpcRequestHandler,
+} from "./rpc-context.ts";
 
 export type { ContextEvent } from "./context-event.ts";
 
@@ -3427,11 +3431,12 @@ export interface ExtensionAPI {
 	 * Exchange structured extension-owned data with RPC clients.
 	 *
 	 * `emit` is fire-and-forget server -> client delivery. `handle` registers a
-	 * client -> extension request handler owned by this extension generation.
+	 * client -> extension request handler owned by this extension generation; `options.observe` also lets
+	 * `read_extension_state` reach it as a side-effect-free read (senpi#7107).
 	 */
 	rpc: {
 		emit(name: string, data: unknown): void;
-		handle(name: string, handler: ExtensionRpcRequestHandler): void;
+		handle(name: string, handler: ExtensionRpcRequestHandler, options?: ExtensionRpcHandleOptions): void;
 	};
 
 	/**
@@ -3455,7 +3460,12 @@ export interface ExtensionAPI {
 	readonly session: SessionControlActions;
 }
 
-export type { ExtensionRpcRequestContext, ExtensionRpcRequestHandler } from "./rpc-context.ts";
+export type {
+	ExtensionRpcHandleOptions,
+	ExtensionRpcObserveScope,
+	ExtensionRpcRequestContext,
+	ExtensionRpcRequestHandler,
+} from "./rpc-context.ts";
 
 // ============================================================================
 // Provider Registration Types
@@ -4145,6 +4155,8 @@ export interface Extension {
 	commands: Map<string, RegisteredCommand>;
 	/** Optional for compatibility with extension records created before RPC requests. */
 	rpcHandlers?: Map<string, ExtensionRpcRequestHandler>;
+	/** The handlers registered as observable reads, by name, with their scope (senpi#7107). */
+	rpcObserveScopes?: Map<string, ExtensionRpcObserveScope>;
 	flags: Map<string, ExtensionFlag>;
 	shortcuts: Map<KeyId, ExtensionShortcut>;
 	mcpServers: Map<string, RegisteredMcpServerDeclaration>;

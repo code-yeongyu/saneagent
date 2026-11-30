@@ -169,6 +169,7 @@ export const RPC_METHOD_CLASS = {
 	get_state: "observe",
 	get_snapshot: "observe",
 	get_entries: "observe",
+	read_extension_state: "observe",
 	get_messages: "observe",
 	get_tree: "observe",
 	get_fork_messages: "observe",
