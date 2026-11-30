@@ -78,7 +78,12 @@ it("the handler gets no request context even when the caller is the session's ow
 	const sessionId = await openLabelled(host, "a");
 
 	const asRequest = await host.send("owner", { type: "extension_request", sessionId, name: "probe.device" });
-	const asRead = await host.send("owner", { type: "read_extension_state", sessionId, name: "probe.device", observe: true });
+	const asRead = await host.send("owner", {
+		type: "read_extension_state",
+		sessionId,
+		name: "probe.device",
+		observe: true,
+	});
 
 	expect(responseData(asRequest).hasContext).toBe(true);
 	expect(responseData(asRead).hasContext).toBe(false);

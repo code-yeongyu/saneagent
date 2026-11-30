@@ -68,7 +68,8 @@ export async function readObservableExtensionState(
 	const [match, ...others] = matches;
 	if (match === undefined) throw new ObservableReadError("unknown_observable_request", name);
 	if (others.length > 0) throw new Error(`Multiple extension RPC request handlers registered: ${name}`);
-	if (match.scope === "session" && !request.sessionNamed) throw new ObservableReadError("ambiguous_observable_request", name);
+	if (match.scope === "session" && !request.sessionNamed)
+		throw new ObservableReadError("ambiguous_observable_request", name);
 	const result = await match.handler(request.data, undefined);
 	assertActive();
 	return result;

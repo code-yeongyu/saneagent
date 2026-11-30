@@ -1,9 +1,9 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "4075fa718eb3fc2c6a0b2336786361a810730aacbc27691a2adc35066ab9420d",
+	"methodClassesDigest": "4685ef21720f025ded06a05b230f845b63ba4676d648ea7b56416e6296b00248",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
-	"methodCount": 139,
+	"methodCount": 140,
 	"methods": [
 		{
 			"method": "abort",
@@ -870,6 +870,17 @@
 			"sample": {
 				"type": "prompt",
 				"message": "Sample prompt."
+			}
+		},
+		{
+			"method": "read_extension_state",
+			"class": "observe",
+			"sampleClass": "observe",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_extension_state",
+				"name": "rpc-inbound-sample",
+				"observe": true
 			}
 		},
 		{

@@ -1248,7 +1248,10 @@ export class RpcClient {
 	 * Read an extension's observable state without attaching (senpi#7107). Without `sessionId` the host's oldest loaded
 	 * session answers, and only a handler registered with `observe: "device"` may.
 	 */
-	async readExtensionState<T = unknown>(name: string, options: { data?: unknown; sessionId?: string } = {}): Promise<T> {
+	async readExtensionState<T = unknown>(
+		name: string,
+		options: { data?: unknown; sessionId?: string } = {},
+	): Promise<T> {
 		const response = await this.send({
 			type: "read_extension_state",
 			name,
