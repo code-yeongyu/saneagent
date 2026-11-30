@@ -63,7 +63,7 @@ async function createLatchedNarrowHarness(): Promise<{
 	});
 	const timestamp = Date.now() - 1_000;
 	harness.sessionManager.appendMessage({ role: "user", content: "old work", timestamp });
-	const first = harness.sessionManager.getEntries()[0];
+	const first = (await harness.sessionManager.getEntries())[0];
 	if (!first) throw new Error("Expected a seeded entry");
 	harness.sessionManager.appendCompaction("prior summary", first.id, 19_000);
 	harness.sessionManager.appendMessage({ role: "user", content: "x".repeat(80_000), timestamp });
@@ -76,7 +76,7 @@ async function createLatchedNarrowHarness(): Promise<{
 		usage: createUsage(19_500),
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const liveAssistant = harness.session.agent.state.messages.at(-1);
 	if (liveAssistant?.role !== "assistant") throw new Error("Expected the live assistant response");
 	await privateMethod(harness.session, "_checkCompaction")(liveAssistant, true);
@@ -109,7 +109,7 @@ async function createUsageDrivenLatchHarness(): Promise<{ harness: Harness; atte
 	});
 	const timestamp = Date.now() - 1_000;
 	harness.sessionManager.appendMessage({ role: "user", content: "old work", timestamp });
-	const first = harness.sessionManager.getEntries()[0];
+	const first = (await harness.sessionManager.getEntries())[0];
 	if (!first) throw new Error("Expected a seeded entry");
 	harness.sessionManager.appendCompaction("prior summary", first.id, 19_000);
 	harness.sessionManager.appendMessage({ role: "user", content: "small follow-up", timestamp });
@@ -122,7 +122,7 @@ async function createUsageDrivenLatchHarness(): Promise<{ harness: Harness; atte
 		usage: createUsage(19_500),
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const liveAssistant = harness.session.agent.state.messages.at(-1);
 	if (liveAssistant?.role !== "assistant") throw new Error("Expected the live assistant response");
 	await privateMethod(harness.session, "_checkCompaction")(liveAssistant, true);
