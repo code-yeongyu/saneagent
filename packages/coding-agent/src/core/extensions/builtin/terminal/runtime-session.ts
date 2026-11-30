@@ -2,6 +2,7 @@ import type {
 	TerminalScreen,
 	TerminalScreenSnapshot,
 	TerminalSession,
+	TerminalSessionDependencies,
 	TerminalSessionExit,
 	TerminalSessionOptions,
 } from "@earendil-works/pi-pty";
@@ -15,6 +16,7 @@ const pty = await loadPty();
 export interface TerminalRuntimeOptions extends TerminalSessionOptions {
 	readonly scrollback?: number;
 	readonly redactSecretsInOutput?: boolean;
+	readonly onTreeKillFallback?: TerminalSessionDependencies["onTreeKillFallback"];
 }
 
 export interface DeltaRead {
@@ -70,7 +72,10 @@ export class TerminalRuntimeSession {
 			rows: options.rows,
 			scrollback: options.scrollback ?? DEFAULT_SCROLLBACK,
 		});
-		this.session = new pty.TerminalSession(options);
+		this.session = new pty.TerminalSession(
+			options,
+			options.onTreeKillFallback === undefined ? {} : { onTreeKillFallback: options.onTreeKillFallback },
+		);
 		this.unsubscribeData = this.session.onData((chunk) => {
 			const text = this.decoder.decode(chunk, { stream: true });
 			this.ingest(this.redactor ? this.redactor.push(text) : text);

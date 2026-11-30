@@ -74,6 +74,10 @@ async function handle(
 	}
 	// The same document at a path no discovery probes, for a configured metadata URL.
 	if (path === "/as-metadata") return writeReply(res, state.authorizationServerMetadata("oauth"));
+	if (path === "/__access/revoke") {
+		state.revokeAccessTokens();
+		return writeReply(res, { status: 200 });
+	}
 	if (path.startsWith("/.well-known/oauth-protected-resource"))
 		return writeReply(res, state.protectedResourceMetadata(url.searchParams.get("resource") ?? undefined));
 	if (path.startsWith("/.well-known/oauth-authorization-server")) {

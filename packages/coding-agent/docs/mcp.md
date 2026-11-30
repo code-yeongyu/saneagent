@@ -591,7 +591,16 @@ schema validation and compatibility conversion.
   complete authorization URL stays in the transcript if the browser cannot
   open, so you can open it manually. Tokens persist under `<agentDir>` with
   `0600` permissions and refresh automatically (single-flight across
-  processes).
+  processes, also when a server answers 401). A token is refreshed a tenth of
+  its lifetime before it expires (at most one minute; 30 s for tokens saved by
+  older versions). A refused refresh token signs you out but keeps the
+  registered client; a refused client is registered again at the next sign-in;
+  any other refusal asks for `/mcp auth` and shows the server's error. Every
+  request to the authorization server gives up after 15 s.
+- The loopback callback ignores answers that do not carry the sign-in's state
+  (the sign-in keeps waiting). When you refuse the sign-in in the browser, the
+  server's `error` and `error_description` are shown. The code is always
+  redeemed at the authorization server the sign-in started with.
 - **OAuth (headless)**: `flow:"client_credentials"` for machine-to-machine, or
   `/mcp auth-start <name>` to obtain an authorization URL. Its redirect URI is
   a real loopback listener: a browser on this machine completes the sign-in on
