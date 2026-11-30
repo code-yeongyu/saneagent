@@ -1,6 +1,7 @@
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { runAuthComplete, runAuthStart } from "../../src/core/extensions/builtin/mcp/auth/commands-auth.ts";
+import { McpService } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { agentDir, cleanups, followAuthorize, idp, makeHarness } from "./fixtures/oauth-headless-harness.ts";
 
 afterEach(async () => {
@@ -76,5 +77,24 @@ describe("mcp auth-start loopback listener (audit D-12)", () => {
 		const harness = makeHarness(await agentDir(), fixture.mcpUrl, { oauth });
 		await expect(runAuthStart(harness.deps)).rejects.toMatchObject({ name: "OAuthFlowError", terminal: true });
 		expect((await fixture.getLog()).registerHits).toBe(0);
+	});
+
+	it("closes a pending listener when the service that holds the sign-in is disposed", async () => {
+		const fixture = await idp();
+		const service = new McpService();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const redirect = redirectOf(await runAuthStart({ ...harness.deps, pending: service.getPendingAuth() }));
+		await service.dispose("quit");
+		expect(service.getPendingAuth().size).toBe(0);
+		await expect(fetch(redirect, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
+	});
+
+	it("closes the earlier listener when a second auth-start replaces it", async () => {
+		const fixture = await idp();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const first = redirectOf(await runAuthStart(harness.deps));
+		const second = redirectOf(await runAuthStart(harness.deps));
+		expect(second.port).not.toBe(first.port);
+		await expect(fetch(first, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
 	});
 });

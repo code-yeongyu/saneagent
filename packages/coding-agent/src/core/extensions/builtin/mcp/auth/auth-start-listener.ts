@@ -57,3 +57,10 @@ export async function closeListener(provider: McpOAuthProvider | undefined): Pro
 	pendingListeners.delete(provider);
 	await channel?.close();
 }
+
+/** Ends every pending sign-in of a disposed service: its listeners close now, not at the 5-minute timeout. */
+export async function closePendingAuth(pending: Map<string, McpOAuthProvider>): Promise<void> {
+	const providers = [...pending.values()];
+	pending.clear();
+	await Promise.all(providers.map((provider) => closeListener(provider)));
+}

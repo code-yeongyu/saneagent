@@ -10,6 +10,7 @@ import {
 	resetToolSearchServiceForTests,
 	ToolSearchService,
 } from "../tool-search/service.ts";
+import { closePendingAuth } from "./auth/auth-start-listener.ts";
 import { mcpCredentialIdentity } from "./auth/catalog-identity.ts";
 import { resolveAuthMode } from "./auth/context.ts";
 import { cachedCatalogNeedsRefresh, type McpCatalogCacheFile, readMcpCatalogCache } from "./catalog-cache.ts";
@@ -690,7 +691,7 @@ export class McpService {
 		this.#config = null;
 		this.#elicitationUiProvider = undefined;
 		this.#mcpInstructions = "";
-		this.#pendingAuth.clear();
+		await closePendingAuth(this.#pendingAuth);
 		this.#interactiveAuthServers.clear();
 		this.#promptCommandNames.clear();
 		this.#registrationListeners.clear();
