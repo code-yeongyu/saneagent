@@ -4659,6 +4659,10 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/discovery.ts#LOOPBACK_HOSTS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-errors.ts#TERMINAL_KINDS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4948,6 +4952,10 @@
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkProtocol": {
+			"class": "per-copy-safe",
+			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkResourceDiscovery": {
 			"class": "per-copy-safe",
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
 		},
