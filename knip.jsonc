@@ -60,7 +60,6 @@
       ".agents/skills/senpi-qa/scripts/scenarios/goal-policy-rejection-fixture.ts": ["default"],
       // used outside this workspace's knip project: scenarios/fused-equivalence and scenarios/live-session case support
       // import it (retiring the export broke the fused-equivalence recorder)
-      ".agents/skills/senpi-qa/scripts/lib/common.mjs": ["readJsonl"],
       // pre-existing at origin main aceb1cc1d9: unused exports hierarchy
       "packages/agent/src/harness/utils/read-folders/compose.ts": ["hierarchy"],
       // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_PARSE_BUDGET_MS
