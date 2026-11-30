@@ -104,7 +104,7 @@ it("#given a compact open cancelled while it ran, whose route retirement fails a
 	expect(retired).toHaveBeenCalled();
 	const answers = await answersUnder(peer, "open-1");
 	expect(answers.map((record) => record.code ?? record.errorCode)).toEqual(["attempt_cancelled"]);
-}, 120_000);
+});
 
 it("#given the same open whose baseline the connection did not take #then the answer it handed over is written the ordinary way and is its one answer, #and the retirement is attempted once", async () => {
 	vi.stubEnv("SENPI_ENGINE_SOCKET_COMPACT_UPDATES", "1");
@@ -121,7 +121,7 @@ it("#given the same open whose baseline the connection did not take #then the an
 	expect(answers).toHaveLength(1);
 	expect(answers.map((record) => record.code ?? record.errorCode)).toEqual(["attempt_cancelled"]);
 	expect(retired).toHaveBeenCalledTimes(1);
-}, 120_000);
+});
 
 describe("an answer handed to an admission baseline, at the writer", () => {
 	it("#given a handler that hands its answer to a baseline the connection took, and then throws #then the connection receives that one answer", async () => {
@@ -136,7 +136,7 @@ describe("an answer handed to an admission baseline, at the writer", () => {
 		expect(await answersUnder(peer, "r1")).toEqual([
 			expect.objectContaining({ command: "list_sessions", success: true }),
 		]);
-	}, 120_000);
+	});
 
 	it("#given a baseline the connection did not take, an empty view #then the answer handed to it is written the ordinary way, and the throw gets no second answer", async () => {
 		await using host = await statusHost();
@@ -150,7 +150,7 @@ describe("an answer handed to an admission baseline, at the writer", () => {
 		expect(await answersUnder(peer, "r1")).toEqual([
 			expect.objectContaining({ command: "list_sessions", success: true }),
 		]);
-	}, 120_000);
+	});
 
 	it("#given a handler that ends its baseline with nothing to write, and then throws #then the throw gets the host's one answer", async () => {
 		await using host = await statusHost();
@@ -162,7 +162,7 @@ describe("an answer handed to an admission baseline, at the writer", () => {
 		);
 
 		expect(await answersUnder(peer, "r1")).toEqual([expect.objectContaining({ success: false })]);
-	}, 120_000);
+	});
 
 	it("#given a connection that has no queue #then a baseline for it is not taken, #and the answer handed to it is not noted", async () => {
 		await using host = await statusHost();
@@ -181,5 +181,5 @@ describe("an answer handed to an admission baseline, at the writer", () => {
 		expect(reply.taken).toBe(false);
 		expect(watch.answered()).toBe(false);
 		watch.done();
-	}, 120_000);
+	});
 });

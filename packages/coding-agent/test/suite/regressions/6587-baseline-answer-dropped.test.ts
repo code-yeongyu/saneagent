@@ -193,7 +193,7 @@ describe("through the real handlers, when the queue does not take their baseline
 		});
 
 		expect(answers).toEqual([expect.objectContaining({ command: "open_session", success: true, admissionId: "a1" })]);
-	}, 120_000);
+	});
 
 	it("#given a compact subscribe_sessions #then the connection receives its answer, once", async () => {
 		await using host = await statusHost();
@@ -204,7 +204,7 @@ describe("through the real handlers, when the queue does not take their baseline
 		expect(answers).toEqual([
 			expect.objectContaining({ command: "subscribe_sessions", success: true, admissionId: "s1" }),
 		]);
-	}, 120_000);
+	});
 
 	it("#given a reset_stream of a session the connection opened #then the connection receives its answer, once", async () => {
 		await using host = await statusHost();
@@ -215,7 +215,7 @@ describe("through the real handlers, when the queue does not take their baseline
 		const answers = await answersWhenRefused({ id: "reset-1", type: "reset_stream", sessionId, admissionId: "a0" });
 
 		expect(answers).toEqual([expect.objectContaining({ command: "reset_stream", success: true, admissionId: "a0" })]);
-	}, 120_000);
+	});
 });
 
 describe("a baseline the queue took and that is handed no answer (senpi#6573 review)", () => {
@@ -252,5 +252,5 @@ describe("a baseline the queue took and that is handed no answer (senpi#6573 rev
 			// A host whose queue is held behind a baseline cannot be disposed: end it whatever this row found.
 			for (const reply of made.mock.results) if (reply.type === "return") reply.value.hand(undefined);
 		}
-	}, 120_000);
+	});
 });
