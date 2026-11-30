@@ -1,4 +1,8 @@
-import type { OAuthClientProvider, OAuthDiscoveryState, OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
+import type {
+	OAuthClientProvider,
+	OAuthDiscoveryState,
+	OAuthServerInfo,
+} from "@modelcontextprotocol/sdk/client/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import { isInvalidGrant, OAuthFlowError } from "./oauth-errors.ts";

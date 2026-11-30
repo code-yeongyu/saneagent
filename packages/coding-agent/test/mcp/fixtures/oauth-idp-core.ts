@@ -208,7 +208,13 @@ export class IdpState {
 		record.used = true;
 		return {
 			status: 200,
-			body: this.#issueTokens(newFamily(), record.scope, params.get("resource") ?? undefined, undefined, record.clientId),
+			body: this.#issueTokens(
+				newFamily(),
+				record.scope,
+				params.get("resource") ?? undefined,
+				undefined,
+				record.clientId,
+			),
 		};
 	}
 
@@ -223,7 +229,10 @@ export class IdpState {
 			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token revoked" } };
 		}
 		if (this.options.strictRedirectUris && params.get("client_id") !== record.clientId) {
-			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token issued to another client" } };
+			return {
+				status: 400,
+				body: { error: "invalid_grant", error_description: "refresh token issued to another client" },
+			};
 		}
 		if (record.used) {
 			// Reuse of a rotated refresh token => the whole family is compromised.
