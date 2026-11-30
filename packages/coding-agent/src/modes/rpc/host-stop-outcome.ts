@@ -1,11 +1,5 @@
 import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
-import {
-	HOST_EXIT_OK,
-	HOST_EXIT_REFUSED,
-	HOST_PROBE_TIMEOUT_MS,
-	type HostOutcome,
-	refusal,
-} from "./host-outcome.ts";
+import { HOST_EXIT_OK, HOST_EXIT_REFUSED, HOST_PROBE_TIMEOUT_MS, type HostOutcome, refusal } from "./host-outcome.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
 import type { HostRequest, HostTarget } from "./host-runner.ts";
 import { readSessionCounts } from "./host-status.ts";

@@ -29,7 +29,7 @@ it("refuses an attached generation with exit 3, then drains its detached session
 	} finally {
 		socket.destroy();
 	}
-}, 180_000);
+});
 
 it("omits exited without wait and rejects an incomplete conditional command as usage", async () => {
 	const qa = await hostCliSandbox("6819-nowait");
@@ -41,4 +41,4 @@ it("omits exited without wait and rejects an incomplete conditional command as u
 	const result = await runHostCli(qa, ["stop", "--drain", "--instance", owner.instanceId, "--if-idle"]);
 	expect(result.exitCode, result.stderr).toBe(0);
 	expect(onlyJsonLine(result)).toEqual({ action: "drained", ...owner });
-}, 180_000);
+});
