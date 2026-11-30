@@ -1,5 +1,6 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import { answerUrlElicitationRequired } from "./elicitation-url-required.ts";
 import { isModernMcpClient } from "./modern/request.ts";
 import { callModernTool, listModernTools } from "./modern/tools.ts";
 import { loadMcpSdkTypes } from "./sdk.lazy.ts";
@@ -25,8 +26,14 @@ export async function callMcpToolRequest(
 	outputSchema: McpJsonSchema | undefined,
 	options?: RequestOptions,
 ): Promise<McpToolResult> {
-	if (!isModernMcpClient(client)) return callLegacyTool(client, params, options);
-	return callModernTool(client, params, outputSchema, options);
+	if (isModernMcpClient(client)) return callModernTool(client, params, outputSchema, options);
+	try {
+		return await callLegacyTool(client, params, options);
+	} catch (error) {
+		const answered = await answerUrlElicitationRequired(client, error);
+		if (answered === undefined) throw error;
+		return answered;
+	}
 }
 
 // The SDK checks maxTotalTimeout only when progress arrives, so a call that keeps reporting would outlive
