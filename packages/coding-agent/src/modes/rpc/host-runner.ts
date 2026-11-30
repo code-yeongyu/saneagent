@@ -89,6 +89,8 @@ export type HostRequest =
 			readonly target: HostTarget;
 			readonly drain: boolean;
 			readonly force: boolean;
+			/** An owner's stop: no stall wait for the child (senpi#7811). */
+			readonly immediate?: boolean;
 			readonly expectedGeneration?: HostStopGeneration;
 			/** With `drain`: the generation to drain, by instance id (senpi#3653). */
 			readonly instanceId?: string;
@@ -198,6 +200,7 @@ async function ensureOutcome(
 			socket: target.socket,
 			...(error.detail !== undefined && { detail: error.detail }),
 			...(error.holder !== undefined && { holder: error.holder }),
+			...(error.retryAfterMs !== undefined && { retry_after_ms: error.retryAfterMs }),
 		});
 	}
 	const host = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS).finally(ensured.release);
@@ -259,7 +262,7 @@ function identityRefusal(
 }
 
 async function stopOutcome(request: Extract<HostRequest, { action: "stop" }>): Promise<HostOutcome> {
-	const { target, drain, force, instanceId, waitMs } = request;
+	const { target, drain, force, immediate, instanceId, waitMs } = request;
 	if (request.expectedGeneration !== undefined) {
 		const stale = await staleStopGeneration(target.socket, target.agentDir, request.expectedGeneration);
 		if (stale !== undefined) return refusal("refuse", undefined, { reason: stale.reason, socket: target.socket });
@@ -279,6 +282,7 @@ async function stopOutcome(request: Extract<HostRequest, { action: "stop" }>): P
 		agentDir: target.agentDir,
 		drain,
 		force,
+		...(immediate === true && { immediate }),
 		...(request.expectedGeneration !== undefined && { expectedGeneration: request.expectedGeneration }),
 		...(instanceId !== undefined && { instanceId }),
 		...(waitMs !== undefined && { waitMs }),
