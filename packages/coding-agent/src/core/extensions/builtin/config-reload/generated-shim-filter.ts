@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { generatedShimTarget } from "../../../generated-shim-banner.ts";
-import { globalDefaultExtensionIds } from "../index.ts";
+import { globalDefaultExtensionIds } from "../global-default-extension-ids.ts";
 
 function isInsideExtensionsDirectory(path: string, agentDir: string): boolean {
 	return resolve(dirname(path)) === resolve(agentDir, "extensions");
