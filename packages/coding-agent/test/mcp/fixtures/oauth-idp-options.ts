@@ -33,6 +33,10 @@ export interface IdpOptions {
 	readonly asScopes?: string[];
 	/** No discovery documents: every /.well-known path answers 404 and the 401 names no resource metadata. */
 	readonly noDiscovery: boolean;
+	/** `--token-error=<code>[:status]`: every refresh-token request is refused with this OAuth error (default status 400). */
+	readonly tokenError?: { readonly code: string; readonly status: number };
+	/** `--no-expires-in`: token responses carry no `expires_in`, so only a 401 shows a token is no longer valid. */
+	readonly noExpiresIn: boolean;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -55,6 +59,8 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		prmScopes: valueOf(argv, "--prm-scopes")?.split(","),
 		asScopes: valueOf(argv, "--as-scopes")?.split(","),
 		noDiscovery: argv.includes("--no-discovery"),
+		tokenError: parseTokenError(argv),
+		noExpiresIn: argv.includes("--no-expires-in"),
 	};
 }
 
@@ -72,6 +78,14 @@ function parseClientSecret(argv: string[]): IdpOptions["clientSecret"] {
 function valueOf(argv: string[], flag: string): string | undefined {
 	const index = argv.indexOf(flag);
 	return index < 0 ? undefined : argv[index + 1];
+}
+
+function parseTokenError(argv: string[]): IdpOptions["tokenError"] {
+	const flag = argv.find((arg) => arg.startsWith("--token-error="));
+	if (flag === undefined) return undefined;
+	const [code, status] = flag.slice("--token-error=".length).split(":");
+	if (code === undefined || code.length === 0) throw new Error(`--token-error needs a code, got ${flag}`);
+	return { code, status: status === undefined ? 400 : Number.parseInt(status, 10) };
 }
 
 function parseIssMode(argv: string[]): IdpOptions["iss"] {
