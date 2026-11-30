@@ -45,7 +45,7 @@ it("disables TTSR from settings alone and re-enables it on session reload", asyn
 			]);
 			await session.prompt("edit the second file");
 
-			expectTtsrActivation(sessionManager.getEntries(), {
+			expectTtsrActivation(await sessionManager.getEntries(), {
 				owner: "fabricated-unavailable-tool-call",
 				rules: ["fabricated-unavailable-tool-call"],
 				remediation: "nudge",
