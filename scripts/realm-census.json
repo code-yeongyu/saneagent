@@ -4799,6 +4799,10 @@
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts#serverErrors": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by error data objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/consent-queue.ts#queues": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
@@ -4822,6 +4826,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#capableMethods": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernOperationPrivacy": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts#modernDispatchGuard": {
 			"class": "constant",
