@@ -77,6 +77,8 @@ export function readWorkCustody(value: unknown): WorkCustodyRecord | undefined {
  * its ticket's admission. The journal is not touched: closing records are written as before, and restore to this.
  */
 export function closedCustody(record: WorkCustodyRecord): WorkCustodyRecord {
+	// A held external delivery is not finished: its sender's payload is replayed from it (senpi#7513).
+	if (record.state === "held" && record.external !== undefined) return record;
 	const { id, key, kind, state, ticketId, noticeId } = record;
 	return {
 		id,

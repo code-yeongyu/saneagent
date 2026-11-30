@@ -55,6 +55,8 @@ export class SessionWorkObligations implements WorkObligations {
 	private readonly openTickets = new Map<DeliveryTicketId, string>();
 	/** Tickets whose custody closed: all that admission and the ticket transitions read of a closed record. */
 	private readonly closedTickets: EntryIdSet;
+	/** Held external deliveries stay whole: their payload is owed to the sender until a resume takes it (senpi#7513). */
+	private readonly heldExternalRecords = new Map<string, WorkCustodyRecord>();
 	private readonly unpersisted = new Map<string, WorkCustodyRecord>();
 	private readonly delivering = new Set<DeliveryTicketId>();
 	/** Engine delivery custody a send opened in this process and has not queued yet (senpi#6810). */
@@ -82,12 +84,13 @@ export class SessionWorkObligations implements WorkObligations {
 	}
 
 	get heldExternal(): readonly WorkCustodyRecord[] {
-		return [...this.records.values()].filter((record) => record.external && record.state === "held");
+		return [...this.heldExternalRecords.values()];
 	}
 
 	externalTicket(ticket: string): WorkCustodyRecord | undefined {
-		const record = this.records.get(ticket);
-		return record?.external && custodyIsOpen(record) ? record : undefined;
+		const id = this.openTickets.get(ticket);
+		const record = id === undefined ? undefined : this.openRecords.get(id);
+		return record?.external ? record : undefined;
 	}
 
 	get persisted(): boolean {
@@ -303,6 +306,8 @@ export class SessionWorkObligations implements WorkObligations {
 
 	/** Open custody stays whole; of a closed record only its ticket stays, and one without a ticket leaves. */
 	private keep(record: WorkCustodyRecord): void {
+		if (record.external !== undefined && record.state === "held") this.heldExternalRecords.set(record.id, record);
+		else this.heldExternalRecords.delete(record.id);
 		if (custodyIsOpen(record)) {
 			this.openRecords.set(record.id, record);
 			if (record.ticketId !== undefined) {
