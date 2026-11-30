@@ -8203,6 +8203,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/interactive/session-control-commands.ts#TUI_CONTROL_COMMANDS_WITHOUT_PRESENTER": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/interactive/session-control-rpc-commands.ts#TUI_RPC_COMMANDS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
