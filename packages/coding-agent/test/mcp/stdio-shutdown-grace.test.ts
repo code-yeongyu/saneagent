@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, watch, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { normalizeServer } from "../../src/core/extensions/builtin/mcp/config.ts";
@@ -14,6 +14,7 @@ import {
 	shutdownMcpTransport,
 } from "../../src/core/extensions/builtin/mcp/transport.ts";
 import { assertProcessDead, stdioFixtureCommand } from "./fixtures/spawn-fixture.ts";
+import { driveVirtualClockUntil, whenFile } from "./fixtures/virtual-clock.ts";
 
 // D-30 (MCP conformance): spec 2026-07-28 basic/transports/stdio Shutdown - close stdin, wait for the server
 // to exit, then SIGTERM, then SIGKILL. The client clock is virtual; the fixture is gated by files only.
@@ -82,42 +83,12 @@ const VIRTUAL_TIMERS: Parameters<typeof vi.useFakeTimers>[0] = {
 	toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"],
 };
 
-/**
- * Advances the virtual clock in small steps, yielding one real event-loop turn per step so process discovery
- * and exit events (real I/O between the stages) can land, until `promise` settles.
- */
-async function drive<T>(promise: Promise<T>): Promise<T> {
-	let settled = false;
-	const result = promise.finally(() => {
-		settled = true;
-	});
-	for (let step = 0; !settled && step < 2_000; step++) {
-		await vi.advanceTimersByTimeAsync(25);
-		await new Promise<void>((resolve) => setImmediate(resolve));
-	}
-	return result;
-}
-
-/** Resolves when `path` exists; driven by the filesystem, not by timers. */
-function waitForFile(path: string): Promise<void> {
-	return new Promise((resolve) => {
-		const watcher = watch(dirname(path), (_event, name) => {
-			if (name !== basename(path) || !existsSync(path)) return;
-			watcher.close();
-			resolve();
-		});
-		if (!existsSync(path)) return;
-		watcher.close();
-		resolve();
-	});
-}
-
 describe("stdio shutdown grace (D-30)", () => {
 	it("lets the server finish its end-of-input cleanup before any signal", async () => {
 		const { connection, pid, files } = await startServer();
 		vi.useFakeTimers(VIRTUAL_TIMERS);
 		const shutdown = shutdownMcpTransport(connection);
-		await waitForFile(files.eof);
+		await whenFile(files.eof);
 		await vi.advanceTimersByTimeAsync(400);
 		await settleChildProcessWork();
 		writeFileSync(files.gate, "open\n");
@@ -133,12 +104,12 @@ describe("stdio shutdown grace (D-30)", () => {
 		const { connection, pid, files } = await startServer(["--ignore-sigterm"]);
 		vi.useFakeTimers(VIRTUAL_TIMERS);
 		const shutdown = shutdownMcpTransport(connection);
-		await waitForFile(files.eof);
+		await whenFile(files.eof);
 		await vi.advanceTimersByTimeAsync(1_900);
 		expect(existsSync(files.sigterm)).toBe(false);
 		await vi.advanceTimersByTimeAsync(100);
-		await waitForFile(files.sigterm);
-		await drive(shutdown);
+		await whenFile(files.sigterm);
+		await driveVirtualClockUntil(shutdown);
 		vi.useRealTimers();
 
 		expect(existsSync(files.done)).toBe(false);
@@ -149,10 +120,10 @@ describe("stdio shutdown grace (D-30)", () => {
 		const { connection, pid, files } = await startServer();
 		vi.useFakeTimers(VIRTUAL_TIMERS);
 		const shutdown = shutdownMcpTransport(connection, { mode: "exit" });
-		await waitForFile(files.eof);
+		await whenFile(files.eof);
 		await vi.advanceTimersByTimeAsync(100);
-		await waitForFile(files.sigterm);
-		await drive(shutdown);
+		await whenFile(files.sigterm);
+		await driveVirtualClockUntil(shutdown);
 		vi.useRealTimers();
 
 		expect(existsSync(files.done)).toBe(false);

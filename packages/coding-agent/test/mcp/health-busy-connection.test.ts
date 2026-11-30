@@ -13,6 +13,7 @@ import {
 	textContent,
 } from "./fixtures/register-call.ts";
 import { cleanupRoots, setConfig, stdioServer, waitForCondition } from "./fixtures/service-lifecycle.ts";
+import { whenFile } from "./fixtures/virtual-clock.ts";
 
 // D-33 (MCP conformance): the legacy pre-call probe must never tear down a connection that is busy or merely
 // slow to answer a ping. Ping is optional client behaviour (2025-11-25); the client clock is virtual.
@@ -33,19 +34,6 @@ afterEach(async () => {
 
 function readNumberFile(path: string): number {
 	return existsSync(path) ? Number(readFileSync(path, "utf8").trim()) : 0;
-}
-
-/** Moves the virtual clock in small steps, with a real I/O turn per step, until `promise` settles. */
-async function drive<T>(promise: Promise<T>, maxMs: number): Promise<void> {
-	let settled = false;
-	const settle = () => {
-		settled = true;
-	};
-	void promise.then(settle, settle);
-	for (let elapsed = 0; elapsed < maxMs && !settled; elapsed += 100) {
-		await vi.advanceTimersByTimeAsync(100);
-		for (let turn = 0; turn < 3; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
-	}
 }
 
 type FixtureFiles = { pid: string; gate: string; calls: string; pings: string };
@@ -94,7 +82,11 @@ describe("legacy pre-call probe on a busy or slow server (D-33)", () => {
 		vi.useFakeTimers(VIRTUAL_TIMERS);
 		vi.setSystemTime(Date.now() + 31_000);
 		const second = fixture.call("later");
-		await drive(second, 3_000);
+		// Long enough for an unanswered probe to time out (2 s), whatever the busy server does meanwhile.
+		for (let step = 0; step < 30; step++) {
+			await vi.advanceTimersByTimeAsync(100);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+		}
 		vi.useRealTimers();
 		writeFileSync(fixture.files.gate, "open\n");
 
@@ -109,10 +101,13 @@ describe("legacy pre-call probe on a busy or slow server (D-33)", () => {
 	it("sends the call when an idle server leaves the probe unanswered", async () => {
 		const fixture = await attachFixture("drop-ping", () => ["--drop-ping"]);
 		const pid = readNumberFile(fixture.files.pid);
+		const pingsBefore = readNumberFile(fixture.files.pings);
 		vi.useFakeTimers(VIRTUAL_TIMERS);
 		vi.setSystemTime(Date.now() + 31_000);
 		const call = fixture.call("after-silence");
-		await drive(call, 10_000);
+		// Virtual time moves only for the probe: once the server holds the ping, exactly its 2 s timeout passes.
+		await whenFile(fixture.files.pings, (text) => Number(text.trim()) > pingsBefore);
+		await vi.advanceTimersByTimeAsync(2_000);
 		vi.useRealTimers();
 
 		expect(textContent(await call)).toBe("fixture tool_1 value=after-silence mode=alpha");

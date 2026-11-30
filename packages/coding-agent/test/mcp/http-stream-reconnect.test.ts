@@ -10,6 +10,7 @@ import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
 import { isMcpSdkReconnectExhausted } from "../../src/core/extensions/builtin/mcp/sdk.lazy.ts";
 import { waitForCondition } from "./fixtures/service-lifecycle.ts";
 import { spawnHttpFixture } from "./fixtures/spawn-fixture.ts";
+import { driveVirtualClockUntil, whenFile } from "./fixtures/virtual-clock.ts";
 
 // D-32 (MCP conformance): the legacy server-to-client GET stream must survive a short outage, and a
 // stream the SDK gave up on must hand the connection to reconnect (spec streamable-http resumability).
@@ -52,22 +53,22 @@ async function connectThroughOutage(failures: number) {
 		previous?.(error);
 	};
 	const gets = () => (existsSync(getLog) ? readFileSync(getLog, "utf8").split("\n").filter(Boolean) : []);
-	return { connection, errors, gets };
-}
-
-/** Advances the client's virtual clock with a real I/O turn per step until `done()` or 60 virtual seconds. */
-async function driveBackoff(done: () => boolean): Promise<void> {
-	for (let elapsed = 0; elapsed < 60_000 && !done(); elapsed += 100) {
-		await vi.advanceTimersByTimeAsync(100);
-		for (let turn = 0; turn < 3; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
-	}
+	const reopened = whenFile(getLog, (text) => text.split("\n").filter((line) => line === "open").length >= 2);
+	const degraded = new Promise<void>((resolve) => {
+		const off = connection.onStateChange(({ state }) => {
+			if (state !== "degraded") return;
+			off();
+			resolve();
+		});
+	});
+	return { connection, errors, gets, reopened, degraded };
 }
 
 describe("legacy notification stream reconnects (D-32)", () => {
 	it("reopens the stream after three failed attempts and delivers list_changed", async () => {
-		const { connection, gets } = await connectThroughOutage(3);
+		const { connection, gets, reopened } = await connectThroughOutage(3);
 		vi.useFakeTimers(VIRTUAL_TIMERS);
-		await driveBackoff(() => gets().filter((line) => line === "open").length >= 2);
+		await driveVirtualClockUntil(reopened);
 		vi.useRealTimers();
 		expect(gets()).toEqual(["open", "fail", "fail", "fail", "open"]);
 
@@ -81,9 +82,9 @@ describe("legacy notification stream reconnects (D-32)", () => {
 	});
 
 	it("degrades the connection once the SDK gives up reopening the stream", async () => {
-		const { connection, errors } = await connectThroughOutage(99);
+		const { connection, errors, degraded } = await connectThroughOutage(99);
 		vi.useFakeTimers(VIRTUAL_TIMERS);
-		await driveBackoff(() => connection.state !== "connected");
+		await driveVirtualClockUntil(degraded);
 		vi.useRealTimers();
 
 		expect(connection.state).toBe("degraded");
