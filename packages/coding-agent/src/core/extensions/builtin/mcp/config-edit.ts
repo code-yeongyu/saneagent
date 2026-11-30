@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "../../../../config.ts";
-import { assertLoadableMcpConfig, McpConfigValidationError } from "./config.ts";
+import { McpConfigValidationError } from "./config.ts";
+import { parseMcpConfigFile } from "./config-entries.ts";
 import { type McpServerConfig, type McpServerDeclaration, validateMcpServerDeclaration } from "./config-schema.ts";
 
 type EditableMcpConfig = Record<string, unknown> & { mcpServers?: Record<string, Record<string, unknown>> };
@@ -62,12 +63,17 @@ export function updateMcpServerConfig(
 function readEditableConfig(path: string): EditableMcpConfig {
 	if (!existsSync(path)) return {};
 	const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
-	assertLoadableMcpConfig(raw, path);
+	assertEditableEnvelope(raw);
 	return raw as EditableMcpConfig;
 }
 
+// An edit touches one entry (checked by its caller); another invalid entry in the file must not block it.
+function assertEditableEnvelope(raw: unknown): void {
+	parseMcpConfigFile(raw, { source: "project" });
+}
+
 function writeConfig(path: string, config: EditableMcpConfig): void {
-	assertLoadableMcpConfig(config, path);
+	assertEditableEnvelope(config);
 	mkdirSync(dirname(path), { recursive: true });
 	const temporary = `${path}.${process.pid}.tmp`;
 	writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });

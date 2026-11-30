@@ -119,11 +119,17 @@ function readTrustedFile(
 }
 
 /**
- * Throws the `McpConfigValidationError` loading `raw` as the trusted file at `path` would throw, without loading it:
- * a candidate is checked with the loader's own steps before anything writes it (senpi#6485).
+ * Throws `McpConfigValidationError` when the loader could not use `raw` as the trusted file at `path`: a file it
+ * rejects, or an entry it would mark invalid or ignore. A candidate is checked with the loader's own steps before
+ * anything writes it (senpi#6485).
  */
-export function assertLoadableMcpConfig(raw: unknown, _path: string, env = trustedEnv): void {
-	parseMcpConfigFile(raw, { source: "project", env });
+export function assertLoadableMcpConfig(raw: unknown, path: string, env = trustedEnv): void {
+	const file = parseMcpConfigFile(raw, { source: "project", env });
+	for (const [name, entry] of Object.entries(file?.entries ?? {})) {
+		if (entry.kind === "invalid" || entry.kind === "ignored-override") {
+			throw new McpConfigValidationError(`Invalid MCP config at ${path}: server '${name}': ${entry.problem}`);
+		}
+	}
 }
 
 function readConfigJson(path: string, trusted: boolean): JsonReadResult {
