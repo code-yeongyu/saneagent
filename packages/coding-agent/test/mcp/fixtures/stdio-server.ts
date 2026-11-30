@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
+import { delaySlowStart, logFixtureRequest, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
 
 async function main(): Promise<void> {
@@ -27,8 +27,26 @@ async function main(): Promise<void> {
 		process.stderr.write(`stdio fixture grandchild pid=${child.pid ?? "unknown"}\n`);
 	}
 	const server = createFixtureServer(options);
-	await server.connect(new StdioServerTransport());
+	const transport = new StdioServerTransport();
+	await server.connect(transport);
+	observeRequests(transport, options);
 	process.stderr.write(`stdio fixture ready pid=${process.pid}\n`);
+}
+
+/** Wraps the connected transport's inbound path for `--request-log` and `--mute-after-unknown-request`. */
+function observeRequests(transport: StdioServerTransport, options: ReturnType<typeof parseFixtureOptions>): void {
+	if (options.requestLog === undefined && !options.muteAfterUnknownRequest) return;
+	const deliver = transport.onmessage;
+	let first = true;
+	let muted = false;
+	transport.onmessage = (message) => {
+		logFixtureRequest(options.requestLog, message);
+		if ("method" in message && "id" in message) {
+			if (first && message.method !== "initialize" && options.muteAfterUnknownRequest) muted = true;
+			first = false;
+		}
+		if (!muted) deliver?.(message);
+	};
 }
 
 function recordSpawn(counterFile: string | undefined): void {

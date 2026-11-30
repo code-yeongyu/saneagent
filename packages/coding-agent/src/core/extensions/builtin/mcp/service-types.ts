@@ -133,6 +133,8 @@ export interface McpServerSnapshot {
 	generation: number | null;
 	pid: number | null;
 	lastError: string | null;
+	/** Why an `invalid` entry never connects (X-7); null otherwise. */
+	problem: string | null;
 	uptimeMs: number | null;
 	counters: McpServerCounters;
 }

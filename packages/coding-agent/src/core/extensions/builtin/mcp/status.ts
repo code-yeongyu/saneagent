@@ -40,6 +40,7 @@ function formatRow(row: McpStatusRow): string {
 		`errors=${snapshot.counters.errorCount}`,
 		`latency=${averageLatencyMs}ms`,
 		`reconnects=${snapshot.counters.reconnectCount}`,
+		snapshot.problem ? `problem=${snapshot.problem}` : "",
 		snapshot.lastError ? `lastError=${snapshot.lastError}` : "",
 		row.exposure.hint ? `hint=${row.exposure.hint}` : "",
 	]

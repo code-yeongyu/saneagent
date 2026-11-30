@@ -122,6 +122,7 @@ export type RpcMcpServerStatus =
 	| "enabled"
 	| "disabled"
 	| "untrusted"
+	| "invalid"
 	| "idle"
 	| "connecting"
 	| "connected"

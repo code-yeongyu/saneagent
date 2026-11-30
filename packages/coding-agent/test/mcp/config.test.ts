@@ -105,6 +105,24 @@ describe("mcp config", () => {
 		expect(result.servers.x).toMatchObject({ state: "invalid", problem: "mcpServers.x.args: must be array" });
 	});
 
+	it("D-38: a type sse entry is invalid with one diagnostic and the rest of the file loads", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				old: { type: "sse", url: "https://x.example/sse" },
+				fs: { command: "node", args: ["s.js"] },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.fs?.state).toBe("enabled");
+		expect(result.servers.old?.state).toBe("invalid");
+		expect(result.servers.old?.problem).toContain("/mcp");
+		expect(result.diagnostics).toHaveLength(1);
+		expect(result.diagnostics[0]).toContain("old");
+	});
+
 	it("keeps configHash stable under object key reordering", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {

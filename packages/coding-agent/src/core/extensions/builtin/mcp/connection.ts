@@ -14,6 +14,7 @@ import { ConnectError } from "./errors.ts";
 import { legacyMcpFormEligible } from "./elicitation.ts";
 import { isModernMcpClient, legacyMcpFormsAdvertised } from "./modern/request.ts";
 import type { McpLogger } from "./log.ts";
+import { McpEraMemory } from "./modern/era-memory.ts";
 import { subscribeMcpServerLogging } from "./logging.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { subscribeMcpListChanged } from "./notifications.ts";
@@ -58,6 +59,8 @@ export class ServerConnection {
 	#renegotiatingForms: Promise<Client> | undefined;
 	#stopFormReadiness: (() => void) | undefined;
 	#lastError: Error | undefined;
+	/** Outlives renew(): later connects skip the era probe while it holds (D-36). */
+	readonly #era = new McpEraMemory();
 	readonly #stateListeners = new Set<ServerConnectionListener<ServerConnectionStateChangedEvent>>();
 	readonly #toolsListeners = new Set<ServerConnectionListener<ServerConnectionToolsChangedEvent>>();
 	readonly #shutdownConnections = new Map<McpTransportConnection, Promise<void>>();
@@ -319,6 +322,7 @@ export class ServerConnection {
 						},
 			elicitationUiProvider: this.#elicitationUiProvider,
 			elicitationEnabled: this.#elicitationEnabled,
+			eraMemory: this.#era,
 			logger: this.#logger,
 			resolveConfig: this.#resolveConfig,
 			serverName: this.serverName,

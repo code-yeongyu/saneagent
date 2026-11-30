@@ -57,6 +57,28 @@ Top-level shape: `{ "settings": { ... }, "mcpServers": { "<name>": { ... } } }`.
 
 ### `description`
 What the server offers, in a sentence. Shown in `/mcp` status.
+`"sse"` (the deprecated HTTP+SSE transport) is accepted in the file but not
+supported: the entry is listed as `invalid` in `/mcp` with the reason, never
+connects, and adds one startup diagnostic, while every other entry in the file
+loads. Most such servers also serve Streamable HTTP, usually on the same host at
+path `/mcp`; set `type: "http"` with that `url`.
+
+### `protocol`
+`"auto" | "legacy" | "2026-07-28"`. Default `"auto"`: senpi first sends
+`server/discover` and uses the 2026-07-28 revision when the server answers it,
+else the `initialize` handshake. A stdio server that stays silent on the probe
+gets `initialize` on the same process; if it then does not answer within
+5 seconds (or half the remaining `connectTimeoutMs`), it is restarted once and
+initialized without a probe. The detected revision is remembered for the
+connection (reconnects skip the probe for a legacy server) and probed again when
+the server stops matching it; it is not saved to disk. `"legacy"` never sends
+`server/discover` and starts with `initialize`, which is the order pi's `auto`
+uses; pick it for a server that breaks on an unknown first request.
+`"2026-07-28"` speaks only the modern revision: a server that does not complete
+discovery is a connect error naming this setting, and no `initialize` is sent.
+
+Servers see the client as the application name, title and package version
+(`clientInfo`) on `initialize` and on every 2026-07-28 request.
 
 ### `url`
 HTTP(S) endpoint for `type:"http"` servers (Streamable HTTP with SSE fallback).
