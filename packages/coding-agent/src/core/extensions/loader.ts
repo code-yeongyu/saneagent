@@ -966,6 +966,14 @@ function createExtensionAPI(
 				runtime.assertActive();
 				return sessionControlOf(runtime).listAdmittedDeliveries();
 			},
+			reserveTurnsThrough(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).reserveTurnsThrough(epoch);
+			},
+			restoreTurnEpoch(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).restoreTurnEpoch(epoch);
+			},
 			persistHeaderNow() {
 				runtime.assertActive();
 				return sessionControlOf(runtime).persistHeaderNow();

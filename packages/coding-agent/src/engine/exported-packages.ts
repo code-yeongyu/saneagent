@@ -74,6 +74,11 @@ export const models = {
 	list: async (input: ModelsListInput = {}) => {
 		const pattern = optionalString(input, "pattern");
 		if (isInvalid(pattern)) return pattern;
-		return listModelsWithDefaultRuntime(pattern === undefined ? {} : { pattern });
+		const available = optionalBoolean(input, "available");
+		if (isInvalid(available)) return available;
+		return listModelsWithDefaultRuntime({
+			...(pattern === undefined ? {} : { pattern }),
+			...(available === undefined ? {} : { available }),
+		});
 	},
 };

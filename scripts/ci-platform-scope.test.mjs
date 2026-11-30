@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { PLATFORM_WORKFLOWS } from "./ci-platform-red.mjs";
-import { classify, FULL_CI_LABEL, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
+import { classify, FULL_CI_LABEL, HEAVY_JOBS, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
 
 const workflowDir = new URL("../.github/workflows/", import.meta.url);
 const workflow = (file) => parse(readFileSync(new URL(file, workflowDir), "utf8"));
@@ -150,7 +150,7 @@ describe("pull request runners across every workflow (senpi#6834)", () => {
 
 describe("Check and test fan-in", () => {
 	const needs = (override) => Object.fromEntries(
-		["check", "platform-scope", ...PLATFORM_JOBS].map((name) => [name, { result: override[name] ?? "success" }]));
+		["check", "platform-scope", ...PLATFORM_JOBS, ...HEAVY_JOBS].map((name) => [name, { result: override[name] ?? "success" }]));
 
 	it("accepts skipped platform jobs only when the run was decided not full", () => {
 		const skipped = Object.fromEntries(PLATFORM_JOBS.map((name) => [name, "skipped"]));
@@ -158,6 +158,15 @@ describe("Check and test fan-in", () => {
 		assert.equal(verifyNeeds(needs(skipped), "true").length, PLATFORM_JOBS.length);
 		// platform-scope failed: no output, so nothing may be skipped.
 		assert.equal(verifyNeeds(needs({ ...skipped, "platform-scope": "failure" }), "").length, PLATFORM_JOBS.length + 1);
+	});
+
+	// senpi#7904: a pull request skips the heavy Linux jobs; every other event must run them.
+	it("accepts skipped heavy Linux jobs only when the run was decided light", () => {
+		const skipped = Object.fromEntries(HEAVY_JOBS.map((name) => [name, "skipped"]));
+		assert.deepEqual(verifyNeeds(needs(skipped), "true", "false"), []);
+		assert.equal(verifyNeeds(needs(skipped), "true", "true").length, HEAVY_JOBS.length);
+		assert.equal(verifyNeeds(needs(skipped), "true").length, HEAVY_JOBS.length);
+		assert.equal(verifyNeeds(needs({ ...skipped, "test-coding-agent": "failure" }), "true", "false").length, 1);
 	});
 
 	it("rejects a skipped non-platform job and any failed or cancelled job", () => {
@@ -172,6 +181,10 @@ describe("Check and test fan-in", () => {
 			{ encoding: "utf8", env: { ...process.env, NEEDS_JSON: JSON.stringify(needs(override)) } });
 		assert.equal(run({ "macos-combined": "skipped" }).status, 0);
 		assert.equal(run({ "macos-combined": "failure" }).status, 1);
+		assert.equal(run({ "test-coding-agent": "skipped" }).status, 1);
+		const light = spawnSync(process.execPath, [script, "verify", "--full", "false", "--heavy", "false"],
+			{ encoding: "utf8", env: { ...process.env, NEEDS_JSON: JSON.stringify(needs({ "test-coding-agent": "skipped" })) } });
+		assert.equal(light.status, 0);
 	});
 });
 
@@ -193,6 +206,16 @@ describe("ci.yml wiring", () => {
 		assert.ok(verify);
 		assert.equal(verify.env.NEEDS_JSON, "${{ toJSON(needs) }}");
 		assert.match(verify.run, /--full "\$\{\{ needs\.platform-scope\.outputs\.full \}\}"/);
+		assert.match(verify.run, /--heavy "\$\{\{ needs\.platform-scope\.outputs\.heavy \}\}"/);
+	});
+
+	it("runs the heavy Linux jobs on every event but a pull request (senpi#7904)", () => {
+		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' }}");
+		for (const name of ["build-coding-agent", "codemode-tests", "fused-equivalence"]) {
+			assert.equal(jobs[name].if, "needs.platform-scope.outputs.heavy == 'true'", name);
+		}
+		for (const name of ["test-coding-agent", "test-workspaces"]) assert.deepEqual([jobs[name].needs].flat(), ["build-coding-agent"], name);
+		for (const name of HEAVY_JOBS) assert.ok(jobs["check-and-test"].needs.includes(name), name);
 	});
 
 	it("still runs on main pushes and through the label workflow", () => {
@@ -209,12 +232,19 @@ describe("run-full-ci label workflow", () => {
 		assert.deepEqual(label.on.pull_request.types, ["labeled", "opened", "synchronize", "reopened"]);
 		const callers = Object.values(label.jobs);
 		assert.deepEqual(callers.map((job) => job.uses.replace("./.github/workflows/", "")).sort(), Object.keys(PLATFORM_WORKFLOWS).sort());
-		for (const job of callers) {
+		for (const [name, job] of Object.entries(label.jobs)) {
+			if (name === "ci") continue;
 			assert.equal(
 				job.if,
 				`contains(github.event.pull_request.labels.*.name, '${FULL_CI_LABEL}') && (github.event.action != 'labeled' || github.event.label.name == '${FULL_CI_LABEL}')`,
+				name,
 			);
 		}
+	});
+
+	// senpi#7904: the required "ci / Check and test" reports on every pull request; only another label never restarts it.
+	it("calls ci.yml on every pull request event, so its fan-in always reports", () => {
+		assert.equal(label.jobs.ci.if, `github.event.action != 'labeled' || github.event.label.name == '${FULL_CI_LABEL}'`);
 	});
 });
 

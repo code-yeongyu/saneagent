@@ -8497,6 +8497,10 @@
 			"reason": "entered (multi-session-host, session-worker) and read (connection-roles, session-worker-client, compact-socket-commands, connection-handler) only by RPC host code of the serving copy (design 3.3)",
 			"ground": "i"
 		},
+		"packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts#owners": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap from this copy's own baseline answer promises to their owners; only this module reads it, and a promise never crosses copies"
+		},
 		"packages/coding-agent/src/modes/rpc/compact-admission-reply.ts#requests": {
 			"class": "per-copy-safe",
 			"reason": "reply routing only, no A1-A3 decision; a split costs reply routing: a compact admission reply raised under another copy goes to the default reply path",

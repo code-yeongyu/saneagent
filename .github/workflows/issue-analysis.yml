@@ -55,6 +55,11 @@ concurrency:
 
 jobs:
   authorize:
+    # The same checks the script below repeats, made before a runner is taken: without them every issue and pull request
+    # comment queued a hosted job on the account's shared pool only to exit (senpi#7904).
+    if: >-
+      (github.event_name == 'issues' && github.event.label.name == 'pi-analyze') ||
+      (github.event_name == 'issue_comment' && !github.event.issue.pull_request && contains(github.event.comment.body, '@issuron'))
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.verify.outputs.should_run }}
