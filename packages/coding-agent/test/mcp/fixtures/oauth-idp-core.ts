@@ -55,6 +55,8 @@ export class IdpState {
 	discoveryHits = 0;
 	familyInvalidated = false;
 	readonly registrations: ClientRegistration[] = [];
+	/** JSON-RPC methods of /mcp requests refused with 401 (kept apart from `requests`, which logs authorized traffic). */
+	readonly rejectedMcpMethods: string[] = [];
 	readonly #codes = new Map<string, IssuedCode>();
 	readonly #refresh = new Map<string, RefreshToken>();
 	readonly #revokedFamilies = new Set<string>();
@@ -76,6 +78,10 @@ export class IdpState {
 	isAccessTokenValid(token: string): boolean {
 		const expiresAt = this.#accessTokens.get(token);
 		return expiresAt !== undefined && expiresAt > Date.now();
+	}
+
+	revokeAccessToken(token: string): void {
+		this.#accessTokens.delete(token);
 	}
 
 	protectedResourceMetadata(resource?: string): HttpReply {
