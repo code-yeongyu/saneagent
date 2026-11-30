@@ -104,6 +104,25 @@ describe("mcp config", () => {
 		);
 	});
 
+	it("D-38: loads the other servers when one entry declares type sse and names that entry with the /mcp hint", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				legacySse: { type: "sse", url: "https://legacy.example/sse" },
+				local: { command: "local-server" },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.local).toMatchObject({ transport: "stdio", config: { command: "local-server" } });
+		expect(result.servers.legacySse?.state ?? "absent").not.toBe("enabled");
+		const sseDiagnostics = result.diagnostics.filter((d) => d.includes("legacySse"));
+		expect(sseDiagnostics).toHaveLength(1);
+		expect(sseDiagnostics[0]).toMatch(/sse/i);
+		expect(sseDiagnostics[0]).toContain("/mcp");
+	});
+
 	it("keeps configHash stable under object key reordering", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {

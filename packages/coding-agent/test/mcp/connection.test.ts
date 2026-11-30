@@ -10,6 +10,8 @@ import {
 	type ServerConnectionToolsChangedEvent,
 } from "../../src/core/extensions/builtin/mcp/connection.ts";
 import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
+import { VERSION } from "../../src/config.ts";
+import { MrtrScript, startMrtrServer } from "./fixtures/mrtr-2026-server.ts";
 import { stdioFixtureCommand } from "./fixtures/spawn-fixture.ts";
 
 const cleanupTasks: Array<() => Promise<void>> = [];
@@ -186,6 +188,104 @@ describe("ServerConnection state machine", () => {
 		expect(events.tools).toHaveLength(2);
 	});
 });
+
+describe("ServerConnection era selection and client identity (audit batch F)", () => {
+	it("D-35: connects a legacy stdio server that goes silent after a pre-initialize request by restarting it without a probe", async () => {
+		const root = await tmpRoot("deaf");
+		const requestLog = join(root, "requests.jsonl");
+		const spawns = join(root, "spawns.txt");
+		// connectTimeoutMs 2000 bounds the probe window at 500 ms (a quarter of the connect timeout).
+		const connection = createConnection("deaf", root, [
+			"--deaf-after-early-request",
+			"--request-log",
+			requestLog,
+			"--spawn-counter-file",
+			spawns,
+		]);
+		connections.push(connection);
+
+		const client = await connection.connect();
+		const listed = await client.listTools({}, { timeout: 2000 });
+
+		expect(listed.tools.map((tool) => tool.name)).toEqual(["tool_1"]);
+		expect(await readCounter(spawns)).toBe(2);
+		const methods = (await readRequestLog(requestLog)).map((entry) => entry.method);
+		// The fresh process sees initialize first and is never probed again.
+		expect(methods.slice(methods.lastIndexOf("server/discover") + 1)).toEqual(["initialize", "tools/list"]);
+	});
+
+	it("D-35: per-server protocol 'legacy' never sends server/discover", async () => {
+		const root = await tmpRoot("legacy-protocol");
+		const requestLog = join(root, "requests.jsonl");
+		// Assumed setting: `protocol: "auto" | "legacy" | "2026-07-28"` on the server entry (audit FIX for D-35).
+		const legacyProtocol = { connectTimeoutMs: 2000, protocol: "legacy" };
+		const connection = createConnection("legacy-protocol", root, ["--request-log", requestLog], legacyProtocol);
+		connections.push(connection);
+
+		const client = await connection.connect();
+		await client.listTools({}, { timeout: 2000 });
+
+		expect((await readRequestLog(requestLog)).map((entry) => entry.method)).toEqual(["initialize", "tools/list"]);
+	});
+
+	it("D-36: a renewed connection reuses the cached era instead of probing the server again", async () => {
+		const { connection, script } = await modernHttpConnection("era-cache");
+		const discovers: string[] = [];
+		script.onRequest = async (request) => {
+			if (request.method === "server/discover") discovers.push(request.method);
+		};
+
+		await connection.connect();
+		await connection.renew();
+
+		expect(connection.state).toBe("connected");
+		expect(discovers).toHaveLength(1);
+	});
+
+	it("D-37: legacy initialize and modern requests carry the coding-agent package version as clientInfo.version", async () => {
+		const root = await tmpRoot("client-info");
+		const requestLog = join(root, "requests.jsonl");
+		const legacy = createConnection("client-info", root, ["--request-log", requestLog]);
+		connections.push(legacy);
+		await legacy.connect();
+		const initialize = (await readRequestLog(requestLog)).find((entry) => entry.method === "initialize");
+
+		const { connection: modern, script } = await modernHttpConnection("client-info-modern");
+		const modernClientInfo: unknown[] = [];
+		script.onRequest = async (request) => {
+			const meta = request.params?._meta as Record<string, unknown> | undefined;
+			modernClientInfo.push(meta?.["io.modelcontextprotocol/clientInfo"]);
+		};
+		const client = await modern.connect();
+		await client.listTools({}, { timeout: 2000 });
+
+		expect(initialize?.clientInfo).toMatchObject({ version: VERSION });
+		expect(modernClientInfo.length).toBeGreaterThan(1);
+		for (const info of modernClientInfo) expect(info).toMatchObject({ version: VERSION });
+	});
+});
+
+async function modernHttpConnection(serverName: string): Promise<{ connection: ServerConnection; script: MrtrScript }> {
+	const root = await tmpRoot(serverName);
+	const script = new MrtrScript([]);
+	const server = await startMrtrServer(script);
+	cleanupTasks.push(server.close);
+	const connection = new ServerConnection({
+		config: serverConfig({ type: "http", url: server.url, auth: false }),
+		logger: createMcpLogger(serverName, { logDir: root }),
+		serverName,
+	});
+	connections.push(connection);
+	return { connection, script };
+}
+
+async function readRequestLog(file: string): Promise<Array<{ method: string; clientInfo?: unknown }>> {
+	const raw = await readFile(file, "utf8");
+	return raw
+		.split("\n")
+		.filter((line) => line.length > 0)
+		.map((line) => JSON.parse(line) as { method: string; clientInfo?: unknown });
+}
 
 function createConnection(
 	serverName: string,

@@ -31,6 +31,10 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** Append each incoming request as a JSON line `{ method, clientInfo }` (initialize or modern `_meta` clientInfo). */
+	requestLog: string | undefined;
+	/** A request other than initialize arriving first silences the process for good, like Python mcp < 1.9.4. */
+	deafAfterEarlyRequest: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -64,6 +68,8 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		requestLog: readStringFlag(argv, "--request-log"),
+		deafAfterEarlyRequest: argv.includes("--deaf-after-early-request"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -138,6 +144,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--bearer",
 		"--list-tools-gate",
 		"--auth-log",
+		"--request-log",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -153,6 +160,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
+		"--deaf-after-early-request",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

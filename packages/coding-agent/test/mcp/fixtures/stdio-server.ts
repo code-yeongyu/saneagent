@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
@@ -27,8 +27,35 @@ async function main(): Promise<void> {
 		process.stderr.write(`stdio fixture grandchild pid=${child.pid ?? "unknown"}\n`);
 	}
 	const server = createFixtureServer(options);
-	await server.connect(new StdioServerTransport());
+	const transport = new StdioServerTransport();
+	await server.connect(transport);
+	observeRequests(transport, options);
 	process.stderr.write(`stdio fixture ready pid=${process.pid}\n`);
+}
+
+/** Wraps the connected transport's inbound path for `--request-log` and `--deaf-after-early-request`. */
+function observeRequests(transport: StdioServerTransport, options: ReturnType<typeof parseFixtureOptions>): void {
+	if (options.requestLog === undefined && !options.deafAfterEarlyRequest) return;
+	const deliver = transport.onmessage;
+	let initialized = false;
+	let deaf = false;
+	transport.onmessage = (message) => {
+		if (deaf) return;
+		if ("method" in message && "id" in message) {
+			const params = (message.params ?? {}) as Record<string, unknown>;
+			const meta = params._meta as Record<string, unknown> | undefined;
+			const clientInfo =
+				message.method === "initialize" ? params.clientInfo : meta?.["io.modelcontextprotocol/clientInfo"];
+			if (options.requestLog !== undefined)
+				appendFileSync(options.requestLog, `${JSON.stringify({ method: message.method, clientInfo })}\n`);
+			if (message.method === "initialize") initialized = true;
+			else if (!initialized && options.deafAfterEarlyRequest) {
+				deaf = true;
+				return;
+			}
+		}
+		deliver?.(message);
+	};
 }
 
 function recordSpawn(counterFile: string | undefined): void {
