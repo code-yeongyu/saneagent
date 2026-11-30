@@ -57,7 +57,7 @@ describe.skipIf(!python)("the Python kernel reaps children whose Popen handle th
 		await writeFile(fifo, "");
 
 		await vi.waitFor(() => expect(processStat(pid)).toBeNull(), STATE_WAIT);
-	}, 30_000);
+	});
 
 	it("leaves a handle the cell still holds to report its own exit status", async () => {
 		const kernel = await liveKernel();
@@ -76,5 +76,5 @@ describe.skipIf(!python)("the Python kernel reaps children whose Popen handle th
 		const waited = await runCell(kernel, "owned.wait()");
 
 		expect(cellValue(waited)).toBe("7");
-	}, 30_000);
+	});
 });
