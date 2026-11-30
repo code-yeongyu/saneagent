@@ -1,5 +1,6 @@
 import type { Rule, Ruleset } from "../permission-system/types.ts";
 import { createExternalPathMatcher } from "./external-pattern.ts";
+import { rulePermissionMatches } from "./tool-name-aliases.ts";
 import { Wildcard } from "./wildcard.ts";
 
 declare global {
@@ -56,7 +57,7 @@ function evaluatePatterns(
 	const patterns = typeof pattern === "string" ? [pattern] : pattern;
 	const matchedRule = rulesets.flat().findLast((rule) => {
 		return (
-			Wildcard.match(permission, rule.permission) &&
+			rulePermissionMatches(permission, rule.permission) &&
 			(patterns.some((value) => matchesPattern(value, rule.pattern) || matchesExternalPath?.(value, rule.pattern)) ||
 				(matchesIdentity?.(rule.pattern) ?? false))
 		);

@@ -10,6 +10,7 @@ import {
 } from "../../core/extensions/builtin/permission-system/config.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	ATTENDED_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
@@ -117,6 +118,7 @@ export function multiSessionHostCapabilities(options: {
 			"session_lifecycle",
 			"expected_host_instance",
 			"attach_session",
+			"session_replaced_origin",
 			"release_attachment",
 			"release_caller_aware",
 			"reclaim_session",
@@ -131,6 +133,7 @@ export function multiSessionHostCapabilities(options: {
 			FIND_SESSION_CAPABILITY,
 			STEER_WHEN_IDLE_CAPABILITY,
 			CONTINUE_FROM_LEAF_CAPABILITY,
+			ABORT_KEEP_QUEUED_CAPABILITY,
 			EVAL_CELLS_CAPABILITY,
 			// `list_background`, the `background_set` event and the whole-set background stop (senpi#7862).
 			BACKGROUND_SET_CAPABILITY,

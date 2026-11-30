@@ -32,6 +32,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_lifecycle",
 					"expected_host_instance",
 					"attach_session",
+					"session_replaced_origin",
 					"release_attachment",
 					"release_caller_aware",
 					"reclaim_session",
@@ -44,6 +45,7 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
 					"eval_cells",
 					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",

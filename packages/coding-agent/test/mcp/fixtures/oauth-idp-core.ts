@@ -68,6 +68,11 @@ export class IdpState {
 		this.requests.push(entry);
 	}
 
+	/** Control: the server revokes every access token it issued (refresh tokens stay valid). */
+	revokeAccessTokens(): void {
+		this.#accessTokens.clear();
+	}
+
 	isAccessTokenValid(token: string): boolean {
 		const expiresAt = this.#accessTokens.get(token);
 		return expiresAt !== undefined && expiresAt > Date.now();
@@ -224,6 +229,13 @@ export class IdpState {
 			// Knob: models a flaky token endpoint (transient, not terminal).
 			return { status: 500, body: { error: "temporarily_unavailable" } };
 		}
+		const refusal = this.options.tokenError;
+		if (refusal !== undefined) {
+			return {
+				status: refusal.status,
+				body: { error: refusal.code, error_description: `fixture refused refresh: ${refusal.code}` },
+			};
+		}
 		const record = this.#refresh.get(token);
 		if (record === undefined || this.#revokedFamilies.has(record.family)) {
 			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token revoked" } };
@@ -298,7 +310,7 @@ export class IdpState {
 			access_token: access,
 			refresh_token: refresh,
 			token_type: "Bearer",
-			expires_in: this.options.expireAccessSec,
+			...(this.options.noExpiresIn ? {} : { expires_in: this.options.expireAccessSec }),
 			scope: scope ?? "mcp",
 		};
 	}

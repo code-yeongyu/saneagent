@@ -103,6 +103,7 @@ import { runInRecordScope } from "../../core/turn-origin.ts";
 import { recordTurnOrigin } from "./delegated-drive-origin.ts";
 import { ConnectionRoles, DELEGATION_INCARNATION_STALE, roleConnection } from "./connection-roles.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
 	AUTO_TITLE_SESSIONS_CAPABILITY,
@@ -293,6 +294,11 @@ export interface RpcConnectionHandler {
 	readonly ready: Promise<void>;
 	/** Complete a prebuilt binding with the capabilities its opener supplied. */
 	setClientCapabilities(capabilities: readonly string[]): void;
+	/**
+	 * The bound session became durable without a rebind (a parked session's claim gives it its file): record its
+	 * identity now, as the outgoing one a later replacement announces.
+	 */
+	sessionPersisted(): void;
 	/** Feed one inbound JSONL line (command or extension_ui_response). */
 	handleInputLine(line: string): Promise<void>;
 	/**
@@ -446,6 +452,8 @@ export function createRpcConnectionHandler(
 	// already learns the new identity from its command response.
 	let replacementIssuedHere = false;
 	let session = runtimeHost.session;
+	/** The bound session's identity, recorded when it was bound: what a replacement announces as the outgoing one. */
+	let boundIdentity: { readonly sessionId: string; readonly sessionFile: string | undefined } | undefined;
 	const rpcOwners = new ExtensionOwnerLifetime(
 		options.sessionId === undefined,
 		options.rpcOwner,
@@ -603,6 +611,20 @@ export function createRpcConnectionHandler(
 			...(details === undefined ? {} : { errorData: details }),
 		};
 	};
+
+	// `keepQueued` keeps the queue for the next turn: a Stop holds that turn and `clearQueue` empties the queue.
+	const keepQueuedConflict = (
+		id: string | undefined,
+		command: "abort" | "interrupt",
+		reason: "intent_stop" | "clear_queue",
+	): RpcResponse =>
+		error(
+			id,
+			command,
+			`keep_queued_conflict: keepQueued cannot be combined with ${reason === "intent_stop" ? 'intent "stop"' : "clearQueue"}`,
+			"keep_queued_conflict",
+			{ reason },
+		);
 
 	// Pending extension UI requests waiting for response
 	const uiRequestChanged = (change?: UiRequestChange): void => {
@@ -1057,8 +1079,12 @@ export function createRpcConnectionHandler(
 		unsubscribeSecurityNotices?.();
 		unsubscribeLoadedSurfaces?.();
 		unsubscribeEventStreams();
-		const replacedSession = session !== runtimeHost.session;
+		// The outgoing identity is the one recorded at its bind, not read now: an in-memory fork reuses the outgoing
+		// session's manager and starts the new session in it before this rebind, so the outgoing AgentSession
+		// already reads the replacement's id and file here.
+		const replaced = session !== runtimeHost.session ? boundIdentity : undefined;
 		session = runtimeHost.session;
+		boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };
 		const hostedSecurity = options.bindSecurityPresentation?.(session, {
 			...createExtensionUIContext(),
 			select: selectGrantDialog,
@@ -1103,7 +1129,7 @@ export function createRpcConnectionHandler(
 						}),
 					});
 		session.setRelocationHost?.(relocation);
-		if (replacedSession) {
+		if (replaced) {
 			lastAbortSource = undefined;
 			if (routingSessionId !== undefined || !replacementIssuedHere) {
 				// A replacement can be driven by ANY attached client, so every connection must be
@@ -1112,6 +1138,8 @@ export function createRpcConnectionHandler(
 				// the window the refresh takes.
 				outputEvent({
 					type: "session_replaced",
+					replacedSessionId: replaced.sessionId,
+					replacedSessionFile: replaced.sessionFile,
 					durableSessionId: session.sessionId,
 					sessionFile: session.sessionFile,
 					cwd: session.sessionManager.getCwd(),
@@ -1415,6 +1443,7 @@ export function createRpcConnectionHandler(
 								EFFECT_LEDGER_CAPABILITY,
 								STEER_WHEN_IDLE_CAPABILITY,
 								CONTINUE_FROM_LEAF_CAPABILITY,
+								ABORT_KEEP_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
 								BACKGROUND_SET_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
@@ -1566,6 +1595,8 @@ export function createRpcConnectionHandler(
 			}
 
 			case "abort":
+				if (command.keepQueued === true && (command.intent === "stop" || command.clearQueue === true))
+					return keepQueuedConflict(id, "abort", command.intent === "stop" ? "intent_stop" : "clear_queue");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1574,13 +1605,18 @@ export function createRpcConnectionHandler(
 					);
 				secretInputs.cancelAll();
 				return runAbort(effectContext(), command, () =>
-					(command.intent === "stop" ? session.stop() : session.abort()).catch((cause: unknown) => {
+					(command.intent === "stop"
+						? session.stop()
+						: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
+					).catch((cause: unknown) => {
 						// Report quiesce failures out of band; the answer never waits on them.
 						outputEvent({ type: "rpc_error", error: String(cause) });
 					}),
 				);
 
 			case "interrupt":
+				if (command.keepQueued === true && command.intent === "stop")
+					return keepQueuedConflict(id, "interrupt", "intent_stop");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1609,7 +1645,7 @@ export function createRpcConnectionHandler(
 						command.turnId,
 						() => {
 							ClientAdmissions.forSession(session).noteAbort(effectContext().by);
-							return session.abort();
+							return session.abort(command.keepQueued === true ? { keepQueued: true } : undefined);
 						},
 						command.background,
 					),
@@ -2799,6 +2835,9 @@ export function createRpcConnectionHandler(
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);
 			refreshGrantPresentation();
+		},
+		sessionPersisted() {
+			boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };
 		},
 		isShutdownRequested() {
 			return shutdownRequested;

@@ -32,6 +32,8 @@ export const AUTO_TITLE_SESSIONS_CAPABILITY = "auto_title_sessions";
 export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
 /** Host capability: the `continue_from_leaf` command starts a turn with no new prompt (#1930). */
 export const CONTINUE_FROM_LEAF_CAPABILITY = "continue_from_leaf";
+/** Host capability: `abort` / `interrupt` take `keepQueued: true`, so the input queued behind the ended run runs next. */
+export const ABORT_KEEP_QUEUED_CAPABILITY = "abort_keep_queued";
 /** HOST capability: the shared router guards foreign holders at every writing RPC admission. */
 export const SESSION_HELD_CAPABILITY = "session_held";
 /** Host supports explicit held-wake release; its command reply acknowledges admission. */

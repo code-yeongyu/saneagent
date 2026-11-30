@@ -395,6 +395,7 @@ import { checkSessionReloadVeto } from "./reload-veto.ts";
 import { RequiredCompactionError } from "./required-compaction-error.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import { isBillingErrorMessage } from "./retry-fallback/billing.ts";
+import { fallbackClassificationText } from "./retry-fallback/classification-text.ts";
 import { formatSelector } from "./retry-fallback/chains.ts";
 import {
 	acquireFallbackCircuits,
@@ -3778,12 +3779,7 @@ export class AgentSession {
 		if (this._lifecycleBinding.controller.requiresHumanContinuation)
 			throw new Error("The previous run was interrupted. Human input or Resume is required before another turn.");
 		deferredTurnClaim?.resolve("started");
-		this._lifecycleBinding.prepareRun();
-		if (!this._isAgentRunActive) {
-			this.externalAdmission.beginTurn();
-			this._queuedInputAges.noteRunStarted();
-		}
-		this._isAgentRunActive = true;
+		this._beginAgentRun();
 		try {
 			onTurnAdmitted?.();
 			// A new turn admitted: arm the inactivity lease and the hard max-runtime cap.
@@ -4342,24 +4338,16 @@ export class AgentSession {
 					(clientMessageId === undefined
 						? undefined
 						: this._queuedInputOrder.find((input) => input.clientMessageId === clientMessageId));
-				// Check steering queue first
-				const steeringIndex =
-					(clientMessageId === undefined && queued === undefined) || queued?.mode === "steer"
-						? this._steeringMessages.indexOf(messageText)
-						: -1;
-				if (steeringIndex !== -1) {
-					this._steeringMessages.splice(steeringIndex, 1);
-					this._removeQueuedInput(messageText, "steer", clientMessageId);
-					this._emitQueueUpdate();
-				} else {
-					// Check follow-up queue
-					const followUpIndex =
-						(clientMessageId === undefined && queued === undefined) || queued?.mode === "followUp"
-							? this._followUpMessages.indexOf(messageText)
-							: -1;
-					if (followUpIndex !== -1) {
-						this._followUpMessages.splice(followUpIndex, 1);
-						this._removeQueuedInput(messageText, "followUp", clientMessageId);
+				if (queued !== undefined || clientMessageId === undefined) {
+					const mode = queued?.mode ?? (this._steeringMessages.includes(messageText) ? "steer" : "followUp");
+					const texts = mode === "steer" ? this._steeringMessages : this._followUpMessages;
+					const index = queued === undefined
+						? this._queuedInputOrder.findIndex((input) => input.mode === mode && input.text === messageText)
+						: this._queuedInputOrder.indexOf(queued);
+					const textIndex = queued === undefined ? texts.indexOf(messageText) : this._queuedTextIndex(queued, index, texts);
+					if (textIndex !== -1) {
+						texts.splice(textIndex, 1);
+						this._removeQueuedInput(index);
 						this._emitQueueUpdate();
 					}
 				}
@@ -9248,12 +9236,7 @@ export class AgentSession {
 	}
 
 	/** A queued input reached a turn: forget its record and remember its id as delivered. */
-	private _removeQueuedInput(text: string, mode: QueuedInput["mode"], clientMessageId?: string): void {
-		const index = this._queuedInputOrder.findIndex((message) =>
-			clientMessageId === undefined
-				? message.mode === mode && message.text === text
-				: message.clientMessageId === clientMessageId,
-		);
+	private _removeQueuedInput(index: number): void {
 		if (index === -1) return;
 		const [delivered] = this._queuedInputOrder.splice(index, 1);
 		if (delivered === undefined) return;
@@ -9352,11 +9335,7 @@ export class AgentSession {
 			else deferred[deferredIndex] = nextMessage;
 		}
 		const texts = record.mode === "steer" ? this._steeringMessages : this._followUpMessages;
-		const occurrence = this._queuedInputOrder
-			.slice(0, index)
-			.filter((input) => input.mode === record.mode && input.text === record.text).length;
-		let seen = -1;
-		const textIndex = texts.findIndex((text) => text === record.text && ++seen === occurrence);
+		const textIndex = this._queuedTextIndex(record, index, texts);
 		if (nextText === undefined || nextMessage === undefined) {
 			if (textIndex !== -1) texts.splice(textIndex, 1);
 			this._queuedInputOrder.splice(index, 1);
@@ -9368,6 +9347,14 @@ export class AgentSession {
 		}
 		this._emitQueueUpdate();
 		return nextText === undefined ? "removed" : "edited";
+	}
+
+	private _queuedTextIndex(record: QueuedInput, index: number, texts: readonly string[]): number {
+		const occurrence = this._queuedInputOrder
+			.slice(0, index)
+			.filter((input) => input.mode === record.mode && input.text === record.text).length;
+		let seen = -1;
+		return texts.findIndex((text) => text === record.text && ++seen === occurrence);
 	}
 
 	/**
@@ -9633,14 +9620,19 @@ export class AgentSession {
 	/**
 	 * Abort current operation and wait for agent to become idle.
 	 */
-	async abort(options?: { readonly cause?: AgentAbortCause }): Promise<void> {
+	async abort(options?: { readonly cause?: AgentAbortCause; readonly keepQueued?: boolean }): Promise<void> {
 		// The first named cause wins until the `agent_end` it explains is emitted (or a new run starts):
 		// a plain abort racing a replacement's teardown never erases the replacement's cause.
 		if (options?.cause !== undefined && this._abortCause === undefined) this._abortCause = options.cause;
-		await this._abortWithProvenance();
+		await this._abortWithProvenance(options?.keepQueued === true);
 	}
 
-	private async _abortWithProvenance(): Promise<void> {
+	/**
+	 * `keepQueued`: the input queued behind the run this abort ends, and not yet delivered to it, starts the next turn
+	 * once the session is idle, from the same queue entries (nothing is re-sent, so nothing runs twice). An abort that
+	 * ends no run, or a session a Stop or run hold pauses, leaves the queue waiting as a plain abort does.
+	 */
+	private async _abortWithProvenance(keepQueued = false): Promise<void> {
 		// Streaming aborts are carried by agent_end provenance; only gaps need session_abort.
 		const wasMidRun = this.isStreaming && this._retryAbortController === undefined;
 		const hadRetryBackoff = this._retryAbortController !== undefined;
@@ -9659,7 +9651,11 @@ export class AgentSession {
 		if (hasPendingTriggerTurnAdmission) this._recordUserAbort();
 		if (this._isBeforeSettle) this._abortDuringBeforeSettle = true;
 		await this._abortActiveAgentAndRetry("user");
-		const releaseStranded = () => this._releaseQueuedDeliveries(this._queuedDeliveryTickets(), "aborted");
+		const resumesQueue = keepQueued && (wasMidRun || hadRetryBackoff);
+		const releaseStranded = () => {
+			if (resumesQueue && this._canRunKeptQueue()) this._runKeptQueue();
+			else this._releaseQueuedDeliveries(this._queuedDeliveryTickets(), "aborted");
+		};
 		if (this.isIdle) releaseStranded();
 		else
 			this.waitForIdle().then(releaseStranded, (error: unknown) => {
@@ -9682,6 +9678,36 @@ export class AgentSession {
 		} catch {
 			// Extension runner may be torn down during RPC close — best-effort.
 		}
+	}
+
+	private _canRunKeptQueue(): boolean {
+		return (
+			!this.isStreaming &&
+			!this._isAgentRunActive &&
+			!this.automaticInputHoldLive() &&
+			!this._lifecycleBinding.controller.requiresHumanContinuation &&
+			this.agent.hasQueuedMessages()
+		);
+	}
+
+	/** The kept queue starts a run as a prompt does (`_promptAgent`), from the queue entries themselves. */
+	private _runKeptQueue(): void {
+		this._beginAgentRun();
+		this._deadlineTracker.arm();
+		this._drainJoinedInput();
+	}
+
+	/**
+	 * The run bookkeeping every run start shares; a run already active keeps its admission turn. The deadline is armed
+	 * by each caller once its turn is admitted (`_promptAgent` arms it after `onTurnAdmitted`).
+	 */
+	private _beginAgentRun(): void {
+		this._lifecycleBinding.prepareRun();
+		if (!this._isAgentRunActive) {
+			this.externalAdmission.beginTurn();
+			this._queuedInputAges.noteRunStarted();
+		}
+		this._isAgentRunActive = true;
 	}
 
 	async waitForIdle(): Promise<void> {
@@ -12502,6 +12528,8 @@ export class AgentSession {
 						),
 					),
 				timeoutMs: retryTimeoutMs,
+				keepAliveTimeoutMs: this.agent.streamKeepAliveTimeoutMs,
+				onTransportActivity: (listener) => this.agent.onTransportActivity(listener),
 				onStreamStarted: (listener) => {
 					const unsubscribe = this.agent.subscribe((event) => {
 						if (event.type !== "message_start" || event.message.role !== "assistant") return;
@@ -13798,7 +13826,7 @@ export class AgentSession {
 	}
 
 	private _isClaudeSdkSessionLockError(message: AssistantMessage): boolean {
-		return (message.errorMessage ?? "").includes("Lock file is already being held");
+		return fallbackClassificationText(message.errorMessage)?.includes("Lock file is already being held") ?? false;
 	}
 
 	private _isClaudeSdkInvalidRequestError(message: AssistantMessage): boolean {
@@ -13892,9 +13920,10 @@ export class AgentSession {
 	}
 
 	private _getProviderRetryDelayMs(errorMessage: string): number | undefined {
-		const markerMs = parseRetryAfterMsMarker(errorMessage);
+		const text = fallbackClassificationText(errorMessage) ?? "";
+		const markerMs = parseRetryAfterMsMarker(text);
 		if (markerMs !== undefined) return markerMs;
-		const hintMs = extract429RetryAfterMs({ bodyText: errorMessage });
+		const hintMs = extract429RetryAfterMs({ bodyText: text });
 		return hintMs;
 	}
 
@@ -14213,7 +14242,7 @@ export class AgentSession {
 			const is429Class =
 				!stallError &&
 				/rate.?limit|(?:^429(?=\s+\{)|(?:\bHTTP\/1\.[01]\s+|\bHTTP\s+|\bstatus(?:\s+code)?\s+|\berror\s+|\bcode\s+)429\b)|too many requests|resource.?exhausted/i.test(
-					errorMessage,
+					fallbackClassificationText(errorMessage) ?? "",
 				);
 			if (is429Class) this._runLimitFailure = true;
 			// Profile-driven routing: "after-turn-budget" (Kimi) keeps 429s on the

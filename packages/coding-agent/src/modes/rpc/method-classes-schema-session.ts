@@ -98,11 +98,13 @@ const PROMPTING_SCHEMAS = {
 		clearQueue: OptBool,
 		graceMs: OptNum,
 		intent: Opt(literals("stop", "abort")),
+		keepQueued: OptBool,
 	}),
 	interrupt: session("interrupt", {
 		turnId: OptId,
 		intent: Opt(literals("stop", "abort")),
 		background: Opt(literals("stop")),
+		keepQueued: OptBool,
 	}),
 	hold_input: session("hold_input", {
 		inputId: Id,
