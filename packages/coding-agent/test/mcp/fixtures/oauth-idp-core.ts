@@ -44,6 +44,8 @@ export interface RequestLogEntry {
 	rpcMethod?: string;
 	grantType?: string;
 	resource?: string;
+	scope?: string;
+	authorization?: "bearer" | "none";
 	note?: string;
 }
 
@@ -61,7 +63,7 @@ export class IdpState {
 	readonly #codes = new Map<string, IssuedCode>();
 	readonly #refresh = new Map<string, RefreshToken>();
 	readonly #revokedFamilies = new Set<string>();
-	readonly #accessTokens = new Map<string, number>();
+	readonly #accessTokens = new Map<string, { expiresAt: number; scope: string }>();
 
 	constructor(options: IdpOptions) {
 		this.options = options;
@@ -77,19 +79,42 @@ export class IdpState {
 	}
 
 	isAccessTokenValid(token: string): boolean {
-		const expiresAt = this.#accessTokens.get(token);
-		return expiresAt !== undefined && expiresAt > Date.now();
+		const issued = this.#accessTokens.get(token);
+		return issued !== undefined && issued.expiresAt > Date.now();
+	}
+
+	accessTokenScope(token: string): string[] {
+		return this.#accessTokens.get(token)?.scope.split(" ") ?? [];
+	}
+
+	/** `origin` in a fixture flag stands for this fixture's origin, spelled without a trailing slash. */
+	resolveFlagUrl(value: string): string {
+		return value === "origin" ? this.baseUrl : value;
 	}
 
 	protectedResourceMetadata(resource?: string): HttpReply {
 		this.discoveryHits++;
+		if (this.options.prmStatus !== undefined) return { status: this.options.prmStatus, body: { error: "prm" } };
 		const protectedResource = new URL("/mcp", this.baseUrl);
 		if (resource !== undefined) protectedResource.searchParams.set("resource", resource);
-		const scopes = this.options.prmScopes === undefined ? {} : { scopes_supported: this.options.prmScopes };
+		const named =
+			this.options.prmResource === undefined
+				? protectedResource.href
+				: this.resolveFlagUrl(this.options.prmResource);
 		return {
 			status: 200,
-			body: { resource: protectedResource.href, authorization_servers: [this.baseUrl], ...scopes },
+			body: {
+				resource: named,
+				authorization_servers: [this.baseUrl],
+				...(this.options.prmScopes === undefined ? {} : { scopes_supported: this.options.prmScopes }),
+			},
 		};
+	}
+
+	/** `--require-resource`: an RFC 8707 resource other than the exact configured string is `invalid_target`. */
+	#rejectsResource(resource: string | null): boolean {
+		const required = this.options.requireResource;
+		return required !== undefined && resource !== this.resolveFlagUrl(required);
 	}
 
 	authorizationServerMetadata(kind: "oauth" | "oidc"): HttpReply {
@@ -156,7 +181,19 @@ export class IdpState {
 	authorize(query: URLSearchParams): HttpReply {
 		const redirectUri = query.get("redirect_uri");
 		const state = query.get("state");
+		this.log({
+			method: "GET",
+			path: "/authorize",
+			resource: query.get("resource") ?? undefined,
+			scope: query.get("scope") ?? undefined,
+		});
 		if (redirectUri === null) return { status: 400, body: { error: "invalid_request" } };
+		if (this.#rejectsResource(query.get("resource"))) {
+			const refused = new URL(redirectUri);
+			refused.searchParams.set("error", "invalid_target");
+			if (state !== null) refused.searchParams.set("state", state);
+			return { status: 302, redirect: refused.toString() };
+		}
 		if (this.options.strictRedirectUris) {
 			const clientId = query.get("client_id");
 			const registration = this.registrations.find((entry) => entry.clientId === clientId);
@@ -215,7 +252,7 @@ export class IdpState {
 				body: { error: "invalid_grant", error_description: "authorization code invalid or used" },
 			};
 		}
-		if (params.get("resource") === null) {
+		if (params.get("resource") === null || this.#rejectsResource(params.get("resource"))) {
 			return { status: 400, body: { error: "invalid_target", error_description: "RFC 8707 resource required" } };
 		}
 		// RFC 6749 §4.1.3: the code belongs to the client and the exact redirect URI of its authorize request.
@@ -260,6 +297,9 @@ export class IdpState {
 				body: { error: refusal.code, error_description: `fixture refused refresh: ${refusal.code}` },
 			};
 		}
+		if (this.#rejectsResource(params.get("resource"))) {
+			return { status: 400, body: { error: "invalid_target", error_description: "resource does not match" } };
+		}
 		const record = this.#refresh.get(token);
 		if (record === undefined || this.#revokedFamilies.has(record.family)) {
 			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token revoked" } };
@@ -294,7 +334,7 @@ export class IdpState {
 	}
 
 	#clientCredentials(params: URLSearchParams): HttpReply {
-		const access = this.#mintAccessToken();
+		const access = this.#mintAccessToken(params.get("scope") ?? "mcp");
 		this.log({ method: "POST", path: "/token", grantType: "client_credentials", note: "m2m" });
 		return {
 			status: 200,
@@ -314,7 +354,7 @@ export class IdpState {
 		keepRefresh?: string,
 		clientId?: string,
 	): Record<string, unknown> {
-		const access = this.#mintAccessToken();
+		const access = this.#mintAccessToken(scope ?? "mcp");
 		if (this.options.nullOptionalFields) {
 			return {
 				access_token: access,
@@ -339,9 +379,9 @@ export class IdpState {
 		};
 	}
 
-	#mintAccessToken(): string {
+	#mintAccessToken(scope: string): string {
 		const access = `${SENTINEL}_AT_${randomBytes(9).toString("hex")}`;
-		this.#accessTokens.set(access, Date.now() + this.options.expireAccessSec * 1000);
+		this.#accessTokens.set(access, { expiresAt: Date.now() + this.options.expireAccessSec * 1000, scope });
 		return access;
 	}
 }

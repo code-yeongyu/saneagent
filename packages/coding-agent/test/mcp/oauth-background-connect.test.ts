@@ -38,10 +38,13 @@ describe("mcp background connect to a token-less OAuth server (audit D-11, D-14)
 		const dir = await agentDir();
 		const harness = makeHarness(dir, fixture.mcpUrl);
 
-		const { connection } = await backgroundConnect(dir, harness.deps.config);
+		const { connection, provider } = await backgroundConnect(dir, harness.deps.config);
 
 		expect(connection.state).toBe("needs_auth");
 		expect(await signInRequests(fixture)).toEqual({ register: 0, authorize: 0, token: 0 });
+		expect(provider?.lastChallenge()?.resourceMetadataUrl).toBe(
+			`${fixture.baseUrl}/.well-known/oauth-protected-resource`,
+		);
 
 		const url = new URL(await runAuthStart(harness.deps));
 		const registrations = (await fixture.getLog()).registrations;

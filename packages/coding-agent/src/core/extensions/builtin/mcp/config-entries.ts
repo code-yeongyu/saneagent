@@ -1,5 +1,6 @@
 import type { TLocalizedValidationError } from "typebox/error";
 import { isLoopbackCallbackUrl } from "./auth/auth-start-listener.ts";
+import { trustedMetadataUrl } from "./auth/discovery.ts";
 import { McpConfigValidationError } from "./config-error.ts";
 import { interpolateValue } from "./config-interpolation.ts";
 import { applyPiServerAliases } from "./config-normalize.ts";
@@ -180,6 +181,10 @@ function connectionProblem(server: RawServer): string | undefined {
 	const callbackUrl = server.oauth?.callbackUrl;
 	if (typeof callbackUrl === "string" && !isLoopbackCallbackUrl(callbackUrl)) {
 		return "oauth.callbackUrl must be an http URI on localhost, 127.0.0.1 or [::1]";
+	}
+	const metadataUrl = server.oauth?.authServerMetadataUrl;
+	if (typeof metadataUrl === "string" && !trustedMetadataUrl(metadataUrl)) {
+		return "oauth.authServerMetadataUrl must be https, or http on localhost, 127.0.0.1 or [::1]";
 	}
 	return undefined;
 }

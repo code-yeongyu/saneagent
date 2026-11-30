@@ -1,7 +1,8 @@
-import type { OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthDiscoveryState, OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth, loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
+import { isLoopbackHost } from "./auth-start-listener.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 
 export interface McpAuthorizationInfo extends OAuthServerInfo {
@@ -27,6 +28,16 @@ export interface DiscoverMcpAuthorizationOptions {
 	readonly fetchFn?: FetchLike;
 }
 
+/** The stored discovery record for `info`, keeping the metadata URL that answered. */
+export function toDiscoveryState(info: McpAuthorizationInfo): OAuthDiscoveryState {
+	return {
+		authorizationServerUrl: info.authorizationServerUrl,
+		authorizationServerMetadata: info.authorizationServerMetadata,
+		resourceMetadata: info.resourceMetadata,
+		...(info.resourceMetadataUrl === undefined ? {} : { resourceMetadataUrl: info.resourceMetadataUrl }),
+	};
+}
+
 const TRANSIENT_STATUS = (status: number): boolean => status === 408 || status === 429 || status >= 500;
 
 /**
@@ -39,7 +50,10 @@ export async function discoverMcpAuthorization(
 	options: DiscoverMcpAuthorizationOptions = {},
 ): Promise<McpAuthorizationDiscovery> {
 	if (options.authServerMetadataUrl !== undefined) {
-		return { kind: "configured", info: await configuredAuthorizationServer(options.authServerMetadataUrl, options) };
+		return {
+			kind: "configured",
+			info: await configuredAuthorizationServer(serverUrl, options.authServerMetadataUrl, options),
+		};
 	}
 	const found = await fetchProtectedResourceMetadata(serverUrl, options);
 	const authorizationServerUrl = found?.metadata.authorization_servers?.[0] ?? new URL("/", serverUrl).href;
@@ -106,19 +120,21 @@ function unreachable(url: string, reason: string, cause?: unknown): OAuthFlowErr
 	});
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-// https, or http on a loopback host: the document is trusted as configured, so it must not travel in the clear.
-function trustedMetadataUrl(value: string): boolean {
+/**
+ * https, or http on a loopback host: the document is trusted as configured, so it must not travel in the clear.
+ * The config loader uses the same check to mark an entry invalid before any flow starts.
+ */
+export function trustedMetadataUrl(value: string): boolean {
 	const url = URL.canParse(value) ? new URL(value) : undefined;
 	return (
-		url !== undefined && (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)))
+		url !== undefined && (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname)))
 	);
 }
 
 // The configured document replaces protected-resource and well-known discovery. Its issuer becomes the grant's
 // issuer, so it is held to the same transport rule as the document's own URL.
 async function configuredAuthorizationServer(
+	serverUrl: string,
 	metadataUrl: string,
 	options: DiscoverMcpAuthorizationOptions,
 ): Promise<McpAuthorizationInfo> {
@@ -147,7 +163,15 @@ async function configuredAuthorizationServer(
 			`oauth.authServerMetadataUrl ${metadataUrl} is not a valid authorization server metadata document with an https (or loopback) issuer.`,
 		);
 	}
-	return { authorizationServerUrl: parsed.data.issuer, authorizationServerMetadata: parsed.data };
+	// D-13: the resource is the server URL without its fragment, recorded as the protected resource the configured
+	// server names, so no protected-resource lookup runs later (the SDK fetches one whenever none is recorded).
+	const resource = new URL(serverUrl);
+	resource.hash = "";
+	return {
+		authorizationServerUrl: parsed.data.issuer,
+		authorizationServerMetadata: parsed.data,
+		resourceMetadata: { resource: resource.href, authorization_servers: [parsed.data.issuer] },
+	};
 }
 
 function configuredUnreachable(url: string, reason: string, cause?: unknown): OAuthFlowError {

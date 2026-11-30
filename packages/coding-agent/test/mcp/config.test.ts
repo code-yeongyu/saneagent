@@ -172,6 +172,37 @@ describe("mcp config", () => {
 		expect(result.diagnostics).toHaveLength(2);
 	});
 
+	it("D-13: an oauth.authServerMetadataUrl that is not https or loopback http makes the entry invalid at load", () => {
+		const root = makeRoot();
+		const key = "authServerMetadataUrl";
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				cleartext: {
+					url: "https://a.example/mcp",
+					oauth: { [key]: "http://idp.example/.well-known/oauth-authorization-server" },
+				},
+				malformed: { url: "https://b.example/mcp", oauth: { [key]: "not a url" } },
+				secure: {
+					url: "https://c.example/mcp",
+					oauth: { [key]: "https://idp.example/.well-known/oauth-authorization-server" },
+				},
+				loopback: {
+					url: "https://d.example/mcp",
+					oauth: { [key]: "http://127.0.0.1:9000/.well-known/oauth-authorization-server" },
+				},
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.cleartext?.state).toBe("invalid");
+		expect(result.servers.malformed?.state).toBe("invalid");
+		expect(result.servers.secure?.state).toBe("enabled");
+		expect(result.servers.loopback?.state).toBe("enabled");
+		expect(result.diagnostics.filter((d) => d.includes("cleartext"))).toHaveLength(1);
+		expect(result.diagnostics.filter((d) => d.includes("malformed"))).toHaveLength(1);
+	});
+
 	it("keeps configHash stable under object key reordering", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {

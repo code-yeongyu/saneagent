@@ -39,6 +39,13 @@ export interface AuthCommandDeps<Config extends McpServerDeclaredConfig = McpSer
 }
 
 const activeInteractiveAuthServers = new Set<string>();
+// D-03: an interactive sign-in asks the server for its challenge, unless the config already authenticates requests.
+function signInFlow(deps: AuthCommandDeps): OAuthFlowOptions {
+	const headers = Object.keys(deps.config.headers ?? {}).map((name) => name.toLowerCase());
+	const probe = deps.config.bearerTokenEnv === undefined && !headers.includes("authorization");
+	return { ...deps.flow, probe };
+}
+
 function ensureOAuth(deps: AuthCommandDeps): void {
 	if (deps.config.auth === false || deps.config.type !== "http" || deps.config.url === undefined) {
 		throw new OAuthFlowError("headless", `MCP server ${deps.serverName} is not an OAuth HTTP server.`, {
@@ -142,7 +149,7 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 				deps.notify(`Browser launch failed: ${message}\n${announcement}`, "warning");
 			}
 		});
-		const begin = await beginAuthorization(provider, deps.flow);
+		const begin = await beginAuthorization(provider, signInFlow(deps));
 		if (!channel.usesLoopback) {
 			deps.pending.set(deps.serverName, provider);
 			if (begin.authorizationUrl === undefined) {
@@ -180,7 +187,7 @@ export async function runAuthStart(deps: AuthCommandDeps): Promise<string> {
 	});
 	try {
 		provider = await buildProvider(deps, channel.redirectUrl);
-		const url = (await beginAuthorization(provider, deps.flow)).authorizationUrl;
+		const url = (await beginAuthorization(provider, signInFlow(deps))).authorizationUrl;
 		if (url === undefined) {
 			throw new OAuthFlowError("needs_auth", `MCP server ${deps.serverName} did not produce an authorization URL.`, {
 				serverName: deps.serverName,
