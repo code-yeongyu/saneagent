@@ -35,7 +35,7 @@ it.skipIf(process.platform === "win32").each(["success", "failure", "cancelled"]
 			job.needs.map((name) => [name, { result: name === "codemode-gate" ? result : "success" }]),
 		);
 		// A full run (every main push) is the strictest case: no job may be skipped.
-		const script = step.run.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/u, "true");
+		const script = step.run.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.(full|heavy)\s*\}\}/gu, "true");
 		// When: the workflow runner executes the actual gate with that needs context.
 		const run = await runProcess(["env", `NEEDS_JSON=${JSON.stringify(needs)}`, "bash", "-c", script], root);
 		// Then: failure and cancellation cannot produce the required green merge status.
