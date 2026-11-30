@@ -49,7 +49,7 @@ import {
 // senpi#6819 adds drain_if_idle (device_admin).
 // senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
 // senpi#7107 adds one observe command, read_extension_state, which moves the digest.
-const DIGEST_ON_BASE = "RECOMPUTE";
+const DIGEST_ON_BASE = "006cbec069e5273e8dca0d72e7abc48968f1c6810297b5c6386f9840f5ea0e7b";
 const FORWARDABLE = [
 	"observe",
 	"drive",
