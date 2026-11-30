@@ -71,6 +71,12 @@ export async function withMcpSessionExpiryRetry<T>(
 		return await operation();
 	} catch (error) {
 		if (error instanceof McpMrtrError) throw error;
+		// D-25: a modern call whose 401 ends as needs-auth (no refresh token, or 401 again after the refresh) leaves the
+		// connection needs_auth instead of connected.
+		if (connection.state === "connected" && isModernMcpClient(connection.client)) {
+			const authError = markMcpConnectionNeedsAuth(connection, error);
+			if (authError !== undefined) throw authError;
+		}
 		if (!isMcpSessionExpiredError(error)) throw error;
 		connection.markDegraded(sessionExpiredError(connection, error, true));
 		await reconnectMcpNow(connection);
