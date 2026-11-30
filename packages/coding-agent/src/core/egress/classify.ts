@@ -66,6 +66,7 @@ function compatFields(): readonly string[] {
 		"vercelGatewayRouting.order[]",
 		"zaiToolStream",
 		"supportsStrictMode",
+		"mixedStrictTools",
 		"toolCallFormat",
 		"sendSessionAffinityHeaders",
 		"deferredToolsMode",
