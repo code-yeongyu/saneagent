@@ -20,6 +20,7 @@ afterEach(async () => {
 
 /** Today's key set of an idle, freshly bound session after the JSON wire drops `undefined` values. */
 const IDLE_KEYS = [
+	"activity",
 	"answeredUiRequests",
 	"autoCompactionEnabled",
 	"contextUsage",
@@ -112,6 +113,7 @@ describe("X5: get_state projection", () => {
 		expect(state.lifecycle).not.toHaveProperty("runId");
 		expect(withoutDeliveryStamp(state)).toEqual({
 			...sessionMirror(fixture.session),
+			activity: { busy: false, wakeSources: {} },
 			answeredUiRequests: [],
 			paused: false,
 			pausedNoticeCount: 0,
