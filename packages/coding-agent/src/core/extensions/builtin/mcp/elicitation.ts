@@ -30,7 +30,6 @@ export function mcpClientCapabilities(elicitationEnabled = true, urlMode = true)
 }
 
 const MCP_ELICITATION_TIMEOUT_MS = 5 * 60 * 1000;
-const logger = createMcpLogger("elicitation");
 
 type ElicitationUi = Pick<ExtensionUIContext, "input" | "select">;
 
@@ -134,6 +133,7 @@ export async function configureMcpElicitation(
 		if (caller === "refuse") return "refuse";
 		return caller !== undefined ? caller.ui : typeof owner === "function" ? owner() : owner?.getMcpElicitationUi();
 	};
+	const logger = createMcpLogger("elicitation");
 	client.setNotificationHandler(ElicitationCompleteNotificationSchema, (notification) => {
 		logger.debug("MCP URL elicitation completed", { server: serverLabel, id: notification.params.elicitationId });
 	});
@@ -199,7 +199,7 @@ async function withElicitationTimeout(
 				abort.abort();
 				resolve({ action: "cancel" });
 			},
-			{ logger },
+			{ logger: createMcpLogger("elicitation") },
 		);
 	});
 	try {
