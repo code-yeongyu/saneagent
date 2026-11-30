@@ -108,8 +108,11 @@ it("does not resend when the sign-in is cleared between the refresh and the rese
 	const { fixture, harness, connection, before } = await signedInModernServer(["--revoke-on", "tools/call"]);
 	await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
 	const refresh = McpRefreshManager.prototype.refresh;
-	vi.spyOn(McpRefreshManager.prototype, "refresh").mockImplementation(async function (this: McpRefreshManager) {
-		const tokens = await refresh.call(this);
+	vi.spyOn(McpRefreshManager.prototype, "refresh").mockImplementation(async function (
+		this: McpRefreshManager,
+		...args: Parameters<McpRefreshManager["refresh"]>
+	) {
+		const tokens = await refresh.apply(this, args);
 		await harness.store.update(() => undefined);
 		return tokens;
 	});
