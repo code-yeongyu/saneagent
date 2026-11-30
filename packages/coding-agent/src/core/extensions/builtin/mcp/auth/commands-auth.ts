@@ -56,6 +56,13 @@ function pasteRedirect(deps: AuthCommandDeps): string {
 	return callbackOverride(deps) ?? (port === undefined ? PASTE_REDIRECT : `http://127.0.0.1:${port}/callback`);
 }
 
+// D-03: an interactive sign-in asks the server for its challenge, unless the config already authenticates requests.
+function signInFlow(deps: AuthCommandDeps): OAuthFlowOptions {
+	const headers = Object.keys(deps.config.headers ?? {}).map((name) => name.toLowerCase());
+	const probe = deps.config.bearerTokenEnv === undefined && !headers.includes("authorization");
+	return { ...deps.flow, probe };
+}
+
 function ensureOAuth(deps: AuthCommandDeps): void {
 	if (deps.config.auth === false || deps.config.type !== "http" || deps.config.url === undefined) {
 		throw new OAuthFlowError("headless", `MCP server ${deps.serverName} is not an OAuth HTTP server.`, {
@@ -146,7 +153,7 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 				deps.notify(`Browser launch failed: ${message}\n${announcement}`, "warning");
 			}
 		});
-		const begin = await beginAuthorization(provider, deps.flow);
+		const begin = await beginAuthorization(provider, signInFlow(deps));
 		if (!channel.usesLoopback) {
 			deps.pending.set(deps.serverName, provider);
 			if (begin.authorizationUrl === undefined) {
@@ -175,7 +182,7 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 export async function runAuthStart(deps: AuthCommandDeps): Promise<string> {
 	ensureOAuth(deps);
 	const provider = buildProvider(deps, pasteRedirect(deps));
-	const begin = await beginAuthorization(provider, deps.flow);
+	const begin = await beginAuthorization(provider, signInFlow(deps));
 	const url = begin.authorizationUrl;
 	if (url === undefined) {
 		throw new OAuthFlowError("needs_auth", `MCP server ${deps.serverName} did not produce an authorization URL.`, {

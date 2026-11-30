@@ -1,6 +1,8 @@
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { challengeAwareFetch } from "../auth/challenge.ts";
+import { clientCredentialsGrant } from "../auth/oauth.ts";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import type { McpHttpTransportSpec } from "../transport-sdk.ts";
 import { modernDispatchGuard } from "./request.ts";
@@ -11,7 +13,15 @@ export const modernCredentialSnapshot = (tokens: OAuthTokens | undefined): strin
 
 /** The existing OAuth provider owns credentials; the SDK owns authorization and origin-safe redirects. */
 export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal, authorizeResend = true): FetchLike {
-	const fetch = fetchWithinOrigin();
+	const provider = spec.authProvider;
+	const fetch =
+		provider === undefined
+			? fetchWithinOrigin()
+			: challengeAwareFetch(
+					fetchWithinOrigin(),
+					provider,
+					provider.clientCredentials ? () => clientCredentialsGrant(provider) : undefined,
+				);
 	return async (url, init) => {
 		const requestSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
 		const send = () => {
@@ -39,27 +49,26 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal,
 			});
 		};
 		let response = await send();
-		if (authorizeResend && spec.authProvider && (response.status === 401 || response.status === 403)) {
+		// A 403 insufficient_scope was answered by challengeAwareFetch (step-up, D-06); a 401 still renews here.
+		if (authorizeResend && spec.authProvider && response.status === 401) {
 			const { auth, extractWWWAuthenticateParams, UnauthorizedError } = await loadMcpSdkAuth();
-			const { resourceMetadataUrl, scope, error } = extractWWWAuthenticateParams(response);
-			if (response.status === 401 || error === "insufficient_scope") {
+			const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
+			await response.body?.cancel();
+			const result = await auth(spec.authProvider, {
+				serverUrl: spec.url,
+				resourceMetadataUrl,
+				scope,
+				fetchFn: (target, request) =>
+					fetch(target, {
+						...request,
+						signal: request?.signal ? AbortSignal.any([requestSignal, request.signal]) : requestSignal,
+					}),
+			});
+			if (result !== "AUTHORIZED") throw new UnauthorizedError();
+			response = await send();
+			if (response.status === 401) {
 				await response.body?.cancel();
-				const result = await auth(spec.authProvider, {
-					serverUrl: spec.url,
-					resourceMetadataUrl,
-					scope,
-					fetchFn: (target, request) =>
-						fetch(target, {
-							...request,
-							signal: request?.signal ? AbortSignal.any([requestSignal, request.signal]) : requestSignal,
-						}),
-				});
-				if (result !== "AUTHORIZED") throw new UnauthorizedError();
-				response = await send();
-				if (response.status === 401) {
-					await response.body?.cancel();
-					throw new UnauthorizedError("Server returned 401 after successful authentication");
-				}
+				throw new UnauthorizedError("Server returned 401 after successful authentication");
 			}
 		}
 		return response;

@@ -1,4 +1,4 @@
-import type { OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthDiscoveryState, OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth, loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
@@ -21,6 +21,16 @@ export interface DiscoverMcpAuthorizationOptions {
 	/** `resource_metadata` of the server's 401 challenge, or the URL an earlier discovery used. */
 	readonly resourceMetadataUrl?: string;
 	readonly fetchFn?: FetchLike;
+}
+
+/** The stored discovery record for `info`, keeping the metadata URL that answered. */
+export function toDiscoveryState(info: McpAuthorizationInfo): OAuthDiscoveryState {
+	return {
+		authorizationServerUrl: info.authorizationServerUrl,
+		authorizationServerMetadata: info.authorizationServerMetadata,
+		resourceMetadata: info.resourceMetadata,
+		...(info.resourceMetadataUrl === undefined ? {} : { resourceMetadataUrl: info.resourceMetadataUrl }),
+	};
 }
 
 const TRANSIENT_STATUS = (status: number): boolean => status === 408 || status === 429 || status >= 500;

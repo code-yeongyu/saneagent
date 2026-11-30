@@ -73,8 +73,13 @@ async function handle(
 		state.revokeAccessTokens();
 		return writeReply(res, { status: 200 });
 	}
-	if (path.startsWith("/.well-known/oauth-protected-resource"))
+	if (path.startsWith("/.well-known/oauth-protected-resource") || path === state.options.prmPath) {
+		state.log({ method: req.method ?? "GET", path, note: "protected-resource-metadata" });
+		const challengeOnly = state.options.prmPath !== undefined || state.options.noWellKnown;
+		if (path !== state.options.prmPath && challengeOnly)
+			return writeReply(res, { status: 404, body: { error: "not_found" } });
 		return writeReply(res, state.protectedResourceMetadata(url.searchParams.get("resource") ?? undefined));
+	}
 	if (path.startsWith("/.well-known/oauth-authorization-server")) {
 		return writeReply(res, state.authorizationServerMetadata("oauth"));
 	}
@@ -117,15 +122,36 @@ async function handleMcp(
 ): Promise<void> {
 	const auth = req.headers.authorization;
 	const token = typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
+	const metadataUrl = `${state.baseUrl}${state.options.prmPath ?? "/.well-known/oauth-protected-resource"}`;
 	if (token === undefined || !state.isAccessTokenValid(token)) {
+		// Only a request without credentials (a sign-in probe) is logged; a rejected token is not OAuth traffic.
+		if (token === undefined) state.log({ method: req.method ?? "POST", path: "/mcp", authorization: "none" });
+		const scope = state.options.challengeScope === undefined ? "" : `, scope="${state.options.challengeScope}"`;
 		res.writeHead(401, {
 			"content-type": "application/json",
-			"www-authenticate": `Bearer resource_metadata="${state.baseUrl}/.well-known/oauth-protected-resource"`,
+			"www-authenticate": `Bearer resource_metadata="${metadataUrl}"${scope}`,
 		});
 		res.end(JSON.stringify({ error: "invalid_token" }));
 		return;
 	}
 	const body = await readJson(req);
+	const stepUp = state.options.insufficientScope;
+	const params = typeof body.params === "object" && body.params !== null ? body.params : {};
+	if (
+		stepUp !== undefined &&
+		body.method === "tools/call" &&
+		"name" in params &&
+		params.name === stepUp.tool &&
+		!state.accessTokenScope(token).includes(stepUp.scope)
+	) {
+		state.log({ method: "POST", path: "/mcp", rpcMethod: "tools/call", note: "insufficient_scope" });
+		res.writeHead(403, {
+			"content-type": "application/json",
+			"www-authenticate": `Bearer error="insufficient_scope", scope="${stepUp.scope}", resource_metadata="${metadataUrl}"`,
+		});
+		res.end(JSON.stringify({ error: "insufficient_scope" }));
+		return;
+	}
 	state.log({
 		method: req.method ?? "POST",
 		path: "/mcp",
