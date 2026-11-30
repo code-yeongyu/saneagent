@@ -12,7 +12,7 @@ import { parseSync } from "oxc-parser";
 // hundreds of old sites, so they ratchet: each file's count must match the baseline exactly. A rise fails, and so does a drop until the baseline
 // is lowered in the same change, so a removed site cannot come back. The old sites are rewritten
 // package by package later, each reviewed as a behaviour change.
-export const RATCHET_RULES = [
+const RATCHET_RULES = [
   "typescript/no-explicit-any",
   "typescript/ban-ts-comment",
   "typescript/no-non-null-assertion",

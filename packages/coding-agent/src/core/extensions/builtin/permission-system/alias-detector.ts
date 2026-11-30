@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, sep } from "node:path";
-import { realpathWithoutOpenStrict } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenStrict } from "../../../../utils/realpath-without-open.ts";
 import type { MountSnapshot } from "./mount-table.ts";
 import { foldCaseText } from "./path-identity.ts";
 

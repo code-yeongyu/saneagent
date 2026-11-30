@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { stream as streamMistral } from "../src/api/mistral-conversations.ts";
-import { getModel, normalizeContext } from "../src/compat.ts";
+import { normalizeContext } from "../src/compat.ts";
 import type { FetchFunction } from "../src/types.ts";
+import { catalogModel } from "./catalog-model.ts";
 
-const model = getModel("mistral", "devstral-medium-latest");
+const model = catalogModel("mistral", "mistral-conversations");
 const context = normalizeContext({
 	messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
 });

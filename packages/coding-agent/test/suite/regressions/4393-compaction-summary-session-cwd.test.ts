@@ -29,7 +29,7 @@ async function compactionSummary(harness: Harness): Promise<void> {
 		content: [{ type: "text", text: "message to keep" }],
 		timestamp: 3,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const result = await harness.session.compact();
 	// A summary from the model, not the deterministic fallback that drops older context.
 	expect(result.summary).toContain("Cwd Fixture Answer");

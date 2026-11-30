@@ -72,7 +72,7 @@ it("a wake that runs while the reopened session restores is not recorded as an i
 	answer.resolve();
 	await woke;
 
-	const entries = h.sessionManager.getEntries();
+	const entries = await h.sessionManager.getEntries();
 	expect(entries.filter((entry) => entry.type === "custom" && entry.customType === "interrupted-run")).toEqual([]);
 	expect(h.session.holds.map((hold) => hold.key)).not.toContain("interrupted-run");
 

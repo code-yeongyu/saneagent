@@ -3,9 +3,9 @@ import { ConnectError } from "./errors.ts";
 import type { McpLogger } from "./log.ts";
 import { safeTimer } from "./wrap.ts";
 
-export const MCP_RECONNECT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000] as const;
-export const MCP_RECONNECT_BREAKER_WINDOW_MS = 30_000;
-export const MCP_RECONNECT_BREAKER_ATTEMPTS = 5;
+const MCP_RECONNECT_BACKOFF_MS = [500, 1000, 2000, 4000, 8000] as const;
+const MCP_RECONNECT_BREAKER_WINDOW_MS = 30_000;
+const MCP_RECONNECT_BREAKER_ATTEMPTS = 5;
 
 interface McpReconnectOptions {
 	readonly connection: ServerConnection;

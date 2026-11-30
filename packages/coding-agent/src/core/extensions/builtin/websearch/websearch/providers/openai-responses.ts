@@ -7,12 +7,7 @@ function searchOnlyPrompt(query: string): string {
 	return `Find web pages matching any of these search terms or quoted phrases. If the query contains OR, search each alternative independently. Return only relevant source URLs, one per line. Query: ${query}`;
 }
 
-export function buildResponsesRequest({
-	config,
-	request,
-	allowedDomains,
-	blockedDomains,
-}: BuildContext): BuiltSearchRequest {
+function buildResponsesRequest({ config, request, allowedDomains, blockedDomains }: BuildContext): BuiltSearchRequest {
 	const webSearchTool: JsonObject = {
 		type: "web_search",
 		external_web_access: (config.codexMode ?? "live") === "live",

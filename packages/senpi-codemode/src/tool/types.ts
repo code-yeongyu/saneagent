@@ -247,6 +247,12 @@ export interface EvalKernel {
 	isAlive?(): boolean;
 	/** Hands over, and forgets, every queued cell of a dead kernel that never started. */
 	drainPending?(): readonly PendingCell[];
+	/**
+	 * Ends the kernel only when nothing is alive in it. True: it ended itself and is closed exactly as after `close()`.
+	 * False: something a cell left is alive, or a cell is running or queued; the kernel stays, state intact. Only a
+	 * kernel whose runtime can tell (JavaScript) has it.
+	 */
+	retireIfIdle?(): Promise<boolean>;
 	/** Describes this kernel's registered kernel tools; only an in-process JS kernel has them. */
 	describeKernelTools?(names: readonly string[]): Promise<KernelToolsDescribeResult>;
 	/** Invokes one of this kernel's kernel tools; present exactly when `describeKernelTools` is. */
@@ -339,6 +345,19 @@ export interface EvalListDetails {
 
 export type EvalResultDetails = EvalToolDetails | EvalListDetails;
 
+/** Workspace source files written while the cell ran without a `write` or `edit` call (senpi#7232). */
+export interface EvalWrittenFilesDetails {
+	/** Workspace-relative paths, at most the list limit. */
+	readonly files: readonly string[];
+	/** Every source file written; `files` holds the first of them. */
+	readonly total: number;
+	/** How many of `files` the write hooks ran for. */
+	readonly hooked: number;
+	readonly hookFailures?: readonly { readonly path: string; readonly error: string }[];
+	/** Why the cell's writes were not checked, when they were not. */
+	readonly unchecked?: "git_unavailable" | "over_budget" | "scan_failed" | "check_failed";
+}
+
 export interface EvalToolDetails {
 	readonly language: EvalLanguage;
 	readonly languages?: readonly EvalLanguage[];
@@ -364,6 +383,7 @@ export interface EvalToolDetails {
 	readonly memory?: EvalMemoryDetails;
 	/** What a kernel death did to this cell's state, when one did. */
 	readonly kernelState?: EvalKernelState;
+	readonly writtenFiles?: EvalWrittenFilesDetails;
 }
 
 export type EvalKernelState = NonNullable<EvalKernelResult["kernelState"]>;

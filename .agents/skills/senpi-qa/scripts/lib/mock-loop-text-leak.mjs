@@ -19,7 +19,7 @@ export function dispatchTextToolLeakCommand(apiName, truncated, driveTurn, evide
 		});
 }
 
-export async function runTextToolLeakCommand({ apiName, truncated, driveTurn, evidenceSlug }) {
+async function runTextToolLeakCommand({ apiName, truncated, driveTurn, evidenceSlug }) {
 	installCleanupHooks();
 	const checks = createChecks(
 		`mock-loop.mjs ${truncated ? "--with-truncated-text-tool-leak" : "--with-text-tool-leak"} --api ${apiName}`,

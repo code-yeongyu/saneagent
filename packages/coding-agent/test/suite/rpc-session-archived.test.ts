@@ -86,9 +86,9 @@ it("lists an idle compacted session's flag without materializing its trimmed his
 	await promptToIdle(host, owner, sessionId, "second request");
 	const manager = host.core.peekSession(sessionId)?.runtime?.session.sessionManager;
 	if (manager === undefined) throw new Error("no live session manager");
-	const firstKept = manager
-		.getEntries()
-		.findLast((entry) => entry.type === "message" && entry.message.role === "user");
+	const firstKept = (await manager.getEntries()).findLast(
+		(entry) => entry.type === "message" && entry.message.role === "user",
+	);
 	if (firstKept === undefined) throw new Error("missing kept entry");
 	manager.appendCompaction("summary", firstKept.id, 100);
 	manager.dropMaterializedCaches();
@@ -103,7 +103,7 @@ it("lists an idle compacted session's flag without materializing its trimmed his
 	manager.dropMaterializedCaches();
 	expect((await listedRow(owner, (row) => row.sessionId === sessionId)).archived).toBe(false);
 	expect(manager.holdsMaterializedHistory()).toBe(false);
-	manager.getEntries();
+	await manager.getEntries();
 	expect(manager.holdsMaterializedHistory()).toBe(true);
 }, 120_000);
 

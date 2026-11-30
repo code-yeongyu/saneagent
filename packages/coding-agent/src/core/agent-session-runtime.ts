@@ -1,3 +1,4 @@
+import { openingCallersVerdict, type TelemetryCallersVerdict, type TelemetryConsent } from "./telemetry-consent.ts";
 import { constants, copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join, parse, resolve } from "node:path";
 import { resolvePath } from "../utils/paths.ts";
@@ -27,6 +28,8 @@ import { assertSessionCwdExists } from "./session-cwd.ts";
 import type { SessionHolderEndpoint } from "./session-hold-errors.ts";
 import { holdSessionFile, type SessionHold } from "./session-holders.ts";
 import { SessionManager } from "./session-manager.ts";
+import type { SessionPersona } from "./session-persona.ts";
+import { assertSessionPersistable, type SessionPersistence } from "./session-persistence.ts";
 import { reserveSessionWrite, unregisterSessionWriter } from "./session-write-reservation.ts";
 import type { SettingsManager } from "./settings-manager.ts";
 import { resetTimings, time } from "./timings.ts";
@@ -77,11 +80,28 @@ export interface AgentSessionLaunchProfile {
 	 * another session on the host or the user's settings. Absent means the host's settings decide.
 	 */
 	retryFallback?: SessionRetryFallbackProfile;
+	/** Per-session instructions and tool policy (`open_session.persona`); they narrow the host's own flags. */
+	persona?: SessionPersona;
+	/** `none` (`open_session.persistence`, senpi#7567): memory only; no switch, import or persist ever gives it a file. */
+	persistence?: SessionPersistence;
 	/**
 	 * Per-session caller env (`open_session.env`, senpi#4381): the variables THIS session's tool
 	 * subprocesses see on top of the process environment. Never the host's own, never another session's.
 	 */
 	sessionEnv?: Readonly<Record<string, string>>;
+	/**
+	 * The telemetry answer of the caller that opened this session over the wire (`open_session.telemetry`,
+	 * senpi#7446); absent for a classic launch, whose own settings answer for it.
+	 */
+	telemetryConsent?: TelemetryConsent;
+}
+
+/**
+ * Hands a session its callers' verdict. Optional on the session surface: an embedder's or a suite's stand-in session
+ * implements only what it needs, and a session without the hook produces no caller-attributed telemetry to gate.
+ */
+function applyTelemetryCallers(session: AgentSession, verdict: TelemetryCallersVerdict): void {
+	if (typeof session.setTelemetryCallers === "function") session.setTelemetryCallers(verdict);
 }
 
 /** The fallback policy one session runs with, chosen by its opener (e.g. a task child's own chain). */
@@ -164,6 +184,7 @@ export class AgentSessionRuntime {
 	private _diagnostics: AgentSessionRuntimeDiagnostic[];
 	private _modelFallbackMessage?: string;
 	private _launchProfile?: Readonly<AgentSessionLaunchProfile>;
+	private _telemetryCallers: TelemetryCallersVerdict;
 	// Advertises the open session file to other processes so none moves it out from under this one.
 	private _sessionHold?: SessionHold;
 	private _removedOnReplacement?: {
@@ -187,6 +208,8 @@ export class AgentSessionRuntime {
 		this._diagnostics = _diagnostics;
 		this._modelFallbackMessage = _modelFallbackMessage;
 		this._launchProfile = launchProfile;
+		this._telemetryCallers = openingCallersVerdict(launchProfile?.telemetryConsent);
+		applyTelemetryCallers(_session, this._telemetryCallers);
 		markHostDefaultPresetFlag(_session, launchProfile);
 		applyClientPermissionMode(_session, clientNamedPreset(launchProfile), { announce: false });
 		// Taken by the async creator (the holder record needs the async boot instant); the constructor never touches it.
@@ -201,6 +224,7 @@ export class AgentSessionRuntime {
 
 	/** A speculative host session becomes durable only when a caller claims its already-built runtime. */
 	async persistSession(): Promise<void> {
+		assertSessionPersistable(this._launchProfile, "be persisted");
 		await this.session.sessionManager.enablePersistence();
 		// A labelled session built before it had a file holds its refusal in memory; the claim waits until it is on disk.
 		if (refusesApprovals(this._launchProfile?.sessionContext)) await recordOpenerRefusal(this.session.sessionManager);
@@ -356,6 +380,12 @@ export class AgentSessionRuntime {
 		});
 		this._launchProfile = Object.freeze({ ...(this._launchProfile ?? { cwd: this.cwd }), retryFallback });
 		applyRetryFallbackProfile(this._session.settingsManager, retryFallback);
+	}
+
+	/** The callers' half of the telemetry decision, as the host recomputes it (senpi#7446); replacements keep it. */
+	setTelemetryCallers(verdict: TelemetryCallersVerdict): void {
+		this._telemetryCallers = verdict;
+		applyTelemetryCallers(this._session, verdict);
 	}
 
 	setRebindSession(rebindSession?: (session: AgentSession) => Promise<void>): void {
@@ -520,6 +550,7 @@ export class AgentSessionRuntime {
 		applyClientPermissionMode(this._session, clientNamedPreset(profile), { announce: false });
 		if (profile?.promptSurface !== undefined) this._session.setPromptSurface(profile.promptSurface);
 		if (profile?.browserEngine !== undefined) this._session.setBrowserEngine(profile.browserEngine);
+		applyTelemetryCallers(this._session, this._telemetryCallers);
 		this._services = result.services;
 		this._diagnostics = result.diagnostics;
 		this._modelFallbackMessage = result.modelFallbackMessage;
@@ -543,6 +574,7 @@ export class AgentSessionRuntime {
 			projectTrustContextFactory?: (cwd: string) => ProjectTrustContext;
 		},
 	): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "switch to a session file");
 		resetTimings("switch");
 		const beforeResult = await this.emitBeforeSwitch("resume", sessionPath);
 		if (beforeResult.cancelled) {
@@ -557,7 +589,7 @@ export class AgentSessionRuntime {
 		// Held before the current session is torn down: a session being moved fails the switch here.
 		const hold = await holdActiveSession(
 			sessionManager,
-			wasFlushed(sessionManager),
+			await wasFlushed(sessionManager),
 			this._launchProfile?.holderEndpoint,
 		);
 		time("open", "switch");
@@ -615,7 +647,7 @@ export class AgentSessionRuntime {
 		);
 		if (options?.setup) {
 			await options.setup(this.session.sessionManager);
-			this.session.refreshContext();
+			await this.session.refreshContext();
 		}
 		await this.finishSessionReplacement(options?.withSession);
 		return { cancelled: false };
@@ -633,7 +665,7 @@ export class AgentSessionRuntime {
 		let targetLeafId: string | null;
 		let selectedText: string | undefined;
 
-		const selectedEntry = this.session.sessionManager.getEntry(entryId);
+		const selectedEntry = await this.session.sessionManager.getEntry(entryId);
 		if (!selectedEntry) {
 			throw new Error("Invalid entry ID for forking");
 		}
@@ -676,7 +708,7 @@ export class AgentSessionRuntime {
 				throw new Error("This session has not been saved yet. Send a message before cloning or forking it.");
 			}
 			const sessionManager = SessionManager.open(currentSessionFile, sessionDir);
-			const forkedSessionPath = sessionManager.createBranchedSession(targetLeafId);
+			const forkedSessionPath = await sessionManager.createBranchedSession(targetLeafId);
 			if (!forkedSessionPath) {
 				throw new Error("Failed to create forked session");
 			}
@@ -701,7 +733,7 @@ export class AgentSessionRuntime {
 		if (!targetLeafId) {
 			sessionManager.newSession({ parentSession: previousSessionFile });
 		} else {
-			sessionManager.createBranchedSession(targetLeafId);
+			await sessionManager.createBranchedSession(targetLeafId);
 		}
 		await this.apply(
 			await this.createRuntime({
@@ -724,6 +756,7 @@ export class AgentSessionRuntime {
 	 * @throws {MissingSessionCwdError} When the imported session cwd cannot be resolved and no override is provided.
 	 */
 	async importFromJsonl(inputPath: string, cwdOverride?: string): Promise<{ cancelled: boolean }> {
+		assertSessionPersistable(this._launchProfile, "import a session file");
 		const resolvedPath = resolvePath(inputPath);
 		if (!existsSync(resolvedPath)) {
 			throw new SessionImportFileNotFoundError(resolvedPath);
@@ -818,8 +851,10 @@ export class AgentSessionRuntime {
 
 // A persisted session is written to disk with its first assistant message, so one that has an
 // assistant message and no file was moved away after it was read.
-function wasFlushed(sessionManager: SessionManager): boolean {
-	return sessionManager.getEntries().some((entry) => entry.type === "message" && entry.message.role === "assistant");
+async function wasFlushed(sessionManager: SessionManager): Promise<boolean> {
+	return (await sessionManager.getEntries()).some(
+		(entry) => entry.type === "message" && entry.message.role === "assistant",
+	);
 }
 
 async function holdActiveSession(
@@ -876,11 +911,11 @@ export async function createAgentSessionRuntime(
  * Takes the hold a new runtime for `sessionManager`'s session carries. The caller passes it to the constructor and
  * releases it itself if the runtime is never handed over.
  */
-export function holdRuntimeSession(
+export async function holdRuntimeSession(
 	sessionManager: SessionManager,
 	holderEndpoint?: SessionHolderEndpoint,
 ): Promise<SessionHold | undefined> {
-	return holdActiveSession(sessionManager, wasFlushed(sessionManager), holderEndpoint);
+	return holdActiveSession(sessionManager, await wasFlushed(sessionManager), holderEndpoint);
 }
 
 export {

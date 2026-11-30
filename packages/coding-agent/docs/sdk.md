@@ -287,9 +287,9 @@ session.subscribe((event) => {
 const diagnostic: ProviderDiagnostic | undefined = session.agent.state.providerDiagnostic;
 ```
 
-- Only the Anthropic Messages and OpenAI-compatible Chat Completions adapters mint it today, from the HTTP status and error code of the SDK error their own transport call raised, an Anthropic `event: error` SSE envelope, or an OpenAI-compatible in-stream `error` chunk. Message text, response headers, request ids, and errors thrown by caller callbacks such as `onPayload` never produce one.
+- Adapters mint it from structured provider evidence. For example, Mistral uses the HTTP response status, and the Anthropic Messages and OpenAI-compatible Chat Completions adapters can also use structured in-stream errors. Message text, request IDs, and errors thrown by caller callbacks such as `onPayload` do not produce one.
 - A recognized `code` decides the category (`evidence: "structured_code"`); without one, the status alone decides it (`evidence: "structured_status"`: 401 is `auth`, 400 `invalid_request`, 5xx `provider_unavailable`, and any other 4xx such as a bare 402/403/429 is `unknown`). A code that contradicts the status, or a status outside 400..599, yields no diagnostic. `billing_error` maps to `unknown`, not `quota`.
-- The field is at most 512 bytes. It is additive: `errorMessage`, retries, model fallback and CLI exit codes are identical with or without it. It is absent on aborted turns and on failures without structured provider evidence.
+- The field is at most 512 bytes and leaves `errorMessage` unchanged. Retry classification uses `httpStatus` when present: a 408 makes an otherwise non-terminal failure eligible for same-model retry before model fallback, within the existing retry budget. The field is absent on aborted turns and on failures without structured provider evidence.
 - Values that crossed a boundary (a persisted session, a wire message) can be revalidated with `sanitizeProviderDiagnostic(value)` from `@earendil-works/pi-ai`, which returns a fresh canonical copy or `undefined`.
 
 ### Events
@@ -872,13 +872,14 @@ const sm = SessionManager.open("/path/to/session.jsonl");
 const currentProjectSessions = await SessionManager.list(process.cwd());
 const allSessions = await SessionManager.listAll(process.cwd());
 
-// Tree traversal
-const entries = sm.getEntries();        // All entries (excludes header)
-const tree = sm.getTree();              // Full tree structure
-const path = sm.getPath();              // Path from root to current leaf
-const leaf = sm.getLeafEntry();         // Current leaf entry
-const entry = sm.getEntry(id);          // Get entry by ID
-const children = sm.getChildren(id);    // Direct children of entry
+// Tree traversal (reads that return entry bodies are async)
+const entries = await sm.getEntries();        // All entries (excludes header)
+const tree = await sm.getTree();              // Full tree structure
+const path = await sm.getBranch();            // Path from root to current leaf
+const leaf = await sm.getLeafEntry();         // Current leaf entry
+const entry = await sm.getEntry(id);          // Get entry by ID
+const children = await sm.getChildren(id);    // Direct children of entry
+for await (const e of sm.entries()) {}        // Stream the history one entry at a time
 
 // Labels
 const label = sm.getLabel(id);          // Get label for entry
@@ -887,7 +888,7 @@ sm.appendLabelChange(id, "checkpoint"); // Set label
 // Branching
 sm.branch(entryId);                     // Move leaf to earlier entry
 sm.branchWithSummary(id, "Summary...");  // Branch with context summary
-sm.createBranchedSession(leafId);       // Extract path to new file
+await sm.createBranchedSession(leafId); // Extract path to new file
 ```
 
 > See [examples/sdk/11-sessions.ts](../examples/sdk/11-sessions.ts) and [Session Format](session-format.md)
@@ -1255,3 +1256,24 @@ type Tool
 ```
 
 For extension types, see [extensions.md](extensions.md) for the full API.
+
+
+### Embedder contract entries
+
+An embedder that hosts the engine (for example omo) depends on some engine behaviour beyond the main entry. Since the package ships only its bundle, these are published as their own entries, each re-exporting the engine's implementation unchanged:
+
+| Entry | Exports | Why it is a contract |
+|---|---|---|
+| `@code-yeongyu/senpi/mcp` | `validateMcpServerDeclaration`, `loadMcpConfig`, `getMcpService` | The rule that decides whether an MCP server declaration loads, the reader that defines a valid config file, and the attach lifecycle (`whenAttachSettled`) that outlives `session_start`. |
+| `@code-yeongyu/senpi/extension-host` | `loadExtensionFromFactory`, `EXTENSION_EVENTS_PLANE`, `serveExtensionEvents`, `createLooplessHandScopes`, `BUILTIN_SLASH_COMMANDS`, `BUILTIN_EXTENSION_COMMAND_NAMES`, `ToolSearchService`, `type ToolInfo`, `createAskUserTool` | Building an extension's `pi` as the engine does, split local/hand event forwarding, the command names an extension must not shadow, the tool-search catalog rule, and the ask-user tool's result shape. |
+| `@code-yeongyu/senpi/redaction` | `redactSensitiveOutput`, `redactSensitiveTokenValues` | One redaction rule for text forwarded off-host. |
+| `@code-yeongyu/senpi/rpc-protocol` | `RPC_METHOD_CLASS`, `describeRpcMethodClasses`, `connectAuthenticatedRpcSocket`, `ClientOccupancy`, `toJsonEvent`, `STOP_WAIT_BUDGET_MS`, `DEFAULT_STOP_TIMEOUT_MS`, `SIGKILL_GRACE_MS`, `CHILD_STOP_TIMEOUT_MS`, `CHILD_KILL_EXIT_TIMEOUT_MS`, `childStalledStopMaxMs` | The RPC method-class table, the challenge-response socket dial, how many clients a host session admits, the JSON event line format, and the host stop budget an embedder's stop budget must cover. |
+| `@code-yeongyu/senpi/cli-routing` | `CONFIG_COMMAND_ARGV`, `HOST_COMMAND_ARGV`, `SCHEDULE_COMMAND_ARGV`, `isPackageCommandArgv`, `PACKAGE_COMMANDS`, `PACKAGE_COMMAND_ALIAS`, `isModelsDiscoverCommand`, `isAuthCommandHelp`, `ENTRY_DISPATCH_ARGV` (+ each command's prefix), `type PackageCommand` | Which argv a launcher hands to the engine verb-first. |
+| `@code-yeongyu/senpi/host-launch` | `loadHostLaunchSpec`, `DEFAULT_HOST_LAUNCH_SPEC`, `hostLaunchProfile`, `socketHostLaunchProfile`, `computeRuntimeBuildId`, `resolveHostChildLaunch` | The launch identity a compiled launcher must compute exactly as the engine does. |
+| `@code-yeongyu/senpi/credential-accounts` | `getCredentialAccounts`, `CredentialSlotRepository` | The engine's own account listing, which an embedder's account inventory must match. |
+| `@code-yeongyu/senpi/hook-state` | `FileHookStateStorage` | The hooks-state file format. |
+| `@code-yeongyu/senpi/model-config` | `ModelConfig`, `composeModelProvider` | Provider composition, which defines a valid provider entry. |
+
+`@code-yeongyu/senpi-ai` adds `./oauth/load` (`loadChatGptSubscriptionOAuth`) and `./oauth/chatgpt-subscription` (`chatgptSubscriptionOAuth`).
+
+`test/embedder-contracts.test.ts` fails when an entry stops being published or stops exporting one of these.

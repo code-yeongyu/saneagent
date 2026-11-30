@@ -43,7 +43,7 @@ describe("RPC prompt that names its leaf", () => {
 	it("refuses a stale expected leaf with stale_leaf and sends nothing", async () => {
 		const { fixture, promptSettled, leaf, providerCalls } = await setup();
 		const callsBefore = providerCalls();
-		const entriesBefore = fixture.session.sessionManager.getEntries().length;
+		const entriesBefore = (await fixture.session.sessionManager.getEntries()).length;
 
 		const response = await promptSettled({ message: "late", expectedLeafId: "entry-that-moved-on" });
 
@@ -51,7 +51,7 @@ describe("RPC prompt that names its leaf", () => {
 		expect(response.errorCode).toBe("stale_leaf");
 		expect(response.error).toBe(`Session leaf moved (expected entry-that-moved-on, now ${leaf})`);
 		expect(providerCalls()).toBe(callsBefore);
-		expect(fixture.session.sessionManager.getEntries().length).toBe(entriesBefore);
+		expect((await fixture.session.sessionManager.getEntries()).length).toBe(entriesBefore);
 		expect(fixture.session.sessionManager.getLeafId()).toBe(leaf);
 	});
 
@@ -81,7 +81,7 @@ describe("RPC prompt that names its leaf", () => {
 	it("refuses an expected leaf combined with a queued delivery, sending nothing", async () => {
 		const { fixture, promptSettled, leaf, providerCalls } = await setup();
 		const callsBefore = providerCalls();
-		const entriesBefore = fixture.session.sessionManager.getEntries().length;
+		const entriesBefore = (await fixture.session.sessionManager.getEntries()).length;
 
 		for (const streamingBehavior of ["steer", "followUp"]) {
 			const response = await promptSettled({ message: "queued", expectedLeafId: leaf, streamingBehavior });
@@ -89,13 +89,13 @@ describe("RPC prompt that names its leaf", () => {
 			expect(response.errorCode).toBe("invalid_argument");
 		}
 		expect(providerCalls()).toBe(callsBefore);
-		expect(fixture.session.sessionManager.getEntries().length).toBe(entriesBefore);
+		expect((await fixture.session.sessionManager.getEntries()).length).toBe(entriesBefore);
 	});
 
 	it("refuses an expected leaf by name on a terminal's session-control endpoint, sending nothing", async () => {
 		const { fixture, leaf, providerCalls } = await setup();
 		const callsBefore = providerCalls();
-		const entriesBefore = fixture.session.sessionManager.getEntries().length;
+		const entriesBefore = (await fixture.session.sessionManager.getEntries()).length;
 		const attachments = new ControlAttachments(fixture.session, () => 0);
 		const connection: ControlConnection = { id: 1, transport: makeSink().sink, send: () => {} };
 
@@ -110,7 +110,7 @@ describe("RPC prompt that names its leaf", () => {
 		expect(answer?.success).toBe(false);
 		expect(answer?.errorCode).toBe("unsupported_field");
 		expect(providerCalls()).toBe(callsBefore);
-		expect(fixture.session.sessionManager.getEntries().length).toBe(entriesBefore);
+		expect((await fixture.session.sessionManager.getEntries()).length).toBe(entriesBefore);
 	});
 
 	it("refuses an expected leaf while a hold would keep the prompt as a notice, storing nothing", async () => {
@@ -119,7 +119,7 @@ describe("RPC prompt that names its leaf", () => {
 		const leaf = fixture.session.sessionManager.getLeafId();
 		if (leaf === null) throw new Error("the held session has no leaf");
 		const callsBefore = providerCalls();
-		const entriesBefore = fixture.session.sessionManager.getEntries().length;
+		const entriesBefore = (await fixture.session.sessionManager.getEntries()).length;
 		const holdsBefore = JSON.stringify(fixture.session.holds);
 
 		const response = (await promptSettled({ message: "held", expectedLeafId: leaf })) as {
@@ -133,7 +133,7 @@ describe("RPC prompt that names its leaf", () => {
 		expect(response.data?.heldAsNotice).toBeUndefined();
 		expect(JSON.stringify(fixture.session.holds)).toBe(holdsBefore);
 		expect(providerCalls()).toBe(callsBefore);
-		expect(fixture.session.sessionManager.getEntries().length).toBe(entriesBefore);
+		expect((await fixture.session.sessionManager.getEntries()).length).toBe(entriesBefore);
 	});
 
 	it("runs a prompt that omits the expected leaf, as before", async () => {

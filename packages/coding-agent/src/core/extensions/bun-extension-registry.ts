@@ -76,7 +76,7 @@ let installed = false;
 let pluginRegistrations = 0;
 const registeredHosts = new Set<string>();
 
-export class ExtensionModuleIdError extends Error {
+class ExtensionModuleIdError extends Error {
 	readonly name = "ExtensionModuleIdError";
 	constructor(id: string) {
 		super(`Extension module id is not "<generation>/<encoded filename>": ${id}`);
