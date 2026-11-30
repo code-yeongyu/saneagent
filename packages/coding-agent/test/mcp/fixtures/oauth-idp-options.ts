@@ -18,6 +18,8 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
+	/** Serve /mcp as a stateless 2026-07-28 server instead of a legacy session server. */
+	readonly modern: boolean;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -36,6 +38,7 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
+		modern: argv.includes("--modern"),
 	};
 }
 

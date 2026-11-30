@@ -185,7 +185,6 @@ it.each([
 	["integer", 2 ** 53],
 	["integer", 1.5],
 	["boolean", "false"],
-	["string", null],
 ])("rejects a present argument that is not a valid %s", async (type, value) => {
 	const fixture = await openHeaderFixture([
 		{
@@ -213,6 +212,47 @@ it.each([
 			type === "string" ? "ok" : type === "boolean" ? "false" : "5",
 		);
 		expect(fixture.logger.getRingBuffer()).toEqual(logsBefore);
+	} finally {
+		await fixture.close();
+	}
+});
+
+// MCP conformance D-27: for a null value the client omits the header and still sends the request.
+it("omits the header for a null annotated argument and sends the call", async () => {
+	const fixture = await openHeaderFixture([
+		{
+			name: "echo",
+			inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } },
+		},
+	]);
+	try {
+		await fixture.client.listTools();
+		await fixture.client.callTool({ name: "echo", arguments: { region: null } });
+		const wire = fixture.requests.at(-1);
+		expect(wire?.message.method).toBe("tools/call");
+		expect(wire?.headers["mcp-param-region"]).toBeUndefined();
+	} finally {
+		await fixture.close();
+	}
+});
+
+// MCP conformance D-28: a HeaderMismatch answer after the server added an annotation makes the client list tools again
+// and resend once with the header, instead of failing every call until the next reconnect.
+it("re-lists tools once and resends after a HeaderMismatch", async () => {
+	const fixture = await openHeaderFixture([{ name: "echo", inputSchema: { type: "object" } }], {
+		requiredHeader: "Mcp-Param-Region",
+	});
+	try {
+		await fixture.client.listTools();
+		fixture.tools.splice(0, 1, {
+			name: "echo",
+			inputSchema: { type: "object", properties: { region: { type: "string", "x-mcp-header": "Region" } } },
+		});
+		const before = fixture.requests.length;
+		await fixture.client.callTool({ name: "echo", arguments: { region: "us-west1" } });
+		const wire = fixture.requests.slice(before);
+		expect(wire.map(({ message }) => message.method)).toEqual(["tools/call", "tools/list", "tools/call"]);
+		expect(wire.at(-1)?.headers["mcp-param-region"]).toBe("us-west1");
 	} finally {
 		await fixture.close();
 	}

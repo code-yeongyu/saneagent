@@ -31,6 +31,12 @@ export class MrtrScript {
 	onRequest?: (request: FixtureRequest) => Promise<void>;
 	disconnectAfterRound?: number;
 	continuationStatus?: 401 | 403;
+	/** JSON-RPC error answered to every application request (tools/call, resources/read, prompts/get). */
+	applicationError?: { code: number; message: string };
+	/** Plain-text HTTP failure answered to every application request instead of a JSON-RPC reply. */
+	applicationHttpFailure?: { status: number; body: string };
+	/** Omit the optional serverInfo from server/discover. */
+	anonymous = false;
 	readonly notifications: Array<Record<string, unknown>> = [];
 	readonly barriers = new Map<string, Array<(request: FixtureRequest) => void>>();
 	readonly results: unknown[];
@@ -64,7 +70,9 @@ export class MrtrScript {
 				resultType: "complete",
 				supportedVersions: ["2026-07-28"],
 				capabilities: { tools: {}, resources: {}, prompts: {} },
-				_meta: { "io.modelcontextprotocol/serverInfo": { name: "synthetic", version: "1" } },
+				...(this.anonymous
+					? {}
+					: { _meta: { "io.modelcontextprotocol/serverInfo": { name: "synthetic", version: "1" } } }),
 			});
 		if (request.method === "tools/list" && !this.methods.has("tools/list"))
 			return result({
@@ -82,9 +90,12 @@ export class MrtrScript {
 			return result({ resources: [{ name: "fixture", uri: "test://fixture" }] });
 		if (request.method === "resources/templates/list" && !this.methods.has(request.method))
 			return result({ resourceTemplates: [] });
-		if (request.method === "ping") return result({});
+		// 2026-07-28 removed ping; a modern server answers it like any unknown method.
+		if (request.method === "ping")
+			return { jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } };
 		const application = this.methods.has(request.method);
 		if (!application) return result({});
+		if (this.applicationError) return { jsonrpc: "2.0", id: request.id, error: this.applicationError };
 		const round = this.requests.length;
 		this.requests.push(request);
 		if (round > 0) this.emit("continuationReceived", request);
@@ -120,6 +131,12 @@ export async function startMrtrServer(script: MrtrScript, sse = false) {
 			return;
 		}
 		const reply = script.reply(message);
+		if (script.applicationHttpFailure && script.methods.has(message.method)) {
+			response
+				.writeHead(script.applicationHttpFailure.status, { "Content-Type": "text/plain" })
+				.end(script.applicationHttpFailure.body);
+			return;
+		}
 		if (script.continuationStatus && message.params?.requestState !== undefined) {
 			response
 				.writeHead(script.continuationStatus, { "WWW-Authenticate": 'Bearer error="insufficient_scope"' })

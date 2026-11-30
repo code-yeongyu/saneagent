@@ -20,9 +20,16 @@ export async function cleanupMrtrConnections() {
 	vi.restoreAllMocks();
 }
 
-export async function connect(results: unknown[], sse: boolean | "stdio" = false, human = true, failure?: 401 | 403) {
+export async function connect(
+	results: unknown[],
+	sse: boolean | "stdio" = false,
+	human = true,
+	failure?: 401 | 403,
+	setup?: (script: MrtrScript) => void,
+) {
 	const script = new MrtrScript(results);
 	script.continuationStatus = failure;
+	setup?.(script);
 	const server = await startMrtrServer(script, sse === true);
 	cleanups.push(server.close);
 	const root = await mkdtemp(join(tmpdir(), "mrtr-"));

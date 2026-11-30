@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { MrtrScript } from "./mrtr-2026-server.ts";
 import { type HttpReply, IdpState } from "./oauth-idp-core.ts";
 import { parseIdpOptions } from "./oauth-idp-options.ts";
 import { parseFixtureOptions } from "./options.ts";
@@ -21,6 +22,8 @@ let refreshGate:
 			readonly release: ReturnType<typeof Promise.withResolvers<void>>;
 	  }
 	| undefined;
+
+const modernScript = new MrtrScript([]);
 
 async function main(): Promise<void> {
 	const state = new IdpState(parseIdpOptions(process.argv.slice(2)));
@@ -128,6 +131,13 @@ async function handleMcp(
 		note: "authorized",
 		rpcMethod: typeof body.method === "string" ? body.method : undefined,
 	});
+	if (state.options.modern) {
+		if (body.id === undefined) return writeReply(res, { status: 202 });
+		return writeReply(res, {
+			status: 200,
+			body: modernScript.reply(body as unknown as Parameters<MrtrScript["reply"]>[0]),
+		});
+	}
 	const header = req.headers["mcp-session-id"];
 	const sessionId = Array.isArray(header) ? header[0] : header;
 	const existing = sessionId === undefined ? undefined : mcpSessions.get(sessionId);
