@@ -64,6 +64,7 @@ describe("mcp auth mode autodetect (#158)", () => {
 
 	it("(audit D-14) keeps OAuth autodetect on when only non-credential headers are configured", () => {
 		expect(resolveAuthMode(baseHttp("https://x/mcp", { headers: { "X-Tenant": "a" } }))).toBe("oauth");
+		expect(resolveAuthMode(baseHttp("https://x/mcp", { headers: { authorization: "Bearer k" } }))).toBe("none");
 	});
 
 	it("connects a header-auth server with zero OAuth machinery", async () => {
