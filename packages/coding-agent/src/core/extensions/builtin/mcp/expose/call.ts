@@ -2,7 +2,12 @@ import type { Progress } from "@modelcontextprotocol/sdk/types.js";
 import { redactResolvedReferenceData, redactResolvedReferenceValues } from "../../../../config-reference-redaction.ts";
 import type { McpToolCatalogEntry } from "../catalog.ts";
 import { ToolExecError } from "../errors.ts";
-import { ensureMcpToolCallConnection, withMcpRetriableFailedSendRetry, withMcpSessionExpiryRetry } from "../health.ts";
+import {
+	ensureMcpToolCallConnection,
+	markMcpConnectionNeedsAuth,
+	withMcpRetriableFailedSendRetry,
+	withMcpSessionExpiryRetry,
+} from "../health.ts";
 import { runMcpConnectionLifecycleCall } from "../idle.ts";
 import type { McpInvocation, McpInvocationError } from "../invocation.ts";
 import type { McpToolDefinition } from "./register.ts";
@@ -83,6 +88,11 @@ export async function callMcpTool(
 		);
 	} catch (error) {
 		if (error instanceof McpMrtrError) throw error;
+		// A call the server refused for authorization (a step-up included) leaves the server needing a sign-in.
+		if (entry.connection.state !== "needs_auth") {
+			const authError = markMcpConnectionNeedsAuth(entry.connection, error);
+			if (authError !== undefined) throw authError;
+		}
 		const label = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 		throw new ToolExecError(redactResolvedReferenceValues(`ToolExecError: ${label}`), {
 			cause: error,

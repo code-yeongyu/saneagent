@@ -151,6 +151,10 @@ export type RpcAbortAnswer = Extract<RpcResponse, { command: "abort"; success: t
 export type RpcEffectStatusAnswer = Extract<RpcResponse, { command: "get_effect_status"; success: true }>["data"];
 /** `get_pending_inputs`: pending inputs in durable custody, and an outcome for each known id. */
 export type RpcPendingInputsAnswer = Extract<RpcResponse, { command: "get_pending_inputs"; success: true }>["data"];
+/** `get_auth_providers`: one row per provider (auth status, `loginId`), never a credential. */
+export type RpcAuthProvidersAnswer = Extract<RpcResponse, { command: "get_auth_providers"; success: true }>["data"];
+/** `logout`: user-facing notices and a remote revocation status; absent when there is nothing to say. */
+export type RpcLogoutAnswer = Extract<RpcResponse, { command: "logout"; success: true }>["data"];
 
 export class RpcClientOpenInFlightError extends Error {
 	readonly code = "open_session_in_flight" as const;
@@ -1265,6 +1269,22 @@ export class RpcClient {
 	/** Stop a session-owned cell and return its confirmed terminal snapshot. */
 	async stopEvalCell(cellId: string): Promise<RpcEvalCellSnapshot> {
 		return this.getData<RpcEvalCellSnapshot>(await this.send({ type: "eval_cells.stop", cellId }));
+	}
+
+	/** Every provider the session can sign in to, with its auth status and stored sign-in `loginId`; never a credential. */
+	async getAuthProviders(): Promise<RpcAuthProvidersAnswer> {
+		return this.getData<RpcAuthProvidersAnswer>(await this.send({ type: "get_auth_providers" }));
+	}
+
+	/**
+	 * Sign the provider (or its one `slotId` account) out. With `expectedLoginId` the engine refuses `stale_login` unless
+	 * the stored sign-in still carries that id; a linked sign-in store refuses `linked_signin`.
+	 */
+	async logout(
+		provider: string,
+		options: { slotId?: string; expectedLoginId?: string } = {},
+	): Promise<RpcLogoutAnswer> {
+		return this.getData<RpcLogoutAnswer>(await this.send({ type: "logout", provider, ...options }));
 	}
 
 	/** List safe metadata for the named provider's configured account slots. */

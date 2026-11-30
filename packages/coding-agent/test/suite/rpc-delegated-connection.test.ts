@@ -1,3 +1,4 @@
+// allow: SIZE_OK - One exhaustive method/grant corpus compares delegated replies against the same local baseline.
 /**
  * senpi#5632: a connection that proved the endpoint's launch key may declare, before its first ordinary record, that
  * it acts for a principal with a set of granted method classes (`declare_delegation`). From then on the ENGINE checks
@@ -45,8 +46,10 @@ import {
 // senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
 // senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
 // oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
+// senpi#6819 adds drain_if_idle (device_admin).
+// senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
 // senpi#7862 adds one observe command, list_background, which moves the digest.
-const DIGEST_ON_BASE = "3ccbe94adabb72d4ef14b43ecfd3742b02287ea1a5ce2d91be74f440d4d99683";
+const DIGEST_ON_BASE = "689267fa6b17acdbc2f4c1e42e4c761929a0701ebf995ec462d95c9608d5492d";
 const FORWARDABLE = [
 	"observe",
 	"drive",
@@ -57,6 +60,7 @@ const FORWARDABLE = [
 /** The `connection_local` methods that reach beyond the asking connection: they need `device_admin`. */
 /** DS2b section 2c: the `connection_local` records that need a grant on a delegated connection; the rest act on it alone. */
 const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
+	drain_if_idle: "device_admin",
 	subscribe_sessions: "observe",
 	record_user_activity: "drive",
 	release_session: "device_admin",
@@ -67,10 +71,11 @@ const CONNECTION_LOCAL_NEEDS: Partial<Record<RpcMethodType, RpcMethodClass>> = {
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 
 /**
- * The three inbound types that are not `RpcCommand`s answer a request by its `id`; each gets a record here, typed so a
+ * Inbound types outside `RpcCommand` each get a record here, typed so a
  * new non-command inbound type fails tsc until it has one.
  */
 const NON_COMMAND: { readonly [K in Exclude<RpcMethodType, RpcCommand["type"]>]: (sessionId: string) => WireRecord } = {
+	drain_if_idle: () => ({ instanceId: NO_ID }),
 	extension_ui_response: (sessionId) => ({ sessionId, uiRequestId: NO_ID, value: "x" }),
 	extension_ui_progress: (sessionId) => ({ sessionId, answers: {} }),
 	host_response: (sessionId) => ({ sessionId, data: {} }),
