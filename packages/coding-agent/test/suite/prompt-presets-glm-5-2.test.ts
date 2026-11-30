@@ -78,11 +78,7 @@ describe("GLM 5.2 prompt preset", () => {
 
 		// then
 		expect(catalogModelIds).toEqual(
-			expect.arrayContaining([
-				"baseten/zai-org/GLM-5.2",
-				"openrouter/z-ai/glm-5.2",
-				"zai/glm-5.2",
-			]),
+			expect.arrayContaining(["baseten/zai-org/GLM-5.2", "openrouter/z-ai/glm-5.2", "zai/glm-5.2"]),
 		);
 		expect(misses).toEqual([]);
 	});
