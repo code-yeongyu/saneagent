@@ -28,12 +28,9 @@ async function github(path, init = {}) {
 }
 
 async function main() {
-	const pr = {
-		number: Number(process.env.PR_NUMBER),
-		headRef: process.env.HEAD_REF,
-		headRepo: process.env.HEAD_REPO,
-		selfRunId: Number(process.env.GITHUB_RUN_ID),
-	};
+	const number = Number(process.env.PR_NUMBER);
+	const { head } = await github(`/pulls/${number}`);
+	const pr = { number, headRef: head.ref, headRepo: head.repo?.full_name, selfRunId: Number(process.env.GITHUB_RUN_ID) };
 	const runs = [];
 	for (const status of UNFINISHED) {
 		const query = new URLSearchParams({ branch: pr.headRef, status, per_page: "100" });
