@@ -8419,6 +8419,10 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/answered-requests.ts#UNWATCHED": {
+			"class": "constant",
+			"reason": "stateless no-op watch literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/child-reaper.ts#orphanSyscalls": {
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
