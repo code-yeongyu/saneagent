@@ -27,6 +27,7 @@ import { assertRegistryPackagesKnown, queryNpmRegistry } from "./npm-registry.mj
 import { assertReleasableCommit } from "./release-pin.mjs";
 import { assertLiveRunOnMain } from "./release-ref-guard.mjs";
 import { planCiEvidence } from "./release-test-gate.mjs";
+import { admitHotfix, formatPicks } from "./release-hotfix.mjs";
 
 const VERSION_RE = /^\d{4}\.\d{1,2}\.\d{1,2}(-\d+)?$/;
 const DAY_MS = 86_400_000;
@@ -64,8 +65,10 @@ export function staleCatalogNotices(open, now) {
 const FULL_SHA = /^[0-9a-f]{40}$/;
 
 /** `$GITHUB_OUTPUT` lines for the preflight job's outputs. */
-function formatPreflightOutputs({ baseSha, version }) {
-	return `base_sha=${baseSha}\nversion=${version}\n`;
+function formatPreflightOutputs({ baseSha, version, hotfix }) {
+	const lines = [`base_sha=${baseSha}`, `version=${version}`];
+	if (hotfix) lines.push(`hotfix_base=${hotfix.base}`, `hotfix_picks=${formatPicks(hotfix.picks)}`);
+	return `${lines.join("\n")}\n`;
 }
 
 /**
@@ -80,8 +83,11 @@ function formatPreflightOutputs({ baseSha, version }) {
  *   assertPublishSetKnown: () => void,
  *   platformBlockers: () => string[],
  *   checkRuns: (sha: string) => Array|null,
+ *   hotfix?: Parameters<typeof admitHotfix>[0],
  * }} deps
- * @returns {{baseSha: string, version: string, refusals: string[], notes: string[]}}
+ * With `hotfix` (senpi#7839) the release ships a published tag plus merged PRs, so main's platform legs and CI evidence
+ * are not checked; the hotfix admission is, and its base and picks join the result.
+ * @returns {{baseSha: string, version: string, refusals: string[], notes: string[], hotfix?: {base: string, picks: Array}}}
  */
 export function runPreflight(deps) {
 	const refusals = [];
@@ -116,6 +122,14 @@ export function runPreflight(deps) {
 	}
 
 	attempt(deps.assertPublishSetKnown);
+	if (deps.hotfix) {
+		if (deps.sha !== undefined) refusals.push("hotfix_prs cannot be combined with sha: a hotfix's commit is its base tag plus the picks");
+		if (deps.forceTests) refusals.push("hotfix_prs cannot be combined with force_tests: the full matrix runs on the hotfix branch after the push");
+		const admitted = admitHotfix(deps.hotfix);
+		refusals.push(...admitted.refusals);
+		notes.push(`hotfix: ${admitted.base} plus ${admitted.picks.map(({ number }) => `#${number}`).join(", ") || "no pull request"}; main's platform legs and CI evidence are not checked`);
+		return { baseSha, version, refusals, notes, hotfix: { base: admitted.base, picks: admitted.picks } };
+	}
 	for (const blocker of deps.platformBlockers()) refusals.push(`a macOS/Windows job is red on main: ${blocker}`);
 	if (!deps.forceTests && FULL_SHA.test(baseSha)) {
 		const plan = planCiEvidence({ sha: baseSha, checkRuns: deps.checkRuns(baseSha) });
@@ -141,6 +155,31 @@ function openRefreshPrs(capture) {
 	}
 }
 
+/** The registry, git and gh reads behind the hotfix admission (senpi#7839). */
+function hotfixDeps(base, prs, capture) {
+	const readJson = (text) => (text === null ? null : JSON.parse(text));
+	return {
+		base,
+		prs,
+		latestPublished: () => readJson(queryNpmRegistry("@code-yeongyu/senpi", "dist-tags.latest")),
+		published: (version) => queryNpmRegistry(`@code-yeongyu/senpi@${version}`, "version") !== null,
+		tagCommit: (tag) => {
+			const lines = capture("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`]).trim().split("\n");
+			const peeled = lines.find((line) => line.endsWith("^{}")) ?? lines[0] ?? "";
+			return peeled.split(/\s+/)[0] || null;
+		},
+		pullRequest: (number) => JSON.parse(capture("gh", ["pr", "view", String(number), "--json", "state,baseRefName,mergeCommit,mergedAt"])),
+		onMain: (sha) => {
+			try {
+				capture("git", ["merge-base", "--is-ancestor", sha, "origin/main"]);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+
 function main() {
 	const { values } = parseArgs({
 		options: {
@@ -149,6 +188,8 @@ function main() {
 			"force-tests": { type: "boolean", default: false },
 			"dry-run": { type: "boolean", default: false },
 			"github-output": { type: "string" },
+			"hotfix-base": { type: "string" },
+			"hotfix-prs": { type: "string" },
 		},
 	});
 	if (!values["github-output"]) throw new Error("--github-output is required");
@@ -168,6 +209,7 @@ function main() {
 		assertPublishSetKnown: () => assertRegistryPackagesKnown(),
 		platformBlockers,
 		checkRuns: lookupCiCheckRuns,
+		hotfix: values["hotfix-prs"] ? hotfixDeps(values["hotfix-base"], values["hotfix-prs"], capture) : undefined,
 	});
 	for (const refusal of result.refusals) {
 		process.stdout.write(`::${dryRun ? "warning" : "error"}::${refusal}\n`);

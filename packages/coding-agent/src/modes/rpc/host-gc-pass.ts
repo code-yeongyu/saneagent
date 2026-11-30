@@ -102,7 +102,7 @@ export async function gcHostEndpointsOpportunistically(
 		const judged =
 			endpoint.socket === null
 				? reapHusk(endpoint.dir, husk).then((removed) => ({ removed }))
-				: gcEndpoint(endpoint.socket, endpoint.dir, { staleEngine: {} });
+				: gcEndpoint(endpoint.socket, endpoint.dir, { staleEngine: {}, keepDeadNamingSessions: true });
 		const outcome = await judged.catch(() => ({ removed: false }) as const);
 		// A stopped stale host leaves a dead endpoint the next pass collects without waiting out a backoff.
 		if ("stopped" in outcome) delete skip[endpoint.name];

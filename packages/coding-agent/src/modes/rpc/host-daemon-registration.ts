@@ -22,7 +22,7 @@
  * Where those files LIVE, and the modes they are written with, belong to `host-daemon-state.ts`;
  * this module reads and writes through its primitives and never builds a path of its own.
  */
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import type { EngineOrdinal } from "../../core/engine-build-identity.ts";
 import {
 	type DaemonPidFile,
@@ -39,6 +39,7 @@ import {
 	generationPaths,
 	HOST_DAEMON_LAYOUT,
 	HostDaemonStateError,
+	type HostDaemonDirectory,
 	type HostDaemonPaths,
 	type HostGenerationPaths,
 	sameEndpoint,
@@ -82,7 +83,7 @@ export interface RegisteredHost {
  * The generation the pointer names, or nothing. A pointer without a readable generation record
  * describes no process, so it authorizes nothing - the next ensure overwrites it.
  */
-export async function readHostRegistration(paths: HostDaemonPaths): Promise<RegisteredHost | undefined> {
+export async function readHostRegistration(paths: HostDaemonDirectory): Promise<RegisteredHost | undefined> {
 	const pointer = parseJson(await readFileOrUndefined(paths.pointerFile));
 	if (!pointer || typeof pointer.instance_id !== "string") return undefined;
 	return readGenerationRegistration(paths, pointer.instance_id);
@@ -94,7 +95,7 @@ export async function readHostRegistration(paths: HostDaemonPaths): Promise<Regi
  * still decides whether it names a live process serving this endpoint.
  */
 export async function readGenerationRegistration(
-	paths: HostDaemonPaths,
+	paths: HostDaemonDirectory,
 	instanceId: string,
 ): Promise<RegisteredHost | undefined> {
 	const text = await readFileOrUndefined(generationPaths(paths, instanceId).pidFile);
@@ -131,13 +132,12 @@ export async function writeHostRegistration(
 	const { generation, writer } = await writeGenerationRecord(paths, registration);
 	// The pointer is replaced by rename: a reader either sees the generation that owned the socket
 	// before this call or the one that owns it now, never a half-written pointer.
-	await writeStateFile(`${paths.pointerFile}.${process.pid}.tmp`, {
+	await writeStateFile(paths.pointerFile, {
 		layout: HOST_DAEMON_LAYOUT,
 		instance_id: registration.instanceId,
 		generation_dir: generation.relativeDir,
 		writer,
 	});
-	await rename(`${paths.pointerFile}.${process.pid}.tmp`, paths.pointerFile);
 }
 
 /**
