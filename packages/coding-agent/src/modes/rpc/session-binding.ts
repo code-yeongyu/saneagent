@@ -32,6 +32,8 @@ export interface RpcSessionBinding {
 	connectionDetached?(connectionId: string): void;
 	/** Sends the session's current extension state to one receiver (a connection that just attached). */
 	replayExtensionEvents?(receiver: (record: object) => void): void;
+	/** Sends the session's current background set to one receiver (senpi#7862). */
+	replayBackgroundSet?(receiver: (record: object) => void): void;
 	/** `prompt` calls this binding started that have not settled, preflight included. */
 	pendingPrompts?(): readonly Promise<unknown>[];
 	dispose(): Promise<void>;
@@ -219,6 +221,10 @@ export async function createRpcSessionBinding(
 		replayExtensionEvents: (receiver) => {
 			if (entry.scope.state !== "closed")
 				runWithProviderScope(entry.scope, () => handler.replayExtensionEvents(receiver));
+		},
+		replayBackgroundSet: (receiver) => {
+			if (entry.scope.state !== "closed")
+				runWithProviderScope(entry.scope, () => handler.replayBackgroundSet(receiver));
 		},
 		dispose: () => {
 			toolSpans.closeAll();

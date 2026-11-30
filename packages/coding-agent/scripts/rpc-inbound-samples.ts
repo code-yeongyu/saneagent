@@ -221,6 +221,7 @@ export const RPC_INBOUND_SAMPLES = {
 	},
 	extension_request: { type: "extension_request", name: "rpc-inbound-sample" },
 	"eval_cells.list": { type: "eval_cells.list" },
+	list_background: { type: "list_background" },
 	"eval_cells.peek": { type: "eval_cells.peek", cellId: SAMPLE_ID },
 	"eval_cells.stop": { type: "eval_cells.stop", cellId: SAMPLE_ID },
 	get_auth_providers: { type: "get_auth_providers" },

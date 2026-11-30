@@ -191,6 +191,7 @@ export const RPC_METHOD_CLASS = {
 	memory_report: "observe",
 	"eval_cells.list": "observe",
 	"eval_cells.peek": "observe",
+	list_background: "observe",
 	// drive
 	// drive for text; device_admin when the text can run a slash command (rule prompt@1)
 	prompt: { classify: promptClass, version: 1 },

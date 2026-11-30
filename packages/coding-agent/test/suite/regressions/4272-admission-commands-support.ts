@@ -96,6 +96,7 @@ export const admissionCommands = [
 	"write_user_skill_file",
 	"extension_request",
 	"eval_cells.list",
+	"list_background",
 	"eval_cells.peek",
 	"eval_cells.stop",
 	"get_auth_providers",

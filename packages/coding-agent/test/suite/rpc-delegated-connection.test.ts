@@ -45,7 +45,8 @@ import {
 // senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
 // senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
 // oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
-const DIGEST_ON_BASE = "4075fa718eb3fc2c6a0b2336786361a810730aacbc27691a2adc35066ab9420d";
+// senpi#7862 adds one observe command, list_background, which moves the digest.
+const DIGEST_ON_BASE = "3ccbe94adabb72d4ef14b43ecfd3742b02287ea1a5ce2d91be74f440d4d99683";
 const FORWARDABLE = [
 	"observe",
 	"drive",

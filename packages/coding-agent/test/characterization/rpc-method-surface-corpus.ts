@@ -164,6 +164,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 		'{"skill":"x14-none","content":"x","ifEtag":null} => no:user_skill_not_listed:No user skill named "x14-none" is listed for this session.',
 	extension_request: '{"name":"x14-none"} => no::Unknown extension RPC request: x14-none',
 	"eval_cells.list": "ok:object",
+	list_background: "ok{items}",
 	"eval_cells.peek": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	"eval_cells.stop": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	get_auth_providers: "ok{providers}",

@@ -9452,10 +9452,6 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/session-control-actions-data.ts#NOTHING_STOPPED": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load (the empty background-stop outcome an idle interrupt answers)"
-		},
 		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#dirty": {
 			"class": "per-copy-safe",
 			"reason": "promise chain or queue ordering this copy's own async work; a split only loses ordering between copies, holds no A1-A3 asset"
@@ -11925,6 +11921,14 @@
 		"packages/coding-agent/src/modes/rpc/socket-transport.ts#CHALLENGE_BUDGET_MS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/background-stop.ts#NOTHING_STOPPED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load (the empty background-stop outcome of a session without codemode)"
+		},
+		"packages/coding-agent/src/core/background-set.ts#BACKGROUND_SOURCES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load (the wake sources whose items are the background set)"
 		}
 	}
 }

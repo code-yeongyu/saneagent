@@ -35,6 +35,7 @@ const observations: ReadonlySet<string> = new Set([
 	"memory_report",
 	"eval_cells.list",
 	"eval_cells.peek",
+	"list_background",
 ] satisfies readonly RpcCommand["type"][]);
 
 export function refreshesSessionActivity(command: string): boolean {
