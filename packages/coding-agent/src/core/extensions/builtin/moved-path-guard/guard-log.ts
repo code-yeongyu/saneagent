@@ -5,7 +5,7 @@ import { getAgentDir } from "../../../../config.ts";
 export type GuardLogEvent = "breadcrumb_ignored" | "marker_newer" | "call_bound_reached";
 
 /** The log rotates once to `<file>.1` before it would pass this size, so it holds at most about twice this. */
-export const MAX_GUARD_LOG_BYTES = 1024 * 1024;
+const MAX_GUARD_LOG_BYTES = 1024 * 1024;
 
 const reported = new Set<string>();
 let pending: Promise<void> = Promise.resolve();

@@ -14,60 +14,70 @@ function textOf(run: CapturedJavaScriptRun): string {
 }
 
 describe("JavaScript kernel declaration persistence", () => {
-	it("persists simple top-level declarations across cells", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(kernel, "const persistenceConst = 1; let persistenceLet = 2; var persistenceVar = 3;");
-
-			const run = await runJavaScriptCell(kernel, "return [persistenceConst, persistenceLet, persistenceVar]");
-
-			expect(parseJavaScriptResult(run.result)).toEqual([1, 2, 3]);
-		});
-	});
-
-	it("persists object destructuring bindings, renames, defaults, and rest", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(
-				kernel,
+	// One fresh kernel per row: the first cell declares at top level, the probe cell reads the bindings back.
+	for (const { name, declare, probe, expected } of [
+		{
+			name: "persists simple top-level declarations across cells",
+			declare: "const persistenceConst = 1; let persistenceLet = 2; var persistenceVar = 3;",
+			probe: "return [persistenceConst, persistenceLet, persistenceVar]",
+			expected: [1, 2, 3],
+		},
+		{
+			name: "persists object destructuring bindings, renames, defaults, and rest",
+			declare:
 				"const persistenceObjectSource = { a: 1, b: 2, c: undefined, d: 4 }; const { a /* preserved */, b: bb, c = 3, ...rest } = persistenceObjectSource;",
-			);
-
-			const run = await runJavaScriptCell(kernel, "return [a, bb, c, rest]");
-
-			expect(parseJavaScriptResult(run.result)).toEqual([1, 2, 3, { d: 4 }]);
-		});
-	});
-
-	it("persists array destructuring bindings, holes, and rest", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(
-				kernel,
+			probe: "return [a, bb, c, rest]",
+			expected: [1, 2, 3, { d: 4 }],
+		},
+		{
+			name: "persists array destructuring bindings, holes, and rest",
+			declare:
 				"const persistenceArraySource = [10, 20, 30, 40]; const [first, , third, ...tail] = persistenceArraySource;",
-			);
+			probe: "return [first, third, tail]",
+			expected: [10, 30, [40]],
+		},
+		{
+			name: "persists declarations without initializers as undefined",
+			declare: "let persistenceUninitializedLet; var persistenceUninitializedVar;",
+			probe: "return [typeof persistenceUninitializedLet, persistenceUninitializedLet, typeof persistenceUninitializedVar, persistenceUninitializedVar]",
+			expected: ["undefined", null, "undefined", null],
+		},
+		{
+			name: "persists destructured bindings declared with trailing comments",
+			declare:
+				"const { persistenceCommentedA, renamed: persistenceCommentedB } = { persistenceCommentedA: 1, renamed: 2 } // note",
+			probe: "return [persistenceCommentedA, persistenceCommentedB]",
+			expected: [1, 2],
+		},
+		{
+			name: "persists multi-declarator declarations containing block comments",
+			declare: "const persistenceMultiFirst = 1, persistenceMultiSecond = { /* block */ value: 2 }",
+			probe: "return [persistenceMultiFirst, persistenceMultiSecond.value]",
+			expected: [1, 2],
+		},
+		{
+			name: "persists bindings whose pattern carries an interior line comment",
+			declare: "const { persistenceCommentedBinding // note\n} = { persistenceCommentedBinding: 7 };",
+			probe: "return persistenceCommentedBinding",
+			expected: 7,
+		},
+	]) {
+		it(name, async () => {
+			await withJavaScriptKernel(async (kernel) => {
+				await runJavaScriptCell(kernel, declare);
 
-			const run = await runJavaScriptCell(kernel, "return [first, third, tail]");
+				const run = await runJavaScriptCell(kernel, probe);
 
-			expect(parseJavaScriptResult(run.result)).toEqual([10, 30, [40]]);
+				expect(parseJavaScriptResult(run.result)).toEqual(expected);
+			});
 		});
-	});
+	}
 
-	it("persists declarations without initializers as undefined", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(kernel, "let persistenceUninitializedLet; var persistenceUninitializedVar;");
-
-			const run = await runJavaScriptCell(
-				kernel,
-				"return [typeof persistenceUninitializedLet, persistenceUninitializedLet, typeof persistenceUninitializedVar, persistenceUninitializedVar]",
-			);
-
-			expect(parseJavaScriptResult(run.result)).toEqual(["undefined", null, "undefined", null]);
-		});
-	});
-
-	it("does not rewrite or leak declarations in nested functions, blocks, or loop headers", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				`function persistenceNestedFunction() {
+	// One fresh kernel per row: a single cell whose value is the captured result.
+	for (const { name, code, expected } of [
+		{
+			name: "does not rewrite or leak declarations in nested functions, blocks, or loop headers",
+			code: `function persistenceNestedFunction() {
 		  const persistenceFunctionScoped = 1;
 		  return persistenceFunctionScoped;
 		}
@@ -86,18 +96,58 @@ describe("JavaScript kernel declaration persistence", () => {
 		  typeof globalThis.persistenceOfScoped,
 		  typeof globalThis.persistenceInScoped,
 		];`,
-			);
+			expected: [1, "undefined", "undefined", "undefined", "undefined", "undefined"],
+		},
+		{
+			name: "captures the last expression after persisted declarations",
+			code: "const persistenceExpressionBase = 41\npersistenceExpressionBase + 1",
+			expected: 42,
+		},
+		{
+			name: "keeps continuation-line method chains inside the captured last statement",
+			code: [
+				'var persistenceChained = "a-b"',
+				'persistenceChained = persistenceChained.replace("a", "x")',
+				'.replace(/b|\\(/g, "y")',
+				"persistenceChained",
+			].join("\n"),
+			expected: "x-y",
+		},
+		{
+			name: "emits destructuring assignments that cannot merge with the previous expression statement",
+			code: [
+				"var persistenceAsiPrev = [0]",
+				"persistenceAsiPrev.pop()",
+				"const { length: persistenceAsiLen } = []",
+				"persistenceAsiLen",
+			].join("\n"),
+			expected: 0,
+		},
+		{
+			name: "captures the last expression after nested template literals in interpolations",
+			code: [
+				"var persistenceQuoted = `$" + '{"x".replace("x", `)`)}`',
+				'var persistenceJoined = ["a", persistenceQuoted].join(',
+				'\t"-",',
+				")",
+				"persistenceJoined",
+			].join("\n"),
+			expected: "a-)",
+		},
+		{
+			name: "does not intercept explicit globalThis assignments",
+			code: "globalThis.shadowGuardExplicit = 42; return globalThis.shadowGuardExplicit;",
+			expected: 42,
+		},
+	]) {
+		it(name, async () => {
+			await withJavaScriptKernel(async (kernel) => {
+				const run = await runJavaScriptCell(kernel, code);
 
-			expect(parseJavaScriptResult(run.result)).toEqual([
-				1,
-				"undefined",
-				"undefined",
-				"undefined",
-				"undefined",
-				"undefined",
-			]);
+				expect(parseJavaScriptResult(run.result)).toEqual(expected);
+			});
 		});
-	});
+	}
 
 	it("preserves literal and comment contents through the transform", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "senpi-codemode-js-persistence-"));
@@ -174,17 +224,6 @@ footer\`)`,
 		});
 	});
 
-	it("captures the last expression after persisted declarations", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				"const persistenceExpressionBase = 41\npersistenceExpressionBase + 1",
-			);
-
-			expect(parseJavaScriptResult(run.result)).toBe(42);
-		});
-	});
-
 	it("allows the same declaration to be run again in a later cell", async () => {
 		await withJavaScriptKernel(async (kernel) => {
 			await runJavaScriptCell(kernel, "const persistenceRerun = 1");
@@ -244,30 +283,6 @@ footer\`)`,
 		});
 	});
 
-	it("persists destructured bindings declared with trailing comments", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(
-				kernel,
-				"const { persistenceCommentedA, renamed: persistenceCommentedB } = { persistenceCommentedA: 1, renamed: 2 } // note",
-			);
-			const run = await runJavaScriptCell(kernel, "return [persistenceCommentedA, persistenceCommentedB]");
-
-			expect(parseJavaScriptResult(run.result)).toEqual([1, 2]);
-		});
-	});
-
-	it("persists multi-declarator declarations containing block comments", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(
-				kernel,
-				"const persistenceMultiFirst = 1, persistenceMultiSecond = { /* block */ value: 2 }",
-			);
-			const run = await runJavaScriptCell(kernel, "return [persistenceMultiFirst, persistenceMultiSecond.value]");
-
-			expect(parseJavaScriptResult(run.result)).toEqual([1, 2]);
-		});
-	});
-
 	it("runs cells whose final statement is an else clause on its own line", async () => {
 		await withJavaScriptKernel(async (kernel) => {
 			const first = await runJavaScriptCell(
@@ -285,72 +300,11 @@ footer\`)`,
 		});
 	});
 
-	it("keeps continuation-line method chains inside the captured last statement", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				[
-					'var persistenceChained = "a-b"',
-					'persistenceChained = persistenceChained.replace("a", "x")',
-					'.replace(/b|\\(/g, "y")',
-					"persistenceChained",
-				].join("\n"),
-			);
-
-			expect(parseJavaScriptResult(run.result)).toBe("x-y");
-		});
-	});
-
-	it("persists bindings whose pattern carries an interior line comment", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			await runJavaScriptCell(
-				kernel,
-				"const { persistenceCommentedBinding // note\n} = { persistenceCommentedBinding: 7 };",
-			);
-			const run = await runJavaScriptCell(kernel, "return persistenceCommentedBinding");
-
-			expect(parseJavaScriptResult(run.result)).toBe(7);
-		});
-	});
-
-	it("emits destructuring assignments that cannot merge with the previous expression statement", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				[
-					"var persistenceAsiPrev = [0]",
-					"persistenceAsiPrev.pop()",
-					"const { length: persistenceAsiLen } = []",
-					"persistenceAsiLen",
-				].join("\n"),
-			);
-
-			expect(parseJavaScriptResult(run.result)).toBe(0);
-		});
-	});
-
 	it("rejects declarations with a dangling trailing comma", async () => {
 		await withJavaScriptKernel(async (kernel) => {
 			const run = await runJavaScriptCell(kernel, "const persistenceDangling = 1,");
 
 			expect(run.result.ok).toBe(false);
-		});
-	});
-
-	it("captures the last expression after nested template literals in interpolations", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				[
-					"var persistenceQuoted = `$" + '{"x".replace("x", `)`)}`',
-					'var persistenceJoined = ["a", persistenceQuoted].join(',
-					'\t"-",',
-					")",
-					"persistenceJoined",
-				].join("\n"),
-			);
-
-			expect(parseJavaScriptResult(run.result)).toBe("a-)");
 		});
 	});
 
@@ -436,16 +390,6 @@ footer\`)`,
 
 			const probe = await runJavaScriptCell(kernel, "return shadowGuardReuse");
 			expect(parseJavaScriptResult(probe.result)).toBe(2);
-		});
-	});
-
-	it("does not intercept explicit globalThis assignments", async () => {
-		await withJavaScriptKernel(async (kernel) => {
-			const run = await runJavaScriptCell(
-				kernel,
-				"globalThis.shadowGuardExplicit = 42; return globalThis.shadowGuardExplicit;",
-			);
-			expect(parseJavaScriptResult(run.result)).toBe(42);
 		});
 	});
 });

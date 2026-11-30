@@ -34,8 +34,6 @@ export const UNSUPPORTED_KNOWN_HOOK_EVENTS = [
 	"ElicitationResult",
 ] as const;
 
-export const UNSUPPORTED_HANDLER_TYPES = ["prompt", "agent", "http", "mcp_tool"] as const;
-
 export type SupportedHookEvent = (typeof SUPPORTED_HOOK_EVENTS)[number];
 export type UnsupportedKnownHookEvent = (typeof UNSUPPORTED_KNOWN_HOOK_EVENTS)[number];
 export type HookSourceScope = "global" | "project" | "plugin" | "runtime" | "cli" | "managed";

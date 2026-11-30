@@ -7,15 +7,13 @@ const BUN_SKILL_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 
 let loggedMissingBunSkill = false;
 
-export const BUN_SKILL_MIN_VERSION = "1.4.0";
-
 /** Reads the js eval kernel's bun version; undefined on a node kernel. */
 export type BunKernelVersionSource = () => string | undefined;
 
 const kernelBunVersion: BunKernelVersionSource = () => process.versions.bun;
 
 /**
- * True when the version is at least `BUN_SKILL_MIN_VERSION`: parses the leading
+ * True when the version is at least 1.4: parses the leading
  * `<major>.<minor>` integers of the string and gates on major > 1 || (major === 1 && minor >= 4).
  * Unparseable or missing versions never enable the skill.
  */

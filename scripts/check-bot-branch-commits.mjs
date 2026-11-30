@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export function foreignCommits({ cwd, base, head, botEmail }) {
+function foreignCommits({ cwd, base, head, botEmail }) {
 	const log = execFileSync("git", ["log", "--format=%H%x09%ae%x09%ce%x09%s", "--end-of-options", `${base}..${head}`], {
 		cwd,
 		encoding: "utf8",

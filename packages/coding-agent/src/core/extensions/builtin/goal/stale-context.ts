@@ -11,8 +11,8 @@ import { StaleExtensionContextError } from "../../stale-context-error.ts";
  * (new/fork/switch replacement) retires with the prefix below, while
  * `AgentSession.reload()` retires the old generation with its own message.
  */
-export const STALE_EXTENSION_CONTEXT_ERROR_PREFIX = "This extension ctx is stale after session replacement or reload.";
-export const STALE_EXTENSION_GENERATION_AFTER_RELOAD_MESSAGE = "stale extension generation after reload";
+const STALE_EXTENSION_CONTEXT_ERROR_PREFIX = "This extension ctx is stale after session replacement or reload.";
+const STALE_EXTENSION_GENERATION_AFTER_RELOAD_MESSAGE = "stale extension generation after reload";
 
 export function isStaleExtensionContextError(error: unknown): error is Error {
 	if (error instanceof StaleExtensionContextError) return true;

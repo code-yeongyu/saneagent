@@ -11,7 +11,7 @@ export function resolveToolNameAlias(requested: string, available: Iterable<stri
 	return resolveToolNameMatch(requested, available);
 }
 
-export function toolNameCorrectionNotice(requested: string, resolved: string): string {
+function toolNameCorrectionNotice(requested: string, resolved: string): string {
 	return `[auto-corrected] no tool is named "${requested}"; ran "${resolved}". Call tools by their exact listed name.`;
 }
 

@@ -1,7 +1,7 @@
 import { loadavg } from "node:os";
 import { runProcess } from "./bench-target.ts";
 
-export const HOST_SAMPLE_INTERVAL_MS = 30_000;
+const HOST_SAMPLE_INTERVAL_MS = 30_000;
 const TOP_PROCESSES = 3;
 
 export interface TopProcess {

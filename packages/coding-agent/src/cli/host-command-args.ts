@@ -22,6 +22,8 @@ export interface ParsedHostArgs {
 	readonly all: boolean;
 	readonly drain: boolean;
 	readonly force: boolean;
+	/** `stop --immediate`: an owner's stop, no stall wait for the host child (senpi#7811). */
+	readonly immediate: boolean;
 	readonly expectedGeneration?: HostStopGeneration;
 	/** `stop --drain`: the generation to drain, by instance id. */
 	readonly instanceId?: string;
@@ -52,6 +54,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	let all = false;
 	let drain = false;
 	let force = false;
+	let immediate = false;
 	let expectedGeneration: HostStopGeneration | undefined;
 	let instanceId: string | undefined;
 	let waitMs: string | undefined;
@@ -114,6 +117,8 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 			drain = true;
 		} else if (flag === "--force") {
 			force = true;
+		} else if (flag === "--immediate" && subcommand === "stop") {
+			immediate = true;
 		} else if (flag === "--launch-spec" && value !== undefined) {
 			specPath = value;
 			index++;
@@ -136,6 +141,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 	const parsedWaitMs = waitMs === undefined ? undefined : Number(waitMs);
 	if (expectedGeneration !== undefined && drain)
 		return "Error: --expected-generation is for a hard stop, not --drain.";
+	if (immediate && drain) return "Error: --immediate is for a hard stop, not --drain.";
 	if (parsedWaitMs !== undefined && (!Number.isSafeInteger(parsedWaitMs) || parsedWaitMs <= 0)) {
 		return `Error: "${APP_NAME} host stop --wait-ms" needs a positive whole number of milliseconds.`;
 	}
@@ -152,6 +158,7 @@ export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string 
 		all,
 		drain,
 		force,
+		immediate,
 		...(expectedGeneration !== undefined && { expectedGeneration }),
 		...(instanceId !== undefined && { instanceId }),
 		...(parsedWaitMs !== undefined && { waitMs: parsedWaitMs }),
