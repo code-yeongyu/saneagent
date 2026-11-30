@@ -78,6 +78,10 @@ export class IdpState {
 		return expiresAt !== undefined && expiresAt > Date.now();
 	}
 
+	revokeAccessToken(token: string): void {
+		this.#accessTokens.delete(token);
+	}
+
 	protectedResourceMetadata(resource?: string): HttpReply {
 		this.discoveryHits++;
 		const protectedResource = new URL("/mcp", this.baseUrl);

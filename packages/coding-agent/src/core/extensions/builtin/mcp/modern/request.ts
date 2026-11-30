@@ -52,9 +52,16 @@ export function getModernPrivacy(params: unknown): ModernPrivacy {
 		: "open";
 }
 
-export function getModernDispatchGuard(params: unknown): ((credential?: string) => void) | undefined {
+/** The operation's own 401 refresh: the credential it was refused with and the one the locked refresh produced. */
+export interface ModernOwnRefresh {
+	readonly from: string | undefined;
+	readonly to: string | undefined;
+}
+export type ModernDispatchGuard = (credential?: string, refreshed?: ModernOwnRefresh) => void;
+
+export function getModernDispatchGuard(params: unknown): ModernDispatchGuard | undefined {
 	return isRecord(params)
-		? (params as { [modernDispatchGuard]?: (credential?: string) => void })[modernDispatchGuard]
+		? (params as { [modernDispatchGuard]?: ModernDispatchGuard })[modernDispatchGuard]
 		: undefined;
 }
 
@@ -94,7 +101,8 @@ export function installModernRequestAdapter(
 		const duration = Math.min(sdkOptions.maxTotalTimeout ?? Infinity, 9 * timeout + 300_000);
 		let deadline = start + duration;
 		const operation = new AbortController();
-		const credential = readCredential();
+		let credential = readCredential();
+		let baselineMoved = false;
 		const serverExtensions = client.getServerCapabilities()?.extensions;
 		const tasksEnabled = isRecord(serverExtensions) && isRecord(serverExtensions[MCP_TASK_EXTENSION]);
 		const taskTimeout = tasksEnabled && request.method === "tools/call" ? mcpTaskTimeoutMs() : 0;
@@ -254,9 +262,24 @@ export function installModernRequestAdapter(
 					...continuation,
 					_meta: { ...metadata, [capabilitiesKey]: capabilities },
 					[modernOperationPrivacy]: privacy,
-					[modernDispatchGuard]: (snapshot?: string) => {
+					[modernDispatchGuard]: (snapshot?: string, refreshed?: ModernOwnRefresh) => {
 						check();
-						if ((snapshot ?? readCredential()) !== credential) throw new McpMrtrError("MCP_MRTR_CONTEXT_CHANGED");
+						const current = snapshot ?? readCredential();
+						// D-25: the only baseline move. Once per operation, before any input round, from the credential this
+						// operation was refused with to exactly the one its own locked refresh produced; anything else (a
+						// logout or another sign-in racing the resend) still ends the operation.
+						if (
+							refreshed !== undefined &&
+							!baselineMoved &&
+							privacy === "open" &&
+							refreshed.from === credential &&
+							refreshed.to !== undefined &&
+							current === refreshed.to
+						) {
+							credential = refreshed.to;
+							baselineMoved = true;
+						}
+						if (current !== credential) throw new McpMrtrError("MCP_MRTR_CONTEXT_CHANGED");
 					},
 				};
 				let result: Record<string, unknown>;

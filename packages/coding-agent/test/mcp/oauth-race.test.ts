@@ -67,8 +67,8 @@ afterAll(async () => {
 	);
 });
 
-async function idp(): Promise<IdpFixture> {
-	const fixture = await spawnOAuthIdp(["--rotate-refresh"]);
+async function idp(args: string[] = []): Promise<IdpFixture> {
+	const fixture = await spawnOAuthIdp(["--rotate-refresh", ...args]);
 	cleanups.push(fixture.cleanup);
 	return fixture;
 }
@@ -103,6 +103,18 @@ interface WorkerResult {
 	postRaceOk?: boolean;
 	postRaceKind?: string;
 	postRaceRefreshHash?: string;
+}
+
+// D-17: tokens without an expiry whose access token the server revoked early; only a 401 shows it.
+async function seedRevokedAccessToken(agentDir: string, mcpUrl: string): Promise<string> {
+	const initialRefreshHash = await seedNearExpiryToken(agentDir, mcpUrl);
+	const store = new McpTokenStore({ agentDir, serverName: "race", serverUrl: mcpUrl });
+	await store.update((current) =>
+		current === undefined
+			? undefined
+			: { ...current, accessToken: "AT_revoked_early", expiresAt: undefined, obtainedAt: undefined },
+	);
+	return initialRefreshHash;
 }
 
 async function runWorkers(agentDir: string, mcpUrl: string, disableLock: boolean): Promise<WorkerResult[]> {
@@ -142,6 +154,30 @@ function isProcessAlive(pid: number): boolean {
 }
 
 describe("cross-process refresh race", () => {
+	// D-17: the refresh a 401 triggers takes the same cross-process lock, and the second process uses the token the
+	// first stored instead of presenting the rotated-away refresh token.
+	it("serializes two processes meeting a 401 together to exactly one refresh request", async () => {
+		const fixture = await idp(["--no-expires-in"]);
+		const agentDir = await mkdtemp(join(tmpdir(), "mcp-race-401-"));
+		cleanups.push(() => rm(agentDir, { force: true, recursive: true }));
+		const initialRefreshHash = await seedRevokedAccessToken(agentDir, fixture.mcpUrl);
+		const before = (await fixture.getLog()).requests.filter((entry) => entry.grantType === "refresh_token").length;
+
+		const results = await runWorkers(agentDir, fixture.mcpUrl, false);
+		const log = await fixture.getLog();
+		const stored = new McpTokenStore({ agentDir, serverName: "race", serverUrl: fixture.mcpUrl }).read();
+
+		expect(results.map((result) => ({ ok: result.ok, kind: result.kind, detail: result.detail }))).toEqual([
+			{ ok: true, kind: undefined, detail: undefined },
+			{ ok: true, kind: undefined, detail: undefined },
+		]);
+		expect(log.requests.filter((entry) => entry.grantType === "refresh_token").length - before).toBe(1);
+		expect(log.familyInvalidated).toBe(false);
+		expect(results[0]?.refreshHash).toBe(results[1]?.refreshHash);
+		expect(results[0]?.refreshHash).not.toBe(initialRefreshHash);
+		expect(stored?.accessToken).toMatch(/^SENTINEL_AT_/);
+	}, 30_000);
+
 	it("serializes a simultaneous refresh to exactly one token request (lock ON)", async () => {
 		const fixture = await idp();
 		const agentDir = await mkdtemp(join(tmpdir(), "mcp-race-on-"));
