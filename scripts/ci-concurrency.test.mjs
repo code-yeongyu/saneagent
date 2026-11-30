@@ -41,7 +41,7 @@ const pullRequest = (sha, workflow = LABEL_WORKFLOW) => ({ event: "pull_request"
 
 describe("CI concurrency (senpi#2960)", () => {
 	it("gives each main commit its own run group, so a later merge never cancels, queues or replaces its run", () => {
-		assert.deepEqual(workflow.on.push, { branches: ["main"] });
+		assert.deepEqual(workflow.on.push, { branches: ["main", "hotfix/v*"] });
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
 		assert.notEqual(evaluate(group, mainPush("c1")), evaluate(group, mainPush("c2")));
 		assert.equal(evaluate(cancel, mainPush("c1")), false);

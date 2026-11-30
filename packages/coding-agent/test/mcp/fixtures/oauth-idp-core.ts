@@ -55,6 +55,8 @@ export class IdpState {
 	discoveryHits = 0;
 	familyInvalidated = false;
 	readonly registrations: ClientRegistration[] = [];
+	/** JSON-RPC methods of /mcp requests refused with 401 (kept apart from `requests`, which logs authorized traffic). */
+	readonly rejectedMcpMethods: string[] = [];
 	readonly #codes = new Map<string, IssuedCode>();
 	readonly #refresh = new Map<string, RefreshToken>();
 	readonly #revokedFamilies = new Set<string>();
@@ -68,9 +70,18 @@ export class IdpState {
 		this.requests.push(entry);
 	}
 
+	/** Control: the server revokes every access token it issued (refresh tokens stay valid). */
+	revokeAccessTokens(): void {
+		this.#accessTokens.clear();
+	}
+
 	isAccessTokenValid(token: string): boolean {
 		const expiresAt = this.#accessTokens.get(token);
 		return expiresAt !== undefined && expiresAt > Date.now();
+	}
+
+	revokeAccessToken(token: string): void {
+		this.#accessTokens.delete(token);
 	}
 
 	protectedResourceMetadata(resource?: string): HttpReply {
@@ -224,6 +235,13 @@ export class IdpState {
 			// Knob: models a flaky token endpoint (transient, not terminal).
 			return { status: 500, body: { error: "temporarily_unavailable" } };
 		}
+		const refusal = this.options.tokenError;
+		if (refusal !== undefined) {
+			return {
+				status: refusal.status,
+				body: { error: refusal.code, error_description: `fixture refused refresh: ${refusal.code}` },
+			};
+		}
 		const record = this.#refresh.get(token);
 		if (record === undefined || this.#revokedFamilies.has(record.family)) {
 			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token revoked" } };
@@ -298,7 +316,7 @@ export class IdpState {
 			access_token: access,
 			refresh_token: refresh,
 			token_type: "Bearer",
-			expires_in: this.options.expireAccessSec,
+			...(this.options.noExpiresIn ? {} : { expires_in: this.options.expireAccessSec }),
 			scope: scope ?? "mcp",
 		};
 	}

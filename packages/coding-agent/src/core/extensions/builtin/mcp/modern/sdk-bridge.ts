@@ -17,7 +17,8 @@ export function modernInitializeResult(discovery: DiscoveryResult, wireVersion: 
 	return InitializeResultSchema.parse({
 		protocolVersion: LATEST_PROTOCOL_VERSION,
 		capabilities: discovery.capabilities,
-		serverInfo: discovery._meta["io.modelcontextprotocol/serverInfo"],
+		// A server that reports no identity keeps none: the configured name is never shown as its self-reported name.
+		serverInfo: discovery._meta?.["io.modelcontextprotocol/serverInfo"] ?? { name: "", version: "" },
 		...(discovery.instructions === undefined ? {} : { instructions: discovery.instructions }),
 	});
 }
