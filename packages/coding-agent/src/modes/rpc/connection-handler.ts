@@ -46,6 +46,7 @@ import { CredentialAccountNotFoundError, resetCredentialAccount } from "../../co
 import { pinCredentialAccount, removeCredentialAccount, selectedOAuthAccount } from "../../core/credential-accounts.ts";
 import { CredentialAccountRemoveError } from "../../core/credential-account-remove-error.ts";
 import { LinkedSignInError } from "../../core/linked-sign-in.ts";
+import { nextAccountAfterRemoval } from "./account-remove-next.ts";
 import { AssistantEditError, SessionStreamingError } from "../../core/edited-assistant-message.ts";
 import { UserEditError } from "../../core/edited-user-message.ts";
 import {
@@ -2642,7 +2643,11 @@ export function createRpcConnectionHandler(
 						);
 					throw cause;
 				}
-				return success(id, "account_remove", removed.notice === undefined ? undefined : { notice: removed.notice });
+				const data = {
+					...(removed.notice === undefined ? {} : { notice: removed.notice }),
+					...(await nextAccountAfterRemoval(session, command.provider)),
+				};
+				return success(id, "account_remove", Object.keys(data).length === 0 ? undefined : data);
 			}
 
 			case "test_provider_account": {

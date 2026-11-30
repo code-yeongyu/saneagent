@@ -1,3 +1,22 @@
+## 2026-11-30 - a linked macOS Claude sign-in is told truly: missing, unreadable or stale (senpi#7887)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts`: the Keychain read checks the item without its secret first, then reads it; it answers `token`, `missing`, `unreadable` or `stale`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: the linked branch answers `claude_linked_sign_in_missing`, `claude_linked_sign_in_unreadable` or `claude_linked_sign_in_stale`.
+
+### Why
+
+- A prompt nobody answered, a refusal or a missing item was reported as an expired sign-in.
+
+### Why an extension could not handle it
+
+- This is the builtin's own credential path.
+
+### Expected merge conflict zones
+
+- LOW: the linked branch of `prepareClaudeCliSlot` and the Keychain reader.
+
 ## 2026-11-22 - Share Claude pool refusal headings with fallback (senpi#4712)
 
 ### What changed
