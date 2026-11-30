@@ -70,6 +70,7 @@ export const loadMcpSdkResourceDiscovery = memoizeLoader(async () => {
 	]);
 	return {
 		OAuthProtectedResourceMetadataSchema: schemas.OAuthProtectedResourceMetadataSchema,
+		OAuthMetadataSchema: schemas.OAuthMetadataSchema,
 		checkResourceAllowed: resources.checkResourceAllowed,
 		resourceUrlFromServerUrl: resources.resourceUrlFromServerUrl,
 		fetchWithinOrigin: transport.fetchWithinOrigin,

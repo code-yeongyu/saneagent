@@ -1,3 +1,39 @@
+## 2026-11-30 - host stop --immediate (senpi#7811)
+
+### What changed
+
+- `packages/coding-agent/src/cli/host-command-args.ts`, `host-command.ts`: `senpi host stop --immediate`, refused with `--drain`.
+
+### Why
+
+- The owner's stop from a client (the desktop's Stop) needs a way to say "end it now".
+
+### Why an extension could not handle it
+
+- Host CLI flags are parsed before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the stop flag branch of `parseHostArgs`.
+
+## 2026-11-22 - Help flags cache catches same-tick edits (senpi#7306)
+
+### What changed
+
+- `packages/coding-agent/src/cli/help-flags-cache.ts`: input stamps carry inode and ctime, and an input changed within 2 s of the cache write also stores a content digest that the read verifies.
+
+### Why
+
+- On coarse-timestamp filesystems a same-size edit or a new extension within the cached tick left `--help` showing stale extension flags (senpi#4561).
+
+### Why an extension could not handle it
+
+- The help fast path runs before extensions load.
+
+### Expected merge conflict zones
+
+- LOW: `stamp`, `readHelpFlagsCache` and `writeHelpFlagsCache` in `help-flags-cache.ts`.
+
 ## 2026-11-25 - Engine-forwarded CLI commands render engine functions (senpi#7450)
 
 ### What changed

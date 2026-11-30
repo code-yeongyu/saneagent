@@ -7,6 +7,7 @@ import { ConnectError, TimeoutError } from "./errors.ts";
 import type { McpLogger } from "./log.ts";
 import { delay, reapProcessTree } from "./process-tree.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
+import { McpEraMemory, type McpEraSelection } from "./modern/era-memory.ts";
 import type { McpMaterializedTransport, McpTransportSpec } from "./transport-sdk.ts";
 import { errorMessage, mcpTransportSpec } from "./transport-spec.ts";
 import { type McpAsyncErrorSink, safeInterval, safeTimer } from "./wrap.ts";
@@ -43,6 +44,8 @@ export type CreateMcpTransportOptions = {
 	readonly authProvider?: McpOAuthProvider;
 	/** Re-reads a declaring server's references for this transport (senpi#3858). */
 	readonly resolveConfig?: () => Promise<McpServerConfig>;
+	/** The owner's remembered era (D-36); a transport without an owner starts from nothing. */
+	readonly eraMemory?: McpEraMemory;
 };
 
 const SHUTDOWN_GRACE_MS = 100,
@@ -125,6 +128,10 @@ function createConnection(
 	let materialized: McpMaterializedTransport | undefined;
 	let pending: Promise<McpMaterializedTransport> | undefined;
 	const abort = new AbortController();
+	const era: McpEraSelection = {
+		protocol: options.config.protocol ?? "auto",
+		memory: options.eraMemory ?? new McpEraMemory(),
+	};
 	let lastRootPid: number | null = null;
 	const captureRootPid = (): void => {
 		lastRootPid = materialized?.readPid() ?? lastRootPid;
@@ -154,13 +161,14 @@ function createConnection(
 			return materialized?.readPid() ?? lastRootPid;
 		},
 		materialize: async (): Promise<void> => {
-			const materializeWith = (current: McpTransportSpec) =>
+			const materializeWith = (current: McpTransportSpec, logLevel: string | undefined) =>
 				import("./modern/dispatch.ts").then(({ materializeNegotiatedTransport }) =>
 					materializeNegotiatedTransport(
 						{
 							elicitationUiProvider: options.elicitationUiProvider,
 							elicitationEnabled: options.elicitationEnabled,
 							logger: options.logger,
+							logLevel,
 							onStart: captureRootPid,
 							serverName: options.serverName,
 							sink: asyncErrorSink,
@@ -169,13 +177,16 @@ function createConnection(
 						options.serverName,
 						connectTimeoutMs,
 						abort.signal,
+						era,
 					),
 				);
 			const { resolveConfig } = options;
 			pending ??=
 				resolveConfig === undefined
-					? materializeWith(spec)
-					: resolveConfig().then((config) => materializeWith(mcpTransportSpec({ ...options, config })));
+					? materializeWith(spec, options.config.logLevel)
+					: resolveConfig().then((config) =>
+							materializeWith(mcpTransportSpec({ ...options, config }), config.logLevel),
+						);
 			materialized = await pending;
 			if (abort.signal.aborted) {
 				await materialized.close();
