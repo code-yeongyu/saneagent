@@ -72,10 +72,11 @@ async function validateMonitorExamples(prompt: string): Promise<void> {
 				if (error !== accepted) throw error;
 				return { content: [{ text: accepted.message }], isError: false };
 			});
-			// File registration catches I/O errors; rearm has no I/O.
+			// File registration catches I/O errors and RPC registration reports them as `Cannot watch <target>: ...`
+			// (senpi#7026); rearm has no I/O.
 			expect
 				.soft(result.isError === true ? result.content[0]?.text : undefined, shape)
-				.toBeOneOf([undefined, accepted.message]);
+				.toBeOneOf([undefined, accepted.message, `Cannot watch ${values.target}: ${accepted.message}`]);
 		}
 	}
 	registry.dispose();
