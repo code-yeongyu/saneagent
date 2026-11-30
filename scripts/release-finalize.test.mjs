@@ -5,7 +5,7 @@
 // failure after npm opens the rollback issue, a failed half runs the draft cleanup, and a second finalize repeats nothing.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -77,12 +77,13 @@ case "$*" in
   "api --paginate --slurp repos/o/r/actions/runs/22/jobs") cat "$DIR/publish.json" ;;
   "api repos/o/r/actions/runs/11 --jq .status") echo "$BUILD_STATUS" ;;
   "api repos/o/r/actions/runs/22 --jq .status") echo "$PUBLISH_STATUS" ;;
-  "api --paginate --slurp repos/o/r/actions/runs/11/attempts/1/jobs") cat "$DIR/build.json" ;;
+  "api --paginate --slurp repos/o/r/actions/runs/11/attempts/2/jobs") cat "$DIR/build.json" ;;
   "release view"*) echo "$IS_DRAFT" ;;
   "release edit"*|"release delete"*) exit 0 ;;
   "issue list"*) echo "$EXISTING_TITLE" ;;
-  "issue create"*) echo https://github.com/o/r/issues/7 ;;
+  "issue create"*) previous=""; for arg; do [ "$previous" = --body-file ] && cp "$arg" "$DIR/issue-body.md"; previous="$arg"; done; echo https://github.com/o/r/issues/7 ;;
   "run view"*) echo "$PUBLISH_STATUS " ;;
+  "run list"*displayTitle*) echo "" ;;
   "run list"*) echo 0 ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac`,
@@ -115,7 +116,7 @@ esac`,
 			},
 		});
 		const calls = gh.calls();
-		return { result, output: result.stdout + result.stderr, calls, did: (prefix) => calls.filter((call) => call.startsWith(prefix)) };
+		return { result, output: result.stdout + result.stderr, calls, issueBody: () => readFileSync(join(gh.root, "issue-body.md"), "utf8"), did: (prefix) => calls.filter((call) => call.startsWith(prefix)) };
 	}
 
 	it("Build Binaries side, npm still publishing: does nothing and stays green, leaving it to the publish run", () => {
@@ -144,10 +145,13 @@ esac`,
 	});
 
 	it("smoke failed after npm published: opens the rollback issue once and fails", () => {
-		const failed = [...BUILD_OK.slice(0, 2), job("smoke-test-binaries (macos-latest)", "completed", "failure"), BUILD_OK[3], job("stage-github-release", "completed", "skipped")];
+		// The smoke failed on a re-run: the issue script reads that attempt's jobs (the fake gh serves only attempt 2)
+		// and links the Build Binaries run.
+		const failed = [...BUILD_OK.slice(0, 2), job("smoke-test-binaries (macos-latest)", "completed", "failure"), BUILD_OK[3], job("stage-github-release", "completed", "skipped")].map((entry) => ({ ...entry, run_attempt: 2 }));
 		const run = finalize({ buildJobs: failed, publishJobs: [job("release", "completed", "success")] });
 		assert.equal(run.result.status, 1, run.output);
 		assert.equal(run.did("issue create").length, 1);
+		assert.ok(run.issueBody().includes("https://github.com/o/r/actions/runs/11"), run.issueBody());
 		assert.deepEqual(run.did("release"), []);
 		const title = "Release 2026.11.16-1: standalone-binary smoke failed on macos-latest after npm published it";
 		const again = finalize({ buildJobs: failed, publishJobs: [job("release", "completed", "success")], existingTitle: title });
@@ -173,7 +177,12 @@ esac`,
 		const run = finalize({ env: { DISPATCH_RESULT: "failure", PUBLISH_RUN_ID: "" } });
 		assert.equal(run.result.status, 1, run.output);
 		assert.ok(!run.calls.some((call) => call.includes("runs/22")), "no publish run to read");
-		assert.equal(run.did("run list").length, 1, run.calls.join("\n"));
+		// Two queries before deleting: no dispatch still in flight, and (senpi#7469) no publish-only run of the version
+		// succeeded, which matters exactly here, where the run id is unknown.
+		const lists = run.did("run list");
+		assert.equal(lists.length, 2, run.calls.join("\n"));
+		assert.ok(lists.some((call) => call.includes("--json status")), run.calls.join("\n"));
+		assert.ok(lists.some((call) => call.includes("displayTitle")), run.calls.join("\n"));
 		assert.deepEqual(run.did("release delete"), ["release delete v2026.11.16-1 --yes"]);
 	});
 });

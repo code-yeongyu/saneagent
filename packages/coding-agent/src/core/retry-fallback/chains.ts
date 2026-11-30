@@ -67,7 +67,7 @@ function memoizedEligibility(registry: {
 }
 
 /** An empty entry list is the documented opt-out; it survives as a tombstone. */
-export function isChainTombstone(entries: readonly string[] | undefined): boolean {
+function isChainTombstone(entries: readonly string[] | undefined): boolean {
 	return Array.isArray(entries) && entries.length === 0;
 }
 

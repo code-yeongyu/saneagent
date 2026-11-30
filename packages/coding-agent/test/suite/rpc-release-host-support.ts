@@ -101,7 +101,6 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		if (record.type === "response" && typeof record.id === "string") answerWaiters.get(record.id)?.(record);
 	};
 	const writer = new SessionEventWriter(receive);
-	// Session-scoped commands need no attachment: this connection sends them, like a gateway client.
 	const sink = (connection: string) => ({
 		writeRaw: (line: string) => receive(line, connection),
 		waitForBackpressure: async () => {},
@@ -144,6 +143,7 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 		async open(name: string): Promise<OpenedSession> {
 			const connection = `open-${name}`;
 			writer.registerConnection(connection, sink(connection));
+			connections.add(connection);
 			if (options.capabilities !== undefined) {
 				const capabilities = [...options.capabilities];
 				await writer.withConnection(connection, () =>
@@ -163,12 +163,15 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			if (sessionId === undefined || session === undefined) throw new Error(`open failed: ${JSON.stringify(reply)}`);
 			// `agent_settled` ends every run, but reaches subscribers before its extension handlers finish (omo#11419),
 			// so the seed prompt call can still be open then: wait for it to return, as a release would count it busy.
+			// senpi#6245: the driver is an attached client of every session it drives, like a real caller.
+			await send({ type: "open_session", id: `driver-${serial}`, cwd, sessionPath, retain_on_disconnect: true });
 			const settled = nextEvent(session, "agent_settled");
 			await send({ type: "prompt", id: `seed-${serial}`, sessionId, message: "seed the transcript" });
 			await settled;
 			const bindings = (Reflect.get(router, "context") as RouterContext).bindings;
 			const pending = () => bindings.get(sessionId)?.pendingPrompts?.() ?? [];
 			for (let calls = pending(); calls.length > 0; calls = pending()) await Promise.allSettled(calls);
+			connections.delete(connection);
 			writer.unregisterConnection(connection);
 			await router.releaseConnection(connection);
 			return { sessionId, sessionPath: data?.state?.sessionFile ?? sessionPath, session };
@@ -203,6 +206,10 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			answerWaiters.delete(id);
 			return answer;
 		},
+		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
+		async letGo(sessionId: string): Promise<WireRecord> {
+			return send({ type: "release_attachment", id: `driver-release-${++serial}`, sessionId });
+		},
 		release(sessionId: string, fields: { interrupt?: boolean } = {}): Promise<WireRecord> {
 			return send({ type: "release_session", id: `release-${++serial}`, sessionId, reason: "takeover", ...fields });
 		},
@@ -223,18 +230,16 @@ export function nextEvent(session: AgentSession, type: string): Promise<void> {
 	});
 }
 
-export function afterReleased(sessionPath: string): string[] | null {
-	const kinds = SessionManager.open(sessionPath)
-		.getEntries()
-		.map((entry) =>
-			entry.type === "custom"
-				? `custom:${entry.customType}`
-				: entry.type === "custom_message"
-					? `custom_message:${entry.customType}`
-					: entry.type === "message"
-						? `message:${entry.message.role}`
-						: entry.type,
-		);
+export async function afterReleased(sessionPath: string): Promise<string[] | null> {
+	const kinds = (await SessionManager.open(sessionPath).getEntries()).map((entry) =>
+		entry.type === "custom"
+			? `custom:${entry.customType}`
+			: entry.type === "custom_message"
+				? `custom_message:${entry.customType}`
+				: entry.type === "message"
+					? `message:${entry.message.role}`
+					: entry.type,
+	);
 	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
 	return index === -1 ? null : kinds.slice(index + 1);
 }

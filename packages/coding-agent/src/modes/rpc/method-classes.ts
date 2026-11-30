@@ -249,8 +249,11 @@ export const RPC_METHOD_CLASS = {
 	fork: "thread",
 	clone: "thread",
 	close_session: "thread",
+	// By id only, like a by-id open_session: it names no host path and answers none (oh-my-openagent#15268).
+	retire_session: "thread",
 	unload_session: "thread",
 	set_session_context: "thread",
+	set_telemetry_consent: "thread",
 	attach_session: "thread",
 	// device_admin
 	// Moves where the session's tools run (onto another machine): it changes what the agent can reach.

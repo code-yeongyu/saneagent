@@ -11,11 +11,11 @@ export function createSessionState(cwd?: string): SessionState {
 	};
 }
 
-export function staticDedupKey(cwd: string, rulePath: string, contentHash: string): string {
+function staticDedupKey(cwd: string, rulePath: string, contentHash: string): string {
 	return `${cwd}::${rulePath}::${contentHash}`;
 }
 
-export function dynamicDedupKey(scopeKey: string, rulePath: string, contentHash: string): string {
+function dynamicDedupKey(scopeKey: string, rulePath: string, contentHash: string): string {
 	return `${scopeKey}::${rulePath}::${contentHash}`;
 }
 

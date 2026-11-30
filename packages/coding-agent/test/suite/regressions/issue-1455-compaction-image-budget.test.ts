@@ -12,7 +12,7 @@ import { createCompactionImage } from "./issue-1455-image-fixture.ts";
 const image = createCompactionImage();
 const RESERVE_TOKENS = 100;
 
-function createCase(content: ToolResultMessage["content"], args: Record<string, unknown> = {}) {
+async function createCase(content: ToolResultMessage["content"], args: Record<string, unknown> = {}) {
 	const manager = SessionManager.inMemory();
 	manager.appendMessage({ role: "user", content: "Inspect the image.", timestamp: 1 });
 	const boundary = manager.appendMessage({
@@ -27,7 +27,7 @@ function createCase(content: ToolResultMessage["content"], args: Record<string, 
 		isError: false,
 		timestamp: 3,
 	});
-	const branch = manager.getBranch();
+	const branch = await manager.getBranch();
 	const preparation = prepareCompaction(
 		branch,
 		{ ...DEFAULT_COMPACTION_SETTINGS, reserveTokens: RESERVE_TOKENS, reserveScalingEnabled: false },
@@ -54,9 +54,9 @@ function createCase(content: ToolResultMessage["content"], args: Record<string, 
 }
 
 describe("issue #1455: retained image token budgeting", () => {
-	it("retains a realistic PNG at the prepared boundary without changing its payload", () => {
+	it("retains a realistic PNG at the prepared boundary without changing its payload", async () => {
 		// Given: #1455 has a valid image whose base64 exceeds the token window.
-		const fixture = createCase([image]);
+		const fixture = await createCase([image]);
 		const original = JSON.stringify(fixture.branch);
 		expect(image.data.length).toBeGreaterThan(1_000_000);
 
@@ -71,25 +71,25 @@ describe("issue #1455: retained image token budgeting", () => {
 		expect(JSON.stringify(fixture.branch)).toBe(original);
 	});
 
-	it("charges the same image tokens independently of Base64 payload size", () => {
+	it("charges the same image tokens independently of Base64 payload size", async () => {
 		// Given: only the image payload differs between the two valid PNGs.
 		const tiny = {
 			...image,
 			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1EAAAAASUVORK5CYII=",
 		};
-		const expected = createCase([tiny]).run().result;
+		const expected = (await createCase([tiny])).run().result;
 		if (!expected) throw new Error("Expected the tiny image control to fit");
 
 		// When: the larger PNG goes through the same admission policy.
-		const { result } = createCase([image]).run();
+		const { result } = (await createCase([image])).run();
 
 		// Then: storage bytes do not change its token charge.
 		expect(result?.estimatedTokensAfter).toBe(expected.estimatedTokensAfter);
 	});
 
-	it("rejects genuinely excessive image-token accumulation", () => {
+	it("rejects genuinely excessive image-token accumulation", async () => {
 		// Given: eight images require 9,600 tokens before envelope and summary costs.
-		const fixture = createCase(Array.from({ length: 8 }, () => ({ ...image })));
+		const fixture = await createCase(Array.from({ length: 8 }, () => ({ ...image })));
 
 		// When: the complete suffix has a 9,900-token admission budget.
 		const { result, diagnostics } = fixture.run(10_000);
@@ -99,18 +99,18 @@ describe("issue #1455: retained image token budgeting", () => {
 		expect(diagnostics.budgetExceeded).toBe(true);
 	});
 
-	it("keeps image costs additive when the serialized text floor dominates", () => {
+	it("keeps image costs additive when the serialized text floor dominates", async () => {
 		// Given: prose whose serialized bytes exceed its chars/4 estimate, so the byte
 		// floor (not the ordinary estimator) decides admission. An unbroken alphanumeric
 		// run would trip the base64-run weighting and let the estimator dominate instead.
 		const text = { type: "text" as const, text: "lorem ipsum dolor sit amet ".repeat(400) };
-		const control = createCase([text]).run().result;
+		const control = (await createCase([text])).run().result;
 		if (control?.estimatedTokensAfter === undefined) throw new Error("Expected the text-only control to fit");
 		// Headroom below one image charge (1,200 tokens) but above the image block's
 		// non-payload envelope bytes, so only the image token charge can tip the budget.
 		const contextWindow = control.estimatedTokensAfter + RESERVE_TOKENS + 600;
-		expect(createCase([text]).run(contextWindow).result).toBeDefined();
-		const fixture = createCase([text, image]);
+		expect((await createCase([text])).run(contextWindow).result).toBeDefined();
+		const fixture = await createCase([text, image]);
 
 		// When: that same text is accompanied by a valid image.
 		const { result, diagnostics } = fixture.run(contextWindow);
@@ -120,9 +120,9 @@ describe("issue #1455: retained image token budgeting", () => {
 		expect(diagnostics.budgetExceeded).toBe(true);
 	});
 
-	it("does not exempt image-shaped objects inside tool-call arguments", () => {
+	it("does not exempt image-shaped objects inside tool-call arguments", async () => {
 		// Given: this data is an argument, not a provider image content block.
-		const fixture = createCase([{ type: "text", text: "ok" }], { snapshot: image });
+		const fixture = await createCase([{ type: "text", text: "ok" }], { snapshot: image });
 
 		// When: its serialized argument payload exceeds the context budget.
 		const { result, diagnostics } = fixture.run();
@@ -132,10 +132,10 @@ describe("issue #1455: retained image token budgeting", () => {
 		expect(diagnostics.budgetExceeded).toBe(true);
 	});
 
-	it("keeps unrelated image metadata charged even when it duplicates the payload", () => {
+	it("keeps unrelated image metadata charged even when it duplicates the payload", async () => {
 		// Given: only the actual data field represents the image payload.
 		const withMetadata = { ...image, thumbnail: image.data };
-		const fixture = createCase([withMetadata]);
+		const fixture = await createCase([withMetadata]);
 
 		// When: the extra field alone is larger than the token budget.
 		const { result, diagnostics } = fixture.run();
@@ -145,9 +145,9 @@ describe("issue #1455: retained image token budgeting", () => {
 		expect(diagnostics.budgetExceeded).toBe(true);
 	});
 
-	it("preserves the conservative bound for large escaped non-image text", () => {
+	it("preserves the conservative bound for large escaped non-image text", async () => {
 		// Given: JSON escapes expand this ordinary text substantially.
-		const fixture = createCase([{ type: "text", text: '\u0000"\\'.repeat(100_000) }]);
+		const fixture = await createCase([{ type: "text", text: '\u0000"\\'.repeat(100_000) }]);
 
 		// When: the serialized non-image content exceeds a small context window.
 		const { result, diagnostics } = fixture.run(100_000);

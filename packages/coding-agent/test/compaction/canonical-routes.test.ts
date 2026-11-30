@@ -502,7 +502,7 @@ describe("builtin compaction canonical routes", () => {
 			const finalContext = await harness
 				.getExtensionRunner()
 				.emitContext([
-					...harness.sessionManager.buildSessionContext().messages,
+					...(await harness.sessionManager.buildSessionContext()).messages,
 					{ role: "user", content: [{ type: "text", text: currentPrompt }], timestamp: 3 },
 				]);
 			const finalProviderInput = convertResponsesMessages(
@@ -589,7 +589,7 @@ describe("builtin compaction canonical routes", () => {
 			const finalContext = await harness
 				.getExtensionRunner()
 				.emitContext([
-					...harness.sessionManager.buildSessionContext().messages,
+					...(await harness.sessionManager.buildSessionContext()).messages,
 					{ role: "user", content: [{ type: "text", text: currentPrompt }], timestamp: 2 },
 				]);
 			const finalProviderInput = convertResponsesMessages(
@@ -740,12 +740,12 @@ describe("builtin compaction canonical routes", () => {
 				content: [{ type: "text", text: "retain this tenant A turn" }],
 				timestamp: 3,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			await harness.session.compact();
 
 			expect(fetchMock).toHaveBeenCalledOnce();
 			const persistedCheckpoint = JSON.stringify(
-				harness.sessionManager.getBranch().find((entry) => entry.type === "compaction"),
+				(await harness.sessionManager.getBranch()).find((entry) => entry.type === "compaction"),
 			);
 			expect(persistedCheckpoint).not.toContain(tenantAKey);
 
@@ -757,7 +757,7 @@ describe("builtin compaction canonical routes", () => {
 			const finalContext = await harness
 				.getExtensionRunner()
 				.emitContext([
-					...harness.sessionManager.buildSessionContext().messages,
+					...(await harness.sessionManager.buildSessionContext()).messages,
 					{ role: "user", content: [{ type: "text", text: currentPrompt }], timestamp: 4 },
 				]);
 			const finalPayload = {
@@ -873,9 +873,9 @@ describe("builtin compaction canonical routes", () => {
 				timestamp: 2,
 			});
 
-			const persistedBeforeTransform = JSON.stringify(harness.sessionManager.getBranch());
+			const persistedBeforeTransform = JSON.stringify(await harness.sessionManager.getBranch());
 			const transformedContext = await harness.getExtensionRunner().emitContext([
-				...harness.sessionManager.buildSessionContext().messages,
+				...(await harness.sessionManager.buildSessionContext()).messages,
 				{
 					role: "user",
 					content: [{ type: "text", text: `current prompt: ${sensitiveCurrentPrompt}` }],
@@ -890,7 +890,7 @@ describe("builtin compaction canonical routes", () => {
 			expect(transformedContextText).toContain(redactedCurrentPrompt);
 			expect(transformedContextText).not.toContain(sensitivePostCompaction);
 			expect(transformedContextText).not.toContain(sensitiveCurrentPrompt);
-			expect(JSON.stringify(harness.sessionManager.getBranch())).toBe(persistedBeforeTransform);
+			expect(JSON.stringify(await harness.sessionManager.getBranch())).toBe(persistedBeforeTransform);
 			expect(persistedBeforeTransform).toContain(sensitivePostCompaction);
 			const rewritten = await harness.getExtensionRunner().emitBeforeProviderRequest({
 				model: model.id,
@@ -1097,7 +1097,7 @@ describe("builtin compaction canonical routes", () => {
 			const transformedContext = await harness
 				.getExtensionRunner()
 				.emitContext([
-					...harness.sessionManager.buildSessionContext().messages,
+					...(await harness.sessionManager.buildSessionContext()).messages,
 					{ role: "user", content: [{ type: "text", text: "Continue after the checkpoint." }], timestamp: 4 },
 				]);
 			const admittedToolResult = transformedContext.find(

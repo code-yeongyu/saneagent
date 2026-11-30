@@ -50,7 +50,7 @@ export interface StaleEngineOptions {
 	readonly graceMs?: number;
 }
 
-export const STALE_ENGINE_GRACE_MS = 10 * 60_000;
+const STALE_ENGINE_GRACE_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 2_000;
 
 export async function judgeStaleEngine(

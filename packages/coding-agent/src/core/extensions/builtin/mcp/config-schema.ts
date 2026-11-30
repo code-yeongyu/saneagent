@@ -2,7 +2,7 @@ import { type ConfigValue, ConfigValueSchema } from "@earendil-works/pi-ai/utils
 import { type Static, Type } from "typebox";
 import { Compile } from "typebox/compile";
 
-export const LogLevelSchema = Type.Union([
+const LogLevelSchema = Type.Union([
 	Type.Literal("debug"),
 	Type.Literal("info"),
 	Type.Literal("notice"),
@@ -24,7 +24,7 @@ const OAuthSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-export const ServerSchema = Type.Object(
+const ServerSchema = Type.Object(
 	{
 		type: Type.Optional(Type.Union([Type.Literal("stdio"), Type.Literal("http")])),
 		url: Type.Optional(Type.String()),
@@ -75,7 +75,7 @@ const SettingsSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-export const ConfigSchema = Type.Object(
+const ConfigSchema = Type.Object(
 	{
 		settings: Type.Optional(SettingsSchema),
 		mcpServers: Type.Optional(Type.Record(Type.String(), ServerSchema)),

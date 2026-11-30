@@ -195,6 +195,11 @@ describe("npm publish dependency graph", () => {
 			);
 			assert.deepEqual(staged[field] ?? {}, expected, field);
 		}
-		assert.doesNotThrow(() => assertSenpiPackedWorkspaceFiles({ files: VENDORED_FILES }, staged));
+		// The vendored files plus every exported entry: this case is about the staged dependency edges, and the
+		// one-copy check still refuses a per-file JavaScript tree or an export missing from the tarball.
+		const exportedFiles = Object.values(staged.exports ?? {})
+			.flatMap((conditions) => Object.values(conditions))
+			.map((target) => ({ path: target.replace(/^\.\//, "") }));
+		assert.doesNotThrow(() => assertSenpiPackedWorkspaceFiles({ files: [...VENDORED_FILES, ...exportedFiles] }, staged));
 	});
 });
