@@ -4,7 +4,7 @@ import { code, detail, error } from "./session-router-errors.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 
 /** Answered when no loaded session can give the read; the host never loads or reopens one for it (senpi#7107). */
-export const RPC_ERROR_EXTENSION_RUNTIME_UNAVAILABLE = "extension_runtime_unavailable";
+const RPC_ERROR_EXTENSION_RUNTIME_UNAVAILABLE = "extension_runtime_unavailable";
 
 /**
  * `read_extension_state` (senpi#7107): handed to a LOADED session's runner as an unattached read. A named session must
