@@ -2317,7 +2317,11 @@ symmetry with other commands; the answer is always JSON (the one exception is `s
 which prints the bare socket path).
 
 - `ensure` prints `{ action, socket, pid, instanceId, generation, engineVersion, engineOrdinal,
-  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to? }`. `unit` is
+  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to?, startup }`.
+  `startup` says where the ensure's time went: `steps_ms` times its own steps in ms (`probe_before`, `ensure`,
+  `probe_after`, `env_scope` for a start, `unit`, `client_runtime_build_id`), and `phases` lists, for a generation
+  this ensure started, each startup phase as `{ phase, at_ms, took_ms }` (ms after the spawn; empty for a reuse or a
+  handoff). A step or phase that took 1 s or more is also named on stderr, one `senpi host ensure: ...` line each. `unit` is
   `{ cgroup, name, own }` for the host's supervisor on Linux (`null` elsewhere): `own: true` when it runs in its own
   `senpi-host-<instanceId>.scope`; otherwise `lifetime_tied_to` names the unit (`name`) whose stop would end the host
   (see "Supervisor unit" below). `host handoff` prints the same two fields for the successor. `--policy upgrade` (the default) allows a
