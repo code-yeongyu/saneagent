@@ -15,13 +15,17 @@ afterEach(async () => {
 	await sweepHostCliSandboxes();
 }, 120_000);
 
-async function launch(qa: Awaited<ReturnType<typeof hostCliSandbox>>, spec: string) {
+async function launch(
+	qa: Awaited<ReturnType<typeof hostCliSandbox>>,
+	spec: string,
+	subcommand: "ensure" | "handoff" = "ensure",
+) {
 	const child = spawn(
 		process.execPath,
 		[
 			join(import.meta.dirname, "../../src/cli.ts"),
 			"host",
-			"ensure",
+			subcommand,
 			"--socket",
 			qa.socket,
 			"--launch-spec",
@@ -131,5 +135,43 @@ describe.skipIf(process.platform === "win32")("private descriptor host CLI deplo
 		fresh.channel.write("new");
 		expect(String((await freshEcho)[0])).toBe("echo:new");
 		expect(first.channel.destroyed).toBe(true);
+	}, 240_000);
+
+	// A reused host receives nothing, so a client whose channel ended re-delivers it by running `host handoff` itself:
+	// that CLI spawns the successor generation with the fresh descriptor (the desktop's memory-sync re-delivery relies on it).
+	it("a CLI-run handoff hands its fresh channel to the successor generation", async ({ signal }) => {
+		const qa = await hostCliSandbox("pfh");
+		writeRpcModelsJson(qa.agentDir, "http://127.0.0.1:1");
+		const spec = join(qa.specDir, "launch.json");
+		const fixture = join(import.meta.dirname, "../fixtures/private-fd-extension.ts");
+		await writeFile(
+			join(qa.specDir, "private-fd-extension.ts"),
+			`export { default } from ${JSON.stringify(fixture)};\n`,
+			{ mode: 0o600 },
+		);
+		await writeFile(
+			spec,
+			JSON.stringify({
+				spec_version: 1,
+				core: { session_runtime: "in-process", multi_session: true, extensions: ["private-fd-extension.ts"] },
+			}),
+			{ mode: 0o600 },
+		);
+		const first = await launch(qa, spec);
+		expect(first.payload.reused).toBe(false);
+		first.channel.destroy();
+
+		const successor = await launch(qa, spec, "handoff");
+		const peer = await Peer.connect(qa.socket);
+		sockets.push(peer.socket);
+		await authenticate(peer, qa.agentDir);
+		await acknowledgedRequest(
+			peer,
+			{ id: "after-handoff", type: "open_session", cwd: qa.root, provider: MOCK_PROVIDER, modelId: MOCK_MODEL },
+			signal,
+		);
+		const echo = once(successor.channel, "data", { signal: AbortSignal.timeout(15_000) });
+		successor.channel.write("handed");
+		expect(String((await echo)[0])).toBe("echo:handed");
 	}, 240_000);
 });
