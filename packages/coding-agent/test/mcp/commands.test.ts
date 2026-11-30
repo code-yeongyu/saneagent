@@ -135,7 +135,7 @@ describe("/mcp command suite", () => {
 		expect(notification(ui, "Added MCP server fx")?.message).toBe("Added MCP server fx");
 		expect(notification(ui, "MCP status")?.message).toContain("fx enabled state=connected");
 		expect(providerToolNames[0]).toEqual(expect.arrayContaining(["mcp_fx_tool_1", "mcp_fx_tool_2"]));
-		expect(toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=added mode=alpha"]);
+		expect(await toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=added mode=alpha"]);
 	});
 
 	it("enables, disables, tails logs, and returns helpful unknown-server errors", async () => {
@@ -226,7 +226,7 @@ describe("/mcp command suite", () => {
 		expect(providerToolNames[firstEnabledPayloadIndex]).toEqual(
 			expect.arrayContaining(["mcp_fx_tool_1", "mcp_fx_tool_2"]),
 		);
-		expect(toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=fresh mode=alpha"]);
+		expect(await toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=fresh mode=alpha"]);
 	});
 
 	it("retains an extension-declared server through the /mcp reconnect reattach path", async () => {

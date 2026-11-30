@@ -2,8 +2,8 @@
  * The authority word of a host-mode delegated connection (omo-relay-daemon#307).
  *
  * One `Int32Array(SharedArrayBuffer(8))` per incarnation of a delegated socket: index 0 packs
- * `epoch << 4 | retired << 3 | mask` (mask bit 0 = interactive_user, bit 1 = task_parent, bit 2 = peer_agent), index 1 is
- * the incarnation,
+ * `epoch << 4 | retired << 3 | mask` (mask bit 0 = interactive_user, bit 1 = task_parent, bit 2 = peer_agent; a later
+ * role sits at bit 28 and up, so person_inputs is bit 28 and the epoch field keeps bits 4-27), index 1 is the incarnation,
  * stamped once before the buffer is shared. The host thread is the only writer, and every write is monotone within a
  * word: mask bits are only cleared, retired is only set, the epoch only grows and changes only on a real transition.
  * Host and worker threads read the same memory with one `Atomics.load` per command, so the load at a command's first
@@ -13,12 +13,16 @@
  */
 
 /** The roles a word can carry, in bit order. */
-const WORD_ROLES = ["interactive_user", "task_parent", "peer_agent"] as const;
-const MASK_BITS = 7;
+const WORD_ROLES = ["interactive_user", "task_parent", "peer_agent", "person_inputs"] as const;
+/** The role mask in `WORD_ROLES` order; the word stores its first three bits below the retired bit. */
+const MASK_BITS = 15;
+const LOW_ROLE_BITS = 7;
+/** Mask bit 3 onward moves to word bit 28 onward: the slots below it already belong to retired and the epoch. */
+const HIGH_ROLE_SHIFT = 25;
 const RETIRED_BIT = 8;
 const EPOCH_SHIFT = 4;
-/** The epoch field holds 28 bits; within one incarnation it never passes 4, so this bound is an invariant check. */
-const EPOCH_LIMIT = 2 ** 28;
+/** The epoch field holds 24 bits; within one incarnation it never passes 4, so this bound is an invariant check. */
+const EPOCH_LIMIT = 2 ** 24;
 
 /** The largest incarnation slot [1] holds unchanged. */
 export const INCARNATION_MAX = 0x7fffffff;
@@ -44,13 +48,19 @@ export function rolesOfMask(mask: number): string[] {
 }
 
 export function decodeWord(word: number): AuthorityState {
-	const mask = word & MASK_BITS;
-	return { epoch: word >>> EPOCH_SHIFT, retired: (word & RETIRED_BIT) !== 0, mask, roles: rolesOfMask(mask) };
+	const mask = (word & LOW_ROLE_BITS) | ((word >>> HIGH_ROLE_SHIFT) & MASK_BITS & ~LOW_ROLE_BITS);
+	return {
+		epoch: (word >>> EPOCH_SHIFT) & (EPOCH_LIMIT - 1),
+		retired: (word & RETIRED_BIT) !== 0,
+		mask,
+		roles: rolesOfMask(mask),
+	};
 }
 
 function packWord(epoch: number, retired: boolean, mask: number): number {
 	if (!Number.isSafeInteger(epoch) || epoch < 1 || epoch >= EPOCH_LIMIT) throw new Error("authority_epoch_exhausted");
-	return (epoch << EPOCH_SHIFT) | (retired ? RETIRED_BIT : 0) | mask;
+	const roles = (mask & LOW_ROLE_BITS) | ((mask & MASK_BITS & ~LOW_ROLE_BITS) << HIGH_ROLE_SHIFT);
+	return (epoch << EPOCH_SHIFT) | (retired ? RETIRED_BIT : 0) | roles;
 }
 
 /** A new incarnation's word: epoch 1, not retired, `mask`, with `incarnation` stamped before anything shares it. */

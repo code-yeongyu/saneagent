@@ -173,7 +173,7 @@ async function classic(turns: number) {
 		if (answer === undefined) throw new Error(`no answer to ${id}`);
 		return answer;
 	};
-	return { ids: harness.sessionManager.getEntries().map((entry) => entry.id), ask };
+	return { ids: (await harness.sessionManager.getEntries()).map((entry) => entry.id), ask };
 }
 
 describe("get_entries tail paging (senpi#4267)", () => {
@@ -284,7 +284,7 @@ describe("terminal control endpoint: observe and drive parity (senpi#4267)", () 
 		harness.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
 		await harness.session.prompt("first");
 		await harness.session.prompt("second");
-		const ids = harness.session.sessionManager.getEntries().map((entry) => entry.id);
+		const ids = (await harness.session.sessionManager.getEntries()).map((entry) => entry.id);
 		const client = await Client.connect(socket);
 
 		const answer = await client.request({ type: "get_entries", tail: 2, observe: true });

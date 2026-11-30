@@ -19,8 +19,13 @@ import { parseRuntimeBuildId } from "./runtime-build-id.ts";
  * host from an older release answers without them; absence is read as "uncomparable", never as zero.
  */
 export interface HostProtocolInfo {
-	/** Absent on older hosts. A stopping generation never admits a new session. */
-	readonly lifecycle?: "ready" | "stopping";
+	/**
+	 * Absent on older hosts. A stopping generation never admits a new session; an unresponsive one is a supervisor whose
+	 * child stopped answering new connections (oh-my-openagent#14659): it refuses new work until a successor takes over.
+	 */
+	readonly lifecycle?: HostLifecycle;
+	/** Present exactly when `lifecycle` is `unresponsive`: since when, and when the child last answered (ISO 8601). */
+	readonly unresponsive?: { readonly since: string; readonly last_answered_at: string | null };
 	readonly protocolVersion: number;
 	/** Informational only. Nothing in this module compares it. */
 	readonly serverVersion: string;
@@ -48,6 +53,18 @@ export interface HostProtocolInfo {
 	readonly handover?: Readonly<Record<string, unknown>>;
 }
 
+export type HostLifecycle = "ready" | "stopping" | "unresponsive";
+
+function parseLifecycle(value: unknown): HostLifecycle | undefined {
+	return value === "ready" || value === "stopping" || value === "unresponsive" ? value : undefined;
+}
+
+function parseUnresponsive(value: unknown): HostProtocolInfo["unresponsive"] {
+	if (!isRecord(value) || typeof value.since !== "string") return undefined;
+	const last = value.last_answered_at;
+	return { since: value.since, last_answered_at: typeof last === "string" ? last : null };
+}
+
 /** Parses the `data` of a `get_protocol_info` reply. Unknown or malformed identity fields are dropped, not guessed. */
 export function parseHostProtocolInfo(data: unknown): HostProtocolInfo | undefined {
 	if (!isRecord(data) || typeof data.serverVersion !== "string") return undefined;
@@ -58,12 +75,15 @@ export function parseHostProtocolInfo(data: unknown): HostProtocolInfo | undefin
 	const launchProfile = parseLaunchProfile(data.launch_profile);
 	const runtimeBuildId = parseRuntimeBuildId(data.runtimeBuildId);
 	const pathIdentityResolver = parsePathIdentityResolverStatus(data.path_identity_resolver);
+	const lifecycle = parseLifecycle(data.lifecycle);
+	const unresponsive = parseUnresponsive(data.unresponsive);
 	return {
 		// A reply without a protocol version predates the field; 0 never matches, so it fails closed.
 		protocolVersion: typeof data.protocolVersion === "number" ? data.protocolVersion : 0,
 		serverVersion: data.serverVersion,
 		capabilities: data.capabilities,
-		...((data.lifecycle === "ready" || data.lifecycle === "stopping") && { lifecycle: data.lifecycle }),
+		...(lifecycle !== undefined && { lifecycle }),
+		...(lifecycle === "unresponsive" && unresponsive !== undefined && { unresponsive }),
 		...(typeof data.instanceId === "string" && { instanceId: data.instanceId }),
 		...(typeof data.generation === "number" &&
 			Number.isSafeInteger(data.generation) && { generation: data.generation }),

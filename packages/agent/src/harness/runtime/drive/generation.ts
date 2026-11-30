@@ -232,7 +232,7 @@ async function performGeneration<TContext extends object | undefined>(
 }
 
 /** Advance one durable assistant retry wait according to this pass's local wait policy. */
-export async function runRetryWait<TContext extends object | undefined>(
+async function runRetryWait<TContext extends object | undefined>(
 	lane: Lane<TContext>,
 	drive: Drive,
 	generation: AssistantRetryWaitOperation,

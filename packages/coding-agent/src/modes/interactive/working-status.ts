@@ -113,7 +113,7 @@ export function blendWorkingStatusShimmerRgbColor(
 	};
 }
 
-export function formatWorkingStatusTextFrame(
+function formatWorkingStatusTextFrame(
 	statusMessage: string,
 	animationElapsedMs: number,
 	style: WorkingStatusTextFrameStyle,
