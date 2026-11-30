@@ -3471,6 +3471,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/engine-only-env.ts#captured": {
+			"class": "realm-registry",
+			"reason": "realm registry instance shared by every copy, so the engine-only names the first copy read at load are withheld from every agent child any copy builds; a later process.env edit cannot change them"
+		},
 		"packages/coding-agent/src/core/engine-build-identity.ts#BUILT": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"

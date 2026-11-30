@@ -724,6 +724,7 @@ export {
 export { collectOrphanedChildren } from "./modes/rpc/child-reaper.ts";
 // Shell utilities
 export { readSessionRetirement, retireSession, type SessionRetirement } from "./core/session-retirement.ts";
+export { agentChildEnvironmentOf } from "./core/engine-only-env.ts";
 export { childEnvironmentOf } from "./modes/rpc/host-identity-env.ts";
 export { withBundledBunCommands } from "./utils/bundled-bun.ts";
 // Clipboard utilities
