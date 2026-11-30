@@ -27,6 +27,8 @@ export const AUTO_TITLE_SESSIONS_CAPABILITY = "auto_title_sessions";
 export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
 /** Host capability: the `continue_from_leaf` command starts a turn with no new prompt (#1930). */
 export const CONTINUE_FROM_LEAF_CAPABILITY = "continue_from_leaf";
+/** Host capability: `abort` / `interrupt` take `keepQueued: true`, so the input queued behind the ended run runs next. */
+export const ABORT_KEEP_QUEUED_CAPABILITY = "abort_keep_queued";
 /** HOST capability: the shared router guards foreign holders at every writing RPC admission. */
 export const SESSION_HELD_CAPABILITY = "session_held";
 /** Host supports explicit held-wake release; its command reply acknowledges admission. */
@@ -96,6 +98,12 @@ export const DETACH_CONNECTION_CAPABILITY = "detach_connection";
  * client's own `set_client_info` and fixed at that first declaration (see `connection-roles.ts`).
  */
 export const INTERACTIVE_USER_CAPABILITY = "interactive_user";
+/**
+ * Connection role, and the HOST capability that names it in `get_protocol_info`: the connection may mark an individual
+ * `prompt` / `steer` / `follow_up` as a person's with `origin: "person"`; its unmarked input stays automatic. For a client
+ * that carries several senders over one connection. Declared and fixed like `interactive_user`.
+ */
+export const PERSON_INPUTS_CAPABILITY = "person_inputs";
 /** `get_state` and `get_entries` accept `observe: true` and then never count as an attachment (senpi#4267). */
 export const OBSERVE_READS_CAPABILITY = "observe_reads";
 /** `get_entries` accepts `before` and `tail` and answers `next_before` (senpi#4267). */
