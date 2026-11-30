@@ -49,7 +49,8 @@ describe("remembered MCP era (D-36)", () => {
 		const methods = (await readRequestLog(log)).map((line) => line.method);
 		expect(methods.filter((method) => method === "server/discover")).toHaveLength(1);
 		expect(methods.filter((method) => method === "initialize")).toHaveLength(2);
-		expect(methods.at(-1)).toBe("initialize");
+		// The only discover went to the first child; the renewed child's first request is initialize.
+		expect(methods.indexOf("server/discover")).toBe(0);
 	});
 
 	it("drops the remembered legacy era when the server behind the URL refuses initialize, then probes again", async () => {
