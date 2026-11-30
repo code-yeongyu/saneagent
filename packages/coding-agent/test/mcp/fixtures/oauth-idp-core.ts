@@ -68,6 +68,11 @@ export class IdpState {
 		this.requests.push(entry);
 	}
 
+	/** Control: the server revokes every access token it issued (refresh tokens stay valid). */
+	revokeAccessTokens(): void {
+		this.#accessTokens.clear();
+	}
+
 	isAccessTokenValid(token: string): boolean {
 		const expiresAt = this.#accessTokens.get(token);
 		return expiresAt !== undefined && expiresAt > Date.now();
