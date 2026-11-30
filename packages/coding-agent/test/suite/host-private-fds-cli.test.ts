@@ -65,7 +65,9 @@ async function launch(
 
 // #4749: the public CLI, real ensure, real supervisor and registered extension all participate.
 describe.skipIf(process.platform === "win32")("private descriptor host CLI deployment", () => {
-	it("survives ensure exit, refuses reuse injection, replaces only with a fresh channel, and a CLI handoff carries one", async ({ signal }) => {
+	it("survives ensure exit, refuses reuse injection, replaces only with a fresh channel, and a CLI handoff carries one", async ({
+		signal,
+	}) => {
 		const qa = await hostCliSandbox("pf");
 		writeRpcModelsJson(qa.agentDir, "http://127.0.0.1:1");
 		const spec = join(qa.specDir, "launch.json");
