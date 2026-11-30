@@ -70,6 +70,7 @@ export async function ensureOutcome(
 			socket: target.socket,
 			...(error.detail !== undefined && { detail: error.detail }),
 			...(error.holder !== undefined && { holder: error.holder }),
+			...(error.retryAfterMs !== undefined && { retry_after_ms: error.retryAfterMs }),
 		});
 	}
 	const host = await timer.step("probe_after", () =>
