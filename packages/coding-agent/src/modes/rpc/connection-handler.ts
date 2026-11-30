@@ -45,6 +45,8 @@ import { ContinueFromLeafError } from "../../core/continue-from-leaf.ts";
 import { listCredentialAccounts, orderCredentialAccounts } from "../../core/credential-account-order.ts";
 import { CredentialAccountNotFoundError, resetCredentialAccount } from "../../core/credential-account-reset.ts";
 import { pinCredentialAccount, removeCredentialAccount, selectedOAuthAccount } from "../../core/credential-accounts.ts";
+import { CredentialAccountRemoveError } from "../../core/credential-account-remove-error.ts";
+import { LinkedSignInError } from "../../core/linked-sign-in.ts";
 import { AssistantEditError, SessionStreamingError } from "../../core/edited-assistant-message.ts";
 import { UserEditError } from "../../core/edited-user-message.ts";
 import {
@@ -123,6 +125,7 @@ import {
 	RESUME_SESSION_CAPABILITY,
 	RETRY_FALLBACK_COMMAND_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	TASK_PARENT_CAPABILITY,
 } from "./custom-capability.ts";
@@ -1445,6 +1448,7 @@ export function createRpcConnectionHandler(
 								USER_ACTIVITY_CAPABILITY,
 								SESSION_MODEL_SCOPE_CAPABILITY,
 								RESUME_SESSION_CAPABILITY,
+								STREAM_START_TIMEOUT_STATE_CAPABILITY,
 								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
@@ -2606,12 +2610,27 @@ export function createRpcConnectionHandler(
 			}
 
 			case "account_remove": {
-				const { notice } = await removeCredentialAccount(
-					session.modelRegistry.authStorage,
-					command.provider,
-					command.name,
-				);
-				return success(id, "account_remove", notice === undefined ? undefined : { notice });
+				let removed: Awaited<ReturnType<typeof removeCredentialAccount>>;
+				try {
+					removed = await removeCredentialAccount(
+						session.modelRegistry.authStorage,
+						command.provider,
+						command.name,
+					);
+				} catch (cause) {
+					// Refused before anything was removed; the code lets a client tell why without reading the message.
+					if (cause instanceof CredentialAccountRemoveError)
+						return error(id, "account_remove", cause.message, cause.code);
+					if (cause instanceof LinkedSignInError)
+						return error(
+							id,
+							"account_remove",
+							`Cannot remove ${command.name}: this sign-in is shared from another account`,
+							cause.code,
+						);
+					throw cause;
+				}
+				return success(id, "account_remove", removed.notice === undefined ? undefined : { notice: removed.notice });
 			}
 
 			case "test_provider_account": {

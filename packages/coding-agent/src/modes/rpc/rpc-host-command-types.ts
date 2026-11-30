@@ -17,6 +17,7 @@ import type { RpcExtensionUIProgress, RpcExtensionUIResponse } from "./rpc-quest
 import type { RpcHostResponse } from "./rpc-relocation-types.ts";
 import type { RpcSessionCommand } from "./rpc-session-command-types.ts";
 import type { RpcMoveSessionCommand } from "./session-move-wire.ts";
+import type { ConditionalDrainCommand } from "./host-conditional-drain.ts";
 
 /** Every established command accepts an additive routing envelope. */
 type RpcCommandBody =
@@ -46,6 +47,14 @@ type RpcCommandBody =
 			 */
 			expectedHostInstance?: string;
 			sessionPath?: string;
+			/**
+			 * Fork this session instead of creating a blank one (capability `open_session_fork`, omo#13031): a durable id
+			 * a session file of this host carries, or an absolute session file path. The open answers the fork, a new
+			 * session (its id `durableSessionId` when given) whose history is the source's up to now; the source is only
+			 * read. An id no session file here carries refuses `fork_source_not_local`; a path with no readable session
+			 * file refuses `fork_source_not_found`. It cannot be combined with `sessionPath`.
+			 */
+			forkFrom?: string;
 			/**
 			 * The folder the session works in. Omitted, a `sessionPath` at which a session file exists opens where that
 			 * file's header says (capability `open_session_header_cwd`); a header folder that is not on this host refuses
@@ -377,7 +386,7 @@ export type RpcCommand = (
 			kind?: SessionKind;
 			context?: Record<string, string>;
 	  }
-	| (Omit<Extract<RpcCommandBody, { type: "open_session" }>, "type" | "cwd" | "reopenRetired"> & {
+	| (Omit<Extract<RpcCommandBody, { type: "open_session" }>, "type" | "cwd" | "forkFrom" | "reopenRetired"> & {
 			/** Consume one ready park. A miss returns `claimed: false` and never builds a session. */
 			type: "claim_session";
 			cwd: string;
@@ -385,4 +394,9 @@ export type RpcCommand = (
 ) & { readonly admissionId?: string };
 
 /** Stdin records: session/host commands plus extension-UI replies and progress, and host-request answers. */
-export type RpcInboundRecord = RpcCommand | RpcExtensionUIResponse | RpcExtensionUIProgress | RpcHostResponse;
+export type RpcInboundRecord =
+	| RpcCommand
+	| ConditionalDrainCommand
+	| RpcExtensionUIResponse
+	| RpcExtensionUIProgress
+	| RpcHostResponse;
