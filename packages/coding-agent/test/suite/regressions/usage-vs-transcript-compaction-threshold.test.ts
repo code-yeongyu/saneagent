@@ -105,7 +105,7 @@ describe("compaction threshold with small provider usage over a large transcript
 			...search,
 			usage: { ...createUsage(145_000), contextUsage: { input: 42_000, output: 100 } },
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(getAutoCompactionReason(harness)).toBeUndefined();
 
 		harness.sessionManager.appendMessage({
@@ -119,7 +119,7 @@ describe("compaction threshold with small provider usage over a large transcript
 				},
 			],
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(getAutoCompactionReason(harness)).toBe("threshold");
 	});
 
