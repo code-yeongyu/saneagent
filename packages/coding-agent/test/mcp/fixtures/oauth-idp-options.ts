@@ -22,6 +22,22 @@ export interface IdpOptions {
 	readonly tokenError?: { readonly code: string; readonly status: number };
 	/** `--no-expires-in`: token responses carry no `expires_in`, so only a 401 shows a token is no longer valid. */
 	readonly noExpiresIn: boolean;
+	/** `resource` of the protected resource metadata; `origin` is this fixture's origin without a trailing slash. */
+	readonly prmResource?: string;
+	/** Serve the protected resource metadata only at this path and name it in the 401 challenge. */
+	readonly prmPath?: string;
+	/** Answer 404 on both well-known protected resource metadata paths. */
+	readonly noWellKnown: boolean;
+	/** Answer every protected resource metadata URL with this status. */
+	readonly prmStatus?: number;
+	/** `scopes_supported` of the protected resource metadata. */
+	readonly prmScopes?: string[];
+	/** `scope` of the MCP endpoint's 401 challenge. */
+	readonly challengeScope?: string;
+	/** Authorize, token and refresh requests whose `resource` differs refuse with `invalid_target`; `origin` as above. */
+	readonly requireResource?: string;
+	/** `tools/call` of `tool` answers 403 insufficient_scope until the access token carries `scope`. */
+	readonly insufficientScope?: { readonly tool: string; readonly scope: string };
 	/** Serve /mcp as a stateless 2026-07-28 server instead of a legacy session server. */
 	readonly modern: boolean;
 	/**
@@ -49,9 +65,36 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
 		tokenError: parseTokenError(argv),
 		noExpiresIn: argv.includes("--no-expires-in"),
+		prmResource: flagValue(argv, "--prm-resource"),
+		prmPath: flagValue(argv, "--prm-path"),
+		noWellKnown: argv.includes("--no-well-known"),
+		prmStatus: numberFlag(argv, "--prm-status"),
+		prmScopes: flagValue(argv, "--prm-scopes")?.split(","),
+		challengeScope: flagValue(argv, "--challenge-scope"),
+		requireResource: flagValue(argv, "--require-resource"),
+		insufficientScope: parseInsufficientScope(flagValue(argv, "--insufficient-scope")),
 		modern: argv.includes("--modern"),
 		revokeOn: argv.includes("--revoke-on") ? argv[argv.indexOf("--revoke-on") + 1] : undefined,
 	};
+}
+
+// `--flag=value`.
+function flagValue(argv: string[], flag: string): string | undefined {
+	const entry = argv.find((arg) => arg.startsWith(`${flag}=`));
+	return entry?.slice(flag.length + 1);
+}
+
+function numberFlag(argv: string[], flag: string): number | undefined {
+	const value = flagValue(argv, flag);
+	return value === undefined ? undefined : Number.parseInt(value, 10);
+}
+
+function parseInsufficientScope(value: string | undefined): IdpOptions["insufficientScope"] {
+	if (value === undefined) return undefined;
+	const [tool, scope] = value.split(":");
+	if (tool === undefined || scope === undefined)
+		throw new Error(`--insufficient-scope must be <tool>:<scope>, got ${value}`);
+	return { tool, scope };
 }
 
 function parseTokenError(argv: string[]): IdpOptions["tokenError"] {

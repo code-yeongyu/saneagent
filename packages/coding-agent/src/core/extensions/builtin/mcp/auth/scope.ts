@@ -8,6 +8,10 @@ export interface AuthorizationScopeInput {
 	readonly configuredScopes?: readonly string[];
 	/** `scopes_supported` of the protected resource metadata. */
 	readonly scopesSupported?: readonly string[];
+	/** `scopes_supported` of the authorization server metadata (the `offline_access` step). */
+	readonly authorizationServerScopes?: readonly string[];
+	/** The client declares the `refresh_token` grant (the `offline_access` step). */
+	readonly refreshTokenGrant?: boolean;
 }
 
 /** Space-separated union of scope strings, first occurrence first; `undefined` when empty. */

@@ -56,6 +56,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		// the stored registration so an existing sign-in keeps refreshing (senpi#6327).
 		requireRegisteredRedirect: deps.redirectUrl !== undefined,
 		scopes: deps.config.oauth?.scopes,
+		clientCredentials: deps.config.oauth?.flow === "client_credentials",
 		clientId: deps.config.oauth?.clientId,
 		clientMetadataUrl: deps.config.oauth?.clientMetadataUrl,
 		logger: deps.logger,

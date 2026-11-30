@@ -1,4 +1,4 @@
-import type { OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
+import type { OAuthDiscoveryState, OAuthServerInfo } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth, loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
@@ -21,6 +21,16 @@ export interface DiscoverMcpAuthorizationOptions {
 	/** `resource_metadata` of the server's 401 challenge, or the URL an earlier discovery used. */
 	readonly resourceMetadataUrl?: string;
 	readonly fetchFn?: FetchLike;
+}
+
+/** The stored discovery record for `info`, keeping the metadata URL that answered. */
+export function toDiscoveryState(info: McpAuthorizationInfo): OAuthDiscoveryState {
+	return {
+		authorizationServerUrl: info.authorizationServerUrl,
+		authorizationServerMetadata: info.authorizationServerMetadata,
+		resourceMetadata: info.resourceMetadata,
+		...(info.resourceMetadataUrl === undefined ? {} : { resourceMetadataUrl: info.resourceMetadataUrl }),
+	};
 }
 
 const TRANSIENT_STATUS = (status: number): boolean => status === 408 || status === 429 || status >= 500;
@@ -50,13 +60,13 @@ export async function discoverMcpAuthorization(
 }
 
 // Lookup order (MCP spec MUST): the challenge's URL, then the path-inserted well-known URL, then the root one.
+// The path-inserted URL keeps the server URL's query, as the SDK's discovery does: the document it answers names
+// that exact resource.
 function candidateUrls(serverUrl: string, resourceMetadataUrl: string | undefined): string[] {
 	const server = new URL(serverUrl);
-	const path = server.pathname.replace(/\/$/, "");
-	const wellKnown = [
-		...(path.length > 0 ? [new URL(`/.well-known/oauth-protected-resource${path}`, server).href] : []),
-		new URL("/.well-known/oauth-protected-resource", server).href,
-	];
+	const pathInserted = new URL(`/.well-known/oauth-protected-resource${server.pathname.replace(/\/$/, "")}`, server);
+	pathInserted.search = server.search;
+	const wellKnown = [pathInserted.href, new URL("/.well-known/oauth-protected-resource", server).href];
 	return [...new Set([...(resourceMetadataUrl === undefined ? [] : [resourceMetadataUrl]), ...wellKnown])];
 }
 
