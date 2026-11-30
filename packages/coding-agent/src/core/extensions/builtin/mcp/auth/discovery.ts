@@ -71,13 +71,13 @@ export async function discoverMcpAuthorization(
 }
 
 // Lookup order (MCP spec MUST): the challenge's URL, then the path-inserted well-known URL, then the root one.
+// The path-inserted URL keeps the server URL's query, as the SDK's discovery does: the document it answers names
+// that exact resource.
 function candidateUrls(serverUrl: string, resourceMetadataUrl: string | undefined): string[] {
 	const server = new URL(serverUrl);
-	const path = server.pathname.replace(/\/$/, "");
-	const wellKnown = [
-		...(path.length > 0 ? [new URL(`/.well-known/oauth-protected-resource${path}`, server).href] : []),
-		new URL("/.well-known/oauth-protected-resource", server).href,
-	];
+	const pathInserted = new URL(`/.well-known/oauth-protected-resource${server.pathname.replace(/\/$/, "")}`, server);
+	pathInserted.search = server.search;
+	const wellKnown = [pathInserted.href, new URL("/.well-known/oauth-protected-resource", server).href];
 	return [...new Set([...(resourceMetadataUrl === undefined ? [] : [resourceMetadataUrl]), ...wellKnown])];
 }
 
