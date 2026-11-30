@@ -2,10 +2,8 @@ import { readlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { envValue } from "../../../brand.ts";
 import { isLinkedSignInStore } from "../../../linked-sign-in.ts";
+import { OWNER_DIR_SUFFIX } from "./claude-cli-environment.ts";
 import { logContinuityEvent } from "./session-observability.ts";
-
-/** `<BRAND>_LINKED_SIGN_IN_OWNER_DIR`: the owner agent dir an app names when it launches an engine on that sign-in. */
-const OWNER_DIR_SUFFIX = "LINKED_SIGN_IN_OWNER_DIR";
 
 /**
  * The agent dir whose Claude CLI login this engine's claude-cli accounts run on, spelled the way the owner's engine

@@ -1,5 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat } from "node:fs/promises";
 
 /**
  * A sign-in store whose `auth.json` is a link to another agent dir's file: an app that runs an engine on the
@@ -13,16 +12,6 @@ export async function isLinkedSignInStore(authPath: string | undefined): Promise
 		return (await lstat(authPath)).isSymbolicLink();
 	} catch {
 		return false;
-	}
-}
-
-/** The agent dir that owns a linked store: the directory its `auth.json` really lives in; undefined when not linked. */
-export async function linkedSignInOwnerDir(authPath: string | undefined): Promise<string | undefined> {
-	if (authPath === undefined || !(await isLinkedSignInStore(authPath))) return undefined;
-	try {
-		return dirname(await realpath(authPath));
-	} catch {
-		return undefined;
 	}
 }
 

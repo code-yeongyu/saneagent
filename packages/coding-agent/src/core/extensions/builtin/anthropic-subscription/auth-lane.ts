@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
-import { linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
@@ -21,6 +19,7 @@ import { recoverAuthBlockedSlots } from "./auth-block-recovery.ts";
 import { activeBoundary } from "./auth-lane-boundary.ts";
 import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
 import { accountDirFor } from "./claude-cli-account-dir.ts";
+import { claudeCliLinkedOwnerDir } from "./claude-cli-linked-owner.ts";
 import { prepareClaudeCliSlot } from "./claude-cli-slot-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
@@ -309,8 +308,9 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	pool.accounts = pool.accounts.filter(isServableAccountSlot);
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
-	// A linked store is the owner's and never written: its account blocks live for this turn only.
-	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
+	// An account on the owner's login, by link or by the launch environment, is the owner's to fix: its account blocks
+	// live for this turn only and never reach this store.
+	const ownStore = claudeCliLinkedOwnerDir(activeBoundary.getAgentDir(), pool.environment).then(
 		(owner) => owner === undefined,
 	);
 	yield* runFailover({

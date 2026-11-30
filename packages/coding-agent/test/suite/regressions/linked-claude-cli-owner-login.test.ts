@@ -5,7 +5,7 @@
  * CLI reads and renews the owner's item in place. The owner dir comes from the launch environment
  * (`<BRAND>_LINKED_SIGN_IN_OWNER_DIR`), else from the spelling of the `auth.json` link (Claude hashes the spelling).
  */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -77,7 +77,9 @@ function envFor(ownerEnv: string | undefined): Record<string, string> {
 	return ownerEnv === undefined ? {} : { [OWNER_ENV]: ownerEnv };
 }
 
-async function turn(failure?: string): Promise<{ env: Record<string, string | undefined>; error?: unknown }> {
+async function turn(
+	failure?: string,
+): Promise<{ env: Record<string, string | undefined>; error?: unknown; spawns: number }> {
 	const seen: Record<string, string | undefined>[] = [];
 	const query: SdkQuery = (input) => {
 		seen.push({ ...(input.options?.env ?? {}) });
@@ -108,16 +110,18 @@ async function turn(failure?: string): Promise<{ env: Record<string, string | un
 			// drain
 		}
 	} catch (error) {
-		return { env: seen[0] ?? {}, error };
+		return { env: seen[0] ?? {}, error, spawns: seen.length };
 	}
-	return { env: seen[0] ?? {} };
+	return { env: seen[0] ?? {}, spawns: seen.length };
 }
 
 describe("a linked Claude CLI account on macOS runs on the owner's login through the claude CLI", () => {
 	it("names the owner's account dir from the launch environment, with no link and no token read", async () => {
 		const { root, dori } = setup({ platform: "darwin" });
 		const owner = ownerWithToken(root, "owner-agent");
-		overrideAuthLaneBoundary({ env: () => cliLaneEnv({ [OWNER_ENV]: owner }) });
+		overrideAuthLaneBoundary({
+			env: () => cliLaneEnv({ [OWNER_ENV]: owner, OMO_LINKED_SIGN_IN_OWNER_DIR: owner }),
+		});
 
 		const { env, error } = await turn();
 
@@ -125,7 +129,34 @@ describe("a linked Claude CLI account on macOS runs on the owner's login through
 		expect(env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBe(accountDirFor(owner, slot.dirId));
 		expect(env.CLAUDE_CONFIG_DIR).toBe(accountDirFor(dori, slot.dirId));
 		expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+		// The launch setting is the engine's own: the child learns the owner's dir only through the secure-store redirect.
+		expect(env[OWNER_ENV]).toBeUndefined();
+		expect(env.OMO_LINKED_SIGN_IN_OWNER_DIR).toBeUndefined();
 	});
+
+	it.each([
+		[NOT_LOGGED_IN, "claude_linked_sign_in_missing"],
+		[REFRESH_REFUSED, "claude_linked_sign_in_expired"],
+	])(
+		"an account linked only by the launch environment keeps reading %s as %s, storing no block",
+		async (failure, code) => {
+			const root = mkdtempSync(join(tmpdir(), "linked-cli-env-only-"));
+			roots.push(root);
+			const { dori } = setup({ platform: "darwin", ownerEnv: ownerWithToken(root, "owner-agent") });
+			const storeBefore = readFileSync(join(dori, "auth.json"), "utf8");
+
+			for (const attempt of [1, 2]) {
+				const { error, spawns } = await turn(failure);
+				const shown = withAuthGuidance(error, error instanceof Error ? error.message : String(error));
+				expect({ attempt, spawns, linkedCode: shown.includes(code) }).toEqual({
+					attempt,
+					spawns: 1,
+					linkedCode: true,
+				});
+			}
+			expect(readFileSync(join(dori, "auth.json"), "utf8")).toBe(storeBefore);
+		},
+	);
 
 	it("prefers the launch environment over an auth.json link to another agent dir", async () => {
 		const root = mkdtempSync(join(tmpdir(), "linked-cli-pre-"));
