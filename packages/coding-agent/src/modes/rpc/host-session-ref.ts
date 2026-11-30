@@ -58,7 +58,9 @@ async function resolveDurableId(
 	// find_session's own lookup (senpi#6973): the same folders, the sessions root included, and the same file bound.
 	const transcripts = (await sessionFilesCarrying(agentDir, id)).map(({ file, cwd }) => ({ path: file, cwd, id }));
 	const files = new Set([
-		...liveRows.map((row) => (row.sessionPath === undefined ? row.sessionId : canonicalSessionPath(row.sessionPath, outsideThisMachine))),
+		...liveRows.map((row) =>
+			row.sessionPath === undefined ? row.sessionId : canonicalSessionPath(row.sessionPath, outsideThisMachine),
+		),
 		...transcripts.map((session) => canonicalSessionPath(session.path, outsideThisMachine)),
 	]);
 	if (files.size > 1) return { kind: "ambiguous", candidates: [...files] };
