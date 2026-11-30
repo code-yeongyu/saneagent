@@ -196,10 +196,7 @@ const ListParams = Type.Object({
 });
 const ReadParams = Type.Object({
 	server: Type.String({ description: "MCP server name (from mcp_list_resources)." }),
-	uri: Type.String({
-		description:
-			"Resource URI to read; for a template from mcp_list_resource_templates, its uriTemplate with every {variable} filled in.",
-	}),
+	uri: Type.String({ description: "Resource URI to read." }),
 });
 
 type McpUtilityTool = ToolDefinition<typeof ListParams | typeof ReadParams, McpToolDetails | undefined, unknown>;
