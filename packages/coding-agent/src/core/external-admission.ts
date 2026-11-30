@@ -244,7 +244,9 @@ export class ExternalAdmission {
 		// A follow-up a gateway reserved a turn number for opens its own run at that number, or nothing happens and it
 		// waits with its sender: it never joins, queues into or is held by another run (omo#15871).
 		const reserved =
-			input.start_turn_epoch === undefined ? undefined : turnEpochArgument("start_turn_epoch", input.start_turn_epoch);
+			input.start_turn_epoch === undefined
+				? undefined
+				: turnEpochArgument("start_turn_epoch", input.start_turn_epoch);
 		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
