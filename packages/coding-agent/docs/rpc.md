@@ -449,7 +449,7 @@ ChatGPT Subscription OAuth accounts also report `route: "siwc" | "legacy"`, opti
 
 `logout` deletes the provider's stored credential. For Anthropic Subscription it first signs every Claude CLI account out of the Claude CLI by its config dir (the same removal as `account_remove`), and its `data` is absent unless one could not be signed out cleanly, in which case it is `{ "notices": string[] }`, one user-facing sentence per account, as for `account_remove`.
 
-`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched).
+`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
 
 A blocked account also says why: `blockedReason` is `auth_error` (the provider rejected the key; it is skipped until one request re-probes it at `blockedUntil`, or until a re-login when `blockedUntil` is absent), `rate_limit` (a cooldown that ends at `blockedUntil`) or `disabled` (no end time; replace the credential). Both fields appear only while `blocked` is true, and `blockedReason` is absent when the stored block names no reason. A client choosing an account for a new request should skip `auth_error` accounts rather than send a request that will fail with 401.
 
@@ -956,9 +956,10 @@ the failure on stderr, as `senpi rpc connection <id> failed: <cause>` (or `senpi
 A request gets one answer. The host answers a handler's failure only when no answer under the request's `id` was
 queued for that connection while its line was handled: a control answer (a compact `open_session` that fails after it
 was accepted ends with its own refusal, which carries its `admissionId`) or a `close_session` reply. A reply that a
-compact `open_session` or `subscribe_sessions` hands to its admission baseline is written later by the connection and
-is not seen that way; for it the one answer rests on the handler returning right after it hands the reply over
-(senpi#6561). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
+compact `open_session`, `subscribe_sessions` or `reset_stream` hands to its admission baseline is written later by
+the connection. It counts as that answer from the moment it is handed to a baseline the connection holds. When
+that baseline ends before it handed the reply out, the reply is written the ordinary way, once, for the socket the
+request was made on (senpi#6561, senpi#6587). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
 
 #### get_recovery_page
 
@@ -2112,6 +2113,28 @@ carries `exited`, `true` once the generation's process is gone (or its pid names
 bound, `false` otherwise - an identity that cannot be read is not an exit. A client that did not wait learns the
 same from `host status --json`: the drained generation leaves `generations` when it exits.
 
+For an update that must leave occupied generations untouched, use
+`host stop --drain --instance <id> --if-idle [--wait-ms <n>]` (`stopHost({ drain: true, instanceId, ifIdle: true })`).
+`--if-idle` requires both `--drain` and `--instance`; invalid combinations are usage errors (exit 2).
+The caller sends `drain_if_idle { instanceId }` over the authenticated host socket. This host-level command is
+`connection_local` and takes no session attachment or observer hold; a declared delegated connection needs
+the `device_admin` grant. It is available on
+Windows through the existing socket secret handshake and uses no signals or drain request files.
+
+The host child checks the named instance, in-flight requests and opens, the engine's handoff busy predicate
+(turns, standalone bash, compaction and session work), pending prompts and questions, and session attachments.
+Refusal returns exit 3 with exactly `{ "action": "refuse", "reason": "host_busy" }` or `host_attached`;
+an instance mismatch returns `unknown_owner`. A refusal changes no drain state and emits no handoff announcement.
+On success the child closes connection, request and attachment admission and holds unattended automatic turns
+without yielding, then runs the ordinary drain. The CLI returns exit 0 with `{ "action": "drained", "pid": N,
+"instanceId": "id" }`, adding `"exited": true|false` only with `--wait-ms`, using the same positive exit evidence.
+
+The conditional form fails closed with `drain_unsupported` when the command is unavailable or unanswered.
+A loaded worker isolate also refuses this form: its asynchronous activity snapshot cannot prove an idle check
+and automatic-turn admission closed in the same host-child step. Default socket hosts run sessions in process.
+The conditional form never falls back to an unconditional drain or follows a named generation to a successor.
+An older CLI rejects the unknown `--if-idle` flag with exit 2; callers must treat that as unsupported.
+
 `stopHost({ socket, agentDir, drain?, force? })` ends a generation: `drain: true` is always permitted (it
 ends no work, it only stops the host from taking new work), while a hard stop requires a host that reports
 no open sessions, or `force: true`. A hard stop also drops that generation's registration (the pointer and
@@ -2307,7 +2330,7 @@ daemon the same way instead of each re-implementing the decision:
 ```
 senpi host ensure     [--json] [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
 senpi host status     [--json] [--include-workers] [--all] [--socket <path>]
-senpi host stop       [--json] [--drain [--instance <id>] [--wait-ms <n>]] [--force] [--immediate]
+senpi host stop       [--json] [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--immediate]
                       [--expected-generation <json>] [--socket <path>]
 senpi host handoff    [--json] [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
                       [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <id>]
@@ -2540,7 +2563,8 @@ which prints the bare socket path).
   `--force` overrides after printing the same counts (or `null`); `--drain` is always permitted, because it ends no work. It
   asks through the generation's drain request (SIGUSR1 only for a generation from before it), `--instance <id>`
   names a generation other than the current one, and `--wait-ms <n>` waits for it to exit and adds `exited` to
-  the answer; both need `--drain`.
+  the answer; both need `--drain`. `--if-idle` additionally requires `--instance` and refuses occupied generations
+  atomically in the child, as described in [Asking a named generation to drain](#asking-a-named-generation-to-drain).
 - `handoff` forces a generation handoff from THIS binary. A host that cannot drain and a platform that
   cannot rename answer alike: exit 3 `{ reason: "upgrade_unsupported", detail }`. The handoff runs inside the
   endpoint's ensure lock (the one `ensure` and `gc` take), so an `ensure` arriving while the successor comes up
@@ -2657,6 +2681,9 @@ senpi host session steer  <ref> <text|@file> [--socket <path>] [--json]
 senpi host session abort  <ref> [--socket <path>] [--json]
 senpi host session read   <ref> [--tail <N>] [--since <entryId>] [--messages] [--socket <path>] [--json]
 senpi host session state  <ref> [--socket <path>] [--json]
+senpi host session accounts <ref> [--socket <path>] [--json]
+senpi host session logout <ref> <provider> [--slot <id>] [--expected-login <id>] [--socket <path>] [--json]
+senpi host session remove-account <ref> <provider> <name> [--socket <path>] [--json]
 senpi host session list   [--socket <path>] [--json]
 senpi host session wait   <ref> [--until idle|done] [--timeout <ms>] [--socket <path>] [--json]
 ```
@@ -2667,7 +2694,7 @@ the line.
 
 | Exit | Meaning |
 |---|---|
-| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `list`, `wait`) |
+| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `accounts`, `logout`, `remove-account`, `list`, `wait`) |
 | `1` | it failed: `{ action: "error", reason, detail }` with `reason` one of `transport_gone`, `wait_timeout`, `open_failed`, or `host_error` (a host failure that carries no code; `detail` is the host's text) |
 | `2` | the command line is unusable: `{ action: "error", reason: "usage" \| "prompt_file_unreadable", detail }` |
 | `3` | refused: `{ action: "refuse", reason, detail, data? }` - every host error code (`unknown_session`, `host_draining`, `session_held` with `holders`, `model_not_found`, ...; the host's `streaming` reads `busy` and `not_found` reads `unknown_cursor`) plus the CLI's own `ambiguous_session` (with `candidates`), `host_unavailable` (no host answers the socket and the verb is not `open`) and `unsupported_endpoint_kind` (the socket is a terminal's control endpoint, refused before any connection) |
@@ -2726,6 +2753,18 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   never the right value to pass as the next `--since`. An unknown `--since` id is refused `unknown_cursor`.
 - `state <ref>` prints `{ action: "state", sessionId, durableSessionId, state }`, the session's `get_state` object
   untouched.
+- `accounts <ref>` prints `{ action: "accounts", sessionId, providers }`: one `{ provider, accounts }` per configured
+  provider (`get_auth_providers`), whose `accounts` are its `get_provider_accounts` rows reduced to
+  `{ name, displayName?, source, blocked, blockedReason?, blockedUntil?, pinned }`. Those fields are copied by name;
+  no other field of the engine's rows (key hints, sign-in ids, profile, check results, tokens) is ever printed.
+- `logout <ref> <provider> [--slot <id>] [--expected-login <id>]` sends `logout { provider, slotId?, expectedLoginId? }`
+  and prints `{ action: "logout", sessionId, provider, slotId?, notices?, status? }`. The engine's refusals exit `3`
+  with their code as `reason`: `stale_login` (the stored sign-in no longer carries `--expected-login`; nothing
+  changed) and `linked_signin` (the session's sign-in store is linked from another account's agent dir).
+- `remove-account <ref> <provider> <name>` sends `account_remove { provider, name }` (the removal `/account remove`
+  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice? }`. Its refusals exit `3`:
+  `account_not_found`, `env_account` and `linked_signin`.
+  `get_auth_providers`, `get_provider_accounts`, `logout` and `account_remove` are `device_admin` methods.
 - `list` prints `{ action: "list", socket, sessions }`, an observe-only read of `list_sessions`.
 - `wait <ref> [--until idle|done] [--timeout <ms>]` (defaults: `idle`, `600000`) blocks on the session's real
   settle events, never on a poll: `--until done` resolves on the first `agent_settled` (or a synthetic one from a
@@ -4081,16 +4120,20 @@ no longer lists it and the handle answers `unknown_session`.
 - It hands over only a QUIET session: no agent run, no `prompt` still in preflight (its command already answered,
   its run not started), no queued user steer/follow-up (`queued`: still owed a turn even after the stream it was
   aimed at ended), no admitted delivery not yet written, no bash, compaction or barrier-held session work
-  (the fields the handoff park judges by), and no other request for that session in flight on any connection.
+  (the fields the handoff park judges by), no live background work (a wake source with live items: a background
+  terminal job, a monitor, a detached eval cell; the teardown would end it), and no other request for that session in
+  flight on any connection.
   Otherwise it is refused, changing nothing: `turn_active` when a turn is running or about to start (`busy`
   contains `turn`, `prompt`, `queued` or `delivery`), `session_busy` for other work (`bash`, `compaction`, `session_work`,
-  `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal. The refused work runs to
+  `background`, `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal, and a refusal
+  for `background` also carries `errorData.background`, the wake sources a release would end. The refused work runs to
   its end on the host, which keeps the path.
 - With `interrupt: true` a busy session first has its queues emptied, then its run and any bash aborted (a turn
   that a pending prompt starts meanwhile is aborted too), and external admission closed; the release waits up to
   10 s for the run to go idle, for the other requests and prompts to settle - the cancelled bash is recorded then,
   before the release - and checks again. Still busy answers the same refusal with `errorData.interrupted: true`
-  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Every refusal after the interrupt
+  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Live background work is not aborted first: the teardown ends it,
+  and the answer's `ended: { background: [...] }` and the entry's `ended_background` name the wake sources it ended. Every refusal after the interrupt
   (still busy, `attached` because a client attached while it waited, `unknown_session`, `session_closing`)
   reopens admission on the session the host keeps and carries `interrupted: true` and `dropped` in `errorData`,
   since the queues were already emptied.

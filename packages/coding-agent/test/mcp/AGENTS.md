@@ -39,7 +39,7 @@ fixtures/schema/       nasty-input.schema.json + nasty-input.typebox.golden.json
 - Never log raw OAuth tokens — fingerprints only.
 - Never combine Anthropic `defer_loading` with `cache_control`.
 - Proxy exposure must never be auto-selected; the `tool_search` tool must not re-enter requests; unknown/unregistered tools are never eligible.
-- Do not contact OAuth discovery when headers are configured.
+- Do not contact OAuth discovery when an Authorization header or bearerTokenEnv is configured.
 - `fixtures/native-search-mocks.ts` fabricates API responses and never touches a real API — preserve that isolation.
 - `never` casts at mocked SDK/extension boundaries are a harness accommodation here; do not copy them into production code.
 

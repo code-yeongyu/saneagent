@@ -1478,7 +1478,7 @@ export async function main(args: string[], options?: MainOptions) {
 			...(await collectAuthDiagnostics(services.authStorage, "model listing", { persistSeen: true })),
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-		await printThenExit(() => listModels(services.modelRuntime, searchPattern), 0);
+		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.
