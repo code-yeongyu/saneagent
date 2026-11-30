@@ -76,6 +76,10 @@ const CONTRACTS: Record<string, { source: string; values: readonly string[] }> =
 			"resolveHostChildLaunch",
 		],
 	},
+	"./host-shutdown-reason": {
+		source: "../src/contracts/host-shutdown-reason.ts",
+		values: ["hostShutdownReason"],
+	},
 	"./credential-accounts": {
 		source: "../src/contracts/credential-accounts.ts",
 		values: ["getCredentialAccounts", "CredentialSlotRepository"],

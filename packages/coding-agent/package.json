@@ -153,6 +153,10 @@
 			"types": "./dist/contracts/host-launch.d.ts",
 			"import": "./dist/bundle/host-launch.js"
 		},
+		"./host-shutdown-reason": {
+			"types": "./dist/contracts/host-shutdown-reason.d.ts",
+			"import": "./dist/bundle/host-shutdown-reason.js"
+		},
 		"./runtime-manifest.json": {
 			"default": "./dist/bundle/runtime-manifest.json"
 		}

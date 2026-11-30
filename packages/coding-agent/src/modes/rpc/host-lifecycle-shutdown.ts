@@ -22,6 +22,7 @@ import {
 	readStopIntent,
 	writeStopIntent,
 } from "./host-stop-intent.ts";
+import { describeSupervisorShutdown, publishHostShutdownReason } from "./host-shutdown-reason.ts";
 import { errorMessage, supervisorLog, writeStderrLine } from "./host-supervisor-log.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
@@ -74,8 +75,14 @@ function childExited(child: ChildProcess): boolean {
 
 export async function performShutdown(context: SupervisorShutdown, reason: string, exitCode: number): Promise<never> {
 	const { state, child } = context;
+	const draining = context.drain.active;
 	state.shuttingDown = true;
 	state.shutdownReason = reason;
+	// senpi#7806: on record for the embedder before any teardown step can fail or exit. Only a signal reads the intent.
+	const intent = reason.startsWith("signal:")
+		? await readStopIntent(context.generation).catch(() => undefined)
+		: undefined;
+	publishHostShutdownReason(describeSupervisorShutdown(reason, exitCode, { draining, intent, pid: process.pid }));
 	context.admission.stop();
 	let childStopStarted = false;
 	let hardExit: ReturnType<typeof setTimeout> | undefined;
