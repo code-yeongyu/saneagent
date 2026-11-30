@@ -37,6 +37,8 @@ export interface EnsureHostOptions {
 		readonly readinessTimeoutMs?: number;
 		/** How long the existing-host probe waits for get_protocol_info; tests shorten it. */
 		readonly existingHostProbeTimeoutMs?: number;
+		/** How long an ensure waits for a stopping generation to exit before it refuses with `host_stopping`. */
+		readonly stoppingGraceMs?: number;
 		readonly stopTimeoutMs?: number;
 		readonly spawn?: { readonly command: string; readonly args: readonly string[] };
 		/** Builds the spawnable command from supervisor argv; tests point it at the source entry. */
