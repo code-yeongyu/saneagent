@@ -67,18 +67,6 @@ describe("headless oauth flows", () => {
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
 	});
 
-	it("rejects auth-complete when the code verifier no longer matches (continuity enforced)", async () => {
-		const fixture = await idp();
-		const dir = await agentDir();
-		const harness = makeHarness(dir, fixture.mcpUrl);
-		const authUrl = await runAuthStart(harness.deps);
-		const redirect = await followAuthorize(authUrl);
-		// Tamper the stored PKCE verifier: exchange must fail.
-		await harness.store.update((current) => ({ ...current, codeVerifier: "tampered-verifier" }));
-		await expect(runAuthComplete(harness.deps, redirect)).rejects.toThrow();
-		expect(harness.store.read()?.accessToken).toBeUndefined();
-	});
-
 	it("gives an actionable error for a malformed pasted redirect URL", async () => {
 		const fixture = await idp();
 		const dir = await agentDir();

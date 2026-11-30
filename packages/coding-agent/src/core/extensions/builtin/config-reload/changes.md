@@ -1,5 +1,25 @@
 # config-reload Extension Changes
 
+## 2026-11-29 - Follow a symlinked agent-dir config file so a changed target reloads (senpi#7795)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/config-file-links.ts` (new) owns `CONFIG_FILE_NAMES` and the follow decision for a symlinked config file: `realpath`, refuse `/proc`, `/sys`, `/dev` and any non-regular file, and follow a target outside the watched directory only when this process's user owns it and nobody else can write it. `ConfigFileLinkTracker` keeps the link -> target map's target-directory subscriptions and reports each refusal once; the decision is recomputed on every scan.
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/watch-engine.ts`: a `dir` target with `followConfigFileLinks` hashes a followed link's target under the link path and subscribes the target's directory, so a changed target, a new link and a re-pointed link raise the link path like a plain file. Directory links, dangling links and every link on other targets stay skipped.
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/index.ts`: only the built-in agent-dir config target (`builtin-global-json`) sets `followConfigFileLinks`; refusals are logged as `config_link_refused` (`log.ts`).
+
+### Why
+
+- An app running a per-profile engine shares the user's `models.json` by symlink. The watcher skipped every symlink, so a live `model` switch to a model the shared file had just gained was refused `model_not_found` until restart.
+
+### Why an extension could not handle it
+
+- This builtin owns the watch engine's scan and its subscription set.
+
+### Expected merge conflict zones
+
+- LOW: the symlink branch of `#scanPath`, `#subscribeDirectory`/`#release` and the `links` bookkeeping in `#evaluateState` in `watch-engine.ts`; the `builtin-global-json` target in `buildWatchTargets`.
+
 ## 2026-11-28 - Serialize watcher-triggered session reloads (#7597)
 
 ### What changed
