@@ -33,6 +33,16 @@ describe("host session command", () => {
 		],
 		[["read", "rpc-1", "--messages"], { action: "read", ref: "rpc-1", messages: true }],
 		[["state", "rpc-1"], { action: "state", ref: "rpc-1" }],
+		[["accounts", "rpc-1"], { action: "accounts", ref: "rpc-1" }],
+		[["logout", "rpc-1", "openai"], { action: "logout", ref: "rpc-1", provider: "openai" }],
+		[
+			["logout", "rpc-1", "openai", "--slot", "work", "--expected-login", "login-1"],
+			{ action: "logout", ref: "rpc-1", provider: "openai", slotId: "work", expectedLoginId: "login-1" },
+		],
+		[
+			["remove-account", "rpc-1", "openai", "work"],
+			{ action: "remove-account", ref: "rpc-1", provider: "openai", name: "work" },
+		],
 		[["list"], { action: "list" }],
 		[["wait", "rpc-1"], { action: "wait", ref: "rpc-1", until: "idle", timeoutMs: 600000 }],
 		[
@@ -59,6 +69,13 @@ describe("host session command", () => {
 			["wait", "ref", "--timeout", "-1"],
 			["list", "--bogus"],
 			["state", "ref", "extra"],
+			["accounts"],
+			["accounts", "ref", "--slot", "work"],
+			["logout", "ref"],
+			["logout", "ref", "openai", "--slot"],
+			["remove-account", "ref", "openai"],
+			["remove-account", "ref", "openai", "work", "--slot", "x"],
+			["state", "ref", "--expected-login", "login-1"],
 		].map((args) => [args]),
 	)("rejects invalid argv %j", (args) => {
 		expect(typeof parseHostSessionArgs(args)).toBe("string");
@@ -71,6 +88,10 @@ describe("host session command", () => {
 		expect(stdout).toHaveBeenCalledTimes(1);
 		expect(JSON.parse(String(stdout.mock.calls[0][1]))).toMatchObject({ action: "error", reason: "usage" });
 		expect(stderr).toHaveBeenCalledWith(expect.stringContaining("usage:"));
+		const help = String(stderr.mock.calls[0][0]);
+		expect(help).toContain("  accounts <ref>\n");
+		expect(help).toContain("  logout <ref> <provider> [--slot <id>] [--expected-login <id>]\n");
+		expect(help).toContain("  remove-account <ref> <provider> <name>\n");
 	});
 
 	it("reports an unreadable prompt file as usage", async () => {

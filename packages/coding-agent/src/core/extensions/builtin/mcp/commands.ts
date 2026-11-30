@@ -152,6 +152,11 @@ async function setServerEnabled(
 	enabled: boolean,
 ): Promise<void> {
 	if (!ensureKnown(name, ctx, service)) return;
+	const problem = service.getServerSnapshots().find((server) => server.name === name)?.problem;
+	if (enabled && problem) {
+		ctx.ui.notify(`MCP server ${name} is invalid: ${problem}`, "error");
+		return;
+	}
 	if (!setGlobalMcpServerEnabled(name, enabled)) {
 		ctx.ui.notify(`MCP server ${name} is not in the global config file`, "error");
 		return;

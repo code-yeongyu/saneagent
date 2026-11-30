@@ -23,6 +23,10 @@ export const PLATFORM_JOBS = [
 	"python-kernel-windows",
 ];
 
+// Heavy Linux jobs a pull request skips (ci.yml platform-scope `heavy`, senpi#7904): the whole suite is the lane's own run
+// before merge plus the main push run after it. test-coding-agent and test-workspaces skip with their build.
+export const HEAVY_JOBS = ["codemode-tests", "test-coding-agent", "fused-equivalence", "test-workspaces"];
+
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target", "merge_group"]);
 
 /**
@@ -38,10 +42,11 @@ export function classify({ event, labels }) {
 /**
  * @param {Record<string, { result: string }>} needs  the fan-in job's `needs` context
  * @param {string} full  platform-scope's `full` output; anything but "false" counts as a full run
+ * @param {string} [heavy]  platform-scope's `heavy` output; anything but "false" requires the heavy Linux jobs
  * @returns {string[]} one error per job that blocks the gate
  */
-export function verifyNeeds(needs, full) {
-	const skippable = full === "false" ? new Set(PLATFORM_JOBS) : new Set();
+export function verifyNeeds(needs, full, heavy = "true") {
+	const skippable = new Set([...(full === "false" ? PLATFORM_JOBS : []), ...(heavy === "false" ? HEAVY_JOBS : [])]);
 	return Object.entries(needs)
 		.filter(([name, { result }]) => result !== "success" && !(result === "skipped" && skippable.has(name)))
 		.map(([name, { result }]) => `${name} finished with result '${result}'`);
@@ -67,8 +72,9 @@ function main(argv) {
 	if (command === "verify") {
 		const needs = JSON.parse(process.env.NEEDS_JSON ?? "");
 		const full = argument(rest, "full");
+		const heavy = rest.includes("--heavy") ? argument(rest, "heavy") : "true";
 		for (const [name, { result }] of Object.entries(needs)) console.log(`${name}: ${result}`);
-		const errors = verifyNeeds(needs, full);
+		const errors = verifyNeeds(needs, full, heavy);
 		for (const error of errors) console.log(`::error::a required CI job ${error}`);
 		return errors.length === 0 ? 0 : 1;
 	}

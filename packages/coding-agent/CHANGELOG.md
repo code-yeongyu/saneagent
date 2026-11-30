@@ -12,6 +12,67 @@
 
 ### Removed
 
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+- `senpi host stop --immediate` (and `host.stop({ immediate: true })`): an owner's stop that does not wait out a stalled host child ([#7814](https://github.com/code-yeongyu/senpi/pull/7814))
+- `host ensure` answers `startup: { steps_ms, phases }` (where the start spent its time) and names any step or startup phase of 1 s or more on stderr ([#7820](https://github.com/code-yeongyu/senpi/pull/7820))
+- RPC `person_inputs` connection role and `origin: "person"` on `prompt` / `steer` / `follow_up`: one connection can mark individual inputs as a person's, refused `origin_not_permitted` from any other connection ([#7850](https://github.com/code-yeongyu/senpi/pull/7850))
+- RPC `abort` and `interrupt` take `keepQueued: true` (capability `abort_keep_queued`): the turn is aborted as before, and the input queued behind it starts the next turn under its own `clientMessageId` instead of waiting ([#7861](https://github.com/code-yeongyu/senpi/pull/7861))
+
+### Changed
+
+- A host start reuses the runtime file digests of unchanged files instead of re-hashing its whole executable, about 350 ms faster for a compiled host ([#7813](https://github.com/code-yeongyu/senpi/pull/7813))
+- MCP OAuth gains shared building blocks for reading a server's 401/403 challenge, discovering its authorization server with typed failures, and selecting the requested scope; no behaviour changes until they are wired in ([#7851](https://github.com/code-yeongyu/senpi/pull/7851))
+
+### Fixed
+
+- On the multi-session host, a host-level command whose handler fails unexpectedly is answered `success: false` with `errorCode: "internal_error"` and the cause in `errorData.detail`; before, the request got no response and the caller waited out its own timeout ([#6545](https://github.com/code-yeongyu/senpi/pull/6545)).
+- A supervised RPC host authenticates a new client in bounded time while its sessions keep the engine busy: a spare, already-authenticated engine connection makes the challenge cost one engine turn instead of three, and a challenge the engine cannot answer within 1.5 s gets a typed, retryable `host_overloaded` with `retry_after_ms` instead of a silent `RPC authentication timed out` ([#7087](https://github.com/code-yeongyu/senpi/pull/7087))
+- Startup no longer freezes input while a large cached MCP tool catalog loads; tool schemas compile on first use ([#7229](https://github.com/code-yeongyu/senpi/pull/7229)).
+- show_html_page reads local images bounded at the 10 MiB cap straight from the file descriptor instead of an unbounded whole-file read, and writes each page under an exclusive random-suffixed name, so same-title pages written in the same millisecond no longer overwrite each other ([#7242](https://github.com/code-yeongyu/senpi/pull/7242))
+- Keep recently used skill sources under cache pressure and reread sources when the filesystem reports zero change time.
+- Package resolution returns each selected skill root once, even when it contains several skills ([#7255](https://github.com/code-yeongyu/senpi/pull/7255)).
+- Preserve queued user messages when a session move loses its release reply or fails before export. Reclaim restores each message once ([#7262](https://github.com/code-yeongyu/senpi/pull/7262)).
+- MCP shutdown no longer reports a pending startup catalog write as settled; it waits for background startup work within the configured disposal deadline ([#7271](https://github.com/code-yeongyu/senpi/pull/7271)).
+- When queued image-only inputs arrive out of order, the session removes the delivered image instead of the first image with empty text ([#7273](https://github.com/code-yeongyu/senpi/pull/7273)).
+- RPC clients can match a replacement announcement to the previous session using its durable ID and file ([#7286](https://github.com/code-yeongyu/senpi/pull/7286)).
+- `/login` with an API key now says whether the provider accepted the key, rejected it, or could not be checked; the key stays saved ([#7301](https://github.com/code-yeongyu/senpi/pull/7301)).
+- `--help` no longer shows stale extension flags after a same-size edit or a new extension made within one filesystem timestamp tick ([#7306](https://github.com/code-yeongyu/senpi/pull/7306))
+- A request retried after a provider timeout is no longer aborted by the retry watchdog while keep-alive bytes show the provider is alive; keep-alive-only silence is still capped and a silent retry is still cut at the watchdog bound ([#7313](https://github.com/code-yeongyu/senpi/pull/7313)).
+- MCP prompt commands now pick up prompts that arrive after a session attaches and use each prompt's current arguments; a prompt the server stopped offering says so; every session sharing one MCP service, and a reloaded session, gets the commands; and late prompts appear in `/` completion ([#7317](https://github.com/code-yeongyu/senpi/pull/7317))
+- `senpi host status --all` keeps naming a dead `tui` endpoint's session: registration records it in the endpoint directory, the dead row reads it under a pid + processStartTime guard, and the startup sweep no longer removes a dead terminal that still names a session ([#7341](https://github.com/code-yeongyu/senpi/pull/7341), fixes #2680)
+- `senpi host ensure` no longer fails with EACCES when a second OS user takes the same endpoint's lock: each user gets `senpi-rpc-host-locks-<uid>` ([#6738](https://github.com/code-yeongyu/senpi/issues/6738))
+- RPC hosts now share the 256 MiB tool-image quota for each durable session. The first image write after restart no longer blocks the host loop while measuring stored media or decoding and hashing large images ([#2628](https://github.com/code-yeongyu/senpi/issues/2628)).
+- Claude subscription account names shown when all accounts are blocked no longer affect model fallback decisions ([#4712](https://github.com/code-yeongyu/senpi/issues/4712)).
+- A retained session parked by the idle sweep now comes back with the model, thinking level and permission preset it ran under. A session moved to `ask` used to reopen under the host defaults and run gated tools without asking ([#7384](https://github.com/code-yeongyu/senpi/pull/7384))
+- A split session's hand now lists and runs MCP tools that attach after its runtime was built ([#5747](https://github.com/code-yeongyu/senpi/issues/5747))
+- A parent's newer run pause raises a child's inherited hold in place without a `session_resumed`/`session_paused` pair, and each `session_notice` of an itemized batch carries its own running count ([#7398](https://github.com/code-yeongyu/senpi/pull/7398))
+- Install telemetry and the provider attribution headers now honor `DO_NOT_TRACK` and `OMO_DISABLE_TELEMETRY` like every other sender ([#7434](https://github.com/code-yeongyu/senpi/pull/7434), part of code-yeongyu/oh-my-openagent#14920)
+- `senpi host status` no longer leaves a running host generation out of its report while a handoff is rewriting that generation's record ([#7499](https://github.com/code-yeongyu/senpi/pull/7499)).
+- `host ensure` answers `host_stopping` at once for a generation still draining after a stop, instead of waiting up to 97 s under the ensure lock ([#7812](https://github.com/code-yeongyu/senpi/pull/7812))
+- A POSIX process-identity read (`ps`) is bounded at 5 s by default, so a hung `ps` can no longer hold an engine start or key publication forever ([#7824](https://github.com/code-yeongyu/senpi/pull/7824))
+- The bundled `bun`/`bunx` shims, their directories and the generation record inside the agent dir are owner-only
+- RPC: a turn refused because no account can serve it answers `errorCode: "account_usage_limit"` ([#7843](https://github.com/code-yeongyu/senpi/pull/7843))
+- MCP 2026-07-28 servers are no longer sent `ping`: the keep-alive probes with `server/discover`, and a quiet modern connection is no longer degraded and reconnected before each call ([#7852](https://github.com/code-yeongyu/senpi/pull/7852))
+- A modern MCP server whose `server/discover` result omits `serverInfo` connects ([#7852](https://github.com/code-yeongyu/senpi/pull/7852))
+- Modern MCP errors keep the server's code and message (bounded and redacted) unless the operation already sent a form answer, and HTTP failures name their status ([#7852](https://github.com/code-yeongyu/senpi/pull/7852))
+- A `null` header-mirrored MCP tool argument omits its `Mcp-Param-*` header instead of failing, and a HeaderMismatch answer re-lists tools once and retries the call ([#7852](https://github.com/code-yeongyu/senpi/pull/7852))
+- MCP OAuth: a refresh after a 401 runs under the shared token lock and is skipped when another session already refreshed, so rotating refresh tokens are no longer burned ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP OAuth: tokens are refreshed a tenth of their lifetime before expiry (at most a minute) instead of five minutes early ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP OAuth: a refused refresh keeps the registered client unless the client itself was refused; other refusals ask for a new sign-in instead of retrying forever ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP OAuth: requests to the authorization server give up after 15 s ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP OAuth: the sign-in callback ignores answers for other sign-ins and shows the server's reason when a sign-in is refused ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP OAuth: the authorization code is redeemed at the authorization server the sign-in started with, even if another session re-discovers meanwhile ([#7859](https://github.com/code-yeongyu/senpi/pull/7859))
+- MCP: structured tool results are no longer sent to the model twice; draft-07, draft-06 and 2019-09 tool schemas work on 2026-07-28 connections; recursive `$ref` schemas keep their parameters and unresolvable refs skip the tool (listed by `/mcp` as `skipped=`); tool names over 64 characters stay valid for providers (names that fit are unchanged, old `...` names keep their history and exact-name permissions); an empty `nextCursor` is followed; the subscription stream reopens after a graceful end; no resource subscriptions at connect; list `ttlMs` triggers a refresh on access; prompt images and resources render as text; prompt arguments can be typed inline with server completions; `logLevel` is sent to legacy servers ([#7860](https://github.com/code-yeongyu/senpi/pull/7860))
+- Aborting a turn during a foreground `bash` command, `kill_bash`, and stopping the session now kill the command's whole descendant tree, including children that left its process group such as `timeout` or `setsid` children; before, only the process group was signalled and those kept running ([#7864](https://github.com/code-yeongyu/senpi/pull/7864))
+- A credential write (e.g. an API-key login) on an `auth.json` linked from another agent dir is refused with `linked_signin` instead of replacing the link with a copy of that account's sign-in ([#7869](https://github.com/code-yeongyu/senpi/pull/7869))
+
+### Removed
+
 ## [2026.11.30-3] - 2026-11-30
 
 ### Breaking Changes

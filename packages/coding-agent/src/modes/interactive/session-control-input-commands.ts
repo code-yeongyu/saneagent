@@ -141,6 +141,11 @@ export function admitInput(
 					"input the user submitted in this terminal has not reached the runtime yet, so nothing was delivered",
 				action: "retry once that input was taken",
 			});
+		case "busy":
+			return refusal(id, command.type, "busy", {
+				reason: "the session cannot open the reserved turn now, so nothing was delivered",
+				action: "send it again once the session is idle",
+			});
 		case "turn_conflict":
 			return refusal(id, command.type, "turn_conflict", {
 				reason: `the turn moved on (now ${result.turn_epoch}); this steer named an earlier one`,

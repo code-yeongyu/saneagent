@@ -31,7 +31,7 @@ export async function listModelsWithDefaultRuntime(input: ModelsListInput): Prom
 		type,
 		message,
 	}));
-	return { ...listModelsOf(services.modelRuntime, input), diagnostics };
+	return { ...listModelsOf(services.modelRegistry, input), diagnostics };
 }
 
 /**

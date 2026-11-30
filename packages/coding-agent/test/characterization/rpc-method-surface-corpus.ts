@@ -85,7 +85,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	admit_external_message:
 		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,queuePosition,turnId}',
 	get_state:
-		"ok{answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,thinkingLevel,thinkingLevelSource,usageTotals}",
+		"ok{answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,streamStartTimeoutMs,thinkingLevel,thinkingLevelSource,usageTotals}",
 	get_snapshot: '{"tail":0} => ok{entries,history_truncated,markerId,next_before,state}',
 	request_self_settle: "ok{epoch,humanInputRevision,reason,recorded}",
 	get_effect_status: '{"effectId":"$NO"} => ok{found,searched}',
@@ -174,7 +174,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	verify_api_key: '{"provider":"x14-none","key":"x14-not-a-key"} => ok{ok,reason}',
 	get_provider_accounts: '{"provider":"x14-none"} => ok{accounts,ordered}',
 	account_pin: '{"provider":"x14-none","name":null} => no::No stored credential for provider: x14-none',
-	account_remove: '{"provider":"x14-none","name":"x14"} => no::Provider account not found: x14',
+	account_remove: '{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found: x14',
 	account_reset:
 		'{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found. Refresh the account list.',
 	account_order: '{"provider":"x14-none","names":null} => no::No stored credential for provider: x14-none',
