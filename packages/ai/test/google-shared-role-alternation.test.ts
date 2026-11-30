@@ -18,7 +18,10 @@ const model: Model<"google-generative-ai"> = {
 	maxTokens: 8192,
 };
 
-function assistant(content: AssistantMessage["content"], assistantModel: Model<"google-generative-ai"> = model): AssistantMessage {
+function assistant(
+	content: AssistantMessage["content"],
+	assistantModel: Model<"google-generative-ai"> = model,
+): AssistantMessage {
 	return {
 		role: "assistant",
 		content,
