@@ -93,7 +93,7 @@ describe.skipIf(process.platform === "win32")("a graceful stop of a stalled host
 			expect.objectContaining({ detection: "engine_stop", signal: "SIGKILL" }),
 		]);
 		expect(terminalRecords(qa, instanceId)[0]?.reason).not.toMatch(/escalated_after_stall_wait/);
-	}, 45_000);
+	});
 
 	it("keeps the caller's readiness teardown from killing the supervisor mid-wait", async () => {
 		const qa = await supervisedScratch("stall-caller");
