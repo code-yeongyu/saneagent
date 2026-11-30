@@ -77,6 +77,7 @@ type TestExtensionRunner = {
 		systemPromptOptions: BuildSystemPromptOptions,
 	) => Promise<undefined>;
 	invalidate: (message?: string) => void;
+	whenRetired: () => Promise<void>;
 };
 
 function installTestExtensionRunner(session: AgentSession, runner: TestExtensionRunner): void {
@@ -461,8 +462,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitMessageEnd: async () => undefined,
 			emitToolCall: async () => {
 				snapshots.push(
-					sessionManager
-						.getEntries()
+					(await sessionManager.getEntries())
 						.filter((entry) => entry.type === "message")
 						.map((entry) => entry.message.role),
 				);
@@ -471,6 +471,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 
@@ -595,6 +596,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 
@@ -604,7 +606,7 @@ describe("AgentSession concurrent prompt guard", () => {
 		await prompt;
 		await session.agent.waitForIdle();
 
-		const messageEntries = sessionManager.getEntries().filter((entry) => entry.type === "message");
+		const messageEntries = (await sessionManager.getEntries()).filter((entry) => entry.type === "message");
 		expect(messageEntries.map((entry) => entry.message.role)).toEqual([
 			"user",
 			"assistant",

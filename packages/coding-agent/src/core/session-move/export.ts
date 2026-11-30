@@ -79,7 +79,7 @@ export function exportSessionForMoveAndRead<T>(
 }
 
 /** The release that sealed the session staged extension state that is no longer on disk; bundling would lose it. */
-export class MovedStateMissingError extends Error {
+class MovedStateMissingError extends Error {
 	constructor(dir: string) {
 		super(
 			`The extension state the move release staged is missing (${dir}); the session was not exported without it. Finish the move as declined to take the session back, then release it again.`,

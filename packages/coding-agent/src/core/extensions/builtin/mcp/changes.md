@@ -1,3 +1,43 @@
+## 2026-11-30 - an OAuth sign-in redeems its code with its own verifier, client and callback port (senpi#7827)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: the PKCE verifier belongs to the provider instance that started the authorization; only a flow that sends its own authorize request (`requireRegisteredRedirect`) records it in `tokens.json`, and `codeVerifier()` returns the flow's own verifier first. A background connect keeps its verifier in memory.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth.ts`: `finishAuthorization` redeems the code with one `fetchToken` request (the flow's client, redirect URI, resource and verifier) instead of SDK `auth()`; a refused exchange reports the server's `error: error_description` (printable, bounded), drops the spent verifier, drops the client only on `invalid_client` / `unauthorized_client`, and leaves stored tokens alone.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/commands-auth.ts`: `/mcp auth-start` and `/mcp auth-complete` use `oauth.callbackPort` when configured; `/mcp auth` uses it with dynamic registration too, not only with a configured `clientId` (a client metadata document still fixes its own redirect URIs).
+
+### Why
+
+- Every connect that meets a token-less 401 runs the SDK authorization start, which saves a new verifier. With one shared slot, any other session or reconnect between authorize and exchange replaced the verifier the code was bound to, and every sign-in failed as "authorization code was rejected or expired" (`invalid_grant: PKCE verification failed`).
+- SDK `auth()` retries a refused exchange with the same code and, for `invalid_client`, clears the registration first, so the user saw an unrelated error instead of the server's answer.
+
+### Why an extension could not handle it
+
+- This is the builtin MCP client's own OAuth provider and command flow.
+
+### Expected merge conflict zones
+
+- LOW: `saveCodeVerifier` / `codeVerifier` / `invalidateCredentials` in `oauth-provider.ts`; `finishAuthorization` in `oauth.ts`; the callback port selection in `commands-auth.ts`.
+
+## 2026-11-22 - A failed staged OAuth flow keeps the signed-in grant (senpi#6339)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: `invalidateCredentials` on a flow that uses a staged registration discards only that flow's state.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/registered-redirect.ts`: exports `usesStagedRegistration`, adds `withoutStagedFlowCredentials`, and keeps a known client's `redirectUrisSent` on re-save.
+
+### Why
+
+- A rejected code under a staged client deleted the signed-in client's refresh token, and the SDK's invalid-client retry cleared the whole record, although that flow never presented the signed-in grant.
+
+### Why an extension could not handle it
+
+- The MCP OAuth provider and its token store are internal to the builtin MCP extension.
+
+### Expected merge conflict zones
+
+- LOW: `invalidateCredentials` in `oauth-provider.ts`; `withRegistration` in `registered-redirect.ts`.
+
 ## 2026-11-12 - The MCP config loader checks a candidate without loading it (senpi#6485)
 
 ### What changed

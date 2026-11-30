@@ -20,9 +20,9 @@ for (const producerOwned of [false, true]) {
 			await delivery;
 			expect(h.events.some((event) => event.type === "agent_start")).toBe(false);
 			expect(h.session.workObligations.activeCount).toBe(producerOwned ? 1 : 0);
-			const records = h.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === "work-custody");
+			const records = (await h.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === "work-custody",
+			);
 			expect(records).toContainEqual(
 				expect.objectContaining({
 					data: expect.objectContaining(

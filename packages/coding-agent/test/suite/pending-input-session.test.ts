@@ -53,9 +53,8 @@ async function runWithHeldTool() {
 	return { harness, release, toolStarted };
 }
 
-function phases(harness: Harness, clientMessageId: string): string[] {
-	return harness.session.sessionManager
-		.getEntries()
+async function phases(harness: Harness, clientMessageId: string): Promise<string[]> {
+	return (await harness.session.sessionManager.getEntries())
 		.flatMap((entry) =>
 			entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION ? [entry.data] : [],
 		)
@@ -70,8 +69,8 @@ describe("AgentSession pending inputs", () => {
 		const phasesAtRequest: string[][] = [];
 		harness.setResponses([
 			fauxAssistantMessage(fauxToolCall("wait", {}), { stopReason: "toolUse" }),
-			() => {
-				phasesAtRequest.push(phases(harness, "c-1"));
+			async () => {
+				phasesAtRequest.push(await phases(harness, "c-1"));
 				return fauxAssistantMessage("handled");
 			},
 		]);
@@ -102,7 +101,7 @@ describe("AgentSession pending inputs", () => {
 		await run;
 
 		expect(getUserTexts(harness)).toEqual(["start", "once"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "sending", "delivered"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "sending", "delivered"]);
 	});
 
 	it("refuses a reused client id with another payload and queues nothing for it", async () => {
@@ -141,7 +140,7 @@ describe("AgentSession pending inputs", () => {
 
 		expect(answer).toBe("edited");
 		expect(getUserTexts(harness)).toEqual(["start", "final"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "queued", "sending", "delivered"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "queued", "sending", "delivered"]);
 	});
 
 	it("removes an identified input from its record and the queue, so it is never delivered", async () => {
@@ -161,7 +160,7 @@ describe("AgentSession pending inputs", () => {
 
 		expect(answer).toBe("removed");
 		expect(getUserTexts(harness)).toEqual(["start"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "removed"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "removed"]);
 	});
 
 	it("answers conflict for a stale revision and changes neither the record nor the queue", async () => {
@@ -195,7 +194,7 @@ describe("AgentSession pending inputs", () => {
 		await toolStarted;
 		await harness.session.followUp("drop on stop", undefined, { clientMessageId: "c-1" });
 
-		const cleared = harness.session.clearQueue();
+		const cleared = await harness.session.clearQueue();
 		await harness.session.whenQueueClearRecorded();
 		release();
 		await run;
@@ -207,7 +206,7 @@ describe("AgentSession pending inputs", () => {
 		});
 
 		expect(cleared.ordered.map((input) => input.text)).toEqual(["drop on stop"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "removed"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "removed"]);
 		expect(getUserTexts(harness)).toEqual(["start"]);
 		expect(harness.session.getQueuedInputs()).toEqual([]);
 	});
@@ -234,7 +233,7 @@ describe("AgentSession pending inputs", () => {
 
 		expect(answer).toBe("edited");
 		expect(getUserTexts(harness)).toEqual(["go", "held final"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "queued", "sending", "delivered"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "queued", "sending", "delivered"]);
 	});
 
 	it("keeps the legacy queue path (the TUI's until P2c) exactly as before: sync answers, no journal, no events", async () => {
@@ -257,7 +256,7 @@ describe("AgentSession pending inputs", () => {
 		const edited = harness.session.editQueuedInput(one?.queuedId ?? "", "one edited", { expectedRevision: 1 });
 		const removed = harness.session.dequeueQueuedInput(two?.queuedId ?? "");
 		const stale = harness.session.editQueuedInput(one?.queuedId ?? "", "late", { expectedRevision: 1 });
-		const cleared = harness.session.clearQueue();
+		const cleared = await harness.session.clearQueue();
 		await harness.session.whenQueueClearRecorded();
 		release();
 		await run;
@@ -268,9 +267,9 @@ describe("AgentSession pending inputs", () => {
 		expect(getUserTexts(harness)).toEqual(["start"]);
 		expect(updates).toEqual([]);
 		expect(
-			harness.session.sessionManager
-				.getEntries()
-				.some((entry) => entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION),
+			(await harness.session.sessionManager.getEntries()).some(
+				(entry) => entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION,
+			),
 		).toBe(false);
 	});
 
@@ -322,8 +321,8 @@ describe("AgentSession pending inputs", () => {
 		});
 
 		expect(getUserTexts(harness)).toEqual(["start", "after cutoff"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "removed"]);
-		expect(phases(harness, "c-2")).toEqual(["queued", "sending", "delivered"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "removed"]);
+		expect(await phases(harness, "c-2")).toEqual(["queued", "sending", "delivered"]);
 		expect(harness.session.getQueuedInputs()).toEqual([]);
 	});
 
@@ -342,9 +341,9 @@ describe("AgentSession pending inputs", () => {
 
 		expect(getUserTexts(harness)).toEqual(["start", "plain"]);
 		expect(
-			harness.session.sessionManager
-				.getEntries()
-				.some((entry) => entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION),
+			(await harness.session.sessionManager.getEntries()).some(
+				(entry) => entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION,
+			),
 		).toBe(false);
 	});
 });

@@ -29,6 +29,7 @@ interface IssuedCode {
 
 interface RefreshToken {
 	family: string;
+	clientId?: string;
 	used: boolean;
 	scope?: string;
 	resource?: string;
@@ -65,6 +66,11 @@ export class IdpState {
 
 	log(entry: RequestLogEntry): void {
 		this.requests.push(entry);
+	}
+
+	/** Control: the server revokes every access token it issued (refresh tokens stay valid). */
+	revokeAccessTokens(): void {
+		this.#accessTokens.clear();
 	}
 
 	isAccessTokenValid(token: string): boolean {
@@ -188,6 +194,16 @@ export class IdpState {
 		if (params.get("resource") === null) {
 			return { status: 400, body: { error: "invalid_target", error_description: "RFC 8707 resource required" } };
 		}
+		// RFC 6749 §4.1.3: the code belongs to the client and the exact redirect URI of its authorize request.
+		if (
+			this.options.strictRedirectUris &&
+			(params.get("client_id") !== record.clientId || params.get("redirect_uri") !== record.redirectUri)
+		) {
+			return {
+				status: 400,
+				body: { error: "invalid_grant", error_description: "code was issued to another client or redirect URI" },
+			};
+		}
 		const verifier = params.get("code_verifier");
 		if (!this.options.noS256) {
 			if (verifier === null || record.codeChallenge === undefined || pkceS256(verifier) !== record.codeChallenge) {
@@ -195,7 +211,16 @@ export class IdpState {
 			}
 		}
 		record.used = true;
-		return { status: 200, body: this.#issueTokens(newFamily(), record.scope, params.get("resource") ?? undefined) };
+		return {
+			status: 200,
+			body: this.#issueTokens(
+				newFamily(),
+				record.scope,
+				params.get("resource") ?? undefined,
+				undefined,
+				record.clientId,
+			),
+		};
 	}
 
 	#refreshToken(params: URLSearchParams): HttpReply {
@@ -204,9 +229,22 @@ export class IdpState {
 			// Knob: models a flaky token endpoint (transient, not terminal).
 			return { status: 500, body: { error: "temporarily_unavailable" } };
 		}
+		const refusal = this.options.tokenError;
+		if (refusal !== undefined) {
+			return {
+				status: refusal.status,
+				body: { error: refusal.code, error_description: `fixture refused refresh: ${refusal.code}` },
+			};
+		}
 		const record = this.#refresh.get(token);
 		if (record === undefined || this.#revokedFamilies.has(record.family)) {
 			return { status: 400, body: { error: "invalid_grant", error_description: "refresh token revoked" } };
+		}
+		if (this.options.strictRedirectUris && params.get("client_id") !== record.clientId) {
+			return {
+				status: 400,
+				body: { error: "invalid_grant", error_description: "refresh token issued to another client" },
+			};
 		}
 		if (record.used) {
 			// Reuse of a rotated refresh token => the whole family is compromised.
@@ -221,6 +259,7 @@ export class IdpState {
 			record.scope,
 			resource,
 			this.options.rotateRefresh ? undefined : token,
+			record.clientId,
 		);
 		if (this.options.omitRefreshScope) delete body.scope;
 		else if (this.options.refreshScope !== undefined) body.scope = this.options.refreshScope;
@@ -249,6 +288,7 @@ export class IdpState {
 		scope: string | undefined,
 		resource: string | undefined,
 		keepRefresh?: string,
+		clientId?: string,
 	): Record<string, unknown> {
 		const access = this.#mintAccessToken();
 		if (this.options.nullOptionalFields) {
@@ -264,13 +304,13 @@ export class IdpState {
 		let refresh = keepRefresh;
 		if (refresh === undefined) {
 			refresh = `${SENTINEL}_RT_${randomBytes(9).toString("hex")}`;
-			this.#refresh.set(refresh, { family, used: false, scope, resource });
+			this.#refresh.set(refresh, { family, clientId, used: false, scope, resource });
 		}
 		return {
 			access_token: access,
 			refresh_token: refresh,
 			token_type: "Bearer",
-			expires_in: this.options.expireAccessSec,
+			...(this.options.noExpiresIn ? {} : { expires_in: this.options.expireAccessSec }),
 			scope: scope ?? "mcp",
 		};
 	}

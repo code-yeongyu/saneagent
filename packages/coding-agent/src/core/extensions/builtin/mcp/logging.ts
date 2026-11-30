@@ -13,7 +13,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { McpLogger } from "./log.ts";
 import { LoggingMessageNotificationSchema, registerMcpNotificationHandler } from "./notification-schemas.ts";
 
-export const MCP_LOG_RATE_LIMIT_PER_SECOND = 10;
+const MCP_LOG_RATE_LIMIT_PER_SECOND = 10;
 
 /** RFC-5424 severity order, most→least severe. */
 const LEVEL_ORDER = ["emergency", "alert", "critical", "error", "warning", "notice", "info", "debug"] as const;

@@ -4,7 +4,7 @@
  * JavaScript and mirrors these shapes; keep the two in sync.
  */
 
-export const WEBVIEW_METHODS = [
+const WEBVIEW_METHODS = [
 	"navigate",
 	"evaluate",
 	"screenshot",

@@ -4,7 +4,7 @@ import { GENERATE_IMAGE_TOOL_NAME } from "../imagegen/tool.ts";
 /** Which image-generation surface owns the current request. */
 export type ImageGenMode = "native" | "client" | "unavailable";
 
-export const NATIVE_IMAGE_GEN_TOOL_TYPE = "image_generation";
+const NATIVE_IMAGE_GEN_TOOL_TYPE = "image_generation";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;

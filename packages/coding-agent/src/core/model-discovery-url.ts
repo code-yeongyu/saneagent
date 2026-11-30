@@ -11,7 +11,7 @@ export interface ListingUrl {
 	readonly display: string;
 }
 
-export function displayUrl(url: URL): string {
+function displayUrl(url: URL): string {
 	const query = [...url.searchParams.keys()].map((name) => `${encodeURIComponent(name)}=<redacted>`).join("&");
 	return `${url.origin}${url.pathname}${query ? `?${query}` : ""}`;
 }

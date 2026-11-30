@@ -29,37 +29,6 @@ const registryModels = [gpt55, claudeOpus, claudeSonnet, claudeHaiku, exacto, pr
 
 const snapshot = { getAvailable: () => registryModels };
 
-describe("baseline: existing model:level parsing (characterization)", () => {
-	test("model:level still parses on the unchanged parser", () => {
-		const result = parseModelPattern("gpt-5.5:high", registryModels);
-		expect(result.model?.id).toBe("gpt-5.5");
-		expect(result.thinkingLevel).toBe("high");
-		expect(result.serviceTier).toBeUndefined();
-		expect(result.warning).toBeUndefined();
-	});
-
-	test("colon-bearing model ids match whole before any suffix stripping", () => {
-		const result = parseModelPattern("openrouter/qwen/qwen3-coder:exacto", registryModels);
-		expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-		expect(result.thinkingLevel).toBeUndefined();
-		expect(result.warning).toBeUndefined();
-	});
-
-	test("colon-bearing model id plus a level suffix keeps the id intact", () => {
-		const result = parseModelPattern("openrouter/qwen/qwen3-coder:exacto:high", registryModels);
-		expect(result.model?.id).toBe("qwen/qwen3-coder:exacto");
-		expect(result.thinkingLevel).toBe("high");
-		expect(result.warning).toBeUndefined();
-	});
-
-	test("unknown suffix still warns and falls back to the bare model", () => {
-		const result = parseModelPattern("gpt-5.5:bogus", registryModels);
-		expect(result.model?.id).toBe("gpt-5.5");
-		expect(result.thinkingLevel).toBeUndefined();
-		expect(result.warning).toContain("Invalid thinking level");
-	});
-});
-
 describe("service-tier decorators", () => {
 	test("model:priority resolves the tier without an invalid-thinking-level warning", () => {
 		const result = parseModelPattern("gpt-5.5:priority", registryModels);

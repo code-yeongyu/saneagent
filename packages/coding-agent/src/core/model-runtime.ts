@@ -67,6 +67,7 @@ import {
 	type TranscriptContext,
 	wrapStreamWithModelRecovery,
 } from "@earendil-works/pi-ai";
+import { isLinkedSignInStore } from "./linked-sign-in.ts";
 import type { PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
 import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
 import { setOAuthPageBrand } from "@earendil-works/pi-ai/utils/oauth-page";
@@ -1514,6 +1515,9 @@ export class ModelRuntime implements Models {
 		const signal = operationSignal(options.signal);
 		return this.enqueueCredentialOperation(providerId, signal, async () => {
 			const storage = this.authStorage;
+			// Refused before the Claude CLI sign-out runs: that would act on the owner's own login.
+			if (await isLinkedSignInStore(storage?.getStoragePath()))
+				throw new ModelsError("linked_signin", `Cannot sign out of ${providerId}: this sign-in is shared from another account`);
 			// A stale `expectedLoginId` refuses before the Claude CLI sign-out; the store compares again when it removes (senpi#7406).
 			if (options.expectedLoginId !== undefined)
 				assertExpectedLogin(
@@ -1538,6 +1542,13 @@ export class ModelRuntime implements Models {
 
 	async reloadConfig(): Promise<void> {
 		await this.refresh({ allowNetwork: this.modelNetworkEnabled });
+	}
+
+	/** Rebuilds every provider when models.json changed since this runtime last read it; answers whether it did (senpi#7645). */
+	async refreshIfConfigChanged(options: ModelsRefreshOptions = {}): Promise<boolean> {
+		if ((await ModelConfig.load(this.modelsPath)).readsSameFileAs(this.config)) return false;
+		await this.refresh(options);
+		return true;
 	}
 
 	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
