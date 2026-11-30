@@ -5,8 +5,6 @@ import type { IdentityInput } from "./identity-decision.ts";
 import type { CanonicalPath } from "./path-identity.ts";
 import type { RuleIdentityCache } from "./rule-identity-cache.ts";
 
-const FOLD_CASE = process.platform === "darwin" || process.platform === "win32";
-
 class IdentityDeadline extends Error {
 	readonly code = "ETIMEDOUT";
 }
@@ -46,6 +44,7 @@ export async function unavailableIdentity(
 	rewrite: (value: string) => string,
 	deadlineMs: number,
 ): Promise<IdentityInput> {
+	const foldCase = process.platform === "darwin" || process.platform === "win32";
 	const work = async (): Promise<IdentityInput> => {
 		const canonical: CanonicalPath[] = [];
 		let unresolvable: string | undefined;
@@ -54,7 +53,7 @@ export async function unavailableIdentity(
 			const lexical = path.resolve(cwd ?? process.cwd(), value);
 			try {
 				const real = await physical(lexical);
-				canonical.push({ path: real, foldCase: FOLD_CASE });
+				canonical.push({ path: real, foldCase });
 				if (real !== lexical) aliased = true;
 			} catch (error) {
 				unresolvable = (error as { code?: string }).code ?? "EUNKNOWN";
