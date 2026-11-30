@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
@@ -18,7 +20,12 @@ import { type AuthenticatedAttemptInput, createAttemptMessages, type RetainableA
 import { recoverAuthBlockedSlots } from "./auth-block-recovery.ts";
 import { activeBoundary } from "./auth-lane-boundary.ts";
 import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
-import { accountDirFor, claudeCliSharedRoot, ensureAccountDir } from "./claude-cli-account-dir.ts";
+import {
+	accountDirFor,
+	claudeCliSharedRoot,
+	ensureAccountDir,
+	readClaudeCliAccessToken,
+} from "./claude-cli-account-dir.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
@@ -54,6 +61,10 @@ const NO_MANAGED_ACCOUNTS_ERROR =
  * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
  * (oh-my-openagent#12228).
  */
+const LINKED_SIGN_IN_EXPIRED_ERROR =
+	"authentication_failed: claude_sign_in_required: the Claude sign-in this agent shares has expired; " +
+	"open OmO on this computer once to renew it";
+
 const UNUSABLE_STORED_ACCOUNT_ERROR =
 	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
 	"run /login anthropic-subscription to add a named account";
@@ -171,17 +182,34 @@ function laneFor(pool: ManagedPool, slot: AccountSlot): AnthropicSubscriptionAut
  * transcript lands in the shared root). Every inherited auth variable is stripped, so the CLI can only use
  * the login in its own store.
  */
-function prepareClaudeCliSlot(
+async function prepareClaudeCliSlot(
 	pool: ManagedPool,
 	slot: ClaudeCliAccountSlot,
-): { env: Record<string, string | undefined>; credentialDigest: string } {
+): Promise<{ env: Record<string, string | undefined>; credentialDigest: string; linked: boolean }> {
+	const agentDir = activeBoundary.getAgentDir();
 	const accountDir = ensureAccountDir({
-		agentDir: activeBoundary.getAgentDir(),
+		agentDir,
 		dirId: slot.dirId,
 		sharedRoot: claudeCliSharedRoot(pool.environment),
 	});
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
-	return { env, credentialDigest: createHash("sha256").update(`claude-cli\0${accountDir}`).digest("hex") };
+	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
+	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
+	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
+	if (ownerDir !== undefined) {
+		const access = await readClaudeCliAccessToken(accountDirFor(ownerDir, slot.dirId), activeBoundary.now());
+		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
+		return {
+			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
+			credentialDigest: createHash("sha256").update(access).digest("hex"),
+			linked: true,
+		};
+	}
+	return {
+		env,
+		credentialDigest: createHash("sha256").update(`claude-cli\0${accountDir}`).digest("hex"),
+		linked: false,
+	};
 }
 
 /**
@@ -325,6 +353,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	pool.accounts = pool.accounts.filter(isServableAccountSlot);
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
+	// A linked store is the owner's and never written: its account blocks live for this turn only.
+	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
+		(owner) => owner === undefined,
+	);
 	yield* runFailover({
 		accounts: pool.accounts,
 		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
@@ -352,7 +384,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			const options = buildOptions(authLane);
 			askedLegacyLongContext = asksLegacyLongContext(options.model);
 			const accounts = pool.accounts.map((account) => ({ ...account }));
-			const prepared = slot.store === "claude-cli" ? prepareClaudeCliSlot(pool, slot) : prepareEnvSlot(pool, slot);
+			const prepared =
+				slot.store === "claude-cli"
+					? await prepareClaudeCliSlot(pool, slot)
+					: { ...prepareEnvSlot(pool, slot), linked: false };
 			options.env = { ...prepared.env, ...options.env };
 			return createAttemptMessages(input, {
 				accountName: slot.name,
@@ -361,7 +396,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 				pinSource: input.pinnedAccount !== undefined ? "cli" : pool.pinSource,
 				options,
 				credentialDigest: prepared.credentialDigest,
-				...(slot.store === "claude-cli" ? { verifyInitialization: claudeCliInitializationCheck(pool, slot) } : {}),
+				// A linked slot runs on a token this engine chose from the owner's own login, so the leak check does not apply.
+				...(slot.store === "claude-cli" && !prepared.linked
+					? { verifyInitialization: claudeCliInitializationCheck(pool, slot) }
+					: {}),
 			});
 		},
 		classify: (error) => classifyForRequest(error, askedLegacyLongContext),
@@ -374,7 +412,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		errorFromEvent: sdkFailure,
 		isVisibleDelta: visibleSdkMessage,
 		signal,
-		...(input.probe === true ? { persistBlocks: false } : {}),
+		persistBlocks: input.probe === true ? false : ownStore,
 		onFailover: ({ account, nextAccount, classification }) => {
 			if (input.probe === true) return;
 			emitProviderAccountsChanged(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID);

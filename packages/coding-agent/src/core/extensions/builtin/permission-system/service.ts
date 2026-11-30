@@ -110,8 +110,8 @@ export class PermissionService {
 		this.releaseResolverState();
 	}
 
-	identityWanted(permission: string, kernel?: KernelCanonical): boolean {
-		return identityWanted(this.resolver, [...this.staticRuleset, ...this.approvedFor()], permission, kernel);
+	identityWanted(permission: string): boolean {
+		return identityWanted(this.resolver, [...this.staticRuleset, ...this.approvedFor()], permission);
 	}
 
 	private pathRules(): Rule[] {
@@ -160,7 +160,7 @@ export class PermissionService {
 			resolver: this.resolver,
 			cache: this.ruleIdentities,
 			mountRewrite: this.mountRewrite,
-			identityWanted: (candidate, kernel) => this.identityWanted(candidate, kernel),
+			identityWanted: (candidate) => this.identityWanted(candidate),
 		};
 	}
 
