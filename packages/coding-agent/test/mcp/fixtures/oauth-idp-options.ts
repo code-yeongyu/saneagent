@@ -51,6 +51,13 @@ export interface IdpOptions {
 	readonly requireResource?: string;
 	/** `tools/call` of `tool` answers 403 insufficient_scope until the access token carries `scope`. */
 	readonly insufficientScope?: { readonly tool: string; readonly scope: string };
+	/** Serve /mcp as a stateless 2026-07-28 server instead of a legacy session server. */
+	readonly modern: boolean;
+	/**
+	 * Revoke the presented access token on the first modern MCP request with this method (or `continuation`: the first
+	 * request carrying `requestState`) and answer it 401; the next token issued is accepted.
+	 */
+	readonly revokeOn?: string;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -82,6 +89,8 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		challengeScope: flagValue(argv, "--challenge-scope"),
 		requireResource: flagValue(argv, "--require-resource"),
 		insufficientScope: parseInsufficientScope(flagValue(argv, "--insufficient-scope")),
+		modern: argv.includes("--modern"),
+		revokeOn: argv.includes("--revoke-on") ? argv[argv.indexOf("--revoke-on") + 1] : undefined,
 	};
 }
 
