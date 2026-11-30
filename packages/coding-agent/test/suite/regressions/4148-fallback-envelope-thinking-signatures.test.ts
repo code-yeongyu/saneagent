@@ -5,6 +5,7 @@ import {
 	createRequiredCompactionFallback,
 	type DeterministicFallbackDiagnostic,
 } from "../../../src/core/extensions/builtin/compaction/deterministic-fallback.ts";
+import { hasUnsafeRetainedContent } from "../../../src/core/extensions/builtin/compaction/retained-message-safety.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 
 // senpi#4148: the deterministic fallback prices each retained message at max(visible estimate, estimate of its
@@ -18,6 +19,8 @@ const SIGNATURE = "Ab3+".repeat(2_125);
 function signedAssistant(step: number) {
 	return {
 		...fauxAssistantMessage("", { stopReason: "toolUse", timestamp: 1_000 + step * 2 }),
+		api: "openai-completions" as const,
+		provider: "litellm",
 		content: [
 			...Array.from({ length: 13 }, (_, index) => ({
 				type: "thinking" as const,
@@ -31,6 +34,7 @@ function signedAssistant(step: number) {
 				name: "read",
 				arguments: { path: `part-${step}.log` },
 				thoughtSignature: SIGNATURE,
+				openAICompletionsGoogleThoughtSignature: SIGNATURE,
 			},
 		],
 	};
@@ -68,6 +72,23 @@ function signedSession() {
 }
 
 describe("senpi#4148 fallback envelope does not price opaque signatures", () => {
+	it("accepts well-formed retained Google signatures only for their owning API", () => {
+		const message = signedAssistant(0);
+		expect(hasUnsafeRetainedContent([message])).toBe(false);
+		expect(hasUnsafeRetainedContent([{ ...message, api: "anthropic-messages" }])).toBe(true);
+	});
+
+	it.each(["", "not base64", "abcd".repeat(16_385)])(
+		"rejects invalid retained Google signatures (%#)",
+		(signature) => {
+			const message = signedAssistant(0);
+			const content = message.content.map((block) =>
+				block.type === "toolCall" ? { ...block, openAICompletionsGoogleThoughtSignature: signature } : block,
+			);
+			expect(hasUnsafeRetainedContent([{ ...message, content }])).toBe(true);
+		},
+	);
+
 	it("Given a retained suffix whose assistant turns carry long signatures when the fallback runs then the prepared boundary is accepted at its visible size", async () => {
 		// Given
 		const manager = signedSession();

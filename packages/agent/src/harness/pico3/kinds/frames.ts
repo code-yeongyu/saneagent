@@ -61,6 +61,10 @@ export function applyFrame(o: { message?: AssistantMessage }, frame: AssistantMe
 			b.name = frame.name;
 			b.arguments = frame.arguments;
 			if (frame.thoughtSignature !== undefined) b.thoughtSignature = frame.thoughtSignature;
+			delete b.openAICompletionsGoogleThoughtSignature;
+			if (frame.openAICompletionsGoogleThoughtSignature !== undefined) {
+				b.openAICompletionsGoogleThoughtSignature = frame.openAICompletionsGoogleThoughtSignature;
+			}
 			if (frame.namespace !== undefined) b.namespace = frame.namespace;
 			return;
 		}

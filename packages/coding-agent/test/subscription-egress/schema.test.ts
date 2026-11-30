@@ -1,5 +1,7 @@
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
 import { providerCallCommandSchema, providerCallOutputSchema } from "../../src/subscription-egress/index.ts";
+import { projectAssistant } from "../../src/subscription-egress/projection.ts";
 import { cancel, request } from "./fixtures.ts";
 
 describe("SUBEGRESS v1 wire contract (#4998)", () => {
@@ -7,6 +9,19 @@ describe("SUBEGRESS v1 wire contract (#4998)", () => {
 		for (const value of [request, cancel()]) {
 			expect(providerCallCommandSchema.parse(JSON.parse(JSON.stringify(value)))).toEqual(value);
 		}
+	});
+
+	it("strips Chat Completions Google metadata at both Anthropic subscription boundaries", () => {
+		const call = { type: "toolCall" as const, id: "call-1", name: "read", arguments: {} };
+		const message = {
+			...fauxAssistantMessage("", { stopReason: "toolUse" }),
+			api: "openai-completions",
+			content: [{ ...call, openAICompletionsGoogleThoughtSignature: "b3BhcXVl" }],
+		};
+		const command = providerCallCommandSchema.parse({ ...request, context: { messages: [message] } });
+		if (command.type !== "provider.call.start") throw new Error("Expected a start command");
+		expect(command.context.messages[0]?.content).toEqual([call]);
+		expect(projectAssistant(message).content).toEqual([call]);
 	});
 
 	it.each(["env", "apiKey", "headers", "cwd", "baseUrl", "sessionId", "account", "signal"])(

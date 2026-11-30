@@ -232,8 +232,11 @@ export function transformMessages<TApi extends Api>(
 					const toolCall = block as ToolCall;
 					let normalizedToolCall: ToolCall = { ...toolCall };
 
-					if ((!isSameModel || !preserveProviderState) && toolCall.thoughtSignature) {
-						delete (normalizedToolCall as { thoughtSignature?: string }).thoughtSignature;
+					if (!isSameModel || !preserveProviderState) {
+						delete normalizedToolCall.thoughtSignature;
+					}
+					if (!isSameModel || !preserveProviderState || model.api !== "openai-completions") {
+						delete normalizedToolCall.openAICompletionsGoogleThoughtSignature;
 					}
 
 					if ((!isSameModel || normalizeSameModelToolCallIds) && normalizeToolCallId) {

@@ -29,6 +29,7 @@ export type AssistantMessageFrame =
 			name: string;
 			arguments: ToolCall["arguments"];
 			thoughtSignature?: string;
+			openAICompletionsGoogleThoughtSignature?: string;
 			namespace?: string;
 	  };
 
@@ -70,6 +71,9 @@ function cloneToolCall(toolCall: ToolCall): ToolCall {
 		name: toolCall.name,
 		arguments: structuredClone(toolCall.arguments),
 		...(toolCall.thoughtSignature === undefined ? {} : { thoughtSignature: toolCall.thoughtSignature }),
+		...(toolCall.openAICompletionsGoogleThoughtSignature === undefined
+			? {}
+			: { openAICompletionsGoogleThoughtSignature: toolCall.openAICompletionsGoogleThoughtSignature }),
 		...(toolCall.namespace === undefined ? {} : { namespace: toolCall.namespace }),
 	};
 }
@@ -278,6 +282,11 @@ export class AssistantMessageFrameEncoder {
 					...(event.toolCall.thoughtSignature === undefined
 						? {}
 						: { thoughtSignature: event.toolCall.thoughtSignature }),
+					...(event.toolCall.openAICompletionsGoogleThoughtSignature === undefined
+						? {}
+						: {
+								openAICompletionsGoogleThoughtSignature: event.toolCall.openAICompletionsGoogleThoughtSignature,
+							}),
 					...(event.toolCall.namespace === undefined ? {} : { namespace: event.toolCall.namespace }),
 				};
 			}
@@ -469,8 +478,12 @@ export function reduceAssistantMessageFrames(frames: Iterable<AssistantMessageFr
 				block.name = frame.name;
 				block.arguments = structuredClone(frame.arguments);
 				delete block.thoughtSignature;
+				delete block.openAICompletionsGoogleThoughtSignature;
 				delete block.namespace;
 				if (frame.thoughtSignature !== undefined) block.thoughtSignature = frame.thoughtSignature;
+				if (frame.openAICompletionsGoogleThoughtSignature !== undefined) {
+					block.openAICompletionsGoogleThoughtSignature = frame.openAICompletionsGoogleThoughtSignature;
+				}
 				if (frame.namespace !== undefined) block.namespace = frame.namespace;
 				state.ended = true;
 				break;

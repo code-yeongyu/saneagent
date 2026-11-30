@@ -423,40 +423,18 @@ function parseLegacyEncryptedReasoningDetail(
 	}
 }
 
-// Keep the wire location in the existing opaque transcript slot without rewriting legacy signatures.
-function parseProxyGoogleThoughtSignature(signature: string | undefined) {
-	if (!signature?.startsWith("{")) return undefined;
-	try {
-		const parsed: unknown = JSON.parse(signature);
-		if (isRecord(parsed) && typeof parsed.openAICompletionsGoogleThoughtSignature === "string") {
-			return {
-				google: parsed.openAICompletionsGoogleThoughtSignature,
-				providerSpecific: typeof parsed.providerSpecific === "string" ? parsed.providerSpecific : undefined,
-			};
-		}
-	} catch {
-		// A signature from older history may be opaque text rather than JSON.
-		return undefined;
-	}
-	return undefined;
-}
-
-function withProviderThoughtSignature<TCall extends ChatCompletionMessageToolCall>(
+function withProviderThoughtSignatures<TCall extends ChatCompletionMessageToolCall>(
 	call: TCall,
-	thoughtSignature: string | undefined,
+	{ thoughtSignature, openAICompletionsGoogleThoughtSignature: google }: ToolCall,
 ): TCall {
-	const googleSignature = parseProxyGoogleThoughtSignature(thoughtSignature);
-	if (googleSignature) {
-		return {
-			...call,
-			extra_content: { google: { thought_signature: googleSignature.google } },
-			...(googleSignature.providerSpecific === undefined
-				? {}
-				: { provider_specific_fields: { thought_signature: googleSignature.providerSpecific } }),
-		};
-	}
-	if (!thoughtSignature || parseLegacyEncryptedReasoningDetail(thoughtSignature) !== undefined) return call;
-	return { ...call, provider_specific_fields: { thought_signature: thoughtSignature } };
+	const legacy = thoughtSignature && parseLegacyEncryptedReasoningDetail(thoughtSignature) === undefined;
+	const native = typeof google === "string" && google.length > 0;
+	if (!legacy && !native) return call;
+	return {
+		...call,
+		...(legacy ? { provider_specific_fields: { thought_signature: thoughtSignature } } : {}),
+		...(native ? { extra_content: { google: { thought_signature: google } } } : {}),
+	};
 }
 
 function fillMissingCommonReasoningDetailFields(
@@ -1025,26 +1003,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 								block.name = name;
 							}
 							const thoughtSignature = toolCall.provider_specific_fields?.thought_signature;
+							if (typeof thoughtSignature === "string" && thoughtSignature.length > 0) {
+								block.thoughtSignature = thoughtSignature;
+							}
 							const googleThoughtSignature = toolCall.extra_content?.google?.thought_signature;
-							const legacy =
-								typeof thoughtSignature === "string" && thoughtSignature ? thoughtSignature : undefined;
-							const google =
-								typeof googleThoughtSignature === "string" && googleThoughtSignature
-									? googleThoughtSignature
-									: undefined;
-							if (legacy !== undefined || google !== undefined) {
-								const previous = parseProxyGoogleThoughtSignature(block.thoughtSignature);
-								const googleSignature = google ?? previous?.google;
-								const providerSpecific =
-									legacy ?? (previous ? previous.providerSpecific : block.thoughtSignature);
-								if (googleSignature !== undefined) {
-									block.thoughtSignature = JSON.stringify({
-										openAICompletionsGoogleThoughtSignature: googleSignature,
-										providerSpecific,
-									});
-								} else {
-									block.thoughtSignature = providerSpecific;
-								}
+							if (typeof googleThoughtSignature === "string" && googleThoughtSignature.length > 0) {
+								block.openAICompletionsGoogleThoughtSignature = googleThoughtSignature;
 							}
 
 							let delta = "";
@@ -1866,7 +1830,7 @@ export function convertMessages(
 				assistantMsg.tool_calls = toolCalls.map((tc): ChatCompletionMessageToolCall => {
 					const customInputProperty = options?.grammarToolInputProperties?.get(tc.name);
 					if (customInputProperty !== undefined) {
-						return withProviderThoughtSignature(
+						return withProviderThoughtSignatures(
 							{
 								id: tc.id,
 								type: "custom",
@@ -1875,10 +1839,10 @@ export function convertMessages(
 									input: sanitizeSurrogates(getGrammarToolInput(tc.name, tc.arguments, customInputProperty)),
 								},
 							},
-							tc.thoughtSignature,
+							tc,
 						);
 					}
-					return withProviderThoughtSignature(
+					return withProviderThoughtSignatures(
 						{
 							id: tc.id,
 							type: "function",
@@ -1887,7 +1851,7 @@ export function convertMessages(
 								arguments: JSON.stringify(tc.arguments),
 							},
 						},
-						tc.thoughtSignature,
+						tc,
 					);
 				});
 			}

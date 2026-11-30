@@ -91,18 +91,24 @@ async function run(model: Model<"openai-completions">, messages: Message[]): Pro
 }
 
 type ReplayedToolCall = { id?: string };
-type ReplayedMessage = { role?: string; tool_calls?: ReplayedToolCall[]; tool_call_id?: string };
+type ReplayedMessage = {
+	role?: string;
+	tool_calls?: ReplayedToolCall[];
+	tool_call_id?: string;
+	reasoning_details?: unknown;
+};
 
 function replayedMessages(payload: unknown): ReplayedMessage[] {
 	return (payload as { messages?: ReplayedMessage[] }).messages ?? [];
 }
 
 async function followUpPayload(firstTurn: AssistantMessage): Promise<unknown> {
-	const toolCall = firstTurn.content.find((block): block is ToolCall => block.type === "toolCall");
+	const restored: AssistantMessage = JSON.parse(JSON.stringify(firstTurn));
+	const toolCall = restored.content.find((block): block is ToolCall => block.type === "toolCall");
 	mockState.chunkSets = [[chunk({ content: "done" }), chunk({}, "stop")]];
 	await run(proxyModel(), [
 		{ role: "user", content: "read a.txt", timestamp: 1 },
-		firstTurn,
+		restored,
 		{
 			role: "toolResult",
 			toolCallId: toolCall?.id ?? "",
@@ -139,6 +145,11 @@ describe("openai-completions proxy thought signatures (#4564)", () => {
 		["extra_content.google", {}, extraContent],
 		["provider_specific_fields then extra_content.google", providerSpecificFields, extraContent],
 		["extra_content.google then provider_specific_fields", extraContent, providerSpecificFields],
+		[
+			"marker-shaped legacy",
+			{ provider_specific_fields: { thought_signature: '{"openAICompletionsGoogleThoughtSignature":"R09PR0xF"}' } },
+			{},
+		],
 	])("replays %s signatures on the tool call of the same model", async (_format, firstFields, lastFields) => {
 		mockState.chunkSets = [signedToolCallChunks(firstFields, lastFields)];
 		const firstTurn = await run(proxyModel(), [{ role: "user", content: "read a.txt", timestamp: 1 }]);
@@ -153,6 +164,26 @@ describe("openai-completions proxy thought signatures (#4564)", () => {
 			...firstFields,
 			...lastFields,
 		});
+		expect(messages.find((message) => message.role === "tool")?.tool_call_id).toBe(replayedCall?.id);
+	});
+
+	it("keeps encrypted legacy reasoning in reasoning_details alongside the native tool signature", async () => {
+		const detail = { type: "reasoning.encrypted", id: "reason-1", data: "encrypted-detail" };
+		mockState.chunkSets = [
+			signedToolCallChunks({
+				...extraContent,
+				provider_specific_fields: { thought_signature: JSON.stringify({ ...detail, index: 0 }) },
+			}),
+		];
+		const firstTurn = await run(proxyModel(), [{ role: "user", content: "read a.txt", timestamp: 1 }]);
+
+		const messages = replayedMessages(await followUpPayload(firstTurn));
+
+		const assistant = messages.find((message) => message.role === "assistant");
+		expect(assistant?.reasoning_details).toEqual([detail]);
+		const replayedCall = assistant?.tool_calls?.[0];
+		expect(replayedCall).toMatchObject(extraContent);
+		expect(replayedCall).not.toHaveProperty("provider_specific_fields");
 		expect(messages.find((message) => message.role === "tool")?.tool_call_id).toBe(replayedCall?.id);
 	});
 
