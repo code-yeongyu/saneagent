@@ -73,7 +73,7 @@ const LINKED_KEYCHAIN_ERRORS = {
 		"to use. Sign in to Claude, here or in OmO.",
 	unreadable:
 		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
-		"computer. Unlock your Mac and try again, or sign in to Claude for this Dori.",
+		"computer. Sign in to Claude for this Dori to keep going.",
 	stale:
 		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
 		"Open OmO here and send it one message to renew it, then try again.",
