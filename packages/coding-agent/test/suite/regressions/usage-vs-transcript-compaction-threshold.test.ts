@@ -99,7 +99,7 @@ describe("compaction threshold with small provider usage over a large transcript
 	it("admits an aggregate-billed search below threshold but compacts a genuinely oversized native result", async () => {
 		const harness = await createThresholdHarness();
 		harnesses.push(harness);
-		seedSession(harness, "search", 40_000);
+		await seedSession(harness, "search", 40_000);
 		const search = lastAssistant(harness);
 		harness.sessionManager.appendMessage({
 			...search,
