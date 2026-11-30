@@ -63,53 +63,61 @@ describe("StdinBuffer", () => {
 		return new Promise((resolve) => setTimeout(resolve, ms));
 	}
 
-	describe("Regular Characters", () => {
-		it("should pass through regular characters immediately", () => {
-			processInput("a");
-			assert.deepStrictEqual(emittedSequences, ["a"]);
-		});
-
-		it("should pass through multiple regular characters", () => {
-			processInput("abc");
-			assert.deepStrictEqual(emittedSequences, ["a", "b", "c"]);
-		});
-
-		it("should handle unicode characters", () => {
-			processInput("hello 世界");
-			assert.deepStrictEqual(emittedSequences, ["h", "e", "l", "l", "o", " ", "世", "界"]);
-		});
-	});
-
-	describe("Complete Escape Sequences", () => {
-		it("should pass through complete mouse SGR sequences", () => {
-			const mouseSeq = "\x1b[<35;20;5m";
-			processInput(mouseSeq);
-			assert.deepStrictEqual(emittedSequences, [mouseSeq]);
-		});
-
-		it("should pass through complete arrow key sequences", () => {
-			const upArrow = "\x1b[A";
-			processInput(upArrow);
-			assert.deepStrictEqual(emittedSequences, [upArrow]);
-		});
-
-		it("should pass through complete function key sequences", () => {
-			const f1 = "\x1b[11~";
-			processInput(f1);
-			assert.deepStrictEqual(emittedSequences, [f1]);
-		});
-
-		it("should pass through meta key sequences", () => {
-			const metaA = "\x1ba";
-			processInput(metaA);
-			assert.deepStrictEqual(emittedSequences, [metaA]);
-		});
-
-		it("should pass through SS3 sequences", () => {
-			const ss3 = "\x1bOA";
-			processInput(ss3);
-			assert.deepStrictEqual(emittedSequences, [ss3]);
-		});
+	describe("Single-chunk framing", () => {
+		// One chunk in, the emitted sequences out: pass-through, splitting, and Kitty duplicate dropping.
+		const cases: ReadonlyArray<readonly [name: string, input: string, expected: readonly string[]]> = [
+			["regular character", "a", ["a"]],
+			["multiple regular characters", "abc", ["a", "b", "c"]],
+			["unicode characters", "hello 世界", ["h", "e", "l", "l", "o", " ", "世", "界"]],
+			["complete SGR mouse sequence", "\x1b[<35;20;5m", ["\x1b[<35;20;5m"]],
+			["complete arrow key sequence", "\x1b[A", ["\x1b[A"]],
+			["complete function key sequence", "\x1b[11~", ["\x1b[11~"]],
+			["meta key sequence", "\x1ba", ["\x1ba"]],
+			["SS3 sequence", "\x1bOA", ["\x1bOA"]],
+			["characters followed by an escape sequence", "abc\x1b[A", ["a", "b", "c", "\x1b[A"]],
+			["escape sequence followed by characters", "\x1b[Aabc", ["\x1b[A", "a", "b", "c"]],
+			["multiple complete sequences", "\x1b[A\x1b[B\x1b[C", ["\x1b[A", "\x1b[B", "\x1b[C"]],
+			["Kitty CSI u press", "\x1b[97u", ["\x1b[97u"]],
+			["Kitty CSI u release", "\x1b[97;1:3u", ["\x1b[97;1:3u"]],
+			["batched Kitty press and release (common over SSH)", "\x1b[97u\x1b[97;1:3u", ["\x1b[97u", "\x1b[97;1:3u"]],
+			[
+				"multiple batched Kitty events",
+				"\x1b[97u\x1b[97;1:3u\x1b[98u\x1b[98;1:3u",
+				["\x1b[97u", "\x1b[97;1:3u", "\x1b[98u", "\x1b[98;1:3u"],
+			],
+			[
+				"rapid Kitty typing with interleaved releases",
+				"\x1b[104u\x1b[104;1:3u\x1b[105u\x1b[105;1:3u",
+				["\x1b[104u", "\x1b[104;1:3u", "\x1b[105u", "\x1b[105;1:3u"],
+			],
+			["Kitty arrow key with event type", "\x1b[1;1:1A", ["\x1b[1;1:1A"]],
+			["Kitty functional key with event type", "\x1b[3;1:3~", ["\x1b[3;1:3~"]],
+			[
+				"ESC+ESC+CSI split into ESC and the CSI (WezTerm Escape key regression)",
+				"\x1b\x1b[27;129:3u",
+				["\x1b", "\x1b[27;129:3u"],
+			],
+			["ESC+ESC+CSI with no modifier split into ESC and the CSI", "\x1b\x1b[27;1:3u", ["\x1b", "\x1b[27;1:3u"]],
+			["ESC+ESC not followed by a new escape kept as one sequence", "\x1b\x1b", ["\x1b\x1b"]],
+			["plain character before a Kitty release", "a\x1b[97;1:3u", ["a", "\x1b[97;1:3u"]],
+			["raw duplicate after a matching Kitty printable dropped", "\x1b[224uà", ["\x1b[224u"]],
+			["non-matching character after a Kitty printable kept", "\x1b[97ub", ["\x1b[97u", "b"]],
+			["raw character after a modified Kitty printable kept", "\x1b[64;3u@", ["\x1b[64;3u", "@"]],
+			["SGR mouse press", "\x1b[<0;10;5M", ["\x1b[<0;10;5M"]],
+			["SGR mouse release", "\x1b[<0;10;5m", ["\x1b[<0;10;5m"]],
+			[
+				"multiple SGR mouse events",
+				"\x1b[<35;1;1m\x1b[<35;2;2m\x1b[<35;3;3m",
+				["\x1b[<35;1;1m", "\x1b[<35;2;2m", "\x1b[<35;3;3m"],
+			],
+			["old-style mouse sequence (ESC[M + 3 bytes)", "\x1b[M abc", ["\x1b[M ab", "c"]],
+		];
+		for (const [name, input, expected] of cases) {
+			it(`frames ${name}`, () => {
+				processInput(input);
+				assert.deepStrictEqual(emittedSequences, expected);
+			});
+		}
 	});
 
 	describe("Partial Escape Sequences", () => {
@@ -278,21 +286,6 @@ describe("StdinBuffer", () => {
 	});
 
 	describe("Mixed Content", () => {
-		it("should handle characters followed by escape sequence", () => {
-			processInput("abc\x1b[A");
-			assert.deepStrictEqual(emittedSequences, ["a", "b", "c", "\x1b[A"]);
-		});
-
-		it("should handle escape sequence followed by characters", () => {
-			processInput("\x1b[Aabc");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[A", "a", "b", "c"]);
-		});
-
-		it("should handle multiple complete sequences", () => {
-			processInput("\x1b[A\x1b[B\x1b[C");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[A", "\x1b[B", "\x1b[C"]);
-		});
-
 		it("should handle partial sequence with preceding characters", () => {
 			processInput("abc\x1b[<35");
 			assert.deepStrictEqual(emittedSequences, ["a", "b", "c"]);
@@ -304,42 +297,6 @@ describe("StdinBuffer", () => {
 	});
 
 	describe("Kitty Keyboard Protocol", () => {
-		it("should handle Kitty CSI u press events", () => {
-			// Press 'a' in Kitty protocol
-			processInput("\x1b[97u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97u"]);
-		});
-
-		it("should handle Kitty CSI u release events", () => {
-			// Release 'a' in Kitty protocol
-			processInput("\x1b[97;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97;1:3u"]);
-		});
-
-		it("should handle batched Kitty press and release", () => {
-			// Press 'a', release 'a' batched together (common over SSH)
-			processInput("\x1b[97u\x1b[97;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97u", "\x1b[97;1:3u"]);
-		});
-
-		it("should handle multiple batched Kitty events", () => {
-			// Press 'a', release 'a', press 'b', release 'b'
-			processInput("\x1b[97u\x1b[97;1:3u\x1b[98u\x1b[98;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97u", "\x1b[97;1:3u", "\x1b[98u", "\x1b[98;1:3u"]);
-		});
-
-		it("should handle Kitty arrow keys with event type", () => {
-			// Up arrow press with event type
-			processInput("\x1b[1;1:1A");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[1;1:1A"]);
-		});
-
-		it("should handle Kitty functional keys with event type", () => {
-			// Delete key release
-			processInput("\x1b[3;1:3~");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[3;1:3~"]);
-		});
-
 		it("should keep split tmux CSI-u Shift+Enter as one sequence", () => {
 			const givenFirstChunk = "\x1b[13";
 			const givenSecondChunk = ";2u";
@@ -355,92 +312,20 @@ describe("StdinBuffer", () => {
 			assert.strictEqual(buffer.getBuffer(), "");
 		});
 
-		it("should split ESC+ESC+CSI into standalone ESC and the CSI sequence (WezTerm Escape key regression)", () => {
-			// WezTerm with enable_kitty_keyboard sends Escape key press as raw \x1b
-			// and the release as a full Kitty CSI-u sequence, concatenated.
-			// The buffer must not treat \x1b\x1b as a complete meta-key when the
-			// following byte starts a new escape sequence.
-			processInput("\x1b\x1b[27;129:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b", "\x1b[27;129:3u"]);
-		});
-
-		it("should split ESC+ESC+CSI with no modifier (no num_lock)", () => {
-			processInput("\x1b\x1b[27;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b", "\x1b[27;1:3u"]);
-		});
-
-		it("should still emit ESC+ESC as a single sequence when not followed by a new escape", () => {
-			// \x1b\x1b alone (no following CSI) stays as-is — e.g. ctrl+alt+[
-			processInput("\x1b\x1b");
-			assert.deepStrictEqual(emittedSequences, ["\x1b\x1b"]);
-		});
-
-		it("should handle plain characters mixed with Kitty sequences", () => {
-			// Plain 'a' followed by Kitty release
-			processInput("a\x1b[97;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["a", "\x1b[97;1:3u"]);
-		});
-
-		it("should drop raw duplicate character after matching Kitty printable sequence", () => {
-			processInput("\x1b[224uà");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[224u"]);
-		});
-
 		it("should drop raw duplicate character after matching Kitty printable sequence across chunks", () => {
 			processInput("\x1b[64u");
 			processInput("@");
 			assert.deepStrictEqual(emittedSequences, ["\x1b[64u"]);
 		});
-
-		it("should keep non-matching plain character after Kitty printable sequence", () => {
-			processInput("\x1b[97ub");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[97u", "b"]);
-		});
-
-		it("should keep raw character after modified Kitty printable sequence", () => {
-			processInput("\x1b[64;3u@");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[64;3u", "@"]);
-		});
-
-		it("should handle rapid typing simulation with Kitty protocol", () => {
-			// Simulates typing "hi" quickly with releases interleaved
-			processInput("\x1b[104u\x1b[104;1:3u\x1b[105u\x1b[105;1:3u");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[104u", "\x1b[104;1:3u", "\x1b[105u", "\x1b[105;1:3u"]);
-		});
 	});
 
 	describe("Mouse Events", () => {
-		it("should handle mouse press event", () => {
-			processInput("\x1b[<0;10;5M");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<0;10;5M"]);
-		});
-
-		it("should handle mouse release event", () => {
-			processInput("\x1b[<0;10;5m");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<0;10;5m"]);
-		});
-
-		it("should handle mouse move event", () => {
-			processInput("\x1b[<35;20;5m");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<35;20;5m"]);
-		});
-
 		it("should handle split mouse events", () => {
 			processInput("\x1b[<3");
 			processInput("5;1");
 			processInput("5;");
 			processInput("10m");
 			assert.deepStrictEqual(emittedSequences, ["\x1b[<35;15;10m"]);
-		});
-
-		it("should handle multiple mouse events", () => {
-			processInput("\x1b[<35;1;1m\x1b[<35;2;2m\x1b[<35;3;3m");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[<35;1;1m", "\x1b[<35;2;2m", "\x1b[<35;3;3m"]);
-		});
-
-		it("should handle old-style mouse sequence (ESC[M + 3 bytes)", () => {
-			processInput("\x1b[M abc");
-			assert.deepStrictEqual(emittedSequences, ["\x1b[M ab", "c"]);
 		});
 
 		it("should buffer incomplete old-style mouse sequence", () => {

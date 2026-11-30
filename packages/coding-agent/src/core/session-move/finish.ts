@@ -21,7 +21,7 @@ export interface FinishMoveOptions {
 	readonly guard?: () => void | Promise<void>;
 }
 
-export class MoveMismatchError extends Error {
+class MoveMismatchError extends Error {
 	readonly code = "move_mismatch";
 
 	constructor(expected: MoveId, found: string, what: string) {
@@ -32,7 +32,7 @@ export class MoveMismatchError extends Error {
 	}
 }
 
-export class MoveAlreadyMovedError extends Error {
+class MoveAlreadyMovedError extends Error {
 	readonly code = "move_already_moved";
 
 	constructor(moveId: MoveId) {
@@ -132,7 +132,7 @@ function reclaimed(entries: readonly { type: string; customType?: string; data?:
 	);
 }
 
-export async function requeueDroppedInput(sessionFile: string, bundleDir: string): Promise<void> {
+async function requeueDroppedInput(sessionFile: string, bundleDir: string): Promise<void> {
 	if (!(await pathExists(bundleDir))) return;
 	const kept = await readKeptBundle(bundleDir);
 	await requeueInput(sessionFile, kept.moveId, kept.droppedUserMessages);

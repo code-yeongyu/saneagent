@@ -10,7 +10,7 @@
 import { sessionMarkerData } from "./session-archived.ts";
 import type { SessionEntry, SessionManager } from "./session-manager.ts";
 
-const SESSION_SETTLED_CUSTOM_TYPE = "session_settled";
+export const SESSION_SETTLED_CUSTOM_TYPE = "session_settled";
 
 /** The desktop app's `ThreadSettledBy`: who or what settled the thread. */
 export type ThreadSettledBy =

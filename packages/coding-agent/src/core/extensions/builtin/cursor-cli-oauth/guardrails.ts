@@ -23,7 +23,7 @@ export const CURSOR_CLI_OAUTH_ACKNOWLEDGEMENT_STEP =
 	'Set "cursorCliOauthProvider.noApprovalAcknowledgedAt" to the current ISO-8601 timestamp (for example "2026-08-17T12:00:00.000Z") in senpi settings to acknowledge this once.';
 
 /** One warning per session when force is disabled in agent mode (contracts block, task 18). */
-export const CURSOR_CLI_OAUTH_FORCE_DISABLED_WARNING =
+const CURSOR_CLI_OAUTH_FORCE_DISABLED_WARNING =
 	'cursor-cli-oauth: forceExecution is disabled in agent mode, so the Cursor CLI will auto-reject every tool call; set executionMode to "plan" for planning turns that do not need execution.';
 
 export type CursorCliGuardrailWarningCode =
@@ -109,7 +109,7 @@ export class CursorCliExecutionRefusalError extends Error {
 /** Glob breadth is unproven (task 2 probed exact full commands only), so glob-bearing entries are dropped. */
 const GLOB_METACHARACTERS = /[*?[]/u;
 
-export function sanitizeCursorCliDenyCommands(
+function sanitizeCursorCliDenyCommands(
 	entries: readonly string[],
 	warn?: (message: string) => void,
 ): readonly string[] {

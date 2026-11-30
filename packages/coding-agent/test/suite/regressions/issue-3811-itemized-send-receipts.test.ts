@@ -36,8 +36,10 @@ function nextTurnStart(fixture: ResumeFixture): Promise<void> {
 }
 
 /** Every stored notice with the entry that holds it; a held batch is one entry holding one notice per item. */
-function heldNotices(fixture: ResumeFixture): Array<{ entryId: string; notice: Record<string, unknown> }> {
-	return fixture.h.sessionManager.getEntries().flatMap((entry) => {
+async function heldNotices(
+	fixture: ResumeFixture,
+): Promise<Array<{ entryId: string; notice: Record<string, unknown> }>> {
+	return (await fixture.h.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type !== "custom" || entry.customType !== "session-notice") return [];
 		const data = entry.data as { notices?: Array<Record<string, unknown>> } & Record<string, unknown>;
 		return (data.notices ?? [data]).map((notice) => ({ entryId: entry.id, notice }));
@@ -103,9 +105,9 @@ describe("senpi#3811 itemized sendMessage custody", () => {
 			["a", "message_persisted"],
 			["b", "message_persisted"],
 		]);
-		const carrier = fixture.h.sessionManager
-			.getEntries()
-			.find((entry) => entry.type === "custom_message" && entry.customType === WAKE);
+		const carrier = (await fixture.h.sessionManager.getEntries()).find(
+			(entry) => entry.type === "custom_message" && entry.customType === WAKE,
+		);
 		expect(carrier).toBeDefined();
 		expect(new Set(receipts.map((receipt) => receipt.entryId))).toEqual(new Set([carrier?.id]));
 	});
@@ -124,7 +126,7 @@ describe("senpi#3811 itemized sendMessage custody", () => {
 
 		// Then no turn started and each item is its own stored notice with its own content and receipt, in one entry
 		expect(fixture.h.faux.state.callCount).toBe(0);
-		const notices = heldNotices(fixture);
+		const notices = await heldNotices(fixture);
 		expect(notices).toHaveLength(2);
 		expect(new Set(notices.map((held) => held.entryId)).size).toBe(1);
 		expect(receipts).toEqual([
@@ -168,7 +170,7 @@ describe("senpi#3811 itemized sendMessage custody", () => {
 		// Then admission is atomic: both items are held as their own notices
 		expect(fixture.h.faux.state.callCount).toBe(0);
 		expect(receipts.map((receipt) => receipt.disposition)).toEqual(["notice_persisted", "notice_persisted"]);
-		expect(heldNotices(fixture)).toHaveLength(2);
+		expect(await heldNotices(fixture)).toHaveLength(2);
 	});
 
 	it("never lets a later wake from the same producer replace a held item's notice", async () => {
@@ -206,7 +208,7 @@ describe("senpi#3811 itemized sendMessage custody", () => {
 
 		// Then the receipts reject and neither item is in custody, so the sender can retry the whole batch
 		await expect(settlesWithin(Promise.resolve(sending), "the held batch's receipts")).rejects.toThrow("disk full");
-		expect(heldNotices(fixture)).toEqual([]);
+		expect(await heldNotices(fixture)).toEqual([]);
 		expect(persistedNotices(fixture)).toBe(0);
 		expect(fixture.h.session.pausedNoticeCount).toBe(0);
 	});
@@ -239,7 +241,7 @@ describe("senpi#3811 itemized sendMessage custody", () => {
 		await expect(settlesWithin(Promise.resolve(sending), "the deferred batch's receipts")).rejects.toThrow(
 			"disk full",
 		);
-		expect(heldNotices(fixture)).toEqual([]);
+		expect(await heldNotices(fixture)).toEqual([]);
 		expect(fixture.h.session.pausedNoticeCount).toBe(0);
 	});
 

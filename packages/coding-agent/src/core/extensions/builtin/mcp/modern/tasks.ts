@@ -5,7 +5,7 @@ import { parseInputs } from "./inputs.ts";
 import { mcpAbortableDelay, mcpInterrupted, type McpClock } from "../wrap.ts";
 
 export const MCP_TASK_EXTENSION = "io.modelcontextprotocol/tasks";
-export const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
+const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
 const DEFAULT_TASK_TIMEOUT_MS = 30 * 60_000;
 
 export function mcpTaskTimeoutMs(): number {

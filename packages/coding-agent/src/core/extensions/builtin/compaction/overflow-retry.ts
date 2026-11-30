@@ -19,7 +19,7 @@ import { estimateTokens } from "../../../compaction/index.ts";
  * - exhaustion throws a typed error the deterministic fallback can classify.
  */
 
-export const MAX_SUMMARIZATION_OVERFLOW_RETRIES = 3;
+const MAX_SUMMARIZATION_OVERFLOW_RETRIES = 3;
 
 /**
  * CJK text tokenizes far denser than the chars/4 prose heuristic (roughly one
@@ -81,7 +81,7 @@ function computeWireTokens(message: AgentMessage, serialized: string | undefined
  * per-attempt watchdog on each attempt, and the retry loop must still end
  * well inside one user's patience.
  */
-export const SUMMARIZATION_OVERFLOW_TOTAL_BUDGET_MS = 240_000;
+const SUMMARIZATION_OVERFLOW_TOTAL_BUDGET_MS = 240_000;
 
 /** Fraction of the context window the summarization input may occupy. */
 export const SUMMARIZATION_INPUT_BUDGET_RATIO = 0.6;

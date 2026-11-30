@@ -1,3 +1,4 @@
+import { Wildcard } from "./wildcard.ts";
 import { decideTarget, type Decision, type DecisionOptions } from "./decide-target.ts";
 import { createLocalEventEmitter, type PermissionEventEmitter } from "./events.ts";
 import { decideExternalPaths } from "./external-spellings.ts";
@@ -12,6 +13,13 @@ import {
 } from "./identity-decision.ts";
 import type { IdentityMatcher } from "./evaluate.ts";
 import { createMountRewrite, readFirmlinks } from "./alias-detector.ts";
+import {
+	currentPathFacts,
+	decideNowOrWithPathFacts,
+	decideWithPathFacts,
+	PathFacts,
+	withPathFacts,
+} from "./path-facts.ts";
 import type { PathIdentityResolver } from "./path-identity-host.ts";
 import { PendingRequests } from "./pending-requests.ts";
 import { RuleIdentityCache, type RuleIdentityEntry } from "./rule-identity-cache.ts";
@@ -102,8 +110,8 @@ export class PermissionService {
 		this.releaseResolverState();
 	}
 
-	identityWanted(permission: string, kernel?: KernelCanonical): boolean {
-		return identityWanted(this.resolver, [...this.staticRuleset, ...this.approvedFor()], permission, kernel);
+	identityWanted(permission: string): boolean {
+		return identityWanted(this.resolver, [...this.staticRuleset, ...this.approvedFor()], permission);
 	}
 
 	private pathRules(): Rule[] {
@@ -152,7 +160,7 @@ export class PermissionService {
 			resolver: this.resolver,
 			cache: this.ruleIdentities,
 			mountRewrite: this.mountRewrite,
-			identityWanted: (candidate, kernel) => this.identityWanted(candidate, kernel),
+			identityWanted: (candidate) => this.identityWanted(candidate),
 		};
 	}
 
@@ -217,12 +225,25 @@ export class PermissionService {
 	): Decision {
 		this.refreshApproved();
 		const approved = this.approvedFor(scope);
-		if (permission === "external_directory") {
-			return decideExternalPaths(target, options.ruleAliases ?? [], (spelling, resolved, canonicalCase) =>
-				this.decideTarget(approved, permission, spelling, options, resolved, spelling !== resolved, canonicalCase),
-			);
-		}
-		return this.decideTarget(approved, permission, options.ruleAliases ?? target, options);
+		const facts = options.facts ?? currentPathFacts();
+		const decision = withPathFacts(facts, () => {
+			if (permission === "external_directory") {
+				return decideExternalPaths(target, options.ruleAliases ?? [], (spelling, resolved, canonicalCase) =>
+					this.decideTarget(
+						approved,
+						permission,
+						spelling,
+						options,
+						resolved,
+						spelling !== resolved,
+						canonicalCase,
+					),
+				);
+			}
+			return this.decideTarget(approved, permission, options.ruleAliases ?? target, options);
+		});
+		// A decision that read a fact not fetched yet is incomplete: it may deny, never allow (senpi#4565).
+		return facts.incomplete && decision.action === "allow" ? { action: "ask", rules: decision.rules } : decision;
 	}
 
 	private decideTarget(
@@ -245,6 +266,17 @@ export class PermissionService {
 		return decideTarget(context, permission, target, options, approvedTarget, preserveAncestry, canonicalCase);
 	}
 
+	/**
+	 * Whether any rule this service decides with (settings, CLI, persisted and this run's answers) could deny one of
+	 * `permissions`: a walk with none skips the per-entry check.
+	 */
+	hasDenyRule(permissions: readonly string[]): boolean {
+		return [...this.staticRuleset, ...this.approvedFor()].some(
+			(rule) =>
+				rule.action === "deny" && permissions.some((permission) => Wildcard.match(permission, rule.permission)),
+		);
+	}
+
 	/** Request permission for a tool call. Resolves if allowed, throws on denial. */
 	async ask(
 		request: RequestInput,
@@ -254,6 +286,8 @@ export class PermissionService {
 			presetBound = false,
 			ruleAliases,
 			executed,
+			onPending,
+			facts = new PathFacts(),
 		}: {
 			readonly autoApproveAsk?: boolean;
 			readonly approveBlanketAsk?: boolean;
@@ -265,6 +299,10 @@ export class PermissionService {
 			readonly ruleAliases?: readonly string[];
 			/** The strings the tool opens (design 6.2): matched literally as aliases and by identity. */
 			readonly executed?: readonly string[];
+			/** Called once the request is registered as pending: the decision is `ask` and needs a reply. */
+			readonly onPending?: () => void;
+			/** The call's path facts; the decision fetches whatever it still misses off the host thread (senpi#4565). */
+			readonly facts?: PathFacts;
 		} = {},
 	): Promise<void> {
 		const info: Request = {
@@ -293,11 +331,21 @@ export class PermissionService {
 			ruleAliases,
 			originalPaths: info.originalPaths,
 			...(identity ? { identity } : {}),
+			facts,
 		};
-		for (const pattern of info.patterns) {
-			const aliases =
-				executed && executed.length > 0 ? uniq([...(ruleAliases ?? [pattern]), ...executed]) : ruleAliases;
-			const action = this.decide(info.permission, pattern, { ...options, ruleAliases: aliases }, info.sessionID);
+		const decideAll = () =>
+			info.patterns.map((pattern) => {
+				const aliases =
+					executed && executed.length > 0 ? uniq([...(ruleAliases ?? [pattern]), ...executed]) : ruleAliases;
+				return {
+					pattern,
+					action: this.decide(info.permission, pattern, { ...options, ruleAliases: aliases }, info.sessionID),
+				};
+			});
+		// A decision that reads no path fact (or only prefetched ones) stays synchronous, so its request registers
+		// before `ask` first yields; one that misses a fact waits for it off the host thread (senpi#4565).
+		const decided = decideNowOrWithPathFacts(decideAll, facts) ?? (await decideWithPathFacts(decideAll, facts));
+		for (const { pattern, action } of decided) {
 			if (action === "deny") {
 				deniedPatterns.push(pattern);
 				continue;
@@ -328,6 +376,7 @@ export class PermissionService {
 			.finally(() => this.requestIdentities.delete(info.id));
 
 		this.emitter.emitAsked(info);
+		onPending?.();
 
 		await pendingPromise;
 	}

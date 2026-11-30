@@ -9,7 +9,7 @@
  * number of times with a fresh snapshot instead.
  */
 
-export const MAX_IDLE_WARMUP_RETRIES = 2;
+const MAX_IDLE_WARMUP_RETRIES = 2;
 export const IDLE_WARMUP_RETRY_DELAY_MS = 15_000;
 
 export interface IdleWarmupRetryDecision {

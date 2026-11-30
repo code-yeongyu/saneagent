@@ -40,10 +40,6 @@ export class UsageLedgerRowWriter {
 	}
 }
 
-export function insertUsageLedgerRow(db: SqliteDatabase, sessionId: string, row: UsageRow): void {
-	db.prepare(INSERT_USAGE_LEDGER_SQL).run(...usageLedgerRowParams(sessionId, row));
-}
-
 export function decodeUsageLedgerRow(row: UsageLedgerRow): UsageRow {
 	return {
 		id: row.id,

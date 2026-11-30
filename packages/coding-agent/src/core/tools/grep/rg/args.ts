@@ -39,7 +39,7 @@ export function matcherFlags(request: GrepEngineRequest): string[] {
 }
 
 /** The per-file argument a segment launch spends on this candidate: the path itself, or an anchored include glob. */
-export function candidateArgument(candidate: Candidate): string {
+function candidateArgument(candidate: Candidate): string {
 	if (candidate.root.file) return candidate.root.path;
 	return `/${slashPath(relative(candidate.root.cwd, candidate.absolute)).replace(/[\\*?[\]{}!]/g, "\\$&")}`;
 }

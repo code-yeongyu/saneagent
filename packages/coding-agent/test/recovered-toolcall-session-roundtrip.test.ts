@@ -41,15 +41,14 @@ async function recoveredMessages(api: Api, scenario: "complete" | "truncated") {
 	return messages;
 }
 
-function persistAndReload(messages: Awaited<ReturnType<typeof recoveredMessages>>) {
+async function persistAndReload(messages: Awaited<ReturnType<typeof recoveredMessages>>) {
 	const sessionDir = mkdtempSync(join(tempDir, "session-"));
 	const session = SessionManager.create(sessionDir, tempDir);
 	for (const message of messages) session.appendMessage(message);
 	const sessionFile = session.getSessionFile();
 	if (!sessionFile) throw new Error("Expected a persisted session file");
 	const reloaded = SessionManager.open(sessionFile, tempDir);
-	const reloadedMessages = reloaded
-		.getEntries()
+	const reloadedMessages = (await reloaded.getEntries())
 		.filter((entry) => entry.type === "message")
 		.map((entry) => entry.message);
 	expect(reloadedMessages).toEqual(messages);
@@ -135,18 +134,16 @@ async function replay(api: Api, session: SessionManager): Promise<string> {
 	const model = runtime.getModel(`replay-${api}`, "replay-model");
 	if (!model) throw new Error("Expected replay model");
 	await runtime.complete(model, {
-		messages: session.buildSessionContext().messages.filter(isModelMessage),
+		messages: (await session.buildSessionContext()).messages.filter(isModelMessage),
 		tools: [{ name: "Echo", description: "Echo a value", parameters: Type.Object({ value: Type.String() }) }],
 	});
 	return endpoint.rawBody();
 }
 
-function recoveredAssistant(session: SessionManager): AssistantMessage {
-	const message = session
-		.buildSessionContext()
-		.messages.find(
-			(candidate) => candidate.role === "assistant" && candidate.content.some((block) => block.type === "toolCall"),
-		);
+async function recoveredAssistant(session: SessionManager): Promise<AssistantMessage> {
+	const message = (await session.buildSessionContext()).messages.find(
+		(candidate) => candidate.role === "assistant" && candidate.content.some((block) => block.type === "toolCall"),
+	);
 	if (message?.role !== "assistant") throw new Error("Expected recovered assistant message");
 	return message;
 }
@@ -192,8 +189,8 @@ describe("recovered tool-call session round-trip", () => {
 		for (const api of ["anthropic-messages", "openai-completions"] as const) {
 			const actual = await recoveredMessages(api, "complete");
 			const original = actual.find((message) => message.role === "assistant") as AssistantMessage;
-			const reloaded = persistAndReload(actual);
-			const assistant = recoveredAssistant(reloaded);
+			const reloaded = await persistAndReload(actual);
+			const assistant = await recoveredAssistant(reloaded);
 			expect(assistant.content).toContainEqual(
 				expect.objectContaining({ type: "toolCall", arguments: { value: "hello" } }),
 			);
@@ -206,8 +203,8 @@ describe("recovered tool-call session round-trip", () => {
 		for (const api of ["anthropic-messages", "openai-completions"] as const) {
 			const actual = await recoveredMessages(api, "truncated");
 			const original = actual.find((message) => message.role === "assistant") as AssistantMessage;
-			const reloaded = persistAndReload(actual);
-			const assistant = recoveredAssistant(reloaded);
+			const reloaded = await persistAndReload(actual);
+			const assistant = await recoveredAssistant(reloaded);
 			expect(assistant.content).toContainEqual(
 				expect.objectContaining({
 					type: "toolCall",
@@ -221,7 +218,7 @@ describe("recovered tool-call session round-trip", () => {
 		}
 	});
 
-	it("does not rewrite legacy plain invoke history on open or resume", () => {
+	it("does not rewrite legacy plain invoke history on open or resume", async () => {
 		const sessionDir = mkdtempSync(join(tempDir, "legacy-"));
 		const session = SessionManager.create(sessionDir, tempDir);
 		session.appendMessage({
@@ -246,7 +243,7 @@ describe("recovered tool-call session round-trip", () => {
 		const before = readFileSync(sessionFile);
 		const opened = SessionManager.open(sessionFile, tempDir);
 		expect(readFileSync(sessionFile)).toEqual(before);
-		expect(opened.buildSessionContext().messages[0]).toMatchObject({
+		expect((await opened.buildSessionContext()).messages[0]).toMatchObject({
 			content: [{ type: "text", text: INVOKE_XML }],
 		});
 		SessionManager.continueRecent(tempDir, sessionDir);

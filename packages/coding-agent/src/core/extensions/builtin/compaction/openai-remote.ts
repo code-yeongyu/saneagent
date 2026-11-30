@@ -70,7 +70,7 @@ export type {
 	OpenAiRemoteCompactionDetails,
 	OpenAiRemoteInputItem,
 } from "./openai-remote-convert.ts";
-export { getOpenAiRemoteCompactionDetails, OPENAI_REMOTE_COMPACTION_SCHEMA } from "./openai-remote-convert.ts";
+export {  OPENAI_REMOTE_COMPACTION_SCHEMA } from "./openai-remote-convert.ts";
 
 export const SENPI_COMPACTION_EVENT = "senpi:compaction";
 
