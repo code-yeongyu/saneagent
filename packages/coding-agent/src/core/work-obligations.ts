@@ -5,6 +5,7 @@ import type { SessionEntry } from "./session-manager.ts";
 import {
 	closedCustody,
 	type CustodyPayload,
+	custodyIsHeldExternal,
 	custodyIsOpen,
 	readWorkCustody,
 	type WorkCustodyRecord,
@@ -306,7 +307,7 @@ export class SessionWorkObligations implements WorkObligations {
 
 	/** Open custody stays whole; of a closed record only its ticket stays, and one without a ticket leaves. */
 	private keep(record: WorkCustodyRecord): void {
-		if (record.external !== undefined && record.state === "held") this.heldExternalRecords.set(record.id, record);
+		if (custodyIsHeldExternal(record)) this.heldExternalRecords.set(record.id, record);
 		else this.heldExternalRecords.delete(record.id);
 		if (custodyIsOpen(record)) {
 			this.openRecords.set(record.id, record);

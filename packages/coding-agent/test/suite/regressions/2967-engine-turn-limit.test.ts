@@ -202,9 +202,9 @@ describe("senpi#2967 engine-originated turns are bounded for every source", () =
 				expect(() => admission.admit(delivery)).toThrow(/Could not retain delivery dx: .*EACCES/);
 				expect(admission.list()).toEqual({ pending: [], emitted: [] });
 
-				// Let the synchronous custody write succeed; refuse the capped turn's subsequent transcript write.
+				// Let the synchronous custody write succeed; the cap is already known at admission (senpi#7138).
 				chmodSync(sessionFile, 0o644);
-				expect(admission.admit(delivery).kind).toBe("started");
+				expect(admission.admit(delivery)).toMatchObject({ kind: "held", engine_turn_cap: { reason: "cap-per-minute" } });
 				lockSessionFile();
 				await drain(harness);
 			} finally {

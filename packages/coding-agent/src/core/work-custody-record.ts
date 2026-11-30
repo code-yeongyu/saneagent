@@ -76,9 +76,13 @@ export function readWorkCustody(value: unknown): WorkCustodyRecord | undefined {
  * closed record's payload, items or run, so the registry and the history fold keep only what identifies it and answers
  * its ticket's admission. The journal is not touched: closing records are written as before, and restore to this.
  */
+/** A held external delivery is not finished: its sender's payload is replayed from it after a Resume (senpi#7513). */
+export function custodyIsHeldExternal(record: WorkCustodyRecord): boolean {
+	return record.state === "held" && record.external !== undefined;
+}
+
 export function closedCustody(record: WorkCustodyRecord): WorkCustodyRecord {
-	// A held external delivery is not finished: its sender's payload is replayed from it (senpi#7513).
-	if (record.state === "held" && record.external !== undefined) return record;
+	if (custodyIsHeldExternal(record)) return record;
 	const { id, key, kind, state, ticketId, noticeId } = record;
 	return {
 		id,
