@@ -14,6 +14,7 @@ export async function createMcpRequestClient(
 	uiProvider: McpElicitationUiProvider | undefined,
 	readCredential: () => string | undefined = () => undefined,
 	elicitationEnabled = true,
+	serverLabel: string,
 ): Promise<Client> {
 	const { Client } = await loadMcpSdkClient();
 	protocol.privateForms = uiProvider?.enforced?.() === true;
@@ -21,9 +22,9 @@ export async function createMcpRequestClient(
 	protocol.legacyFormEligible = legacyEligible;
 	const client = new Client(
 		{ name: "senpi-mcp-client", version: "0.0.0" },
-		{ capabilities: mcpClientCapabilities(legacyEligible) },
+		{ capabilities: mcpClientCapabilities(legacyEligible, !protocol.privateForms) },
 	);
-	await configureMcpElicitation(client, uiProvider, undefined, legacyEligible);
+	await configureMcpElicitation(client, uiProvider, undefined, legacyEligible, serverLabel);
 	installModernRequestAdapter(client, protocol, mcpElapsedClock, readCredential);
 	return client;
 }
