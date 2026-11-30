@@ -9,7 +9,7 @@ import type { HookDiagnostic, HookInputWire } from "./types.ts";
 
 export const STOP_STATE_CUSTOM_TYPE = "senpi.hooks.stop-state";
 export const STOP_DIAGNOSTICS_CUSTOM_TYPE = "senpi.hooks.stop-diagnostics";
-export const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
+const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
 
 const STOP_REENTRY_LIMIT = 8;
 
@@ -68,13 +68,13 @@ export function createStopTurnTracker(): {
 	};
 }
 
-export function applyStopHookResult(
+export async function applyStopHookResult(
 	pi: StopRuntime,
 	ctx: ExtensionContext,
 	result: HookDispatchResult,
 	{ sessionId, turnKey }: StopTurn,
 ): Promise<void> {
-	const previous = latestStopState(ctx, sessionId, turnKey);
+	const previous = await latestStopState(ctx, sessionId, turnKey);
 	if (previous.count >= STOP_REENTRY_LIMIT) {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
 		appendStopDiagnostics(pi, [
@@ -89,7 +89,7 @@ export function applyStopHookResult(
 				limitDiagnosticSource(result),
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 
 	const unsupportedDiagnostics = unsupportedStopOutputDiagnostics(result);
@@ -100,7 +100,7 @@ export function applyStopHookResult(
 
 	if (result.decision.kind !== "block") {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
-		return Promise.resolve();
+		return;
 	}
 
 	const count = previous.count + 1;
@@ -119,7 +119,7 @@ export function applyStopHookResult(
 				result.decision.source,
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 	pi.sendUserMessage(followUp, { deliverAs: "followUp" });
 	return waitForFollowUpQueue(ctx);
@@ -147,9 +147,9 @@ function stopStateKey(sessionId: string, turnKey: string): string {
 	return `${sessionId}\u0000${turnKey}`;
 }
 
-function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): StopState {
+async function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): Promise<StopState> {
 	return (
-		ctx.sessionManager.reduceHistory(latestStopStates).get(stopStateKey(sessionId, turnKey)) ?? {
+		(await ctx.sessionManager.reduceHistory(latestStopStates)).get(stopStateKey(sessionId, turnKey)) ?? {
 			count: 0,
 			sessionId,
 			turnKey,

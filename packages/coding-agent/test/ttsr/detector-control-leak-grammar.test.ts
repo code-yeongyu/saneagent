@@ -20,22 +20,15 @@ function normalRun(token: string, count: number) {
 }
 
 describe("structural grammar acceptance", () => {
-	it("CTRL name at maximum length 32 is valid and fires", () => {
-		const name = `a${"b".repeat(31)}`;
-		const token = ctrl(name);
+	it.each([
+		["CTRL name at maximum length 32", ctrl(`a${"b".repeat(31)}`), `ctrl:a${"b".repeat(31)}`],
+		["SGML tokenizer special token (longest known name)", sgml("start_of_image"), "sgml:start_of_image"],
+		["BRACKET name at maximum length 16", bracket(`A${"B".repeat(15)}`), `bracket:A${"B".repeat(15)}`],
+		["BRACKET name at minimum length 2", bracket("AB"), "bracket:AB"],
+		["name with underscores and digits after the first letter", ctrl("a_1b_2"), "ctrl:a_1b_2"],
+	])("%s is valid and fires", (_name, token, tokenId) => {
 		expectLeakMatchEverywhere(normalRun(token, 4), {
-			tokenId: `ctrl:${name}`,
-			occurrences: 4,
-			context: "normal",
-			anomalyStartOffset: PLAIN_PROSE_PREFIX.length + 1,
-		});
-	});
-
-	it("SGML tokenizer special token (longest known name) fires", () => {
-		const name = "start_of_image";
-		const token = sgml(name);
-		expectLeakMatchEverywhere(normalRun(token, 4), {
-			tokenId: `sgml:${name}`,
+			tokenId,
 			occurrences: 4,
 			context: "normal",
 			anomalyStartOffset: PLAIN_PROSE_PREFIX.length + 1,
@@ -45,77 +38,20 @@ describe("structural grammar acceptance", () => {
 	it("SGML name that is not a tokenizer special token is markup and stays silent (omo#10789)", () => {
 		expectNoLeakMatchEverywhere(normalRun(sgml(`a${"b".repeat(15)}`), 4));
 	});
-
-	it("BRACKET name at maximum length 16 is valid and fires", () => {
-		const name = `A${"B".repeat(15)}`;
-		const token = bracket(name);
-		expectLeakMatchEverywhere(normalRun(token, 4), {
-			tokenId: `bracket:${name}`,
-			occurrences: 4,
-			context: "normal",
-			anomalyStartOffset: PLAIN_PROSE_PREFIX.length + 1,
-		});
-	});
-
-	it("BRACKET name at minimum length 2 is valid and fires", () => {
-		const token = bracket("AB");
-		expectLeakMatchEverywhere(normalRun(token, 4), {
-			tokenId: "bracket:AB",
-			occurrences: 4,
-			context: "normal",
-			anomalyStartOffset: PLAIN_PROSE_PREFIX.length + 1,
-		});
-	});
-
-	it("underscores and digits after the first letter are valid in names", () => {
-		const token = ctrl("a_1b_2");
-		expectLeakMatchEverywhere(normalRun(token, 4), {
-			tokenId: "ctrl:a_1b_2",
-			occurrences: 4,
-			context: "normal",
-			anomalyStartOffset: PLAIN_PROSE_PREFIX.length + 1,
-		});
-	});
 });
 
 describe("structural grammar rejection", () => {
-	it("CTRL name of length 33 is rejected", () => {
-		const token = ctrl(`a${"b".repeat(32)}`);
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("SGML name of length 17 is rejected", () => {
-		const token = sgml(`a${"b".repeat(16)}`);
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("BRACKET name of length 17 is rejected", () => {
-		const token = bracket(`A${"B".repeat(16)}`);
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("BRACKET name of length 1 is rejected", () => {
-		const token = bracket("A");
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("digit-first CTRL name is rejected", () => {
-		const token = ctrl("1abc");
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("hyphen inside CTRL name is rejected", () => {
-		const token = ctrl("ab-cd");
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("dot inside SGML name is rejected", () => {
-		const token = sgml("ab.cd");
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
-	});
-
-	it("lowercase BRACKET name is rejected", () => {
-		const token = bracket("Sep");
+	it.each([
+		["CTRL name of length 33", ctrl(`a${"b".repeat(32)}`)],
+		["SGML name of length 17", sgml(`a${"b".repeat(16)}`)],
+		["BRACKET name of length 17", bracket(`A${"B".repeat(16)}`)],
+		["BRACKET name of length 1", bracket("A")],
+		["digit-first CTRL name", ctrl("1abc")],
+		["hyphen inside CTRL name", ctrl("ab-cd")],
+		["dot inside SGML name", sgml("ab.cd")],
+		["lowercase BRACKET name", bracket("Sep")],
+		["space after the opening angle", `${String.fromCharCode(60)} s${String.fromCharCode(62)}`],
+	])("%s is rejected", (_name, token) => {
 		expectNoLeakMatchEverywhere(normalRun(token, 5));
 	});
 
@@ -123,11 +59,6 @@ describe("structural grammar rejection", () => {
 		const tokens = [ctrl(""), sgml(""), sgml("/"), bracket("")];
 		const fixture = `${PLAIN_PROSE_PREFIX} ${joined(tokens.join(" "), 5, " ")}`;
 		expectNoLeakMatchEverywhere(runSplitMatrix(fixture, tokens));
-	});
-
-	it("space after the opening angle is rejected", () => {
-		const token = `${String.fromCharCode(60)} s${String.fromCharCode(62)}`;
-		expectNoLeakMatchEverywhere(normalRun(token, 5));
 	});
 
 	it("name matching is case-sensitive across occurrences", () => {

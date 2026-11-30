@@ -31,6 +31,22 @@ export interface ChallengeBudget {
 	readonly schedule: Schedule;
 }
 
+/**
+ * A pre-auth deadline that judges the client's lateness, not this process's (omo#15004). After a stall (a starved event
+ * loop on a loaded host) the runtime runs due timers before it reads the sockets, so a frame the client sent in time may
+ * still be unread when an ordinary timer fires. A fire later than half a window past its due time therefore grants the
+ * client a fresh window instead of expiring it; an on-time fire expires as before. The answer cancels the deadline.
+ */
+export function preAuthDeadline(onExpired: () => void, windowMs = SOCKET_HANDSHAKE_TIMEOUT_MS): () => void {
+	let timer: ReturnType<typeof setTimeout>;
+	const arm = (): void => {
+		const due = Date.now() + windowMs;
+		timer = setTimeout(() => (Date.now() - due > windowMs / 2 ? arm() : onExpired()), windowMs);
+	};
+	arm();
+	return () => clearTimeout(timer);
+}
+
 export function socketSecretPath(logicalPath: string): string {
 	if (logicalPath.toLowerCase().startsWith("\\\\.\\pipe\\")) {
 		throw new Error(
@@ -249,7 +265,7 @@ export function resolveSocketTransportAddress(
 export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthenticated: () => void): void {
 	let received = Buffer.alloc(0);
 	const finish = (): void => {
-		clearTimeout(timer);
+		cancelDeadline();
 		socket.off("data", onData);
 		socket.off("error", onError);
 	};
@@ -257,10 +273,10 @@ export function authenticateSocket(socket: Socket, secret: Uint8Array, onAuthent
 		finish();
 		socket.destroy();
 	};
-	const timer = setTimeout(() => {
+	const cancelDeadline = preAuthDeadline(() => {
 		finish();
 		socket.destroy();
-	}, SOCKET_HANDSHAKE_TIMEOUT_MS);
+	});
 	const onData = (chunk: Buffer): void => {
 		received = Buffer.concat([received, chunk]);
 		if (received.length < secret.length) return;

@@ -1,3 +1,210 @@
+## 2026-11-29 - CI runs the Windows suites on two shared-setup runners (senpi#7728, part of #7700)
+
+### What changed
+
+- `.github/workflows/ci.yml`: ten Windows-only jobs become two. `windows-combined` (no build) runs the former `hooks-trust-storage-windows`, `tui-mouse-windows`, `claude-executable-windows`, `bash-grandchild-console-windows` and `terminal-cross-os` suites. `windows-combined-build` runs the former `tool-child-windows`, `schedule-windows`, `compiled-extensions-windows`, `inspector-handoff` and `rpc-windows` suites after one `npm run build`, with RPC last. Each job checks out, sets up Node and Bun, and installs once. Every suite command, working directory, shell, env and executed check moves unchanged. Each former job keeps its own temp snapshot/check pair. Each suite step runs unless the install or its own snapshot failed or the run was cancelled, so one failing suite no longer skips the next. Each suite step's timeout is twice its slowest step time over the last 10 completed main CI runs of its former job, in whole minutes, with a 2-minute floor. Each job cap is the sum of its step caps plus 10 minutes (28 and 40). `socket-secret-native-windows` (Rust only) and `python-kernel-windows` (setup-python with a frozen bun install, no npm) keep their own runners. `webview-kernel` is unchanged. The `Check and test` fan-in and its summary list the new jobs.
+- `scripts/ci-platform-scope.mjs`: `PLATFORM_JOBS` names the two new jobs instead of the ten removed ones.
+
+### Why
+
+- Each former job spent 40-110 s of its 57-410 s in checkout, Node/Bun setup, `npm ci` and `npm run build` on a scarce hosted Windows runner (senpi#7700). `macos-combined` already combines the macOS legs this way (senpi#3130, #7192).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- MEDIUM: the Windows job blocks of `ci.yml` between `grep-native-contract` and `socket-secret-native-windows`, the removed `rpc-windows` through `bash-grandchild-console-windows` blocks before `webview-kernel`, the removed `terminal-cross-os` and `inspector-handoff` blocks at the end of the file, and the `check-and-test` needs list and summary.
+- LOW: `PLATFORM_JOBS` in `scripts/ci-platform-scope.mjs`.
+
+## 2026-11-29 - The process-mode kernel guards run in codemode-tests (senpi#7705, part of #7700)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `process-kernel` job is removed. `codemode-tests`, which already runs `test/js-process-kernel.test.ts` with the rest of the codemode package suite, now writes a JSON report next to the config's CI reporters. Its suite step is followed by the job's former guards: the orphaned kernel child check, and a process-mode check that requires at least 30 passing tests, no failures and no skips in `test/js-process-kernel.test.ts`. The crash-handling diagnostic step moves too. `macos-combined` keeps its macOS copy of the suite and guards.
+
+### Why
+
+- On Linux the file ran twice in every CI run, and the separate job was not in the `Check and test` fan-in, so its guards never gated a result (senpi#7700).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the `codemode-tests` steps in `ci.yml`, and the removed `process-kernel` block between `webview-kernel` and `python-kernel-windows`.
+
+## 2026-11-29 - CI drops Linux legs that re-ran suites other jobs already run (senpi#7704, part of #7700, fixes #6637)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `rpc-owner-lifetime` job is removed. Its five owner-lifetime, owner-review, child-exit, process-exit-compiler and legacy-drain regressions are plain coding-agent Vitest files with no Linux skip, so the `test-coding-agent` shards run them on Linux. `macos-combined` keeps running them on macOS, and they skip on Windows.
+- `.github/workflows/ci.yml`: `terminal-cross-os` and `inspector-handoff` run only on `windows-latest`, and only for a full run. Their Linux legs repeated the pty suite (`test-workspaces`) and coding-agent files that the shards already run. Like every other macOS/Windows-only job, both are in the `Check and test` fan-in. Before this change, nothing required their Windows result.
+- `scripts/ci-platform-scope.mjs`: `PLATFORM_JOBS` lists `terminal-cross-os` and `inspector-handoff`, so a non-full run may skip them.
+
+### Why
+
+- Each main CI run spent about 4.6 job-minutes, on three runners, on tests another gating job ran on the same OS with the same runtime (28 main runs measured, senpi#7700).
+
+### Why an extension could not handle it
+
+- This is CI configuration; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the `terminal-cross-os` and `inspector-handoff` job headers and the `check-and-test` needs list and summary in `ci.yml`; the end of `PLATFORM_JOBS` in `ci-platform-scope.mjs`.
+
+## 2026-11-27 - CI runs the equivalence recorder's leak guard (senpi#7550)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the senpi-qa harness unit-test step also runs `.agents/skills/senpi-qa/scripts/lib/equivalence-record-guard.test.mjs`.
+
+### Why
+
+- The fused-equivalence recorder now refuses a host or a golden that would put host-private text into a public golden (a project-rules block, a home path); its tests must run on every PR so the guard cannot silently stop working.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the `node --test` line of the senpi-qa harness unit-test step in `.github/workflows/ci.yml`.
+
+## 2026-11-26 - A manual publish-only run is refused while another publisher handles the tag (senpi#7469)
+
+### What changed
+
+- `.github/workflows/publish-npm.yml`: the release job of a manual publish-only run (`build_run_id` empty, not a dry run) first refuses, before checkout and before any publish, while a Build Binaries run for `v<version>` is queued or running, or while another publish-only run of the version (not a dry run, not this run) is running or has published it, naming those runs. When Build Binaries succeeded but its publish-only run failed, it refuses and names the recovery: `gh run rerun <that run> --failed`. A manual run stays available when Build Binaries itself failed. The run title carries the version and marks publish-only and dry runs (`run-name: Release <version>[ publish-only][ dry-run]`), which the guard and the draft cleanup read.
+- `.github/workflows/build-binaries.yml`: the run title carries the tag (`run-name: Build Binaries <tag or ref>`), so a dispatched recovery run, which runs on main, is still matched to its tag by the guard.
+
+### Why
+
+- Two publish-only runs of one tag raced in 2026.11.25, and the second run's finalize deleted the draft GitHub Release.
+
+### Why an extension could not handle it
+
+- This is a release workflow; no extension runs in it.
+
+### Expected merge conflict zones
+
+- LOW: the top of `publish-npm.yml` (the `run-name` line) and the first step of its release job; the top of `build-binaries.yml` (its new `run-name` line).
+
+## 2026-11-27 - CI runs the equivalence status-settings guard (senpi#7536)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the senpi-qa harness unit-test step also runs `.agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs`.
+
+### Why
+
+- The guard keeps every timer-driven codemode status setting off in the fused-equivalence cases (a per-second footer tick made E08's recorded event count depend on wall-clock time, senpi#7535); a guard CI never runs could not catch a new status setting.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the `node --test` line of the senpi-qa harness unit-test step in `.github/workflows/ci.yml`.
+
+## 2026-11-25 - The Windows compiled-extensions job installs no archive tool (senpi#7473)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `compiled-extensions-windows` job loses its `Install archive tool` step (`choco install zip` with four attempts), because `scripts/build-binaries.sh` now writes the Windows zip with the system bsdtar.
+
+### Why
+
+- The step made the job depend on the Chocolatey community feed. A slow feed (504 after about 3.3 min per attempt) used up the job's 6-minute limit on main at 58c99669b0, and retrying (senpi#3088, #3162) could not remove that dependency.
+
+### Why an extension could not handle it
+
+- This is the CI workflow. Extensions do not run in it.
+
+### Expected merge conflict zones
+
+- LOW: the steps of the `compiled-extensions-windows` job in `.github/workflows/ci.yml`.
+
+## 2026-11-21 - Pilot exact npm tree caching for Linux coding-agent CI (senpi#7193)
+
+### What changed
+
+- `.github/workflows/ci.yml`: use blobless checkout in the coding-agent build and shard jobs, and share an exact npm tree cache seeded by the build before it writes outputs.
+- `.github/actions/install-ci-npm-tree/action.yml`: key the tree on the Linux runner image, architecture, Node, npm, Bun, npm configuration, and lock/workspace manifests. Run `npm ci --ignore-scripts` on a miss.
+
+### Why
+
+- The build and its shards independently materialize the same npm dependency tree. Measure whether the transfer and restore cost less than the install they replace.
+
+### Why an extension could not handle it
+
+- Dependency setup and checkout are controlled by the repository's hosted CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the checkout and dependency install steps in the coding-agent build and test jobs in `.github/workflows/ci.yml`.
+
+## 2026-11-21 - CI job timeouts use measured runner duration (senpi#7191)
+
+### What changed
+
+- `.github/workflows/ci.yml`: set eligible job timeouts to twice the runner-duration p95 measured on 2026-11-21 across 51 CI runs, rounded up to whole minutes with a five-minute floor. Shared matrix caps use the slowest leg. Cap longer steps in `fused-equivalence`, `test-workspaces`, `webview-kernel`, and `process-kernel` at their new job limits.
+- `.github/workflows/ci.yml`: `grep-native-contract`, `socket-secret-native-windows`, and `test-scripts` are held at 30 minutes: cold-build duration not measured. Hold `macos-combined` at 99 minutes (sum of suite caps plus 10 minutes for setup), with its suite caps unchanged pending #7192. The two coding-agent jobs remain out of scope.
+
+### Why
+
+- `.github/workflows/ci.yml`: slow or hung jobs should fail promptly without timing out short jobs on ordinary runner hiccups.
+
+### Why an extension could not handle it
+
+- `.github/workflows/ci.yml`: GitHub Actions enforces the runner budget at the job level.
+
+### Expected merge conflict zones
+
+- `.github/workflows/ci.yml`: job-level timeout declarations and the four step caps aligned to them, excluding `build-coding-agent` and `test-coding-agent`.
+
+## 2026-11-21 - Balance coding-agent CI shards using recorded file timings (senpi#7183)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the build job freezes a plan from Vitest discovery and the latest verified timing cache. The ten shard jobs use exact planned file identities, or the existing Vitest hash split without usable timings. `Check and test` verifies the finished file reports against discovery and saves new timings only after a green default-branch push.
+
+### Why
+
+- `.github/workflows/ci.yml` used file-count sharding, leaving the aggregate gate waiting for whichever shard drew the most expensive files. Planning against measured file cost reduces that imbalance without changing the shard count, runners, or test scope.
+
+### Why an extension could not handle it
+
+- `.github/workflows/ci.yml` schedules and verifies hosted CI jobs before any product extension runs.
+
+### Expected merge conflict zones
+
+- `.github/workflows/ci.yml`: coding-agent build and test shard steps and the `Check and test` fan-in.
+
+## 2026-11-16 - Build Binaries no longer holds a runner while npm publishes (senpi#6851)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: the `publish-npm` job only dispatches `publish-npm.yml` (now with `-f build_run_id=<this run>`) and finds the run. The "Await publish-npm.yml completion" step is gone, and the timeout drops from 360 to 15 minutes. `report-smoke-failure-after-npm`, `publish-github-release` and `cleanup-draft-github-release` are replaced by one `finalize-release` job. It needs `build`, `smoke-test-binaries`, `stage-github-release` and `publish-npm`, runs `if: always()` unless it is a dry run or nothing was dispatched, uses the concurrency group `release-finalize-<tag>` (never cancelled), and runs `scripts/release-finalize.mjs`. It is now the only job with `issues: write`.
+- `.github/workflows/publish-npm.yml`: a new `build_run_id` input (default empty), and a new `finalize-github-release` job. The job needs `release` and runs only in a publish-only, non-dry run that names a Build Binaries run. It has job-level `actions: read`, `contents: write` and `issues: write` (so neither id-token nor the push token), shares the same concurrency group, and runs the same script.
+- `.github/agent/skills/release-publish/SKILL.md`: the publish watch, the recovery command and the post-release checklist describe the two finalize jobs.
+
+### Why
+
+- The awaiting job idled on a hosted runner for a median 12.9 min and up to 54.1 min per release (24 of Build Binaries' 26.7 Linux runner-minutes). Each half now finishes the release when it ends, so the ordering does not change: the GitHub Release is public only after the full smoke, staging and npm all succeeded. The failure handling does not change either: the smoke rollback issue and the draft cleanup still run.
+
+### Why an extension could not handle it
+
+- These are the repository's own release workflows.
+
+### Expected merge conflict zones
+
+- MEDIUM: the jobs after `stage-github-release` in `build-binaries.yml`. LOW: the `workflow_dispatch` inputs of `publish-npm.yml`.
+
 ## 2026-11-18 - CI installs APT packages from a .deb set cached per runner image (senpi#4552)
 
 ### What changed

@@ -35,9 +35,9 @@ it("consumes a queued wake into a new turn before sealing root work", async () =
 	);
 
 	// Then custody records the consuming run and only its idle settles the work.
-	const records = h.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === "work-custody");
+	const records = (await h.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "work-custody",
+	);
 	expect(records).toContainEqual(
 		expect.objectContaining({
 			data: expect.objectContaining({
@@ -127,7 +127,7 @@ it("acknowledges a steer in the existing run without needing another agent_start
 
 		// Then the same consuming run owns the result until one final seal.
 		expect(h.events.filter((event) => event.type === "agent_start")).toHaveLength(1);
-		expect(h.sessionManager.getEntries()).toContainEqual(
+		expect(await h.sessionManager.getEntries()).toContainEqual(
 			expect.objectContaining({
 				type: "custom",
 				customType: "work-custody",

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { spawnWithPrivateFds } from "../../private-fd-spawn.ts";
 import { randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
+import { keepPreviousDaemonLog } from "./host-daemon-log.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { type DaemonPidFile, readProcessStartTime, waitForStartTime } from "../../utils/process-identity.ts";
 import { generationPaths, type HostDaemonPaths } from "./host-daemon-paths.ts";
@@ -31,6 +32,7 @@ import { clearStartupIntent, settleStartupIntent, writeStartupIntent } from "./h
 import { finalizeFailedStart } from "./host-startup-finalizer.ts";
 import { beginStartupAttempt, driveStartupToReady, exitMessage, type StartupAttempt } from "./host-startup-run.ts";
 import { initialHostEnvironment } from "./host-spawn-environment.ts";
+import { placeHostLaunch } from "./host-unit-placement.ts";
 import { hostLaunchProfile } from "./protocol-identity.ts";
 import { ensureSocketSecret, socketSecretPath } from "./socket-transport.ts";
 import { relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
@@ -75,8 +77,11 @@ export async function startHost(
 		instanceId,
 	});
 	await writeHostOwner(generationPaths(paths, instanceId).dir, lifetimeOwner);
-	// A stranded generation is still writing its diagnostics here; only a fresh endpoint starts over.
+	// A stranded generation is still writing its diagnostics here; only a fresh endpoint starts over, after keeping the
+	// log it starts over from (#4769).
+	const notKept = generation === 0 ? await keepPreviousDaemonLog(paths) : undefined;
 	const stderr = await open(paths.stderrLog, generation === 0 ? "w" : "a", 0o600);
+	if (notKept !== undefined) await stderr.write(`${notKept}\n`);
 	let pidFile: DaemonPidFile | undefined;
 	let child: ReturnType<typeof spawn> | undefined;
 	let exitedEarly: ChildExit | undefined;
@@ -120,19 +125,21 @@ export async function startHost(
 				? ["ignore", "ignore", stderr.fd, "pipe"]
 				: ["ignore", "ignore", stderr.fd];
 		const stdio = attempt.stdio(base);
-		child = spawnWithPrivateFds(spawn, launch.command, [...launch.args], {
+		const env = {
+			...initialHostEnvironment({
+				agentDir: options.agentDir,
+				env: options.env,
+				paths,
+				instanceId,
+				generation,
+			}),
+			...attempt.env,
+		};
+		const placed = await placeHostLaunch(launch, instanceId, env);
+		child = spawnWithPrivateFds(spawn, placed.command, [...placed.args], {
 			detached: true,
 			windowsHide: true,
-			env: {
-				...initialHostEnvironment({
-					agentDir: options.agentDir,
-					env: options.env,
-					paths,
-					instanceId,
-					generation,
-				}),
-				...attempt.env,
-			},
+			env,
 			stdio,
 		});
 		if (options.presenterBootstrap)

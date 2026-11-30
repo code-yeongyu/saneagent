@@ -14,10 +14,13 @@
  * session file is gone is dropped, never retried.
  */
 import { createHash } from "node:crypto";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
+import { isTelemetryConsent, type TelemetryConsent } from "../../core/telemetry-consent.ts";
 import { existsSync, renameSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SessionRetryFallbackProfile } from "../../core/agent-session-runtime.ts";
+import { type SessionPersona, sessionPersonaError } from "../../core/session-persona.ts";
 import type { BrowserEngine } from "../../core/browser-engine.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import { parsePermissionPresetName } from "../../core/extensions/builtin/permission-system/cli.ts";
@@ -60,8 +63,12 @@ export interface HandoverParkedEntry {
 	readonly contextOverlay?: SessionContextOverlay;
 	readonly autoTitle?: boolean;
 	readonly retryFallback?: SessionRetryFallbackProfile;
+	/** The session's instructions and tool policy (omo#13057): a successor never reopens it with a wider tool surface. */
+	readonly persona?: SessionPersona;
 	/** The session's own caller env (senpi#4381); it follows the session, never the generation's process. */
 	readonly sessionEnv?: SessionEnv;
+	/** The standing telemetry answer of the session's callers (senpi#7446); a reopen never grants by losing it. */
+	readonly telemetryConsent?: TelemetryConsent;
 	/**
 	 * The host instance that wrote the park. Its own reopen watch skips it: the park is for the NEXT
 	 * generation, and a host reopening what it just idle-parked races the client's reopen (senpi#3485).
@@ -94,7 +101,7 @@ function enqueueMutation(mutation: () => Promise<void>): Promise<void> {
 	return next;
 }
 
-function isEntry(value: unknown): value is HandoverParkedEntry {
+export function isHandoverParkedEntry(value: unknown): value is HandoverParkedEntry {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const record = value as Record<string, unknown>;
 	return (
@@ -116,7 +123,9 @@ function isEntry(value: unknown): value is HandoverParkedEntry {
 		(record.contextOverlay === undefined || !("refusal" in applyContextPatch(undefined, record.contextOverlay))) &&
 		sessionAutoTitleError(record.autoTitle) === undefined &&
 		sessionRetryFallbackError(record.retryFallback) === undefined &&
+		sessionPersonaError(record.persona) === undefined &&
 		sessionEnvShapeError(record.sessionEnv) === undefined &&
+		(record.telemetryConsent === undefined || isTelemetryConsent(record.telemetryConsent)) &&
 		(record.model === undefined ||
 			(typeof record.model === "object" &&
 				record.model !== null &&
@@ -149,7 +158,7 @@ export async function readHandoverParkedSessions(daemonDir: string): Promise<rea
 		const file = join(recordDir(daemonDir), name);
 		try {
 			const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-			if (isEntry(parsed)) entries.push(parsed);
+			if (isHandoverParkedEntry(parsed)) entries.push(parsed);
 			// A well-formed JSON value that fails the shape check is not corrupt: it may be an entry a
 			// different-version generation wrote (a rollback handover). Leave it alone.
 		} catch (cause) {
@@ -186,13 +195,13 @@ export function clearInheritedParkedSession(
 				(text) => JSON.parse(text),
 				() => undefined,
 			);
-			if (isEntry(recorded) && recorded.parkedBy === holder) return;
+			if (isHandoverParkedEntry(recorded) && recorded.parkedBy === holder) return;
 		}
 		await rm(file, { force: true });
 	});
 }
 
 export function dropHandoverParkedSessionIfFileGone(daemonDir: string, sessionPath: string): Promise<void> {
-	if (existsSync(sessionPath)) return Promise.resolve();
+	if (automountTriggerPathSync(sessionPath) === undefined && existsSync(sessionPath)) return Promise.resolve();
 	return clearHandoverParkedSession(daemonDir, sessionPath);
 }

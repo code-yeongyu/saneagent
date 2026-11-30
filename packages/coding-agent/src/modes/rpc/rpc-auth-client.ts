@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import { join } from "node:path";
 import { getAgentDir } from "../../config.ts";
 import { ORIGIN_HOST_INSTANCE_FIELD, originHostInstance } from "./host-observe-request.ts";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.ts";
@@ -19,6 +20,8 @@ import { SOCKET_HANDSHAKE_TIMEOUT_MS } from "./socket-transport.ts";
 export interface RpcKeyOptions {
 	/** Credential lookup only; never selects the session's configuration profile. */
 	readonly keyRoot?: string;
+	/** Generation-private routes must prove this exact launch; legacy grace is not a route credential. */
+	readonly expectedLaunchId?: string;
 }
 
 const keyRoots = new AsyncLocalStorage<string>();
@@ -64,6 +67,7 @@ export async function connectAuthenticatedRpcSocket(
 				first,
 				rpcKeyRoot(options),
 				Math.max(1, deadline - Date.now()),
+				options.expectedLaunchId,
 			);
 			socket.off("error", ignoreLateError);
 			return { socket, protocol };
@@ -90,6 +94,7 @@ async function authenticate(
 	first: Readonly<Record<string, unknown>>,
 	root: string,
 	timeoutMs: number,
+	expectedLaunchId?: string,
 ): Promise<Readonly<Record<string, unknown>>> {
 	let pending:
 		| {
@@ -154,6 +159,8 @@ async function authenticate(
 		const nonce = randomBytes(32).toString("hex");
 		const response = await exchange({ ...first, auth: { client_nonce: nonce } });
 		const data = authRecord(response.data);
+		if (expectedLaunchId !== undefined && authRecord(data?.auth)?.launch_id !== expectedLaunchId)
+			throw new RpcEndpointAuthError("host_identity_unproven", path);
 		if (data?.auth === undefined) return response;
 		const auth = authRecord(data.auth);
 		if (
@@ -165,12 +172,12 @@ async function authenticate(
 			throw new RpcEndpointAuthError("host_identity_unproven", path);
 		const record = await readRpcKeyRecord(root, auth.launch_id);
 		if (socket.destroyed) throw new Error(`RPC authentication timed out on ${path}`);
-		if (record === undefined) {
-			process.stderr.write(
-				`senpi rpc client: no key record for launch ${auth.launch_id} under ${root}; continuing unauthenticated (refused from the next release; set SENPI_RPC_KEY_ROOT to the host's agent dir)\n`,
+		// A host that challenges proves itself only through its launch's key record; without one it stays unproven (omo#15197).
+		if (record === undefined)
+			throw new RpcEndpointAuthError(
+				"host_identity_unproven",
+				`${path}: no key record ${join(root, "rpc", "keys", auth.launch_id)}; set SENPI_RPC_KEY_ROOT to the host's agent dir`,
 			);
-			return response;
-		}
 		// readRpcKeyRecord validates this field at the file boundary.
 		if (typeof record.key !== "string") throw new RpcEndpointAuthError("unsafe_key_record", root);
 		const key = Buffer.from(record.key, "hex");

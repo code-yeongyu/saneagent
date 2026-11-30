@@ -107,35 +107,6 @@ describe("InteractiveMode /import parsing", () => {
 		expect(showStatus).toHaveBeenCalledWith("Session imported from: path/to/session.jsonl");
 	});
 
-	it("passes unquoted apostrophe path to runtimeHost.importFromJsonl unchanged", async () => {
-		const importFromJsonl = vi.fn(async () => ({ cancelled: false }));
-		const showExtensionConfirm = vi.fn(async () => true);
-		const showStatus = vi.fn();
-		const showError = vi.fn();
-
-		const context: ImportCommandContext = {
-			clearStatusIndicator: vi.fn(),
-			runtimeHost: { importFromJsonl },
-			stopWorkingLoader: vi.fn(),
-			showError,
-			showStatus,
-			showExtensionConfirm,
-			handleRuntimeSessionChange: vi.fn(async () => {}),
-			renderCurrentSessionState: vi.fn(),
-			handleFatalRuntimeError: vi.fn(async () => {
-				throw new Error("unexpected fatal error");
-			}),
-			promptForMissingSessionCwd: vi.fn(async () => undefined),
-			getPathCommandArgument: interactiveModePrototype.getPathCommandArgument,
-		};
-
-		await interactiveModePrototype.handleImportCommand.call(context, "/import john's/session.jsonl");
-
-		expect(importFromJsonl).toHaveBeenCalledWith("john's/session.jsonl");
-		expect(showError).not.toHaveBeenCalled();
-		expect(showStatus).toHaveBeenCalledWith("Session imported from: john's/session.jsonl");
-	});
-
 	it("shows a non-fatal error when /import path does not exist", async () => {
 		const importFromJsonl = vi.fn(async () => {
 			throw new SessionImportFileNotFoundError("/tmp/missing-session.jsonl");

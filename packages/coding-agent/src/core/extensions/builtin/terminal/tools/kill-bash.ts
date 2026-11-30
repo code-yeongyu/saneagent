@@ -9,7 +9,7 @@ import {
 	textResult,
 } from "./context.ts";
 
-export const killBashSchema = Type.Object({
+const killBashSchema = Type.Object({
 	bash_id: Type.Optional(Type.String({ description: "Session id to tree-kill." })),
 	all: Type.Optional(Type.Boolean({ description: "Tree-kill every live background session." })),
 });

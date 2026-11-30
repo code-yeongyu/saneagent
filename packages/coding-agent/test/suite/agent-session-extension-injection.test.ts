@@ -75,7 +75,7 @@ async function createCompactionGatedHarness(gate: { reject: boolean }): Promise<
 		usage: createUsage(100),
 	};
 	harness.sessionManager.appendMessage(overflowAssistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	return harness;
 }
 

@@ -14,7 +14,7 @@ import {
 	rpcProofMatches,
 } from "./rpc-auth-proof.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
-import { type ChallengeBudget, SOCKET_HANDSHAKE_TIMEOUT_MS } from "./socket-transport.ts";
+import { type ChallengeBudget, preAuthDeadline } from "./socket-transport.ts";
 
 const PREAUTH_BYTES = 8 * 1024;
 
@@ -22,7 +22,7 @@ const PREAUTH_BYTES = 8 * 1024;
 export class PublicRpcConnection {
 	readonly input = new PassThrough();
 	private readonly raw = new PassThrough();
-	private readonly timer: ReturnType<typeof setTimeout>;
+	private readonly cancelDeadline: () => void;
 	private bytes = 0;
 	private active = false;
 	private failed = false;
@@ -60,10 +60,10 @@ export class PublicRpcConnection {
 		// Enforcing: a client that has not proven the key by the deadline is dropped. Grace: a silent or slow legacy client
 		// (a passive observer) is served as before, with its one deprecation line; a challenge in flight is left to
 		// finish, so its `authenticate` still reaches this filter instead of the router.
-		this.timer = setTimeout(() => {
+		this.cancelDeadline = preAuthDeadline(() => {
 			if (this.requireToken) this.drop("pre-auth deadline");
 			else if (!this.active && !this.failed && this.challenge === undefined) this.grace();
-		}, SOCKET_HANDSHAKE_TIMEOUT_MS);
+		});
 		const detach = attachJsonlLineReader(this.raw, (line) => this.line(line), {
 			maxLineLength: MAX_RPC_LINE_CHARACTERS,
 			onOversizedLine: () => (this.active ? socket.destroy() : this.drop("first frame over the line limit")),
@@ -71,13 +71,16 @@ export class PublicRpcConnection {
 		socket.on("error", () => socket.destroy());
 		socket.once("close", () => {
 			if (!this.active && !this.failed && !this.requireToken && !this.first) this.grace();
-			clearTimeout(this.timer);
+			this.cancelDeadline();
 			this.cancelBudget?.();
 			detach();
 			this.raw.destroy();
 			this.input.end();
 		});
 		socket.once("end", () => this.raw.end());
+		// The peer's FIN ends the released input once its last line (flushed by the reader above) is in it, so the
+		// connection's owner sees the end of input while it can still answer: it ends the socket itself (omo#14725).
+		this.raw.once("end", () => this.input.end());
 		this.input.on("drain", () => socket.resume());
 		socket.on("data", (chunk: Buffer) => {
 			// Feed a coalesced chunk one LF segment at a time: proof verification can remove
@@ -123,12 +126,16 @@ export class PublicRpcConnection {
 		input.on("data", (chunk: Buffer) => {
 			if (!stream.push(chunk)) input.pause();
 		});
-		// Released frames already queued when the peer goes away are still delivered, then the view closes.
+		// Released frames already queued when the peer goes away are still delivered, then the view closes. After a FIN
+		// with the socket still open, the view only ends its readable side: its owner still writes the replies it owes.
 		input.once("end", () => {
 			stream.push(null);
-			stream.destroy();
+			if (this.socket.destroyed) stream.destroy();
 		});
-		if (input.readableEnded) stream.destroy();
+		this.socket.once("close", () => {
+			if (input.readableEnded) stream.destroy();
+		});
+		if (input.readableEnded && this.socket.destroyed) stream.destroy();
 		return stream;
 	}
 
@@ -184,7 +191,7 @@ export class PublicRpcConnection {
 					return;
 				}
 				this.active = true;
-				clearTimeout(this.timer);
+				this.cancelDeadline();
 				this.socket.write(
 					serializeJsonLine({ id: request.id, type: "response", command: "authenticate", success: true }),
 				);
@@ -207,7 +214,7 @@ export class PublicRpcConnection {
 
 	private grace(): void {
 		this.active = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		process.stderr.write(
 			`senpi rpc host: served a client that did not prove the endpoint key on ${this.endpoint.endpoint} (deprecated, refused from the next release; see docs/rpc.md#authentication)\n`,
 		);
@@ -223,7 +230,7 @@ export class PublicRpcConnection {
 	private drop(reason: string): void {
 		if (this.failed) return;
 		this.failed = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		this.logDrop(reason);
 		this.socket.destroy();
 	}
@@ -240,7 +247,7 @@ export class PublicRpcConnection {
 
 	private end(reason: string, refusal: Readonly<Record<string, unknown>>): void {
 		this.failed = true;
-		clearTimeout(this.timer);
+		this.cancelDeadline();
 		this.cancelBudget?.();
 		this.logDrop(reason);
 		this.socket.end(serializeJsonLine(refusal), () => this.socket.destroy());

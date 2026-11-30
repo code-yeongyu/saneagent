@@ -23,12 +23,19 @@
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { isHostCrash, readHostCrashRecords } from "./host-crash-record.ts";
 import { type EndpointKind, hostDaemonDirectoryPaths } from "./host-daemon-paths.ts";
-import { type EndpointLiveness, endpointProbeTimeoutMs, judgeEndpointLiveness } from "./host-endpoint-liveness.ts";
+import {
+	answeredInstance,
+	type EndpointLiveness,
+	endpointProbeTimeoutMs,
+	judgeEndpointLiveness,
+} from "./host-endpoint-liveness.ts";
 import { type HostEndpointEntry, type HostEndpointIdentitySource, listHostEndpoints } from "./host-endpoints.ts";
 import { readGenerationRows } from "./host-generations.ts";
+import { withHostUnits } from "./host-unit-placement.ts";
 import { judgeStaleEngine, type StaleEngineOptions } from "./host-stale-engine.ts";
 import { type HostStatusReport, probeHostStatus } from "./host-status.ts";
 import { type HostSessionRow, readClaimRows } from "./host-status-rows.ts";
+import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 
 /** Who serves a `tui` endpoint: the terminal process (as recorded) and the session it holds, when it answered. */
 export interface TuiEndpointOwner {
@@ -74,7 +81,12 @@ interface StatusAllOptions {
  * budget, so hung hosts cost about one budget per STATUS_ALL_MAX_IN_FLIGHT rather than one each; rows
  * keep the enumeration order (sorted by directory name).
  */
-export async function readAllHostStatus(options: StatusAllOptions): Promise<readonly HostEndpointStatus[]> {
+/** Its probes prove each endpoint's host from the agent dir's key root, as ensureHost does (omo#15197). */
+export function readAllHostStatus(options: StatusAllOptions): Promise<readonly HostEndpointStatus[]> {
+	return withRpcKeyRoot(rpcKeyRoot({}, options.agentDir), () => readAllHostStatusInKeyRoot(options));
+}
+
+async function readAllHostStatusInKeyRoot(options: StatusAllOptions): Promise<readonly HostEndpointStatus[]> {
 	const endpoints = await listHostEndpoints(options.agentDir);
 	const read = options._test?.readEndpoint ?? ((endpoint: HostEndpointEntry) => endpointStatus(endpoint, options));
 	const rows: HostEndpointStatus[] = new Array(endpoints.length);
@@ -102,9 +114,10 @@ async function endpointStatus(endpoint: HostEndpointEntry, options: StatusAllOpt
 		{ socket: endpoint.socket, agentDir: options.agentDir, includeWorkers: options.includeWorkers },
 		{ prune: false, timeoutMs: endpointProbeTimeoutMs(endpoint.endpoint_kind, options.timeoutMs) },
 	);
+	// A host that answered but could not be proven is alive, never `dead`; it named no instance anyone could trust.
 	const verdict = await judgeEndpointLiveness(
 		paths,
-		answered === undefined ? undefined : (answered.instanceId ?? null),
+		report.refusal !== null ? null : answered === undefined ? undefined : answeredInstance(answered),
 	);
 	const owner = endpoint.endpoint_kind === "tui" ? tuiOwner(report, listing) : null;
 	const stale =
@@ -136,14 +149,17 @@ function livenessFields(verdict: EndpointLiveness): Pick<HostEndpointStatus, "al
 
 async function unaddressableStatus(dir: string): Promise<Omit<HostStatusReport, "socket">> {
 	const paths = hostDaemonDirectoryPaths(dir);
-	const generations = await readGenerationRows(paths, { includeDead: true });
+	const generations = await withHostUnits(await readGenerationRows(paths, { includeDead: true }));
 	const claims = await readClaimRows(paths, generations);
 	// Without the socket no generation can be proven to serve it, so nothing is elected or offered as a candidate.
 	const current = generations.find((generation) => generation.current);
 	return {
 		reachable: false,
+		refusal: null,
 		lifecycle: null,
+		unresponsive: null,
 		pid: null,
+		pid_source: "none",
 		processStartTime: null,
 		instanceId: null,
 		generation: null,

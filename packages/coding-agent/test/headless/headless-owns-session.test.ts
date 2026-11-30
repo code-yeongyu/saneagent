@@ -21,7 +21,7 @@ describe("headless engine owns its sessions", () => {
 
 			rig.releaseTurn();
 			await reservationStep("headless-turn-finished", turn);
-			expect(SessionManager.open(file).getEntries()).toContainEqual(
+			expect(await SessionManager.open(file).getEntries()).toContainEqual(
 				expect.objectContaining({ type: "custom", customType: OWNED_TURN_ENTRY }),
 			);
 			expect(await rig.openSession("b", file)).toBe(sessionId);
@@ -57,9 +57,9 @@ describe("headless engine owns its sessions", () => {
 		for (const kind of ["headless", "client-owned"] as const) {
 			const rig = await startHostRig(kind, { now: () => now, emptyExitMs: 1_000, onEmptyExit: exits[kind] });
 			try {
-				rig.core.router.sweepIdleSessions();
+				void rig.core.router.sweepIdleSessions();
 				now += 2_000;
-				rig.core.router.sweepIdleSessions();
+				void rig.core.router.sweepIdleSessions();
 			} finally {
 				await rig.dispose();
 			}

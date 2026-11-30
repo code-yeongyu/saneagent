@@ -10,9 +10,9 @@
  */
 
 /** Minimum `sleep` seconds for a non-loop command to count as a wait. */
-export const SLEEP_WAIT_THRESHOLD_SECONDS = 10;
+const SLEEP_WAIT_THRESHOLD_SECONDS = 10;
 /** Minimum per-iteration `sleep` seconds for a polling loop to count as a wait. */
-export const SLEEP_WAIT_LOOP_THRESHOLD_SECONDS = 2;
+const SLEEP_WAIT_LOOP_THRESHOLD_SECONDS = 2;
 
 export type SleepWaitRule = "R1" | "R2" | "R3" | "R4";
 

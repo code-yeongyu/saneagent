@@ -41,7 +41,7 @@ const trimBlank = (lines) => {
 };
 
 /** Groups a changelog block's bullets by `### Section`; returns reasons for anything else. */
-export function changelogBullets(body) {
+function changelogBullets(body) {
 	const sections = new Map();
 	const reasons = [];
 	let current;
@@ -108,7 +108,7 @@ export function parseFragment(content) {
 }
 
 /** Prepends tracker entries above the first `## ` heading (trackers are newest-first). */
-export function insertTrackerEntries(log, entries) {
+function insertTrackerEntries(log, entries) {
 	const text = entries.join("\n\n");
 	const lines = log.split("\n");
 	const first = lines.findIndex((line) => line.startsWith("## "));
@@ -118,7 +118,7 @@ export function insertTrackerEntries(log, entries) {
 }
 
 /** Appends bullets at the end of their `### Section` under `## [Unreleased]`, creating it in order. */
-export function insertChangelogBullets(log, sections) {
+function insertChangelogBullets(log, sections) {
 	const lines = log.split("\n");
 	const start = lines.findIndex((line) => line.trim() === "## [Unreleased]");
 	if (start < 0) throw new Error("no ## [Unreleased] section");

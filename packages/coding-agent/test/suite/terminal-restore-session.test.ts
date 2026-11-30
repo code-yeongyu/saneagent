@@ -7,10 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import { registerTerminalExtension } from "../../src/core/extensions/builtin/terminal/extension.ts";
-import { acquireTerminalLease, currentLeaseToken } from "../../src/core/extensions/builtin/terminal/manifest-lease.ts";
+import {
+	acquireTerminalLease,
+	currentLeaseToken,
+	type LeaseRecord,
+} from "../../src/core/extensions/builtin/terminal/manifest-lease.ts";
 import { processBootAtMs } from "../../src/core/extensions/builtin/terminal/process-identity.ts";
 import { readProcessStartMs } from "../../src/core/extensions/builtin/terminal/process-start-probe.ts";
-import { RESTORE_DIGEST_CUSTOM_TYPE } from "../../src/core/extensions/builtin/terminal/restore-digest.ts";
+import {
+	RESTORE_DIGEST_CUSTOM_TYPE,
+	UNATTENDED_RESTORE_REMINDER,
+} from "../../src/core/extensions/builtin/terminal/restore-digest.ts";
 import {
 	restoreSessionTestHooks,
 	whenRestoreDecided,
@@ -216,9 +223,9 @@ describe.runIf(process.platform !== "win32")("terminal restore session: lease, k
 				pid,
 				startedAtMs: Date.now(),
 				acquiredAtMs: Date.now(),
-				bootAtMs: processBootAtMs(),
+				bootAtMs: await processBootAtMs(),
 				processStartedAtMs: options.forgeStart ? realStart - 3_600_000 : realStart,
-			}),
+			} satisfies Required<LeaseRecord>),
 		);
 		return child;
 	}
@@ -256,6 +263,35 @@ describe.runIf(process.platform !== "win32")("terminal restore session: lease, k
 			expect.objectContaining({ monitorId, outcome: "restored", orphan: { pid: oldPid, action: "killed" } }),
 		]);
 		expect(isAlive(oldPid)).toBe(false);
+	});
+
+	it("(k) a background job alive after a crash wakes the next process with a turn told to report and wait (senpi#7689)", async () => {
+		const first = await start("startup");
+		const started = await first.tools.get("bash")?.execute("job", { command: "sleep 300", run_in_background: true });
+		expect(started?.isError, firstText(started)).toBeFalsy();
+		const saved = JSON.parse(readFileSync(manifestPath(), "utf8")) as {
+			backgroundSessions: Array<{ id: string; runtime?: { pid: number } }>;
+		};
+		const jobPid = saved.backgroundSessions[0]?.runtime?.pid ?? 0;
+		expect(isAlive(jobPid)).toBe(true);
+		live = live.filter((generation) => generation !== first);
+		const dead = spawn("true", { stdio: "ignore" });
+		await exited(dead);
+		const lease = JSON.parse(readFileSync(leasePath(), "utf8")) as Record<string, unknown>;
+		writeFileSync(leasePath(), JSON.stringify({ ...lease, pid: dead.pid, token: "crashed-process-token" }));
+
+		try {
+			const second = await start("startup");
+			await whenRestoreDecided(sessionId);
+			const [digest] = digests(second);
+			const details = digest?.message.details as { backgroundSessions?: unknown[] } | undefined;
+			expect(details?.backgroundSessions).toEqual([expect.objectContaining({ outcome: "running", pid: jobPid })]);
+			expect(digest?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
+			expect(digest?.message.content.endsWith(`\n\n${UNATTENDED_RESTORE_REMINDER}`)).toBe(true);
+			expect(second.notices.some((notice) => notice.includes(UNATTENDED_RESTORE_REMINDER))).toBe(false);
+		} finally {
+			if (isAlive(jobPid)) process.kill(jobPid, "SIGKILL");
+		}
 	});
 
 	it("(a2) two crashes in a row still leave exactly one watcher: the restore records the new process", async () => {
