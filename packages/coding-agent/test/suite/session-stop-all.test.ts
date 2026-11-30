@@ -4,6 +4,8 @@ import goalExtension from "../../src/core/extensions/builtin/goal/index.ts";
 import { createGoal, readGoal } from "../../src/core/extensions/builtin/goal/store.ts";
 import { goalStoreRef } from "../../src/core/extensions/builtin/goal/store-ref.ts";
 import stopExtension from "../../src/core/extensions/builtin/stop/index.ts";
+import { connectSessionLiveness, type SessionLiveness } from "../../src/core/extensions/builtin/session-liveness/connect.ts";
+import sessionLivenessExtension from "../../src/core/extensions/builtin/session-liveness/index.ts";
 import registerTerminalExtension from "../../src/core/extensions/builtin/terminal/index.ts";
 import { whenRestoreDecided } from "../../src/core/extensions/builtin/terminal/restore-session.ts";
 import { emitSessionShutdownEvent } from "../../src/core/extensions/runner.ts";
@@ -23,8 +25,19 @@ function childOwner(stopped: string[]): ExtensionFactory {
 	};
 }
 
+/** The liveness fold the todo widget draws from (senpi#1146), captured as the widget connects to it. */
+const liveness = new Map<string, SessionLiveness>();
+const livenessProbe: ExtensionFactory = (pi) => {
+	pi.on("session_start", (_event, ctx) => {
+		const handle = connectSessionLiveness(pi.events);
+		if (handle !== undefined) liveness.set(ctx.sessionManager.getSessionId(), handle);
+	});
+};
+
 function extensions(stopped: string[]) {
 	return [
+		{ factory: sessionLivenessExtension, path: "<builtin:session-liveness>" },
+		{ factory: livenessProbe, path: "<test:liveness-probe>" },
 		{ factory: registerTerminalExtension, path: "<builtin:terminal>" },
 		{ factory: goalExtension, path: "<builtin:goal>" },
 		{ factory: stopExtension, path: "<builtin:stop>" },
@@ -125,6 +138,52 @@ describe("session stop (oh-my-openagent#14390)", () => {
 
 		const second = await restart(stopped, first);
 		expect(await heldAfterReopen(second)).toEqual({ goalStatus: null, restoredSessions: 0 });
+	});
+
+	it("a person's /stop all typed mid-turn ends that turn before stopping, so the turn cannot arm work again", async () => {
+		const first = await open([]);
+		await createGoal(goalStoreRef(first.sessionManager, first.tempDir), "Ship the release, then stop");
+		first.setResponses([
+			fauxAssistantMessage([fauxToolCall("bash", { command: "sleep 120" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("monitor", { description: "re-armed", command: "sleep 120" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("Done."),
+		]);
+		const toolRunning = new Promise<void>((resolve) => {
+			const unsubscribe = first.session.subscribe((event) => {
+				if (event.type !== "tool_execution_start" || event.toolName !== "bash") return;
+				unsubscribe();
+				resolve();
+			});
+		});
+		const turn = first.session.prompt("Ship the release, then stop.");
+		await toolRunning;
+
+		await first.session.prompt("/stop all");
+		await turn;
+
+		expect(first.session.isStreaming).toBe(false);
+		expect(first.getPendingResponseCount()).toBe(2);
+		expect(await readGoal(goalStoreRef(first.sessionManager, first.tempDir))).toBeNull();
+		const killed = await first.session.executeTool("kill_bash", { all: true });
+		expect(killed.content).toEqual([{ type: "text", text: "Killed 0 session(s)." }]);
+	});
+
+	it("after a stop the todo widget's liveness reads not working: no bounded watch is left to keep it active", async () => {
+		const first = await open([]);
+		const watch = await first.session.executeTool("monitor", {
+			description: "ci watch",
+			command: "sleep 120",
+			timeout_ms: 600_000,
+		});
+		expect(watch.isError).toBeFalsy();
+		const fold = liveness.get(first.sessionManager.getSessionId());
+		expect(fold?.working()).toBe(true);
+
+		await modelStops(first);
+
+		expect(fold?.working()).toBe(false);
 	});
 
 	it("is idempotent: a second stop with nothing armed reports nothing and fails nothing", async () => {
