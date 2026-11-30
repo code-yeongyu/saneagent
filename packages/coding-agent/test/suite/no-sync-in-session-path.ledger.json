@@ -47,6 +47,13 @@
 		},
 		{
 			"file": "src/core/auth-storage.ts",
+			"api": "lstatSync",
+			"symbol": "isLinkedSignInStoreSync",
+			"count": 1,
+			"note": "one lstat of auth.json inside the sync `withLock` write, which already reads and renames the file synchronously; refuses a store linked from another agent dir before the rename would replace the link with a copy of that account's sign-in (senpi#7815). Goes async with the sync withLock follow-up."
+		},
+		{
+			"file": "src/core/auth-storage.ts",
 			"api": "writeFileSync",
 			"symbol": "backupAuthFile",
 			"count": 1,
@@ -268,13 +275,6 @@
 			"symbol": "loadThemeJson",
 			"count": 2,
 			"note": "one theme JSON file (KB-scale)"
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"api": "writeFileSync",
-			"symbol": "writeImage",
-			"count": 1,
-			"note": "one tool-result image (at most 20 MiB) written before the placeholder naming it is emitted; the publish-after-write contract needs the file to exist first, and a re-emitted image is memoized so it is written once"
 		},
 		{
 			"file": "src/utils/bundled-bun.ts",

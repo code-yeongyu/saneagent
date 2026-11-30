@@ -33,7 +33,17 @@ import {
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { realmRegistry } from "@earendil-works/pi-realm-registry";
 import { readFile } from "fs/promises";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "fs";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "path";
 import lockfile from "proper-lockfile";
@@ -236,6 +246,15 @@ export interface AuthStorageBackend extends Pick<CredentialStore, "withRefreshLo
 	): Promise<T>;
 }
 
+/** The sync twin of `isLinkedSignInStore` for the sync lock path, which already reads and writes synchronously. */
+function isLinkedSignInStoreSync(authPath: string): boolean {
+	try {
+		return lstatSync(authPath).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
 export class FileAuthStorageBackend implements AuthStorageBackend {
 	private authPath: string;
 
@@ -319,6 +338,9 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
 			const { result, next } = fn(current);
 			if (next !== undefined) {
+				// A store linked from another agent dir is never written: the rename would replace the link with a copy of
+				// another account's sign-in (senpi#7815). The async paths check the same before their lock.
+				if (isLinkedSignInStoreSync(this.authPath)) throw new LinkedSignInError(this.authPath);
 				this.writeAuthFile(next);
 			}
 			return result;
