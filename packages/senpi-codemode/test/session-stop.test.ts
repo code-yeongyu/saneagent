@@ -112,7 +112,7 @@ describe("codemode session stop (oh-my-openagent#14390)", () => {
 		});
 		expect(kernel.interrupts).toEqual(["Session stopped; detached eval cell cancelled"]);
 		const after = await tool.execute("list-after", { action: "list" }, undefined, undefined, ctx);
-		expect(after.details.cells ?? []).toEqual([]);
+		expect(after.details.cells).toMatchObject([{ cellId: "fanout", state: "cancelled" }]);
 		// Shutdown flushes every queued notice: a cell the stop cancelled must have queued none.
 		await pi.emit("session_shutdown", {}, ctx);
 		expect(pi.messages).toEqual([]);
