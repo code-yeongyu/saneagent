@@ -10,7 +10,7 @@ import { beginAuthorization } from "../../src/core/extensions/builtin/mcp/auth/o
 import { McpRefreshManager } from "../../src/core/extensions/builtin/mcp/auth/oauth-refresh.ts";
 import { agentDir, cleanups, followAuthorize, idp, makeHarness } from "./fixtures/oauth-headless-harness.ts";
 
-// Regression: senpi#ISSUE. Every connect that meets a 401 without a token runs the SDK authorization start, which
+// Regression: senpi#7827. Every connect that meets a 401 without a token runs the SDK authorization start, which
 // saves a fresh PKCE verifier. The verifier lived in the one record all sessions share, so a connect from any other
 // session (or a reconnect in this one) between the authorize request and the code exchange replaced the verifier the
 // code was bound to, and the exchange failed as "authorization code was rejected or expired". The fixture runs in
@@ -34,7 +34,7 @@ async function strictHarness(oauth?: { callbackPort: number }) {
 	return { fixture, ...harness };
 }
 
-describe("an OAuth sign-in redeems its code with the verifier and client it authorized with (senpi#ISSUE)", () => {
+describe("an OAuth sign-in redeems its code with the verifier and client it authorized with (senpi#7827)", () => {
 	it("/mcp auth completes when another connect starts an authorization while the user approves", async () => {
 		// Given: a background connect already registered the port-0 placeholder client.
 		const { fixture, deps, store } = await strictHarness();
