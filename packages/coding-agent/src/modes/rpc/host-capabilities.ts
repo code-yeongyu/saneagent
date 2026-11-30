@@ -10,6 +10,7 @@ import {
 } from "../../core/extensions/builtin/permission-system/config.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	ATTENDED_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
@@ -129,6 +130,7 @@ export function multiSessionHostCapabilities(options: {
 			FIND_SESSION_CAPABILITY,
 			STEER_WHEN_IDLE_CAPABILITY,
 			CONTINUE_FROM_LEAF_CAPABILITY,
+			ABORT_KEEP_QUEUED_CAPABILITY,
 			EVAL_CELLS_CAPABILITY,
 			AUTH_KEY_VERIFY_CAPABILITY,
 			PROVIDER_ACCOUNT_TEST_CAPABILITY,

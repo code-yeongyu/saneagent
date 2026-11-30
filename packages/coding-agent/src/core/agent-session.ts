@@ -9607,14 +9607,19 @@ export class AgentSession {
 	/**
 	 * Abort current operation and wait for agent to become idle.
 	 */
-	async abort(options?: { readonly cause?: AgentAbortCause }): Promise<void> {
+	async abort(options?: { readonly cause?: AgentAbortCause; readonly keepQueued?: boolean }): Promise<void> {
 		// The first named cause wins until the `agent_end` it explains is emitted (or a new run starts):
 		// a plain abort racing a replacement's teardown never erases the replacement's cause.
 		if (options?.cause !== undefined && this._abortCause === undefined) this._abortCause = options.cause;
-		await this._abortWithProvenance();
+		await this._abortWithProvenance(options?.keepQueued === true);
 	}
 
-	private async _abortWithProvenance(): Promise<void> {
+	/**
+	 * `keepQueued`: the input queued behind the run this abort ends, and not yet delivered to it, starts the next turn
+	 * once the session is idle, from the same queue entries (nothing is re-sent, so nothing runs twice). An abort that
+	 * ends no run, or a session a Stop or run hold pauses, leaves the queue waiting as a plain abort does.
+	 */
+	private async _abortWithProvenance(keepQueued = false): Promise<void> {
 		// Streaming aborts are carried by agent_end provenance; only gaps need session_abort.
 		const wasMidRun = this.isStreaming && this._retryAbortController === undefined;
 		const hadRetryBackoff = this._retryAbortController !== undefined;
@@ -9633,7 +9638,11 @@ export class AgentSession {
 		if (hasPendingTriggerTurnAdmission) this._recordUserAbort();
 		if (this._isBeforeSettle) this._abortDuringBeforeSettle = true;
 		await this._abortActiveAgentAndRetry("user");
-		const releaseStranded = () => this._releaseQueuedDeliveries(this._queuedDeliveryTickets(), "aborted");
+		const resumesQueue = keepQueued && (wasMidRun || hadRetryBackoff);
+		const releaseStranded = () => {
+			if (resumesQueue && this._canRunKeptQueue()) this._runKeptQueue();
+			else this._releaseQueuedDeliveries(this._queuedDeliveryTickets(), "aborted");
+		};
 		if (this.isIdle) releaseStranded();
 		else
 			this.waitForIdle().then(releaseStranded, (error: unknown) => {
@@ -9656,6 +9665,26 @@ export class AgentSession {
 		} catch {
 			// Extension runner may be torn down during RPC close — best-effort.
 		}
+	}
+
+	private _canRunKeptQueue(): boolean {
+		return (
+			!this.isStreaming &&
+			!this._isAgentRunActive &&
+			!this.automaticInputHoldLive() &&
+			!this._lifecycleBinding.controller.requiresHumanContinuation &&
+			this.agent.hasQueuedMessages()
+		);
+	}
+
+	/** The kept queue starts a run with a prompt's run bookkeeping (`_promptAgent`), from the queue entries themselves. */
+	private _runKeptQueue(): void {
+		this._lifecycleBinding.prepareRun();
+		this.externalAdmission.beginTurn();
+		this._queuedInputAges.noteRunStarted();
+		this._isAgentRunActive = true;
+		this._deadlineTracker.arm();
+		this._drainJoinedInput();
 	}
 
 	async waitForIdle(): Promise<void> {

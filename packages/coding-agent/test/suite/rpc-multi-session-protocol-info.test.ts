@@ -44,6 +44,7 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
 					"eval_cells",
 					"auth_key_verify",
 					"provider_account_test",

@@ -113,8 +113,18 @@ export type RpcSessionCommand =
 			graceMs?: number;
 			/** `stop` is a user Stop: the session is paused until human input or resume_session (senpi#3811). */
 			intent?: "stop" | "abort";
+			/** Input queued behind the ended run and not yet delivered to it starts the next turn (capability `abort_keep_queued`). */
+			keepQueued?: boolean;
 	  }
-	| { id?: string; type: "interrupt"; turnId?: string; intent?: "stop" | "abort"; background?: "stop" }
+	| {
+			id?: string;
+			type: "interrupt";
+			turnId?: string;
+			intent?: "stop" | "abort";
+			background?: "stop";
+			/** As on `abort`; refused with `intent: "stop"`. */
+			keepQueued?: boolean;
+	  }
 	/** Human input held for a paused session, delivered when it resumes; idempotent by inputId (senpi#3811). */
 	| {
 			id?: string;
