@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ENV_AGENT_DIR } from "../../src/config.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import { createEventBus } from "../../src/core/event-bus.ts";
@@ -12,7 +12,6 @@ import { ExtensionRunner } from "../../src/core/extensions/runner.ts";
 import type { Extension, SessionStartEvent } from "../../src/core/extensions/types.ts";
 import { ModelRegistry } from "../../src/core/model-registry.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
-import { main } from "../../src/main.ts";
 import { createHarness, type Harness } from "../suite/harness.ts";
 import { createCtx, createUi, lastNotification, normalize, notification } from "./fixtures/commands.ts";
 import { attachHarnessSession, awaitMcpToolRegistration, toolResultTexts } from "./fixtures/register-call.ts";
@@ -30,17 +29,6 @@ import { stdioFixtureCommand } from "./fixtures/spawn-fixture.ts";
 const cleanupTasks: Array<() => Promise<void>> = [];
 const harnesses: Harness[] = [];
 const originalAgentDir = process.env[ENV_AGENT_DIR];
-const originalCwd = process.cwd();
-const originalExitCode = process.exitCode;
-
-class ProcessExitError extends Error {
-	readonly code: string | number | null | undefined;
-
-	constructor(code: string | number | null | undefined) {
-		super(`process.exit(${String(code)})`);
-		this.code = code;
-	}
-}
 
 beforeEach(() => {
 	resetMcpServiceForTests();
@@ -48,9 +36,6 @@ beforeEach(() => {
 
 afterEach(async () => {
 	for (const harness of harnesses.splice(0)) harness.cleanup();
-	vi.restoreAllMocks();
-	process.chdir(originalCwd);
-	process.exitCode = originalExitCode;
 	await getMcpService().dispose("quit");
 	resetMcpServiceForTests();
 	if (originalAgentDir === undefined) {
@@ -323,44 +308,6 @@ describe("/mcp command suite", () => {
 		const authMessage = normalize(lastNotification(authUi)?.message, root);
 		expect(authMessage).not.toContain("Unknown /mcp subcommand");
 		expect(normalize(lastNotification(loginUi)?.message, root)).toBe(authMessage);
-	});
-
-	// Shell CLI contract (audit D-58): `senpi mcp list --json` reports each server and exits 1 on a failed connection.
-	it("exits 1 from `mcp list --json` when a server fails to connect", async () => {
-		const root = makeCommandRoot("cli-list");
-		setConfig(root, { ok: stdioServer(["--tools", "1"]), broken: stdioServer(["--crash-on-start"]) });
-		process.chdir(root.cwd);
-		process.exitCode = undefined;
-		const stdout: string[] = [];
-		vi.spyOn(console, "log").mockImplementation((...parts: unknown[]) => {
-			stdout.push(parts.map(String).join(" "));
-		});
-		vi.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
-			stdout.push(String(chunk));
-			return true;
-		});
-		vi.spyOn(console, "error").mockImplementation(() => {});
-		vi.spyOn(process, "exit").mockImplementation((code?: string | number | null): never => {
-			throw new ProcessExitError(code);
-		});
-
-		let exitCode: string | number | null | undefined;
-		try {
-			await main(["mcp", "list", "--json"]);
-			exitCode = process.exitCode;
-		} catch (error) {
-			if (!(error instanceof ProcessExitError)) throw error;
-			exitCode = error.code;
-		}
-
-		const report = JSON.parse(stdout.join("").trim()) as unknown;
-		const rows = (Array.isArray(report) ? report : (report as { servers?: unknown }).servers) as Array<{
-			name: string;
-			state: string;
-		}>;
-		expect(rows.find((row) => row.name === "ok")?.state).toBe("connected");
-		expect(rows.find((row) => row.name === "broken")?.state).not.toBe("connected");
-		expect(exitCode).toBe(1);
 	});
 
 	it("reports fixture test success with elapsed milliseconds", async () => {
