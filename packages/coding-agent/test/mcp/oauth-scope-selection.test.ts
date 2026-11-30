@@ -12,8 +12,9 @@ afterEach(async () => {
 
 describe("/mcp auth-start requests the challenge's scope first (D-05)", () => {
 	it.each([
-		["the challenge scope", ["--challenge-scope=files:read", "--prm-scopes=a,b"], "files:read"],
-		["scopes_supported without a challenge scope", ["--prm-scopes=a,b"], "a b"],
+		// `--as-scopes=mcp`: the authorization server offers no offline_access, so only D-05's order is under test.
+		["the challenge scope", ["--challenge-scope=files:read", "--prm-scopes=a,b", "--as-scopes=mcp"], "files:read"],
+		["scopes_supported without a challenge scope", ["--prm-scopes=a,b", "--as-scopes=mcp"], "a b"],
 		["no scope parameter with neither", [], null],
 	])("#then the authorization URL carries %s", async (_case, flags, expected) => {
 		const fixture = await idp(flags);
@@ -22,5 +23,40 @@ describe("/mcp auth-start requests the challenge's scope first (D-05)", () => {
 		const url = new URL(await runAuthStart(deps));
 
 		expect(url.searchParams.get("scope")).toBe(expected);
+	});
+});
+
+// D-09, D-10 (batch B rows of the same table): configured scopes are always requested, and offline_access is added
+// where the authorization server offers it (MCP spec 2026-07-28 Refresh Tokens, MAY).
+describe("/mcp auth-start requests configured scopes and offline_access (D-09, D-10)", () => {
+	it.each([
+		["configured scopes instead of scopes_supported", ["--prm-scopes=a", "--as-scopes=mcp"], ["b"], "b"],
+		[
+			"configured scopes joined with the challenge scope",
+			["--challenge-scope=c", "--prm-scopes=a", "--as-scopes=mcp"],
+			["b"],
+			"c b",
+		],
+		[
+			"offline_access where the authorization server lists it",
+			["--prm-scopes=mcp", "--as-scopes=openid,offline_access"],
+			undefined,
+			"mcp offline_access",
+		],
+		["no offline_access where it is not listed", ["--prm-scopes=mcp", "--as-scopes=openid"], undefined, "mcp"],
+		[
+			"no scope and no offline_access with nothing to request",
+			["--as-scopes=openid,offline_access"],
+			undefined,
+			null,
+		],
+	])("#then the authorization URL carries %s", async (_case, flags, scopes, expected) => {
+		const fixture = await idp(flags);
+		const { deps } = makeHarness(await agentDir(), fixture.mcpUrl, scopes === undefined ? {} : { oauth: { scopes } });
+
+		const url = new URL(await runAuthStart(deps));
+
+		expect(url.searchParams.get("scope")).toBe(expected);
+		expect(url.searchParams.get("prompt")).toBe(expected?.includes("offline_access") ? "consent" : null);
 	});
 });
