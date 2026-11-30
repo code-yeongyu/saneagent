@@ -22,11 +22,16 @@ const discoverySchema = z
 		resultType: z.literal("complete"),
 		supportedVersions: z.array(z.string()),
 		capabilities: z.record(z.string(), z.unknown()),
+		// serverInfo is a server-side SHOULD: absent is fine, present but malformed is not.
 		_meta: z
 			.object({
-				"io.modelcontextprotocol/serverInfo": z.object({ name: z.string(), version: z.string() }).passthrough(),
+				"io.modelcontextprotocol/serverInfo": z
+					.object({ name: z.string(), version: z.string() })
+					.passthrough()
+					.optional(),
 			})
-			.passthrough(),
+			.passthrough()
+			.optional(),
 		instructions: z.string().optional(),
 		ttlMs: z.number().nonnegative().optional(),
 		cacheScope: z.string().optional(),

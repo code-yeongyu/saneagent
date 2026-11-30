@@ -69,6 +69,10 @@ async function handle(
 		refreshGate = undefined;
 		return writeReply(res, { status: 200 });
 	}
+	if (path === "/__access/revoke") {
+		state.revokeAccessTokens();
+		return writeReply(res, { status: 200 });
+	}
 	if (path.startsWith("/.well-known/oauth-protected-resource"))
 		return writeReply(res, state.protectedResourceMetadata(url.searchParams.get("resource") ?? undefined));
 	if (path.startsWith("/.well-known/oauth-authorization-server")) {

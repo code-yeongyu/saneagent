@@ -132,7 +132,13 @@ them from the notification text. Every hold that pauses the session emits `sessi
 (a second Stop, a re-armed hold), so the last `pauseSeq` a client saw is always the one `resume_session`
 accepts as `expectedSeq`. The release that ends the pause emits
 `session_resumed { cause: "input" | "resume_session", pauseSeq, at }` once; a run fence alone pauses nothing and
-emits neither.
+emits neither. A parent's newer pause raises a child's inherited hold in place: its `pauseSeq` rises and the hold's
+`data` changes, but neither event is emitted, since the session never stopped being held (senpi#3944).
+A held itemized batch emits one `session_notice` per item, each carrying the `noticeCount` after its own item (the
+count its stored notice shows), so a consumer reading the count per event sees it rise through the batch.
+A held extension command leaves custody when a release starts and runs then: if that release is abandoned (its input
+never reached admission) or a newer Stop overtakes it, the command is not restored and does not run again on a later
+release. A held command runs at most once (senpi#3944).
 The ordinary extension UI `notify` event shows the paused count and Resume
 instruction too. Attachment lifecycle extension events remain distinct from
 these engine pause events: attachment never releases any ledger hold.
@@ -933,6 +939,26 @@ record whose path still overflows the stack outside the writer is refused as bef
 and the session keeps running.
 A worker session sends a record deeper than 1,024 levels to the host as JSON text, so the host's structured-clone
 reader (which stops near 4,000 levels on Node) never drops it.
+
+A host-level command whose handler fails unexpectedly is answered too (senpi#6483). On the multi-session host such
+a request used to get no response at all: the failure went to the host's stderr and the caller waited out its own
+timeout. The caller now receives, for the same `id`,
+
+```json
+{"id":"<request id>","type":"response","command":"<command>","success":false,"error":"internal_error","errorCode":"internal_error","errorData":{"detail":"<cause>"}}
+```
+
+and the connection keeps answering later requests. A failure that carries a refusal code of its own (a session
+registry refusal) is answered with that code, as a session-scoped command already answers it. The host still reports
+the failure on stderr, as `senpi rpc connection <id> failed: <cause>` (or `senpi rpc stdio request failed: <cause>`).
+`internal_error` is a refusal like any other: a client that does not know the code reads `success: false`.
+
+A request gets one answer. The host answers a handler's failure only when no answer under the request's `id` was
+queued for that connection while its line was handled: a control answer (a compact `open_session` that fails after it
+was accepted ends with its own refusal, which carries its `admissionId`) or a `close_session` reply. A reply that a
+compact `open_session` or `subscribe_sessions` hands to its admission baseline is written later by the connection and
+is not seen that way; for it the one answer rests on the handler returning right after it hands the reply over
+(senpi#6561). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
 
 #### get_recovery_page
 
@@ -2163,6 +2189,8 @@ directory can never read each other's state:
   <sha256(canonical socket)[:16]>/             0700
     endpoint.json                              { layout: 2, registry_version: 1, endpoint_kind, socket,
                                                  created_at } - durable identity
+    tui-session.json                          { id, path, name, cwd, pid, processStartTime } - the
+                                                 session a `tui` endpoint holds (registration record)
     host.pid                                   POINTER: { layout, instance_id, generation_dir, writer }
     settings.json                              what the supervisor reads at boot
     daemon.lock  stderr.log
@@ -2431,7 +2459,11 @@ which prints the bare socket path).
   terminal is reported `live_unresponsive` without stalling the listing. A `tui` endpoint is sent
   `get_protocol_info` and `list_sessions` only - the two commands both endpoint kinds answer - and its row
   carries `owner: { pid, cwd, session: { id, path, name } | null }`: the terminal's recorded pid and the one
-  session it lists (`cwd`/`session` are `null` when it did not answer). `owner` is `null` on a host row. A directory none of them names is still listed with
+  session it lists. When the terminal did not answer, the session record its registration wrote
+  (`tui-session.json`) names `cwd`/`session` instead - but only while its `pid` and `processStartTime`
+  match the endpoint's current generation, so a terminal reusing a socket path never inherits the
+  previous one's session; a directory without a matching record keeps `cwd`/`session` `null`.
+  `owner` is `null` on a host row. A directory none of them names is still listed with
   `socket: null` and `identity: "unknown"`, built from the directory alone - the ensure lock is keyed by a
   longer hash of the socket's transport address and cannot be rebuilt from the 16-hex name, so it can be
   shown but never addressed. Before layout 2 (no `layout.json`) the answer is `{ "endpoints": [] }`. Unlike
@@ -2486,7 +2518,11 @@ which prints the bare socket path).
   The library call `gcHostEndpoints(agentDir, { kinds: ["tui"] })` narrows a run to endpoints of those
   `endpoint_kind`s (a terminal reaping dead `tui` endpoints at its own startup): every other endpoint, and
   the legacy flat directory unless `rpc_host` is listed, is neither judged nor reported, and the ones it
-  judges face the same three-part evidence. `classifyEndpointLiveness(entry)` returns the `alive`/`reason`
+  judges face the same three-part evidence. The terminal's startup sweep and the budgeted pass also pass
+  `keepDeadNamingSessions`, which keeps a dead `tui` endpoint whose directory still names a session
+  (reported as `session_record`) - so a terminal that exited uncleanly keeps naming the session it held
+  for the clients that read it after the fact; an explicit `host gc` reclaims it on the same evidence.
+  `classifyEndpointLiveness(entry)` returns the `alive`/`reason`
   verdict above for one `listHostEndpoints` entry, probing it once under its kind's budget; it reads only.
 - `ensure`, `handoff` and `stop` never act on a terminal control endpoint: a `--socket` whose directory's
   `endpoint.json` says `endpoint_kind: "tui"`, or whose name is a terminal socket's (`t-<16hex>.sock`, which a
@@ -3408,11 +3444,13 @@ A replacement (`new_session`, `switch_session`, `fork`) responds as soon as the 
 
 #### Replacement identity event
 
-When `new_session`, `switch_session`, or `fork` swaps the live session - including replacements an extension drives, which a client never issued - every attached connection receives:
+When `new_session`, `switch_session`, `fork`, or `clone` swaps the live session - including replacements an extension drives, which a client never issued - every attached connection receives:
 
 ```json
-{ "type": "session_replaced", "durableSessionId": "…", "sessionFile": "…", "cwd": "…", "sessionName": "…" }
+{ "type": "session_replaced", "replacedSessionId": "old-id", "replacedSessionFile": "old-file", "durableSessionId": "new-id", "sessionFile": "new-file", "cwd": "…", "sessionName": "…" }
 ```
+
+Hosts advertising `session_replaced_origin` include the previous durable ID and, when present, its backing file. A client can follow only when `replacedSessionId` matches the session it was bound to. Older hosts omit these fields.
 
 The command response reports only `{ cancelled }`, so this event is the only push channel carrying the new identity. The identity is `durableSessionId`, never `sessionId`: top-level `sessionId` is reserved for the per-connection routing handle that multi-session hosts tag every record with, and that tag is applied last, so reusing the key would overwrite the identity the event exists to deliver. Classic mode emits the event untagged.
 
