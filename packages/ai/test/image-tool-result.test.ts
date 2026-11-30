@@ -17,6 +17,7 @@ import {
 	QWEN_TOKEN_PLAN_LIVE_TEST_FLAG,
 } from "./live-api-gates.ts";
 import { resolveApiKey } from "./oauth.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([
@@ -296,8 +297,8 @@ describe("Tool Results with Images", () => {
 		});
 	});
 
-	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral Provider (pixtral-12b)", () => {
-		const llm = getModel("mistral", "pixtral-12b");
+	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral Provider (image input)", () => {
+		const llm = catalogModel("mistral", "mistral-conversations", (model) => model.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 5, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);

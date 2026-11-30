@@ -7408,6 +7408,111 @@
 			],
 			"reason": "senpi#6618: the eval argument validator now recovers an enabled run language from quote and whitespace junk before inference, and the new contract pins recovery, omission and disabled-language validation. No prompt, schema, helper or invariant cell moves; the baseline is unchanged.",
 			"changes": []
+		},
+		"senpi#7790": {
+			"additions": [
+				"legacyContracts/test/config.test.ts/codemode settings uses every documented default when no settings file exists",
+				"legacyContracts/test/config.test.ts/codemode settings reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS",
+				"legacyContracts/test/config.test.ts/codemode settings reads runBudgetSeconds from the settings file, lets SENPI_CODEMODE_RUN_BUDGET_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_RUN_BUDGET_SECONDS",
+				"legacyContracts/test/config.test.ts/codemode settings reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS",
+				"legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes a final declaration without a trailing comment",
+				"legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes a final declaration with a trailing comment"
+			],
+			"reason": "senpi#7790: two test-audit trains (senpi#7741, senpi#7759) merged and deleted tests under packages/senpi-codemode/test without recording it in the gate, so codemode-gate failed on main from 63bf21d7eb on. No prompt cell, schema, invariant or helper changed. The baseline records the six merged contracts and drops the sixteen that no longer exist; each removal names what became of it under changes.",
+			"changes": [
+				{
+					"key": "legacyContracts/test/bun-skill-contribution.test.ts/bun skill assets ships English-only copy: no Hangul in SKILL.md or any reference",
+					"reason": "senpi#7759 (ff32f86ea9): deleted; it pinned the skill's prose, not a value the loader reads."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings uses taskTools defaults",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings uses statusEvents default true",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults hardLimitSeconds to the bash-parity kill deadline",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads hardLimitSeconds from the settings file",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings lets the environment override beat the settings file hard limit",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings ignores a non-positive or malformed hard limit environment value",
+					"reason": "senpi#7741 (a7cde88b80): folded into the hardLimitSeconds row of the settings table (\"reads hardLimitSeconds from the settings file, lets SENPI_CODEMODE_HARD_LIMIT_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_HARD_LIMIT_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults runBudgetSeconds to five minutes of own execution time",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads runBudgetSeconds from the settings file and lets the environment override it",
+					"reason": "senpi#7741 (a7cde88b80): folded into the runBudgetSeconds row of the settings table (\"reads runBudgetSeconds from the settings file, lets SENPI_CODEMODE_RUN_BUDGET_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_RUN_BUDGET_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings defaults foregroundWindowSeconds to the bash-parity 60s window",
+					"reason": "senpi#7741 (a7cde88b80): one of five single-default tests folded into \"uses every documented default when no settings file exists\", which asserts the whole default settings object (this value included) with no settings file."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings reads foregroundWindowSeconds from the settings file",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings lets the environment override beat the settings file foreground window",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/config.test.ts/codemode settings ignores a non-positive or malformed foreground window environment value",
+					"reason": "senpi#7741 (a7cde88b80): folded into the foregroundWindowSeconds row of the settings table (\"reads foregroundWindowSeconds from the settings file, lets SENPI_CODEMODE_FOREGROUND_SECONDS override it, and ignores a non-positive or malformed SENPI_CODEMODE_FOREGROUND_SECONDS\"), which keeps the file, override and malformed-value assertions."
+				},
+				{
+					"key": "legacyContracts/test/eval-tool-prompt-runtime.test.ts/createEvalTool prompt runtime line keeps the Bun line without a pointer when no skill is active",
+					"reason": "senpi#7759 (ff32f86ea9): deleted as a duplicate; prompt.test.ts owns the Bun-without-skill runtime line, and the remaining createEvalTool test keeps the runtime and skill-path pass-through."
+				},
+				{
+					"key": "legacyContracts/test/eval-tool-prompt-runtime.test.ts/createEvalTool prompt runtime line keeps the Node.js wording on a node kernel even when a skill path is supplied",
+					"reason": "senpi#7759 (ff32f86ea9): deleted as a duplicate; prompt.test.ts owns the Node.js wording case, and the remaining createEvalTool test keeps the runtime and skill-path pass-through."
+				},
+				{
+					"key": "legacyContracts/test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture echoes final declarations identically with and without trailing comments",
+					"reason": "senpi#7741 (39105ec19b): the one test that covered both snippets became two rows of the last-expression table (\"echoes a final declaration without a trailing comment\" and \"echoes a final declaration with a trailing comment\"), same inputs and assertion."
+				}
+			]
+		},
+		"senpi#7770": {
+			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/retire-offer.js",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that declines the offer when the next cell runs then it runs on the same kernel with no notice, and the window starts over",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an idle kernel that accepts the offer when the next cell runs then it runs on a fresh kernel whose result says it was restarted",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a cell submitted while an offer is open when the kernel declines then the cell runs once, on that kernel",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a cell submitted while an offer is open when the kernel accepts then the cell runs once, on the fresh kernel",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given a running cell, a queued cell or kernel tools when the window elapses then no offer is made",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given no idle-park setting when a kernel that can tell is wrapped then it is offered retirement after the default window and never closed blindly",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given no idle-park setting when a kernel that cannot tell is wrapped then the same kernel comes back and no timer is armed",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an explicit zero when a kernel that can tell is wrapped then the same kernel comes back and no timer is armed",
+				"legacyContracts/test/idle-parking-retire-offer.test.ts/IdleParkingKernel retire offers Given an explicit window when a kernel that cannot tell idles through it then it is closed and the next cell restarts it",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given no idle-park setting when a Python kernel idles past the default window then it is never parked",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given no idle-park setting when a JavaScript kernel with nothing alive idles for the default window then the next cell runs on a fresh kernel",
+				"legacyContracts/test/session-manager-idle-park.test.ts/session manager with idle park Given an idle-park setting of zero when a JavaScript kernel idles then it keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a kernel whose cells left nothing alive when it is offered retirement then it ends itself and is closed",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a server running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a timer running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell that left a child process running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (worker isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a kernel whose cells left nothing alive when it is offered retirement then it ends itself and is closed",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a server running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a timer running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell that left a child process running when the kernel is offered retirement then it declines and keeps its state",
+				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime"
+			],
+			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers. The new kernel module kernels/js/retire-offer.js (the kernel side of an offer) enters the first-kernel import set through worker-core.js."
 		}
 	}
 }

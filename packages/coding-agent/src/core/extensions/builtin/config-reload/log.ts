@@ -25,6 +25,7 @@ export type ConfigReloadLogEvent =
 	| "registration_rejected"
 	| "registration_rejection_suppressed"
 	| "watcher_error"
+	| "config_link_refused"
 	| "registration_added"
 	| "registration_removed";
 
@@ -43,6 +44,7 @@ export interface ConfigReloadLogDetails {
 	registration_rejected: { registrationId: string; errorCount: number };
 	registration_rejection_suppressed: { registrationId: string };
 	watcher_error: { path: string; message: string };
+	config_link_refused: { path: string; target: string; reason: string };
 	registration_added: { id: string };
 	registration_removed: { id: string };
 }

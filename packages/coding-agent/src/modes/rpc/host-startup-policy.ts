@@ -84,6 +84,12 @@ export type StartupOutcome =
 	| StartupTimeout
 	| { readonly kind: "failed"; readonly phase: StartupPhase; readonly cause: Error; readonly elapsedMs: number };
 
+/** One completed phase and when, in ms after spawn on the controller's own clock (senpi#7818). */
+export interface StartupMark {
+	readonly phase: StartupPhase;
+	readonly atMs: number;
+}
+
 export interface StartupController {
 	/** `ignored`: a replay of a completed phase; `rejected`: terminal, expired, or not the current phase. */
 	complete(phase: StartupPhase): "accepted" | "ignored" | "rejected";
@@ -93,6 +99,8 @@ export interface StartupController {
 	 */
 	declareOpaqueHost(): "accepted" | "rejected";
 	fail(cause: Error): void;
+	/** Every accepted phase completion so far, in order: where a start's time went. */
+	readonly timeline: readonly StartupMark[];
 	readonly terminal: StartupOutcome | undefined;
 	readonly phase: StartupPhase;
 	/** Milliseconds left before the current phase's deadline; 0 once terminal. */
@@ -120,6 +128,7 @@ export function startStartupController(options: {
 	let deadline = 0;
 	let timer: unknown;
 	let terminal: StartupOutcome | undefined;
+	const marks: StartupMark[] = [];
 	const listeners = new Set<() => void>();
 
 	const current = (): StartupPhase => path[Math.min(index, path.length - 1)] ?? "supervisor_bootstrap";
@@ -181,6 +190,7 @@ export function startStartupController(options: {
 			if (position >= 0 && position < index) return "ignored";
 			if (position !== index) return "rejected";
 			clock.cancel(timer);
+			marks.push({ phase, atMs: now - t0 });
 			index += 1;
 			if (index === path.length) settle({ kind: "ready", elapsedMs: now - t0 });
 			else enter(now);
@@ -197,6 +207,9 @@ export function startStartupController(options: {
 			const now = clock.now();
 			if (expiredAt(now)) return;
 			settle({ kind: "failed", phase: current(), cause, elapsedMs: now - t0 });
+		},
+		get timeline() {
+			return [...marks];
 		},
 		get terminal() {
 			return terminal;

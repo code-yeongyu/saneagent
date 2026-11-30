@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # senpi#7839: a hotfix/v<version> branch is pushed by the hotfix release route; its full matrix runs here after the
+    # publish, and platform-red.yml files an issue when it is red.
+    branches: [main, 'hotfix/v*']
   # No pull_request trigger: merges are decided on a local whole-suite receipt, so hosted PR CI runs only for a PR
   # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
   # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).
@@ -15,7 +17,10 @@ on:
 # the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
 # prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
+  # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
+  # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -35,6 +40,9 @@ jobs:
       contents: read
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
+      # run after it (senpi#7904). The heavy Linux jobs below run on every other event.
+      heavy: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,6 +121,8 @@ jobs:
   # the one CI run of this package's `test` script; test-workspaces does not list it.
   codemode-tests:
     name: codemode-tests
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -303,6 +313,8 @@ jobs:
   # building so that it contains only npm ci output, never generated files from a different revision.
   build-coding-agent:
     name: Build (coding-agent shards)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -486,6 +498,8 @@ jobs:
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1571,8 +1585,10 @@ jobs:
           node scripts/run-tests.mjs bun test scripts/node-bundle-smoke.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-cursor-exec.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-reinstall.test.ts
+          node scripts/run-tests.mjs bun test scripts/packed-global-default-extensions.test.ts
           node scripts/run-tests.mjs bun test scripts/bun-bundle-provider-coverage.test.ts
           node scripts/run-tests.mjs bun test scripts/compiled-provider-probe.test.ts
+          node scripts/run-tests.mjs bun test scripts/compiled-global-default-extensions.test.ts
 
       # The native grep probe tests load the senpi-grep addon. Build it once here, with the Rust
       # cache, and hand its path to both script-test steps; the test refuses to build it inside a
@@ -1684,7 +1700,7 @@ jobs:
         shell: bash
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}"
+        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}"
 
       # Default-branch caches are available to PR runs. Save only after all gates succeed, never from a PR.
       - name: Save verified coding-agent timings

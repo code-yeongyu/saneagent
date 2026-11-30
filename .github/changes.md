@@ -1,3 +1,23 @@
+## 2026-11-30 - Emergency hotfix route on the Release workflow (senpi#7839)
+
+### What changed
+
+- `.github/workflows/publish-npm.yml`: new inputs `hotfix_prs`, `hotfix_base`, `hotfix_reason`, `hotfix_incident`. The preflight job's new step "Admit the hotfix dispatch" refuses a hotfix unless the actor and triggering actor hold admin or maintain, a reason and an incident issue URL are set, and `sha`, `ci_basis_receipt` and `force_tests` are empty; publish-only refuses hotfix inputs. Preflight passes the admitted base and picks to the release job, which installs a checksum-pinned gitleaks and runs `release.mjs` in hotfix mode.
+- `.github/workflows/ci.yml`: also runs on pushes of `hotfix/v*` branches, the full matrix of a published hotfix.
+- `.github/workflows/platform-red.yml`: new `hotfix-report` job files or comments on one issue per hotfix version when its branch run is red; main's platform-red issue is untouched.
+
+### Why
+
+- A release certifies main's tip: it refused while any macOS/Windows job was red on main and waited for full CI, so an urgent fix to a broken published release could wait hours. A hotfix ships a release users already run plus PRs main already merged, and runs the matrix after the publish.
+
+### Why an extension could not handle it
+
+- Release automation lives in the workflows; npm trusted publishing is bound to `publish-npm.yml`, so the route must be inputs on that file.
+
+### Expected merge conflict zones
+
+- LOW: the `on.push.branches` line of `ci.yml`; the input list and preflight steps of `publish-npm.yml`.
+
 ## 2026-11-29 - CI runs the Windows suites on two shared-setup runners (senpi#7728, part of #7700)
 
 ### What changed

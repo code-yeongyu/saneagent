@@ -21,6 +21,8 @@ import { code, detail, error } from "./session-router-errors.ts";
 import { openSessionFolder } from "./open-session-folder.ts";
 import { invalidSpawnedBy, validatedOpenProfile } from "./session-router-open-profile.ts";
 import { holdOpenConnection, type OpenReplyAs, ownOpen, publishOpen, replyOpen } from "./session-router-open-result.ts";
+import { sweepDrain } from "./session-router-occupancy.ts";
+import { withParkedChoices } from "./session-router-parked-choices.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
 import { declareTelemetry } from "./session-router-telemetry.ts";
 import { liveToolMediaScope, toolMediaPersister } from "./tool-media-store.ts";
@@ -109,8 +111,12 @@ export async function open(
 		readonly routedSince?: number;
 	},
 ): Promise<RpcResponse | undefined> {
+	if (options?.defaults !== false) command = await withParkedChoices(host, command);
 	const validated = validatedOpenProfile(host, command, options);
 	if ("type" in validated) return validated;
+	// A conditional drain admits nothing more (senpi#6819); an ordinary drain still routes opens to the next generation (senpi#7098).
+	if (host.conditionalDrain) return error(command.id, "open_session", "host_draining");
+	host.opensInFlight++;
 	let opened: OpenRpcSession | undefined;
 	let retirement: Awaited<ReturnType<typeof admitRetirement>>;
 	const timer = startOpenTimer(`host-open:${command.id ?? "-"}`);
@@ -280,6 +286,8 @@ export async function open(
 		}
 		return error(command.id, "open_session", code(cause), detail(cause));
 	} finally {
+		host.opensInFlight--;
 		await retirement?.release();
+		if (host.draining) void sweepDrain(host);
 	}
 }

@@ -7,6 +7,7 @@ import { ModelConfig } from "../../../model-config.ts";
 import { parseSettingsJson, type Settings, SettingsManager, wasSelfWrite } from "../../../settings-manager.ts";
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "../../types.ts";
 import { type ActiveTarget, groupChangedPaths } from "./change-groups.ts";
+import { CONFIG_FILE_NAMES } from "./config-file-links.ts";
 import { isLoadableExtensionEntry, isScannableExtensionDirectory } from "./extension-watch-scope.ts";
 import { excludeGeneratedExtensionShims } from "./generated-shim-filter.ts";
 import { type ConfigReloadLogger, createConfigReloadLogger } from "./log.ts";
@@ -53,7 +54,6 @@ const VETO_RECHECK_FAST_ATTEMPTS = 5;
 const VETO_RECHECK_MAX_MS = 30_000;
 // A reload that only ever re-triggers itself from the post-reload comparison stops here (#2878).
 const MAX_HANDOFF_RELOADS = 3;
-const CONFIG_FILE_NAMES = ["settings.jsonc", "settings.json", "models.json", "keybindings.json"] as const;
 
 /**
  * The engine applies one predicate to both file gating and directory descent, so
@@ -365,6 +365,9 @@ function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExtensionO
 			}),
 			onError: bindSessionScopedCallback((error, path) => {
 				logger.error("watcher_error", { path, message: errorMessage(error) });
+			}),
+			onLinkRefused: bindSessionScopedCallback((path: string, target: string, reason: string) => {
+				logger.warn("config_link_refused", { path, target, reason });
 			}),
 		});
 		refreshSettingsContentSnapshots(settingsContents, agentDir, ctx.cwd);
@@ -741,7 +744,12 @@ function buildWatchTargets(options: {
 		return settings.watch.keybindings;
 	});
 	if (jsonAllowList.length > 0) {
-		addBuiltin("builtin-global-json", { kind: "dir", path: agentDir, allowList: jsonAllowList });
+		addBuiltin("builtin-global-json", {
+			kind: "dir",
+			path: agentDir,
+			allowList: jsonAllowList,
+			followConfigFileLinks: true,
+		});
 	}
 	if (settings.watch.prompts) {
 		addBuiltinDirectory("builtin-global-prompts", resolve(agentDir, "prompts"));

@@ -17,12 +17,6 @@ function findGlobalDefaultExtensionId(extensionPath: string, agentDir: string): 
 	);
 }
 
-/** The module a generated shim re-exports, when the file is exactly a generated shim and that module is gone. */
-export function deadGeneratedShimTarget(content: string): string | undefined {
-	const target = generatedShimTarget(content);
-	return target !== undefined && !existsSync(target) ? target : undefined;
-}
-
 /** Whether a shim target is the default's own builtin module in some installation, source or built. */
 export function namesBuiltin(target: string, id: GlobalDefaultExtensionId): boolean {
 	const builtin = join("core", "extensions", "builtin", id);
@@ -53,6 +47,8 @@ export function resolveGeneratedDefaultExtensionFactory(
 		return undefined;
 	}
 	if (target === undefined) return undefined;
-	if (!existsSync(target)) return skipDeadGeneratedShim;
-	return namesBuiltin(target, extensionId) ? globalDefaultExtensionFactories[extensionId] : undefined;
+	// The process's own builtin runs whether or not the named module exists on disk: a compiled binary and the
+	// bundle-only npm package carry the defaults in-process and ship no per-file builtin modules.
+	if (namesBuiltin(target, extensionId)) return globalDefaultExtensionFactories[extensionId];
+	return existsSync(target) ? undefined : skipDeadGeneratedShim;
 }

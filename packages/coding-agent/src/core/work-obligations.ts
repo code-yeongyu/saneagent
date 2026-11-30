@@ -1,5 +1,6 @@
 import type { DeliveryTicketId, ObligationKind, ObligationToken, WorkObligations } from "./session-lifecycle-types.ts";
 import { normalizeWaitItems, waitItemSignature } from "./lifecycle-wait-items.ts";
+import { EntryIdSet } from "./session-entry-id-set.ts";
 import type { SessionEntry } from "./session-manager.ts";
 import {
 	closedCustody,
@@ -53,7 +54,7 @@ export class SessionWorkObligations implements WorkObligations {
 	/** The id of the open record holding each ticket. */
 	private readonly openTickets = new Map<DeliveryTicketId, string>();
 	/** Tickets whose custody closed: all that admission and the ticket transitions read of a closed record. */
-	private readonly closedTickets = new Set<DeliveryTicketId>();
+	private readonly closedTickets: EntryIdSet;
 	private readonly unpersisted = new Map<string, WorkCustodyRecord>();
 	private readonly delivering = new Set<DeliveryTicketId>();
 	/** Engine delivery custody a send opened in this process and has not queued yet (senpi#6810). */
@@ -61,8 +62,10 @@ export class SessionWorkObligations implements WorkObligations {
 	private readonly publishedSources = new Set<string>();
 	private readonly store: CustodyStore;
 	/** `entries` is read here only: the restoration history is not kept for the session's life (senpi#7603). */
-	constructor(store: CustodyStore, entries: readonly SessionEntry[]) {
+	/** `closedTickets` holds the tickets the restoration history closed (senpi#7784); `entries` may close more. */
+	constructor(store: CustodyStore, entries: readonly SessionEntry[], closedTickets = new EntryIdSet()) {
 		this.store = store;
+		this.closedTickets = closedTickets;
 		for (const entry of entries) {
 			if (entry.type !== "custom" || entry.customType !== "work-custody") continue;
 			const record = readWorkCustody(entry.data);

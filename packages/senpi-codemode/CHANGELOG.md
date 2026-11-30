@@ -12,6 +12,70 @@
 
 ### Removed
 
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- An idle Python eval kernel no longer keeps exited children of dropped `Popen` handles as zombies ([#7347](https://github.com/code-yeongyu/senpi/pull/7347))
+
+### Removed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-2] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- An idle JavaScript eval kernel gives its memory back after 30 minutes by default, but only when nothing a cell started (a server, a timer, a child process, a socket) is still alive in it. A kernel holding such work stays, state intact. `memory.idleParkMinutes: 0` turns this off ([#7773](https://github.com/code-yeongyu/senpi/pull/7773), part of [#7770](https://github.com/code-yeongyu/senpi/issues/7770))
+
+### Fixed
+
+### Removed
+
+## [2026.11.29-4] - 2026-11-29
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.11.29-3] - 2026-11-29
 
 ### Breaking Changes

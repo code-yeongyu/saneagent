@@ -69,14 +69,14 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 		const { written, reopened } = session();
 
 		// when
-		const folded = await reopened.reduceHistory(lifecycleHistory);
+		const folded = (await reopened.reduceHistory(lifecycleHistory)).entries;
 
-		// then one lifecycle record, the newest, and one custody record per id in first-written order
+		// then one lifecycle record, the newest, and only the custody still open (senpi#7784): a closed record leaves the fold
 		expect(recordsOf(folded, "session-lifecycle").map((data) => data.seq)).toEqual([written.lastSeq]);
-		expect(custodyOf(folded)).toEqual(written.custody);
+		expect(custodyOf(folded)).toEqual(written.custody.filter(({ state }) => state === "open"));
 	});
 
-	it("replaces a folded record where it stands when a newer one is appended", async () => {
+	it("replaces a folded record when a newer one is appended, and drops custody that closes", async () => {
 		// given a fold already taken, which later appends extend
 		const { written, reopened } = session();
 		await reopened.reduceHistory(lifecycleHistory);
@@ -85,13 +85,11 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 		reopened.appendCustomEntry("session-lifecycle", lifecycleRecord(written.sessionId, written.lastSeq + 1));
 		reopened.appendCustomEntry("work-custody", custodyRecord(written.sessionId, "custody-open", "settled"));
 		reopened.appendCustomEntry("work-custody", custodyRecord(written.sessionId, "custody-3", "cancelled"));
-		const folded = await reopened.reduceHistory(lifecycleHistory);
+		const folded = (await reopened.reduceHistory(lifecycleHistory)).entries;
 
-		// then each took the place of the record it supersedes: the order is still that of the first records
+		// then the newer lifecycle record took the older one's place, and no custody is open any more
 		expect(recordsOf(folded, "session-lifecycle").map((data) => data.seq)).toEqual([written.lastSeq + 1]);
-		expect(custodyOf(folded)).toEqual(
-			written.custody.map(({ id }) => ({ id, state: id === "custody-3" ? "cancelled" : "settled" })),
-		);
+		expect(custodyOf(folded)).toEqual([]);
 	});
 
 	it("keeps another session's records apart, and the first of two records with the same seq", async () => {
@@ -105,7 +103,7 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 			...lifecycleRecord(written.sessionId, written.lastSeq),
 			since: "2027-01-01T00:00:00.000Z",
 		});
-		const folded = await reopened.reduceHistory(lifecycleHistory);
+		const folded = (await reopened.reduceHistory(lifecycleHistory)).entries;
 
 		// then
 		expect(recordsOf(folded, "session-lifecycle").map((data) => [data.sessionId, data.seq, data.since])).toEqual([
@@ -116,10 +114,7 @@ describe("#7596 lifecycle bookkeeping written before a compaction window", () =>
 			recordsOf(folded, "work-custody")
 				.filter((data) => data.id === "custody-open")
 				.map((data) => [data.sessionId, data.state]),
-		).toEqual([
-			[written.sessionId, "open"],
-			["another-session", "settled"],
-		]);
+		).toEqual([[written.sessionId, "open"]]);
 	});
 
 	it("is still read from the file by a full-history reader", async () => {

@@ -26,6 +26,7 @@ import type { LaunchProofSource } from "./delegated-connection.ts";
 import { parseClientCapabilities } from "./custom-capability.ts";
 import { ClientOccupancy } from "./host-client-occupancy.ts";
 import { HostCoreGate, type HostCoreHooks } from "./host-core-gate.ts";
+import { answerLine } from "./host-line-answer.ts";
 import { bindRegisteredEndpoint } from "./host-bare-endpoint-registration.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { ENDPOINT_OWNER_FENCE_CAPABILITY, GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
@@ -247,6 +248,20 @@ export function createHostCore(
 	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
+		conditionalDrain: (instanceId) => {
+			const decision = router.closeIdleDrainAdmission(instanceId);
+			switch (decision.action) {
+				case "drained":
+					machineOps.hold();
+					if (hooks.onConditionalDrain) hooks.onConditionalDrain();
+					else router.beginDrain();
+					return decision;
+				case "refuse":
+					return decision;
+				default:
+					throw new Error("Unknown conditional drain decision", { cause: decision satisfies never });
+			}
+		},
 	});
 	const handle = async (line: string): Promise<void> => {
 		const connection = writer.currentConnection();
@@ -314,16 +329,23 @@ export function createHostCore(
 			return;
 		}
 		const command = parsed as RpcCommand;
-		const response = await gate.dispatch(withOpenRetention(command, delegated, machineOwned));
-		if (
-			connection &&
-			command.type === "set_client_info" &&
-			!command.sessionId &&
-			authRecord(response)?.success === true
-		)
-			await router.configureRoutes(connection, command);
-		if (response) await writer.enqueueControl(response);
-		writer.delegations.lineAnswered(connection);
+		const retained = withOpenRetention(command, delegated, machineOwned);
+		if (connection && command.type === "set_client_info" && !command.sessionId) {
+			await answerLine(
+				writer,
+				connection,
+				{
+					dispatch: async (input) => {
+						const response = await gate.dispatch(input);
+						if (authRecord(response)?.success === true) await router.configureRoutes(connection, command);
+						return response;
+					},
+				},
+				retained,
+			);
+		} else {
+			await answerLine(writer, connection, gate, retained);
+		}
 	};
 	return {
 		router,
@@ -458,6 +480,7 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 				// A session the host closed itself (eviction, park) has left its owners' records by now.
 				occupancyWatch.refresh();
 			},
+			onConditionalDrain: () => drainForHandoff(),
 			// A draining predecessor parks its retained sessions for the successor and must not reopen
 			// them into its own registry (senpi#3282). Gate the reopen watch on not draining.
 			shouldReopenParked: () => !draining,

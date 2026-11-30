@@ -132,7 +132,13 @@ them from the notification text. Every hold that pauses the session emits `sessi
 (a second Stop, a re-armed hold), so the last `pauseSeq` a client saw is always the one `resume_session`
 accepts as `expectedSeq`. The release that ends the pause emits
 `session_resumed { cause: "input" | "resume_session", pauseSeq, at }` once; a run fence alone pauses nothing and
-emits neither.
+emits neither. A parent's newer pause raises a child's inherited hold in place: its `pauseSeq` rises and the hold's
+`data` changes, but neither event is emitted, since the session never stopped being held (senpi#3944).
+A held itemized batch emits one `session_notice` per item, each carrying the `noticeCount` after its own item (the
+count its stored notice shows), so a consumer reading the count per event sees it rise through the batch.
+A held extension command leaves custody when a release starts and runs then: if that release is abandoned (its input
+never reached admission) or a newer Stop overtakes it, the command is not restored and does not run again on a later
+release. A held command runs at most once (senpi#3944).
 The ordinary extension UI `notify` event shows the paused count and Resume
 instruction too. Attachment lifecycle extension events remain distinct from
 these engine pause events: attachment never releases any ledger hold.
@@ -443,7 +449,7 @@ ChatGPT Subscription OAuth accounts also report `route: "siwc" | "legacy"`, opti
 
 `logout` deletes the provider's stored credential. For Anthropic Subscription it first signs every Claude CLI account out of the Claude CLI by its config dir (the same removal as `account_remove`), and its `data` is absent unless one could not be signed out cleanly, in which case it is `{ "notices": string[] }`, one user-facing sentence per account, as for `account_remove`.
 
-`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched).
+`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
 
 A blocked account also says why: `blockedReason` is `auth_error` (the provider rejected the key; it is skipped until one request re-probes it at `blockedUntil`, or until a re-login when `blockedUntil` is absent), `rate_limit` (a cooldown that ends at `blockedUntil`) or `disabled` (no end time; replace the credential). Both fields appear only while `blocked` is true, and `blockedReason` is absent when the stored block names no reason. A client choosing an account for a new request should skip `auth_error` accounts rather than send a request that will fail with 401.
 
@@ -934,6 +940,27 @@ and the session keeps running.
 A worker session sends a record deeper than 1,024 levels to the host as JSON text, so the host's structured-clone
 reader (which stops near 4,000 levels on Node) never drops it.
 
+A host-level command whose handler fails unexpectedly is answered too (senpi#6483). On the multi-session host such
+a request used to get no response at all: the failure went to the host's stderr and the caller waited out its own
+timeout. The caller now receives, for the same `id`,
+
+```json
+{"id":"<request id>","type":"response","command":"<command>","success":false,"error":"internal_error","errorCode":"internal_error","errorData":{"detail":"<cause>"}}
+```
+
+and the connection keeps answering later requests. A failure that carries a refusal code of its own (a session
+registry refusal) is answered with that code, as a session-scoped command already answers it. The host still reports
+the failure on stderr, as `senpi rpc connection <id> failed: <cause>` (or `senpi rpc stdio request failed: <cause>`).
+`internal_error` is a refusal like any other: a client that does not know the code reads `success: false`.
+
+A request gets one answer. The host answers a handler's failure only when no answer under the request's `id` was
+queued for that connection while its line was handled: a control answer (a compact `open_session` that fails after it
+was accepted ends with its own refusal, which carries its `admissionId`) or a `close_session` reply. A reply that a
+compact `open_session`, `subscribe_sessions` or `reset_stream` hands to its admission baseline is written later by
+the connection. It counts as that answer from the moment it is handed to a baseline the connection holds. When
+that baseline ends before it handed the reply out, the reply is written the ordinary way, once, for the socket the
+request was made on (senpi#6561, senpi#6587). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
+
 #### get_recovery_page
 
 Behind the same flag, one bounded page of a frozen checkpoint component, through the recovery-token owner
@@ -1356,6 +1383,22 @@ declares it (at connection level or for a session); the host's launch capabiliti
 that adds or drops it is refused with `connection_role_fixed`, so the heartbeat must repeat the same list. A client that dispatches input on its own (for example a queued follow-up it sends later)
 should use a second connection without the role.
 
+#### person_inputs
+
+A client that carries several senders over one connection (for example a link client relaying its owner's chat rows
+beside mail, other members and observations) declares `person_inputs` in `set_client_info` instead. The connection's
+input stays automatic, but a single `prompt`, `steer` or `follow_up` it marks `origin: "person"` is a person's input,
+exactly as if an `interactive_user` connection had sent it: it is not held as a notice while a Stop or a run hold is
+live, it releases the Stop, and it is attributed to the user. Only that input changes; the next one without `origin`
+is automatic again. The role grants nothing else: a Stop (`intent: "stop"`) still needs `interactive_user`. It is
+declared and fixed exactly like `interactive_user` (`connection_role_fixed`), and a connection may declare both, where
+`origin` is redundant. A host that honors it names `person_inputs` in `get_protocol_info` capabilities.
+
+```json
+{"type": "set_client_info", "width": 80, "capabilities": ["person_inputs"]}
+{"type": "follow_up", "message": "Carry on", "whenIdle": "start", "origin": "person"}
+```
+
 #### media_placeholders
 
 A client that advertises `media_placeholders` in `set_client_info` tells the host it does not want
@@ -1497,6 +1540,23 @@ The raw key never crosses the socket. A wrong server proof closes the client wit
 back. A host's `auth_failed` triggers one fresh connection and credential lookup, not an
 unauthenticated retry.
 
+A supervised host answers the challenge within a bounded time whatever its sessions are doing, or
+refuses it (senpi#7055). The supervisor keeps one spare connection to its engine that is already
+authenticated, so a challenge needs one engine turn rather than three. When the engine has not answered
+a challenge within 1.5 seconds (below the client's 2-second handshake budget), the supervisor answers
+it and closes the connection:
+
+```json
+{"id":"rpc-auth-protocol","type":"response","command":"get_protocol_info","success":false,"error":"host_overloaded","errorCode":"host_overloaded","errorData":{"retry_after_ms":1500}}
+```
+
+The shipped client turns this into a retryable `RpcEndpointAuthError` with code `host_overloaded` and
+`retryAfterMs`. It reconnects after `retry_after_ms` when that still fits the caller's deadline;
+otherwise it throws. `senpi host session` reports it as `{action:"refuse", reason:"host_overloaded",
+data:{retry_after_ms}}` with the refused exit code, and host probes (`ensure`, `status`) treat it like a
+host that is live but did not answer in time. Back off for `retry_after_ms` rather than reconnecting at
+once: every new handshake adds work for the engine.
+
 This release serves clients that never prove the key, with one stderr deprecation line per
 connection and no limit beyond the normal JSONL ones, whatever the first frame (a long prompt or
 an image included) and whether or not the client first received a challenge it could not answer.
@@ -1508,7 +1568,7 @@ later frame executes. Under enforcement, pre-authentication input is limited to 
 
 The host never drops an unauthenticated connection silently. Each drop writes one stderr line,
 `senpi rpc host: dropped an unauthenticated connection on <endpoint>: <reason>`, where the reason
-is `auth_required`, `auth_failed`, `pre-auth budget exceeded`, `pre-auth deadline`,
+is `auth_required`, `auth_failed`, `host_overloaded`, `pre-auth budget exceeded`, `pre-auth deadline`,
 `first frame over the line limit` or `key publication failed`. The line carries no frame
 content, nonce or key material.
 
@@ -2053,6 +2113,28 @@ carries `exited`, `true` once the generation's process is gone (or its pid names
 bound, `false` otherwise - an identity that cannot be read is not an exit. A client that did not wait learns the
 same from `host status --json`: the drained generation leaves `generations` when it exits.
 
+For an update that must leave occupied generations untouched, use
+`host stop --drain --instance <id> --if-idle [--wait-ms <n>]` (`stopHost({ drain: true, instanceId, ifIdle: true })`).
+`--if-idle` requires both `--drain` and `--instance`; invalid combinations are usage errors (exit 2).
+The caller sends `drain_if_idle { instanceId }` over the authenticated host socket. This host-level command is
+`connection_local` and takes no session attachment or observer hold; a declared delegated connection needs
+the `device_admin` grant. It is available on
+Windows through the existing socket secret handshake and uses no signals or drain request files.
+
+The host child checks the named instance, in-flight requests and opens, the engine's handoff busy predicate
+(turns, standalone bash, compaction and session work), pending prompts and questions, and session attachments.
+Refusal returns exit 3 with exactly `{ "action": "refuse", "reason": "host_busy" }` or `host_attached`;
+an instance mismatch returns `unknown_owner`. A refusal changes no drain state and emits no handoff announcement.
+On success the child closes connection, request and attachment admission and holds unattended automatic turns
+without yielding, then runs the ordinary drain. The CLI returns exit 0 with `{ "action": "drained", "pid": N,
+"instanceId": "id" }`, adding `"exited": true|false` only with `--wait-ms`, using the same positive exit evidence.
+
+The conditional form fails closed with `drain_unsupported` when the command is unavailable or unanswered.
+A loaded worker isolate also refuses this form: its asynchronous activity snapshot cannot prove an idle check
+and automatic-turn admission closed in the same host-child step. Default socket hosts run sessions in process.
+The conditional form never falls back to an unconditional drain or follows a named generation to a successor.
+An older CLI rejects the unknown `--if-idle` flag with exit 2; callers must treat that as unsupported.
+
 `stopHost({ socket, agentDir, drain?, force? })` ends a generation: `drain: true` is always permitted (it
 ends no work, it only stops the host from taking new work), while a hard stop requires a host that reports
 no open sessions, or `force: true`. A hard stop also drops that generation's registration (the pointer and
@@ -2130,6 +2212,8 @@ directory can never read each other's state:
   <sha256(canonical socket)[:16]>/             0700
     endpoint.json                              { layout: 2, registry_version: 1, endpoint_kind, socket,
                                                  created_at } - durable identity
+    tui-session.json                          { id, path, name, cwd, pid, processStartTime } - the
+                                                 session a `tui` endpoint holds (registration record)
     host.pid                                   POINTER: { layout, instance_id, generation_dir, writer }
     settings.json                              what the supervisor reads at boot
     daemon.lock  stderr.log
@@ -2246,7 +2330,7 @@ daemon the same way instead of each re-implementing the decision:
 ```
 senpi host ensure     [--json] [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
 senpi host status     [--json] [--include-workers] [--all] [--socket <path>]
-senpi host stop       [--json] [--drain [--instance <id>] [--wait-ms <n>]] [--force]
+senpi host stop       [--json] [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--immediate]
                       [--expected-generation <json>] [--socket <path>]
 senpi host handoff    [--json] [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
                       [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <id>]
@@ -2254,6 +2338,10 @@ senpi host shard-path --kind <p|i> --owner <id> [--root <dir>] [--json]
 senpi host gc         [--json] [--agent-dir <dir>]
 senpi host session <open|close|model|prompt|steer|abort|read|state|list|wait> ...   (see "Driving sessions from the CLI")
 ```
+
+`host stop --immediate` is an owner's stop: the supervisor sends its host child SIGTERM and SIGKILL after the ordinary
+5 s window, without the stall wait it gives a measurably stalled child on any other stop (senpi#7811). It is for a hard
+stop only, not `--drain`.
 
 `host stop --force --expected-generation '{"instanceId":…,"generation":…,"pid":…,"processStartTime":…}'` stops only the
 generation the operator confirmed (the identity `host status` reports). It takes the endpoint lock and refuses
@@ -2280,7 +2368,11 @@ symmetry with other commands; the answer is always JSON (the one exception is `s
 which prints the bare socket path).
 
 - `ensure` prints `{ action, socket, pid, instanceId, generation, engineVersion, engineOrdinal,
-  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to? }`. `unit` is
+  capabilities, launchProfileId, runtimeBuildId, clientRuntimeBuildId, reused, upgradeable, unit, lifetime_tied_to?, startup }`.
+  `startup` says where the ensure's time went: `steps_ms` times its own steps in ms (`probe_before`, `ensure`,
+  `probe_after`, `env_scope` for a start, `unit`, `client_runtime_build_id`), and `phases` lists, for a generation
+  this ensure started, each startup phase as `{ phase, at_ms, took_ms }` (ms after the spawn; empty for a reuse or a
+  handoff). A step or phase that took 1 s or more is also named on stderr, one `senpi host ensure: ...` line each. `unit` is
   `{ cgroup, name, own }` for the host's supervisor on Linux (`null` elsewhere): `own: true` when it runs in its own
   `senpi-host-<instanceId>.scope`; otherwise `lifetime_tied_to` names the unit (`name`) whose stop would end the host
   (see "Supervisor unit" below). `host handoff` prints the same two fields for the successor. `--policy upgrade` (the default) allows a
@@ -2390,7 +2482,11 @@ which prints the bare socket path).
   terminal is reported `live_unresponsive` without stalling the listing. A `tui` endpoint is sent
   `get_protocol_info` and `list_sessions` only - the two commands both endpoint kinds answer - and its row
   carries `owner: { pid, cwd, session: { id, path, name } | null }`: the terminal's recorded pid and the one
-  session it lists (`cwd`/`session` are `null` when it did not answer). `owner` is `null` on a host row. A directory none of them names is still listed with
+  session it lists. When the terminal did not answer, the session record its registration wrote
+  (`tui-session.json`) names `cwd`/`session` instead - but only while its `pid` and `processStartTime`
+  match the endpoint's current generation, so a terminal reusing a socket path never inherits the
+  previous one's session; a directory without a matching record keeps `cwd`/`session` `null`.
+  `owner` is `null` on a host row. A directory none of them names is still listed with
   `socket: null` and `identity: "unknown"`, built from the directory alone - the ensure lock is keyed by a
   longer hash of the socket's transport address and cannot be rebuilt from the 16-hex name, so it can be
   shown but never addressed. Before layout 2 (no `layout.json`) the answer is `{ "endpoints": [] }`. Unlike
@@ -2445,7 +2541,11 @@ which prints the bare socket path).
   The library call `gcHostEndpoints(agentDir, { kinds: ["tui"] })` narrows a run to endpoints of those
   `endpoint_kind`s (a terminal reaping dead `tui` endpoints at its own startup): every other endpoint, and
   the legacy flat directory unless `rpc_host` is listed, is neither judged nor reported, and the ones it
-  judges face the same three-part evidence. `classifyEndpointLiveness(entry)` returns the `alive`/`reason`
+  judges face the same three-part evidence. The terminal's startup sweep and the budgeted pass also pass
+  `keepDeadNamingSessions`, which keeps a dead `tui` endpoint whose directory still names a session
+  (reported as `session_record`) - so a terminal that exited uncleanly keeps naming the session it held
+  for the clients that read it after the fact; an explicit `host gc` reclaims it on the same evidence.
+  `classifyEndpointLiveness(entry)` returns the `alive`/`reason`
   verdict above for one `listHostEndpoints` entry, probing it once under its kind's budget; it reads only.
 - `ensure`, `handoff` and `stop` never act on a terminal control endpoint: a `--socket` whose directory's
   `endpoint.json` says `endpoint_kind: "tui"`, or whose name is a terminal socket's (`t-<16hex>.sock`, which a
@@ -2463,7 +2563,8 @@ which prints the bare socket path).
   `--force` overrides after printing the same counts (or `null`); `--drain` is always permitted, because it ends no work. It
   asks through the generation's drain request (SIGUSR1 only for a generation from before it), `--instance <id>`
   names a generation other than the current one, and `--wait-ms <n>` waits for it to exit and adds `exited` to
-  the answer; both need `--drain`.
+  the answer; both need `--drain`. `--if-idle` additionally requires `--instance` and refuses occupied generations
+  atomically in the child, as described in [Asking a named generation to drain](#asking-a-named-generation-to-drain).
 - `handoff` forces a generation handoff from THIS binary. A host that cannot drain and a platform that
   cannot rename answer alike: exit 3 `{ reason: "upgrade_unsupported", detail }`. The handoff runs inside the
   endpoint's ensure lock (the one `ensure` and `gc` take), so an `ensure` arriving while the successor comes up
@@ -2580,6 +2681,9 @@ senpi host session steer  <ref> <text|@file> [--socket <path>] [--json]
 senpi host session abort  <ref> [--socket <path>] [--json]
 senpi host session read   <ref> [--tail <N>] [--since <entryId>] [--messages] [--socket <path>] [--json]
 senpi host session state  <ref> [--socket <path>] [--json]
+senpi host session accounts <ref> [--socket <path>] [--json]
+senpi host session logout <ref> <provider> [--slot <id>] [--expected-login <id>] [--socket <path>] [--json]
+senpi host session remove-account <ref> <provider> <name> [--socket <path>] [--json]
 senpi host session list   [--socket <path>] [--json]
 senpi host session wait   <ref> [--until idle|done] [--timeout <ms>] [--socket <path>] [--json]
 ```
@@ -2590,7 +2694,7 @@ the line.
 
 | Exit | Meaning |
 |---|---|
-| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `list`, `wait`) |
+| `0` | it happened - the payload's `action` names the subcommand (`open`, `close`, `model`, `prompt`, `steer`, `abort`, `read`, `state`, `accounts`, `logout`, `remove-account`, `list`, `wait`) |
 | `1` | it failed: `{ action: "error", reason, detail }` with `reason` one of `transport_gone`, `wait_timeout`, `open_failed`, or `host_error` (a host failure that carries no code; `detail` is the host's text) |
 | `2` | the command line is unusable: `{ action: "error", reason: "usage" \| "prompt_file_unreadable", detail }` |
 | `3` | refused: `{ action: "refuse", reason, detail, data? }` - every host error code (`unknown_session`, `host_draining`, `session_held` with `holders`, `model_not_found`, ...; the host's `streaming` reads `busy` and `not_found` reads `unknown_cursor`) plus the CLI's own `ambiguous_session` (with `candidates`), `host_unavailable` (no host answers the socket and the verb is not `open`) and `unsupported_endpoint_kind` (the socket is a terminal's control endpoint, refused before any connection) |
@@ -2649,6 +2753,18 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   never the right value to pass as the next `--since`. An unknown `--since` id is refused `unknown_cursor`.
 - `state <ref>` prints `{ action: "state", sessionId, durableSessionId, state }`, the session's `get_state` object
   untouched.
+- `accounts <ref>` prints `{ action: "accounts", sessionId, providers }`: one `{ provider, accounts }` per configured
+  provider (`get_auth_providers`), whose `accounts` are its `get_provider_accounts` rows reduced to
+  `{ name, displayName?, source, blocked, blockedReason?, blockedUntil?, pinned }`. Those fields are copied by name;
+  no other field of the engine's rows (key hints, sign-in ids, profile, check results, tokens) is ever printed.
+- `logout <ref> <provider> [--slot <id>] [--expected-login <id>]` sends `logout { provider, slotId?, expectedLoginId? }`
+  and prints `{ action: "logout", sessionId, provider, slotId?, notices?, status? }`. The engine's refusals exit `3`
+  with their code as `reason`: `stale_login` (the stored sign-in no longer carries `--expected-login`; nothing
+  changed) and `linked_signin` (the session's sign-in store is linked from another account's agent dir).
+- `remove-account <ref> <provider> <name>` sends `account_remove { provider, name }` (the removal `/account remove`
+  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice? }`. Its refusals exit `3`:
+  `account_not_found`, `env_account` and `linked_signin`.
+  `get_auth_providers`, `get_provider_accounts`, `logout` and `account_remove` are `device_admin` methods.
 - `list` prints `{ action: "list", socket, sessions }`, an observe-only read of `list_sessions`.
 - `wait <ref> [--until idle|done] [--timeout <ms>]` (defaults: `idle`, `600000`) blocks on the session's real
   settle events, never on a poll: `--until done` resolves on the first `agent_settled` (or a synthetic one from a
@@ -3044,7 +3160,8 @@ method-class table, so `classify_record` answers `class: null` for them and the 
 #### Connection roles on a delegated connection (`delegation_roles_v1`)
 
 A host that advertises `delegation_roles_v1` also takes `roles` on `declare_delegation`: the connection roles
-(`interactive_user`, `task_parent`) the forwarder lets the principal hold. Each appears at most once; anything else is
+(`interactive_user`, `task_parent`, `peer_agent`, and `person_inputs` on a host that names it) the forwarder lets the
+principal hold. Each appears at most once; anything else is
 `delegation_malformed`. The roles themselves are still claimed by the viewer's own `set_client_info`; `roles` is the
 ceiling, and a role counts only while both the claim and the ceiling hold it.
 
@@ -3058,7 +3175,7 @@ ceiling, and a role counts only while both the claim and the ceiling hold it.
   them is `delegation_fixed`.
 - A later declaration may only narrow `roles` too (else `delegation_fixed`); omitting `roles` keeps the current set.
   Every successful reply on a role-bound connection echoes the set in force after it as `data.roles`, in the order
-  `interactive_user`, `task_parent`.
+  `interactive_user`, `task_parent`, `peer_agent`, `person_inputs`.
 - A narrowing takes effect for every record the engine reads after it, including a record that was admitted earlier
   and reaches its role check later in a session worker. Work already admitted (a held input, a turn that started)
   stays.
@@ -3366,11 +3483,13 @@ A replacement (`new_session`, `switch_session`, `fork`) responds as soon as the 
 
 #### Replacement identity event
 
-When `new_session`, `switch_session`, or `fork` swaps the live session - including replacements an extension drives, which a client never issued - every attached connection receives:
+When `new_session`, `switch_session`, `fork`, or `clone` swaps the live session - including replacements an extension drives, which a client never issued - every attached connection receives:
 
 ```json
-{ "type": "session_replaced", "durableSessionId": "…", "sessionFile": "…", "cwd": "…", "sessionName": "…" }
+{ "type": "session_replaced", "replacedSessionId": "old-id", "replacedSessionFile": "old-file", "durableSessionId": "new-id", "sessionFile": "new-file", "cwd": "…", "sessionName": "…" }
 ```
+
+Hosts advertising `session_replaced_origin` include the previous durable ID and, when present, its backing file. A client can follow only when `replacedSessionId` matches the session it was bound to. Older hosts omit these fields.
 
 The command response reports only `{ cancelled }`, so this event is the only push channel carrying the new identity. The identity is `durableSessionId`, never `sessionId`: top-level `sessionId` is reserved for the per-connection routing handle that multi-session hosts tag every record with, and that tag is applied last, so reusing the key would overwrite the identity the event exists to deliver. Classic mode emits the event untagged.
 
@@ -3877,8 +3996,8 @@ registrant opens no socket and writes no registry directory.
     `admission { clientMessageId, durableSessionId, disposition }`; a retry with the same id and the same input is
     answered from it, with `replayed: true` (and `duplicate: true`) and the original `disposition`, and delivers
     nothing; the same id with different input is refused `client_message_id_conflict`. Frames carrying
-    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt` or
-    `enqueueOrder` are refused `unsupported_field`, naming them.
+    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt`,
+    `enqueueOrder` or `origin` are refused `unsupported_field`, naming them.
   - `get_effect_status { effectId, sessionPath? }`: the same effect ledger as a host.
   - `set_client_info { width, capabilities? }`: declares the connection's roles (`interactive_user`,
     `task_parent`), fixed once declared (`connection_role_fixed`), as on a host.
@@ -4001,16 +4120,20 @@ no longer lists it and the handle answers `unknown_session`.
 - It hands over only a QUIET session: no agent run, no `prompt` still in preflight (its command already answered,
   its run not started), no queued user steer/follow-up (`queued`: still owed a turn even after the stream it was
   aimed at ended), no admitted delivery not yet written, no bash, compaction or barrier-held session work
-  (the fields the handoff park judges by), and no other request for that session in flight on any connection.
+  (the fields the handoff park judges by), no live background work (a wake source with live items: a background
+  terminal job, a monitor, a detached eval cell; the teardown would end it), and no other request for that session in
+  flight on any connection.
   Otherwise it is refused, changing nothing: `turn_active` when a turn is running or about to start (`busy`
   contains `turn`, `prompt`, `queued` or `delivery`), `session_busy` for other work (`bash`, `compaction`, `session_work`,
-  `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal. The refused work runs to
+  `background`, `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal, and a refusal
+  for `background` also carries `errorData.background`, the wake sources a release would end. The refused work runs to
   its end on the host, which keeps the path.
 - With `interrupt: true` a busy session first has its queues emptied, then its run and any bash aborted (a turn
   that a pending prompt starts meanwhile is aborted too), and external admission closed; the release waits up to
   10 s for the run to go idle, for the other requests and prompts to settle - the cancelled bash is recorded then,
   before the release - and checks again. Still busy answers the same refusal with `errorData.interrupted: true`
-  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Every refusal after the interrupt
+  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Live background work is not aborted first: the teardown ends it,
+  and the answer's `ended: { background: [...] }` and the entry's `ended_background` name the wake sources it ended. Every refusal after the interrupt
   (still busy, `attached` because a client attached while it waited, `unknown_session`, `session_closing`)
   reopens admission on the session the host keeps and carries `interrupted: true` and `dropped` in `errorData`,
   since the queues were already emptied.
@@ -5023,6 +5146,11 @@ On an idle session a plain `steer` only queues; it waits for the next turn. Pass
 {"type": "prompt", "message": "Review the plan", "chainCount": 2}
 ```
 
+**A person's input on a shared connection**: `prompt`, `steer` and `follow_up` accept `origin: "person"` from a
+connection that declared [`person_inputs`](#person_inputs) (or `interactive_user`, where it changes nothing): that one
+input is a person's. From any other connection the command is refused with `errorCode: "origin_not_permitted"` before
+anything of it is recorded; it is never quietly taken as automatic input.
+
 ```json
 {"type": "steer", "message": "Use the other file", "expectedTurnId": "3"}
 ```
@@ -5096,7 +5224,21 @@ Quiesce and queue options (both optional, combinable with `effectId`):
 {"type": "response", "command": "abort", "success": true, "data": {"effectId": "stop-2", "state": "done", "effect": {"effectId": "stop-2", "kind": "abort", "state": "done", "durableSessionId": "session-id"}, "stopped": true, "idle": true, "cleared": 1}}
 ```
 
-The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
+- `keepQueued: true` (capability `abort_keep_queued`) ends the running turn exactly as a plain abort, but the input
+  queued behind it and not yet delivered to the model stays queued and starts the next turn by itself once the
+  session is idle, one turn as for any queued follow-up. Each such input keeps its `clientMessageId`: no re-send is
+  needed, its receipt never reads `aborted`, and it ends with the outcome of the turn that ran it. Input already
+  delivered into the aborted turn still ends `aborted`. Without a running turn, or while a Stop or run hold pauses
+  the session, the queue waits as after a plain abort. A crash before that turn starts restores the input as queued
+  on reopen, as for any queued input. `keepQueued` with `intent: "stop"` or `clearQueue: true` is refused with
+  `errorCode: "keep_queued_conflict"` and `errorData: { reason: "intent_stop" | "clear_queue" }`, and nothing is
+  aborted.
+
+```json
+{"type": "abort", "keepQueued": true}
+```
+
+The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs, keepQueued })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
 
 An aborted turn's `agent_end` carries `aborted: true`, `abortSource` and, when an RPC client aborted it,
 `abortedBy: { connectionId, effectId? }`; a `session_abort` caused by a client carries the same `abortedBy`. `interrupt` records its caller the same way. An abort that reached no turn is forgotten once it settles, and a new turn starts with none, so a later system or extension abort never inherits an old client's `abortedBy`.
@@ -5130,6 +5272,10 @@ still running after TERM then KILL). An idle session, or a `turnId` naming anoth
 A stopped session's exit notice does not start a turn: the model reads `Background terminal session <id> was stopped
 when turn <turnId> was interrupted` at its next turn. Without the field nothing but the turn stops, as before.
 
+`"keepQueued": true` keeps the input queued behind the interrupted turn for the next turn, exactly as on `abort`
+(capability `abort_keep_queued`). With `"intent": "stop"` it is refused with `keep_queued_conflict`: a person's Stop
+keeps its semantics.
+
 ```json
 {"type": "interrupt", "turnId": "3", "background": "stop"}
 {"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": true, "turnId": "3", "background": {"stopped": [{"kind": "bash", "id": "bash_1", "description": "sleep 60"}], "failed": []}}}
@@ -5141,7 +5287,7 @@ continuations, task and team deliveries) are kept as notices instead of starting
 declared the `interactive_user` capability with `set_client_info` may send it; any other connection gets
 `stop_requires_interactive_client`. The capability is fixed at its first declaration on a connection. `interrupt`
 with `"intent": "stop"` also stops an automatic turn that started after the one `turnId` named, and pauses an
-idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
+idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection, or one marked `origin: "person"` on a `person_inputs` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
 reports `paused`, `pausedNoticeCount` and `pausedHeldInputCount`.
 
 ```json

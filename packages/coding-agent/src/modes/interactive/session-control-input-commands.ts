@@ -48,6 +48,8 @@ const UNSERVED_INPUT_FIELDS = [
 	"chainCount",
 	// Admission queues the text and starts the turn later, at a leaf an admission-time check never sees (senpi#6922).
 	"expectedLeafId",
+	// Admission takes every terminal-control input as external; it cannot carry a person's origin.
+	"origin",
 ] as const;
 
 export function admitInput(
@@ -138,6 +140,11 @@ export function admitInput(
 				reason:
 					"input the user submitted in this terminal has not reached the runtime yet, so nothing was delivered",
 				action: "retry once that input was taken",
+			});
+		case "busy":
+			return refusal(id, command.type, "busy", {
+				reason: "the session cannot open the reserved turn now, so nothing was delivered",
+				action: "send it again once the session is idle",
 			});
 		case "turn_conflict":
 			return refusal(id, command.type, "turn_conflict", {

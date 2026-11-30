@@ -17,7 +17,7 @@ import { ModernTransportError } from "./transport.ts";
 import { ModernSubscriptions } from "./subscriptions.ts";
 import { sanitizeModernMessage } from "./diagnostics.ts";
 import { McpMrtrError } from "./errors.ts";
-import { getModernDispatchGuard } from "./request.ts";
+import { getModernDispatchGuard, getModernPrivacy } from "./request.ts";
 import { MODERN_PROTOCOL_VERSION, modernizeRequest } from "./wire.ts";
 
 /** How long a stdio child gets to answer discovery (at most a quarter of the connect timeout) before it is treated as legacy. */
@@ -205,6 +205,8 @@ export function probeStdioTransport(
 		const initializeResult = modernInitializeResult(discovery, version);
 		const deliver = transport.onmessage;
 		const live = new Set<string | number>();
+		// Requests of operations that sent a private answer; uncorrelated notifications are private while any is live.
+		const privateLive = new Set<string | number>();
 		const subscriptions = new ModernSubscriptions(
 			(message, options) => transport.send(message, options),
 			discovery.capabilities,
@@ -235,6 +237,12 @@ export function probeStdioTransport(
 				}).catch(() => {});
 				return;
 			}
+			const privacy = (
+				"id" in message && message.id !== undefined ? privateLive.has(message.id) : privateLive.size > 0
+			)
+				? "private"
+				: "open";
+			if ("id" in message && message.id !== undefined) privateLive.delete(message.id);
 			if ("id" in message && message.id !== undefined && !live.delete(message.id)) return;
 			if (!subscriptions.incoming(message)) {
 				const id =
@@ -248,7 +256,7 @@ export function probeStdioTransport(
 				const token = message.params?.progressToken;
 				if ((typeof token !== "string" && typeof token !== "number") || !live.has(token)) return;
 			}
-			const safe = sanitizeModernMessage(message);
+			const safe = sanitizeModernMessage(message, privacy);
 			if (safe) deliver?.(normalizeModernResult(safe), extra);
 		};
 		transport.send = async (message, sendOptions) => {
@@ -265,6 +273,7 @@ export function probeStdioTransport(
 			if (message.method === "notifications/cancelled" && !("id" in message)) {
 				subscriptions.outgoing(message);
 				const id = message.params?.requestId;
+				if (typeof id === "string" || typeof id === "number") privateLive.delete(id);
 				if ((typeof id !== "string" && typeof id !== "number") || !live.delete(id)) return;
 				return send(
 					{ jsonrpc: "2.0", method: message.method, params: { requestId: id, reason: "MCP request canceled" } },
@@ -280,13 +289,16 @@ export function probeStdioTransport(
 				options.clientCapabilities,
 				version,
 				message.params,
+				"id" in message && discovery.capabilities.logging !== undefined ? options.logLevel : undefined,
 			);
 			if ("id" in message) {
 				live.add(message.id);
+				if (getModernPrivacy(message.params) === "private") privateLive.add(message.id);
 				try {
 					return await send(request, sendOptions);
 				} catch {
 					live.delete(message.id);
+					privateLive.delete(message.id);
 					subscriptions.failedSend(message);
 					throw new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED");
 				}

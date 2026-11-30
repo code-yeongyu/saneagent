@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,13 +7,11 @@ import { longestString, residentMirror } from "./3968-fixtures.ts";
 
 // senpi#7746: a long session of short turns (sub-KiB prompts, answers, tool calls and results) must open as a
 // content-free index too. Before, only strings of at least 1 KiB were paged, so such a session kept about its file's
-// size resident. Its history before the latest compaction is read only through whole-history reads, so it is kept as
-// stubs (ids, type, timestamp, page token): bounded per entry, never by the text. Every entry still reads back exactly.
+// size resident. Its history before the latest compaction is read only through whole-history reads, which read it from
+// the file (senpi#7775). Every entry still reads back exactly.
 const TURNS = 400;
 // The compaction keeps this many turns in the live window; every turn before it is history.
 const KEPT_TURNS = 5;
-// A stub's serialized size: its ids, type, timestamp and token, ~150 bytes; this fixture writes ~400 bytes per entry.
-const STUB_BYTES = 200;
 const PAGED_MIN_CHARS = 1024;
 
 const usage = {
@@ -114,10 +112,6 @@ function shortTurnSession(dir: string): { file: string; written: unknown[] } {
 	return { file, written };
 }
 
-function heldHistory(manager: SessionManager): readonly object[] {
-	return (manager as unknown as { pagedHistory: { entries: object[] } | null }).pagedHistory?.entries ?? [];
-}
-
 describe("senpi#7746: a short-turn session opens as a content-free index", () => {
 	let dir: string;
 
@@ -129,22 +123,16 @@ describe("senpi#7746: a short-turn session opens as a content-free index", () =>
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("keeps a compacted short-turn history as stubs, and reads every entry back exactly", async () => {
+	it("keeps no copy of a compacted short-turn history, and reads every entry back exactly", async () => {
 		// given a long session of short turns, compacted near its end
 		const { file, written } = shortTurnSession(dir);
 
 		// when it is opened
 		const manager = await SessionManager.openAsync(file);
 		try {
-			// then its history before the kept window holds no text, only a bounded stub per entry
-			const history = heldHistory(manager);
-			const windowIds = new Set(residentMirror(manager).map((entry) => (entry as { id?: unknown }).id));
-			const trimmed = history.filter((entry) => !windowIds.has((entry as { id?: unknown }).id));
-			expect(trimmed.length).toBeGreaterThan((TURNS - KEPT_TURNS) * 3 - 1);
-			const stubBytes = Buffer.byteLength(JSON.stringify(trimmed)) / trimmed.length;
-			expect(stubBytes).toBeLessThan(STUB_BYTES);
-			expect(stubBytes).toBeLessThan(statSync(file).size / written.length / 2);
-			for (const entry of trimmed) expect(Object.keys(entry).length).toBeLessThanOrEqual(5);
+			// then its history before the kept window is not held at all (senpi#7775): only the window's skeletons are
+			expect(manager.holdsMaterializedHistory()).toBe(false);
+			expect(residentMirror(manager).length).toBeLessThan(KEPT_TURNS * 3 + 3);
 
 			// and every entry reads back exactly as written, its persisted call keys included
 			expect((await manager.getEntries()).map((entry) => manager.persistedEntry(entry))).toEqual(written);

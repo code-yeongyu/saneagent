@@ -1,11 +1,9 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Api, Model } from "../src/types.ts";
-import { copyJsonModelGenerationFixture } from "./json-model-generation-fixture.ts";
+import { generateFromModelsDev } from "./json-model-generation-fixture.ts";
 
 type Catalog = Record<string, Record<string, Model<Api>>>;
 
@@ -28,45 +26,7 @@ const fableCompat = {
 };
 
 function generateAnthropicCatalog(models: Record<string, Record<string, unknown>>): Record<string, Model<Api>> {
-	const root = mkdtempSync(join(tmpdir(), "senpi-fable52-"));
-	try {
-		const isolated = join(root, "package");
-		copyJsonModelGenerationFixture(isolated);
-		writeFileSync(join(isolated, "src/providers/data/anthropic.json"), JSON.stringify({}));
-		const preload = join(root, "catalog.mjs");
-		writeFileSync(
-			preload,
-			`const catalog = ${JSON.stringify({ anthropic: { models } })};
-globalThis.fetch = async (input) => {
-	const url = String(input);
-	if (url === "https://models.dev/api.json") return Response.json(catalog);
-	if (url === "https://openrouter.ai/api/v1/models" ||
-		url === "https://ai-gateway.vercel.sh/v1/models" ||
-		url === "https://apis.opengateway.ai/v1/models" ||
-		url.includes("api.nvidia.com")) return Response.json({ data: [] });
-	throw new Error("Unexpected fetch: " + url);
-};`,
-		);
-		const result = spawnSync(
-			process.execPath,
-			[
-				"--import",
-				pathToFileURL(preload).href,
-				"scripts/generate-models.ts",
-				"--json-only",
-				"--json-output",
-				join(root, "output"),
-			],
-			{ cwd: isolated, encoding: "utf8", timeout: 30_000 },
-		);
-		expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-		return JSON.parse(readFileSync(join(root, "output/providers/anthropic.json"), "utf8")) as Record<
-			string,
-			Model<Api>
-		>;
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+	return generateFromModelsDev({ provider: "anthropic", modelsDev: { anthropic: { models } }, shipped: {} });
 }
 
 describe("Claude Fable 5.2 generation", () => {

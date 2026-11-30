@@ -1,3 +1,41 @@
+## 2026-11-30 - Retiring an extension generation delivers its session_shutdown first (senpi#7785)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.invalidate(message, shutdown?)` delivers `session_shutdown` (default `{ reason: "quit" }`) before it retires a generation that never had one dispatched. A host emission (`emitSessionShutdownEvent`, which every runtime dispose, replacement and reload path already does first) marks the generation, so it is never delivered twice. New `whenRetired()` settles once those handlers have settled or used up the `session_shutdown` handler budget; the runner then closes the handles its extension instances still hold (`reclaimRunnerHandles`, senpi#2292), as on the emitted path.
+- `packages/coding-agent/src/core/extensions/retirement-shutdown.ts` (new): starts each handler in order under the shutdown handler budget (`runBudgetedHandler`, with its `signal`) while its ctx is still live, because retirement is synchronous. A handler's synchronous part, where extensions stop their timers, listeners and watchers, runs before the generation goes stale. In its asynchronous remainder `StaleExtensionContextError` and `SessionDisposedError` are dropped (the session it served is gone); any other failure, and a handler past its budget, is reported as an extension error.
+
+### Why
+
+- A bare `AgentSession.dispose()` (an SDK host, an RPC host's own disposal, a test) retired the generation without `session_shutdown`, so every extension teardown kept there was skipped. The handoff-hint prompt-cache timer stayed armed for ~300 s per disposed session holding that session's extension context, then threw `StaleExtensionContextError` into unrelated work (senpi#7785). User extensions' timers and sockets were not reclaimed either.
+
+### Why an extension could not handle it
+
+- Extensions cannot observe a retirement they are never told about; the runner owns the generation's lifecycle.
+
+### Expected merge conflict zones
+
+- LOW: `invalidate()` and the `isSessionShutdown` line in `dispatchEmit` in `runner.ts`.
+
+## 2026-11-29 - resources_discover may return a skill allow-list (senpi#7778)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ResourcesDiscoverResult.skillAllowList?: readonly string[]`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `emitResourcesDiscover` intersects every returned list and returns it as `skillAllowList` when any handler set one.
+
+### Why
+
+- senpi#7777: the one gate for which skills a session lists, settable by an extension (oh-my-openagent's `enabled_skills`).
+
+### Why an extension could not handle it
+
+- The event result type and its aggregation are the extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: the end of `ResourcesDiscoverResult` in `types.ts`; the accumulator and return of `emitResourcesDiscover` in `runner.ts`.
+
 ## 2026-11-28 - ctx.instructionScope (omo#15455, #7665)
 
 ### What changed

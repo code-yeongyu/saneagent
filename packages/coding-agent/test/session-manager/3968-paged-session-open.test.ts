@@ -13,10 +13,10 @@ import { ESCAPED_TURNS, escaped, longestString, residentMirror, writeEscapedSess
 // enough (~25 MB) that a retained body shows up as orders of magnitude over the ceiling below.
 const TURNS = 1500;
 const RESULT_CHARS = 16 * 1024;
-// A string of at least this many characters is paged out of the resident mirror (SESSION_PAGE_MIN_CHARS). What stays
-// resident per entry is its skeleton (ids, roles, usage, short text) and strings below this size, so the mirror's
-// serialized size is bounded per entry, never by content: 1 KiB per entry is ~4x this fixture's largest skeleton and
-// ~4x below the file's own bytes per entry, so a single retained 16 KiB body per turn breaks it.
+// What stays resident per entry is its skeleton (ids, roles, usage, a tool call's id and name: senpi#7775), so no string
+// in the mirror comes near this length and its serialized size is bounded per entry, never by content: 1 KiB per entry
+// is ~4x this fixture's largest skeleton and ~4x below the file's own bytes per entry, so a single retained 16 KiB body
+// per turn breaks it.
 const PAGE_MIN_CHARS = 1024;
 const MIRROR_BYTES_PER_ENTRY = 1024;
 
@@ -122,10 +122,9 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 		}
 	});
 
-	// A full read must not build a second copy of every body: each paged string is decoded from its own bytes, never by
-	// re-parsing its whole line (which held the entry and the escaped text beside the string). Bodies carry escapes, so
-	// this is not a property of an escape-free fixture.
-	it("a full read decodes every paged body from its own bytes, escapes included", async () => {
+	// A full read parses each entry's line once (senpi#7775); bodies carry escapes, so this is not a property of an
+	// escape-free fixture.
+	it("a full read returns every body exactly, escapes included, from one indexed line per entry", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
 		try {
 			const texts = (await manager.getEntries())
@@ -136,7 +135,6 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 			expect(texts).toEqual(Array.from({ length: ESCAPED_TURNS }, (_, turn) => escaped(turn)));
 			const stats = manager.getResidentStoreStats();
 			expect(stats.pagedCount).toBe(ESCAPED_TURNS);
-			expect(stats.pageWholeLineReads ?? 0).toBe(0);
 		} finally {
 			manager.dispose();
 		}
@@ -144,9 +142,9 @@ describe("senpi#3968 opening a large session keeps entry bodies on disk", () => 
 
 	// A history fold (the readers that run when extensions bind) must not materialize the session first: each body is
 	// read back when the fold reaches its entry, so at most one entry's bodies are resident at a time, and none is kept.
-	it("a cold history fold reads each paged body as it reaches it and keeps no view", async () => {
+	it("a cold history fold reads each entry's line as it reaches it and keeps no view", async () => {
 		const manager = SessionManager.open(writeEscapedSession(dir));
-		const reads = vi.spyOn(SessionPageReader.prototype, "read");
+		const reads = vi.spyOn(SessionPageReader.prototype, "readLines");
 		try {
 			const readsSeen: HistoryReducer<{ readsAtEntry: number[]; texts: string[] }> = {
 				initial: () => ({ readsAtEntry: [], texts: [] }),

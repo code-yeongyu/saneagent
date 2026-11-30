@@ -1,5 +1,23 @@
 # core/tools changes
 
+## 2026-11-27 - The read path variants take an injected existence check (senpi#4565, senpi#7574)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/path-utils.ts`: `resolveReadPathWith(filePath, cwd, exists)` is `resolveReadPath` over an injected existence check; `resolveReadPath` keeps its synchronous one. The permission parser passes its prefetched path facts, so classifying a `read` call no longer stats the path on the host thread.
+
+### Why
+
+- The permission decision runs on the host thread for every tool call; a synchronous probe of a path on a mount that does not answer froze the host (senpi#4565).
+
+### Why an extension could not handle it
+
+- The read tool and the permission parser share this resolver; both must agree on the file a read opens.
+
+### Expected merge conflict zones
+
+- LOW: `path-utils.ts`, the head of `resolveReadPath`.
+
 ## 2026-11-27 - Read path variants skip paths under an unmounted automount (senpi#4565, senpi#7557)
 
 ### What changed

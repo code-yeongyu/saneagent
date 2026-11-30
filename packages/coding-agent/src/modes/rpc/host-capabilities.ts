@@ -10,6 +10,7 @@ import {
 } from "../../core/extensions/builtin/permission-system/config.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	ATTENDED_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
@@ -23,6 +24,7 @@ import {
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
+	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
@@ -115,6 +117,7 @@ export function multiSessionHostCapabilities(options: {
 			"session_lifecycle",
 			"expected_host_instance",
 			"attach_session",
+			"session_replaced_origin",
 			"release_attachment",
 			"release_caller_aware",
 			"reclaim_session",
@@ -129,6 +132,7 @@ export function multiSessionHostCapabilities(options: {
 			FIND_SESSION_CAPABILITY,
 			STEER_WHEN_IDLE_CAPABILITY,
 			CONTINUE_FROM_LEAF_CAPABILITY,
+			ABORT_KEEP_QUEUED_CAPABILITY,
 			EVAL_CELLS_CAPABILITY,
 			AUTH_KEY_VERIFY_CAPABILITY,
 			PROVIDER_ACCOUNT_TEST_CAPABILITY,
@@ -143,6 +147,8 @@ export function multiSessionHostCapabilities(options: {
 			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
 			ATTENDED_CAPABILITY,
+			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
+			PERSON_INPUTS_CAPABILITY,
 			// `get_state`/`get_entries` marked `observe` never attach, and history reads page backward too (senpi#4267).
 			OBSERVE_READS_CAPABILITY,
 			ENTRIES_TAIL_CAPABILITY,

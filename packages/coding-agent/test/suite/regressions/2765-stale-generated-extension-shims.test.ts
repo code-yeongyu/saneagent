@@ -85,7 +85,9 @@ describe("#2765 stale generated global-default extension shims", () => {
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
 	});
 
-	it("#given generated shims whose targets are gone and an engine without on-disk builtins #when resources load #then they are removed and no extension load error is reported", async () => {
+	// senpi#7782: an engine without on-disk builtins (a compiled binary, the bundle-only npm package) still loads
+	// every default from its in-process factory; a stale shim is rewritten to name this engine's builtin path.
+	it("#given generated shims whose targets are gone and an engine without on-disk builtins #when resources load #then each default loads in-process and no extension load error is reported", async () => {
 		withoutOnDiskBuiltins();
 		for (const id of ["diff", "files", "prompt-url-widget", "tps"])
 			writeFileSync(join(extensionsDir, `${id}.js`), deadShim(id));
@@ -93,8 +95,23 @@ describe("#2765 stale generated global-default extension shims", () => {
 		const resourceLoader = loader();
 		await resourceLoader.reload();
 
+		const loaded = resourceLoader.getExtensions().extensions.map((extension) => extension.path);
+		for (const id of ["diff", "files", "prompt-url-widget", "tps"]) {
+			expect(readFileSync(join(extensionsDir, `${id}.js`), "utf-8")).not.toContain("old-npm-install");
+			expect(loaded).toContain(join(extensionsDir, `${id}.js`));
+		}
+		expect(resourceLoader.getExtensions().errors).toEqual([]);
+	});
+
+	it("#given an empty agent extensions dir and an engine without on-disk builtins #when resources load #then every default is seeded and loads in-process", async () => {
+		withoutOnDiskBuiltins();
+
+		const resourceLoader = loader();
+		await resourceLoader.reload();
+
+		const loaded = resourceLoader.getExtensions().extensions.map((extension) => extension.path);
 		for (const id of ["diff", "files", "prompt-url-widget", "tps"])
-			expect(existsSync(join(extensionsDir, `${id}.js`))).toBe(false);
+			expect(loaded).toContain(join(extensionsDir, `${id}.js`));
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
 	});
 

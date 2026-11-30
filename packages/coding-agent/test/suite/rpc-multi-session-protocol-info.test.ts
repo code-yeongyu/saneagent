@@ -32,6 +32,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_lifecycle",
 					"expected_host_instance",
 					"attach_session",
+					"session_replaced_origin",
 					"release_attachment",
 					"release_caller_aware",
 					"reclaim_session",
@@ -44,6 +45,7 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
 					"eval_cells",
 					"auth_key_verify",
 					"provider_account_test",
@@ -57,6 +59,7 @@ describe("multi-session RPC protocol info", () => {
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"resume_session",
 					"attended",
+					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",

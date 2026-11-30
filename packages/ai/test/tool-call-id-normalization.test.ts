@@ -16,6 +16,7 @@ import { completeSimple, getModel } from "../src/compat.ts";
 import type { AssistantMessage, Message, Tool, ToolResultMessage } from "../src/types.ts";
 import { getLiveEnvApiKey, OPENROUTER_LIVE_TEST_FLAG } from "./live-api-gates.ts";
 import { resolveApiKey } from "./oauth.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Resolve API keys
 const copilotToken = await resolveApiKey("github-copilot");
@@ -46,7 +47,7 @@ describe("Tool Call ID Normalization - Live Handoff", () => {
 	it.skipIf(!copilotToken || !openrouterKey)(
 		"github-copilot -> openrouter should normalize pipe-separated IDs",
 		async () => {
-			const copilotModel = getModel("github-copilot", "gpt-5.5");
+			const copilotModel = catalogModel("github-copilot", "openai-responses", (model) => model.reasoning);
 			const openrouterModel = getModel("openrouter", "openai/gpt-5.5");
 
 			// Step 1: Generate tool call with github-copilot
@@ -116,7 +117,7 @@ describe("Tool Call ID Normalization - Live Handoff", () => {
 	it.skipIf(!copilotToken || !codexToken)(
 		"github-copilot -> openai-codex should normalize pipe-separated IDs",
 		async () => {
-			const copilotModel = getModel("github-copilot", "gpt-5.5");
+			const copilotModel = catalogModel("github-copilot", "openai-responses", (model) => model.reasoning);
 			const codexModel = getModel("chatgpt-subscription", "gpt-5.5");
 
 			// Step 1: Generate tool call with github-copilot

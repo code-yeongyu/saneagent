@@ -578,7 +578,7 @@
   },
   "packages/ai/test/openai-completions-empty-tools.test.ts": {
     "senpi-testing/no-module-mock": 1,
-    "typescript/no-non-null-assertion": 11
+    "typescript/no-non-null-assertion": 8
   },
   "packages/ai/test/openai-completions-prompt-cache.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -615,7 +615,7 @@
     "typescript/no-explicit-any": 6
   },
   "packages/ai/test/openai-fast-models.test.ts": {
-    "typescript/no-non-null-assertion": 48
+    "typescript/no-non-null-assertion": 15
   },
   "packages/ai/test/openai-images-2-5.test.ts": {
     "senpi-testing/no-module-mock": 1

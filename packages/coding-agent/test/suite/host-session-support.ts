@@ -39,8 +39,13 @@ export async function cleanupHostSessionRigs(): Promise<void> {
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 }
 
-export async function rig(held = false, hostEnv: Readonly<Record<string, string>> = {}) {
+export async function rig(
+	held = false,
+	hostEnv: Readonly<Record<string, string>> = {},
+	prepareAgentDir: (agentDir: string) => void = () => {},
+) {
 	const qa = await hostCliSandbox("session");
+	prepareAgentDir(qa.agentDir);
 	const cwd = join(qa.root, "work");
 	mkdirSync(cwd);
 	const fake = held ? await HeldAnthropicModel.start() : await startFakeModelServer();

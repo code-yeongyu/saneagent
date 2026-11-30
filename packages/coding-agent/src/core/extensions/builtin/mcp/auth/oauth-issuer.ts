@@ -35,7 +35,7 @@ export function validatedAuthorizationServerIssuer(info: OAuthServerInfo, server
 	if (info.authorizationServerMetadata !== undefined && info.authorizationServerMetadata.issuer !== issuer) {
 		throw new OAuthFlowError(
 			"needs_auth",
-			`MCP server ${serverName} authorization server metadata issuer mismatch; restart authorization after correcting the server metadata.`,
+			`MCP server ${serverName} authorization server metadata issuer mismatch: listed ${JSON.stringify(issuer)}, document says ${JSON.stringify(info.authorizationServerMetadata.issuer)}; the two must be identical. Restart authorization after correcting the server metadata.`,
 			{ serverName },
 		);
 	}

@@ -7,7 +7,7 @@ import type { ServerConnectionOptions } from "./connection-types.ts";
 import { MCP_KEEP_ALIVE_INTERVAL_MS } from "./idle.ts";
 import type { McpLogger } from "./log.ts";
 import { configureMcpReconnect, disposeMcpReconnect } from "./reconnect.ts";
-import { ensureMcpResourceSubscriptions } from "./resources.ts";
+import { releaseMcpResourceInterest } from "./resources.ts";
 import { SharedMcpLease } from "./shared-lease.ts";
 import { safeInterval, safeTimer } from "./wrap.ts";
 
@@ -192,6 +192,7 @@ export class SharedMcpConnection {
 		// Capture the last attached policy before removing the final owner.
 		this.#idleTimeoutMin = Math.max(...[...this.leases].map((item) => item.options.config.idleTimeoutMin));
 		this.leases.delete(lease);
+		if (this.leases.size === 0) releaseMcpResourceInterest(this.connection);
 		this.#readinessSubscriptions.get(lease)?.();
 		this.#readinessSubscriptions.delete(lease);
 		if (this.leases.size > 0) for (const listener of this.#readinessListeners) listener();
@@ -231,7 +232,6 @@ export class SharedMcpConnection {
 				}
 			}
 		}
-		if (ownsCatalog()) await ensureMcpResourceSubscriptions(this.connection.client, catalog.resources);
 		return catalog;
 	}
 
