@@ -22,6 +22,13 @@ export interface IdpOptions {
 	readonly tokenError?: { readonly code: string; readonly status: number };
 	/** `--no-expires-in`: token responses carry no `expires_in`, so only a 401 shows a token is no longer valid. */
 	readonly noExpiresIn: boolean;
+	/** Serve /mcp as a stateless 2026-07-28 server instead of a legacy session server. */
+	readonly modern: boolean;
+	/**
+	 * Revoke the presented access token on the first modern MCP request with this method (or `continuation`: the first
+	 * request carrying `requestState`) and answer it 401; the next token issued is accepted.
+	 */
+	readonly revokeOn?: string;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -42,6 +49,8 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
 		tokenError: parseTokenError(argv),
 		noExpiresIn: argv.includes("--no-expires-in"),
+		modern: argv.includes("--modern"),
+		revokeOn: argv.includes("--revoke-on") ? argv[argv.indexOf("--revoke-on") + 1] : undefined,
 	};
 }
 
