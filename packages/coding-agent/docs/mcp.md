@@ -140,7 +140,7 @@ OAuth tuning:
 - `authServerMetadataUrl`: the authorization server metadata document to use
   instead of discovery, for servers whose protected-resource or well-known
   metadata is missing or broken. It must be `https`, or `http` on a loopback
-  host; the document is trusted as configured, its `issuer` must be `https`
+  host; any other value makes the entry `invalid` when the config loads. The document is trusted as configured, its `issuer` must be `https`
   (or loopback) and it must still list `S256`. Changing it requires a new
   sign-in.
 - `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless

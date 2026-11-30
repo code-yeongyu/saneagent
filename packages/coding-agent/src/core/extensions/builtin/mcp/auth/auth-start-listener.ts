@@ -24,10 +24,15 @@ export function listenerOptions(
 	return { port: configured?.port ?? oauth?.callbackPort, host: configured?.host, path: configured?.path };
 }
 
+/** The loopback host names senpi accepts for local http endpoints (RFC 8252 7.3). */
+export function isLoopbackHost(hostname: string): boolean {
+	return LOOPBACK_HOSTS.has(hostname);
+}
+
 /** RFC 8252 7.3: the callback must be a loopback http URI the local listener can serve. */
 export function isLoopbackCallbackUrl(value: string): boolean {
 	const url = URL.canParse(value) ? new URL(value) : undefined;
-	return url !== undefined && url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
+	return url !== undefined && url.protocol === "http:" && isLoopbackHost(url.hostname);
 }
 
 // Anything but a loopback callback is a configuration error (the loader already marks such entries invalid).

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { TLocalizedValidationError } from "typebox/error";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
 import { isLoopbackCallbackUrl } from "./auth/auth-start-listener.ts";
+import { trustedMetadataUrl } from "./auth/discovery.ts";
 import { McpConfigValidationError } from "./config-error.ts";
 import { hashConfig } from "./config-identity.ts";
 import { interpolateValue } from "./config-interpolation.ts";
@@ -229,6 +230,10 @@ function entryProblem(
 	const callbackUrl = server.oauth?.callbackUrl;
 	if (callbackUrl !== undefined && !isLoopbackCallbackUrl(callbackUrl)) {
 		return "oauth.callbackUrl must be an http URI on localhost, 127.0.0.1 or [::1]";
+	}
+	const metadataUrl = server.oauth?.authServerMetadataUrl;
+	if (metadataUrl !== undefined && !trustedMetadataUrl(metadataUrl)) {
+		return "oauth.authServerMetadataUrl must be https, or http on localhost, 127.0.0.1 or [::1]";
 	}
 	const secret = (declared as { oauth?: { clientSecret?: unknown } } | undefined)?.oauth?.clientSecret;
 	if (source !== "global" && typeof secret === "string" && !secret.includes("${")) {
