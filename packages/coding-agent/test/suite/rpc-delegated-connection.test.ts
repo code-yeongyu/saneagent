@@ -48,7 +48,7 @@ import {
 // oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
 // senpi#6819 adds drain_if_idle (device_admin).
 // senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
-const DIGEST_ON_BASE = "REGENERATE";
+const DIGEST_ON_BASE = "cff6c8e55210a1f729896050806698b68b348ac6ee16784b0dfdd24e5533f08d";
 const FORWARDABLE = [
 	"observe",
 	"drive",
