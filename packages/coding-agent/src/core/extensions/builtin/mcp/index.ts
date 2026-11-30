@@ -164,10 +164,11 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 					service.setMcpElicitationUiProvider(() => (ctx.hasUI ? ctx.ui : undefined));
 					await (ownAttach ?? attach({ type: "session_start", reason: "startup" }, ctx));
 					service.bindMcpMrtrPresentation(pi, ctx.ui, ctx.sessionManager);
+					service.noteMcpTurnStart(pi);
 				}
 				const skills = preview ? [] : ((event.systemPromptOptions.skills ?? []) as readonly SkillLike[]);
 				if (skills.length > 0) {
-					const skillDecls = await skillReveal.startTurn(contextKey(ctx), skills);
+					const skillDecls = skillReveal.startTurn(contextKey(ctx), skills);
 					const warnings = [
 						...skillDecls.warnings,
 						...(skillDecls.servers.size > 0 ? await service.attachSkillMcpServers(skillDecls.servers, pi) : []),

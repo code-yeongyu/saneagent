@@ -59,7 +59,8 @@ async function main(): Promise<void> {
 			}
 			const body = await readJsonBody(req);
 			const method = requestMethod(body);
-			if (options.requestLog && method !== undefined) appendFileSync(options.requestLog, `${method}\n`);
+			if (options.requestLog && method !== undefined)
+				appendFileSync(options.requestLog, `${JSON.stringify({ method, params: requestParams(body) })}\n`);
 			if (options.failOnce && !failedOnce && method === options.failOnce.method) {
 				failedOnce = true;
 				res.writeHead(options.failOnce.status, { "content-type": "text/plain", "retry-after": "0" });
@@ -140,6 +141,10 @@ function createOrFindSession(
 
 function isToolCallRequest(body: unknown): boolean {
 	return typeof body === "object" && body !== null && "method" in body && body.method === "tools/call";
+}
+
+function requestParams(body: unknown): unknown {
+	return typeof body === "object" && body !== null && "params" in body ? body.params : undefined;
 }
 
 function requestMethod(body: unknown): string | undefined {

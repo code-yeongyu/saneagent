@@ -4,8 +4,23 @@
 // (Tool-call progress → onUpdate is W4 behavior, covered by the tier-B and
 // register tests plus the real-surface driver.)
 
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { subscribeMcpServerLogging } from "../../src/core/extensions/builtin/mcp/logging.ts";
+import { getMcpService, resetMcpServiceForTests } from "../../src/core/extensions/builtin/mcp/service.ts";
+import { attach, capturingPi, mcpRoot } from "./fixtures/register-call.ts";
+import { cleanupRoots, setConfig, stdioServer } from "./fixtures/service-lifecycle.ts";
+
+const cleanupTasks: Array<() => Promise<void>> = [];
+beforeEach(() => {
+	resetMcpServiceForTests();
+});
+afterEach(async () => {
+	await getMcpService().dispose("quit");
+	resetMcpServiceForTests();
+	await cleanupRoots(cleanupTasks);
+});
 
 type Handler = (notification: { params: { level: string; data: unknown; logger?: string } }) => void;
 
@@ -53,5 +68,33 @@ describe("mcp server logging", () => {
 		clock = 1000;
 		emit("info", "after-burst");
 		expect(lines.at(-1)).toBe("info [server] after-burst");
+	});
+});
+
+// D-49: the configured logLevel is the level requested from the server, not only a local filter.
+describe("mcp server log level request", () => {
+	async function legacySetLevelRequests(slug: string, extraArgs: string[]) {
+		const root = mcpRoot(slug, cleanupTasks);
+		const requestLog = join(root.agentDir, "requests.jsonl");
+		setConfig(root, {
+			fx: { ...stdioServer(["--tools", "1", "--request-log", requestLog, ...extraArgs]), logLevel: "debug" },
+		});
+		await attach(root, capturingPi());
+		expect(await getMcpService().whenAttachSettled(10_000)).toBe("settled");
+		return readFileSync(requestLog, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { method: string; params?: Record<string, unknown> })
+			.filter((request) => request.method === "logging/setLevel");
+	}
+
+	it("sends logging/setLevel to a legacy server that declares logging", async () => {
+		expect(await legacySetLevelRequests("log-level-legacy", [])).toEqual([
+			{ method: "logging/setLevel", params: { level: "debug" } },
+		]);
+	});
+
+	it("sends no logging/setLevel to a legacy server without the logging capability", async () => {
+		expect(await legacySetLevelRequests("log-level-legacy-none", ["--no-logging"])).toEqual([]);
 	});
 });

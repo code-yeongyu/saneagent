@@ -41,8 +41,6 @@ export interface FixtureOptions {
 	ignoreSigterm: boolean;
 	/** HTTP only: `<method>:<status>` answers the first POST of that method with the status (`Retry-After: 0`). */
 	failOnce: { method: string; status: number } | undefined;
-	/** HTTP only: append the JSON-RPC method of every POST, one line per request. */
-	requestLog: string | undefined;
 	/** Hold every tools/call reply until this file exists; each request is logged to `<path>.requests`. */
 	toolCallGate: string | undefined;
 	/** stdio only: handle one request at a time, as a single-threaded server does. */
@@ -53,6 +51,24 @@ export interface FixtureOptions {
 	getStreamFailures: number | null;
 	/** HTTP only: append `open` or `fail` per GET stream request. */
 	getLog: string | undefined;
+	/** Append every incoming request as one JSON line `{ method, params }` to this file. */
+	requestLog: string | undefined;
+	/** Number of resources resources/list returns (default 1). */
+	resourceCount: number;
+	/** Declare `completions` and answer completion/complete from `COMPLETION_TABLE` in sdk-server.ts. */
+	completions: boolean;
+	/** Declare `completions` but never answer completion/complete. */
+	completionsNeverAnswer: boolean;
+	/** Also list prompt `code_review(language, framework)`. */
+	codeReviewPrompt: boolean;
+	/** prompts/get returns text, embedded text resource, resource link and image messages. */
+	richPromptContent: boolean;
+	/** Add legacy tools whose input schemas use a recursive local, an external and a dangling $ref. */
+	refTools: boolean;
+	/** Leave the `logging` capability out of initialize. */
+	noLogging: boolean;
+	/** Before answering tools/call, send notifications/resources/updated for every subscribed URI. */
+	emitResourceUpdated: boolean;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -92,12 +108,20 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		sigtermMarker: readStringFlag(argv, "--sigterm-marker"),
 		ignoreSigterm: argv.includes("--ignore-sigterm"),
 		failOnce: readFailOnce(argv),
-		requestLog: readStringFlag(argv, "--request-log"),
 		toolCallGate: readStringFlag(argv, "--tool-call-gate"),
 		serial: argv.includes("--serial"),
 		dropPing: argv.includes("--drop-ping"),
 		getStreamFailures: readOptionalIntegerFlag(argv, "--get-stream-failures"),
 		getLog: readStringFlag(argv, "--get-log"),
+		requestLog: readStringFlag(argv, "--request-log"),
+		resourceCount: readIntegerFlag(argv, "--resources", 1),
+		completions: argv.includes("--completions"),
+		completionsNeverAnswer: argv.includes("--completions-never-answer"),
+		codeReviewPrompt: argv.includes("--code-review-prompt"),
+		richPromptContent: argv.includes("--rich-prompt-content"),
+		refTools: argv.includes("--ref-tools"),
+		noLogging: argv.includes("--no-logging"),
+		emitResourceUpdated: argv.includes("--emit-resource-updated"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -187,10 +211,11 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--done-marker",
 		"--sigterm-marker",
 		"--fail-once",
-		"--request-log",
 		"--tool-call-gate",
 		"--get-stream-failures",
 		"--get-log",
+		"--request-log",
+		"--resources",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -209,6 +234,13 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--serial",
 		"--ignore-sigterm",
 		"--drop-ping",
+		"--completions",
+		"--completions-never-answer",
+		"--code-review-prompt",
+		"--rich-prompt-content",
+		"--ref-tools",
+		"--no-logging",
+		"--emit-resource-updated",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

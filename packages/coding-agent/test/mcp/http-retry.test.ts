@@ -155,7 +155,7 @@ async function legacyServer(failOnce: string) {
 	const seen = (method: string) =>
 		readFileSync(log, "utf8")
 			.split("\n")
-			.filter((line) => line === method).length;
+			.filter((line) => line.length > 0 && (JSON.parse(line) as { method: string }).method === method).length;
 	return { client: connection.client, seen };
 }
 

@@ -4,7 +4,6 @@ import type { ResolvedMcpServer } from "./config-schema.ts";
 import type { ServerConnection } from "./connection.ts";
 import { markMcpConnectionNeedsAuth } from "./health.ts";
 import { createMcpLogger } from "./log.ts";
-import { ensureMcpResourceSubscriptions } from "./resources.ts";
 import type { McpConnectionEntry, McpStartupCatalogClaim } from "./service-types.ts";
 import { SharedMcpLease } from "./shared-lease.ts";
 import { safeTimer } from "./wrap.ts";
@@ -191,9 +190,6 @@ async function refreshConnectedMcpCatalog(
 		entry.catalogGeneration = generation;
 		entry.cacheRefreshedAfterConnect = true;
 		await writeMcpCachedServer(entry.agentDir, entry.name, catalog, ownsCatalog);
-		// Per-resource subscriptions (todo 39): only when the server declares
-		// resources.subscribe; best-effort, failures are non-fatal.
-		if (ownsCatalog()) await ensureMcpResourceSubscriptions(entry.connection.client, catalog.resources ?? []);
 	} catch (error) {
 		if (!ownsCatalog()) return;
 		entry.logger.warn("Failed to refresh MCP catalog cache", {

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { passGate } from "./list-tools-gate.ts";
@@ -32,6 +32,15 @@ async function main(): Promise<void> {
 	const server = createFixtureServer(options);
 	const transport = new StdioServerTransport();
 	await server.connect(transport);
+	const { requestLog } = options;
+	if (requestLog !== undefined) {
+		const deliver = transport.onmessage;
+		transport.onmessage = (message) => {
+			if ("method" in message && "id" in message)
+				appendFileSync(requestLog, `${JSON.stringify({ method: message.method, params: message.params })}\n`);
+			deliver?.(message);
+		};
+	}
 	if (options.serial) serializeRequests(transport);
 	process.stderr.write(`stdio fixture ready pid=${process.pid}\n`);
 }
