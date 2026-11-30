@@ -65,7 +65,9 @@ async function attachFixture(slug: string, args: (files: FixtureFiles) => string
 	const connection = getMcpService().getConnection("fx");
 	if (connection === undefined) throw new Error("missing fx connection");
 	const states: string[] = [];
-	connection.onStateChange(({ state }) => states.push(state));
+	connection.onStateChange(({ state }) => {
+		states.push(state);
+	});
 	const tool = registeredTool(pi, "mcp_fx_tool_1");
 	const call = (value: string) =>
 		tool.execute(`tc-${value}`, { value }, undefined, undefined, testContext() as ExtensionToolContext);
