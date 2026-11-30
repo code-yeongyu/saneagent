@@ -1,17 +1,20 @@
 /**
- * `senpi host session accounts` and `logout`: the session's connected provider accounts, and signing one out.
- * Every field printed is copied by name from the engine's answer (never spread), so a credential the engine might
- * ever add to a row cannot reach stdout.
+ * `senpi host session accounts`, `logout` and `remove-account`: a session's connected provider accounts, signing a
+ * provider out and removing one account. Every field printed is copied by name from the engine's answer (never
+ * spread), so a credential the engine might ever add to a row cannot reach stdout.
  */
 import { HOST_EXIT_OK, type HostOutcome } from "./host-outcome.ts";
 import type { RpcClient } from "./rpc-client.ts";
+import type { RpcProviderAccount } from "./rpc-types.ts";
 
-/** One connected account: a provider-wide sign-in has `slotId: null`. */
-export interface HostSessionAccount {
+export type ProviderAccountSummary = Pick<
+	RpcProviderAccount,
+	"name" | "displayName" | "source" | "blocked" | "blockedReason" | "blockedUntil" | "pinned"
+>;
+
+export interface ProviderAccounts {
 	readonly provider: string;
-	readonly slotId: string | null;
-	readonly loginId: string | null;
-	readonly label: string | null;
+	readonly accounts: ProviderAccountSummary[];
 }
 
 export interface HostSessionLogout {
@@ -20,30 +23,38 @@ export interface HostSessionLogout {
 	readonly expectedLoginId?: string;
 }
 
-type AccountsClient = Pick<RpcClient, "getAuthProviders" | "getProviderAccounts">;
-
-function text(value: unknown): string | null {
-	return typeof value === "string" ? value : null;
+export interface HostSessionRemoveAccount {
+	readonly provider: string;
+	readonly name: string;
 }
 
-export async function listHostSessionAccounts(client: AccountsClient): Promise<HostSessionAccount[]> {
-	const accounts: HostSessionAccount[] = [];
+type AccountsClient = Pick<RpcClient, "getAuthProviders" | "getProviderAccounts">;
+
+function summary(account: RpcProviderAccount): ProviderAccountSummary {
+	return {
+		name: account.name,
+		...(account.displayName !== undefined && { displayName: account.displayName }),
+		source: account.source,
+		blocked: account.blocked,
+		...(account.blockedReason !== undefined && { blockedReason: account.blockedReason }),
+		...(account.blockedUntil !== undefined && { blockedUntil: account.blockedUntil }),
+		pinned: account.pinned,
+	};
+}
+
+export async function listHostSessionAccounts(client: AccountsClient): Promise<ProviderAccounts[]> {
+	const providers: ProviderAccounts[] = [];
 	for (const row of (await client.getAuthProviders()).providers) {
 		if (!row.status.configured) continue;
-		const provider = row.id;
-		const loginId = text(row.loginId);
-		const slots = await client.getProviderAccounts(provider);
-		if (slots.length === 0) accounts.push({ provider, slotId: null, loginId, label: text(row.name) });
-		for (const slot of slots)
-			accounts.push({ provider, slotId: slot.name, loginId, label: text(slot.displayName) ?? slot.name });
+		providers.push({ provider: row.id, accounts: (await client.getProviderAccounts(row.id)).map(summary) });
 	}
-	return accounts;
+	return providers;
 }
 
 export async function hostSessionAccounts(client: AccountsClient, sessionId: string | undefined): Promise<HostOutcome> {
 	return {
 		exitCode: HOST_EXIT_OK,
-		payload: { action: "accounts", sessionId, accounts: await listHostSessionAccounts(client) },
+		payload: { action: "accounts", sessionId, providers: await listHostSessionAccounts(client) },
 	};
 }
 
@@ -58,7 +69,6 @@ export async function hostSessionLogout(
 		...(request.expectedLoginId !== undefined && { expectedLoginId: request.expectedLoginId }),
 	});
 	const notices = answer?.notices?.filter((notice): notice is string => typeof notice === "string");
-	const status = text(answer?.status);
 	return {
 		exitCode: HOST_EXIT_OK,
 		payload: {
@@ -67,7 +77,25 @@ export async function hostSessionLogout(
 			provider: request.provider,
 			...(request.slotId !== undefined && { slotId: request.slotId }),
 			...(notices !== undefined && notices.length > 0 && { notices }),
-			...(status !== null && { status }),
+			...(typeof answer?.status === "string" && { status: answer.status }),
+		},
+	};
+}
+
+export async function hostSessionRemoveAccount(
+	client: Pick<RpcClient, "removeProviderAccount">,
+	sessionId: string | undefined,
+	request: HostSessionRemoveAccount,
+): Promise<HostOutcome> {
+	const { notice } = await client.removeProviderAccount(request.provider, request.name);
+	return {
+		exitCode: HOST_EXIT_OK,
+		payload: {
+			action: "remove-account",
+			sessionId,
+			provider: request.provider,
+			name: request.name,
+			...(typeof notice === "string" && { notice }),
 		},
 	};
 }

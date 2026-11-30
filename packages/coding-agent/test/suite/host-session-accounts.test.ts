@@ -9,30 +9,34 @@ import { cleanupHostSessionRigs, rig, scratch } from "./host-session-support.ts"
 
 afterEach(cleanupHostSessionRigs, 120_000);
 
-const SECRET = "sk-host-accounts-secret-0123456789";
+const OPENAI_KEY = "sk-host-accounts-openai-0123456789";
+const GROQ_KEY = "sk-host-accounts-groq-0123456789";
+const STORED = JSON.stringify({
+	openai: { type: "api_key", key: OPENAI_KEY },
+	groq: { type: "api_key", key: GROQ_KEY },
+});
 
-function storeApiKey(agentDir: string): void {
-	writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: SECRET } }), {
-		mode: 0o600,
-	});
+function storeKeys(agentDir: string): void {
+	writeFileSync(join(agentDir, "auth.json"), STORED, { mode: 0o600 });
 }
 
+const DEFAULT_ACCOUNT = { name: "default", source: "login", blocked: false, pinned: false };
+
 // The accounts read must print only the allowlisted fields, whatever else the engine's rows carry.
-describe("host session accounts and logout", () => {
-	it("copies only provider, slotId, loginId and label from engine rows that carry credentials", async () => {
+describe("host session accounts, logout and remove-account", () => {
+	it("copies only the allowlisted account fields from engine rows that carry credentials", async () => {
 		const client = {
 			getAuthProviders: async () => ({
 				providers: [
 					{
 						id: "openai",
 						name: "OpenAI",
-						authType: "oauth",
 						status: { configured: true },
 						loginId: "login-1",
 						keyHint: "WXYZ",
-						access: "access-token-SECRET",
+						access: "access-SECRET",
 					},
-					{ id: "idle", name: "Idle", authType: "api_key", status: { configured: false }, key: "sk-SECRET" },
+					{ id: "idle", name: "Idle", status: { configured: false }, key: "sk-SECRET" },
 				],
 			}),
 			getProviderAccounts: async () => [
@@ -40,30 +44,58 @@ describe("host session accounts and logout", () => {
 					name: "slot-a",
 					displayName: "Work",
 					source: "login",
-					blocked: false,
-					pinned: false,
+					blocked: true,
+					blockedReason: "rate_limit",
+					blockedUntil: 1_800_000_000_000,
+					pinned: true,
 					email: "owner@example.com",
-					refresh: "refresh-token-SECRET",
+					check: { model: "m", outcome: "failed", message: "token SECRET rejected", at: 1 },
+					refresh: "refresh-SECRET",
 					token: "bearer-SECRET",
 				},
 			],
 		} as unknown as Pick<RpcClient, "getAuthProviders" | "getProviderAccounts">;
-		const accounts = await listHostSessionAccounts(client);
-		expect(accounts).toEqual([{ provider: "openai", slotId: "slot-a", loginId: "login-1", label: "Work" }]);
-		for (const row of accounts) expect(Object.keys(row).sort()).toEqual(["label", "loginId", "provider", "slotId"]);
-		expect(JSON.stringify(accounts)).not.toMatch(/SECRET|WXYZ|owner@example\.com/);
+		const providers = await listHostSessionAccounts(client);
+		expect(providers).toEqual([
+			{
+				provider: "openai",
+				accounts: [
+					{
+						name: "slot-a",
+						displayName: "Work",
+						source: "login",
+						blocked: true,
+						blockedReason: "rate_limit",
+						blockedUntil: 1_800_000_000_000,
+						pinned: true,
+					},
+				],
+			},
+		]);
+		expect(Object.keys(providers[0] ?? {}).sort()).toEqual(["accounts", "provider"]);
+		expect(JSON.stringify(providers)).not.toMatch(/SECRET|WXYZ|login-1|owner@example\.com/);
 	});
 
-	it("lists a stored sign-in without its key, refuses a stale or linked logout, then signs out", async () => {
-		const { target, ref, qa } = await rig(false, {}, storeApiKey);
+	it("lists stored sign-ins without their keys, refuses with codes, then removes and signs out", async () => {
+		const { target, ref, qa } = await rig(false, {}, storeKeys);
 		const listed = await runHostSessionRequest({ action: "accounts", target, ref });
 		expect(listed).toMatchObject({ exitCode: 0, payload: { action: "accounts", sessionId: ref } });
-		const openai = (listed.payload.accounts as { provider: string }[]).filter((row) => row.provider === "openai");
-		expect(openai).toEqual([
-			{ provider: "openai", slotId: expect.anything(), loginId: null, label: expect.any(String) },
-		]);
-		expect(JSON.stringify(listed.payload)).not.toContain(SECRET);
+		expect(listed.payload.providers).toEqual(
+			expect.arrayContaining([
+				{ provider: "openai", accounts: [DEFAULT_ACCOUNT] },
+				{ provider: "groq", accounts: [DEFAULT_ACCOUNT] },
+			]),
+		);
+		expect(JSON.stringify(listed.payload)).not.toMatch(new RegExp(`${OPENAI_KEY}|${GROQ_KEY}`));
 
+		const missing = await runHostSessionRequest({
+			action: "remove-account",
+			target,
+			ref,
+			provider: "groq",
+			name: "nope",
+		});
+		expect(missing).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "account_not_found" } });
 		const stale = await runHostSessionRequest({
 			action: "logout",
 			target,
@@ -72,41 +104,64 @@ describe("host session accounts and logout", () => {
 			expectedLoginId: "not-the-stored-login",
 		});
 		expect(stale).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "stale_login" } });
-		expect(readFileSync(join(qa.agentDir, "auth.json"), "utf8")).toContain(SECRET);
 
 		const owner = join(scratch(), "owner-agent");
 		mkdirSync(owner);
-		writeFileSync(join(owner, "auth.json"), readFileSync(join(qa.agentDir, "auth.json")), { mode: 0o600 });
+		writeFileSync(join(owner, "auth.json"), STORED, { mode: 0o600 });
 		rmSync(join(qa.agentDir, "auth.json"));
 		symlinkSync(join(owner, "auth.json"), join(qa.agentDir, "auth.json"));
-		const linked = await runHostSessionRequest({ action: "logout", target, ref, provider: "openai" });
-		expect(linked).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "linked_signin" } });
+		const linkedLogout = await runHostSessionRequest({ action: "logout", target, ref, provider: "openai" });
+		expect(linkedLogout).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "linked_signin" } });
+		const linkedRemove = await runHostSessionRequest({
+			action: "remove-account",
+			target,
+			ref,
+			provider: "groq",
+			name: "default",
+		});
+		expect(linkedRemove).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "linked_signin" } });
+		expect(String(linkedRemove.payload.detail)).not.toContain(qa.agentDir);
 		expect(lstatSync(join(qa.agentDir, "auth.json")).isSymbolicLink()).toBe(true);
-		expect(readFileSync(join(owner, "auth.json"), "utf8")).toContain(SECRET);
+		expect(readFileSync(join(owner, "auth.json"), "utf8")).toBe(STORED);
 
 		rmSync(join(qa.agentDir, "auth.json"));
-		storeApiKey(qa.agentDir);
+		storeKeys(qa.agentDir);
+		const removed = await runHostSessionRequest({
+			action: "remove-account",
+			target,
+			ref,
+			provider: "groq",
+			name: "default",
+		});
+		expect(removed).toMatchObject({
+			exitCode: 0,
+			payload: { action: "remove-account", sessionId: ref, provider: "groq", name: "default" },
+		});
 		const signedOut = await runHostSessionRequest({ action: "logout", target, ref, provider: "openai" });
 		expect(signedOut).toMatchObject({
 			exitCode: 0,
 			payload: { action: "logout", sessionId: ref, provider: "openai" },
 		});
-		expect(readFileSync(join(qa.agentDir, "auth.json"), "utf8")).not.toContain(SECRET);
-		const after = await runHostSessionRequest({ action: "accounts", target, ref });
-		expect(after.payload.accounts).not.toContainEqual(expect.objectContaining({ provider: "openai" }));
+		const stored = readFileSync(join(qa.agentDir, "auth.json"), "utf8");
+		expect(stored).not.toContain(GROQ_KEY);
+		expect(stored).not.toContain(OPENAI_KEY);
+		const after = (await runHostSessionRequest({ action: "accounts", target, ref })).payload.providers;
+		expect(after).not.toContainEqual(expect.objectContaining({ provider: "openai" }));
+		expect(after).not.toContainEqual(expect.objectContaining({ provider: "groq" }));
 	});
 
-	it.each([{ action: "accounts" as const }, { action: "logout" as const, provider: "openai" }])(
-		"answers $action with host_unavailable and starts no host",
-		async (verb) => {
-			const ensure = vi.spyOn(hostEnsure, "ensureHost");
-			const agentDir = scratch();
-			const target = { agentDir, socket: join(agentDir, "absent.sock") };
-			expect(await runHostSessionRequest({ ...verb, target, ref: "rpc-1" })).toMatchObject({
-				exitCode: 3,
-				payload: { action: "refuse", reason: "host_unavailable" },
-			});
-			expect(ensure).not.toHaveBeenCalled();
-		},
-	);
+	it.each([
+		{ action: "accounts" as const },
+		{ action: "logout" as const, provider: "openai" },
+		{ action: "remove-account" as const, provider: "openai", name: "default" },
+	])("answers $action with host_unavailable and starts no host", async (verb) => {
+		const ensure = vi.spyOn(hostEnsure, "ensureHost");
+		const agentDir = scratch();
+		const target = { agentDir, socket: join(agentDir, "absent.sock") };
+		expect(await runHostSessionRequest({ ...verb, target, ref: "rpc-1" })).toMatchObject({
+			exitCode: 3,
+			payload: { action: "refuse", reason: "host_unavailable" },
+		});
+		expect(ensure).not.toHaveBeenCalled();
+	});
 });

@@ -20,6 +20,7 @@ const USAGE = `usage: ${APP_NAME} host session <command> [--socket <path>] [--rp
   state <ref>
   accounts <ref>
   logout <ref> <provider> [--slot <id>] [--expected-login <id>]
+  remove-account <ref> <provider> <name>
   list
   wait <ref> [--until idle|done] [--timeout <ms>]
 
@@ -50,6 +51,7 @@ export function parseHostSessionArgs(args: readonly string[]): ParsedHostSession
 			"state",
 			"accounts",
 			"logout",
+			"remove-account",
 			"list",
 			"wait",
 		].includes(action ?? "")
@@ -90,9 +92,11 @@ export function parseHostSessionArgs(args: readonly string[]): ParsedHostSession
 	const count =
 		action === "open" || action === "list"
 			? 0
-			: ["model", "prompt", "steer", "logout"].includes(action ?? "")
-				? 2
-				: 1;
+			: action === "remove-account"
+				? 3
+				: ["model", "prompt", "steer", "logout"].includes(action ?? "")
+					? 2
+					: 1;
 	if (positional.length !== count) return `${action} expects ${count} positional argument(s).`;
 	const ref = positional[0] ?? "";
 	const common = { socket: values["--socket"], specPath: values["--launch-spec"], keyRoot: values["--rpc-key-root"] };
@@ -135,6 +139,8 @@ export function parseHostSessionArgs(args: readonly string[]): ParsedHostSession
 					...(values["--expected-login"] !== undefined && { expectedLoginId: values["--expected-login"] }),
 				},
 			};
+		case "remove-account":
+			return { ...common, command: { action, ref, provider: positional[1], name: positional[2] } };
 		case "list":
 			return { ...common, command: { action } };
 		case "unload": {

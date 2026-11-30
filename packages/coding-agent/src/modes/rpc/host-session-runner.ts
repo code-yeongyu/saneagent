@@ -8,7 +8,13 @@ import { STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { ResolvedHostLaunchSpec } from "./host-launch-spec.ts";
 import { HOST_EXIT_OK, HOST_EXIT_REFUSED, type HostOutcome, refusal } from "./host-outcome.ts";
 import type { HostTarget } from "./host-runner.ts";
-import { type HostSessionLogout, hostSessionAccounts, hostSessionLogout } from "./host-session-accounts.ts";
+import {
+	type HostSessionLogout,
+	type HostSessionRemoveAccount,
+	hostSessionAccounts,
+	hostSessionLogout,
+	hostSessionRemoveAccount,
+} from "./host-session-accounts.ts";
 import { detachBeforeClose } from "./host-session-detach.ts";
 import { mapError } from "./host-session-errors.ts";
 import { type HostSessionOpen, openHostSession } from "./host-session-open.ts";
@@ -46,6 +52,7 @@ export type HostSessionRequest = { target: HostTarget } & (
 	| { action: "state"; ref: SessionRef }
 	| { action: "accounts"; ref: SessionRef }
 	| ({ action: "logout"; ref: SessionRef } & HostSessionLogout)
+	| ({ action: "remove-account"; ref: SessionRef } & HostSessionRemoveAccount)
 	| { action: "list" }
 	| ({ action: "wait"; ref: SessionRef } & HostSessionWait)
 );
@@ -193,6 +200,8 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 				return await hostSessionAccounts(client, sessionId);
 			case "logout":
 				return await hostSessionLogout(client, sessionId, request);
+			case "remove-account":
+				return await hostSessionRemoveAccount(client, sessionId, request);
 			case "wait":
 				return await waitForHostSession(client, sessionId, request, (handler) => {
 					disconnected = handler;

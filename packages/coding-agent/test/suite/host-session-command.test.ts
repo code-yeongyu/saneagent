@@ -39,6 +39,10 @@ describe("host session command", () => {
 			["logout", "rpc-1", "openai", "--slot", "work", "--expected-login", "login-1"],
 			{ action: "logout", ref: "rpc-1", provider: "openai", slotId: "work", expectedLoginId: "login-1" },
 		],
+		[
+			["remove-account", "rpc-1", "openai", "work"],
+			{ action: "remove-account", ref: "rpc-1", provider: "openai", name: "work" },
+		],
 		[["list"], { action: "list" }],
 		[["wait", "rpc-1"], { action: "wait", ref: "rpc-1", until: "idle", timeoutMs: 600000 }],
 		[
@@ -69,6 +73,8 @@ describe("host session command", () => {
 			["accounts", "ref", "--slot", "work"],
 			["logout", "ref"],
 			["logout", "ref", "openai", "--slot"],
+			["remove-account", "ref", "openai"],
+			["remove-account", "ref", "openai", "work", "--slot", "x"],
 			["state", "ref", "--expected-login", "login-1"],
 		].map((args) => [args]),
 	)("rejects invalid argv %j", (args) => {
@@ -85,6 +91,7 @@ describe("host session command", () => {
 		const help = String(stderr.mock.calls[0][0]);
 		expect(help).toContain("  accounts <ref>\n");
 		expect(help).toContain("  logout <ref> <provider> [--slot <id>] [--expected-login <id>]\n");
+		expect(help).toContain("  remove-account <ref> <provider> <name>\n");
 	});
 
 	it("reports an unreadable prompt file as usage", async () => {
