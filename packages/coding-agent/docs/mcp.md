@@ -117,7 +117,9 @@ OAuth tuning:
   It is always used when set; senpi never registers another client.
 - `clientSecret`: that client's secret, for servers that issue one. Requires
   `clientId`. Use a [reference object](#reference-objects) (`{"$env": "NAME"}`
-  or `{"$file": "path"}`); a literal string loads with a warning. The secret is
+  or `{"$file": "path"}`) or a `${VAR}` string. A literal string loads with a
+  warning in your global config; in a project or imported `.mcp.json` the entry
+  is `invalid` (listed in `/mcp` with the reason, never connected). The secret is
   sent with `client_secret_basic` when the authorization server lists it (or
   lists no methods), else `client_secret_post`, for the code exchange, refresh
   and `client_credentials`. It is never written to the token store or logs.
@@ -132,7 +134,8 @@ OAuth tuning:
 - `callbackUrl`: the redirect URI the loopback listener serves, for clients
   registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
   or `[::1]`, with any path; without a port the listener uses `callbackPort`
-  or a free port.
+  or a free port. Any other value makes the entry `invalid` when the config
+  loads.
 - `callbackPort`: fixed listener port (default: a free port).
 - `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless
   machine-to-machine).
