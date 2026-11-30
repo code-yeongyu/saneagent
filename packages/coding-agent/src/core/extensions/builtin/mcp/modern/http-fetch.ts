@@ -1,6 +1,7 @@
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { retryingMcpFetch } from "../http-retry.ts";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
 import type { McpHttpTransportSpec } from "../transport-sdk.ts";
 import { modernDispatchGuard } from "./request.ts";
@@ -14,7 +15,8 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal,
 	const fetch = fetchWithinOrigin();
 	return async (url, init) => {
 		const requestSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
-		const send = () => {
+		// Each attempt re-reads the credential, so a request the retry policy resends is authorized afresh.
+		const send = retryingMcpFetch((target, attempt) => {
 			const headers = new Headers();
 			const tokens = spec.authProvider?.tokens();
 			const guard = (init as RequestInit & { [modernDispatchGuard]?: (credential?: string) => void })?.[
@@ -27,18 +29,19 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal,
 			});
 			for (const key of ["Mcp-Session-Id", "Mcp-Name", "Mcp-Method", "MCP-Protocol-Version"]) headers.delete(key);
 			clearMcpParameterHeaders(headers);
-			new Headers(init?.headers).forEach((value, key) => {
+			new Headers(attempt?.headers).forEach((value, key) => {
 				headers.set(key, value);
 			});
 			headers.delete("Mcp-Session-Id");
-			return fetch(url, {
+			return fetch(target, {
 				...spec.requestInit,
-				...init,
+				...attempt,
 				headers,
 				signal: requestSignal,
 			});
-		};
-		let response = await send();
+		});
+		const request = { ...init, signal: requestSignal };
+		let response = await send(url, request);
 		if (authorizeResend && spec.authProvider && (response.status === 401 || response.status === 403)) {
 			const { auth, extractWWWAuthenticateParams, UnauthorizedError } = await loadMcpSdkAuth();
 			const { resourceMetadataUrl, scope, error } = extractWWWAuthenticateParams(response);
@@ -55,7 +58,7 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal,
 						}),
 				});
 				if (result !== "AUTHORIZED") throw new UnauthorizedError();
-				response = await send();
+				response = await send(url, request);
 				if (response.status === 401) {
 					await response.body?.cancel();
 					throw new UnauthorizedError("Server returned 401 after successful authentication");

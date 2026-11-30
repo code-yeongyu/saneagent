@@ -31,6 +31,28 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** stdio only: write this file when stdin ends. */
+	eofMarker: string | undefined;
+	/** stdio only: after stdin ends, exit 0 only once this file exists (writing `--done-marker` first). */
+	exitGate: string | undefined;
+	doneMarker: string | undefined;
+	/** stdio only: write this file when SIGTERM arrives, then exit 143 unless `--ignore-sigterm`. */
+	sigtermMarker: string | undefined;
+	ignoreSigterm: boolean;
+	/** HTTP only: `<method>:<status>` answers the first POST of that method with the status (`Retry-After: 0`). */
+	failOnce: { method: string; status: number } | undefined;
+	/** HTTP only: append the JSON-RPC method of every POST, one line per request. */
+	requestLog: string | undefined;
+	/** Hold every tools/call reply until this file exists; each request is logged to `<path>.requests`. */
+	toolCallGate: string | undefined;
+	/** stdio only: handle one request at a time, as a single-threaded server does. */
+	serial: boolean;
+	/** Never answer ping (a server that is alive but ignores the probe). */
+	dropPing: boolean;
+	/** HTTP only: serve GET streams; drop the first one, then answer this many GETs with 503 before serving again. */
+	getStreamFailures: number | null;
+	/** HTTP only: append `open` or `fail` per GET stream request. */
+	getLog: string | undefined;
 }
 
 export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
@@ -64,6 +86,18 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		eofMarker: readStringFlag(argv, "--eof-marker"),
+		exitGate: readStringFlag(argv, "--exit-gate"),
+		doneMarker: readStringFlag(argv, "--done-marker"),
+		sigtermMarker: readStringFlag(argv, "--sigterm-marker"),
+		ignoreSigterm: argv.includes("--ignore-sigterm"),
+		failOnce: readFailOnce(argv),
+		requestLog: readStringFlag(argv, "--request-log"),
+		toolCallGate: readStringFlag(argv, "--tool-call-gate"),
+		serial: argv.includes("--serial"),
+		dropPing: argv.includes("--drop-ping"),
+		getStreamFailures: readOptionalIntegerFlag(argv, "--get-stream-failures"),
+		getLog: readStringFlag(argv, "--get-log"),
 	};
 	validateArgs(argv, options);
 	return options;
@@ -110,6 +144,16 @@ function readStringFlag(argv: readonly string[], name: string): string | undefin
 	return value;
 }
 
+function readFailOnce(argv: readonly string[]): FixtureOptions["failOnce"] {
+	const value = readStringFlag(argv, "--fail-once");
+	if (value === undefined) return undefined;
+	const separator = value.lastIndexOf(":");
+	return {
+		method: value.slice(0, separator),
+		status: parseNonNegativeInteger("--fail-once status", value.slice(separator + 1)),
+	};
+}
+
 function readHugeOutput(argv: readonly string[]): FixtureOptions["hugeOutput"] {
 	const value = readStringFlag(argv, "--huge-output-tool");
 	if (value === undefined) return null;
@@ -138,6 +182,15 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--bearer",
 		"--list-tools-gate",
 		"--auth-log",
+		"--eof-marker",
+		"--exit-gate",
+		"--done-marker",
+		"--sigterm-marker",
+		"--fail-once",
+		"--request-log",
+		"--tool-call-gate",
+		"--get-stream-failures",
+		"--get-log",
 	]);
 	const bare = new Set([
 		"--wedge",
@@ -153,6 +206,9 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--always-expire-tool-calls",
 		"--spawn-grandchild",
 		"--null-next-cursor",
+		"--serial",
+		"--ignore-sigterm",
+		"--drop-ping",
 	]);
 	for (let index = 0; index < argv.length; index++) {
 		const arg = argv[index];

@@ -13,6 +13,7 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
+import { retryingMcpFetch } from "./http-retry.ts";
 import type { McpLogger } from "./log.ts";
 import { modernCredentialSnapshot } from "./modern/http-fetch.ts";
 import { createMcpRequestClient } from "./modern/client.ts";
@@ -113,6 +114,9 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 	const transport = new StreamableHTTPClientTransport(spec.url, {
 		authProvider: spec.authProvider,
 		requestInit: spec.requestInit,
+		// The SDK adds credentials before calling this fetch and re-authorizes outside it.
+		fetch: retryingMcpFetch((url, init) => fetch(url, init)),
+		reconnectionOptions: MCP_STREAM_RECONNECTION,
 	});
 	dropNullNextCursor(transport);
 	return {
@@ -122,6 +126,14 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 		transport,
 	};
 }
+
+// The server-to-client stream survives a few seconds of outage before the connection is handed to reconnect.
+const MCP_STREAM_RECONNECTION = {
+	maxRetries: 5,
+	initialReconnectionDelay: 1_000,
+	maxReconnectionDelay: 30_000,
+	reconnectionDelayGrowFactor: 1.5,
+};
 
 // OMP pattern: hand stdio OAuth servers the current access token via env.
 function oauthAccessTokenEnv(authProvider: McpOAuthProvider | undefined): Record<string, string> {

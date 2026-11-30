@@ -2,6 +2,7 @@ import type { ServerConnection } from "./connection.ts";
 import {
 	AuthError,
 	ConnectError,
+	isMcpRequestTimeout,
 	isMcpSessionExpiredError,
 	isRetriableMcpError,
 	SessionExpiredError,
@@ -16,6 +17,7 @@ const MCP_PING_TIMEOUT_MS = 2_000;
 interface McpHealthState {
 	lastSuccessfulPingAtMs: number | undefined;
 	pendingValidation: Promise<void> | undefined;
+	requestsInFlight: number;
 }
 
 const healthByConnection = new WeakMap<ServerConnection, McpHealthState>();
@@ -43,6 +45,8 @@ export async function ensureMcpToolCallConnection(
 			return;
 		}
 	}
+	// A request on the wire is itself the liveness evidence; a single-threaded server could not answer a probe now.
+	if (health.requestsInFlight > 0) return;
 	const lastSuccessfulPingAtMs = health.lastSuccessfulPingAtMs;
 	if (lastSuccessfulPingAtMs !== undefined && Date.now() - lastSuccessfulPingAtMs <= MCP_PING_STALE_MS) {
 		return;
@@ -56,6 +60,19 @@ export async function ensureMcpToolCallConnection(
 	});
 	health.pendingValidation = pendingValidation;
 	await pendingValidation;
+}
+
+/** Runs one request on the connection: while it is on the wire no probe is sent, and its answer counts as one. */
+export async function trackMcpRequest<T>(connection: ServerConnection, request: () => Promise<T>): Promise<T> {
+	const health = healthStateFor(connection);
+	health.requestsInFlight++;
+	try {
+		const result = await request();
+		health.lastSuccessfulPingAtMs = Date.now();
+		return result;
+	} finally {
+		health.requestsInFlight--;
+	}
 }
 
 export async function withMcpSessionExpiryRetry<T>(
@@ -105,7 +122,7 @@ export async function withMcpRetriableFailedSendRetry<T>(
 function healthStateFor(connection: ServerConnection): McpHealthState {
 	let health = healthByConnection.get(connection);
 	if (health === undefined) {
-		health = { lastSuccessfulPingAtMs: undefined, pendingValidation: undefined };
+		health = { lastSuccessfulPingAtMs: undefined, pendingValidation: undefined, requestsInFlight: 0 };
 		healthByConnection.set(connection, health);
 	}
 	return health;
@@ -116,6 +133,10 @@ async function pingOrRenew(connection: ServerConnection, health: McpHealthState)
 		await connection.client.ping({ timeout: MCP_PING_TIMEOUT_MS });
 		health.lastSuccessfulPingAtMs = Date.now();
 	} catch (error) {
+		// An unanswered probe proves nothing while the transport is open: the server may be slow or busy.
+		// Renewing then would abort every request on the connection, so the call goes ahead instead.
+		if (isMcpRequestTimeout(error) && connection.state === "connected") return;
+		if (health.requestsInFlight > 0) return;
 		connection.markDegraded(error instanceof Error ? error : new Error(String(error)));
 		await renewConnection(connection, health);
 	}
