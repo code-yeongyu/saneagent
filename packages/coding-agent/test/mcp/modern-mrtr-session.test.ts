@@ -102,12 +102,12 @@ describe("MRTR real session presenter binding", () => {
 		expect(f.script.requests).toHaveLength(4);
 		expect(f.raw.presentation.privateForms).toBeUndefined();
 	});
-	it("declares form and URL capability and presents a form through AgentSession and ExtensionRunner", async () => {
+	it("declares form capability and presents a form through AgentSession and ExtensionRunner", async () => {
 		const f = await realSession();
 		expect(f.harness.getExtensionRunner().getUIContext()).not.toBe(f.raw.ui);
 		const result = await f.call();
 		expect(f.script.requests[0]?.params).toHaveProperty(["_meta", "io.modelcontextprotocol/clientCapabilities"], {
-			elicitation: { form: {}, url: {} },
+			elicitation: {},
 		});
 		expect(f.input).toHaveBeenCalledOnce();
 		expect(getMessageText(result)).toContain("final tool");

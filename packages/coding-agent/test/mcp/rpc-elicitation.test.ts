@@ -25,8 +25,12 @@ it.each([
 		try {
 			const connection = host.bind();
 			const ui = await bound.promise;
-			const answer = async (response: Reply) => {
-				const frame = await connection.waitFor((record) => record.type === "extension_ui_request", 5_000);
+			const nextFrame = () => connection.waitFor((record) => record.type === "extension_ui_request", 5_000);
+			let pending = nextFrame();
+			// Subscribe to the following frame before answering the current one.
+			const answer = async (response: Reply, more: boolean) => {
+				const frame = await pending;
+				if (more) pending = nextFrame();
 				expect(frame.method).toBe("select");
 				await connection.send({ type: "extension_ui_response", uiRequestId: frame.id, ...response });
 				return frame.options;
@@ -40,10 +44,10 @@ it.each([
 					required: ["confirmed"],
 				},
 			});
-			await answer({ value: "Continue" });
-			await answer(reply);
-			if (expected.action === "accept") await answer({ value: "Submit" });
-			else if ("value" in reply) expect(await answer({ value: "Cancel" })).toEqual(["Try again", "Cancel"]);
+			await answer({ value: "Continue" }, true);
+			await answer(reply, "value" in reply);
+			if (expected.action === "accept") await answer({ value: "Submit" }, false);
+			else if ("value" in reply) expect(await answer({ value: "Cancel" }, false)).toEqual(["Try again", "Cancel"]);
 			await expect(result).resolves.toEqual(expected);
 		} finally {
 			spy.mockRestore();
