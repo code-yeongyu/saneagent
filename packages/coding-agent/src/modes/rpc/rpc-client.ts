@@ -1310,11 +1310,17 @@ export class RpcClient {
 	 * Remove a persisted provider account slot. Environment slots are read-only. `notice` is set when the account was
 	 * removed but something could not be cleaned up (a Claude CLI sign-out that could not run, a malformed slot).
 	 */
-	async removeProviderAccount(provider: string, name: string): Promise<{ notice?: string }> {
-		const data = this.getData<{ notice: string } | undefined>(
+	async removeProviderAccount(
+		provider: string,
+		name: string,
+	): Promise<{ notice?: string; next?: { name: string } | null }> {
+		const data = this.getData<{ notice?: string; next?: { name: string } | null } | undefined>(
 			await this.send({ type: "account_remove", provider, name }),
 		);
-		return data === undefined ? {} : { notice: data.notice };
+		return {
+			...(data?.notice === undefined ? {} : { notice: data.notice }),
+			...(data?.next === undefined ? {} : { next: data.next }),
+		};
 	}
 
 	/** Reset one account's local health on a host advertising `account_reset`; rejects with RpcCommandError on failure. */
