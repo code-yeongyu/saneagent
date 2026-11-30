@@ -4643,6 +4643,14 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/auth-start-listener.ts#LOOPBACK_HOSTS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/auth-start-listener.ts#pendingListeners": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of pending auth-start listeners keyed by OAuth providers this copy's auth commands created and stored in this copy's McpService pending map, which this copy's dispose closes; providers never cross copies, so a split only keeps separate tables"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/catalog-identity.ts#storedGrantSchema": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
@@ -4798,14 +4806,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/consent-queue.ts#queues": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts#clientInfo": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts#probeOptions": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/era.ts#discoverySchema": {
 			"class": "constant",
