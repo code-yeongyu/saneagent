@@ -174,7 +174,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	verify_api_key: '{"provider":"x14-none","key":"x14-not-a-key"} => ok{ok,reason}',
 	get_provider_accounts: '{"provider":"x14-none"} => ok{accounts,ordered}',
 	account_pin: '{"provider":"x14-none","name":null} => no::No stored credential for provider: x14-none',
-	account_remove: '{"provider":"x14-none","name":"x14"} => no::Provider account not found: x14',
+	account_remove: '{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found: x14',
 	account_reset:
 		'{"provider":"x14-none","name":"x14"} => no:account_not_found:Provider account not found. Refresh the account list.',
 	account_order: '{"provider":"x14-none","names":null} => no::No stored credential for provider: x14-none',
