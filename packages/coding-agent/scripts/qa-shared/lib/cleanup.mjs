@@ -21,7 +21,7 @@ export function installCleanupHooks() {
 	}
 }
 
-export function cleanupAll() {
+function cleanupAll() {
 	const children = [...trackedChildren.values()];
 	for (const tracked of children) {
 		if (trackedChildIsAlive(tracked)) killTrackedChild(tracked, "SIGKILL");

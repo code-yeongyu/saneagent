@@ -1,3 +1,21 @@
+## 2026-11-29 - Branch summary collection reads the session asynchronously (senpi#3968)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/branch-summarization.ts`: `collectEntriesForBranchSummary` is async and awaits `getBranch` / `getEntry`, whose results now come with bodies read back from the session file.
+
+### Why
+
+- senpi#3968: session body reads became asynchronous so an opened session holds no entry body.
+
+### Why an extension could not handle it
+
+- The collector reads the session through the core `SessionManager` API whose contract changed.
+
+### Expected merge conflict zones
+
+- LOW: `collectEntriesForBranchSummary`'s signature and its two path reads.
+
 ## 2026-10-31 - Weight CJK text in compaction cut-point budgets (senpi#5203, fixes #4617)
 
 ### What changed

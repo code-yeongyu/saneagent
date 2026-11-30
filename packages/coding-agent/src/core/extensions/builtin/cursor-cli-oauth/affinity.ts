@@ -32,7 +32,7 @@ export class AllCursorAccountsBlockedError extends Error {
 	}
 }
 
-export function getAffinityKey(options: Pick<CursorAffinityOptions, "affinityKey" | "sessionId">): string {
+function getAffinityKey(options: Pick<CursorAffinityOptions, "affinityKey" | "sessionId">): string {
 	return options.affinityKey ?? options.sessionId ?? DEFAULT_CURSOR_AFFINITY_KEY;
 }
 

@@ -529,7 +529,7 @@ describe("GPT model-switch lifecycle characterization", () => {
 		expect(harness.session.getMessageRevision()).toBeGreaterThan(initialRevision);
 	});
 
-	it("s9 omits compacted-away calls while retaining a target-valid apply_patch pair", () => {
+	it("s9 omits compacted-away calls while retaining a target-valid apply_patch pair", async () => {
 		// Given
 		const manager = SessionManager.inMemory();
 		manager.appendMessage({ role: "user", content: "discarded request", timestamp: 1 });
@@ -542,7 +542,7 @@ describe("GPT model-switch lifecycle characterization", () => {
 
 		// When
 		const context: Context = {
-			messages: convertToLlm(manager.buildSessionContext().messages),
+			messages: convertToLlm((await manager.buildSessionContext()).messages),
 			tools: [createApplyPatchTool()],
 		};
 		const wireInput = convertResponsesMessages(

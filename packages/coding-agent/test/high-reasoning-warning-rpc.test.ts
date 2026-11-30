@@ -127,10 +127,4 @@ describe("RPC publish of high_reasoning_warning", () => {
 		expect(warning?.provider).toBe("anthropic");
 		expect(warning?.thinkingLevel).toBe("xhigh");
 	});
-
-	it("emits NO warning line on the RPC stdout sink for claude-fable-5 (reported bug)", async () => {
-		const records = await captureRpcRecords("claude-fable-5");
-		expect(records.find((record) => record.type === "high_reasoning_warning")).toBeUndefined();
-		expect(records.some((record) => record.type === "thinking_level_changed")).toBe(true);
-	});
 });

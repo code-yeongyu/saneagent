@@ -8,7 +8,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI, ExtensionContext } from "../../../src/core/extensions/index.ts";
 import { SESSION_CONTROL_DELIVERY_TYPE } from "../../../src/core/extensions/types.ts";
-import { deliveryIdOf } from "../../../src/core/external-admission.ts";
+import { deliveryIdOf } from "../../../src/core/delivery-ids.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
 interface Scene {
@@ -92,14 +92,12 @@ function agentRunsEnded(target: Harness, count: number): Promise<void> {
 	});
 }
 
-function deliveredIds(target: Harness): readonly (string | undefined)[] {
-	return target.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
-				? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
-				: [],
-		);
+async function deliveredIds(target: Harness): Promise<readonly (string | undefined)[]> {
+	return (await target.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE
+			? [deliveryIdOf({ role: "custom", ...entry, display: entry.display, timestamp: 0 })]
+			: [],
+	);
 }
 
 type CompactionRequest = (target: Harness, ctx: ExtensionContext) => void;
@@ -139,13 +137,13 @@ describe("omo#14428 a delivery taken by a run that overlaps a compaction", () =>
 
 			expect(admitted).toBe("queued");
 			expect(scene.summaryRequested).toBe(true);
-			expect(deliveredIds(target)).toEqual(["f-1"]);
+			expect(await deliveredIds(target)).toEqual(["f-1"]);
 			await target.session.waitForIdle();
 			expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 		},
 	);
 
-	it("is written when a follow-up parked by an error-ended run is taken by its continuation under a compaction", async () => {
+	it("is written when a follow-up queued behind a provider error starts under a compaction (#6868)", async () => {
 		const scene = newScene();
 		const target = await compactableSession(scene);
 		const admission = target.session.externalAdmission;
@@ -178,7 +176,7 @@ describe("omo#14428 a delivery taken by a run that overlaps a compaction", () =>
 		await Promise.all([prompted, compactionEnded, bothRunsEnded]);
 
 		expect(scene.summaryRequested).toBe(true);
-		expect(deliveredIds(target)).toEqual(["f-1"]);
+		expect(await deliveredIds(target)).toEqual(["f-1"]);
 		await target.session.waitForIdle();
 		expect(admission.list()).toEqual({ pending: [], emitted: ["f-1"] });
 	});

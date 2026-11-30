@@ -13,8 +13,8 @@ import { getProviderEnvValue } from "../../utils/provider-env.ts";
 import type { OAuthCredential } from "../types.ts";
 import { exchangeDevinAuthorizationCode } from "./devin-token.ts";
 
-export const DEVIN_CALLBACK_PORT = 59653;
-export const DEVIN_CALLBACK_PATH = "/callback";
+const DEVIN_CALLBACK_PORT = 59653;
+const DEVIN_CALLBACK_PATH = "/callback";
 
 export type DevinCallbackServer = {
 	callbackUrl: string;

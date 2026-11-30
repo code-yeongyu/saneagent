@@ -176,9 +176,9 @@ describe("builtin hooks Stop while background work is live", () => {
 		await settled;
 
 		// Then
-		const stopStates = fixture.harness.session.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === STOP_STATE_CUSTOM_TYPE);
+		const stopStates = (await fixture.harness.session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === STOP_STATE_CUSTOM_TYPE,
+		);
 		const leafWhenWritten = stopStates[0]?.parentId;
 		expect(leafWhenWritten).not.toBe(turnEndLeaf);
 		expect(stopStates.map((entry) => (entry.type === "custom" ? entry.data : undefined))).toEqual([

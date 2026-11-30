@@ -254,7 +254,7 @@ describe("todo 9 generalized catalog injection", () => {
 			await harness.session.prompt("call the deferred weather tool");
 
 			expect(harness.session.getActiveToolNames()).toContain("weather_forecast");
-			expect(JSON.stringify(harness.sessionManager.getEntries())).toContain("forecast:Seoul");
+			expect(JSON.stringify(await harness.sessionManager.getEntries())).toContain("forecast:Seoul");
 			if (process.env.TOOL_SEARCH_NATIVE_QA === "1") {
 				const payload = addAnthropicNativeToolSearch(
 					"anthropic-messages",
@@ -285,9 +285,9 @@ describe("todo 9 generalized catalog injection", () => {
 					JSON.stringify({
 						payloadTools: (payload as { tools: unknown[] }).tools,
 						resolvedActiveTools: harness.session.getActiveToolNames(),
-						toolResult: harness.sessionManager
-							.getEntries()
-							.find((entry) => entry.type === "message" && entry.message.role === "toolResult"),
+						toolResult: (await harness.sessionManager.getEntries()).find(
+							(entry) => entry.type === "message" && entry.message.role === "toolResult",
+						),
 					}),
 				);
 			}

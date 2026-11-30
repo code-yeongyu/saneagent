@@ -164,7 +164,7 @@ function pastTenseAction(action: "trust" | "disable" | "enable"): string {
 	}
 }
 
-export function formatHookStatus(state: HookCommandRuntimeState): string {
+function formatHookStatus(state: HookCommandRuntimeState): string {
 	const parsed = state.parsed;
 	const counts = eventCounts(parsed);
 	const summary =

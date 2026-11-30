@@ -177,6 +177,11 @@ export class RuleIdentityCache {
 		);
 	}
 
+	/** DENY and ASK path rules of the class: what a request reaching through an alias must still meet. */
+	guardedRules(permission: string): Rule[] {
+		return this.pathRules().filter((rule) => rule.action !== "allow" && Wildcard.match(permission, rule.permission));
+	}
+
 	/** Await every pending lazy fill a decision of this class needs; sync when nothing is pending. */
 	settleRules(permission: string): Promise<void> | undefined {
 		const pending: Promise<void>[] = [];

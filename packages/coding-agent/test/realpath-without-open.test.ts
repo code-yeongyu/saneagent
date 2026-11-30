@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { realpathWithoutOpen } from "../src/utils/paths.ts";
+import { realpathWithoutOpen } from "../src/utils/realpath-without-open.ts";
 
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;

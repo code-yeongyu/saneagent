@@ -1,4 +1,5 @@
 /** The options and result of `ensureHost`, kept apart so the ensure's helpers can name them without a cycle. */
+import type { ServingProbeClock } from "./host-endpoint-serving.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
 import type { Duplex } from "node:stream";
 
@@ -36,6 +37,8 @@ export interface EnsureHostOptions {
 		readonly readinessTimeoutMs?: number;
 		/** How long the existing-host probe waits for get_protocol_info; tests shorten it. */
 		readonly existingHostProbeTimeoutMs?: number;
+		/** How long an ensure waits for a stopping generation to exit before it refuses with `host_stopping`. */
+		readonly stoppingGraceMs?: number;
 		readonly stopTimeoutMs?: number;
 		readonly spawn?: { readonly command: string; readonly args: readonly string[] };
 		/** Builds the spawnable command from supervisor argv; tests point it at the source entry. */
@@ -57,6 +60,8 @@ export interface EnsureHostOptions {
 		readonly beforeReadinessTeardown?: () => Promise<void>;
 		/** Overrides the process-identity probe so a test can force its failure. */
 		readonly readProcessStartTime?: (pid: number) => Promise<string | undefined>;
+		/** Drives the serving probe's deadline and confirmation wait (senpi#4769), so a test decides when each ends. */
+		readonly servingProbeClock?: ServingProbeClock;
 	};
 }
 

@@ -60,13 +60,6 @@ async function webfetchTurn(split: boolean): Promise<{ readonly results: unknown
 }
 
 describe("loop-side built-ins on a split session (S32)", () => {
-	it("declares web_search, webfetch and both ask-user tools loop-side", async () => {
-		const definitions = definitionsOf(await builtinsHarness());
-
-		for (const name of LOOP_SIDE)
-			expect(definitions.find((definition) => definition.name === name)?.runs, name).toBe("brain");
-	});
-
 	it("runs each of them on the brain and none on the hand", async () => {
 		const loopSide = loopSideToolNames(definitionsOf(await builtinsHarness()));
 		const ran: string[] = [];

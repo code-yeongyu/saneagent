@@ -14,7 +14,7 @@ import { terminalChildKillScenario, terminalStreamScenario } from "./qa-scenario
 import { launchApisAckGatedScenario } from "./qa-scenario-launch-barrier.mjs";
 import { skipAckWaitScenario } from "./qa-scenario-skip-ack.mjs";
 
-export const REQUIREMENT_CAPABILITIES = Object.freeze({
+const REQUIREMENT_CAPABILITIES = Object.freeze({
 	4: ["tool_runtime:child", "placement:launch-barrier"],
 	6: ["placement:job-policy"],
 	7: ["placement:hostcall"],
