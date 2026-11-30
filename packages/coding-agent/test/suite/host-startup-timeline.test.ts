@@ -97,7 +97,10 @@ describe("startup timeline (senpi#7818)", () => {
 	it("names a slow step the moment it finishes, before the next step starts", async () => {
 		let now = 0;
 		const written: string[] = [];
-		const timer = new StepTimer(() => now, (line) => written.push(line));
+		const timer = new StepTimer(
+			() => now,
+			(line) => written.push(line),
+		);
 		await timer.step("probe_before", async () => {
 			now += 5;
 		});
