@@ -7,10 +7,6 @@ import { McpTokenStore } from "./token-store.ts";
 
 export type ServerAuthMode = "none" | "bearer" | "oauth";
 
-// Placeholder loopback redirect for background (non-interactive) connects; the
-// real callback URL is supplied by /mcp auth. Never actually dereferenced.
-const BACKGROUND_REDIRECT = "http://127.0.0.1:0/callback";
-
 export interface ServerAuthDeps {
 	serverName: string;
 	config: McpServerDeclaredConfig;
@@ -19,6 +15,8 @@ export interface ServerAuthDeps {
 	logger?: McpLogger;
 	redirectUrl?: string | URL;
 	onRedirect?: (url: URL) => void | Promise<void>;
+	/** A sign-in command (`/mcp auth*`, logout): the provider may register a client and authorize. */
+	signIn?: boolean;
 }
 
 export interface ServerAuthPlan {
@@ -48,10 +46,9 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		serverName: deps.serverName,
 		serverUrl,
 		store,
-		// A redirect URL must be present so the SDK selects the authorization-code
-		// flow and raises UnauthorizedError (-> needs_auth) on a token-less connect,
-		// rather than falling through to a client_credentials token request.
-		redirectUrl: deps.redirectUrl ?? BACKGROUND_REDIRECT,
+		redirectUrl: deps.redirectUrl,
+		// Only sign-in commands register or authorize; every other provider refreshes an existing grant (D-11).
+		refreshOnly: deps.redirectUrl === undefined && deps.signIn !== true,
 		// Only a caller that names its redirect sends an authorize request; background connects and refresh keep
 		// the stored registration so an existing sign-in keeps refreshing (senpi#6327).
 		requireRegisteredRedirect: deps.redirectUrl !== undefined,

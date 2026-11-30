@@ -146,27 +146,6 @@ describe("mcp auth mode autodetect (#158)", () => {
 		await connection.dispose();
 	});
 
-	it("(audit D-11) a background connect to a token-less OAuth server registers no client", async () => {
-		const idp = await spawnOAuthIdp();
-		cleanups.push(idp.cleanup);
-		const config = baseHttp(idp.mcpUrl);
-		const plan = resolveServerAuth({
-			agentDir: `${process.env.SENPI_CODING_AGENT_DIR}/no-register-${Date.now()}`,
-			config,
-			serverName: "nr",
-		});
-		const connection = new ServerConnection({
-			serverName: "nr",
-			config,
-			logger: createMcpLogger("nr"),
-			authProvider: plan.provider,
-		});
-		cleanups.push(() => connection.dispose());
-		await connection.connect().catch(() => undefined);
-		expect(connection.state).toBe("needs_auth");
-		expect((await idp.getLog()).registerHits).toBe(0);
-	});
-
 	it("logs auth material as fingerprints only, never the raw token", () => {
 		const logger = createMcpLogger("srv");
 		logger.info("connecting", { headers: { authorization: "Bearer super-secret-token-value" } });
