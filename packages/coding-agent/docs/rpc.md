@@ -956,9 +956,10 @@ the failure on stderr, as `senpi rpc connection <id> failed: <cause>` (or `senpi
 A request gets one answer. The host answers a handler's failure only when no answer under the request's `id` was
 queued for that connection while its line was handled: a control answer (a compact `open_session` that fails after it
 was accepted ends with its own refusal, which carries its `admissionId`) or a `close_session` reply. A reply that a
-compact `open_session` or `subscribe_sessions` hands to its admission baseline is written later by the connection and
-is not seen that way; for it the one answer rests on the handler returning right after it hands the reply over
-(senpi#6561). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
+compact `open_session`, `subscribe_sessions` or `reset_stream` hands to its admission baseline is written later by
+the connection. It counts as that answer from the moment it is handed to a baseline the connection holds. When
+that baseline ends before it handed the reply out, the reply is written the ordinary way, once, for the socket the
+request was made on (senpi#6561, senpi#6587). A command sent without an `id` is owed no answer and gets none. The stderr line is written in every case.
 
 #### get_recovery_page
 
@@ -4081,16 +4082,20 @@ no longer lists it and the handle answers `unknown_session`.
 - It hands over only a QUIET session: no agent run, no `prompt` still in preflight (its command already answered,
   its run not started), no queued user steer/follow-up (`queued`: still owed a turn even after the stream it was
   aimed at ended), no admitted delivery not yet written, no bash, compaction or barrier-held session work
-  (the fields the handoff park judges by), and no other request for that session in flight on any connection.
+  (the fields the handoff park judges by), no live background work (a wake source with live items: a background
+  terminal job, a monitor, a detached eval cell; the teardown would end it), and no other request for that session in
+  flight on any connection.
   Otherwise it is refused, changing nothing: `turn_active` when a turn is running or about to start (`busy`
   contains `turn`, `prompt`, `queued` or `delivery`), `session_busy` for other work (`bash`, `compaction`, `session_work`,
-  `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal. The refused work runs to
+  `background`, `activity`, `request`); `errorData { attachments, busy: [...] }` names every signal, and a refusal
+  for `background` also carries `errorData.background`, the wake sources a release would end. The refused work runs to
   its end on the host, which keeps the path.
 - With `interrupt: true` a busy session first has its queues emptied, then its run and any bash aborted (a turn
   that a pending prompt starts meanwhile is aborted too), and external admission closed; the release waits up to
   10 s for the run to go idle, for the other requests and prompts to settle - the cancelled bash is recorded then,
   before the release - and checks again. Still busy answers the same refusal with `errorData.interrupted: true`
-  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Every refusal after the interrupt
+  and `errorData.dropped`; otherwise the entry records `interrupted: true`. Live background work is not aborted first: the teardown ends it,
+  and the answer's `ended: { background: [...] }` and the entry's `ended_background` name the wake sources it ended. Every refusal after the interrupt
   (still busy, `attached` because a client attached while it waited, `unknown_session`, `session_closing`)
   reopens admission on the session the host keeps and carries `interrupted: true` and `dropped` in `errorData`,
   since the queues were already emptied.

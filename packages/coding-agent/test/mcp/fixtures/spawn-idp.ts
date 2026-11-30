@@ -11,6 +11,8 @@ export interface IdpLog {
 		rpcMethod?: string;
 		grantType?: string;
 		resource?: string;
+		scope?: string;
+		authorization?: "bearer" | "none";
 		note?: string;
 	}[];
 	tokenHits: number;
@@ -18,6 +20,7 @@ export interface IdpLog {
 	discoveryHits: number;
 	familyInvalidated: boolean;
 	registrations: { clientId: string; redirectUris: string[] }[];
+	rejectedMcpMethods: string[];
 }
 
 export interface IdpFixture {

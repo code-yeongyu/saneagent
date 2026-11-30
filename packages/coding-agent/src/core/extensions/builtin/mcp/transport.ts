@@ -167,13 +167,14 @@ function createConnection(
 			return materialized?.readPid() ?? lastRootPid;
 		},
 		materialize: async (): Promise<void> => {
-			const materializeWith = (current: McpTransportSpec) =>
+			const materializeWith = (current: McpTransportSpec, logLevel: string | undefined) =>
 				import("./modern/dispatch.ts").then(({ materializeNegotiatedTransport }) =>
 					materializeNegotiatedTransport(
 						{
 							elicitationUiProvider: options.elicitationUiProvider,
 							elicitationEnabled: options.elicitationEnabled,
 							logger: options.logger,
+							logLevel,
 							onStart: captureRootPid,
 							serverName: options.serverName,
 							sink: asyncErrorSink,
@@ -187,8 +188,10 @@ function createConnection(
 			const { resolveConfig } = options;
 			pending ??=
 				resolveConfig === undefined
-					? materializeWith(spec)
-					: resolveConfig().then((config) => materializeWith(mcpTransportSpec({ ...options, config })));
+					? materializeWith(spec, options.config.logLevel)
+					: resolveConfig().then((config) =>
+							materializeWith(mcpTransportSpec({ ...options, config }), config.logLevel),
+						);
 			materialized = await pending;
 			if (abort.signal.aborted) {
 				await materialized.close();

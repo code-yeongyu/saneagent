@@ -13,6 +13,7 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { challengeAwareFetch } from "./auth/challenge.ts";
 import { withoutRefreshToken } from "./auth/context.ts";
+import { clientCredentialsGrant } from "./auth/oauth.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
 import { retryingMcpFetch } from "./http-retry.ts";
@@ -59,6 +60,8 @@ export interface MaterializeMcpTransportOptions {
 	readonly sink: McpAsyncErrorSink;
 	readonly elicitationUiProvider: McpElicitationUiProvider | undefined;
 	readonly elicitationEnabled?: boolean;
+	/** Configured server log level, requested per request on modern connections that declare `logging`. */
+	readonly logLevel?: string;
 	readonly serverName: string;
 	/** Invoked once the stdio child has started, so the caller can capture its pid. */
 	readonly onStart: () => void;
@@ -122,7 +125,11 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 		fetch: retryingMcpFetch(
 			provider === undefined
 				? (url, init) => fetch(url, init)
-				: challengeAwareFetch((url, init) => fetch(url, init), provider),
+				: challengeAwareFetch(
+						(url, init) => fetch(url, init),
+						provider,
+						provider.clientCredentials ? () => clientCredentialsGrant(provider) : undefined,
+					),
 		),
 		requestInit: spec.requestInit,
 		reconnectionOptions: MCP_STREAM_RECONNECTION,

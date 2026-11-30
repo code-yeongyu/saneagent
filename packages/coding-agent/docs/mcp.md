@@ -78,18 +78,48 @@ Extra HTTP headers for `type:"http"` servers. A value may be a
 [reference object](#reference-objects).
 
 ### `auth`
-`"bearer" | "oauth" | false`. Default: autodetected — `bearerTokenEnv` or an
-`Authorization` header implies `bearer`; a 401 from an HTTP server triggers the
-OAuth flow. `false` disables auth entirely.
+`"bearer" | "oauth" | false`. Default: autodetected — `bearerTokenEnv` implies
+`bearer`, and an `Authorization` header (any letter case) turns autodetection
+off; otherwise a 401 from an HTTP server triggers the OAuth flow, whatever other
+headers (a tenant or version header, say) are configured. `false` disables auth
+entirely.
 
 ### `bearerTokenEnv`
 Name of the environment variable holding a bearer token (the value itself
 never lives in config; literal-looking tokens in config produce a warning).
 
 ### `oauth`
-OAuth tuning: `clientId`, `callbackPort` (default: ephemeral),
-`scopes`, `clientMetadataUrl`, `flow` (`"code"` default, or
-`"client_credentials"` for headless machine-to-machine).
+OAuth tuning:
+
+- `clientId`: a client registered with the authorization server ahead of time.
+  It is always used when set; senpi never registers another client.
+- `clientSecret`: that client's secret, for servers that issue one. Requires
+  `clientId`. Use a [reference object](#reference-objects) (`{"$env": "NAME"}`
+  or `{"$file": "path"}`); a literal string loads with a warning. The secret is
+  sent with `client_secret_basic` when the authorization server lists it (or
+  lists no methods), else `client_secret_post`, for the code exchange, refresh
+  and `client_credentials`. It is never written to the token store or logs.
+- `clientMetadataUrl`: the HTTPS URL of a client ID metadata document. It is
+  used only when the authorization server advertises
+  `client_id_metadata_document_supported`; otherwise senpi registers a client
+  dynamically.
+- `clientRegistration`: `"auto"` (default: metadata document when supported,
+  else dynamic registration), `"cimd"` (metadata document only; a server
+  without support is an error) or `"dcr"` (dynamic registration only). A
+  server that supports neither needs `clientId`.
+- `callbackUrl`: the redirect URI the loopback listener serves, for clients
+  registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
+  or `[::1]`, with any path; without a port the listener uses `callbackPort`
+  or a free port.
+- `callbackPort`: fixed listener port (default: a free port).
+- `authServerMetadataUrl`: the authorization server metadata document to use
+  instead of discovery, for servers whose protected-resource or well-known
+  metadata is missing or broken. It must be `https`, or `http` on a loopback
+  host; the document is trusted as configured, its `issuer` must be `https`
+  (or loopback) and it must still list `S256`. Changing it requires a new
+  sign-in.
+- `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless
+  machine-to-machine).
 
 ### `enabled`
 Default `true`. Disabled servers stay in config but never spawn.
@@ -154,7 +184,10 @@ RFC-5424 level (`debug`…`emergency`) for the server's `notifications/message`
 log stream. Default `"info"`. Messages below the level are not recorded
 (rate-capped at 10/s). When the server declares the `logging` capability, senpi
 also asks it for this level: legacy connections send `logging/setLevel` once
-after each connect.
+after each connect, and 2026-07-28 connections carry it in every request's
+`_meta` (`io.modelcontextprotocol/logLevel`). On 2026-07-28 connections a
+server log sent during an operation that carries a private form answer is
+replaced by a fixed notice; other server logs keep their level and text.
 
 ### Tool names
 Server tools register as `<toolPrefix>_<server>_<tool>`, with every character
@@ -178,8 +211,8 @@ it. A reference object takes the place of the whole string:
 { "$concat": ["Bearer ", { "$file": "~/.creds/token" }] }  // strings plus $file/$env, one level only
 ```
 
-- **Where.** Only `headers.*`, `env.*` and `args[]`. `url`, `command`, `cwd`
-  and `oauth` refuse them, and text such as `"Bearer {file:~/k}"` inside a
+- **Where.** Only `headers.*`, `env.*`, `args[]` and `oauth.clientSecret`.
+  `url`, `command`, `cwd` and the other `oauth` fields refuse them, and text such as `"Bearer {file:~/k}"` inside a
   string stays literal. Put secrets in `env.*` or `headers`, not `args[]`:
   resolved arguments are visible in the server's process list.
 - **Redaction.** Every resolved value is treated as sensitive for the process
@@ -249,7 +282,9 @@ the full artifact is written to disk.
 Imported servers require project trust.
 
 ### `oauthCallbackUrl`
-Override the OAuth loopback callback URL (e.g. behind port forwarding).
+Override the OAuth loopback callback URL (e.g. behind port forwarding). No local
+listener is opened; sign-in completes only with `/mcp auth-complete`. For a
+per-server loopback redirect, use `oauth.callbackUrl` instead.
 
 ### `stubSwap`
 Opt-in prompt-cache mitigation for search mode: every inactive tool registers
@@ -556,9 +591,29 @@ schema validation and compatibility conversion.
   server's `error` and `error_description` are shown. The code is always
   redeemed at the authorization server the sign-in started with.
 - **OAuth (headless)**: `flow:"client_credentials"` for machine-to-machine, or
-  `/mcp auth-start <name>` to obtain an authorization URL, followed by
-  `/mcp auth-complete <name> <redirect-url>` to paste the final redirect URL
-  from another browser/machine in the same session.
+  `/mcp auth-start <name>` to obtain an authorization URL. Its redirect URI is
+  a real loopback listener: a browser on this machine completes the sign-in on
+  its own; from another browser/machine, paste the final redirect URL with
+  `/mcp auth-complete <name> <redirect-url>` in the same session, which closes
+  the listener. An unused listener closes after 5 minutes.
+- **Discovery**: sign-in follows the `resource_metadata` URL of the server's
+  `401` challenge (seen while connecting, or asked for with one unauthenticated
+  request when nothing is recorded), then the well-known metadata URLs;
+  `oauth.authServerMetadataUrl` replaces all of these lookups. A
+  server whose metadata names another resource (another origin, or a path that
+  does not contain the server's) is refused before any token is requested.
+  The metadata's `resource` is sent exactly as written.
+- **Scopes**: sign-in requests `oauth.scopes` when set (together with the
+  challenge's `scope`, if any), else the challenge's `scope`, else the
+  server's `scopes_supported`, else no scope. When a scope is sent and the
+  authorization server lists `offline_access`, it is added so the server
+  issues a refresh token. When a tool call is refused with
+  `403 insufficient_scope`, the server is marked as needing sign-in and the
+  next `/mcp auth <name>` asks for the granted scopes plus the missing ones
+  (`client_credentials` servers re-run the grant instead).
+- A refresh that cannot reach the server's metadata keeps the sign-in and
+  retries on next use; tokens are discarded only when the server names another
+  authorization server.
 - `/mcp logout <name>` clears stored tokens.
 
 ## Troubleshooting
@@ -570,6 +625,8 @@ schema validation and compatibility conversion.
 | `degraded` | transient failure; auto-reconnect with backoff is running | wait, or `/mcp reconnect <name>` |
 | tools missing | server filtered/disabled, or hidden behind search | check `includeTools`/`excludeTools`, ask the model to `tool_search` |
 | child exits at spawn (EOF) | bad `command`/`args`/`env` | `/mcp logs <name>` shows the captured stderr |
+| `s256_unsupported` | the authorization server's metadata does not list `S256` in `code_challenge_methods_supported`. senpi refuses to authorize without PKCE, as the MCP spec requires (stricter than pi) | fix the server metadata |
+| `issuer mismatch` (listed vs document) | the `issuer` in the authorization server's metadata is not character-for-character the URL the MCP server lists, a single trailing slash included; the MCP spec requires them to be identical | fix the server's protected-resource metadata or its `issuer` |
 | slow first call | lazy server cold boot (tools attach in the background) | raise `startupTimeoutMs`, or use `lifecycle:"eager"` / `"keep-alive"` |
 
 ### How connections ride out failures

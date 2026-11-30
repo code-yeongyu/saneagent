@@ -7,6 +7,7 @@ import {
 	isRetriableMcpError,
 	SessionExpiredError,
 } from "./errors.ts";
+import { OAuthFlowError } from "./auth/oauth-errors.ts";
 import { probeMcpLiveness } from "./liveness.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
@@ -87,6 +88,12 @@ export async function withMcpSessionExpiryRetry<T>(
 		return await operation();
 	} catch (error) {
 		if (error instanceof McpMrtrError) throw error;
+		// D-25: a modern call whose 401 ends as needs-auth (no refresh token, or 401 again after the refresh) leaves the
+		// connection needs_auth instead of connected.
+		if (connection.state === "connected" && isModernMcpClient(connection.client)) {
+			const authError = markMcpConnectionNeedsAuth(connection, error);
+			if (authError !== undefined) throw authError;
+		}
 		if (!isMcpSessionExpiredError(error)) throw error;
 		connection.markDegraded(sessionExpiredError(connection, error, true));
 		await reconnectMcpNow(connection);
@@ -205,9 +212,18 @@ function sessionExpiredError(connection: ServerConnection, cause: unknown, retri
 	});
 }
 
+function stepUpMessage(error: unknown, depth = 0): string | undefined {
+	if (error instanceof OAuthFlowError && error.oauthKind === "insufficient_scope") return error.message;
+	if (depth >= 5 || typeof error !== "object" || error === null || !("cause" in error)) return undefined;
+	return stepUpMessage(error.cause, depth + 1);
+}
+
 function headlessAuthError(connection: ServerConnection, cause?: unknown): AuthError {
+	// A step-up names the scope the server asked for; the generic hint would not say why signing in again helps.
+	const stepUp = stepUpMessage(cause);
 	return new AuthError(
-		`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
+		stepUp ??
+			`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
 		{ cause, phase: "auth", serverName: connection.serverName },
 	);
 }
