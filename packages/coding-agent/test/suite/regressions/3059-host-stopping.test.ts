@@ -193,6 +193,38 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 		}
 	});
 
+	it("refuses with host_stopping once its grace ends while the generation still drains, instead of waiting it out (senpi#7811)", async () => {
+		const r = await rig();
+		await r.stop();
+		const started = Date.now();
+		const outcome = await hostEnsure
+			.ensureHost({
+				socket: r.qa.socket,
+				agentDir: r.qa.agentDir,
+				_test: { spawn: r.launch, stoppingGraceMs: 300 },
+			})
+			.then(
+				(host) => ({ host }),
+				(error: unknown) => ({ error }),
+			);
+		const elapsed = Date.now() - started;
+		if ("host" in outcome) {
+			outcome.host.release();
+			throw new Error("a draining generation was waited out instead of refused");
+		}
+		expect(outcome.error).toMatchObject({ reason: "host_stopping" });
+		expect(String((outcome.error as Error).message)).toMatch(/still stopping; up to \d+s of its stop budget left/);
+		expect(elapsed).toBeLessThan(5_000);
+		expect(r.successors).toEqual([]);
+		// The refusal released the ensure lock: a second ensure reaches the same generation, not a lock wait.
+		const again = await hostEnsure
+			.ensureHost({ socket: r.qa.socket, agentDir: r.qa.agentDir, _test: { spawn: r.launch, stoppingGraceMs: 300 } })
+			.catch((error: unknown) => error);
+		expect(again).toMatchObject({ reason: "host_stopping" });
+		r.supervisor.send("exit");
+		await r.exit;
+	});
+
 	it("retries a launch-owning open into a fresh host after a typed refusal", async () => {
 		const r = await rig();
 		// senpi#5085: hold the teardown's live-but-terminal listener open.
