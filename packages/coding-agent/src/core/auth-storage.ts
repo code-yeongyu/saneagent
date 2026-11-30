@@ -66,6 +66,7 @@ import {
 	signInRequiredMessage,
 } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { lockWithLossHandling } from "./file-lock.ts";
+import { isLinkedSignInStore, LinkedSignInError } from "./linked-sign-in.ts";
 import {
 	CredentialStoreBusyError,
 	FILE_STORAGE_LOCK_OPTIONS,
@@ -266,6 +267,7 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	 * write leaves at worst a 0o600 temp behind.
 	 */
 	private writeAuthFile(content: string): void {
+		if (isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		const temporary = `${this.authPath}.${process.pid}.tmp`;
 		try {
 			writeFileSync(temporary, content, AUTH_FILE_WRITE_OPTIONS);
@@ -376,6 +378,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		fn: (signal: AbortSignal) => Promise<T>,
 		options?: AuthOperationOptions,
 	): Promise<T> {
+		// Before the lock and the exchange: a refresh on a linked store would rotate the owner's refresh token.
+		if (isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		this.ensureParentDir();
 		const identity = createHash("sha256")
 			.update(JSON.stringify([providerId, slotName]))

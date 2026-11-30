@@ -2516,8 +2516,8 @@ export function createRpcConnectionHandler(
 					});
 				} catch (cause) {
 					// The shown sign-in was replaced or removed; nothing changed, so the client re-reads and asks again (senpi#7406).
-					if (cause instanceof ModelsError && cause.code === "stale_login")
-						return error(id, "logout", cause.message, "stale_login");
+					if (cause instanceof ModelsError && (cause.code === "stale_login" || cause.code === "linked_signin"))
+						return error(id, "logout", cause.message, cause.code);
 					throw cause;
 				}
 				const { notices, revocation } = signedOut;
