@@ -16,7 +16,7 @@ const INVALID_REQUEST_PATTERN = /\binvalid_request_error\b/;
 const ANTHROPIC_PROVIDER = "anthropic";
 
 /** A request-shape 400 is ours to fix, not the model's: it never walks the fallback chain (senpi#3727). */
-export function isAnthropicRequestShapeRejection(message: AssistantMessage, contextWindow: number): boolean {
+function isAnthropicRequestShapeRejection(message: AssistantMessage, contextWindow: number): boolean {
 	return (
 		message.stopReason === "error" &&
 		message.api === "anthropic-messages" &&
@@ -33,10 +33,7 @@ export interface ProviderNativeStripResult {
 }
 
 /** Only assistant `providerNative` blocks at or before `cutoff` go; user text and client tool pairs never do. */
-export function stripProviderNativeReplay(
-	messages: readonly AgentMessage[],
-	cutoff: number,
-): ProviderNativeStripResult {
+function stripProviderNativeReplay(messages: readonly AgentMessage[], cutoff: number): ProviderNativeStripResult {
 	let strippedBlocks = 0;
 	const stripped = messages.map((message) => {
 		if (message.role !== "assistant" || message.timestamp > cutoff) return message;

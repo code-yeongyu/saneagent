@@ -21,7 +21,7 @@ import { getModernDispatchGuard } from "./request.ts";
 import { MODERN_PROTOCOL_VERSION, modernizeRequest } from "./wire.ts";
 
 /** How long a stdio child gets to answer discovery (at most a quarter of the connect timeout) before it is treated as legacy. */
-export const STDIO_PROBE_MS = 2_000;
+const STDIO_PROBE_MS = 2_000;
 
 /**
  * Probe the SDK's own child before initialize. A modern child keeps its process: `initialize` is answered

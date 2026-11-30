@@ -205,7 +205,7 @@ return {
 
 // Reconstruct on session events
 pi.on("session_start", async (_event, ctx) => {
-  for (const entry of ctx.sessionManager.getBranch()) {
+  for (const entry of await ctx.sessionManager.getBranch()) {
     if (entry.type === "message" && entry.message.toolName === "my_tool") {
       const details = entry.message.details;
       // Reconstruct state from details

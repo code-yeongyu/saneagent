@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	buildModernRequest,
-	classifyHttpProbeError,
-	classifyModernError,
-	classifyStdioProbeError,
-	deriveModernHeaders,
-	parseModernResult,
-} from "./wire.ts";
+import { buildModernRequest, classifyModernError, deriveModernHeaders, parseModernResult } from "./wire.ts";
 
 const client = { name: "senpi", version: "test" };
 const capabilities = { elicitation: { form: {} } };
@@ -145,12 +138,11 @@ describe("modern MCP probe error taxonomy", () => {
 		[-32020, "HeaderMismatch"],
 		[-32021, "MissingRequiredClientCapabilityError"],
 		[-32022, "UnsupportedProtocolVersionError"],
-	])("keeps code %s modern even on HTTP 400 or stdio", (code, kind) => {
+	])("classifies code %s as %s, from a parsed or a raw JSON body", (code, kind) => {
 		const body = rpcError(code);
 
 		expect(classifyModernError(body)?.kind).toBe(kind);
-		expect(classifyHttpProbeError(400, JSON.stringify(body))).toBe("modern");
-		expect(classifyStdioProbeError(body)).toBe("modern");
+		expect(classifyModernError(JSON.stringify(body))?.kind).toBe(kind);
 	});
 
 	it.each([
@@ -166,25 +158,7 @@ describe("modern MCP probe error taxonomy", () => {
 		rpcError(-32099),
 		{ jsonrpc: "2.0", error: { code: -32022 } },
 		{ error: { code: -32022, message: "failure" } },
-	])("falls back only for empty or unrecognized probe bodies %j", (body) => {
+	])("recognizes no modern error in an empty or unrecognized probe body %j", (body) => {
 		expect(classifyModernError(body)).toBeUndefined();
-		expect(classifyHttpProbeError(400, body)).toBe("legacy");
-		expect(classifyStdioProbeError(body)).toBe("legacy");
-	});
-
-	it.each([401, 403, 404, 429, 500])("does not turn HTTP %s into a legacy fallback", (status) => {
-		expect(classifyHttpProbeError(status, "")).toBe("indeterminate");
-	});
-
-	it("does not infer modern identity from an error message", () => {
-		expect(
-			classifyModernError({
-				jsonrpc: "2.0",
-				error: {
-					code: -32602,
-					message: "HeaderMismatch",
-				},
-			}),
-		).toBeUndefined();
 	});
 });

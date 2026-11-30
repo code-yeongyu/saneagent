@@ -18,7 +18,12 @@ import { canonicalSessionPath } from "./session-path-key.ts";
 export function canonicalEndpointPath(socket: string, platform: NodeJS.Platform = process.platform): string {
 	if (platform === "win32") return win32.normalize(socket).toLowerCase();
 	if (socket.startsWith("\0")) return socket;
-	return join(canonicalSessionPath(dirname(socket)), basename(socket));
+	// The lifecycle supervisor runs this in its own process, never on the host thread, and must not load the
+	// automount gate (test/supervisor-import-graph.test.ts): an endpoint's directory is taken as on this machine.
+	return join(
+		canonicalSessionPath(dirname(socket), () => false),
+		basename(socket),
+	);
 }
 
 /**

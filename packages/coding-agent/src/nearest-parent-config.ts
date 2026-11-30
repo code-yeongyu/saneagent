@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, join, normalize } from "node:path";
+import { canonicalizePath } from "./utils/paths.ts";
 
 export const MAX_PARENT_CONFIG_SEARCH_DEPTH = 100;
 
@@ -51,6 +52,8 @@ export function findNearestParentConfigDir(
 	configDirName: string,
 	requiredChildDir?: string,
 	requiredChildFile?: string,
+	/** omo#15455: the last directory the walk reads (inclusive, canonical); nothing above it is a project. */
+	stopAt?: string,
 ): string | undefined {
 	const normalizedHomeDir = normalize(homeDir);
 	const accountHomeDir = ACCOUNT_HOME_DIR;
@@ -71,7 +74,7 @@ export function findNearestParentConfigDir(
 		}
 
 		const parentDir = dirname(currentDir);
-		if (parentDir === currentDir) {
+		if (parentDir === currentDir || (stopAt !== undefined && canonicalizePath(currentDir) === stopAt)) {
 			return undefined;
 		}
 		currentDir = parentDir;

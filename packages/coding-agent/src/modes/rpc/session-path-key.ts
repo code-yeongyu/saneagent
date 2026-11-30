@@ -9,11 +9,12 @@ import { basename, dirname, join, resolve } from "node:path";
  * endpoint's directory the same way, so a first generation that starts before that directory exists
  * and a successor that starts after it stamp one `host_socket`.
  */
-export function canonicalSessionPath(path: string): string {
+export function canonicalSessionPath(path: string, outsideThisMachine: (path: string) => boolean): string {
 	const absolutePath = resolve(path);
 	const missing: string[] = [];
 	let existing = absolutePath;
-	while (!existsSync(existing)) {
+	// A component under an unmounted automount names nothing on this machine; probing it would park the host thread.
+	while (outsideThisMachine(existing) || !existsSync(existing)) {
 		const parent = dirname(existing);
 		if (parent === existing) return absolutePath;
 		missing.unshift(basename(existing));
@@ -26,9 +27,4 @@ export function canonicalSessionPath(path: string): string {
 		// that misses an alias still beats a listing that throws.
 		return absolutePath;
 	}
-}
-
-/** The directory a session writes its transcript into is gone: it can never persist again. */
-export function sessionDirectoryRemoved(sessionFile: string): boolean {
-	return !existsSync(dirname(sessionFile));
 }

@@ -145,7 +145,7 @@ function parseSessionFileName(value: string): string {
 }
 
 /** Payload kinds this version imports; any other kind refuses the bundle. */
-export const KNOWN_PAYLOAD_KINDS: ReadonlySet<string> = new Set(["extension-state"]);
+const KNOWN_PAYLOAD_KINDS: ReadonlySet<string> = new Set(["extension-state"]);
 
 /** Where `extension-state` payload files sit inside the bundle. */
 export const EXTENSION_STATE_PREFIX = "state/";

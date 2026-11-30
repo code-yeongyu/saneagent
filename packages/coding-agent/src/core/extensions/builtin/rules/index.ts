@@ -5,6 +5,7 @@ import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
 	ExtensionAPI,
+	ExtensionContext,
 	ExtensionHandler,
 } from "../../types.ts";
 
@@ -59,7 +60,8 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 	 */
 	const nativeContextPaths = new Set<string>();
 
-	function syncConfigFromFlags(): void {
+	function syncConfig(ctx: ExtensionContext): void {
+		engine.config.instructionScope = ctx.instructionScope;
 		const disabled = pi.getFlag("pi-rules-disabled");
 		const mode = pi.getFlag("pi-rules-mode");
 
@@ -72,7 +74,7 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 	}
 
 	pi.on("session_start", async (event, ctx) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		engine.resetSession(ctx.cwd);
 		if (engine.config.disabled) {
 			return undefined;
@@ -94,7 +96,7 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 		event,
 		ctx,
 	) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		if (engine.config.disabled || engine.config.mode === "off" || engine.config.mode === "dynamic") {
 			return undefined;
 		}
@@ -135,7 +137,7 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
 
 	pi.on("tool_result", async (event, ctx) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		if (engine.config.disabled || engine.config.mode === "off" || engine.config.mode === "static" || event.isError) {
 			return undefined;
 		}

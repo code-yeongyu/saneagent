@@ -19,7 +19,7 @@ import { parseInputs } from "./inputs.ts";
 import { ParameterHeaderValidationError } from "./parameter-headers.ts";
 import { followMcpTask, MCP_TASK_EXTENSION, mcpTaskTimeoutMs } from "./tasks.ts";
 
-export const MAX_MCP_MRTR_ROUNDS = 8;
+const MAX_MCP_MRTR_ROUNDS = 8;
 const capableMethods = new Set(["tools/call", "resources/read", "prompts/get"]);
 const capabilitiesKey = "io.modelcontextprotocol/clientCapabilities";
 /** Local dispatch guard survives SDK object spreads but is never JSON serialized. */

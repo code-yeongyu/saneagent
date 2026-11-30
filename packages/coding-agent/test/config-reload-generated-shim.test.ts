@@ -29,6 +29,24 @@ describe("generated shim change filter", () => {
 		});
 	});
 
+	describe("#given a global-default shim another session removed", () => {
+		it("#then the path is dropped because the next reload would only seed it again", () => {
+			const agentDir = agentDirFixture();
+			const removed = join(agentDir, "extensions", "tps.js");
+
+			expect(excludeGeneratedExtensionShims([removed], agentDir)).toEqual([]);
+		});
+	});
+
+	describe("#given a removed user extension in the same directory", () => {
+		it("#then it still passes through", () => {
+			const agentDir = agentDirFixture();
+			const removed = join(agentDir, "extensions", "mine.js");
+
+			expect(excludeGeneratedExtensionShims([removed], agentDir)).toEqual([removed]);
+		});
+	});
+
 	describe("#given a real user extension in the same directory", () => {
 		it("#then it still passes through", () => {
 			const agentDir = agentDirFixture();

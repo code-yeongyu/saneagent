@@ -2,7 +2,7 @@ import { hasServerSearch } from "../server-search.ts";
 import { type NativeModelInfo, type NativeModelRegistry, nativeMapping, nativeRouteKey } from "./native.ts";
 import type { SearchProvider } from "./types.ts";
 
-export const SESSION_SEARCH_MODEL = "session";
+const SESSION_SEARCH_MODEL = "session";
 
 // Cheaper same-provider models for hosted search, after oh-my-pi's per-provider `web-search-model` catalog axis.
 // A candidate is used only when the registry lists it on the session's own route and its catalog price is lower.

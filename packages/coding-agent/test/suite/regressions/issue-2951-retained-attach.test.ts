@@ -115,7 +115,7 @@ it.each(["idle", "admitted"] as const)(
 			unblock.resolve();
 			if (prompt) {
 				await reservationStep("retained-command-finished", prompt);
-				expect(SessionManager.open(file).getEntries()).toContainEqual(
+				expect(await SessionManager.open(file).getEntries()).toContainEqual(
 					expect.objectContaining({ type: "custom", customType: "retained-admitted-finished" }),
 				);
 			}

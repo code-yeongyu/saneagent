@@ -145,12 +145,12 @@ describe("Compaction extension hooks", () => {
 		return session;
 	}
 
-	function seedCompactableSession(): void {
+	async function seedCompactableSession(): Promise<void> {
 		sessionManager.appendMessage(userMsg("What is 2+2?"));
 		sessionManager.appendMessage(assistantMsg("4"));
 		sessionManager.appendMessage(userMsg("What is 3+3?"));
 		sessionManager.appendMessage(assistantMsg("6"));
-		session.agent.state.messages = sessionManager.buildSessionContext().messages;
+		session.agent.state.messages = (await sessionManager.buildSessionContext()).messages;
 	}
 
 	describe("Given a session_before_compact handler that returns a custom compaction result", () => {
@@ -166,7 +166,7 @@ describe("Compaction extension hooks", () => {
 					},
 				}));
 				createSession([extension]);
-				seedCompactableSession();
+				await seedCompactableSession();
 
 				// when
 				const result = await session.compact();
@@ -189,7 +189,7 @@ describe("Compaction extension hooks", () => {
 				// given
 				const extension = createExtension(() => ({ cancel: true }));
 				createSession([extension]);
-				seedCompactableSession();
+				await seedCompactableSession();
 
 				// when
 				const result = session.compact();
@@ -223,7 +223,7 @@ describe("Compaction extension hooks", () => {
 					};
 				});
 				createSession([extension]);
-				seedCompactableSession();
+				await seedCompactableSession();
 
 				// when
 				await session.compact();
@@ -249,7 +249,7 @@ describe("Compaction extension hooks", () => {
 					},
 				}));
 				createSession([extension]);
-				seedCompactableSession();
+				await seedCompactableSession();
 
 				// when
 				await session.compact();
