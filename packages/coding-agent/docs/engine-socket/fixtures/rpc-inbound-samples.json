@@ -1,6 +1,6 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "4075fa718eb3fc2c6a0b2336786361a810730aacbc27691a2adc35066ab9420d",
+	"methodClassesDigest": "d67c96faa000f4ccc3a23e742afa4cdbc121423f4df2593e965bd09e6499370f",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
 	"methodCount": 139,
@@ -829,7 +829,7 @@
 		{
 			"method": "open_session",
 			"class": "dynamic",
-			"dynamicVersion": 2,
+			"dynamicVersion": 3,
 			"sampleClass": "thread",
 			"connectionLocal": false,
 			"sample": {
