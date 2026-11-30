@@ -18,6 +18,17 @@ export interface IdpOptions {
 	strictRedirectUris: boolean;
 	readonly refreshScope?: string;
 	readonly omitRefreshScope: boolean;
+	/** `--token-error=<code>[:status]`: every refresh-token request is refused with this OAuth error (default status 400). */
+	readonly tokenError?: { readonly code: string; readonly status: number };
+	/** `--no-expires-in`: token responses carry no `expires_in`, so only a 401 shows a token is no longer valid. */
+	readonly noExpiresIn: boolean;
+	/** Serve /mcp as a stateless 2026-07-28 server instead of a legacy session server. */
+	readonly modern: boolean;
+	/**
+	 * Revoke the presented access token on the first modern MCP request with this method (or `continuation`: the first
+	 * request carrying `requestState`) and answer it 401; the next token issued is accepted.
+	 */
+	readonly revokeOn?: string;
 }
 
 export function parseIdpOptions(argv: string[]): IdpOptions {
@@ -36,7 +47,19 @@ export function parseIdpOptions(argv: string[]): IdpOptions {
 		strictRedirectUris: argv.includes("--strict-redirect"),
 		refreshScope: scopeIndex >= 0 ? argv[scopeIndex + 1] : undefined,
 		omitRefreshScope: argv.includes("--omit-refresh-scope"),
+		tokenError: parseTokenError(argv),
+		noExpiresIn: argv.includes("--no-expires-in"),
+		modern: argv.includes("--modern"),
+		revokeOn: argv.includes("--revoke-on") ? argv[argv.indexOf("--revoke-on") + 1] : undefined,
 	};
+}
+
+function parseTokenError(argv: string[]): IdpOptions["tokenError"] {
+	const flag = argv.find((arg) => arg.startsWith("--token-error="));
+	if (flag === undefined) return undefined;
+	const [code, status] = flag.slice("--token-error=".length).split(":");
+	if (code === undefined || code.length === 0) throw new Error(`--token-error needs a code, got ${flag}`);
+	return { code, status: status === undefined ? 400 : Number.parseInt(status, 10) };
 }
 
 function parseIssMode(argv: string[]): IdpOptions["iss"] {

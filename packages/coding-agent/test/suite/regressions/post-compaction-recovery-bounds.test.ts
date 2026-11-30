@@ -163,14 +163,12 @@ describe("required-compaction recovery bounds", () => {
 		expect(getAssistantTexts(harness)).not.toContain("No more faux responses queued");
 		expect(getUserTexts(harness).filter((text) => text === queuedMarker)).toHaveLength(1);
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter(
-					(entry) =>
-						entry.type === "message" &&
-						entry.message.role === "assistant" &&
-						entry.message.errorMessage === REQUIRED_COMPACTION_ERROR,
-				),
+			(await harness.sessionManager.getEntries()).filter(
+				(entry) =>
+					entry.type === "message" &&
+					entry.message.role === "assistant" &&
+					entry.message.errorMessage === REQUIRED_COMPACTION_ERROR,
+			),
 		).toHaveLength(1);
 		expect(harness.session.getSteeringMessages()).toEqual([]);
 		expect(harness.eventsOfType("auto_retry_start")).toEqual([]);

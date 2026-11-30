@@ -1,11 +1,13 @@
 import type { RpcSessionClosedReason } from "./rpc-types.ts";
 
 import { readDrainVerdicts } from "./session-drain.ts";
-import { holdUnattendedTurns } from "./session-drain-hold.ts";
+import { holdDrainedTurns } from "./session-drain-hold.ts";
 import { forgetSessionOwnership } from "./session-router-attachments.ts";
 import { finalizeClose, tryClaimClose } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
+import { parkRecordCompletable } from "./host-handover-parked-complete.ts";
 import { recordRetainedSession } from "./session-router-residency.ts";
+import { removedSessionDirectories, sessionDirectoryRemovedIn } from "./session-path-on-this-machine.ts";
 import { selectSweepEvictions } from "./session-sweep.ts";
 
 const DRAIN_SWEEP_MS = 50;
@@ -15,7 +17,7 @@ const DRAIN_SWEEP_MS = 50;
  * resume on reopen, unlike active work. Repeated requests (including grace expiry) rescan
  * without announcing again or aborting a turn.
  */
-export function beginDrain(host: RouterContext): void {
+export function beginDrain(host: RouterContext): Promise<void> {
 	host.draining = true;
 	void host.parks
 		.stop()
@@ -30,20 +32,52 @@ export function beginDrain(host: RouterContext): void {
 	// Armed BEFORE the first pass, so a pass that fails is retried instead of ending the drain
 	// (senpi#2285). Unref'd: a draining host must never be the reason the event loop stays open.
 	if (host.drainTimer === undefined && !host.drainExitRequested) {
-		host.drainTimer = setInterval(() => sweepDrain(host), DRAIN_SWEEP_MS);
+		host.drainTimer = setInterval(() => void sweepDrain(host), DRAIN_SWEEP_MS);
 		host.drainTimer.unref?.();
 	}
-	sweepDrain(host);
+	return sweepDrain(host);
 }
 
 /** One drain pass: park what has settled, and exit once the host holds nothing. */
-export function sweepDrain(host: RouterContext): void {
+export function sweepDrain(host: RouterContext): Promise<void> {
+	// One pass at a time; a pass asked for while one runs follows it, so the pass that finds the host empty is never lost.
+	if (host.drainPass) {
+		host.drainPassAgain = true;
+		return host.drainPass;
+	}
+	const pass = (async () => {
+		do {
+			host.drainPassAgain = false;
+			await drainOnce(host);
+		} while (host.drainPassAgain);
+	})().finally(() => {
+		host.drainPass = undefined;
+	});
+	host.drainPass = pass;
+	return pass;
+}
+
+async function drainOnce(host: RouterContext): Promise<void> {
 	// An accepted open can still be constructing a runtime or binding.
 	if (host.activeRequests.has(undefined)) return;
+	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
+	// sessions failed as a whole, exactly like one whose verdicts throw: the drain timer retries it (senpi#2285).
+	let removed: ReadonlySet<string>;
+	try {
+		removed = await removedSessionDirectories(openSessionFiles(host));
+	} catch (cause) {
+		process.stderr.write(`senpi rpc handoff drain pass failed, retrying: ${String(cause)}\n`);
+		return;
+	}
+	if (host.activeRequests.has(undefined)) return;
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
-	const verdicts = readDrainVerdicts(host.registry, (sessionId) => host.activeRequests.has(sessionId));
+	const verdicts = readDrainVerdicts(
+		host.registry,
+		(sessionId) => host.activeRequests.has(sessionId),
+		sessionDirectoryRemovedIn(removed),
+	);
 	if (!verdicts) return;
-	holdUnattendedTurns(host);
+	holdDrainedTurns(host);
 	for (const sessionId of verdicts.gone) parkForHandoff(host, sessionId, "session_dir_removed");
 	for (const sessionId of verdicts.park) parkForHandoff(host, sessionId, "handoff_parked");
 	if (host.registry.size > 0 || host.parks.size > 0 || host.handoffParks > 0 || host.finalizations.size > 0) return;
@@ -57,7 +91,7 @@ export function sweepDrain(host: RouterContext): void {
 	host.onEmptyExit?.();
 }
 
-export function parkForHandoff(
+function parkForHandoff(
 	host: RouterContext,
 	sessionId: string,
 	reason: "handoff_parked" | "session_dir_removed",
@@ -70,7 +104,7 @@ export function parkForHandoff(
 		})
 		.finally(() => {
 			host.handoffParks--;
-			sweepDrain(host);
+			void sweepDrain(host);
 		});
 }
 
@@ -83,7 +117,35 @@ export function parkForHandoff(
  * or connected client resets that window. Runs on an unref'd interval and is safe to
  * call directly.
  */
-export function sweepIdleSessions(host: RouterContext): void {
+export function sweepIdleSessions(host: RouterContext): Promise<void> {
+	// Idle verdicts and the empty-host window read no filesystem: they are taken now, at this tick's own time.
+	sweepIdleSessionsWith(host, () => false);
+	if (host.idleSweep) return host.idleSweep;
+	const sweep = (async () => {
+		// Whether a transcript directory is gone is checked off the host thread (senpi#4565); a session found
+		// orphaned is evicted as soon as that answer lands.
+		const removed = await removedSessionDirectories(openSessionFiles(host));
+		const orphaned = selectSweepEvictions(
+			host.registry,
+			host.idleNow(),
+			Number.POSITIVE_INFINITY,
+			() => false,
+			sessionDirectoryRemovedIn(removed),
+		).orphaned;
+		for (const sessionId of orphaned) void evictIdleSession(host, sessionId, "session_dir_removed");
+	})().finally(() => {
+		host.idleSweep = undefined;
+	});
+	host.idleSweep = sweep;
+	return sweep;
+}
+
+/** The transcript files of the sessions the registry lists. */
+function openSessionFiles(host: RouterContext): string[] {
+	return host.registry.list().flatMap(({ sessionPath }) => (sessionPath === undefined ? [] : [sessionPath]));
+}
+
+function sweepIdleSessionsWith(host: RouterContext, directoryRemoved: (sessionFile: string) => boolean): void {
 	const now = host.idleNow();
 	const idleEvictionMs = host.memoryPressure ? host.idleEvictionMs / 2 : host.idleEvictionMs;
 	const verdicts = selectSweepEvictions(
@@ -92,11 +154,16 @@ export function sweepIdleSessions(host: RouterContext): void {
 		idleEvictionMs,
 		(sessionId) =>
 			host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0,
+		directoryRemoved,
 	);
 	for (const sessionId of verdicts.orphaned) void evictIdleSession(host, sessionId, "session_dir_removed");
 	for (const sessionId of verdicts.idle) void evictIdleSession(host, sessionId);
 	if (Number.isFinite(host.emptyExitMs)) {
-		if (host.registry.size === 0 && (host.canExitWhenEmpty?.() ?? true)) {
+		if (
+			host.registry.size === 0 &&
+			!host.inheritedHandover?.predecessorDraining &&
+			(host.canExitWhenEmpty?.() ?? true)
+		) {
 			if (host.emptySince === undefined) host.emptySince = now;
 			else if (now - host.emptySince >= host.emptyExitMs) {
 				stopSweep(host);
@@ -119,7 +186,7 @@ export function sweepIdleSessions(host: RouterContext): void {
  * (`session_parked`) instead of reporting a close nobody requested. The teardown
  * itself is identical - retention never outlives the idle window.
  */
-export async function evictIdleSession(
+async function evictIdleSession(
 	host: RouterContext,
 	sessionId: string,
 	reason?: RpcSessionClosedReason,
@@ -135,6 +202,10 @@ export async function evictIdleSession(
 	const owners = handoff
 		? [...host.sessionsByConnection].filter(([, owned]) => owned.has(sessionId)).map(([connection]) => connection)
 		: [];
+	// An idle park whose record could not be completed would reopen under this host's defaults (senpi#7380): the session
+	// stays resident instead, and the next sweep tries again.
+	if (reason === undefined && parkedPath !== undefined && retained !== undefined && !parkRecordCompletable(retained))
+		return;
 	// A failed claim means an explicit close raced us and owns the entry now; nothing is recorded,
 	// or a closed session would come back on the next host start (MEDIUM-1, senpi#3282 review).
 	const claim = tryClaimClose(host, sessionId, { drainAttachments: true });
@@ -169,7 +240,8 @@ export async function evictIdleSession(
 				: host.writer.closeSession(
 						sessionId,
 						{ type: "response", command: "close_session", success: true, data: {} },
-						reason ?? "idle_evicted",
+						// A memory-only session has nothing a successor could reopen: the controller opens a new one (senpi#7567).
+						handoff && retained?.profile.persistence === "none" ? "not_persisted" : (reason ?? "idle_evicted"),
 						reason === "handoff_parked" ? parkedPath : undefined,
 					),
 		);

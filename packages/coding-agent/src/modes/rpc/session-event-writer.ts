@@ -104,6 +104,28 @@ export class SessionEventWriter extends SessionEventWriterDestinations {
 		this.requestFlush();
 	}
 
+	/**
+	 * Queue one session record for a single attached connection, outside the session's stream: it is neither retained
+	 * for later attachments nor delivered to the session's other connections. It is written only while that same
+	 * attachment still holds the session, checked again when the record leaves the queue.
+	 */
+	enqueueForAttachment(sessionId: string, connection: string, value: object): void {
+		if (this.sealedSessions.has(sessionId)) return;
+		const held = this.fanout.attachmentOf(connection, sessionId, false, undefined);
+		const target = this.fanout.get(connection);
+		if (held === undefined || target === undefined) return;
+		target.actor.enqueue(
+			serializeJsonLine({ ...value, sessionId }),
+			undefined,
+			undefined,
+			undefined,
+			false,
+			held,
+			held,
+		);
+		this.requestFlush();
+	}
+
 	/** Queue one untagged host-control response for the given connection (defaults to the current one). */
 	enqueueControl(value: object, targetOverride?: string): Promise<void> {
 		const peer = targetOverride ?? this.currentConnection();
@@ -116,6 +138,7 @@ export class SessionEventWriter extends SessionEventWriterDestinations {
 		const registered = targetId === undefined ? undefined : this.fanout.get(targetId);
 		if (registered) {
 			registered.actor.enqueue(serializeJsonLine(value), undefined, undefined, undefined, isCorrelatedReply(value));
+			this.answered.taken(targetId, value);
 			this.requestFlush();
 			return Promise.resolve();
 		}
@@ -135,6 +158,8 @@ export class SessionEventWriter extends SessionEventWriterDestinations {
 		const completion = new Promise<void>((resolve, reject) => {
 			this.records.append(queue, { ...value }, undefined, resolve, reject);
 		});
+		// Told only here and above, where the value is taken: a value refused before this point was not an answer.
+		this.answered.taken(targetId, value);
 		this.markReady(queue);
 		this.requestFlush();
 		return completion;
@@ -171,6 +196,9 @@ export class SessionEventWriter extends SessionEventWriterDestinations {
 		// Reconstruct so desktop `refresh-senpi-events.ts` sees literal `type:` sites in this file.
 		let wire: RpcRecord;
 		switch (record.type) {
+			case "host_telemetry_containment":
+				wire = { type: "host_telemetry_containment", sessionId: record.sessionId, exitCode: record.exitCode };
+				break;
 			case "host_superseded":
 				wire = {
 					type: "host_superseded",

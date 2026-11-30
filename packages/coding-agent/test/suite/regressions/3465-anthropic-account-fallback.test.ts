@@ -18,6 +18,9 @@ import { withAuthGuidance } from "../../../src/core/extensions/builtin/anthropic
 import { InMemorySettingsStorage, SettingsManager } from "../../../src/core/settings-manager.ts";
 import { cliAccountOf, cliAuthBlock, cliLaneEnv, cliSlot } from "../../support/claude-cli-test-slots.ts";
 
+// Captured before any test installs fake timers.
+const realSetImmediate = globalThis.setImmediate;
+
 const now = 1_800_000_000_000;
 const providerId = "anthropic-subscription";
 const primary: AccountSlot = cliSlot("primary");
@@ -272,8 +275,17 @@ describe("Anthropic account fallback opt-out", () => {
 		await configure();
 		let failures = 0;
 		const run = request(settings({ accountFallback: false }), () => (failures++ === 0 ? "overloaded" : undefined));
+		let settled = false;
 		const completed = expect(run.completion).resolves.toHaveLength(1);
-		await vi.runAllTimersAsync();
+		void run.completion.finally(() => {
+			settled = true;
+		});
+		// The lane reads the sign-in store asynchronously before an attempt (a linked store is the owner's): let real
+		// I/O finish between timer flushes, so the retry's backoff timer exists before it is run.
+		for (let turn = 0; turn < 100 && !settled; turn++) {
+			await vi.runAllTimersAsync();
+			await new Promise((resolve) => realSetImmediate(resolve));
+		}
 		await completed;
 		expect(run.attempts).toEqual(["primary", "primary"]);
 	});

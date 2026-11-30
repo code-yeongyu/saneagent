@@ -9,10 +9,14 @@ afterEach(() => {
 	for (const h of harnesses.splice(0).reverse()) h.cleanup();
 });
 const wake = { customType: "senpi-monitor:event", content: "continue", display: false };
-const starts = (h: Harness) =>
-	h.sessionManager.getEntries().filter((entry) => entry.type === "custom" && entry.customType === "engine-turn-start");
-const limits = (h: Harness) =>
-	h.sessionManager.getEntries().filter((entry) => entry.type === "custom" && entry.customType === "engine-turn-limit");
+const starts = async (h: Harness) =>
+	(await h.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "engine-turn-start",
+	);
+const limits = async (h: Harness) =>
+	(await h.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "engine-turn-limit",
+	);
 
 // senpi#3853: only admitted new turns count, never wakes steered into existing work.
 it("does not count attended streaming wakes as new engine turns", async () => {
@@ -51,8 +55,8 @@ it("does not count attended streaming wakes as new engine turns", async () => {
 		release.resolve();
 		await firstTurn;
 	}
-	expect(starts(h)).toHaveLength(1);
-	expect(limits(h)).toHaveLength(0);
+	expect(await starts(h)).toHaveLength(1);
+	expect(await limits(h)).toHaveLength(0);
 	expect(h.faux.state.callCount).toBe(3);
 });
 
@@ -82,8 +86,8 @@ it("does not count queued wakes during a rejected compaction as new turns", asyn
 	await entered.promise;
 	release.resolve();
 	await Promise.all([compaction, ...triggers]);
-	expect(starts(h)).toHaveLength(1);
-	expect(limits(h)).toHaveLength(0);
+	expect(await starts(h)).toHaveLength(1);
+	expect(await limits(h)).toHaveLength(0);
 	expect(h.faux.state.callCount).toBe(1);
 	expect(h.agent.hasQueuedMessages()).toBe(true);
 });
@@ -109,10 +113,12 @@ it("includes loaded history in the eight-turn resume cap and resets only on real
 	const before = b.faux.state.callCount;
 	for (let i = 0; i < 10; i++) await b.session.sendCustomMessage(wake, { triggerTurn: true });
 	expect(b.faux.state.callCount - before).toBe(5);
-	expect(starts(b)).toHaveLength(8);
-	expect(limits(b).at(-1)).toMatchObject({ data: { reason: "resume-window", sinceUserInput: 8 } });
+	expect(await starts(b)).toHaveLength(8);
+	expect((await limits(b)).at(-1)).toMatchObject({ data: { reason: "resume-window", sinceUserInput: 8 } });
 	expect(
-		b.sessionManager.getEntries().some((entry) => entry.type === "custom" && entry.customType === "engine-paused"),
+		(await b.sessionManager.getEntries()).some(
+			(entry) => entry.type === "custom" && entry.customType === "engine-paused",
+		),
 	).toBe(true);
 	await b.session.prompt("new input");
 	const afterInput = b.faux.state.callCount;

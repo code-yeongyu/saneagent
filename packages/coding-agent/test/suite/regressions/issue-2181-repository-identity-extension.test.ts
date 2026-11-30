@@ -26,7 +26,13 @@ function fixture(run: GitRunner): Fixture {
 		start: async ({ sessionFile = "/sessions/s.jsonl", entries = [] } = {}) => {
 			const ctx = {
 				cwd: "/work/repo",
-				sessionManager: { getSessionFile: () => sessionFile || undefined, getEntries: () => entries },
+				sessionManager: {
+					getSessionFile: () => sessionFile || undefined,
+					getEntries: async () => entries,
+					entries: async function* () {
+						yield* entries;
+					},
+				},
 			};
 			return handlers.get("session_start")?.(
 				{ type: "session_start", reason: "startup" },

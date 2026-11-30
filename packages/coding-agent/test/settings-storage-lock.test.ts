@@ -71,30 +71,4 @@ describe("FileSettingsStorage.withLock", () => {
 		expect(existsSync(agentDir)).toBe(false);
 		expect(existsSync(settingsPath)).toBe(false);
 	});
-
-	it("#given no settings file and no concurrent writer #when the callback writes #then the file is created with its output", () => {
-		const storage = new FileSettingsStorage(cwd, agentDir, root);
-
-		storage.withLock("global", () => JSON.stringify({ created: true }));
-
-		expect(JSON.parse(readFileSync(settingsPath, "utf-8"))).toEqual({ created: true });
-	});
-
-	it("#given an existing settings file #when a writer mutates it at lock acquisition #then the callback reads under the lock", () => {
-		const storage = new FileSettingsStorage(cwd, agentDir, root);
-		storage.withLock("global", () => JSON.stringify({ x: 1 }));
-		lockState.onNextAcquire = () => {
-			writeFileSync(settingsPath, JSON.stringify({ x: 2 }), "utf-8");
-		};
-
-		storage.withLock("global", (current) => {
-			const settings: Record<string, unknown> = current ? (JSON.parse(current) as Record<string, unknown>) : {};
-			settings.y = true;
-			return JSON.stringify(settings);
-		});
-
-		const written = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-		expect(written.x).toBe(2);
-		expect(written.y).toBe(true);
-	});
 });

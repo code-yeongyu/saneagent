@@ -2332,7 +2332,7 @@ def elapsed(start: float) -> int:
     return max(0, int((time.monotonic() - start) * 1000))
 
 
-def _install_kill_guard(port: int) -> None:
+def _install_kill_guard(port: int, token: str) -> None:
     # The host exports the protected pids only while the guard is on (`terminal.killGuard`); absent means off.
     protected = os.environ.get("SENPI_KILL_GUARD_PROTECTED")
     if protected is None:
@@ -2341,7 +2341,7 @@ def _install_kill_guard(port: int) -> None:
     _kill_guard_path = Path(__file__).with_name("kill_guard.py")
     namespace: dict[str, Any] = {"__builtins__": __builtins__, "__file__": str(_kill_guard_path)}
     exec(compile(_kill_guard_path.read_bytes(), str(_kill_guard_path), "exec"), namespace)
-    namespace["install"](port, [int(pid) for pid in protected.split(",") if pid.isdigit()])
+    namespace["install"](port, [int(pid) for pid in protected.split(",") if pid.isdigit()], token)
 
 
 def _handle_message(message: dict[str, Any]) -> bool:
@@ -2360,8 +2360,8 @@ def _handle_message(message: dict[str, Any]) -> bool:
         if KERNEL_MEMORY.thresholds is not None:
             KERNEL_MEMORY._footprint()
         if message.get("permission") is not None:
-            permission_context = initialize_permissions(message["permission"], connection["port"])
-        _install_kill_guard(connection["port"])
+            permission_context = initialize_permissions(message["permission"], connection["port"], connection["token"])
+        _install_kill_guard(connection["port"], connection["token"])
         emit({"type": "ready"})
         return True
     if message_type == "run":
@@ -2480,6 +2480,17 @@ def _read_control(commands: queue.SimpleQueue[tuple[str, Any]]) -> None:
     commands.put(("eof", None))
 
 
+# CPython collects a child whose Popen handle was dropped only when a later Popen starts, so a kernel that goes idle
+# keeps it as a zombie that pid-liveness checks still read as alive (senpi#7246). subprocess._cleanup waits only on
+# those dropped handles: a handle a cell still holds, and a child from os.fork, os.spawn* or pty.fork, keeps its exit
+# status for its owner. The main thread runs it between messages, never while a cell is executing.
+_DISCARDED_CHILD_REAP_SECONDS = 1.0
+
+
+def _reap_discarded_children() -> None:
+    subprocess._cleanup()
+
+
 def main() -> None:
     emit_status("kernel-startup", force=True, stage="host-init")
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -2489,7 +2500,11 @@ def main() -> None:
     threading.Thread(target=_read_control, args=(commands,), name="senpi-control-reader", daemon=True).start()
     host_closed = False
     while True:
-        kind, payload = commands.get()
+        try:
+            kind, payload = commands.get(timeout=_DISCARDED_CHILD_REAP_SECONDS)
+        except queue.Empty:
+            _reap_discarded_children()
+            continue
         if kind == "eof":
             break
         if kind == "malformed":
@@ -2501,6 +2516,7 @@ def main() -> None:
                 break
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — process boundary serializes malformed input and interrupts.
             emit({"type": "init-failed", "error": bridge_error(exc)})
+        _reap_discarded_children()
     # Reaching here without a close frame means the host's pipe hit EOF: it is gone,
     # so retire any subprocess the last cell left running before the interpreter exits.
     if not host_closed:

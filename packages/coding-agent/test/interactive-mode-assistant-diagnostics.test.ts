@@ -57,17 +57,17 @@ type NoticeContext = {
 const maybeShowThinkingDropNotice = Reflect.get(InteractiveMode.prototype, "maybeShowThinkingDropNotice") as (
 	this: NoticeContext,
 	message: AssistantMessage,
-) => void;
+) => Promise<void>;
 
 describe("InteractiveMode assistant diagnostics", () => {
-	test("shows Anthropic thinking drops when cache miss notices are enabled", () => {
+	test("shows Anthropic thinking drops when cache miss notices are enabled", async () => {
 		initTheme("dark");
 		const enabled = {
 			chatContainer: new Container(),
 			settingsManager: { getShowCacheMissNotices: () => true },
 			sessionManager: { getBranch: () => [] },
 		};
-		maybeShowThinkingDropNotice.call(enabled, message);
+		await maybeShowThinkingDropNotice.call(enabled, message);
 		const output = stripAnsi(enabled.chatContainer.render(120).join("\n"));
 		expect(output).toContain("Anthropic dropped 3 thinking blocks (details in session)");
 
@@ -76,7 +76,7 @@ describe("InteractiveMode assistant diagnostics", () => {
 			settingsManager: { getShowCacheMissNotices: () => false },
 			sessionManager: { getBranch: () => [] },
 		};
-		maybeShowThinkingDropNotice.call(disabled, message);
+		await maybeShowThinkingDropNotice.call(disabled, message);
 		expect(disabled.chatContainer.children).toHaveLength(0);
 	});
 
@@ -119,7 +119,7 @@ describe("InteractiveMode assistant diagnostics", () => {
 		expect(output.match(/GitHub Copilot accepts at most 128 tools/g)).toHaveLength(1);
 	});
 
-	test("does not repeat unchanged Anthropic thinking drops", () => {
+	test("does not repeat unchanged Anthropic thinking drops", async () => {
 		initTheme("dark");
 		const context = {
 			chatContainer: new Container(),
@@ -127,7 +127,7 @@ describe("InteractiveMode assistant diagnostics", () => {
 			sessionManager: { getBranch: () => [{ type: "message" as const, message }] },
 		};
 
-		maybeShowThinkingDropNotice.call(context, { ...message, timestamp: 2 });
+		await maybeShowThinkingDropNotice.call(context, { ...message, timestamp: 2 });
 
 		expect(context.chatContainer.children).toHaveLength(0);
 	});

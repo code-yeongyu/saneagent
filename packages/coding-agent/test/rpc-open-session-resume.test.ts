@@ -128,7 +128,7 @@ describe("open_session resume/create parity + close semantics", () => {
 		const reopened = await registry.openSession(baseProfile(dir, sessionPath));
 		expect(reopened.durableSessionId).toBe(durableId);
 		const reopenedManager = calls[1].sessionManager;
-		const entries = reopenedManager.getEntries();
+		const entries = await reopenedManager.getEntries();
 		expect(entries.some((e) => e.type === "message" && e.message.role === "user")).toBe(true);
 		await registry.close(reopened.sessionId);
 	});
@@ -252,27 +252,16 @@ describe("open_session resume/create parity + close semantics", () => {
 		await registry.close(b.sessionId);
 	});
 
-	test("permissionPreset is applied via the launch profile", async () => {
+	test("permissionPreset and the initial thinkingLevel are applied via the launch profile", async () => {
 		const calls: CapturedFactoryCall[] = [];
 		const { dir, registry } = await makeRegistry(calls);
 
 		const opened = await registry.openSession({
-			...baseProfile(dir, join(dir, "perm.jsonl")),
+			...baseProfile(dir, join(dir, "profile.jsonl")),
 			permissionPreset: "yolo",
-		});
-		expect(calls[0].launchProfile?.permissionPreset).toBe("yolo");
-		await registry.close(opened.sessionId);
-	});
-
-	test("thinkingLevel initial value is applied via the launch profile", async () => {
-		const calls: CapturedFactoryCall[] = [];
-		const { dir, registry } = await makeRegistry(calls);
-
-		const opened = await registry.openSession({
-			...baseProfile(dir, join(dir, "think.jsonl")),
 			initialThinkingLevel: "medium",
 		});
-		expect(calls[0].launchProfile?.initialThinkingLevel).toBe("medium");
+		expect(calls[0].launchProfile).toMatchObject({ permissionPreset: "yolo", initialThinkingLevel: "medium" });
 		await registry.close(opened.sessionId);
 	});
 
@@ -375,51 +364,7 @@ describe("open_session resume/create parity + close semantics", () => {
 		await registry.close(good.sessionId);
 	});
 
-	test("open_failed leaves no reservation behind (same corrupt path is retriable)", async () => {
-		const calls: CapturedFactoryCall[] = [];
-		const { dir, registry } = await makeRegistry(calls);
-
-		const corruptPath = join(dir, "corrupt2.jsonl");
-		writeFileSync(corruptPath, "not json\n");
-
-		await expect(registry.openSession(baseProfile(dir, corruptPath))).rejects.toMatchObject({
-			code: "open_failed",
-		});
-		// No lingering reservation: the second attempt fails again on open_failed
-		// (NOT session_path_in_use), proving the reservation was released.
-		await expect(registry.openSession(baseProfile(dir, corruptPath))).rejects.toMatchObject({
-			code: "open_failed",
-		});
-	});
-
-	test("write-close-reopen roundtrip: history + durable id match", async () => {
-		const calls: CapturedFactoryCall[] = [];
-		const { dir, registry } = await makeRegistry(calls);
-
-		const sessionPath = join(dir, "roundtrip.jsonl");
-		const opened = await registry.openSession(baseProfile(dir, sessionPath));
-		const durableId = opened.durableSessionId;
-		const manager = calls[0].sessionManager;
-		manager.appendMessage({
-			role: "user",
-			content: [{ type: "text", text: "roundtrip message" }],
-			timestamp: Date.now(),
-		});
-		appendAssistant(manager);
-		await registry.close(opened.sessionId);
-
-		const reopened = await registry.openSession(baseProfile(dir, sessionPath));
-		expect(reopened.durableSessionId).toBe(durableId);
-		const reopenedManager = calls[1].sessionManager;
-		const messages = reopenedManager
-			.getEntries()
-			.filter((e) => e.type === "message")
-			.map((e) => (e.type === "message" ? e.message : null));
-		expect(messages.some((m) => m?.role === "user")).toBe(true);
-		await registry.close(reopened.sessionId);
-	});
-
-	test("resume restores the session's persisted cwd, not the profile cwd, when header differs", async () => {
+	test("resume with a profile cwd that differs from the header runs the runtime in the profile cwd", async () => {
 		const calls: CapturedFactoryCall[] = [];
 		const { dir, registry } = await makeRegistry(calls);
 

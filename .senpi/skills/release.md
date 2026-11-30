@@ -11,8 +11,10 @@ Run repository commands from the repo root (two directories above this skill).
 
 Releases are two-phase and run in GitHub Actions through `.github/workflows/publish-npm.yml`:
 
-1. **Prepare** (`gh workflow run publish-npm.yml`, optionally `-f version=<CalVer>`): the job runs `scripts/release.mjs`, which writes the version into every release workspace, syncs inter-package deps, regenerates the lock and release artifacts, compiles pending fragments on the release tree, stamps `[Unreleased]` as `[<version>] - <date>`, runs check, build and test, commits, tags, re-inserts a fresh `[Unreleased]` block, and pushes `main` plus the tag.
+1. **Prepare** (`gh workflow run publish-npm.yml`, optionally `-f version=<CalVer>`): the job runs `scripts/release.mjs`, which writes the version into every release workspace, syncs inter-package deps, regenerates the lock and release artifacts, compiles pending fragments on the release tree, stamps `[Unreleased]` as `[<version>] - <date>`, runs check, build and test, commits, tags, re-inserts a fresh `[Unreleased]` block, and pushes `main` plus the tag. It ships the model catalog the release commit carries and never regenerates it: catalog changes reach `main` only through the refresh workflows' own PRs (`model-catalog-refresh.yml`, `opengateway-catalog-refresh.yml`), whose CI tests them.
 2. **Publish-only** (`gh workflow run publish-npm.yml -f version=<CalVer> -f publish-only=true`): publishes the already prepared version through npm trusted publishing (GitHub OIDC). No local `npm publish`, OTP, or `npm whoami`.
+
+Every prepare dispatch starts with the `Release preflight` job (`scripts/release-preflight.mjs`, under a minute): it refuses a non-main live ref, a missing push token, a malformed, already tagged or already published version, a `sha` that is not one of main's own commits, a publish-set name npm does not know, a red macOS/Windows job on main, and a red "Check and test" on the release commit, all at once, before anything is installed, built or tested.
 
 Pass `-f dry_run=true` to either phase to preview without pushing or publishing.
 
@@ -32,3 +34,29 @@ cd /tmp
 Start each binary interactively as well; load [interactive-testing.md](interactive-testing.md) for the tmux workflow and launch from `/tmp`, not the repo root. Startup alone isn't a passing smoke test: submit a prompt and wait for the model reply.
 
 If the publish job fails, inspect it and rerun only the publish-only phase for the same version after fixing the cause. Don't rerun the prepare phase once a tag has been pushed.
+
+## Hotfix (emergency route, senpi#7839)
+
+Use it when the published `latest` is broken for users and the fix is already merged to `main`. It releases **the last published tag plus the merged fix PRs**, so a red, flaky or moving `main` does not hold it. Admin or maintain only.
+
+```bash
+node scripts/hotfix-release.mjs --prs 7836 --reason "crash at start on Windows" --incident https://github.com/code-yeongyu/senpi/issues/7830
+# several PRs: --prs 7836,7840; another base: --base v2026.11.29-4; preview only: --dry-run
+```
+
+It checks the PRs, reason, incident and base locally, then runs the equivalent of:
+
+```bash
+gh workflow run publish-npm.yml --repo code-yeongyu/senpi --ref main \
+  -f hotfix_prs=7836 -f hotfix_reason="crash at start on Windows" \
+  -f hotfix_incident=https://github.com/code-yeongyu/senpi/issues/7830   # optional: -f hotfix_base=v2026.11.30
+```
+
+What the run does:
+
+1. `Release preflight` admits it: the actor and triggering actor hold admin or maintain, the reason and incident are set, the base tag (default: npm `latest`) is published, every PR is merged into `main` and its merge commit is on `main`. It refuses `sha`, `ci_basis_receipt`, `force_tests` and `publish-only` alongside the hotfix inputs. main's macOS/Windows legs and CI evidence are not checked.
+2. `scripts/release.mjs` checks out the base tag, cherry-picks each merge commit (`-m 1`, in merge order), takes the release tooling (the release workflows and every script they reach) from `main`, rebuilds, stamps the version and changelogs, runs `npm run check` and the build, scans `base..HEAD` with gitleaks, and pushes only `hotfix/v<version>` and the tag. `main` is untouched.
+3. The tag push runs Build Binaries and the publish-only run as for any release: build, smoke on Linux, macOS and Windows, npm publish with provenance, registry read-back, GitHub Release.
+4. After the push, CI runs the full matrix on `hotfix/v<version>`. A red run files a `Hotfix <version>: post-publish ... is red` issue (`platform-red.yml`); judge it there.
+
+A pick that does not apply to the base stops the run before anything is pushed. Then add the merged PRs the fix builds on to `--prs`, or cut a normal release (`sha` plus `ci_basis_receipt` releases a main commit without waiting for its CI). The fix's changelog fragments stay pending on `main` and ship again with the next normal release.

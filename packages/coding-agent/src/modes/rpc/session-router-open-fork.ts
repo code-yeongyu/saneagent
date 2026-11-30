@@ -6,11 +6,13 @@
  * and the open then opens that file. The source's file is only read.
  *
  * A source this engine cannot read is refused, typed, and nothing is opened: an id no session file of this host
- * carries is `fork_source_not_local` (it may live on another device or agent dir), and a path with no readable session
- * file, or an id two files carry, is `fork_source_not_found`. A fork never falls back to a plain new session.
+ * carries is `fork_source_not_local` (it may live on another device or agent dir), and so is a path outside this
+ * host's own session folder (symlinks resolved), so a fork never reads another agent dir's or another account's
+ * transcript; a path with no readable session file, or an id two files carry, is `fork_source_not_found`. A fork
+ * never falls back to a plain new session.
  */
-import { rm, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { realpath, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { readHeaderCwd } from "../../core/session-header-cwd.ts";
 import { getDefaultSessionDir, SessionManager } from "../../core/session-manager.ts";
 import { findSessionFile } from "./find-session.ts";
@@ -40,16 +42,29 @@ async function forkSource(
 	forkFrom: string,
 	agentDir: string | undefined,
 ): Promise<ForkSource | { readonly refused: string; readonly detail?: string }> {
+	if (agentDir === undefined) return { refused: FORK_SOURCE_NOT_LOCAL, detail: "this host keeps no session folder" };
 	if (isAbsolute(forkFrom)) {
 		if ((await stat(forkFrom).catch(() => undefined))?.isFile() !== true)
 			return { refused: FORK_SOURCE_NOT_FOUND, detail: "no session file at this path" };
+		if (!(await insideSessionFolder(forkFrom, agentDir)))
+			return { refused: FORK_SOURCE_NOT_LOCAL, detail: "the path is outside this host's session folder" };
 		return { path: forkFrom, cwd: await readHeaderCwd(forkFrom) };
 	}
-	if (agentDir === undefined) return { refused: FORK_SOURCE_NOT_LOCAL, detail: "this host keeps no session folder" };
 	const found = await findSessionFile({ agentDir, durableSessionId: forkFrom, hosted: host.registry.list() });
 	if ("unknown" in found) return { refused: FORK_SOURCE_NOT_LOCAL };
 	if ("ambiguous" in found) return { refused: FORK_SOURCE_NOT_FOUND, detail: "two session files carry this id" };
 	return { path: found.found.sessionPath, cwd: found.found.cwd === "" ? undefined : found.found.cwd };
+}
+
+/** Whether `file`, symlinks resolved, lies under this host's `<agentDir>/sessions` folder. */
+async function insideSessionFolder(file: string, agentDir: string): Promise<boolean> {
+	const [resolved, root] = await Promise.all([
+		realpath(file).catch(() => undefined),
+		realpath(join(agentDir, "sessions")).catch(() => undefined),
+	]);
+	if (resolved === undefined || root === undefined) return false;
+	const within = relative(root, resolved);
+	return within !== "" && !within.startsWith(`..${sep}`) && within !== ".." && !isAbsolute(within);
 }
 
 /**

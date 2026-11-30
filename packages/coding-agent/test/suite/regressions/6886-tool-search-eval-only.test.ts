@@ -58,8 +58,7 @@ async function searchOnce(harness: Harness, query: string): Promise<{ text: stri
 		},
 	]);
 	await harness.session.prompt(`search for ${query}`);
-	const result = harness.sessionManager
-		.getEntries()
+	const result = (await harness.sessionManager.getEntries())
 		.flatMap((entry) => (entry.type === "message" && entry.message.role === "toolResult" ? [entry.message] : []))
 		.at(-1);
 	const text = (result?.content ?? []).flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");

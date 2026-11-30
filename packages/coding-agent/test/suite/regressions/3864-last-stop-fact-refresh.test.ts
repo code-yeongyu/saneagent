@@ -23,9 +23,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function lifecycleRecords(harness: Harness): LifecycleRecord[] {
-	return harness.sessionManager
-		.getEntries()
+async function lifecycleRecords(harness: Harness): Promise<LifecycleRecord[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => (entry as { data: LifecycleRecord }).data);
 }
@@ -64,7 +63,7 @@ it("sets no stop on run B from a wake refresh before the goal extension sees B's
 	h.setResponses([fauxAssistantMessage("", { stopReason: "aborted" })]);
 	await h.session.prompt("Start the parser.");
 	await h.session.waitForSettledSessionWork();
-	const runA = lifecycleRecords(h).at(-1)?.runId;
+	const runA = (await lifecycleRecords(h)).at(-1)?.runId;
 	expect(h.session.lifecycle.lastStop).toMatchObject({ cause: "aborted", runId: runA });
 
 	// When run B starts and the wake refresh lands before the goal extension processes B's agent_start.
@@ -74,9 +73,9 @@ it("sets no stop on run B from a wake refresh before the goal extension sees B's
 
 	// Then the refresh set nothing on B, no record of B carries a stop, and B's clean end leaves none.
 	expect(stopAtRefresh).toBeUndefined();
-	const runB = lifecycleRecords(h).at(-1)?.runId;
+	const runB = (await lifecycleRecords(h)).at(-1)?.runId;
 	expect(runB).not.toBe(runA);
-	for (const record of lifecycleRecords(h).filter((entry) => entry.runId === runB))
+	for (const record of (await lifecycleRecords(h)).filter((entry) => entry.runId === runB))
 		expect(record.lastStop).toBeUndefined();
 	expect(h.session.lifecycle.lastStop).toBeUndefined();
 });

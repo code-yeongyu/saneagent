@@ -43,8 +43,10 @@ import {
 // set_session_archived (drive) writes a session's archived flag; set_session_settled (drive) its Done flag.
 // omo-desktop-app#7981 adds read_user_skill_file and write_user_skill_file (device_admin).
 // senpi#6429 adds one device_admin command to the table, find_session, which moves the digest.
+// senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
+// oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
 // senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
-const DIGEST_ON_BASE = "df0865f5652718f4f3ad2d27bcbcf136533b9bba72d28d75c0a2f08d2d9cb664";
+const DIGEST_ON_BASE = "REGENERATE";
 const FORWARDABLE = [
 	"observe",
 	"drive",
@@ -134,11 +136,10 @@ async function recordFor(type: RpcMethodType): Promise<WireRecord> {
 }
 
 // vitest restores stubbed env before every test (`unstubEnvs`), so the host behaviour this suite compares against X14
-// is pinned per test: attach grace (not SENPI_RPC_REQUIRE_ATTACH), no ambient socket, memory reports off.
+// is pinned per test: no ambient socket, memory reports off.
 beforeEach(() => {
 	for (const name of ["OMO_RPC_SOCKET_PATH", "OMO_RPC_SOCKET", "SENPI_RPC_SOCKET", "PI_RPC_SOCKET"])
 		vi.stubEnv(name, undefined);
-	vi.stubEnv("SENPI_RPC_REQUIRE_ATTACH", undefined);
 	for (const brand of ["SENPI", "OMO", "PI"])
 		for (const name of ["MEMORY_REPORT", "MEMORY_REPORT_SNAPSHOT"]) vi.stubEnv(`${brand}_${name}`, "0");
 });
@@ -357,6 +358,10 @@ describe("senpi#5632: delegated connections are decided by the engine's own clas
 		const request = await asked;
 		const delegated = await host.proven();
 		expect(await declare(delegated, FORWARDABLE)).toMatchObject({ success: true });
+		// senpi#6245: attached, so the refusal below is the secret rule's, not the attachment gate's.
+		expect(await delegated.send({ type: "open_session", sessionPath: opened.state.sessionFile })).toMatchObject({
+			success: true,
+		});
 		const answer = {
 			type: "extension_ui_response",
 			sessionId,

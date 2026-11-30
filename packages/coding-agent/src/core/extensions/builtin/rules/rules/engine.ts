@@ -23,6 +23,7 @@ import { hashContent, matchRule } from "./matcher.ts";
 import { sortCandidates } from "./ordering.ts";
 import { parseRule } from "./parser.ts";
 import { widenToRepositoryRoot } from "./project-root.ts";
+import type { InstructionScope } from "../../../../instruction-scope.ts";
 import type { LoadedRule, MatchReason, PiRulesConfig, RuleCandidate, RuleDiagnostic, SessionState } from "./types.ts";
 
 interface LoadedRuleContent {
@@ -55,7 +56,7 @@ export interface EngineDeps {
 		cache?: RuleDiscoveryCache;
 	}) => RuleCandidate[];
 	readFile: (path: string) => string | null;
-	findProjectRoot: (startPath: string) => string | null;
+	findProjectRoot: (startPath: string, options?: { scope?: InstructionScope }) => string | null;
 	extractToolPaths: (event: ToolResultEvent, cwd: string) => string[];
 	matchRule?: typeof matchRule;
 	/**
@@ -120,6 +121,15 @@ export function defaultConfig(): PiRulesConfig {
 export function createEngine(config: PiRulesConfig, deps: EngineDeps): Engine {
 	const state = createSessionState();
 	const dynamicMatchCache: DynamicMatchCache = new Map();
+	// omo#15455: every project-root walk and every discovery honour the session's instruction scope.
+	const findProjectRoot = (startPath: string): string | null =>
+		config.instructionScope === undefined
+			? deps.findProjectRoot(startPath)
+			: deps.findProjectRoot(startPath, { scope: config.instructionScope });
+	const widen = (projectRoot: string | null): string | null =>
+		widenToRepositoryRoot(projectRoot, config.instructionScope);
+	const userHomeOption = (): { skipUserHome?: true } =>
+		config.instructionScope?.agentDirOnly === true ? { skipUserHome: true } : {};
 
 	function loadStaticRules(cwd: string): { rules: LoadedRule[]; diagnostics: RuleDiagnostic[] } {
 		state.cwd = cwd;
@@ -127,12 +137,13 @@ export function createEngine(config: PiRulesConfig, deps: EngineDeps): Engine {
 			return emptyLoadResult(state);
 		}
 
-		const projectRoot = deps.findProjectRoot(cwd);
+		const projectRoot = findProjectRoot(cwd);
 		const disabledSources = disabledSourcesFor(config);
 		const candidates = deps.findCandidates({
 			projectRoot,
 			targetFile: null,
 			...(disabledSources === undefined ? {} : { disabledSources }),
+			...userHomeOption(),
 		});
 		const realPathCache: RealPathCache = new Map();
 		const result = loadStaticCandidates(candidates, deps, projectRoot, realPathCache);
@@ -170,16 +181,17 @@ export function createEngine(config: PiRulesConfig, deps: EngineDeps): Engine {
 			// Canonicalize so macOS /var vs /private/var (and other symlink roots) still sit
 			// inside the realpathed project root used by findProjectRoot.
 			const discoveryTarget = canonicalizePath(targetFile);
-			const projectRoot = widenToRepositoryRoot(
+			const projectRoot = widen(
 				shouldCacheLookups
-					? findProjectRootCached(projectRootCache, discoveryTarget, deps.findProjectRoot)
-					: deps.findProjectRoot(discoveryTarget),
+					? findProjectRootCached(projectRootCache, discoveryTarget, findProjectRoot)
+					: findProjectRoot(discoveryTarget),
 			);
 			const findOptions: Parameters<EngineDeps["findCandidates"]>[0] = {
 				projectRoot,
 				targetFile: discoveryTarget,
 				...(discoveryCache === undefined ? {} : { cache: discoveryCache }),
 				...(disabledSources === undefined ? {} : { disabledSources }),
+				...userHomeOption(),
 			};
 			const candidates = shouldCacheLookups
 				? findSortedCandidatesCached(candidateDiscoveryCache, deps.findCandidates, findOptions)
@@ -241,21 +253,22 @@ export function createEngine(config: PiRulesConfig, deps: EngineDeps): Engine {
 		const fingerprintFn = deps.fileFingerprint ?? fileStatFingerprint;
 		const disabledSources = disabledSourcesFor(config);
 		const discoveryCache = createRuleDiscoveryCache();
-		const cwdProjectRoot = deps.findProjectRoot(cwd);
+		const cwdProjectRoot = findProjectRoot(cwd);
 		const fingerprints: DynamicTargetFingerprint[] = [];
 
 		for (const targetFile of uniqueStrings(targetPaths)) {
 			const discoveryTarget = canonicalizePath(targetFile);
-			const projectRoot = widenToRepositoryRoot(
+			const projectRoot = widen(
 				cwdProjectRoot !== null && isSameOrChildPath(discoveryTarget, cwdProjectRoot)
 					? cwdProjectRoot
-					: deps.findProjectRoot(discoveryTarget),
+					: findProjectRoot(discoveryTarget),
 			);
 			const findOptions: Parameters<EngineDeps["findCandidates"]>[0] = {
 				projectRoot,
 				targetFile: discoveryTarget,
 				cache: discoveryCache,
 				...(disabledSources === undefined ? {} : { disabledSources }),
+				...userHomeOption(),
 			};
 			const candidates = sortCandidates(deps.findCandidates(findOptions));
 			const cacheKey = dynamicTargetCacheKey(targetFile);
@@ -545,6 +558,7 @@ function candidateDiscoveryCacheKey(options: Parameters<EngineDeps["findCandidat
 		options.projectRoot ?? "",
 		options.targetFile === null ? "" : dirname(resolve(options.targetFile)),
 		...[...(options.disabledSources ?? [])].sort(),
+		options.skipUserHome === true ? "skip-user-home" : "",
 	].join("\0");
 }
 

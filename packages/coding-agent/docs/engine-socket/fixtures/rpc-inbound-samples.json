@@ -1,9 +1,9 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "df0865f5652718f4f3ad2d27bcbcf136533b9bba72d28d75c0a2f08d2d9cb664",
+	"methodClassesDigest": "4075fa718eb3fc2c6a0b2336786361a810730aacbc27691a2adc35066ab9420d",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
-	"methodCount": 137,
+	"methodCount": 139,
 	"methods": [
 		{
 			"method": "abort",
@@ -829,7 +829,7 @@
 		{
 			"method": "open_session",
 			"class": "dynamic",
-			"dynamicVersion": 3,
+			"dynamicVersion": 2,
 			"sampleClass": "thread",
 			"connectionLocal": false,
 			"sample": {
@@ -1043,6 +1043,16 @@
 			"connectionLocal": false,
 			"sample": {
 				"type": "resume_session"
+			}
+		},
+		{
+			"method": "retire_session",
+			"class": "thread",
+			"sampleClass": "thread",
+			"connectionLocal": false,
+			"sample": {
+				"type": "retire_session",
+				"durableSessionId": "00000000-0000-7000-8000-000000000000"
 			}
 		},
 		{
@@ -1278,6 +1288,17 @@
 			"sample": {
 				"type": "set_steering_mode",
 				"mode": "all"
+			}
+		},
+		{
+			"method": "set_telemetry_consent",
+			"class": "thread",
+			"sampleClass": "thread",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_telemetry_consent",
+				"sessionId": "00000000-0000-7000-8000-000000000000",
+				"consent": "declined"
 			}
 		},
 		{

@@ -11,10 +11,15 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { type AssistantMessage, fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-ai";
+import {
+	type AssistantMessage,
+	fauxAssistantMessage,
+	fauxToolCall,
+	type Message,
+	TOOL_RESULT_PLACEHOLDER,
+} from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import compactionExtension from "../../src/core/extensions/builtin/compaction/index.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import {
 	PREP_BARRIER_LINE_PREFIX,
@@ -108,7 +113,7 @@ async function resume(root: string, sessionFile: string, requests: Message[][]):
 	});
 	harnesses.push(harness);
 	// The CLI's resume restores the reopened branch the same way (createAgentSession, src/core/sdk.ts).
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	await harness.session.bindExtensions({});
 	const model = harness.getModel();
 	const answer = (message: AssistantMessage) => (context: { messages: Message[] }) => {

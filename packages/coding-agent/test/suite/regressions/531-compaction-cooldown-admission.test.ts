@@ -72,7 +72,7 @@ async function createOverThresholdHarness(extension: InlineExtension): Promise<H
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 		},
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	return harness;
 }
 
@@ -184,7 +184,7 @@ describe("issue #531: compaction cooldown must not brick prompt admission", () =
 		"does not arm blocked post-compaction admission for an external owner on the %s path",
 		async (reason, input) => {
 			const harness = await createOverThresholdHarness(externallyOwnedCompaction());
-			const branch = harness.sessionManager.getBranch();
+			const branch = await harness.sessionManager.getBranch();
 			const firstMessage = branch.find((entry) => entry.type === "message");
 			if (!firstMessage) throw new Error("Expected seeded message entry");
 			harness.sessionManager.appendCompaction("prior summary", firstMessage.id, 19_500);
@@ -206,7 +206,7 @@ describe("issue #531: compaction cooldown must not brick prompt admission", () =
 				},
 			};
 			harness.sessionManager.appendMessage(assistant);
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 			const checkCompaction = privateSessionMethod(harness.session, "_checkCompaction");
 			expect(await checkCompaction(assistant, true)).toBe(false);

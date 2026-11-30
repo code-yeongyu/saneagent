@@ -48,7 +48,7 @@ async function createBlockedHarness(): Promise<{ harness: Harness; assistant: As
 		timestamp: timestamp - 2,
 	});
 	// A prior accepted compaction boundary must exist for the blocked state to arm.
-	const firstEntry = harness.sessionManager.getEntries()[0];
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) throw new Error("test setup: no seeded entry");
 	harness.sessionManager.appendCompaction("prior summary", firstEntry.id, 19_000);
 	harness.sessionManager.appendMessage({
@@ -61,7 +61,7 @@ async function createBlockedHarness(): Promise<{ harness: Harness; assistant: As
 		usage: createUsage(19_500),
 	};
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 	// Summaries that cannot shrink the retained context: every compaction attempt
 	// is accepted by the model but rejected as would-overflow.
@@ -168,7 +168,7 @@ describe("#7921 case 6: an insufficient accepted compaction keeps its blocked st
 		harnesses.push(harness);
 		const timestamp = Date.now() - 1_000;
 		harness.sessionManager.appendMessage({ role: "user", content: "old work", timestamp });
-		const first = harness.sessionManager.getEntries()[0];
+		const first = (await harness.sessionManager.getEntries())[0];
 		if (!first) throw new Error("Expected a seeded entry");
 		harness.sessionManager.appendCompaction("prior summary", first.id, 19_000);
 		harness.sessionManager.appendMessage({ role: "user", content: "x".repeat(80_000), timestamp });
@@ -181,7 +181,7 @@ describe("#7921 case 6: an insufficient accepted compaction keeps its blocked st
 			usage: createUsage(19_500),
 		};
 		harness.sessionManager.appendMessage(assistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const liveAssistant = harness.session.agent.state.messages.at(-1);
 		if (liveAssistant?.role !== "assistant") throw new Error("Expected the live assistant response");
 		await privateMethod(harness.session, "_checkCompaction")(liveAssistant, true);
@@ -271,10 +271,10 @@ describe("#7921 case 6: an insufficient accepted compaction keeps its blocked st
 		expect(Reflect.get(harness.session, "_blockedPostCompactionAssistant")).toBeDefined();
 
 		// A compaction that actually shrinks the context releases the block.
-		const retained = harness.sessionManager.getEntries().at(-1);
+		const retained = (await harness.sessionManager.getEntries()).at(-1);
 		if (!retained) throw new Error("test setup: no retained entry");
 		harness.sessionManager.appendCompaction("effective summary", retained.id, 19_500);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		privateMethod(harness.session, "_incrementMessageRevision")();
 
 		expect(Reflect.get(harness.session, "_blockedPostCompactionAssistant")).toBeUndefined();

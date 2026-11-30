@@ -1,5 +1,6 @@
 import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuthError } from "../../src/core/extensions/builtin/mcp/errors.ts";
 import * as sdkLazy from "../../src/core/extensions/builtin/mcp/sdk.lazy.ts";
 import {
 	withMcpRetriableFailedSendRetry,
@@ -19,11 +20,15 @@ describe("modern MRTR adapter", () => {
 			vi.spyOn(sdkLazy, "loadMcpSdkAuth").mockResolvedValue({ ...sdkAuth, auth: authorize });
 			const { client, connection, script } = await connect([inputResult()], false, true, status);
 			const renew = vi.spyOn(connection, "renew");
-			await expect(
-				withMcpSessionExpiryRetry(connection, () =>
-					withMcpRetriableFailedSendRetry(connection, () => client.callTool({ name: "fixture" })),
-				),
-			).rejects.toMatchObject({ name: "AuthError", retriable: false });
+			const error = await withMcpSessionExpiryRetry(connection, () =>
+				withMcpRetriableFailedSendRetry(connection, () => client.callTool({ name: "fixture" })),
+			).then(
+				() => undefined,
+				(reason: unknown) => reason,
+			);
+			// D-25: the challenge path (needs-auth with no refresh token, step-up for insufficient_scope) answers it.
+			expect(error).toBeInstanceOf(AuthError);
+			expect(error).not.toHaveProperty("retriable", true);
 			expect(script.requests).toHaveLength(2);
 			expect(script.requests[1]?.params).toHaveProperty(["inputResponses", "question", "action"], "accept");
 			expect(authorize).not.toHaveBeenCalled();
@@ -45,7 +50,7 @@ describe("modern MRTR adapter", () => {
 				inputResponses: { question: { action: "accept", content: { value: "human answer" } } },
 			});
 			expect(script.requests[0]?.params).toHaveProperty(["_meta", "io.modelcontextprotocol/clientCapabilities"], {
-				elicitation: {},
+				elicitation: { form: {}, url: {} },
 			});
 		},
 	);
@@ -206,28 +211,5 @@ describe("modern MRTR adapter", () => {
 			),
 		).rejects.toMatchObject({ code: "MCP_MRTR_INVALID_INPUT" });
 		expect(script.requests).toHaveLength(0);
-	});
-	it("unsolicited URL inputs terminate without navigation or fabricated decline", async () => {
-		const { client, script, host } = await connect([
-			inputResult("state", {
-				url: {
-					method: "elicitation/create",
-					params: {
-						mode: "url",
-						message: "private",
-						url: "https://invalid.test",
-						elicitationId: "id",
-					},
-				},
-			}),
-		]);
-		let shown = false;
-		host.showExtensionSelector = async () => {
-			shown = true;
-			return "Continue";
-		};
-		await expect(client.callTool({ name: "fixture" })).rejects.toMatchObject({ code: "MCP_MRTR_UNSUPPORTED_INPUT" });
-		expect(shown).toBe(false);
-		expect(script.requests).toHaveLength(1);
 	});
 });

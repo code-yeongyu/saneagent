@@ -2,13 +2,15 @@
  * omo#13031: `open_session { forkFrom }` forks a session this engine can read, through `SessionManager.forkFrom`, and
  * answers like any open: a new durable id whose history is the source's up to the fork point, while the source's file
  * is left exactly as it was. A source this engine cannot read is refused, typed, and nothing is opened: an id no session
- * file of this host carries is `fork_source_not_local` (it may live on another device or agent dir), a path with no
- * readable session file is `fork_source_not_found`. Never a plain new session.
+ * file of this host carries is `fork_source_not_local` (it may live on another device or agent dir), and so is a
+ * session file outside this host's session folder, even one a link inside it points at (a fork must not read another
+ * agent dir's or account's transcript, the FAP host table's fork_from); a path with no readable session file is
+ * `fork_source_not_found`. Never a plain new session.
  *
  * Runs on the bare host's per-connection dispatch over a real socket with a real runtime
  * (`rpc-delegated-host-support.ts`), in both runtimes.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDefaultSessionDir } from "../../src/core/session-manager.ts";
@@ -107,6 +109,23 @@ describe.each<[string, { readonly workers?: boolean }]>([
 			error: "fork_source_not_local",
 			errorData: { forkFrom: UNKNOWN_ID },
 		});
+		expect(await listedPaths()).toEqual(listed);
+	});
+
+	it("#given a session file outside this host's session folder, by its path or through a link inside the folder #when open_session forks it #then fork_source_not_local each time and nothing is opened", async () => {
+		const outsideDir = join(host.scratch, "another-agent", "sessions");
+		mkdirSync(outsideDir, { recursive: true });
+		const outside = join(outsideDir, "foreign.jsonl");
+		writeFileSync(outside, readFileSync(sourceFile, "utf8"));
+		const link = join(getDefaultSessionDir(host.cwd, agentDir), "link-to-foreign.jsonl");
+		symlinkSync(outside, link);
+		const listed = await listedPaths();
+
+		for (const forkFrom of [outside, link]) {
+			const refused = await peer.send({ type: "open_session", forkFrom });
+
+			expect(refused).toMatchObject({ success: false, error: "fork_source_not_local", errorData: { forkFrom } });
+		}
 		expect(await listedPaths()).toEqual(listed);
 	});
 

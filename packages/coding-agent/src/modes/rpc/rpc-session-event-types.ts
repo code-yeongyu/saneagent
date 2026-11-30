@@ -89,6 +89,10 @@ export interface RpcServiceTierChangedEvent {
  */
 export interface RpcSessionReplacedEvent {
 	type: "session_replaced";
+	/** Previous durable identity; older hosts omit this pair. */
+	replacedSessionId?: string;
+	/** Previous backing file, if the session had one. */
+	replacedSessionFile?: string;
 	/**
 	 * Durable session id of the session now bound to this connection.
 	 *
@@ -168,6 +172,8 @@ export type RpcSessionClosedReason =
 	| "handoff_parked"
 	| "session_dir_removed"
 	| "released"
+	/** A memory-only session (`persistence: "none"`) ended by a handoff: nothing reopens it, open a new one (senpi#7567). */
+	| "not_persisted"
 	| "error";
 
 /** Terminal record of a closed routing handle. `reason` is absent on older hosts and older records. */

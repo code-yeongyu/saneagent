@@ -35,7 +35,7 @@ export async function reapProcessTree(
 	await waitForDead(knownPids, options.killWaitMs);
 }
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
 		return true;
