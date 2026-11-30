@@ -371,7 +371,7 @@ describe("mcp config", () => {
 
 		expect(result.servers.defaults.config).toMatchObject({
 			idleTimeoutMin: 10,
-			requestTimeoutMs: 30_000,
+			requestTimeoutMs: 60_000,
 		});
 	});
 

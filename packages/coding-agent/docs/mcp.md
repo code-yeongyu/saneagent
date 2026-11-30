@@ -160,7 +160,10 @@ Minutes of zero in-flight calls before a connected server is shut down (its
 tools stay registered; the next call reconnects transparently). Default `10`.
 
 ### `requestTimeoutMs`
-Per-request timeout. Default `30000`.
+Per-request timeout. Default `60000`. For tool calls, each progress notification
+the server sends restarts this timeout, and a call ends after at most ten times
+this value in total (600 seconds by default) even while it keeps reporting
+progress. Resource reads and prompt requests use the plain timeout.
 
 ### `SENPI_MCP_TASK_TIMEOUT_MS` (environment setting)
 Maximum task lifetime in milliseconds, separate from `requestTimeoutMs`.
@@ -650,6 +653,30 @@ schema validation and compatibility conversion.
 | `s256_unsupported` | the authorization server's metadata does not list `S256` in `code_challenge_methods_supported`. senpi refuses to authorize without PKCE, as the MCP spec requires (stricter than pi) | fix the server metadata |
 | `issuer mismatch` (listed vs document) | the `issuer` in the authorization server's metadata is not character-for-character the URL the MCP server lists, a single trailing slash included; the MCP spec requires them to be identical | fix the server's protected-resource metadata or its `issuer` |
 | slow first call | lazy server cold boot (tools attach in the background) | raise `startupTimeoutMs`, or use `lifecycle:"eager"` / `"keep-alive"` |
+
+### How connections ride out failures
+
+- **Transient HTTP failures.** A request that fails before the server could
+  have run it (connection refused, DNS failure, HTTP 408, 429 or 503) is sent
+  up to twice more, after about 0.25 s and 1 s, or after the server's
+  `Retry-After` when that is 10 seconds or less. Listing, reading and other
+  read-only requests are also retried after HTTP 500, 502, 504 or a dropped
+  connection. A tool call is never sent a second time once it may have reached
+  the server, and neither is a tool call that timed out.
+- **Notification stream.** On HTTP servers that keep a notification stream
+  open, senpi reopens it up to five times with growing pauses. If it still
+  cannot, the server shows as `degraded` and the automatic reconnect opens a
+  fresh connection.
+- **Busy servers.** Before a tool call on a connection that has been quiet for
+  30 seconds, senpi checks that the server answers. It skips that check while
+  another request is running on the connection, and a server that does not
+  answer it in 2 seconds still gets the call; only a closed connection makes
+  senpi reconnect.
+- **Stopping stdio servers.** When senpi disconnects a stdio server (reload,
+  reconnect, idle shutdown), it closes the server's input and gives it 2
+  seconds to exit, then sends SIGTERM to the server and its child processes,
+  and SIGKILL 2 seconds later. On Windows the whole process tree is ended with
+  `taskkill`. When senpi itself quits, these waits are 0.1 and 0.4 seconds.
 
 ## Security notes
 

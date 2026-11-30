@@ -21,7 +21,7 @@ export function normalizeServer(server: NonNullable<RawConfig["mcpServers"]>[str
 		idleTimeoutMin: server.idleTimeoutMin ?? 10,
 		lifecycle: server.lifecycle ?? "lazy",
 		logLevel: server.logLevel ?? "info",
-		requestTimeoutMs: server.requestTimeoutMs ?? 30_000,
+		requestTimeoutMs: server.requestTimeoutMs ?? 60_000,
 		startupTimeoutMs: server.startupTimeoutMs ?? MCP_STARTUP_RACE_MS,
 		...server,
 		type,
