@@ -21,6 +21,7 @@ import { code, detail, error } from "./session-router-errors.ts";
 import { openSessionFolder } from "./open-session-folder.ts";
 import { invalidSpawnedBy, validatedOpenProfile } from "./session-router-open-profile.ts";
 import { holdOpenConnection, type OpenReplyAs, ownOpen, publishOpen, replyOpen } from "./session-router-open-result.ts";
+import { sweepDrain } from "./session-router-occupancy.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
 import { declareTelemetry } from "./session-router-telemetry.ts";
 import { liveToolMediaScope, toolMediaPersister } from "./tool-media-store.ts";
@@ -284,6 +285,6 @@ export async function open(
 	} finally {
 		host.opensInFlight--;
 		await retirement?.release();
-		if (host.draining) sweepDrain(host);
+		if (host.draining) void sweepDrain(host);
 	}
 }

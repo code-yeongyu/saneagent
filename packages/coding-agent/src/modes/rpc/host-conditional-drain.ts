@@ -41,6 +41,8 @@ export function closeIdleDrainAdmission(host: RouterContext, instanceId: string)
 		() => {
 			activityReadable = false;
 		},
+		// Idle counts park and gone alike, so whether a transcript directory is gone never changes the answer.
+		() => false,
 	);
 	if (!activityReadable || verdicts.park.length + verdicts.gone.length !== rows.length) return refuse("host_busy");
 	for (const row of rows) {
