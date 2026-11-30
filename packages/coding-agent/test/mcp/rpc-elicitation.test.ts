@@ -1,8 +1,9 @@
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { expect, it, vi } from "vitest";
 import { runElicitationForm } from "../../src/core/extensions/builtin/mcp/elicitation.ts";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 import { createIdentityHarness } from "../suite/rpc-client-identity-harness.ts";
+
+type Reply = { cancelled: true } | { value: string };
 
 it.each([
 	{ reply: { cancelled: true }, expected: { action: "cancel" } },
@@ -10,8 +11,8 @@ it.each([
 	{ reply: { value: "No" }, expected: { action: "accept", content: { confirmed: false } } },
 	{ reply: { value: " YES " }, expected: { action: "accept", content: { confirmed: true } } },
 	{ reply: { value: "n" }, expected: { action: "accept", content: { confirmed: false } } },
-	{ reply: { value: "not an answer" }, expected: undefined },
-])("preserves an RPC boolean form answer $reply", async ({ reply, expected }) => {
+	{ reply: { value: "not an answer" }, expected: { action: "cancel" } },
+] satisfies Array<{ reply: Reply; expected: unknown }>)("preserves an RPC boolean form answer $reply", async ({ reply, expected }) => {
 	const host = await createIdentityHarness();
 	const bound = Promise.withResolvers<ExtensionUIContext>();
 	const bindExtensions = host.session.bindExtensions.bind(host.session);
@@ -22,19 +23,22 @@ it.each([
 	try {
 		const connection = host.bind();
 		const ui = await bound.promise;
-		const request = connection.waitFor((record) => record.type === "extension_ui_request", 5_000);
-		const result = runElicitationForm(ui, "Confirm operation", {
-			properties: { confirmed: { type: "boolean" } },
-			required: ["confirmed"],
+		const answer = async (response: Reply) => {
+			const frame = await connection.waitFor((record) => record.type === "extension_ui_request", 5_000);
+			expect(frame.method).toBe("select");
+			await connection.send({ type: "extension_ui_response", uiRequestId: frame.id, ...response });
+			return frame.options;
+		};
+		const result = runElicitationForm(ui, {
+			serverLabel: "fixture",
+			message: "Confirm operation",
+			requestedSchema: { type: "object", properties: { confirmed: { type: "boolean" } }, required: ["confirmed"] },
 		});
-		const assertion =
-			expected === undefined
-				? expect(result).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined })
-				: expect(result).resolves.toEqual(expected);
-		const frame = await request;
-		expect(frame.method).toBe("select");
-		await connection.send({ type: "extension_ui_response", uiRequestId: frame.id, ...reply });
-		await assertion;
+		await answer({ value: "Continue" });
+		await answer(reply);
+		if (expected.action === "accept") await answer({ value: "Submit" });
+		else if ("value" in reply) expect(await answer({ value: "Cancel" })).toEqual(["Try again", "Cancel"]);
+		await expect(result).resolves.toEqual(expected);
 	} finally {
 		spy.mockRestore();
 		await host.cleanup();

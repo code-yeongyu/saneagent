@@ -51,6 +51,7 @@ export async function materializeNegotiatedTransport(
 				options.elicitationUiProvider,
 				() => modernCredentialSnapshot(spec.authProvider?.tokens()),
 				options.elicitationEnabled,
+				options.serverName,
 			);
 			const transport = new ModernSdkBridge(
 				new ModernHttpTransport({
