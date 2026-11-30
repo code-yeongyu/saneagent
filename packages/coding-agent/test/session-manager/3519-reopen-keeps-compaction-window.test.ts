@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	type SessionTreeNode,
 	setSessionEntryLoaderForTesting,
@@ -68,66 +68,71 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		expect(reopened.getResidentStore().size().approxBytes).toBe(0);
 	});
 
-	it("serves every reader the same session it served before the reopen", () => {
+	it("serves every reader the same session it served before the reopen", async () => {
 		const { session, early, file } = compactedSession();
 		const live = {
-			context: session.buildSessionContext().messages.map(textOf),
-			ids: session.getEntries().map((entry) => entry.id),
+			context: (await session.buildSessionContext()).messages.map(textOf),
+			ids: (await session.getEntries()).map((entry) => entry.id),
 			count: session.getEntryCount(),
 			usage: { ...session.getUsageTotals() },
-			tree: treeIds(session.getTree()),
+			tree: treeIds(await session.getTree()),
 		};
 		const bytes = readFileSync(file, "utf8");
 
 		const reopened = SessionManager.open(file, dir);
 
-		expect(reopened.buildSessionContext().messages.map(textOf)).toEqual(live.context);
-		expect(reopened.getEntries().map((entry) => entry.id)).toEqual(live.ids);
+		expect((await reopened.buildSessionContext()).messages.map(textOf)).toEqual(live.context);
+		expect((await reopened.getEntries()).map((entry) => entry.id)).toEqual(live.ids);
 		expect(reopened.getEntryCount()).toBe(live.count);
 		expect(reopened.getUsageTotals()).toEqual(live.usage);
-		expect(treeIds(reopened.getTree())).toEqual(live.tree);
+		expect(treeIds(await reopened.getTree())).toEqual(live.tree);
 		expect(reopened.getLabel(early)).toBe("start");
 		expect(reopened.getSessionName()).toBe("long session");
 		expect(reopened.countCompactions()).toBe(1);
-		expect(textOf((reopened.getEntry(early) as { message: AgentMessage }).message)).toBe(`early ${LARGE_TEXT}`);
+		expect(textOf(((await reopened.getEntry(early)) as { message: AgentMessage }).message)).toBe(
+			`early ${LARGE_TEXT}`,
+		);
 		expect(readFileSync(file, "utf8")).toBe(bytes);
 	});
 
-	it("answers the open's full-history reads from the load itself, and lets them go with the views", () => {
+	it("keeps no whole history from the open; a full-history read reads it once and lets it go with the views", async () => {
 		const { file } = compactedSession();
 		let reads = 0;
-		const restore = setSessionEntryLoaderForTesting((path) => {
+		const restore = setSessionEntryLoaderForTesting((...args) => {
 			reads++;
-			return loadEntriesFromFile(path);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const reopened = SessionManager.open(file, dir);
-			const count = reopened.getEntries().length;
-			expect(reads).toBe(0);
+			// senpi#7775: the open keeps only the window's skeletons, not a copy of the whole history.
+			expect(reopened.holdsMaterializedHistory()).toBe(false);
+			const count = (await reopened.getEntries()).length;
+			expect(await reopened.getEntries()).toHaveLength(count);
+			expect(reads).toBe(1);
 
 			reopened.dropMaterializedCaches();
 
 			expect(reopened.holdsMaterializedHistory()).toBe(false);
-			expect(reopened.getEntries()).toHaveLength(count);
-			expect(reads).toBe(1);
+			expect(await reopened.getEntries()).toHaveLength(count);
+			expect(reads).toBe(2);
 		} finally {
 			restore();
 		}
 	});
 
-	it("labels a trimmed entry from the history the session already parsed, not a second parse", () => {
+	it("labels a trimmed entry from the history the session already parsed, not a second parse", async () => {
 		const { early, file } = compactedSession();
 		let reads = 0;
-		const restore = setSessionEntryLoaderForTesting((path) => {
+		const restore = setSessionEntryLoaderForTesting((...args) => {
 			reads++;
-			return loadEntriesFromFile(path);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			const reopened = SessionManager.open(file, dir);
 			reopened.dropMaterializedCaches();
 
 			reopened.appendLabelChange(early, "again");
-			const labels = reopened.getEntries().filter((entry) => entry.type === "label").length;
+			const labels = (await reopened.getEntries()).filter((entry) => entry.type === "label").length;
 
 			expect(labels).toBe(2);
 			expect(reopened.getLabel(early)).toBe("again");
@@ -137,7 +142,7 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		}
 	});
 
-	it("keeps appending to the file it reopened, and the next reopen sees the new turn", () => {
+	it("keeps appending to the file it reopened, and the next reopen sees the new turn", async () => {
 		const { file } = compactedSession();
 		const reopened = SessionManager.open(file, dir);
 		const added = reopened.appendMessage(userMsg("a turn after the reopen"));
@@ -145,19 +150,19 @@ describe("reopening a compacted session keeps only the latest compaction window 
 		const again = SessionManager.open(file, dir);
 
 		expect(again.getLeafId()).toBe(added);
-		expect(again.buildSessionContext().messages.map(textOf).at(-1)).toBe("a turn after the reopen");
+		expect((await again.buildSessionContext()).messages.map(textOf).at(-1)).toBe("a turn after the reopen");
 	});
 
-	it("branches back to an entry before the window", () => {
+	it("branches back to an entry before the window", async () => {
 		const { early, file } = compactedSession();
 		const reopened = SessionManager.open(file, dir);
 
 		reopened.branch(early);
 
-		expect(reopened.buildSessionContext().messages.map(textOf)).toEqual([`early ${LARGE_TEXT}`]);
+		expect((await reopened.buildSessionContext()).messages.map(textOf)).toEqual([`early ${LARGE_TEXT}`]);
 	});
 
-	it("keeps the whole file resident when a branch forks from before the window", () => {
+	it("keeps the whole file resident when a branch forks from before the window", async () => {
 		const { early, tip, file } = compactedSession();
 		const writer = SessionManager.open(file, dir);
 		writer.branch(early);
@@ -167,8 +172,9 @@ describe("reopening a compacted session keeps only the latest compaction window 
 
 		const reopened = SessionManager.open(file, dir);
 
-		expect(reopened.getResidentStore().size().approxBytes).toBeGreaterThan(0);
-		expect(reopened.buildSessionContext().messages.map(textOf).at(-1)).toBe("back on the compacted branch");
+		// Untrimmed: a trimming open holds the history it parsed (senpi#3968 pages large strings, so the store stays empty).
+		expect(reopened.holdsMaterializedHistory()).toBe(false);
+		expect((await reopened.buildSessionContext()).messages.map(textOf).at(-1)).toBe("back on the compacted branch");
 	});
 });
 

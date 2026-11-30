@@ -29,7 +29,7 @@ export interface HostLifecyclePolicy {
 	readonly idleExitMs: number;
 }
 
-export function parseColdStart(value: string | undefined): HostColdStart | undefined {
+function parseColdStart(value: string | undefined): HostColdStart | undefined {
 	return value === "transient" || value === "persistent" ? value : undefined;
 }
 

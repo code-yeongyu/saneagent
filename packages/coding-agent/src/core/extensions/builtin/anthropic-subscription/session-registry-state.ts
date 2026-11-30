@@ -42,8 +42,6 @@ export function transitionSessionState<T extends StatefulSession>(
 	return entry;
 }
 
-export const transitionToStarting = <T extends StatefulSession>(entry: T): T =>
-	transitionSessionState(entry, "STARTING");
 export const transitionToIdleSynced = <T extends StatefulSession>(entry: T): T =>
 	transitionSessionState(entry, "IDLE_SYNCED");
 export const transitionToTurnWaiting = <T extends StatefulSession>(entry: T): T =>
@@ -59,4 +57,3 @@ export const transitionToTurnResultSeen = <T extends StatefulSession>(entry: T):
 export const transitionToTainted = <T extends StatefulSession>(entry: T): T => transitionSessionState(entry, "TAINTED");
 export const transitionToClosing = <T extends StatefulSession>(entry: T): T => transitionSessionState(entry, "CLOSING");
 export const transitionToClosed = <T extends StatefulSession>(entry: T): T => transitionSessionState(entry, "CLOSED");
-export const transitionToBroken = <T extends StatefulSession>(entry: T): T => transitionSessionState(entry, "BROKEN");

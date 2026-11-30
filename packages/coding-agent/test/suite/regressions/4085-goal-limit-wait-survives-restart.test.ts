@@ -96,7 +96,7 @@ async function reopenGoalSession(
 	if (Object.keys(counters).length > 0) await writeGoal(ref, { ...created, ...counters });
 	const reopened = {
 		...ctx,
-		sessionManager: { ...ctx.sessionManager, getBranch: () => [userEntry(), ...trailing] },
+		sessionManager: { ...ctx.sessionManager, getBranch: async () => [userEntry(), ...trailing] },
 		engineTurnsHeld: () => engineTurnsHeld,
 		noteHeldWake: (source: string) => heldWakes.push(source),
 	} as ExtensionContext;

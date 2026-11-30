@@ -29,7 +29,7 @@ export interface WorkerLaunchClientOptions {
 	readonly workerId?: number;
 }
 
-export class WorkerLaunchError extends Error {
+class WorkerLaunchError extends Error {
 	readonly code: string;
 	constructor(code: string, message: string) {
 		super(`${code}: ${message}`);

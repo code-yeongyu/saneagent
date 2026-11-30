@@ -20,7 +20,7 @@ import type { RpcHostRequest, RpcHostResponse, RpcRelocationDueEvent } from "./r
 import type { HostResponseOutcome, RelocationChannel } from "./session-relocation-channel.ts";
 
 /** Longest the session waits for the host's answer before refusing the request itself. */
-export const HOST_ANSWER_TIMEOUT_MS = 60_000;
+const HOST_ANSWER_TIMEOUT_MS = 60_000;
 
 type Answer = { readonly data: unknown } | RelocationRefused;
 type Pending = { readonly connection: string; readonly finish: (answer: Answer) => void };

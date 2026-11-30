@@ -26,7 +26,7 @@ export function emitText(events: StreamParserEvent[], text: string): void {
 	}
 }
 
-export function findFunctionCallsTag(pattern: RegExp, text: string, fromIndex: number): FunctionCallsTag | null {
+function findFunctionCallsTag(pattern: RegExp, text: string, fromIndex: number): FunctionCallsTag | null {
 	const match = pattern.exec(text.slice(fromIndex));
 	return match?.index === undefined ? null : { index: fromIndex + match.index, length: match[0].length };
 }
@@ -39,7 +39,7 @@ export function findFunctionCallsCloseTag(text: string, fromIndex: number): Func
 	return findFunctionCallsTag(FUNCTION_CALLS_CLOSE_TAG, text, fromIndex);
 }
 
-export function isPotentialFunctionCallsTag(candidate: string): boolean {
+function isPotentialFunctionCallsTag(candidate: string): boolean {
 	if (FUNCTION_CALLS_COMPLETE_TAG.test(candidate)) {
 		return false;
 	}

@@ -74,8 +74,8 @@ export async function queueGoalContinuation(
 	goal: Goal,
 	options: SessionStartContinuationOptions,
 ): Promise<Goal | null> {
-	const lastAssistant = lastAssistantFromEntries(ctx.sessionManager.getBranch());
-	const signature = buildCurrentGoalContinuationSignature(
+	const lastAssistant = lastAssistantFromEntries(await ctx.sessionManager.getBranch());
+	const signature = await buildCurrentGoalContinuationSignature(
 		ctx,
 		goal,
 		lastAssistant === undefined ? "" : lastAssistantText([lastAssistant]),

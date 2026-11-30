@@ -119,6 +119,7 @@ export class SubprocessRunQueue {
 				onMessage?.(message);
 				return false;
 			case "webview-connect":
+			case "retire-declined":
 			case "memory-query-result":
 			case "memory-globals-result":
 			case "kernel-tools-defined":

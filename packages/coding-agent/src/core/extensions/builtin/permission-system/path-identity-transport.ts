@@ -9,6 +9,8 @@ export interface ResolverTransport {
 	onError(handler: (error: Error) => void): void;
 	onExit(handler: () => void): void;
 	terminate(): Promise<unknown>;
+	/** Keeps the process alive while a request waits on this worker (true), and never otherwise (false). */
+	hold?(busy: boolean): void;
 }
 
 export interface ResolverRequestOptions {
@@ -62,18 +64,29 @@ export function workerEntryFor(moduleUrl: string): string | URL {
 
 export function workerTransport(entry: string | URL): ResolverTransport {
 	const worker = new Worker(entry);
-	worker.unref();
+	// The worker keeps the process alive only while a request waits on it. Adding a "message" listener re-refs a
+	// worker (Node and Bun alike), so every listener restores that state: otherwise a one-shot `--print` run never exits.
+	let busy = false;
+	const settleRef = () => (busy ? worker.ref() : worker.unref());
+	settleRef();
 	return {
 		post: (request) => worker.postMessage(request),
 		onMessage: (handler) => {
 			worker.on("message", handler);
+			settleRef();
 		},
 		onError: (handler) => {
 			worker.on("error", handler);
+			settleRef();
 		},
 		onExit: (handler) => {
 			worker.on("exit", handler);
+			settleRef();
 		},
 		terminate: () => worker.terminate(),
+		hold: (next) => {
+			busy = next;
+			settleRef();
+		},
 	};
 }

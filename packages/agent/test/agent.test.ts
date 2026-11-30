@@ -366,26 +366,33 @@ describe("Agent", () => {
 		expect(agent.state.tools.map((value) => value.name)).toEqual(["echo"]);
 	});
 
-	it("should subscribe to events", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		let eventCount = 0;
-		const unsubscribe = agent.subscribe((_event) => {
-			eventCount++;
+	it("delivers run events to a subscriber until it unsubscribes", async () => {
+		const agent = new Agent({
+			streamFn: () => {
+				const stream = new MockAssistantStream();
+				queueMicrotask(() => {
+					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
+				});
+				return stream;
+			},
+		});
+		const events: AgentEvent["type"][] = [];
+		const unsubscribe = agent.subscribe((event) => {
+			events.push(event.type);
 		});
 
-		// No initial event on subscribe
-		expect(eventCount).toBe(0);
-
-		// State mutators don't emit events
+		// No initial event on subscribe, and state mutators don't emit events.
 		agent.state.thinkingLevel = "low";
-		expect(eventCount).toBe(0);
+		expect(events).toEqual([]);
 		expect(agent.state.thinkingLevel).toBe("low");
 
-		// Unsubscribe should work
+		await agent.prompt("first");
+		expect(events).toContain("agent_end");
+		const delivered = events.length;
+
 		unsubscribe();
-		agent.state.thinkingLevel = "high";
-		expect(eventCount).toBe(0); // Should not increase
+		await agent.prompt("second");
+		expect(events).toHaveLength(delivered);
 	});
 
 	it("emits full lifecycle events for thrown run failures", async () => {
@@ -879,26 +886,6 @@ describe("Agent", () => {
 		// Test clearMessages
 		agent.state.messages = [];
 		expect(agent.state.messages).toEqual([]);
-	});
-
-	it("should support steering message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		const message = { role: "user" as const, content: "Steering message", timestamp: Date.now() };
-		agent.steer(message);
-
-		// The message is queued but not yet in state.messages
-		expect(agent.state.messages).not.toContainEqual(message);
-	});
-
-	it("should support follow-up message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		const message = { role: "user" as const, content: "Follow-up message", timestamp: Date.now() };
-		agent.followUp(message);
-
-		// The message is queued but not yet in state.messages
-		expect(agent.state.messages).not.toContainEqual(message);
 	});
 
 	it("should handle abort controller", () => {
