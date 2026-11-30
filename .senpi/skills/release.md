@@ -34,3 +34,29 @@ cd /tmp
 Start each binary interactively as well; load [interactive-testing.md](interactive-testing.md) for the tmux workflow and launch from `/tmp`, not the repo root. Startup alone isn't a passing smoke test: submit a prompt and wait for the model reply.
 
 If the publish job fails, inspect it and rerun only the publish-only phase for the same version after fixing the cause. Don't rerun the prepare phase once a tag has been pushed.
+
+## Hotfix (emergency route, senpi#7839)
+
+Use it when the published `latest` is broken for users and the fix is already merged to `main`. It releases **the last published tag plus the merged fix PRs**, so a red, flaky or moving `main` does not hold it. Admin or maintain only.
+
+```bash
+node scripts/hotfix-release.mjs --prs 7836 --reason "crash at start on Windows" --incident https://github.com/code-yeongyu/senpi/issues/7830
+# several PRs: --prs 7836,7840; another base: --base v2026.11.29-4; preview only: --dry-run
+```
+
+It checks the PRs, reason, incident and base locally, then runs the equivalent of:
+
+```bash
+gh workflow run publish-npm.yml --repo code-yeongyu/senpi --ref main \
+  -f hotfix_prs=7836 -f hotfix_reason="crash at start on Windows" \
+  -f hotfix_incident=https://github.com/code-yeongyu/senpi/issues/7830   # optional: -f hotfix_base=v2026.11.30
+```
+
+What the run does:
+
+1. `Release preflight` admits it: the actor and triggering actor hold admin or maintain, the reason and incident are set, the base tag (default: npm `latest`) is published, every PR is merged into `main` and its merge commit is on `main`. It refuses `sha`, `ci_basis_receipt`, `force_tests` and `publish-only` alongside the hotfix inputs. main's macOS/Windows legs and CI evidence are not checked.
+2. `scripts/release.mjs` checks out the base tag, cherry-picks each merge commit (`-m 1`, in merge order), takes the release tooling (the release workflows and every script they reach) from `main`, rebuilds, stamps the version and changelogs, runs `npm run check` and the build, scans `base..HEAD` with gitleaks, and pushes only `hotfix/v<version>` and the tag. `main` is untouched.
+3. The tag push runs Build Binaries and the publish-only run as for any release: build, smoke on Linux, macOS and Windows, npm publish with provenance, registry read-back, GitHub Release.
+4. After the push, CI runs the full matrix on `hotfix/v<version>`. A red run files a `Hotfix <version>: post-publish ... is red` issue (`platform-red.yml`); judge it there.
+
+A pick that does not apply to the base stops the run before anything is pushed. Then push a hand-made backport as a `hotfix/*` branch off the base tag and release it with `sha` plus `ci_basis_receipt`, or cut a normal release. The fix's changelog fragments stay pending on `main` and ship again with the next normal release.
