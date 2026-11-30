@@ -308,19 +308,13 @@ jobs:
 
       # The merged download root is untracked scratch. Copy every target's PTY prebuild
       # into the loader tree explicitly (native/prebuilds/<target>/senpi_pty.<target>.node)
-      # so the pack check below fails on a missing addon instead of packing the scratch
-      # root, which holds the grep addon and manifest files as well.
+      # instead of packing the scratch root, which holds the grep addon and manifest files as
+      # well. The script fails on a missing required target and prints each staged sha256;
+      # build-binaries.sh stages the standalone archives with the same script (senpi#7902).
       - name: Stage PTY prebuilds into the pty package
         if: inputs.publish-only == true
         run: |
-          set -euo pipefail
-          artifacts="packages/pty/.native-prebuild-artifacts"
-          for prebuild in "${artifacts}"/native/prebuilds/*/senpi_pty.*.node; do
-            test -f "${prebuild}" || continue
-            target="$(basename "$(dirname "${prebuild}")")"
-            mkdir -p "packages/pty/native/prebuilds/${target}"
-            cp "${prebuild}" "packages/pty/native/prebuilds/${target}/senpi_pty.${target}.node"
-          done
+          node scripts/copy-native-pty-prebuilds.mjs --artifacts packages/pty/.native-prebuild-artifacts --dest packages/pty
 
       # sisyphuslabs/omo-desktop-app#4199: the socket-secret bridge has no fallback, so BOTH Windows targets must
       # be present; a missing one (the arm64 row is best-effort in native-prebuilds.yml) blocks the publish.
