@@ -382,9 +382,9 @@ import { requestThinkingLevel, withLiveConfigurationUpdate } from "./reasoning-b
 import type { PromptSizeInventory } from "./prompt-size-startup.ts";
 import { expandPromptTemplateWithMetadata, type PromptTemplate } from "./prompt-templates.ts";
 import {
-	isRequestLevelRefusal,
 	type ProviderFailure,
 	providerFailureOf,
+	refusesProvider,
 	type SelectedModel,
 	selectedModelOf,
 } from "./provider-failure.ts";
@@ -395,6 +395,7 @@ import { checkSessionReloadVeto } from "./reload-veto.ts";
 import { RequiredCompactionError } from "./required-compaction-error.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
 import { isBillingErrorMessage } from "./retry-fallback/billing.ts";
+import { fallbackClassificationText } from "./retry-fallback/classification-text.ts";
 import { formatSelector } from "./retry-fallback/chains.ts";
 import {
 	acquireFallbackCircuits,
@@ -4334,24 +4335,16 @@ export class AgentSession {
 					(clientMessageId === undefined
 						? undefined
 						: this._queuedInputOrder.find((input) => input.clientMessageId === clientMessageId));
-				// Check steering queue first
-				const steeringIndex =
-					(clientMessageId === undefined && queued === undefined) || queued?.mode === "steer"
-						? this._steeringMessages.indexOf(messageText)
-						: -1;
-				if (steeringIndex !== -1) {
-					this._steeringMessages.splice(steeringIndex, 1);
-					this._removeQueuedInput(messageText, "steer", clientMessageId);
-					this._emitQueueUpdate();
-				} else {
-					// Check follow-up queue
-					const followUpIndex =
-						(clientMessageId === undefined && queued === undefined) || queued?.mode === "followUp"
-							? this._followUpMessages.indexOf(messageText)
-							: -1;
-					if (followUpIndex !== -1) {
-						this._followUpMessages.splice(followUpIndex, 1);
-						this._removeQueuedInput(messageText, "followUp", clientMessageId);
+				if (queued !== undefined || clientMessageId === undefined) {
+					const mode = queued?.mode ?? (this._steeringMessages.includes(messageText) ? "steer" : "followUp");
+					const texts = mode === "steer" ? this._steeringMessages : this._followUpMessages;
+					const index = queued === undefined
+						? this._queuedInputOrder.findIndex((input) => input.mode === mode && input.text === messageText)
+						: this._queuedInputOrder.indexOf(queued);
+					const textIndex = queued === undefined ? texts.indexOf(messageText) : this._queuedTextIndex(queued, index, texts);
+					if (textIndex !== -1) {
+						texts.splice(textIndex, 1);
+						this._removeQueuedInput(index);
 						this._emitQueueUpdate();
 					}
 				}
@@ -9217,12 +9210,7 @@ export class AgentSession {
 	}
 
 	/** A queued input reached a turn: forget its record and remember its id as delivered. */
-	private _removeQueuedInput(text: string, mode: QueuedInput["mode"], clientMessageId?: string): void {
-		const index = this._queuedInputOrder.findIndex((message) =>
-			clientMessageId === undefined
-				? message.mode === mode && message.text === text
-				: message.clientMessageId === clientMessageId,
-		);
+	private _removeQueuedInput(index: number): void {
 		if (index === -1) return;
 		const [delivered] = this._queuedInputOrder.splice(index, 1);
 		if (delivered === undefined) return;
@@ -9321,11 +9309,7 @@ export class AgentSession {
 			else deferred[deferredIndex] = nextMessage;
 		}
 		const texts = record.mode === "steer" ? this._steeringMessages : this._followUpMessages;
-		const occurrence = this._queuedInputOrder
-			.slice(0, index)
-			.filter((input) => input.mode === record.mode && input.text === record.text).length;
-		let seen = -1;
-		const textIndex = texts.findIndex((text) => text === record.text && ++seen === occurrence);
+		const textIndex = this._queuedTextIndex(record, index, texts);
 		if (nextText === undefined || nextMessage === undefined) {
 			if (textIndex !== -1) texts.splice(textIndex, 1);
 			this._queuedInputOrder.splice(index, 1);
@@ -9337,6 +9321,14 @@ export class AgentSession {
 		}
 		this._emitQueueUpdate();
 		return nextText === undefined ? "removed" : "edited";
+	}
+
+	private _queuedTextIndex(record: QueuedInput, index: number, texts: readonly string[]): number {
+		const occurrence = this._queuedInputOrder
+			.slice(0, index)
+			.filter((input) => input.mode === record.mode && input.text === record.text).length;
+		let seen = -1;
+		return texts.findIndex((text) => text === record.text && ++seen === occurrence);
 	}
 
 	/**
@@ -12510,6 +12502,8 @@ export class AgentSession {
 						),
 					),
 				timeoutMs: retryTimeoutMs,
+				keepAliveTimeoutMs: this.agent.streamKeepAliveTimeoutMs,
+				onTransportActivity: (listener) => this.agent.onTransportActivity(listener),
 				onStreamStarted: (listener) => {
 					const unsubscribe = this.agent.subscribe((event) => {
 						if (event.type !== "message_start" || event.message.role !== "assistant") return;
@@ -13805,7 +13799,7 @@ export class AgentSession {
 	}
 
 	private _isClaudeSdkSessionLockError(message: AssistantMessage): boolean {
-		return (message.errorMessage ?? "").includes("Lock file is already being held");
+		return fallbackClassificationText(message.errorMessage)?.includes("Lock file is already being held") ?? false;
 	}
 
 	private _isClaudeSdkInvalidRequestError(message: AssistantMessage): boolean {
@@ -13859,7 +13853,7 @@ export class AgentSession {
 			!isCursorZeroTokenResourceExhausted(message) &&
 			!isClassifierRefusal(message) &&
 			!message.content.some((content) => content.type === "toolCall") &&
-			this._retryFallback.canTryFallback(isRequestLevelRefusal(message) ? message.provider : undefined)
+			this._retryFallback.canTryFallback(refusesProvider(message) ? message.provider : undefined)
 		);
 	}
 
@@ -13899,9 +13893,10 @@ export class AgentSession {
 	}
 
 	private _getProviderRetryDelayMs(errorMessage: string): number | undefined {
-		const markerMs = parseRetryAfterMsMarker(errorMessage);
+		const text = fallbackClassificationText(errorMessage) ?? "";
+		const markerMs = parseRetryAfterMsMarker(text);
 		if (markerMs !== undefined) return markerMs;
-		const hintMs = extract429RetryAfterMs({ bodyText: errorMessage });
+		const hintMs = extract429RetryAfterMs({ bodyText: text });
 		return hintMs;
 	}
 
@@ -14144,7 +14139,7 @@ export class AgentSession {
 				const reason = isBillingErrorMessage(errorMessage) ? "billing" : "hard-error";
 				switchedFallback = await tryFallback(reason, {
 					errorMessage,
-					...(isRequestLevelRefusal(message) ? { refusedProvider: message.provider } : {}),
+					...(refusesProvider(message) ? { refusedProvider: message.provider } : {}),
 				});
 				if (!switchedFallback) {
 					const exhaustedChainKey = this._retryFallback.exhaustedChainKey;
@@ -14220,7 +14215,7 @@ export class AgentSession {
 			const is429Class =
 				!stallError &&
 				/rate.?limit|(?:^429(?=\s+\{)|(?:\bHTTP\/1\.[01]\s+|\bHTTP\s+|\bstatus(?:\s+code)?\s+|\berror\s+|\bcode\s+)429\b)|too many requests|resource.?exhausted/i.test(
-					errorMessage,
+					fallbackClassificationText(errorMessage) ?? "",
 				);
 			if (is429Class) this._runLimitFailure = true;
 			// Profile-driven routing: "after-turn-budget" (Kimi) keeps 429s on the

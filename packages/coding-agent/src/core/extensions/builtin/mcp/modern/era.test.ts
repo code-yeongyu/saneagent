@@ -73,6 +73,30 @@ describe("unsupported protocol version negotiation", () => {
 	});
 });
 
+// MCP conformance D-24: serverInfo in a discover result is a SHOULD; a modern server that omits it is still modern.
+describe("discovery without server identity", () => {
+	const { _meta: _identity, ...anonymous } = discovery.result;
+	const reply200 = { ...discovery, result: anonymous };
+	it("HTTP selects the modern era", async () => {
+		const outcome = await probeHttpEra(new URL("https://fixture.test/mcp"), async () => reply(reply200), options);
+		expect(outcome).toMatchObject({ kind: "modern-OK", discovery: anonymous });
+	});
+	it("stdio selects the modern era", async () => {
+		const outcome = await probeStdioEra(async (request) => ({ ...reply200, id: request.id }), options);
+		expect(outcome).toMatchObject({ kind: "modern-OK", discovery: anonymous });
+	});
+	it("still rejects a serverInfo that is present but malformed", async () => {
+		const malformed = {
+			...discovery,
+			result: { ...anonymous, _meta: { "io.modelcontextprotocol/serverInfo": { name: 1 } } },
+		};
+		const http = await probeHttpEra(new URL("https://fixture.test/mcp"), async () => reply(malformed), options);
+		expect(http).toMatchObject({ kind: "indeterminate", reason: "invalid-discovery" });
+		const stdio = await probeStdioEra(async (request) => ({ ...malformed, id: request.id }), options);
+		expect(stdio.kind).not.toBe("modern-OK");
+	});
+});
+
 describe("HTTP era detection", () => {
 	it("detects modern discovery and sends matching per-request metadata and headers", async () => {
 		const fetch = vi.fn(async (_url: URL, _init: RequestInit) => reply(discovery));
