@@ -93,9 +93,9 @@ it("keeps trusted stdio expansion, passes $( through literally and refuses a who
 		).env.REF,
 	).toBe("caller");
 	expect(projectMcpEnvironment({ command: "$(synthetic)" }, true, []).declaration.command).toBe("$(synthetic)");
-	expect(() =>
-		projectMcpEnvironment({ command: "synthetic", env: { TOKEN: "!synthetic" } }, true, []),
-	).toThrow(McpConfigValidationError);
+	expect(() => projectMcpEnvironment({ command: "synthetic", env: { TOKEN: "!synthetic" } }, true, [])).toThrow(
+		McpConfigValidationError,
+	);
 });
 
 it("replaces every Windows key variant with the later declared key", () => {
