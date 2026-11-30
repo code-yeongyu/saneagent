@@ -1,3 +1,21 @@
+## 2026-11-30 - a Claude CLI slot on a linked store runs on the owner's current token (senpi#7815)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: on a linked store `prepareClaudeCliSlot` reads the owner's access token read-only from the owner's account dir and passes it as `CLAUDE_CODE_OAUTH_TOKEN` with this agent dir's own `CLAUDE_CONFIG_DIR`; an expired or missing one answers `claude_sign_in_required`. Such a slot skips the inherited-credential check, and its account blocks are not persisted.
+
+### Why
+
+- On Linux the login lives in the owner's account dir; the engine looked in its own empty one, so a linked Claude subscription never worked.
+
+### Why an extension could not handle it
+
+- The slot's environment is prepared inside the auth lane right before the SDK spawn.
+
+### Expected merge conflict zones
+
+- MEDIUM: `prepareClaudeCliSlot` and the `runAttempt` closure in `auth-lane.ts`.
+
 ## 2026-11-29 - Under agentDirOnly a Claude-subscription launch never loads the user's Claude settings or the home AGENTS.md (senpi#7774)
 
 ### What changed

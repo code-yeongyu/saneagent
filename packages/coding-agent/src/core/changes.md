@@ -1,3 +1,102 @@
+## 2026-11-30 - a sign-in store linked from another agent dir is read-only (senpi#7815)
+
+### What changed
+
+- `packages/coding-agent/src/core/linked-sign-in.ts` (new): `isLinkedSignInStore`, `linkedSignInOwnerDir`, `LinkedSignInError` (`linked_signin`).
+- `packages/coding-agent/src/core/auth-storage.ts`: `writeAuthFile` and `withRefreshLock` refuse a store whose `auth.json` is a link, the refresh lock before any token exchange.
+- `packages/coding-agent/src/core/model-runtime.ts`: `logoutProvider` refuses a linked store with `ModelsError("linked_signin")` before any CLI sign-out or store change.
+
+### Why
+
+- An app that links an owner's `auth.json` into an engine's agent dir (the dori.bot desktop) must not have it forked by a write, its rotating refresh token exchanged, or its login signed out by that engine.
+
+### Why an extension could not handle it
+
+- The writes and the refresh lock are the credential store's own; no extension sits between them and the file.
+
+### Expected merge conflict zones
+
+- LOW: `writeAuthFile` and `withRefreshLock` in `auth-storage.ts`; the head of `logoutProvider`.
+
+## 2026-11-30 - Built-in defaults follow the models the refreshed catalog still ships (senpi#7807)
+
+### What changed
+
+- `packages/coding-agent/src/core/model-resolver.ts`: `defaultModelPerProvider` moves four defaults off ids the #7408 catalog refresh dropped: `github-copilot` `gpt-5.4` -> `gpt-6.2-sol` (the `openai` default), `mistral` `devstral-medium-latest` -> `mistral-medium-latest`, `cloudflare-workers-ai` `@cf/moonshotai/kimi-k2.6` -> `@cf/zai-org/glm-5.3` and `cloudflare-ai-gateway` `workers-ai/@cf/moonshotai/kimi-k2.6` -> `workers-ai/@cf/zai-org/glm-5.3` (the `zai` default).
+
+### Why
+
+- models.dev retired those ids upstream, so the regenerated catalogs no longer list them and `main` failed "every bundled provider default resolves in its catalog" (senpi#7807). A default the catalog does not ship cannot start a session.
+
+### Why an extension could not handle it
+
+- The built-in default table lives in core model resolution; no extension owns it.
+
+### Expected merge conflict zones
+
+- LOW: the four `defaultModelPerProvider` rows in `model-resolver.ts`.
+
+## 2026-11-30 - A bare dispose() tears its extensions down (senpi#7785)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: `dispose()` hands `invalidate()` the `session_shutdown` it delivers when no host emitted one: `reason: "quit"`, with `closed: true` when the session was closed on request. `whenToolChildClosed()`, which disposers already await, also waits for the runner's `whenRetired()`, so a handler's remainder (a goal store write) ends before a host removes its directories.
+
+### Why
+
+- Without it a bare `dispose()` left built-in extension timers armed against the disposed session (senpi#7785).
+
+### Why an extension could not handle it
+
+- `AgentSession.dispose()` is the session's own teardown.
+
+### Expected merge conflict zones
+
+- LOW: the `_extensionRunner.invalidate(...)` call in `dispose()`.
+
+## 2026-11-29 - The lifecycle fold keeps only live custody and a hash per closed ticket (senpi#7784)
+
+### What changed
+
+- `packages/coding-agent/src/core/lifecycle-history.ts`: `lifecycleHistory` folds into a `LifecycleFold`. It keeps open `work-custody` per session and record id (in the order the custody opened), the newest `session-lifecycle` record per session, the child report each task keeps (`replacesChildReport`), and `interrupted-run` entries as written. A record that closes leaves the fold; its ticket joins the session's closed tickets, an `EntryIdSet` of hashes. Records restoration cannot parse are dropped.
+- `packages/coding-agent/src/core/work-obligations.ts`: `SessionWorkObligations` takes the restored closed tickets (`EntryIdSet`) instead of rebuilding a `Set<string>` from closed records.
+- `packages/coding-agent/src/core/session-lifecycle.ts`: `SessionLifecycleOptions.closedTickets` hands them to the registry.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts`: the binding reads the fold's entries and closed tickets.
+- `packages/coding-agent/src/core/lifecycle-children.ts`: exports `readChildReport` and `replacesChildReport`, the precedence the registry and the fold share.
+- `packages/coding-agent/src/core/session-entry-id-set.ts`: `add`, `delete` and `copy`.
+
+### Why
+
+- The fold kept a slot for every custody record a session ever wrote. On 12 real long-lived sessions it held 18,077 custody slots, 6.74 MB, for the session's lifetime. That was the largest per-session cost left after the content-free open index (#7775). Only a closed record's ticket is read, by admission.
+
+### Why an extension could not handle it
+
+- Lifecycle restoration and its history fold are session core state; no extension hook sees them.
+
+### Expected merge conflict zones
+
+- LOW: `lifecycle-history.ts`, `work-obligations.ts` constructor, `session-lifecycle.ts` options, `lifecycle-session-binding.ts` constructor and `recover`.
+
+## 2026-11-29 - An opened session keeps a content-free skeleton per entry and no copy of its history (senpi#7775)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-manager.ts`: every entry a load reads is kept as its skeleton (`session-entry-skeleton.ts`), the live window included. Loaded skeletons are not re-externalized (`_resident`). A paged load keeps no whole-history copy (`pagedHistory` starts empty; a whole-history read takes it from the file and keeps it until the session settles idle). A whole-history reload keeps history stubs. Trimmed ids are an `EntryIdSet` of hashes. Call keys of trimmed entries are dropped from the table (`callKeys.forget`). `byId` is a view over `entryOrdersById`, so one table indexes the mirror. The synchronous writers that serialize earlier entries (a rewrite, a durable store's import, a journaled branch move's installed messages) fill the skeletons they meet from their lines in one loader pass that keeps only those entries (`_hydrate`), and a journal snapshot without a base treats a tail of skeletons like a trimmed one. A branched session keeps the call keys of the read-back entries it copies.
+- `packages/coding-agent/src/core/agent-session.ts`: `_persistedContextInMemory` takes a loaded entry's context message from the runtime's copy of the same entry (by context entry id and position), so a reopened session answers its synchronous context reads and admission checks without reading the file.
+
+### Why
+
+- After #7762 an opened session of many short turns still kept about its file's size: the live window held every short string and nested object, the load kept a stub per entry of the whole history, the page index held an object per long string, and the trimmed-id set and call-key table held a string per entry of the file. A shared host multiplied that by every session it held open.
+
+### Why an extension could not handle it
+
+- The session manager's in-memory form of its entries and its read path are core state; no extension hook sees or replaces them.
+
+### Expected merge conflict zones
+
+- LOW: `agent-session.ts` `_persistedContextInMemory`.
+- MEDIUM: `session-manager.ts` load path (`_setSessionFile*`, `_retainLoadedTail`, `_completeFileLoad`, `_historySnapshot`, `_trimMirrorAfterCompaction`) and the `byId`/`entryOrdersById`/`trimmedIds` fields.
+
 ## 2026-11-29 - Revert: the trust store's directory mode follows the umask again (reverts senpi#7160)
 
 ### What changed

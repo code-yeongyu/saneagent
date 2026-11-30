@@ -1,3 +1,42 @@
+## 2026-11-30 - RPC logout answers linked_signin (senpi#7815)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`: `logout` answers `linked_signin` like `stale_login`.
+
+### Why
+
+- A client (the dori.bot gateway) needs a typed refusal, not an internal error, for a sign-out of a shared sign-in.
+
+### Why an extension could not handle it
+
+- RPC command answers are produced by the connection handler.
+
+### Expected merge conflict zones
+
+- LOW: the `logout` case of the connection handler.
+
+## 2026-11-30 - The supervisor publishes why it ended its generation (senpi#7806)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-shutdown-reason.ts` (new): `describeSupervisorShutdown` maps a supervisor shutdown to `{ role: "supervisor", kind, detail, exitCode, requestedBy? }` with `kind` one of `idle`, `owner_gone`, `handoff`, `stop_request`, `signal`, `host_exit`, `failure`. A signal is a `stop_request` only when a fresh stop intent names this supervisor's pid, and a `handoff` when that intent's sender is a handoff or successor; a clean end of the child while the generation drains is a `handoff`. `publishHostShutdownReason` keeps the first reason in a `Symbol.for("senpi.rpc-host.shutdown-reason")` process-global slot; `hostShutdownReason` reads it.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-shutdown.ts`: `performShutdown` publishes the reason before any teardown step, reading the stop intent only for a signal.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-ticker.ts`: the idle and owner_gone reason texts are the module's `IDLE_SHUTDOWN` / `OWNER_GONE_SHUTDOWN`.
+- `packages/coding-agent/src/contracts/host-shutdown-reason.ts` (new), `packages/coding-agent/package.json` (`./host-shutdown-reason` export) and `packages/coding-agent/src/core/extensions/senpi-subpath-modules.ts`: the embedder entry `@code-yeongyu/senpi/host-shutdown-reason`.
+
+### Why
+
+- An embedder that records its own exits (oh-my-openagent's host exit record) saw exit code 0 for every planned end of a generation and could not tell an idle exit, a handoff or an owner's death apart (senpi#7806).
+
+### Why an extension could not handle it
+
+- The decision is made in the lifecycle supervisor, which loads no extensions, and is read by the embedding launcher in the same process.
+
+### Expected merge conflict zones
+
+- LOW: the first lines of `performShutdown` in `host-lifecycle-shutdown.ts`; the two `shutdown(...)` calls in `host-lifecycle-ticker.ts`; the `exports` map in `package.json`.
+
 ## 2026-11-29 - The pre-auth deadline judges the client's lateness, not a starved host's stall (senpi#7717)
 
 ### What changed
