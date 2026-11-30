@@ -68,6 +68,37 @@ describe("reserved turn epochs (oh-my-openagent#15871)", () => {
 		expect(admission.list().emitted).toEqual(["ordinary"]);
 	});
 
+	it("refuses a reserved start whose number a run already took, so no turn id is issued twice", async () => {
+		const harness = await idleHarness(2);
+		const admission = harness.session.externalAdmission;
+
+		// The run began before the gateway learned of it, and the gateway promised that same number.
+		await harness.session.prompt("a person's turn");
+		await settle(harness);
+		expect(admission.turnEpoch).toBe(1);
+		const stale = admission.admit({
+			delivery_id: "follow-up-1",
+			text: "promised a taken number",
+			deliverAs: "followUp",
+			start_turn_epoch: 1,
+		});
+		expect(stale).toEqual({ kind: "turn_conflict", turn_epoch: 1 });
+		expect(admission.list().pending).not.toContain("follow-up-1");
+
+		admission.restoreTurnEpoch(5);
+		expect(
+			admission.admit({ delivery_id: "r", text: "restored", deliverAs: "followUp", start_turn_epoch: 5 }),
+		).toEqual({
+			kind: "turn_conflict",
+			turn_epoch: 5,
+		});
+		expect(admission.admit({ delivery_id: "f", text: "fresh", deliverAs: "followUp", start_turn_epoch: 6 })).toEqual({
+			kind: "started",
+			turn_epoch: 6,
+		});
+		await settle(harness);
+	});
+
 	it("never reissues an id the session issued before a restart", async () => {
 		const harness = await idleHarness(1);
 		const admission = harness.session.externalAdmission;

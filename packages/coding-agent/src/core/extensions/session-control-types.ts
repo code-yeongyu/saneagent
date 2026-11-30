@@ -96,7 +96,8 @@ export interface AdmitExternalMessageInput {
 	readonly whenIdle?: "start" | "queue";
 	/**
 	 * The turn number a gateway reserved for this follow-up (`reserveTurnsThrough`): it starts its own turn at exactly
-	 * that number, or is answered `busy` and nothing happens (oh-my-openagent#15871).
+	 * that number, or is answered `busy` and nothing happens (oh-my-openagent#15871). A number a run already took is
+	 * answered `turn_conflict`: the gateway reserves a fresh one, so no turn id is ever issued twice.
 	 */
 	readonly start_turn_epoch?: number;
 }

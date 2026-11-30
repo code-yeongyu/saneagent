@@ -247,6 +247,8 @@ export class ExternalAdmission {
 			input.start_turn_epoch === undefined
 				? undefined
 				: turnEpochArgument("start_turn_epoch", input.start_turn_epoch);
+		// A number a run already took cannot be promised again: the gateway reserves a fresh one and retries.
+		if (reserved !== undefined && this.epochs.taken(reserved)) return { kind: "turn_conflict", turn_epoch };
 		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();

@@ -12,6 +12,8 @@ export class TurnEpochs {
 	private reservedThrough = 0;
 	private explicitStart: number | undefined;
 	private begunValue = 0;
+	private restoredThrough = 0;
+	private readonly begunAt = new Set<number>();
 
 	/** The latest run's number; `0` before the first. */
 	get current(): number {
@@ -21,6 +23,14 @@ export class TurnEpochs {
 	/** How many runs began in this process: a change says a run began, whatever number it took. */
 	get begun(): number {
 		return this.begunValue;
+	}
+
+	/**
+	 * Whether a run already took `epoch`: every number up to what a restart restored, and each number a run here began
+	 * at. A reserved number below the high-water mark that ordinary runs skipped is still free.
+	 */
+	taken(epoch: number): boolean {
+		return epoch <= this.restoredThrough || this.begunAt.has(epoch);
 	}
 
 	get next(): number {
@@ -37,6 +47,7 @@ export class TurnEpochs {
 		this.explicitStart = undefined;
 		this.currentValue = epoch;
 		this.highWater = Math.max(this.highWater, epoch);
+		this.begunAt.add(epoch);
 		this.begunValue += 1;
 	}
 
@@ -47,6 +58,7 @@ export class TurnEpochs {
 
 	/** The session already issued numbers up to `epoch` before this engine started. */
 	restore(epoch: number): void {
+		this.restoredThrough = Math.max(this.restoredThrough, epoch);
 		this.highWater = Math.max(this.highWater, epoch);
 		this.currentValue = Math.max(this.currentValue, epoch);
 	}
