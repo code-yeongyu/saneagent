@@ -10,6 +10,7 @@
  * Runs on the bare host's per-connection dispatch over a real socket with a real runtime
  * (`rpc-delegated-host-support.ts`), in both runtimes.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -158,6 +159,27 @@ describe.each<[string, { readonly workers?: boolean }]>([
 			.map((entry) => entry.data?.preset);
 		expect(modes.at(-1)).toBeNull();
 	});
+
+	it.skipIf(process.platform === "win32")(
+		"#given a link inside the session folder to a FIFO #when open_session forks it #then it is refused before any read and nothing is opened",
+		async () => {
+			const fifo = join(getDefaultSessionDir(host.cwd, agentDir), "pipe.fifo");
+			execFileSync("mkfifo", [fifo]);
+			const link = join(getDefaultSessionDir(host.cwd, agentDir), "link-to-pipe.jsonl");
+			symlinkSync(fifo, link);
+			const listed = await listedPaths();
+
+			// A read of a FIFO would block the host until a writer opens it: answering at all proves no read was tried.
+			const refused = await peer.send({ type: "open_session", forkFrom: link });
+
+			expect(refused).toMatchObject({
+				success: false,
+				error: "fork_source_not_found",
+				errorData: { forkFrom: link },
+			});
+			expect(await listedPaths()).toEqual(listed);
+		},
+	);
 
 	it("#given a path with no session file #when open_session forks it #then fork_source_not_found and nothing is opened", async () => {
 		const missing = join(host.scratch, "nowhere", "gone.jsonl");
