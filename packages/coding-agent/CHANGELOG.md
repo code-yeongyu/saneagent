@@ -12,6 +12,20 @@
 
 ### Removed
 
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- On macOS, an agent sharing another agent dir's sign-in can use its Claude CLI account: the owner's token is read from the Keychain, read only ([#7838](https://github.com/code-yeongyu/senpi/pull/7838))
+
+### Removed
+
 ## [2026.11.30-2] - 2026-11-30
 
 ### Breaking Changes

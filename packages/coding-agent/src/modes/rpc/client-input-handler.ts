@@ -3,6 +3,7 @@ import type { AgentSession, PromptDisposition, PromptOptions } from "../../core/
 import { clientMessageIdentity } from "../../core/client-message-identity.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
 import { type ModelNotReadyCode, ModelNotReadyError } from "../../core/model-not-ready-error.ts";
+import { AccountUsageLimitError } from "../../core/retry-fallback/usage-limit.ts";
 import { SessionMovedAwayError } from "../../core/session-move/ownership.ts";
 import { TurnConflictError } from "../../core/turn-conflict.ts";
 import { UNKNOWN_COMMAND_CONFIRM_HINT, UnknownCommandError } from "../../core/unknown-command.ts";
@@ -232,6 +233,7 @@ export async function handleClientInput(
 						...(error.currentTurnId === undefined ? {} : { errorData: { currentTurnId: error.currentTurnId } }),
 					}
 				: {}),
+			...(error instanceof AccountUsageLimitError ? { errorCode: error.code } : {}),
 			...(error instanceof ChainRefusedError
 				? { errorCode: error.refusal.errorCode, errorData: error.refusal.errorData }
 				: {}),
