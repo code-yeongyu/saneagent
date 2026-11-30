@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { McpLogger } from "../log.ts";
 import { fingerprintSecret } from "../log.ts";
+import { type McpAuthChallenge, McpChallengeLedger } from "./challenge.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 import {
 	freezeGrantAttribution,
@@ -17,6 +18,7 @@ import {
 	mergeOAuthTokenResponse,
 	storedAuthToTokens,
 	storedGrantIssuer,
+	withoutGrantTokens,
 } from "./oauth-grant.ts";
 import {
 	canonicalAuthorizationServerIssuer,
@@ -32,7 +34,7 @@ import {
 	withPromotedRegistration,
 	withRegistration,
 } from "./registered-redirect.ts";
-import type { McpClientRegistration, McpStoredAuth, McpTokenStore } from "./token-store.ts";
+import type { McpAuthorizationFlow, McpClientRegistration, McpStoredAuth, McpTokenStore } from "./token-store.ts";
 
 export interface McpOAuthProviderOptions {
 	serverName: string;
@@ -53,6 +55,7 @@ export interface McpOAuthProviderOptions {
 // stay lockable across processes.
 export class McpOAuthProvider implements OAuthClientProvider {
 	readonly #options: McpOAuthProviderOptions;
+	readonly challenges: McpChallengeLedger;
 	#expectedState: string | undefined;
 	#lastAuthorizationUrl: URL | undefined;
 	#freshAuthorization = false;
@@ -60,9 +63,19 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	#presentedGrant: McpStoredAuth | undefined;
 	#selectedClient: McpClientRegistration | undefined;
 	#codeVerifier: string | undefined;
+	#flow: McpAuthorizationFlow | undefined;
 
 	constructor(options: McpOAuthProviderOptions) {
 		this.#options = options;
+		this.challenges = new McpChallengeLedger(options.store);
+	}
+
+	recordChallenge(challenge: McpAuthChallenge): void {
+		this.challenges.record(challenge);
+	}
+
+	lastChallenge(): McpAuthChallenge | undefined {
+		return this.challenges.last();
 	}
 
 	get lastAuthorizationUrl(): URL | undefined {
@@ -103,11 +116,13 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		return this.#expectedState;
 	}
 
-	// Single-use CSRF check: a state is valid at most once.
+	// Single-use CSRF check: the expected state is spent by the answer that carries it. Any other state is discarded
+	// and leaves the sign-in waiting for its own answer (spec 2026-07-28 security considerations: open redirection).
 	consumeState(candidate: string | undefined): boolean {
 		const expected = this.#expectedState;
+		if (expected === undefined || candidate !== expected) return false;
 		this.#expectedState = undefined;
-		return expected !== undefined && candidate === expected;
+		return true;
 	}
 
 	clientInformation(): OAuthClientInformationMixed | undefined {
@@ -200,7 +215,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		// A flow's staged registration replaces the signed-in client in the same write as its tokens (senpi#6327).
 		const response = {
 			tokens: { ...tokens, issuer },
-			resource: this.#resource ?? new URL(this.serverUrl).href,
+			resource: this.#resource ?? this.authorizationFlow()?.resource ?? new URL(this.serverUrl).href,
 			fresh: this.#freshAuthorization,
 			presented: this.#presentedGrant,
 			clientInfo: this.#selectedClient ?? this.#presentedGrant?.clientInfo,
@@ -214,10 +229,39 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	// The verifier belongs to the flow that sent the authorize request (senpi#7827). Every connect that meets a
 	// token-less 401 starts an authorization too, so a shared slot was overwritten under an in-flight sign-in; only a
 	// flow that can redeem a code records its verifier, and it redeems with its own.
+	// The authorization server this flow redirects to is recorded with its verifier, before the redirect (D-22): the
+	// answer is validated against it and its code redeemed there, whatever the store's discovery says by then.
 	async saveCodeVerifier(codeVerifier: string): Promise<void> {
+		const discovery = this.discoveryState();
+		if (discovery === undefined) {
+			throw new OAuthFlowError(
+				"needs_auth",
+				`MCP server ${this.serverName} has no trusted authorization discovery for this sign-in; restart with /mcp auth-start ${this.serverName}.`,
+				{ serverName: this.serverName },
+			);
+		}
+		const metadata = discovery.authorizationServerMetadata;
+		const flow: McpAuthorizationFlow = {
+			issuer: validatedAuthorizationServerIssuer(discovery, this.serverName),
+			authorizationServerUrl: String(discovery.authorizationServerUrl),
+			authorizationServerMetadata: metadata,
+			// The SDK keeps unknown metadata fields (loose schema) but does not type this RFC 9207 one.
+			issParameterSupported:
+				metadata !== undefined &&
+				"authorization_response_iss_parameter_supported" in metadata &&
+				metadata.authorization_response_iss_parameter_supported === true,
+			resource: this.#resource ?? new URL(this.serverUrl).href,
+			clientId: this.clientInformation()?.client_id,
+			redirectUri: this.#options.redirectUrl === undefined ? undefined : String(this.#options.redirectUrl),
+		};
 		this.#codeVerifier = codeVerifier;
+		this.#flow = flow;
 		if (this.#options.requireRegisteredRedirect !== true) return;
-		await this.#store.update((current) => ({ ...(current ?? {}), codeVerifier }));
+		await this.#store.update((current) => ({ ...(current ?? {}), codeVerifier, authorizationFlow: flow }));
+	}
+
+	authorizationFlow(): McpAuthorizationFlow | undefined {
+		return this.#flow ?? this.#store.read()?.authorizationFlow;
 	}
 
 	codeVerifier(): string {
@@ -243,7 +287,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
 	}
 
 	async invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): Promise<void> {
-		if (scope === "all" || scope === "verifier") this.#codeVerifier = undefined;
+		if (scope === "all" || scope === "verifier") {
+			this.#codeVerifier = undefined;
+			this.#flow = undefined;
+		}
 		if (
 			(scope === "all" || scope === "client" || scope === "tokens") &&
 			usesStagedRegistration(this.#store.read(), this.#options)
@@ -257,22 +304,21 @@ export class McpOAuthProvider implements OAuthClientProvider {
 		}
 		await this.#store.update((current) => {
 			if (current === undefined) return current;
+			if (scope === "tokens") return withoutGrantTokens(current);
 			const next: McpStoredAuth = { ...current };
-			if (scope === "tokens") {
-				delete next.accessToken;
-				delete next.refreshToken;
-				delete next.expiresAt;
-			}
-			if (scope === "tokens" || scope === "client") {
+			if (scope === "client") {
 				return {
 					...next,
 					scope: undefined,
 					refreshScope: undefined,
 					authorization: undefined,
-					...(scope === "client" ? { clientInfo: undefined } : {}),
+					clientInfo: undefined,
 				};
 			}
-			if (scope === "verifier") next.codeVerifier = undefined;
+			if (scope === "verifier") {
+				next.codeVerifier = undefined;
+				next.authorizationFlow = undefined;
+			}
 			if (scope === "discovery") next.discoveryState = undefined;
 			return next;
 		});

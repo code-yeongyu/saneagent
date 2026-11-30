@@ -107,7 +107,6 @@ export class McpService {
 	#mcpInstructions = "";
 	readonly #pendingAuth = new Map<string, import("./auth/oauth-provider.ts").McpOAuthProvider>();
 	readonly #interactiveAuthServers = new Set<string>();
-	readonly #promptCommandNames = new Set<string>();
 	readonly #registrationListeners = new Set<() => void>();
 	readonly #wireStatusListeners = new Set<McpWireStatusListener>();
 	#wireStatusRefreshQueue: Promise<void> = Promise.resolve();
@@ -692,19 +691,19 @@ export class McpService {
 		this.#mcpInstructions = "";
 		this.#pendingAuth.clear();
 		this.#interactiveAuthServers.clear();
-		this.#promptCommandNames.clear();
 		this.#registrationListeners.clear();
 		this.#wireStatusListeners.clear();
 		this.#startupWindows.clear();
 		this.#wireStatusBySession.clear();
 		this.#latestWireStatus = { servers: [] };
-		this.#deferredAttach.clear();
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
 		// Quitting is senpi's own exit: servers get the short shutdown stages, not the full stdin-close grace.
 		const mode = reason === "quit" ? "exit" : "graceful";
 		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this, mode)));
+		// Cancel transports first, then let their background continuations release any catalog locks.
+		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);
 	}
 
@@ -1314,14 +1313,6 @@ export class McpService {
 				return binding === undefined || binding.capture()?.ready() === true;
 			},
 		});
-	}
-
-	isMcpPromptCommandRegistered(name: string): boolean {
-		return this.#promptCommandNames.has(name);
-	}
-
-	markMcpPromptCommandRegistered(name: string): void {
-		this.#promptCommandNames.add(name);
 	}
 
 	beginInteractiveAuth(serverName: string): boolean {

@@ -45,7 +45,7 @@ export function buildSkillAllowedSet(sources: readonly string[]): SkillAllowedSe
 	const roots = new Set<string>();
 	const files = new Set<string>();
 	// Package resolution retains the selected root on every discovered skill.
-	// Walk each spelling once, without collapsing differently ignored aliases.
+	// Dedupe exact spellings only; distinct aliases are still walked.
 	const realpaths = new Map<string, string>();
 	const realpath = (path: string): string => {
 		let canonical = realpaths.get(path);
@@ -126,11 +126,12 @@ export function authorizeSkillPath(
 	throw new BlockedSkillLinkError(path, canonical);
 }
 /** `authorizeSkillPath` without blocking the loop; `fs.promises.realpath` has `realpathSync.native` semantics. */
-async function authorizeSkillPathAsync(
+export async function authorizeSkillPathAsync(
 	path: string,
-	provenance: SkillProvenance,
-	allowed: SkillAllowedSet,
+	provenance?: SkillProvenance,
+	allowed: SkillAllowedSet = EMPTY_SKILL_ALLOWED_SET,
 ): Promise<string> {
+	if (provenance === undefined || provenance.kind === "user") return path;
 	let canonical: string;
 	try {
 		canonical = await realpath(path);

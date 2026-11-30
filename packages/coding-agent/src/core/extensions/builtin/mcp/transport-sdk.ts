@@ -11,6 +11,8 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { challengeAwareFetch } from "./auth/challenge.ts";
+import { withoutRefreshToken } from "./auth/context.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
 import { retryingMcpFetch } from "./http-retry.ts";
@@ -111,8 +113,10 @@ async function materializeStdio(
 
 async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Promise<McpMaterializedTransport> {
 	const { StreamableHTTPClientTransport } = await loadMcpSdkStreamableHttpTransport();
+	const provider = spec.authProvider;
 	const transport = new StreamableHTTPClientTransport(spec.url, {
-		authProvider: spec.authProvider,
+		authProvider: provider === undefined ? undefined : withoutRefreshToken(provider),
+		fetch: provider === undefined ? undefined : challengeAwareFetch((url, init) => fetch(url, init), provider),
 		requestInit: spec.requestInit,
 		// The SDK adds credentials before calling this fetch and re-authorizes outside it.
 		fetch: retryingMcpFetch((url, init) => fetch(url, init)),

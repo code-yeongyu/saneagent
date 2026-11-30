@@ -61,6 +61,21 @@ export const loadMcpSdkAuth = memoizeLoader(async (): Promise<SdkAuthModule> => 
 	return module;
 });
 
+/** Protected resource metadata schema, RFC 8707 resource rules and origin-bound fetch for senpi's own discovery. */
+export const loadMcpSdkResourceDiscovery = memoizeLoader(async () => {
+	const [schemas, resources, transport] = await Promise.all([
+		import("@modelcontextprotocol/sdk/shared/auth.js"),
+		import("@modelcontextprotocol/sdk/shared/auth-utils.js"),
+		import("@modelcontextprotocol/sdk/shared/transport.js"),
+	]);
+	return {
+		OAuthProtectedResourceMetadataSchema: schemas.OAuthProtectedResourceMetadataSchema,
+		checkResourceAllowed: resources.checkResourceAllowed,
+		resourceUrlFromServerUrl: resources.resourceUrlFromServerUrl,
+		fetchWithinOrigin: transport.fetchWithinOrigin,
+	};
+});
+
 /**
  * `StreamableHTTPClientTransport`. Loading it also seats the auth module: the
  * HTTP transport is the only transport that raises the SDK's
