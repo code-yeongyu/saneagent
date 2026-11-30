@@ -77,7 +77,8 @@ function toolOn(deps: Harness["deps"]) {
 
 describe("a 403 insufficient_scope leads to a sign-in with the larger scope set (D-06)", () => {
 	it("legacy era: the tool call reports needs_auth without a refresh, and the next sign-in grants read and write", async () => {
-		const fixture = await idp(["--insufficient-scope=tool_1:write"]);
+		// `--as-scopes=read,write`: no offline_access on offer (D-10), so only the D-06 union is under test.
+		const fixture = await idp(["--insufficient-scope=tool_1:write", "--as-scopes=read,write"]);
 		const { deps, store } = makeHarness(await agentDir(), fixture.mcpUrl, { oauth: { scopes: ["read"] } });
 		await signIn(deps);
 		const first = toolOn(deps);
