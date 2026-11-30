@@ -22,16 +22,20 @@ export interface McpRequestClientOptions {
 	readonly uiProvider: McpElicitationUiProvider | undefined;
 	readonly readCredential?: () => string | undefined;
 	readonly elicitationEnabled?: boolean;
+	/** The configured server name, shown on elicitation prompts so the user knows who is asking. */
+	readonly serverLabel: string;
 }
 
 export async function createMcpRequestClient(options: McpRequestClientOptions): Promise<Client> {
-	const { protocol, uiProvider, readCredential = () => undefined, elicitationEnabled = true } = options;
+	const { protocol, uiProvider, readCredential = () => undefined, elicitationEnabled = true, serverLabel } = options;
 	const { Client } = await loadMcpSdkClient();
 	protocol.privateForms = uiProvider?.enforced?.() === true;
 	const legacyEligible = legacyMcpFormEligible(uiProvider, elicitationEnabled);
 	protocol.legacyFormEligible = legacyEligible;
-	const client = new Client(options.clientInfo, { capabilities: mcpClientCapabilities(legacyEligible) });
-	await configureMcpElicitation(client, uiProvider, undefined, legacyEligible);
+	const client = new Client(options.clientInfo, {
+		capabilities: mcpClientCapabilities(legacyEligible, !protocol.privateForms),
+	});
+	await configureMcpElicitation(client, uiProvider, undefined, legacyEligible, serverLabel);
 	installModernRequestAdapter(client, protocol, mcpElapsedClock, readCredential);
 	return client;
 }
