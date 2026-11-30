@@ -23,6 +23,7 @@ import {
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
 	PEER_AGENT_ROLE_CAPABILITY,
+	PERSON_INPUTS_CAPABILITY,
 	SAME_ACCOUNT_DELEGATION_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
@@ -143,6 +144,8 @@ export function multiSessionHostCapabilities(options: {
 			"external_admission_position",
 			RESUME_SESSION_CAPABILITY,
 			ATTENDED_CAPABILITY,
+			// `origin: "person"` on input from a `person_inputs` connection; a host-mode delegation may grant that role too.
+			PERSON_INPUTS_CAPABILITY,
 			// `get_state`/`get_entries` marked `observe` never attach, and history reads page backward too (senpi#4267).
 			OBSERVE_READS_CAPABILITY,
 			ENTRIES_TAIL_CAPABILITY,

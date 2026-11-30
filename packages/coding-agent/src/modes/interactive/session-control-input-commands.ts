@@ -48,6 +48,8 @@ const UNSERVED_INPUT_FIELDS = [
 	"chainCount",
 	// Admission queues the text and starts the turn later, at a leaf an admission-time check never sees (senpi#6922).
 	"expectedLeafId",
+	// Admission takes every terminal-control input as external; it cannot carry a person's origin.
+	"origin",
 ] as const;
 
 export function admitInput(

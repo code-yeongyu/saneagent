@@ -1356,6 +1356,22 @@ declares it (at connection level or for a session); the host's launch capabiliti
 that adds or drops it is refused with `connection_role_fixed`, so the heartbeat must repeat the same list. A client that dispatches input on its own (for example a queued follow-up it sends later)
 should use a second connection without the role.
 
+#### person_inputs
+
+A client that carries several senders over one connection (for example a link client relaying its owner's chat rows
+beside mail, other members and observations) declares `person_inputs` in `set_client_info` instead. The connection's
+input stays automatic, but a single `prompt`, `steer` or `follow_up` it marks `origin: "person"` is a person's input,
+exactly as if an `interactive_user` connection had sent it: it is not held as a notice while a Stop or a run hold is
+live, it releases the Stop, and it is attributed to the user. Only that input changes; the next one without `origin`
+is automatic again. The role grants nothing else: a Stop (`intent: "stop"`) still needs `interactive_user`. It is
+declared and fixed exactly like `interactive_user` (`connection_role_fixed`), and a connection may declare both, where
+`origin` is redundant. A host that honors it names `person_inputs` in `get_protocol_info` capabilities.
+
+```json
+{"type": "set_client_info", "width": 80, "capabilities": ["person_inputs"]}
+{"type": "follow_up", "message": "Carry on", "whenIdle": "start", "origin": "person"}
+```
+
 #### media_placeholders
 
 A client that advertises `media_placeholders` in `set_client_info` tells the host it does not want
@@ -3065,7 +3081,8 @@ method-class table, so `classify_record` answers `class: null` for them and the 
 #### Connection roles on a delegated connection (`delegation_roles_v1`)
 
 A host that advertises `delegation_roles_v1` also takes `roles` on `declare_delegation`: the connection roles
-(`interactive_user`, `task_parent`) the forwarder lets the principal hold. Each appears at most once; anything else is
+(`interactive_user`, `task_parent`, `peer_agent`, and `person_inputs` on a host that names it) the forwarder lets the
+principal hold. Each appears at most once; anything else is
 `delegation_malformed`. The roles themselves are still claimed by the viewer's own `set_client_info`; `roles` is the
 ceiling, and a role counts only while both the claim and the ceiling hold it.
 
@@ -3079,7 +3096,7 @@ ceiling, and a role counts only while both the claim and the ceiling hold it.
   them is `delegation_fixed`.
 - A later declaration may only narrow `roles` too (else `delegation_fixed`); omitting `roles` keeps the current set.
   Every successful reply on a role-bound connection echoes the set in force after it as `data.roles`, in the order
-  `interactive_user`, `task_parent`.
+  `interactive_user`, `task_parent`, `peer_agent`, `person_inputs`.
 - A narrowing takes effect for every record the engine reads after it, including a record that was admitted earlier
   and reaches its role check later in a session worker. Work already admitted (a held input, a turn that started)
   stays.
@@ -3898,8 +3915,8 @@ registrant opens no socket and writes no registry directory.
     `admission { clientMessageId, durableSessionId, disposition }`; a retry with the same id and the same input is
     answered from it, with `replayed: true` (and `duplicate: true`) and the original `disposition`, and delivers
     nothing; the same id with different input is refused `client_message_id_conflict`. Frames carrying
-    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt` or
-    `enqueueOrder` are refused `unsupported_field`, naming them.
+    `images`, `thinkingLevel`, `expandPromptTemplates`, `unknownCommandAsText`, `sessionTitlePrompt`,
+    `enqueueOrder` or `origin` are refused `unsupported_field`, naming them.
   - `get_effect_status { effectId, sessionPath? }`: the same effect ledger as a host.
   - `set_client_info { width, capabilities? }`: declares the connection's roles (`interactive_user`,
     `task_parent`), fixed once declared (`connection_role_fixed`), as on a host.
@@ -5044,6 +5061,11 @@ On an idle session a plain `steer` only queues; it waits for the next turn. Pass
 {"type": "prompt", "message": "Review the plan", "chainCount": 2}
 ```
 
+**A person's input on a shared connection**: `prompt`, `steer` and `follow_up` accept `origin: "person"` from a
+connection that declared [`person_inputs`](#person_inputs) (or `interactive_user`, where it changes nothing): that one
+input is a person's. From any other connection the command is refused with `errorCode: "origin_not_permitted"` before
+anything of it is recorded; it is never quietly taken as automatic input.
+
 ```json
 {"type": "steer", "message": "Use the other file", "expectedTurnId": "3"}
 ```
@@ -5162,7 +5184,7 @@ continuations, task and team deliveries) are kept as notices instead of starting
 declared the `interactive_user` capability with `set_client_info` may send it; any other connection gets
 `stop_requires_interactive_client`. The capability is fixed at its first declaration on a connection. `interrupt`
 with `"intent": "stop"` also stops an automatic turn that started after the one `turnId` named, and pauses an
-idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
+idle session. Human input (`prompt`, `steer`, `follow_up` on an `interactive_user` connection, or one marked `origin: "person"` on a `person_inputs` connection) or `resume_session` releases the pause. The same commands from any other connection are automatic: while a Stop or a run hold is live they answer `heldAsNotice: true` and are delivered as a notice when the session resumes (an `unattended` hold alone is released by any prompt, as before); `get_state`
 reports `paused`, `pausedNoticeCount` and `pausedHeldInputCount`.
 
 ```json
