@@ -109,6 +109,7 @@ async function sendThroughLegacyTransport(provider: McpOAuthProvider): Promise<v
 		sink: { logger: { error: () => undefined } },
 		elicitationUiProvider: undefined,
 		onStart: () => undefined,
+		serverName: "fix",
 	});
 	cleanups.push(() => materialized.close());
 	await materialized.transport.start();

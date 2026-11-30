@@ -40,11 +40,15 @@ const LABEL_WORKFLOW = "CI full set (run-full-ci label)";
 const pullRequest = (sha, workflow = LABEL_WORKFLOW) => ({ event: "pull_request", ref: "refs/pull/7/merge", sha, workflow });
 
 describe("CI concurrency (senpi#2960)", () => {
-	it("gives each main commit its own run group, so a later merge never cancels, queues or replaces its run", () => {
+	// senpi#7910 (was senpi#2960's one group per commit): the hosted pool cannot run every main commit, so a newer push
+	// replaces a main run still waiting in the queue, while a started run is never cancelled.
+	it("gives main pushes one group that never cancels a started run, and keeps hotfix branches apart", () => {
 		assert.deepEqual(workflow.on.push, { branches: ["main", "hotfix/v*"] });
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
-		assert.notEqual(evaluate(group, mainPush("c1")), evaluate(group, mainPush("c2")));
+		assert.equal(evaluate(group, mainPush("c1")), evaluate(group, mainPush("c2")));
 		assert.equal(evaluate(cancel, mainPush("c1")), false);
+		const hotfix = { event: "push", ref: "refs/heads/hotfix/v1", sha: "c1" };
+		assert.notEqual(evaluate(group, hotfix), evaluate(group, mainPush("c1")));
 	});
 
 	it("runs on a pull request only when the run-full-ci label workflow calls it (senpi#4968)", () => {

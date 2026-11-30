@@ -5,10 +5,16 @@
 // register tests plus the real-surface driver.)
 
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { subscribeMcpServerLogging } from "../../src/core/extensions/builtin/mcp/logging.ts";
 import { getMcpService, resetMcpServiceForTests } from "../../src/core/extensions/builtin/mcp/service.ts";
+import { normalizeServer } from "../../src/core/extensions/builtin/mcp/config.ts";
+import { ServerConnection } from "../../src/core/extensions/builtin/mcp/connection.ts";
+import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
+import { type FixtureRequest, MrtrScript, startMrtrServer } from "./fixtures/mrtr-2026-server.ts";
 import { attach, capturingPi, mcpRoot } from "./fixtures/register-call.ts";
 import { cleanupRoots, setConfig, stdioServer } from "./fixtures/service-lifecycle.ts";
 
@@ -96,5 +102,53 @@ describe("mcp server log level request", () => {
 
 	it("sends no logging/setLevel to a legacy server without the logging capability", async () => {
 		expect(await legacySetLevelRequests("log-level-legacy-none", ["--no-logging"])).toEqual([]);
+	});
+
+	async function modernConnection(capabilities: Record<string, unknown>) {
+		const script = new MrtrScript([]);
+		script.capabilities = capabilities;
+		const seen: FixtureRequest[] = [];
+		script.onRequest = async (request) => {
+			seen.push(request);
+		};
+		script.notifications.push({
+			jsonrpc: "2.0",
+			method: "notifications/message",
+			params: { level: "warning", logger: "fixture", data: "OPEN_SERVER_LOG_MARKER" },
+		});
+		const server = await startMrtrServer(script, true);
+		const logDir = await mkdtemp(join(tmpdir(), "mcp-log-level-"));
+		const logger = createMcpLogger("fixture", { logDir });
+		const connection = new ServerConnection({
+			serverName: "fixture",
+			config: normalizeServer({ type: "http", url: server.url, auth: false, logLevel: "warning" }),
+			logger,
+		});
+		cleanupTasks.push(async () => {
+			await connection.dispose();
+			await server.close();
+			await rm(logDir, { recursive: true, force: true });
+		});
+		await connection.connect();
+		await connection.client.listTools();
+		await connection.client.callTool({ name: "fixture" });
+		return { seen, script, logger };
+	}
+
+	it("carries the log level in each modern request's _meta and never sends logging/setLevel", async () => {
+		const { seen, script, logger } = await modernConnection({ tools: {}, resources: {}, prompts: {}, logging: {} });
+		const operations = seen.filter((request) => request.method === "tools/list" || request.method === "tools/call");
+		expect(operations.map((request) => request.method)).toEqual(expect.arrayContaining(["tools/list", "tools/call"]));
+		for (const request of operations)
+			expect(request.params?._meta).toMatchObject({ "io.modelcontextprotocol/logLevel": "warning" });
+		expect(script.methodLog).not.toContain("logging/setLevel");
+		// D-26: an open operation's server log reaches the server logger with its text.
+		expect(logger.getRingBuffer().join("\n")).toContain("OPEN_SERVER_LOG_MARKER");
+	});
+
+	it("sends no log level to a modern server without the logging capability", async () => {
+		const { seen } = await modernConnection({ tools: {}, resources: {}, prompts: {} });
+		for (const request of seen)
+			expect(request.params?._meta).not.toHaveProperty(["io.modelcontextprotocol/logLevel"]);
 	});
 });

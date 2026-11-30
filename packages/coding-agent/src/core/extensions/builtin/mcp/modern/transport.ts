@@ -5,7 +5,7 @@ import { AuthError } from "../errors.ts";
 import type { McpLogger } from "../log.ts";
 import { boundServerText, type ModernPrivacy, SERVER_ERROR_TEXT_LIMIT, sanitizeModernMessage } from "./diagnostics.ts";
 import { McpMrtrError } from "./errors.ts";
-import { getModernDispatchGuard, getModernPrivacy, modernDispatchGuard } from "./request.ts";
+import { getModernDispatchGuard, getModernPrivacy, type ModernDispatchGuard, modernDispatchGuard } from "./request.ts";
 import {
 	clearMcpParameterHeaders,
 	ModernParameterHeaders,
@@ -20,6 +20,8 @@ export type ModernHttpTransportOptions = {
 	readonly protocolVersion?: string;
 	readonly headers?: RequestInit["headers"];
 	readonly logger?: Pick<McpLogger, "warn">;
+	/** Requested server log level carried in every request's `_meta`; undefined when the server has no `logging`. */
+	readonly logLevel?: string;
 };
 
 export class ModernTransportError extends Error {
@@ -105,6 +107,7 @@ export class ModernHttpTransport implements Transport {
 					this.#options.clientCapabilities,
 					version,
 					message.params,
+					"id" in message ? this.#options.logLevel : undefined,
 				);
 				for (const [name, value] of Object.entries(deriveModernHeaders(request))) headers.set(name, value);
 				if (request.method === "tools/call") {
@@ -122,7 +125,7 @@ export class ModernHttpTransport implements Transport {
 			}
 			const guard = "method" in message ? getModernDispatchGuard(message.params) : undefined;
 			guard?.();
-			const init: RequestInit & { [modernDispatchGuard]?: (credential?: string) => void } = {
+			const init: RequestInit & { [modernDispatchGuard]?: ModernDispatchGuard } = {
 				method: "POST",
 				headers,
 				body: JSON.stringify(body),
@@ -131,13 +134,8 @@ export class ModernHttpTransport implements Transport {
 			};
 			const response = await this.#options.fetch(this.#options.url, init);
 			signal.throwIfAborted();
-			if (response.status === 401 || response.status === 403) {
-				await response.body?.cancel();
-				throw new AuthError("MCP server needs authentication; use /mcp auth-start.", {
-					phase: "auth",
-					retriable: false,
-				});
-			}
+			// OAuth challenges were answered by the fetch; a 401/403 left here (no OAuth provider, or a 403 that is not an
+			// OAuth challenge) is an ordinary HTTP failure with its status.
 			if (response.status === 202 || response.status === 204) return;
 			const mediaType = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
 			if (mediaType === "application/json") {

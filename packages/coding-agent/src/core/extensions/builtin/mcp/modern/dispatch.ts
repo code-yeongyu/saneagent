@@ -51,15 +51,17 @@ export async function materializeNegotiatedTransport(
 				options.elicitationUiProvider,
 				() => modernCredentialSnapshot(spec.authProvider?.tokens()),
 				options.elicitationEnabled,
+				options.serverName,
 			);
 			const transport = new ModernSdkBridge(
 				new ModernHttpTransport({
 					url: spec.url,
-					fetch: modernHttpFetch(spec, signal, false),
+					fetch: modernHttpFetch(spec, signal),
 					clientInfo,
 					clientCapabilities: {},
 					protocolVersion: outcome.version,
 					logger,
+					logLevel: outcome.discovery.capabilities.logging === undefined ? undefined : options.logLevel,
 				}),
 				outcome.discovery,
 				outcome.version,
@@ -92,7 +94,7 @@ export async function materializeNegotiatedTransport(
 	if (spec.kind === "stdio") {
 		probeStdioTransport(
 			legacy.transport,
-			probeOptions,
+			{ ...probeOptions, logLevel: options.logLevel },
 			logger,
 			timeoutMs,
 			serverName,

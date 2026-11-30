@@ -58,6 +58,9 @@ export interface MaterializeMcpTransportOptions {
 	readonly sink: McpAsyncErrorSink;
 	readonly elicitationUiProvider: McpElicitationUiProvider | undefined;
 	readonly elicitationEnabled?: boolean;
+	/** Configured server log level, requested per request on modern connections that declare `logging`. */
+	readonly logLevel?: string;
+	readonly serverName: string;
 	/** Invoked once the stdio child has started, so the caller can capture its pid. */
 	readonly onStart: () => void;
 }
@@ -71,6 +74,7 @@ export async function materializeMcpTransport(
 		options.elicitationUiProvider,
 		() => modernCredentialSnapshot(options.spec.authProvider?.tokens()),
 		options.elicitationEnabled,
+		options.serverName,
 	);
 	if (options.spec.kind === "stdio") return materializeStdio(options.spec, options, client, protocol);
 	return materializeHttp(options.spec, client);

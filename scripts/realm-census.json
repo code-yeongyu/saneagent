@@ -4291,6 +4291,10 @@
 			"class": "per-copy-safe",
 			"reason": "in-flight completion requests keyed by this copy's connection objects; a split only loses request sharing between copies"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts#LOG_LEVELS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/subscriptions.ts#interestByMessage": {
 			"class": "per-copy-safe",
 			"reason": "resource interest attached to outgoing message objects by this copy's transport wrapper and read by the same send path; never crosses copies"
@@ -4767,6 +4771,10 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/elicitation-url-required.ts#consents": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/errors.ts#RETRIABLE_NUMERIC_CODES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4890,6 +4898,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tools.ts#modernToolSchema": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/url-elicitation.ts#LOOPBACK_HOSTS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/notification-schemas.ts#LoggingMessageNotificationSchema": {
 			"class": "constant",
@@ -8488,6 +8500,10 @@
 			"class": "per-copy-safe",
 			"reason": "entered (multi-session-host, session-worker) and read (connection-roles, session-worker-client, compact-socket-commands, connection-handler) only by RPC host code of the serving copy (design 3.3)",
 			"ground": "i"
+		},
+		"packages/coding-agent/src/modes/rpc/compact-admission-baseline.ts#owners": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap from this copy's own baseline answer promises to their owners; only this module reads it, and a promise never crosses copies"
 		},
 		"packages/coding-agent/src/modes/rpc/compact-admission-reply.ts#requests": {
 			"class": "per-copy-safe",
