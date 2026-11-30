@@ -253,7 +253,7 @@ describe("release_session and live background work (senpi#6499)", () => {
 		expect(await release(rig, sessionId)).toMatchObject({
 			success: false,
 			error: "session_busy",
-			errorData: { attachments: 0, busy: ["background"], background: ["terminal-background-sessions"] },
+			errorData: { attachments: 1, busy: ["background"], background: ["terminal-background-sessions"] },
 		});
 		expect(await entryKinds(sessionPath)).toEqual(before);
 	});
