@@ -43,7 +43,7 @@ describe("issue #9178: tree navigation during manual compaction", () => {
 		const navigationTargetId = harness.sessionManager.appendMessage(assistantMsg("first assistant"));
 		harness.sessionManager.appendMessage(userMsg("second user"));
 		const originalLeafId = harness.sessionManager.appendMessage(assistantMsg("second assistant"));
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		const compactionPromise = harness.session.compact();
 		await compactionStarted.promise;
@@ -59,7 +59,7 @@ describe("issue #9178: tree navigation during manual compaction", () => {
 		}
 		await compactionPromise;
 
-		expect(harness.sessionManager.getEntries().at(-1)).toMatchObject({
+		expect((await harness.sessionManager.getEntries()).at(-1)).toMatchObject({
 			type: "compaction",
 			parentId: originalLeafId,
 		});
@@ -84,7 +84,7 @@ describe("issue #9178: tree navigation during manual compaction", () => {
 		const firstTargetId = harness.sessionManager.appendMessage(assistantMsg("first assistant"));
 		harness.sessionManager.appendMessage(userMsg("second user"));
 		const originalLeafId = harness.sessionManager.appendMessage(assistantMsg("second assistant"));
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		const firstNavigation = harness.session.navigateTree(firstTargetId, { summarize: false });
 		await navigationStarted.promise;

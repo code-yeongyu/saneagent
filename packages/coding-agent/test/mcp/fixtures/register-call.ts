@@ -162,9 +162,8 @@ export function registeredTool(pi: CapturingPi, name: string): RegisteredMcpTool
 	return tool;
 }
 
-export function toolResultTexts(harness: Harness, toolName: string): string[] {
-	return harness.sessionManager
-		.getEntries()
+export async function toolResultTexts(harness: Harness, toolName: string): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.map((entry) => entry.message)
 		.filter((message): message is typeof message & { role: "toolResult"; toolName: string } => {

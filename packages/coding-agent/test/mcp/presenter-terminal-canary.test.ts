@@ -43,7 +43,7 @@ it("a canary in the message, schema, answer and terminal draft never reaches the
 	expect(JSON.stringify(settled)).not.toContain(canary);
 	expect(observer.bytes).not.toContain(canary);
 	expect(bystander.bytes).not.toContain(canary);
-	expect(JSON.stringify(t.harness.session.sessionManager.getEntries())).not.toContain(canary);
+	expect(JSON.stringify(await t.harness.session.sessionManager.getEntries())).not.toContain(canary);
 	const file = t.harness.session.sessionFile;
 	if (file !== undefined && existsSync(file)) expect(readFileSync(file, "utf8")).not.toContain(canary);
 });

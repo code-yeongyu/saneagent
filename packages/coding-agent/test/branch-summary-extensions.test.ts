@@ -51,7 +51,7 @@ describe("Branch summary extensions", () => {
 		expect(summaryEntry?.summary).toBe("Summary provided by extension");
 		expect(summaryEntry?.usage).toEqual(usage);
 
-		const stats = harness.session.getSessionStats();
+		const stats = await harness.session.getSessionStats();
 		expect(stats.tokens).toEqual({ input: 12, output: 22, cacheRead: 30, cacheWrite: 40, total: 104 });
 		expect(stats.cost).toBe(1);
 	});

@@ -43,7 +43,7 @@ const assistant = (id: string, parentId: string | null, provider: string, model:
 });
 
 describe("read boundary: session model restore (senpi#1989)", () => {
-	it("restores a legacy model_change provider as the canonical id", () => {
+	it("restores a legacy model_change provider as the canonical id", async () => {
 		const session = openSession([
 			{
 				type: "model_change",
@@ -54,15 +54,21 @@ describe("read boundary: session model restore (senpi#1989)", () => {
 				modelId: "opus",
 			},
 		]);
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic-subscription", modelId: "opus" });
+		expect((await session.buildSessionContext()).model).toEqual({
+			provider: "anthropic-subscription",
+			modelId: "opus",
+		});
 	});
 
-	it("restores a legacy assistant-message provider as the canonical id", () => {
+	it("restores a legacy assistant-message provider as the canonical id", async () => {
 		const session = openSession([assistant("a1", null, "openai-codex", "gpt-5.6-sol")]);
-		expect(session.buildSessionContext().model).toEqual({ provider: "chatgpt-subscription", modelId: "gpt-5.6-sol" });
+		expect((await session.buildSessionContext()).model).toEqual({
+			provider: "chatgpt-subscription",
+			modelId: "gpt-5.6-sol",
+		});
 	});
 
-	it("restores the legacy ORIGINAL provider when a trailing fallback window is open", () => {
+	it("restores the legacy ORIGINAL provider when a trailing fallback window is open", async () => {
 		const session = openSession([
 			{
 				type: "model_change",
@@ -85,10 +91,13 @@ describe("read boundary: session model restore (senpi#1989)", () => {
 			},
 			assistant("fa", "f", "fallback", "two"),
 		]);
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic-subscription", modelId: "opus" });
+		expect((await session.buildSessionContext()).model).toEqual({
+			provider: "anthropic-subscription",
+			modelId: "opus",
+		});
 	});
 
-	it("keeps an explicit legacy selection from being overridden by the same provider's echo", () => {
+	it("keeps an explicit legacy selection from being overridden by the same provider's echo", async () => {
 		// The explicit selection and the later echo are the SAME lane once
 		// normalized, so the explicit modelId must survive the assistant echo.
 		const session = openSession([
@@ -102,11 +111,14 @@ describe("read boundary: session model restore (senpi#1989)", () => {
 			},
 			assistant("a1", "m1", "claude-sdk-oauth", "opus-wire-id"),
 		]);
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic-subscription", modelId: "opus" });
+		expect((await session.buildSessionContext()).model).toEqual({
+			provider: "anthropic-subscription",
+			modelId: "opus",
+		});
 	});
 
-	it("leaves an untouched provider exactly as recorded", () => {
+	it("leaves an untouched provider exactly as recorded", async () => {
 		const session = openSession([assistant("a1", null, "anthropic", "claude-opus-4")]);
-		expect(session.buildSessionContext().model).toEqual({ provider: "anthropic", modelId: "claude-opus-4" });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: "anthropic", modelId: "claude-opus-4" });
 	});
 });

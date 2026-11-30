@@ -11,7 +11,6 @@ import {
 	type ModernRequest,
 } from "./wire.ts";
 
-export { MODERN_PROTOCOL_VERSION } from "./wire.ts";
 export interface ProbeOptions {
 	readonly clientInfo: ModernClientInfo;
 	readonly clientCapabilities: Readonly<Record<string, unknown>>;
@@ -61,7 +60,7 @@ export type EraOutcome =
 export type ProbeFetch = (url: URL, init: RequestInit) => Promise<Response>;
 export type ProbeSend = (request: ProbeRequest) => Promise<unknown>;
 
-export const modernError = classifyModernError;
+const modernError = classifyModernError;
 
 /** The SDK numbers its own requests from 0; a string id can never answer one of them. */
 export const STDIO_PROBE_ID = "senpi-era-probe";

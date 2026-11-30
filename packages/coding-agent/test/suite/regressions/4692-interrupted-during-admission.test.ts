@@ -51,9 +51,9 @@ it.each([false, true])("holds an interruption discovered during admission (itemi
 	expect(h.session.holds.map((hold) => hold.key)).toEqual(["interrupted-run"]);
 	expect(h.session.pausedNoticeCount).toBe(1);
 	expect(
-		h.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_START_ENTRY_TYPE),
+		(await h.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_START_ENTRY_TYPE,
+		),
 	).toEqual([]);
 
 	h.setResponses([fauxAssistantMessage("Resumed")]);

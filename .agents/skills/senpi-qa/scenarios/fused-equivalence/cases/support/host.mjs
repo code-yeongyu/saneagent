@@ -63,10 +63,17 @@ function runtimeExecPath(command) {
 }
 
 /**
- * The runtime the CLI child runs on, as the CLI names it to the model (`bun 1.4.4`, `node 24.22.1`): like the host
- * facts it identifies the run, not its behavior. `label` is common.mjs's `child_runtime` (`bun@1.4.4`).
+ * The runtime the CLI child runs on, as the CLI names it to the model (`bun 1.4.4`, `node 24.22.1`) and as the codemode
+ * eval description spells it (`Bun 1.4.4`, senpi#7672): like the host facts it identifies the run, not its behavior.
+ * `label` is common.mjs's `child_runtime` (`bun@1.4.4`).
  */
 export function childRuntimeFacts(label) {
 	const match = /^(bun|node)@(.+)$/.exec(label);
-	return match ? [{ value: `${match[1]} ${match[2]}`, token: "<child-runtime>" }] : [];
+	if (!match) return [];
+	const [, name, version] = match;
+	const displayName = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+	return [
+		{ value: `${name} ${version}`, token: "<child-runtime>" },
+		{ value: `${displayName} ${version}`, token: "<child-runtime>" },
+	];
 }

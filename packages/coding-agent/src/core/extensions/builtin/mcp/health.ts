@@ -11,8 +11,8 @@ import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
 import { McpMrtrError } from "./modern/errors.ts";
 
-export const MCP_PING_STALE_MS = 30_000;
-export const MCP_PING_TIMEOUT_MS = 2_000;
+const MCP_PING_STALE_MS = 30_000;
+const MCP_PING_TIMEOUT_MS = 2_000;
 
 interface McpHealthState {
 	lastSuccessfulPingAtMs: number | undefined;

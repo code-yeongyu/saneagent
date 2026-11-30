@@ -3,8 +3,8 @@ import type { HistoryReducer } from "./session-history-reduce.ts";
 import type { SessionEntry } from "./session-manager.ts";
 
 export const HELD_INPUT_ENTRY = "held-input";
-export const HELD_INPUT_WITHDRAWN_ENTRY = "held-input-withdrawn";
-export const HELD_INPUTS_CONSUMED_ENTRY = "held-inputs-consumed";
+const HELD_INPUT_WITHDRAWN_ENTRY = "held-input-withdrawn";
+const HELD_INPUTS_CONSUMED_ENTRY = "held-inputs-consumed";
 
 export interface HeldInput {
 	readonly inputId: string;

@@ -16,7 +16,7 @@ export interface SupervisorTimers {
 	set(fn: () => void, ms: number): () => void;
 }
 
-export const REAL_TIMERS: SupervisorTimers = {
+const REAL_TIMERS: SupervisorTimers = {
 	set: (fn, ms) => {
 		const timer = setTimeout(fn, ms);
 		timer.unref?.();
@@ -24,7 +24,7 @@ export const REAL_TIMERS: SupervisorTimers = {
 	},
 };
 
-export class JobSupervisorError extends Error {
+class JobSupervisorError extends Error {
 	readonly code: string;
 	constructor(code: string, message: string) {
 		super(`${code}: ${message}`);

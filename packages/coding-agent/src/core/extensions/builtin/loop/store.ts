@@ -14,7 +14,6 @@
 
 import {
 	createSidecarStore,
-	encodedSessionId as encodeSidecarSessionId,
 	InvalidSidecarStoreError,
 	type SidecarStore,
 	type SidecarStoreRef,
@@ -72,15 +71,11 @@ export type LoopStateMutation = (current: LoopState) => LoopState | Promise<Loop
 
 const stores = new Map<string, SidecarStore<LoopState>>();
 
-export function encodedSessionId(ref: LoopStoreRef): string {
-	return encodeSidecarSessionId(ref.sessionId);
-}
-
 export function loopStateFilePath(ref: LoopStoreRef): string {
 	return sidecarFilePath(ref);
 }
 
-export function emptyLoopState(sessionId: string): LoopState {
+function emptyLoopState(sessionId: string): LoopState {
 	return { version: LOOP_STATE_VERSION, sessionId, entries: {}, activeDynamicId: null, updatedAt: 0 };
 }
 
@@ -151,11 +146,6 @@ export function mutateLoopState(ref: LoopStoreRef, mutation: LoopStateMutation):
 /** Persists a complete state atomically. Prefer {@link mutateLoopState} for updates. */
 export async function writeLoopState(ref: LoopStoreRef, state: LoopState): Promise<void> {
 	await storeFor(ref).write(state);
-}
-
-/** Drops cached snapshots; used when a session ends or tests reset global state. */
-export function clearLoopStateSnapshot(ref: LoopStoreRef): void {
-	storeFor(ref).clear();
 }
 
 function parseLoopPayload(raw: unknown, ref: SidecarStoreRef): LoopState {

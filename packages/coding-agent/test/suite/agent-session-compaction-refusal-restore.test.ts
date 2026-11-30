@@ -63,8 +63,8 @@ function refusalReleaseLines(harness: Harness): string[] {
 	}
 }
 
-function createPrecomputedCompaction(harness: Harness, summary: string): CompactionResult {
-	const firstEntry = harness.sessionManager.getEntries()[0];
+async function createPrecomputedCompaction(harness: Harness, summary: string): Promise<CompactionResult> {
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) {
 		throw new Error("Expected at least one session entry");
 	}
@@ -77,8 +77,8 @@ function createPrecomputedCompaction(harness: Harness, summary: string): Compact
 	};
 }
 
-function compactionEntries(harness: Harness): number {
-	return harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction").length;
+async function compactionEntries(harness: Harness): Promise<number> {
+	return (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction").length;
 }
 
 describe("agent-session compaction refusal unpin + eager restore", () => {
@@ -104,12 +104,15 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		expect(fallbackState(harness)).toMatchObject({ pinned: true, pinnedByRefusal: true, pinnedByBilling: false });
 
 		const expectedRevision = harness.session.getMessageRevision();
-		const result = await harness.session.applyCompaction(createPrecomputedCompaction(harness, "fresh summary"), {
-			reason: "extension",
-			expectedRevision,
-		});
+		const result = await harness.session.applyCompaction(
+			await createPrecomputedCompaction(harness, "fresh summary"),
+			{
+				reason: "extension",
+				expectedRevision,
+			},
+		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
-		expect(compactionEntries(harness)).toBe(1);
+		expect(await compactionEntries(harness)).toBe(1);
 
 		// The restore is eager: the primary is selected before the next request is
 		// built (no extra provider call happened for the switch itself).
@@ -148,7 +151,7 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		const expectedRevision = harness.session.getMessageRevision();
 
 		// Stale revision: rejected before any context rewrite.
-		const oversized = createPrecomputedCompaction(harness, "overflow".repeat(1_000_000));
+		const oversized = await createPrecomputedCompaction(harness, "overflow".repeat(1_000_000));
 		const stale = await harness.session.applyCompaction(oversized, {
 			reason: "extension",
 			expectedRevision: expectedRevision + 1,
@@ -163,7 +166,7 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		expect(rejected).toEqual({ applied: false, reason: "rejected" });
 		const failureEnds = harness.eventsOfType("compaction_end").filter((event) => event.errorMessage !== undefined);
 		expect(failureEnds.length).toBeGreaterThanOrEqual(1);
-		expect(compactionEntries(harness)).toBe(0);
+		expect(await compactionEntries(harness)).toBe(0);
 
 		expect(harness.session.model?.id).toBe("faux-2");
 		expect(fallbackState(harness)).toMatchObject({ pinned: true, pinnedByRefusal: true, pinnedByBilling: false });
@@ -195,12 +198,15 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		expect(harness.eventsOfType("retry_fallback_applied").map((event) => event.reason)).toEqual(["billing"]);
 		expect(harness.session.model?.id).toBe("faux-2");
 
-		const result = await harness.session.applyCompaction(createPrecomputedCompaction(harness, "billing stays"), {
-			reason: "extension",
-			expectedRevision: harness.session.getMessageRevision(),
-		});
+		const result = await harness.session.applyCompaction(
+			await createPrecomputedCompaction(harness, "billing stays"),
+			{
+				reason: "extension",
+				expectedRevision: harness.session.getMessageRevision(),
+			},
+		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
-		expect(compactionEntries(harness)).toBe(1);
+		expect(await compactionEntries(harness)).toBe(1);
 
 		expect(harness.session.model?.id).toBe("faux-2");
 		expect(fallbackState(harness)).toMatchObject({ pinned: true, pinnedByRefusal: false, pinnedByBilling: true });
@@ -230,10 +236,13 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		await harness.session.prompt("hello");
 		expect(harness.session.model?.id).toBe("faux-2");
 
-		const result = await harness.session.applyCompaction(createPrecomputedCompaction(harness, "never summary"), {
-			reason: "extension",
-			expectedRevision: harness.session.getMessageRevision(),
-		});
+		const result = await harness.session.applyCompaction(
+			await createPrecomputedCompaction(harness, "never summary"),
+			{
+				reason: "extension",
+				expectedRevision: harness.session.getMessageRevision(),
+			},
+		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
 
 		// The unpin ran through the seam, but the policy holds the fallback model.
@@ -270,10 +279,13 @@ describe("agent-session compaction refusal unpin + eager restore", () => {
 		expect(harness.session.model?.id).toBe("faux-2");
 		expect(fallbackState(harness)).toMatchObject({ pinned: true, pinnedByRefusal: true });
 
-		const result = await harness.session.applyCompaction(createPrecomputedCompaction(harness, "bound summary"), {
-			reason: "extension",
-			expectedRevision: harness.session.getMessageRevision(),
-		});
+		const result = await harness.session.applyCompaction(
+			await createPrecomputedCompaction(harness, "bound summary"),
+			{
+				reason: "extension",
+				expectedRevision: harness.session.getMessageRevision(),
+			},
+		);
 		expect(result).toEqual({ applied: true, reason: "ok" });
 		expect(harness.session.model?.id).toBe("faux-1");
 

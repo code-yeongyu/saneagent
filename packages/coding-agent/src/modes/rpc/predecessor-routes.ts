@@ -13,6 +13,7 @@ import { classifyRpcMethod } from "./method-classes.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import type { RpcCommand, RpcInboundRecord, RpcResponse } from "./rpc-types.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionRow } from "./session-registry-types.ts";
 import { recordAttachment } from "./session-router-attachments.ts";
 import { ATTACH_GATE_EXEMPT } from "./session-attachment-gate.ts";
@@ -44,7 +45,7 @@ export class PredecessorRoutes {
 	}
 
 	handleFor(path: string | undefined): string | undefined {
-		return path ? this.table.byPath.get(canonicalSessionPath(path))?.id : undefined;
+		return path ? this.table.byPath.get(canonicalSessionPath(path, outsideThisMachine))?.id : undefined;
 	}
 	rows(): RpcSessionRow[] {
 		return Array.from(this.table.byId.values()).flatMap((r) =>
@@ -70,7 +71,7 @@ export class PredecessorRoutes {
 	async attachPath(command: Open, caller: string): Promise<RpcResponse | undefined> {
 		if (!command.sessionPath) return undefined;
 		await this.discover();
-		const route = this.table.byPath.get(canonicalSessionPath(command.sessionPath));
+		const route = this.table.byPath.get(canonicalSessionPath(command.sessionPath, outsideThisMachine));
 		return route && attach(this.table, route, caller, command);
 	}
 
@@ -96,7 +97,7 @@ export class PredecessorRoutes {
 		if (!file || typeof file.socket !== "string" || typeof file.launchId !== "string") return undefined;
 		if ((await readJsonObject(join(dir, "host.pid")))?.instance_id !== this.host.defaults.hostContext?.host_instance)
 			return undefined;
-		const route = this.table.route(canonicalSessionPath(command.sessionPath), {
+		const route = this.table.route(canonicalSessionPath(command.sessionPath, outsideThisMachine), {
 			socket: file.socket,
 			launchId: file.launchId,
 			instanceId: claimant.instanceId,

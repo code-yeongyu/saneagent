@@ -37,7 +37,13 @@ function session(cwd: string, tool: ShowHtmlPageTool = createShowHtmlPageTool(ne
 		ui: undefined,
 		tools: [],
 		executeTool: () => Promise.reject(new Error("not used")),
-		sessionManager: { getEntries: () => entries, getSessionId: () => sessionId },
+		sessionManager: {
+			getEntries: () => entries,
+			entries: async function* () {
+				yield* entries;
+			},
+			getSessionId: () => sessionId,
+		},
 	} as unknown as ExtensionToolContext;
 	const record = (toolCallId: string, result: Result) =>
 		entries.push({

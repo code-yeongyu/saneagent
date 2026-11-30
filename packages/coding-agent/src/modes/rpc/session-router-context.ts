@@ -1,4 +1,5 @@
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
+import { readUnattachedOptOut } from "./session-attachment-gate.ts";
 
 import { ConnectionRoles } from "./connection-roles.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
@@ -26,6 +27,7 @@ import { HostParkLedger } from "./host-park-ledger.ts";
 import { closePark } from "./session-router-park.ts";
 import { PredecessorRoutes } from "./predecessor-routes.ts";
 import { hostGeneration } from "./protocol-identity.ts";
+import { exitForTelemetryContainment } from "./session-router-telemetry.ts";
 export class RouterContext {
 	readonly routes = new PredecessorRoutes(this);
 	readonly parks = new HostParkLedger((opened) => closePark(this, opened));
@@ -87,12 +89,15 @@ export class RouterContext {
 	readonly pendingCapabilities = new Map<string, string[]>();
 	/** Roles each connection declared through set_client_info (senpi#3811). */
 	readonly connectionRoles = new ConnectionRoles();
+	/** senpi#6245: read once at host start; true only under the dated migration opt-out. */
+	readonly allowUnattached = readUnattachedOptOut(process.env);
 
 	readonly finalizations = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 
 	readonly idleNow: () => number;
 
 	readonly idleEvictionMs: number;
+	readonly onTelemetryContainmentLost: (sessionId: string) => void;
 
 	readonly emptyExitMs: number;
 
@@ -111,6 +116,11 @@ export class RouterContext {
 	handoffParks = 0;
 
 	drainExitRequested = false;
+	/** A drain pass awaiting its transcript-directory checks, and whether another was asked for meanwhile. */
+	drainPass: Promise<void> | undefined;
+	drainPassAgain = false;
+	/** An occupancy sweep awaiting its transcript-directory checks; the next tick retries while it runs. */
+	idleSweep: Promise<void> | undefined;
 
 	readonly handoffClosed = new Set<string>();
 
@@ -199,6 +209,7 @@ export class RouterContext {
 		this.idleEvictionMs = idle?.idleEvictionMs ?? Number.POSITIVE_INFINITY;
 		this.emptyExitMs = idle?.emptyExitMs ?? Number.POSITIVE_INFINITY;
 		this.onEmptyExit = idle?.onEmptyExit;
+		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
@@ -228,7 +239,11 @@ export class RouterContext {
 		if (Number.isFinite(this.idleEvictionMs) || Number.isFinite(this.emptyExitMs)) {
 			// Unref'd: occupancy hygiene must never be the reason the event loop stays open.
 			const tickMs = Math.max(20, Math.min(5_000, Math.min(this.idleEvictionMs, this.emptyExitMs) / 4));
-			this.sweepTimer = setInterval(() => sweepIdleSessions(this), tickMs);
+			this.sweepTimer = setInterval(() => {
+				sweepIdleSessions(this).catch((cause: unknown) => {
+					process.stderr.write(`senpi rpc occupancy sweep failed, retrying on the next tick: ${String(cause)}\n`);
+				});
+			}, tickMs);
 			this.sweepTimer.unref?.();
 		}
 	}

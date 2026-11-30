@@ -27,7 +27,7 @@ const MARKER_TO_STATUS: Record<string, TodoStatus> = {
 };
 
 /** Default file name for `/todo export` and `/todo import`. */
-export const DEFAULT_TODO_MARKDOWN_FILE = "TODO.md";
+const DEFAULT_TODO_MARKDOWN_FILE = "TODO.md";
 
 /** Resolve a user-supplied path argument against cwd; empty input → TODO.md. */
 export function resolveTodoMarkdownPath(input: string, cwd: string): string {

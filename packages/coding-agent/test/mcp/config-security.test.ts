@@ -37,72 +37,39 @@ describe("mcp config security boundaries", () => {
 		);
 	});
 
-	it("rejects enabled servers without a matching command or url", () => {
+	it.each([
+		{ name: "missingCommand", server: {}, env: undefined, field: "command: Required for enabled stdio server" },
+		{ name: "missingUrl", server: { type: "http" }, env: undefined, field: "url: Required for enabled http server" },
+		{
+			name: "emptyAfterEnv",
+			server: { command: MISSING_COMMAND_EXPR },
+			env: {},
+			field: "command: Required for enabled stdio server",
+		},
+		{
+			name: "emptyDefault",
+			server: { command: EMPTY_COMMAND_DEFAULT_EXPR },
+			env: {},
+			field: "command: Required for enabled stdio server",
+		},
+		{
+			name: "emptyAfterEnv",
+			server: { type: "http", url: MISSING_URL_EXPR },
+			env: {},
+			field: "url: Required for enabled http server",
+		},
+		{
+			name: "emptyDefault",
+			server: { type: "http", url: EMPTY_URL_DEFAULT_EXPR },
+			env: {},
+			field: "url: Required for enabled http server",
+		},
+	])("rejects enabled server $name $server without a usable endpoint", ({ name, server, env, field }) => {
 		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { missingCommand: {} },
-		});
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { [name]: server } });
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.missingCommand.command: Required for enabled stdio server",
-			),
-		);
-
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { missingUrl: { type: "http" } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.missingUrl.url: Required for enabled http server",
-			),
-		);
-	});
-
-	it("rejects enabled stdio servers when interpolation produces an empty command", () => {
-		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyAfterEnv: { command: MISSING_COMMAND_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyAfterEnv.command: Required for enabled stdio server",
-			),
-		);
-
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyDefault: { command: EMPTY_COMMAND_DEFAULT_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyDefault.command: Required for enabled stdio server",
-			),
-		);
-	});
-
-	it("rejects enabled http servers when interpolation produces an empty url", () => {
-		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyAfterEnv: { type: "http", url: MISSING_URL_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyAfterEnv.url: Required for enabled http server",
-			),
-		);
-
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyDefault: { type: "http", url: EMPTY_URL_DEFAULT_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyDefault.url: Required for enabled http server",
-			),
+		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env, projectTrusted: true })).toThrow(
+			new McpConfigValidationError(`Invalid MCP config at mcpServers.${name}.${field}`),
 		);
 	});
 
