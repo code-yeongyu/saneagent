@@ -22,12 +22,10 @@ async function reopen(h: Harness): Promise<Harness> {
 	return createHarness({ siblingOf: h, sessionManager: SessionManager.open(file) });
 }
 
-function deliveredBriefs(h: Harness) {
-	return h.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE ? [entry.content] : [],
-		);
+async function deliveredBriefs(h: Harness) {
+	return (await h.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE ? [entry.content] : [],
+	);
 }
 
 // #7513: publication happens after custody has committed, even if the RPC observer fails.
@@ -64,7 +62,7 @@ it("acknowledges committed custody when an entry subscriber throws", async () =>
 	expect(admitExternalMessage(restored.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
 	restored.setResponses([fauxAssistantMessage("ready"), fauxAssistantMessage("received")]);
 	await restored.session.prompt("take queued work");
-	expect(deliveredBriefs(restored)).toEqual([command.text]);
+	expect(await deliveredBriefs(restored)).toEqual([command.text]);
 });
 
 it.each([false, true])("recovers a delivery id once from duplicate tickets (already written=%s)", async (written) => {
@@ -88,7 +86,7 @@ it.each([false, true])("recovers a delivery id once from duplicate tickets (alre
 	const restored = await reopen(h);
 	restored.setResponses(Array.from({ length: 3 }, () => fauxAssistantMessage("ack")));
 	await restored.session.prompt("take recovered work");
-	expect(deliveredBriefs(restored)).toEqual([input.text]);
+	expect(await deliveredBriefs(restored)).toEqual([input.text]);
 	expect(restored.session.workObligations.active.filter((entry) => entry.external)).toEqual([]);
 });
 
@@ -106,9 +104,9 @@ it("delivers later restored work when the first replay rejects and retries only 
 	restored.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage("ack")));
 	vi.spyOn(restored.session, "sendCustomMessage").mockRejectedValueOnce(new Error("first replay refused"));
 	await expect(restored.session.bindExtensions({ mode: "rpc" })).resolves.toBeUndefined();
-	expect(deliveredBriefs(restored)).toEqual(["second brief"]);
+	expect(await deliveredBriefs(restored)).toEqual(["second brief"]);
 	await restored.session.prompt("next input");
-	expect(deliveredBriefs(restored)).toEqual(["second brief", "first brief"]);
+	expect(await deliveredBriefs(restored)).toEqual(["second brief", "first brief"]);
 	expect(restored.session.externalAdmission.list()).toEqual({ pending: [], emitted: ["second brief", "first brief"] });
 });
 
