@@ -196,7 +196,8 @@ describe("ci.yml wiring", () => {
 	});
 
 	it("still runs on main pushes and through the label workflow", () => {
-		assert.deepEqual(on.push, { branches: ["main"] });
+		// senpi#7839: a hotfix branch push runs the full matrix after the hotfix is published.
+		assert.deepEqual(on.push, { branches: ["main", "hotfix/v*"] });
 		assert.ok("workflow_call" in on);
 	});
 });
@@ -219,7 +220,7 @@ describe("run-full-ci label workflow", () => {
 
 describe("workflows with macOS/Windows legs", () => {
 	it("each of them runs its full set on every push to main", () => {
-		for (const file of Object.keys(PLATFORM_WORKFLOWS)) assert.deepEqual(workflow(file).on.push.branches, ["main"], file);
+		for (const file of Object.keys(PLATFORM_WORKFLOWS)) assert.ok(workflow(file).on.push.branches.includes("main"), file);
 	});
 
 	describe("concurrency", () => {
