@@ -469,7 +469,7 @@ ChatGPT Subscription OAuth accounts also report `route: "siwc" | "legacy"`, opti
 
 `logout` deletes the provider's stored credential. For Anthropic Subscription it first signs every Claude CLI account out of the Claude CLI by its config dir (the same removal as `account_remove`), and its `data` is absent unless one could not be signed out cleanly, in which case it is `{ "notices": string[] }`, one user-facing sentence per account, as for `account_remove`.
 
-`account_remove` answers `success: true` once the account is gone. Its `data` is absent unless something could not be cleaned up, in which case it is `{ "notice": string }`, a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
+`account_remove` answers `success: true` once the account is gone. Its `data` carries `next` when the engine can name what serves the session's next turn on that provider: `{ "name": string }`, the account the rotation stream picks first now (the pin, else the user's account order, else the session's affinity order, skipping blocked accounts), or the one unblocked account left when the stream no longer rotates; `null` when no remaining account could serve it. `next` is absent when the provider's own lane picks among several accounts per request: the account is then decided by the provider when the next request is sent, so nothing can be named ahead of it. `data` also carries `notice` when something could not be cleaned up, and is absent when it has neither; `notice` is a user-facing sentence a client should show: a Claude CLI account whose `claude auth logout` could not run or failed (the account and its config dir are removed anyway, but the CLI's stored sign-in may remain), or whose stored account dir is missing, malformed, or a link or file (removed without a sign-out, and a link or file is left untouched). A refusal changes nothing and carries `errorCode`: `account_not_found` (no stored account has that name), `env_account` (an environment variable defines the account) or `linked_signin` (the sign-in store is linked from another account's agent dir).
 
 A blocked account also says why: `blockedReason` is `auth_error` (the provider rejected the key; it is skipped until one request re-probes it at `blockedUntil`, or until a re-login when `blockedUntil` is absent), `rate_limit` (a cooldown that ends at `blockedUntil`) or `disabled` (no end time; replace the credential). Both fields appear only while `blocked` is true, and `blockedReason` is absent when the stored block names no reason. A client choosing an account for a new request should skip `auth_error` accounts rather than send a request that will fail with 401.
 
@@ -2179,6 +2179,15 @@ nested `node_modules`, `.d.ts`/`.map` files and the build/snapshot manifests are
 after the host started leaves the host's id unchanged, while a client started from the new bundle computes a
 different one. A host whose runtime cannot be read reports no id (unverified) and still starts.
 
+The host also reports `installPath` (the runtime root it runs: the compiled executable, or the package's
+`dist`/`src` tree) and `installPresent` (whether that path still exists when it answers; read at each answer).
+Two installs of one build share a `runtimeBuildId`, so a host started from one keeps serving while the other
+asks: neither `host ensure` nor an idle handover moves a host to an install of its own build while its own
+install is present, and two live installs of one build never hand the host back and forth (senpi#7086). Once the
+serving install is gone (`installPresent: false`), `host ensure --policy upgrade` from a client of the same
+engine whose extension set covers the host's hands it over (`reason: "install_gone"`), and an idle handover to
+the same build is accepted and waits for the host's idle point like any other.
+
 `host ensure` and `host handoff` also print `clientRuntimeBuildId`: the id a host launched from that launch
 spec by THIS client would report. A client compares it with `runtimeBuildId` to know whether the host serving
 the socket runs its runtime.
@@ -2187,7 +2196,8 @@ A POSIX socket host with an id advertises `runtime_identity_handover` and accept
 `senpi host handoff --when idle --operation <id> --if-instance <instanceId> --if-generation <n>
 --target-build <runtimeBuildId>`. The CLI refuses `target_build_mismatch` unless the target is its own
 `clientRuntimeBuildId` (the successor runs the CLI's runtime), `stale_generation` unless the socket is served
-by the named generation, `handover_unsupported` when the host does not advertise the capability, and
+by the named generation, `already_current` when the named generation already runs the target build and its
+install is present (nothing moves; exit 3), `handover_unsupported` when the host does not advertise the capability, and
 `foreign_agent_dir` when the host belongs to another agent dir (the same check as the generation handoff's,
 `detail` naming both). It then sends the host `begin_handover`, carrying its own `agent_dir`, and the HOST
 owns the operation:
@@ -2403,7 +2413,7 @@ which prints the bare socket path).
   This is process-local state, not an environment marker, so a shell child remains free to run the explicit
   `senpi host handoff` command.
 - `status` prints `{ reachable, refusal, lifecycle, socket, pid, pid_source, instanceId, generation, engineVersion, capabilities,
-  launchProfile, runtimeBuildId, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
+  launchProfile, runtimeBuildId, binaryPath, installPresent, handover, sessions: { total, interactive, worker, retained, foreign_attached, foreign_retained },
   zombies, rss_mb, host_rss_mb, host_footprint_mb, open_fds, memory_pressure, path_identity_resolver, env_keys, generations, pointer, crashes, shard, session_rows,
   claims_live, claims }` and exits 3 when nothing answers - with the same
   field set, so a caller parses one shape and branches on one boolean. `pid` is the process that owns the endpoint,
@@ -2782,7 +2792,9 @@ the one exception: it calls `list_sessions { observe: true }`, so polling it nev
   with their code as `reason`: `stale_login` (the stored sign-in no longer carries `--expected-login`; nothing
   changed) and `linked_signin` (the session's sign-in store is linked from another account's agent dir).
 - `remove-account <ref> <provider> <name>` sends `account_remove { provider, name }` (the removal `/account remove`
-  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice? }`. Its refusals exit `3`:
+  performs) and prints `{ action: "remove-account", sessionId, provider, name, notice?, next? }`, `next` being the
+  engine's `{ name }` of the account that takes over, `null` for none, or absent when the account is decided by the
+  provider when the next request is sent. Its refusals exit `3`:
   `account_not_found`, `env_account` and `linked_signin`.
   `get_auth_providers`, `get_provider_accounts`, `logout` and `account_remove` are `device_admin` methods.
 - `list` prints `{ action: "list", socket, sessions }`, an observe-only read of `list_sessions`.

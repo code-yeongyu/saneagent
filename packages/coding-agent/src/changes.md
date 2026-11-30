@@ -1,3 +1,42 @@
+## 2026-11-30 - engine.models.list says which models a session can switch to (senpi#7891)
+
+### What changed
+
+- `packages/coding-agent/src/engine/models.ts`: `listModelsOf` takes the model registry (`modelRuntime` plus `getAvailable`) instead of the runtime alone; every `ListedModel` carries `available: boolean` (its provider has configured auth, the `ModelRegistry.getAvailable()` set), and `ModelsListInput.available: true` lists only those models. The `available` count of the listing is unchanged.
+- `packages/coding-agent/src/engine/exported-packages.ts`: `models.list` reads an optional boolean `available` and refuses any other type as `invalid_input`.
+- `packages/coding-agent/src/engine/default-runtime.ts`: the default listing passes the session services' model registry.
+- `packages/coding-agent/src/main.ts`: `--list-models` passes the services' model registry to the CLI renderer; its output is unchanged.
+
+### Why
+
+- omo's FAP `models` op lists the models a host can run through `engine.models.list`; a listing without availability named models `set_model` refuses, because `set_model` accepts only the registry's available set.
+
+### Why an extension could not handle it
+
+- The listing is the engine's exported function; an extension has no export to change, and availability is the registry's rule, which the listing must use rather than copy.
+
+### Expected merge conflict zones
+
+- LOW: `ModelsListInput`, `ListedModel` and `listModelsOf` in `engine/models.ts`; the `models.list` member in `engine/exported-packages.ts`; the `--list-models` branch in `main.ts`.
+
+## 2026-11-30 - the Bun launcher repair points at the installed package bin (senpi#7874)
+
+### What changed
+
+- `packages/coding-agent/src/bun-global-launcher.ts`: the post-install repair reads `bin[executable]` from the installed package and refuses a missing entrypoint.
+
+### Why
+
+- It hardcoded `dist/cli.js`, which the package does not ship, so a Bun global self-update left `senpi` unable to start.
+
+### Why an extension could not handle it
+
+- Self-update is the CLI's own install path.
+
+### Expected merge conflict zones
+
+- LOW: `createBunLauncherRepairCommand`.
+
 ## 2026-11-22 - show_html_page reads images bounded and writes pages exclusively (senpi#7242)
 
 ### What changed
