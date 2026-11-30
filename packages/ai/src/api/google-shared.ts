@@ -445,10 +445,7 @@ export function convertMessages<T extends GoogleApiType>(
 			if (content.role !== "user" || !content.parts) continue;
 			const functionResponses = content.parts.filter((part) => part.functionResponse !== undefined);
 			if (functionResponses.length === 0) continue;
-			content.parts = [
-				...content.parts.filter((part) => part.functionResponse === undefined),
-				...functionResponses,
-			];
+			content.parts = [...content.parts.filter((part) => part.functionResponse === undefined), ...functionResponses];
 		}
 	}
 
