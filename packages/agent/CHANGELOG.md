@@ -1,10 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [2026.11.30-4] - 2026-11-30
 
 ### Breaking Changes
 
 ### Added
+
+- `Agent.onTransportActivity(listener)` reports the active request's keep-alive bytes to callers ([#7313](https://github.com/code-yeongyu/senpi/pull/7313)).
 
 ### Changed
 
