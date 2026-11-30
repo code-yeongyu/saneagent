@@ -135,6 +135,7 @@ describe("dual-era factory dispatch", () => {
 				sink: { logger },
 				onStart: () => {},
 				elicitationUiProvider: undefined,
+				serverName: "legacy",
 			});
 			try {
 				await baseline.client.connect(baseline.transport);
