@@ -5,7 +5,7 @@ Fork-native builtin MCP client. Registration #39 in `builtin/index.ts` — kept 
 ## SUBTREES
 
 - `auth/` OAuth 2.1: discovery, PKCE S256, RFC 8707 resource binding, loopback callback or paste flow. Token store in `auth/token-store.ts`: `<agentDir>/mcp-auth/<sha256(serverUrl)>/tokens.json`, dir 0700, files 0600, cross-process lock via `proper-lockfile`.
-- `expose/` Tool naming (`naming.ts`), exposure policy (`policy.ts`), pagination, BM25 search, proxy gateway, schema compat. Tool names: `mcp_<server>_<tool>`, sanitized, 64-char hard cap (`MCP_TOOL_NAME_MAX_LENGTH = 64`), hash suffix on collision.
+- `expose/` Tool naming (`naming.ts`), exposure policy (`policy.ts`), pagination, BM25 search, proxy gateway, schema compat. Tool names: `mcp_<server>_<tool>`, sanitized, 64-char hard cap (`MCP_TOOL_NAME_MAX_LENGTH = 64`): a longer name keeps 55 chars plus `_` and an 8-hex sha256 suffix, never `...`; hash suffix on collision; `assertMcpToolNames` enforces `[A-Za-z0-9_-]{1,64}` and uniqueness.
 - `guard/output-guard.ts` Output size limits + spill file creation.
 
 ## CONFIG
@@ -32,7 +32,7 @@ Attach is **single-flight**: `attachPromise` memoizes the in-flight `attachSessi
 
 ## ELICITATION
 
-Legacy `elicitation.ts` implements form-only elicitation over TUI/RPC primitives; print/json processes omit its capability. A missing UI provider (including `ctx.hasUI` false) throws a processing error without calling primitives. An undefined dialog answer cancels without content; boolean Yes/No retains its typed meaning. No legacy path returns decline; explicit Decline controls are tracked separately.
+Legacy `elicitation.ts` runs forms through the modern collector (`modern/elicitation.ts` `collectMrtrForm`) and URL requests through `modern/url-elicitation.ts`, over TUI/RPC primitives; print/json processes omit its capability. Every prompt names the configured server. Results: Submit or Open is accept, Decline is decline, dismissal, Cancel and the timeout are cancel. A missing UI provider (including `ctx.hasUI` false) throws a processing error without calling primitives. Automated boolean answers yes/no/y/n keep their typed meaning; anything else re-prompts. URL mode is declared (`{ form: {}, url: {} }`) only where a host UI can show the consent dialog; private RPC form presenters declare form mode only. `elicitation-url-required.ts` answers a legacy `-32042` tool error with the same consent dialog.
 
 Modern MRTR lives in `modern/request.ts` and `modern/elicitation.ts`: binding-owned TUI forms require explicit submission; no human means local termination, never a fabricated decline. Origins, human capability, and continuation state remain private and request-local, independent of the legacy connection capability.
 

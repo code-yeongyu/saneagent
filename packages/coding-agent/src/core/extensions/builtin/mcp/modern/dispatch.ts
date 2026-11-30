@@ -45,16 +45,18 @@ export async function materializeNegotiatedTransport(
 				});
 			}
 			protocol.version = outcome.version;
+			protocol.http = true;
 			const client = await createMcpRequestClient(
 				protocol,
 				options.elicitationUiProvider,
 				() => modernCredentialSnapshot(spec.authProvider?.tokens()),
 				options.elicitationEnabled,
+				options.serverName,
 			);
 			const transport = new ModernSdkBridge(
 				new ModernHttpTransport({
 					url: spec.url,
-					fetch: modernHttpFetch(spec, signal, false),
+					fetch: modernHttpFetch(spec, signal),
 					clientInfo,
 					clientCapabilities: {},
 					protocolVersion: outcome.version,

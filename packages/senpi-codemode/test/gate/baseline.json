@@ -6667,6 +6667,8 @@
       "test/py-kernel-child-lifecycle.test.ts/PythonKernel retires cell subprocesses on close kills a Popen child left running by a cell when the kernel closes": "passed",
       "test/py-kernel-child-lifecycle.test.ts/PythonKernel retires cell subprocesses on close kills the kernel and its child when the host dies while a cell is blocked": "passed",
       "test/py-kernel-child-lifecycle.test.ts/PythonKernel retires cell subprocesses on close leaves no driver, kernel or child behind when the process that started the driver dies": "passed",
+      "test/py-kernel-child-reap.test.ts/the Python kernel reaps children whose Popen handle the cell discarded (senpi#7246) collects a discarded child that exits while the kernel is idle": "passed",
+      "test/py-kernel-child-reap.test.ts/the Python kernel reaps children whose Popen handle the cell discarded (senpi#7246) leaves a handle the cell still holds to report its own exit status": "passed",
       "test/py-kernel-global-names.test.ts/a Python result names the user globals defined so far (senpi#3612) lists what cells defined, never the prelude's own helpers": "passed",
       "test/py-kernel-global-names.test.ts/a Python result names the user globals defined so far (senpi#3612) caps the names it lists but still counts every global": "passed",
       "test/py-kernel-host-cell.test.ts/Given a host-executed entry in the Python kernel's queue When it reaches the front, then it runs on the host in FIFO order and the interpreter receives no run frame for it": "passed",

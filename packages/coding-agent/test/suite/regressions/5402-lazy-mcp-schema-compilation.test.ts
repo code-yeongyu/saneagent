@@ -110,7 +110,7 @@ describe("lazy modern MCP schema compilation", () => {
 	it("refuses invalid cached input and output schemas on use without dispatching or losing valid siblings", async () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const root = makeRoot("invalid-schema-cache", roots);
-		const { connection, script } = await connect(
+		const { connection, script, logger } = await connect(
 			[{ content: [{ type: "text", text: "valid sibling" }] }],
 			false,
 			false,
@@ -145,10 +145,14 @@ describe("lazy modern MCP schema compilation", () => {
 			cause: expect.objectContaining({ code: "MCP_SCHEMA_INVALID" }),
 		});
 		expect(script.requests).toEqual([]);
-		for (const name of ["invalid-input", "invalid-output"]) {
-			expect(warn).toHaveBeenCalledWith(expect.stringContaining(name));
-		}
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("MCP_SCHEMA_INVALID"));
+		// MCP conformance D-40 / X-8: a refused tool is reported once through the server log and status, not the console.
+		expect(warn).not.toHaveBeenCalled();
+		expect([...connection.skippedTools]).toEqual([
+			["invalid-input", "MCP_SCHEMA_INVALID"],
+			["invalid-output", "MCP_SCHEMA_INVALID"],
+		]);
+		for (const name of ["invalid-input", "invalid-output"])
+			expect(logger.getRingBuffer().filter((line) => line.includes(name))).toHaveLength(1);
 		await expect(executeMcpCatalogEntry(valid, {}, undefined, undefined)).resolves.toMatchObject({
 			content: [{ type: "text", text: "valid sibling" }],
 		});
