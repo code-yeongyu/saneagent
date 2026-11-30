@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-	POSIX_IDENTITY_READ_TIMEOUT_MS,
 	parseDaemonPidFile,
 	processMatchesPidFile,
 	readProcessIdentity,
@@ -56,7 +55,6 @@ describe("process identity", () => {
 				process.env.PATH = path;
 			}
 		},
-		POSIX_IDENTITY_READ_TIMEOUT_MS + 10_000,
 	);
 
 	it("retries transient process identity errors while waiting for startup", async () => {
