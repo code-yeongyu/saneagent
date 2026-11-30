@@ -22,6 +22,7 @@ import { openSessionFolder } from "./open-session-folder.ts";
 import { forkForOpen } from "./session-router-open-fork.ts";
 import { invalidSpawnedBy, validatedOpenProfile } from "./session-router-open-profile.ts";
 import { holdOpenConnection, type OpenReplyAs, ownOpen, publishOpen, replyOpen } from "./session-router-open-result.ts";
+import { sweepDrain } from "./session-router-occupancy.ts";
 import { withParkedChoices } from "./session-router-parked-choices.ts";
 import { syncRetainedRecord } from "./session-router-residency.ts";
 import { declareTelemetry } from "./session-router-telemetry.ts";
@@ -114,6 +115,8 @@ export async function open(
 	const chosen = options?.defaults === false ? requested : await withParkedChoices(host, requested);
 	const asked = validatedOpenProfile(host, chosen, options);
 	if ("type" in asked) return asked;
+	// A conditional drain admits nothing more (senpi#6819), a fork included: refused before any fork file is written.
+	if (host.conditionalDrain) return error(chosen.id, "open_session", "host_draining");
 	// A fork (omo#13031) is written before the open and then opened by its file; a refused fork opens nothing.
 	const forked = await forkForOpen(host, chosen);
 	if (forked !== undefined && "type" in forked) return forked;
@@ -123,6 +126,8 @@ export async function open(
 		await forked?.discard();
 		return validated;
 	}
+	// An ordinary drain still routes opens to the next generation (senpi#7098).
+	host.opensInFlight++;
 	let opened: OpenRpcSession | undefined;
 	let retirement: Awaited<ReturnType<typeof admitRetirement>>;
 	const timer = startOpenTimer(`host-open:${command.id ?? "-"}`);
@@ -294,6 +299,8 @@ export async function open(
 		}
 		return error(command.id, "open_session", code(cause), detail(cause));
 	} finally {
+		host.opensInFlight--;
 		await retirement?.release();
+		if (host.draining) void sweepDrain(host);
 	}
 }

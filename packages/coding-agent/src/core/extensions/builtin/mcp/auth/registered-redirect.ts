@@ -2,9 +2,9 @@ import type { McpClientRegistration, McpStoredAuth } from "./token-store.ts";
 
 // A dynamic client registration is bound to the `redirect_uris` it was made with, and exact-matching
 // authorization servers reject an authorize request whose `redirect_uri` the client never registered
-// ("Mismatching Redirect URL"). Background connects register the `127.0.0.1:0` placeholder and every
-// `/mcp auth` binds a new loopback port, so a flow that sends an authorize request may only reuse a stored
-// registration that names its own redirect URI (senpi#6327).
+// ("Mismatching Redirect URL"). Every `/mcp auth` binds a new loopback port (background connects never register,
+// audit D-11), so a flow that sends an authorize request may only reuse a stored registration that names its own
+// redirect URI (senpi#6327).
 //
 // A new registration made by such a flow is staged in `pendingClientInfo`: the signed-in client and its refresh
 // token keep serving background refreshes until the flow's code exchange succeeds, so an abandoned sign-in

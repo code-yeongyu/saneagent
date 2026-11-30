@@ -1,9 +1,9 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "d67c96faa000f4ccc3a23e742afa4cdbc121423f4df2593e965bd09e6499370f",
+	"methodClassesDigest": "aa5c4e83ad0b4047e506ebb0eb9d9e19ff0be9ef6a68ab8d9736263a9bbe2113",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
-	"methodCount": 139,
+	"methodCount": 140,
 	"methods": [
 		{
 			"method": "abort",
@@ -283,6 +283,16 @@
 			"connectionLocal": true,
 			"sample": {
 				"type": "detach_connection"
+			}
+		},
+		{
+			"method": "drain_if_idle",
+			"class": "connection_local",
+			"sampleClass": "connection_local",
+			"connectionLocal": true,
+			"sample": {
+				"type": "drain_if_idle",
+				"instanceId": "00000000-0000-7000-8000-000000000000"
 			}
 		},
 		{
@@ -829,7 +839,7 @@
 		{
 			"method": "open_session",
 			"class": "dynamic",
-			"dynamicVersion": 3,
+			"dynamicVersion": 2,
 			"sampleClass": "thread",
 			"connectionLocal": false,
 			"sample": {
