@@ -11,8 +11,8 @@ import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { claudeCliLinkedOwnerDir } from "./claude-cli-linked-owner.ts";
 
 const LINKED_SIGN_IN_EXPIRED_ERROR =
-	"authentication_failed: claude_sign_in_required: the Claude sign-in this agent shares has expired; " +
-	"open OmO on this computer once to renew it";
+	"authentication_failed: claude_sign_in_required: The Claude sign-in Dori shares on this computer has expired. " +
+	"Open OmO here and send it one message to renew it, or sign in again.";
 
 export type PreparedClaudeCliSlot = {
 	env: Record<string, string | undefined>;

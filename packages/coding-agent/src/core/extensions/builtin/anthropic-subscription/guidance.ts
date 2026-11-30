@@ -189,7 +189,7 @@ export function claudeCodeVersionFloorGuidance(text: string, ran?: ClaudeCodeRun
  */
 export function ownerSignInGuidance(classification: SdkErrorClassification): string | undefined {
 	if (classification.kind === "login_unreadable") {
-		return "claude_linked_sign_in_missing: no Claude sign-in was found for your omo account on this Mac; sign in to Claude for this Dori";
+		return "claude_linked_sign_in_missing: There's no Claude sign-in on this computer for Dori to use. Sign in to Claude, here or in OmO.";
 	}
 	if (classification.signInRequired === "login_expired") {
 		return "claude_linked_sign_in_expired: your Claude sign-in on this Mac has expired and could not be renewed; open omo and send one message, or sign in to Claude for this Dori";
