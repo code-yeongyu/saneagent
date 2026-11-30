@@ -54,7 +54,7 @@ export interface PathIdentityResolver {
 	readonly listenerCount: number;
 	/** Spawn the worker now (it is otherwise started by the first request). */
 	start(): void;
-	/** Set once a worker failed to START (never from a stall): path rules then match by spelling only. */
+	/** Set once a worker failed to START (never from a stall): path rules then fail closed (unavailable-identity.ts). */
 	readonly unavailable: string | undefined;
 	readonly leaked: number;
 	readonly snapshot: MountSnapshot | undefined;
@@ -145,7 +145,9 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 				clearTimeout(entry.timer);
 				entry.reject(new ResolverUnavailableError(detail));
 			}
-			fatal(`the path identity worker could not start (${detail}); path rules match by spelling only until restart`);
+			fatal(
+				`the path identity worker could not start (${detail}); path rules now fail closed: a path reaching a deny or ask rule through a link is refused until restart`,
+			);
 			emit("process", "unavailable");
 		},
 	});
