@@ -9564,6 +9564,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/session-router-open-fork.ts#OUTSIDE_FOLDER": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/session-worker-data.ts#sessionWorkerDataRegistry": {
 			"class": "realm-global-functional",
 			"reason": "session-worker data provider registry backed by a writable globalThis slot, already one per realm; holds no A1-A3 asset (design 2.2)"
