@@ -4771,6 +4771,10 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/elicitation-url-required.ts#consents": {
+			"class": "per-copy-safe",
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/errors.ts#RETRIABLE_NUMERIC_CODES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
@@ -4894,6 +4898,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/tools.ts#modernToolSchema": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/modern/url-elicitation.ts#LOOPBACK_HOSTS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/notification-schemas.ts#LoggingMessageNotificationSchema": {
 			"class": "constant",

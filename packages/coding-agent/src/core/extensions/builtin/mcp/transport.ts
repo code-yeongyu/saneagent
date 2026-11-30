@@ -163,6 +163,7 @@ function createConnection(
 							logger: options.logger,
 							logLevel,
 							onStart: captureRootPid,
+							serverName: options.serverName,
 							sink: asyncErrorSink,
 							spec: current,
 						},
