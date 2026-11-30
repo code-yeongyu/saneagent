@@ -1,3 +1,24 @@
+## 2026-11-30 - Hotfix release mode in the release scripts (senpi#7839)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-cli-args.mjs`: `--hotfix-base <tag> --hotfix-picks <pr>=<sha>,...` builds the hotfix tree before stamping, skips main's branch, CI-evidence and platform checks, and pushes only `hotfix/v<version>` and the tag.
+- `scripts/release-preflight.mjs`: `--hotfix-prs`/`--hotfix-base` admit the hotfix (base published, each PR merged into main with its merge commit on main) and output `hotfix_base`/`hotfix_picks`.
+- `scripts/release-hotfix.mjs`, `scripts/release-hotfix-run.mjs`: admission, the base-tag-plus-picks tree with the release tooling taken from the dispatch commit, the gitleaks scan of the delta, the run record.
+- `scripts/hotfix-release.mjs`: the one command agents run; it checks locally and dispatches the workflow.
+
+### Why
+
+- See the `.github/changes.md` entry of senpi#7839.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the evidence and push section of `release.mjs` `main()`; `runPreflight` in `release-preflight.mjs`.
+
 ## 2026-11-29 - Packed and compiled checks for the global default extensions (senpi#7782)
 
 ### What changed

@@ -72,6 +72,8 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		isCompacting: session.isCompacting,
 		retryAttempt: session.retryAttempt,
 		...(session.retryWait === undefined ? {} : { retryWait: session.retryWait }),
+		// Read live: the interactive settings handler reassigns it mid-session.
+		streamStartTimeoutMs: session.agent.streamStartTimeoutMs ?? 0,
 		isBashRunning: session.isBashRunning,
 		steeringMode: session.steeringMode,
 		followUpMode: session.followUpMode,

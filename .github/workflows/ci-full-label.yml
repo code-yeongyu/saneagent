@@ -15,8 +15,10 @@ permissions:
   pull-requests: read
 
 jobs:
+  # Every pull request runs ci.yml's light checks, so the required "ci / Check and test" always reports (senpi#7904);
+  # the label adds only its macOS/Windows legs (platform-scope reads it). Adding any other label never restarts it.
   ci:
-    if: contains(github.event.pull_request.labels.*.name, 'run-full-ci') && (github.event.action != 'labeled' || github.event.label.name == 'run-full-ci')
+    if: github.event.action != 'labeled' || github.event.label.name == 'run-full-ci'
     uses: ./.github/workflows/ci.yml
 
   read-summary-binary-parity:

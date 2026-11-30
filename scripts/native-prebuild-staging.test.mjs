@@ -95,6 +95,14 @@ function mergeArtifacts(artifactDirs, destination) {
 	}
 }
 
+// The publish step runs scripts/copy-native-pty-prebuilds.mjs from the checkout, which reads the target table.
+function writeStagingScripts(checkout) {
+	mkdirSync(join(checkout, "scripts"), { recursive: true });
+	for (const script of ["copy-native-pty-prebuilds.mjs", "native-prebuild-key.mjs", "native-prebuild-targets.json"]) {
+		cpSync(join(repoRoot, "scripts", script), join(checkout, "scripts", script));
+	}
+}
+
 function writePtyPackageFixture(packageDir) {
 	mkdirSync(join(packageDir, "dist"), { recursive: true });
 	mkdirSync(join(packageDir, "native"), { recursive: true });
@@ -137,9 +145,15 @@ describe("native prebuild staging (producer -> download -> pty package)", () => 
 			const checkout = join(root, "checkout");
 			const packageDir = join(checkout, "packages/pty");
 			writePtyPackageFixture(packageDir);
+			writeStagingScripts(checkout);
 			mergeArtifacts(artifactDirs, join(packageDir, ".native-prebuild-artifacts"));
 			const consumer = runBash(stepRunBlock(consumerWorkflow, "Stage PTY prebuilds into the pty package"), { cwd: checkout, env: {} });
-			assert.equal(consumer.status, 0, consumer.stderr);
+			// Only two rows were built, so the step stages them and fails on every other required target (senpi#7902).
+			assert.notEqual(consumer.status, 0);
+			for (const missing of ["darwin-x64", "linux-arm64", "win32-x64"]) {
+				assert.match(consumer.stderr, new RegExp(`missing CI-built native PTY prebuild for ${missing}:`));
+			}
+			assert.doesNotMatch(consumer.stderr, /win32-arm64/);
 
 			// Then: every target's PTY bytes sit at the loader-relative path and nothing else leaked in.
 			for (const target of targets) {
@@ -220,6 +234,7 @@ describe("release staging from reused prebuilds", () => {
 			const packageDir = join(checkout, "packages/pty");
 			writePtyPackageFixture(packageDir);
 			mkdirSync(join(checkout, "packages/coding-agent"), { recursive: true });
+			writeStagingScripts(checkout);
 			mergeArtifacts(artifactDirs, join(packageDir, ".native-prebuild-artifacts"));
 			for (const step of ["Stage PTY prebuilds into the pty package", "Stage the socket-secret bridge into the coding-agent package"]) {
 				const consumer = runBash(stepRunBlock(consumerWorkflow, step), { cwd: checkout, env: {} });

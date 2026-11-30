@@ -11,7 +11,8 @@ type LiteralDeclaration = Omit<McpServerDeclaration, "args" | "env" | "headers">
 export function normalizeServer(server: LiteralDeclaration): McpServerConfig;
 export function normalizeServer(server: NonNullable<RawConfig["mcpServers"]>[string]): McpServerDeclaredConfig;
 export function normalizeServer(server: NonNullable<RawConfig["mcpServers"]>[string]): McpServerDeclaredConfig {
-	const type = server.type ?? (server.url ? "http" : "stdio");
+	// `sse` entries never reach here: the loader resolves them to state "invalid" (X-7).
+	const type = server.type === "sse" || server.type === undefined ? (server.url ? "http" : "stdio") : server.type;
 	return {
 		args: server.args ?? [],
 		connectTimeoutMs: server.connectTimeoutMs ?? 15_000,
@@ -22,7 +23,7 @@ export function normalizeServer(server: NonNullable<RawConfig["mcpServers"]>[str
 		logLevel: server.logLevel ?? "info",
 		requestTimeoutMs: server.requestTimeoutMs ?? 30_000,
 		startupTimeoutMs: server.startupTimeoutMs ?? MCP_STARTUP_RACE_MS,
-		type,
 		...server,
+		type,
 	};
 }

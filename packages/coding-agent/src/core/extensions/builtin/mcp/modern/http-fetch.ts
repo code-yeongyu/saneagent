@@ -2,6 +2,7 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { respondToAuthChallenge } from "../auth/challenge.ts";
+import { clientCredentialsGrant } from "../auth/oauth.ts";
 import { refreshManagerFor } from "../auth/oauth-refresh.ts";
 import type { McpHttpTransportSpec } from "../transport-sdk.ts";
 import { McpMrtrError } from "./errors.ts";
@@ -66,6 +67,8 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal)
 			replayable: shape.replayable,
 			operation: shape.operation,
 			rejectedAccessToken: first.tokens?.access_token,
+			// A client_credentials server re-runs its grant with the step-up scope instead of asking for a sign-in (D-06).
+			regrant: provider.clientCredentials ? () => clientCredentialsGrant(provider) : undefined,
 		});
 		if (outcome === "not-auth") return response;
 		await response.body?.cancel();

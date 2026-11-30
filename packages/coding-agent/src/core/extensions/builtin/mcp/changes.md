@@ -1,3 +1,167 @@
+## 2026-11-30 - MCP tools, resources, prompts and lists follow the spec (MCP conformance batch G, D-39..D-49, senpi#7860)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/schema-compat.ts`: `structuredContent` is appended as text only when no text block already parses to a deep-equal value (skipped above 1 MB) (D-39). Legacy tool schemas keep local and recursive `$ref`s, their `$defs` and top-level `additionalProperties`; an external or dangling `$ref` throws `MCP_SCHEMA_UNRESOLVED_REF` instead of becoming a permissive empty object (`legacyToolSchemaProblem`) (D-41).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts`: `compileModernSchema` selects Ajv2020, Ajv2019 or classic Ajv (draft-07, draft-06 via the bundled meta-schema) from `$schema`; any other dialect is `MCP_SCHEMA_UNSUPPORTED_DIALECT`. The validator cache key includes the dialect. `hasSupportedModernToolSchemas` and its `console.warn` are replaced by `modernToolSchemaProblem` (D-40).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/catalog.ts`, `connection.ts`, `service-snapshot.ts`, `service-types.ts`, `status.ts`, `modern/tools.ts`, `catalog-cache.ts`: one per-tool gate (`offerableTools`) for both eras decides which tools are offered; `ServerConnection.reportSkippedTools` writes each newly skipped tool once to the server's MCP log, and `McpServerSnapshot.skippedTools` / the `/mcp` status row (`skipped=`) list them (X-8). `listModernTools` and the cache reader no longer filter.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/naming.ts`, `expose/register.ts`, `service.ts`, `notifications.ts`: names over 64 characters become the first 55 characters + `_` + 8 hex of sha256(server NUL tool); names that fit are unchanged; a step-4 postcondition (`assertMcpToolNames`) throws on an invalid or duplicate name. Legacy `...` names map to the new name for session-history rehydration and get a removed-tool hint naming the new tool (D-42). Migration code (`legacyMcpToolName`, `legacyEllipsize`, `buildMcpToolNameAliases`, `mapMcpLegacyToolNames`, the removed-tool-hint registration, `permission-system/tool-name-aliases.ts`) is deleted two releases after this ships (dated 2026-11-30).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/pagination.ts`, `modern/subscriptions.ts`: only an absent or `null` `nextCursor` ends a list; `""` is followed, and the duplicate-cursor guard stops a server that repeats it (D-44).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/subscriptions.ts`: a graceful end of `subscriptions/listen` (final response or server cancellation) schedules a reopen with the same backoff as an abrupt end, unless the connection is closing (D-43).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts`, `connection.ts`, `startup-race.ts`, `shared-connection.ts`, `modern/subscriptions.ts`: no resource subscription at connect; a successful read or `@mcp:` mention adds the URI to a bounded (100, least recently read evicted) interest set; `notifications/resources/updated` marks that resource changed instead of re-listing tools, prompts and resources (D-46).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/catalog-cache.ts`, `notifications.ts`, `service.ts`, `index.ts`, `resources.ts`, `prompts.ts`: `ttlMs`, `cacheScope` and `receivedAt` are recorded per list kind (`listCacheHints`); an access past the TTL (turn start, `mcp_list_resources`, prompt command listing) schedules one refresh through the list-changed path; no timer polls (D-45).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/prompts.ts`: non-text prompt content renders as text (embedded resource text, `name: uri` links, size placeholders for binary/image/audio) (D-47); prompt commands take inline arguments and complete them through the new `completion.ts` `completeMcpArgument` when the server declares `completions` (D-48).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/logging.ts`, `connection.ts`: legacy connections send `logging/setLevel` with the configured level once per connect when the server declares `logging` (D-49).
+
+### Why
+
+- MCP conformance audit batch G (`/tmp/mcp-conformance/SPEC.md` section 9): duplicated structured results, dropped draft-07 tools, flattened recursive schemas, tool names providers reject, list changes lost after a graceful stream end, lists cut at an empty cursor, TTL ignored, a subscribe per listed resource, raw JSON prompts, no argument completion, and a log level the server never heard.
+
+### Why an extension could not handle it
+
+- These are the builtin MCP client's own protocol, catalog and exposure paths.
+
+### Expected merge conflict zones
+
+- MEDIUM: `connection.ts` post-connect hooks; `service.ts` rehydration and `#wireListChanged`; `resources.ts` (batch I adds a template tool after this).
+- LOW: `catalog.ts`, `modern/tool-schema.ts`, `modern/subscriptions.ts`, `expose/naming.ts`, `expose/register.ts`, `prompts.ts`, `logging.ts`.
+
+## 2026-11-30 - OAuth refresh and callback robustness: MCP conformance batch C (senpi#7859)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-refresh.ts`: a token is stale a tenth of its lifetime before expiry (at most 60 s; 30 s for records without `obtainedAt`), read through an injectable `now`. `refresh({ rejectedTokenFingerprint })` refreshes after a 401 under the token-store lock and returns the stored token instead when another holder already replaced the rejected one; an `invalid_grant` that lost a race re-reads the store and uses the grant stored meanwhile. Token-endpoint failures are classified by their OAuth error code: `invalid_grant`/`invalid_token` drop the grant's tokens and keep the client registration and discovery; `invalid_client`/`unauthorized_client` also drop the registration; any other OAuth error is a terminal `needs_auth` that keeps the record and carries the code and bounded description; only `temporarily_unavailable`, `server_error`, `slow_down` and failures without an OAuth answer (network, timeout, non-OAuth HTTP error) are retried as transient. The message-text digit matching is gone.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/challenge.ts`: `respondToAuthChallenge` takes `rejectedAccessToken` (the token the refused request carried), hands its fingerprint to `refresh()` and compares against it; `challengeAwareFetch(fetch, provider)` answers a 401 through `respondToAuthChallenge` and resends once with the refreshed token.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/context.ts`, `transport-sdk.ts`: the legacy Streamable HTTP transport gets a sign-in view without the refresh token (`withoutRefreshToken`), so the SDK's `auth()` cannot refresh outside the lock, and `challengeAwareFetch` as its fetch; one `refreshManagerFor(provider)` per provider.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-errors.ts`: `classifyTokenEndpointFailure`, the `authorization_denied` kind, `oauthError`/`oauthErrorDescription` fields on `OAuthFlowError`, and the shared `boundedOAuthText`/`describeOAuthError` helpers.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-fetch.ts`: every authorization-server request, body included, is bounded to 15 s with a `safeTimer`-driven abort combined with the caller's signal.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-grant.ts`, `auth/token-store.ts`: token responses with `expires_in` store `obtainedAt`; `withoutGrantTokens` is the one definition of a spent grant; the record may carry the persisted `authorizationFlow`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: `consumeState` spends the expected state only on a match; `saveCodeVerifier` records the flow (issuer, authorization server, metadata, `iss` support, resource, client, redirect URI) with the verifier, persisted in the same write for flows that persist their verifier; `invalidateCredentials("verifier")` drops both.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth.ts`: the RFC 9207 check and the code exchange use only the flow record; a finished exchange spends it; the paste path checks state, then `iss`, then `error`, then `code`, and reports a refusal as `authorization_denied` with the server's error and description.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/callback.ts`, `auth/commands-auth.ts`: the loopback callback answers a missing or unknown state with 400 and keeps waiting; a matching answer with `error` is checked against the flow's issuer first, then rejects as `authorization_denied`; a matching answer with neither code nor error rejects as malformed.
+
+### Why
+
+- MCP conformance audit batch C (D-17..D-22) and its SPEC: concurrent holders of one sign-in burned rotating refresh tokens and signed the user out; a 5-minute leeway refreshed short-lived tokens on every call; refusals were classified so that a spent grant also deleted the registered client and permanent refusals were retried forever; an unresponsive authorization server could hold the cross-process lock without bound; any stray hit on the callback port ended the sign-in as a state mismatch and a refusal never showed the server's reason; the expected issuer and token endpoint were read from the shared store when the answer arrived (spec 2026-07-28 Authorization Response Validation requires the per-request record).
+
+### Why an extension could not handle it
+
+- These are the built-in MCP client's own OAuth modules; the behaviour lives in the refresh manager, the token store record, the provider and the callback listener, which no extension API reaches.
+
+### Expected merge conflict zones
+
+- MEDIUM: `auth/oauth-refresh.ts` (`#refreshLocked`, the catch block) and `auth/oauth.ts` (`finishAuthorization`, `assertAuthorizationResponseIssuer`, `parseRedirect`) also change in batch A.
+- MEDIUM: `auth/challenge.ts` (`respondToAuthChallenge`, `challengeAwareFetch`, extended by batch A) and `transport-sdk.ts` (`materializeHttp`, also changed by batches E and H).
+- LOW: `auth/oauth-provider.ts` (`consumeState`, `saveCodeVerifier`, `invalidateCredentials`), `auth/callback.ts` (`#handle`; batch B changes host/path).
+
+## 2026-11-30 - Modern-era (2026-07-28) conformance: liveness, discovery identity, error surface, Mcp-Param headers (senpi#7852)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/liveness.ts` (new): `probeMcpLiveness`, the one liveness probe: `ping` on legacy connections, `server/discover` on modern ones, where any JSON-RPC answer proves the server alive.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/health.ts`: the pre-call staleness probe is skipped for a connected modern client; the legacy probe goes through `probeMcpLiveness`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/idle.ts`: the keep-alive tick probes through `probeMcpLiveness`; `ping` is never sent to a modern server.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/era.ts` and `packages/coding-agent/src/core/extensions/builtin/mcp/modern/sdk-bridge.ts`: a discover result may omit `_meta` / `serverInfo` (a present but malformed one is still rejected); the SDK's local initialize result then carries an empty identity, never the configured server name.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/diagnostics.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/modern/transport.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/modern/stdio-probe.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts` and `packages/coding-agent/src/core/extensions/builtin/mcp/modern/errors.ts`: each request is tagged `open` or `private` (its operation has sent `inputResponses`). An open operation's JSON-RPC error becomes `MCP_MRTR_SERVER_ERROR` with `remoteCode` and a bounded, printable, redacted `remoteMessage`; progress text passes (200 characters). HTTP failures carry `httpStatus` (and, when open, up to 500 characters of a `text/*` body). `error.data` is never surfaced. A private operation keeps today's code-only errors and dropped progress and log text. This amends the 2026-10-25 #4207 entry: "suppress raw modern diagnostics" becomes "suppress server text in operations that carried a private answer".
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/header-mismatch.ts` (new), `packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts` and `packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts`: on an HTTP modern connection, a `tools/call` answered with HeaderMismatch (-32020) before any input round lists tools again (all pages) through the same transport and resends once with a new request id; a tool no longer offered fails with `MCP_MRTR_TOOL_UNAVAILABLE` and is announced to the catalog as a list change.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/parameter-headers.ts`: a `null` header-mirrored argument omits its `Mcp-Param-*` header instead of failing the call locally.
+
+### Why
+
+- 2026-07-28 removed `ping` and a modern server answers it 404/-32601, so every call after 30 s of quiet degraded the connection and tore it down to reconnect, cancelling parallel calls.
+- `serverInfo` is a server-side SHOULD; a conforming modern server that omitted it could not connect at all.
+- A modern server's "Unknown tool" or "missing argument" reached the model as a bare number, which blocks the self-correction the spec asks clients to enable. Server text can only echo a private answer in an operation that sent one, so the suppression is scoped to such operations.
+- The 2026-07-28 transport spec requires a `null` parameter value to omit its header, and says a client should re-list tools and retry on HeaderMismatch.
+
+### Why an extension could not handle it
+
+- The liveness probe, era discovery, transport delivery and the MRTR request adapter run inside the builtin MCP client before any extension callback sees a result.
+
+### Expected merge conflict zones
+
+- MEDIUM: `packages/coding-agent/src/core/extensions/builtin/mcp/modern/request.ts` (catch block and round loop; batches G and H touch other hunks) and `packages/coding-agent/src/core/extensions/builtin/mcp/health.ts` (batch E builds its failure policy on the probe call).
+- LOW: `packages/coding-agent/src/core/extensions/builtin/mcp/modern/transport.ts` delivery path and `packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts` HTTP branch.
+
+## 2026-11-30 - OAuth challenge, discovery and scope seams for MCP conformance batch A (senpi#7851)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/challenge.ts` (new): `parseMcpAuthChallenge`, `McpChallengeLedger` (last 401/403 challenge in memory, `stepUpScope` persisted, one step-up offer per operation per 10 minutes) and `respondToAuthChallenge`, the one place that decides what a 401/403 answer means.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/discovery.ts` (new): `discoverMcpAuthorization`, protected resource metadata lookup in spec order (challenge URL, path-inserted well-known, root) with a typed `found` / `absent` result; an unreachable metadata URL (network, 408, 429, 5xx) is a retriable `transient` failure.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/scope.ts` (new): `selectAuthorizationScope` (step-up union, challenge scope, `scopes_supported`, otherwise none) and `scopeUnion`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: holds the challenge ledger (`challenges`, `recordChallenge`, `lastChallenge`).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-errors.ts`: kinds `insufficient_scope` (terminal) and `step_up_exhausted`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/token-store.ts`: optional `stepUpScope` on the stored record.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts`: `loadMcpSdkResourceDiscovery` (metadata schema, RFC 8707 resource rules, origin-bound fetch) behind the lazy boundary.
+
+### Why
+
+- MCP conformance SPEC section 2 (X-1, X-2, X-4): SDK 1.32.1 `discoverOAuthServerInfo` swallows every lookup failure and nothing records the server's challenge, so sign-in, refresh and step-up each guessed. Batches A, B, C and D build on one copy of each seam.
+
+### Why an extension could not handle it
+
+- These are internals of the builtin MCP client's OAuth flow.
+
+### Expected merge conflict zones
+
+- LOW: new files; the provider constructor and the `OAuthFailureKind` union.
+
+## 2026-11-22 - MCP prompt commands follow the live prompt catalog (senpi#7249)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/prompts.ts`: `createMcpPromptCommandSync` registers prompt commands now and after every `onMcpRegistrationChanged`; a handler resolves its server and prompt by name from the live catalog when invoked, and reports a prompt the server no longer offers instead of calling it.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/prompts.ts`: which commands are already registered is tracked per registrar (one extension instance's `pi`, in a `WeakMap`) instead of a process-wide set or the shared service, so two runners on one shared service and a replacement runner after reload each get their own commands. `registerMcpPromptCommands` has one call shape, `(pi, servers, current?)`; `registeredMcpPromptCommands(pi)` exposes the live name/description map.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts`: the service-held prompt-command name set and `isMcpPromptCommandRegistered` / `markMcpPromptCommandRegistered` are removed; dedup lives with the registrar.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/prompt-autocomplete.ts` (new): an `AutocompleteProviderFactory` that adds this registrar's prompt commands missing from the TUI's autocomplete snapshot to `/` completions; it adds nothing the snapshot already lists, so stacking it is harmless. It keeps the snapshot's order, except that a prompt exactly matching the typed name goes first, so Enter on the first row never submits a longer command.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/index.ts`: attach registers through that helper; `session_start` stacks the autocomplete wrapper; `session_shutdown` and removal of the MCP extension dispose the sync.
+
+### Why
+
+- Prompt commands were registered once at attach. A prompt from a later catalog generation (startup race, `prompts/list_changed`) never became a command, and a registered command kept the arguments it was registered with.
+- The first fix deduplicated in a process-wide set (classic, shared service), so a second runner, or a new extension instance after reload, never received the commands. Interactive mode also snapshots extension commands when it builds its autocomplete, so a late prompt ran but was never suggested.
+
+### Why an extension could not handle it
+
+- The MCP builtin owns both the prompt catalog and the command registration; no other extension sees the catalog generations. The autocomplete fix uses the public `ctx.ui.addAutocompleteProvider` instead of changing interactive mode.
+
+### Expected merge conflict zones
+
+- LOW: the attach, `session_start` and two shutdown blocks in `mcp/index.ts`; `registerMcpPromptCommands` in `mcp/prompts.ts`; the prompt-command members removed from `McpService` in `mcp/service.ts`.
+
+## 2026-11-22 - Drain deferred MCP startup work on disposal (#3911)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts` detaches connections before waiting for startup work within the deferred-dispose deadline. `packages/coding-agent/src/core/extensions/builtin/mcp/startup-race.ts` tracks background connects even without a registrar.
+
+### Why
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts` cleared the tracker while a catalog write could still hold its lock. `packages/coding-agent/src/core/extensions/builtin/mcp/startup-race.ts` did not report deferred completion for unbound connects.
+
+### Why an extension could not handle it
+- The shutdown barrier in `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts` and startup continuation in `packages/coding-agent/src/core/extensions/builtin/mcp/startup-race.ts` are owned by the MCP service.
+
+### Expected merge conflict zones
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service.ts`: `dispose`; `packages/coding-agent/src/core/extensions/builtin/mcp/startup-race.ts`: `McpDeferredAttach` and `raceMcpStartupConnect`.
+
+## 2026-11-22 - Cached MCP tool schemas compile on first use (senpi#5402)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/tool-schema.ts`: one shared JSON Schema 2020-12 compiler per process, validators keyed by schema content and kept for the process (failures too); nested ids and anchors are cleared from the shared compiler after each compile.
+- `catalog-cache.ts` and `catalog.ts`: loading a cached catalog no longer compiles any tool schema; an invalid schema is refused when its tool is used, with the same warning, and its siblings keep working.
+
+### Why
+
+- A cached modern catalog of 170 tools compiled 340 validators synchronously at session attach, freezing input for about 1.8 s right after the first frame.
+
+### Why an extension could not handle it
+
+- The MCP builtin owns catalog loading and schema validation; the cost sat inside its own load path.
+
+### Expected merge conflict zones
+
+- LOW: `compileModernSchema` and the modern-tool filters in the catalog load path.
+
 ## 2026-11-30 - an OAuth sign-in redeems its code with its own verifier, client and callback port (senpi#7827)
 
 ### What changed
