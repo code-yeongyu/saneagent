@@ -1,6 +1,7 @@
 import { type FauxResponseStep, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { expect, it, vi } from "vitest";
 import { SESSION_CONTROL_DELIVERY_TYPE } from "../../../src/core/extensions/session-control-types.ts";
+import { ExternalCustodyRefused } from "../../../src/core/external-admission.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 import { admitExternalMessage } from "../../../src/modes/rpc/admit-external-message-command.ts";
 import { createHarness, getMessageText, type Harness } from "../harness.ts";
@@ -52,14 +53,14 @@ it("acknowledges committed custody when an entry subscriber throws", async () =>
 			throw new Error("subscriber failed after append");
 		}
 	});
-	const receipt = admitExternalMessage(h.session, command, peer);
+	const receipt = await admitExternalMessage(h.session, command, peer);
 	stop();
 	expect(notifications).toBe(1);
 	expect(receipt).toMatchObject({ ok: true, data: { kind: "queued" } });
-	expect(admitExternalMessage(h.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
+	expect(await admitExternalMessage(h.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
 	const restored = await reopen(h);
 	expect(restored.session.workObligations.active.filter((record) => record.external)).toHaveLength(1);
-	expect(admitExternalMessage(restored.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
+	expect(await admitExternalMessage(restored.session, command, peer)).toMatchObject({ data: { kind: "already_admitted" } });
 	restored.setResponses([fauxAssistantMessage("ready"), fauxAssistantMessage("received")]);
 	await restored.session.prompt("take queued work");
 	expect(await deliveredBriefs(restored)).toEqual([command.text]);
@@ -128,7 +129,7 @@ it.each(["start", "queue"] as const)(
 		const peer = { connectionOrigin: "local", origin: undefined } as const;
 		// The launch settles without ever writing or taking the message. Admission must still own the payload.
 		vi.spyOn(original.session, "sendCustomMessage").mockResolvedValue(undefined);
-		expect(admitExternalMessage(original.session, command, peer)).toMatchObject({
+		expect(await admitExternalMessage(original.session, command, peer)).toMatchObject({
 			ok: true,
 			data: { kind: whenIdle === "start" ? "started" : "queued" },
 		});
@@ -150,7 +151,7 @@ it.each(["start", "queue"] as const)(
 		}
 		await reopened.session.waitForIdle();
 		expect(requests.flat()).toHaveLength(1);
-		expect(admitExternalMessage(reopened.session, command, peer)).toMatchObject({
+		expect(await admitExternalMessage(reopened.session, command, peer)).toMatchObject({
 			ok: true,
 			data: { kind: "already_admitted" },
 		});
@@ -179,14 +180,16 @@ it("refuses a delivery whose custody write races the initial header, then accept
 		text: "retry me",
 		deliverAs: "followUp",
 	} as const;
+	// The command reads the transcript before it admits, so the race is driven at the admission it calls.
 	const writing = h.sessionManager.persistHeaderNow();
-	const refused = admitExternalMessage(h.session, command, peer);
+	expect(() =>
+		h.session.externalAdmission.admit({ delivery_id: "rpc:local/retry", text: command.text, deliverAs: "followUp" }),
+	).toThrow(ExternalCustodyRefused);
 	await writing;
-	expect(refused).toMatchObject({ ok: false, refusal: { errorCode: "delivery_not_persisted" } });
 	expect(h.session.externalAdmission.list().pending).toEqual([]);
 	h.setResponses([fauxAssistantMessage("received")]);
 	const idle = nextEvent(h, "agent_idle");
-	expect(admitExternalMessage(h.session, command, peer)).toMatchObject({ ok: true, data: { kind: "started" } });
+	expect(await admitExternalMessage(h.session, command, peer)).toMatchObject({ ok: true, data: { kind: "started" } });
 	await idle;
 	expect(h.session.externalAdmission.list().emitted).toEqual(["rpc:local/retry"]);
 });
@@ -194,7 +197,7 @@ it("refuses a delivery whose custody write races the initial header, then accept
 it("does not promise custody for a session that has no storage", async () => {
 	const h = await createHarness();
 	expect(
-		admitExternalMessage(
+		await admitExternalMessage(
 			h.session,
 			{
 				type: "admit_external_message",
