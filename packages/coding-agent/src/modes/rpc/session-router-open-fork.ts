@@ -32,39 +32,80 @@ export interface ForkedOpen {
 	discard(): Promise<void>;
 }
 
+/** The source a fork reads: its real path inside this host's session folder, and the file it was when checked. */
 interface ForkSource {
 	readonly path: string;
 	readonly cwd: string | undefined;
+	readonly identity: FileIdentity;
 }
+
+interface FileIdentity {
+	readonly dev: number;
+	readonly ino: number;
+}
+
+type Refusal = { readonly refused: string; readonly detail?: string };
+
+const OUTSIDE_FOLDER: Refusal = {
+	refused: FORK_SOURCE_NOT_LOCAL,
+	detail: "the session file is outside this host's session folder",
+};
 
 async function forkSource(
 	host: RouterContext,
 	forkFrom: string,
 	agentDir: string | undefined,
-): Promise<ForkSource | { readonly refused: string; readonly detail?: string }> {
+): Promise<ForkSource | Refusal> {
 	if (agentDir === undefined) return { refused: FORK_SOURCE_NOT_LOCAL, detail: "this host keeps no session folder" };
 	if (isAbsolute(forkFrom)) {
 		if ((await stat(forkFrom).catch(() => undefined))?.isFile() !== true)
 			return { refused: FORK_SOURCE_NOT_FOUND, detail: "no session file at this path" };
-		if (!(await insideSessionFolder(forkFrom, agentDir)))
-			return { refused: FORK_SOURCE_NOT_LOCAL, detail: "the path is outside this host's session folder" };
-		return { path: forkFrom, cwd: await readHeaderCwd(forkFrom) };
+		return await confined(forkFrom, agentDir, await readHeaderCwd(forkFrom));
 	}
 	const found = await findSessionFile({ agentDir, durableSessionId: forkFrom, hosted: host.registry.list() });
 	if ("unknown" in found) return { refused: FORK_SOURCE_NOT_LOCAL };
 	if ("ambiguous" in found) return { refused: FORK_SOURCE_NOT_FOUND, detail: "two session files carry this id" };
-	return { path: found.found.sessionPath, cwd: found.found.cwd === "" ? undefined : found.found.cwd };
+	// A session this host runs may have been opened from a file anywhere: an id is held to the same folder as a path.
+	return await confined(found.found.sessionPath, agentDir, found.found.cwd === "" ? undefined : found.found.cwd);
 }
 
-/** Whether `file`, symlinks resolved, lies under this host's `<agentDir>/sessions` folder. */
-async function insideSessionFolder(file: string, agentDir: string): Promise<boolean> {
+/**
+ * The real path of `file` (symlinks resolved) when it lies under this host's `<agentDir>/sessions` folder, with the
+ * identity of the file it names now; anything else is refused as not local.
+ */
+async function confined(file: string, agentDir: string, cwd: string | undefined): Promise<ForkSource | Refusal> {
 	const [resolved, root] = await Promise.all([
 		realpath(file).catch(() => undefined),
 		realpath(join(agentDir, "sessions")).catch(() => undefined),
 	]);
-	if (resolved === undefined || root === undefined) return false;
-	const within = relative(root, resolved);
-	return within !== "" && !within.startsWith(`..${sep}`) && within !== ".." && !isAbsolute(within);
+	if (resolved === undefined || root === undefined || !within(root, resolved)) return OUTSIDE_FOLDER;
+	const identity = await identityOf(resolved);
+	if (identity === undefined) return { refused: FORK_SOURCE_NOT_FOUND, detail: "no session file at this path" };
+	return { path: resolved, cwd, identity };
+}
+
+function within(root: string, path: string): boolean {
+	const inside = relative(root, path);
+	return inside !== "" && inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside);
+}
+
+async function identityOf(path: string): Promise<FileIdentity | undefined> {
+	const found = await stat(path).catch(() => undefined);
+	return found?.isFile() === true ? { dev: found.dev, ino: found.ino } : undefined;
+}
+
+/**
+ * Whether the file the fork read is still the one checked: the same real path, inside the folder, and the same file
+ * (device and inode), so a link or file swapped in between the check and the read is caught after the read.
+ */
+async function sameSource(source: ForkSource, agentDir: string): Promise<boolean> {
+	const again = await confined(source.path, agentDir, source.cwd);
+	return (
+		"path" in again &&
+		again.path === source.path &&
+		again.identity.dev === source.identity.dev &&
+		again.identity.ino === source.identity.ino
+	);
 }
 
 /**
@@ -114,6 +155,13 @@ export async function forkForOpen(
 	const file = forked.getSessionFile();
 	if (file === undefined)
 		return error(command.id, "open_session", FORK_SOURCE_NOT_FOUND, { forkFrom, detail: "the fork wrote no file" });
+	// The source was checked before it was read: a link or file swapped in between is caught here, and the copy dropped.
+	if (agentDir === undefined || !(await sameSource(source, agentDir))) {
+		await rm(file, { force: true });
+		return error(command.id, "open_session", OUTSIDE_FOLDER.refused, { forkFrom, detail: OUTSIDE_FOLDER.detail });
+	}
+	// A fork never carries the source's approval mode: only the mode this open names (or the host's default) applies.
+	forked.appendCustomEntry("permission_mode", { preset: null, source: "fork" }, { startupBookkeeping: true });
 	const { forkFrom: _forkFrom, ...open } = command;
 	return {
 		command: { ...open, sessionPath: file, cwd },

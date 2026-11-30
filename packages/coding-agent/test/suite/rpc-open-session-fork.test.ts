@@ -129,6 +129,36 @@ describe.each<[string, { readonly workers?: boolean }]>([
 		expect(await listedPaths()).toEqual(listed);
 	});
 
+	it("#given a source that recorded full-access #when open_session forks it #then the fork records no approval mode of its own, so the source's never reaches it", async () => {
+		const elevatedId = "0199f0d4-1303-7000-8000-0000000000e1";
+		const elevated = join(getDefaultSessionDir(host.cwd, agentDir), `2026-11-19T00-00-01-000Z_${elevatedId}.jsonl`);
+		const lines = [
+			{ type: "session", version: 3, id: elevatedId, timestamp: "2026-11-19T00:00:01.000Z", cwd: host.cwd },
+			message("e1", null, "elevated", 1),
+			{
+				type: "custom",
+				customType: "permission_mode",
+				data: { preset: "full-access", source: "client" },
+				id: "e2",
+				parentId: "e1",
+				timestamp: "2026-11-19T00:00:02.000Z",
+			},
+		];
+		writeFileSync(elevated, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+
+		const forked = await peer.send({ type: "open_session", forkFrom: elevatedId });
+
+		expect(forked).toMatchObject({ success: true });
+		const file = String((forked.data as Opened).state.sessionFile);
+		const modes = readFileSync(file, "utf8")
+			.trimEnd()
+			.split("\n")
+			.map((line) => JSON.parse(line) as { type?: string; customType?: string; data?: { preset?: unknown } })
+			.filter((entry) => entry.type === "custom" && entry.customType === "permission_mode")
+			.map((entry) => entry.data?.preset);
+		expect(modes.at(-1)).toBeNull();
+	});
+
 	it("#given a path with no session file #when open_session forks it #then fork_source_not_found and nothing is opened", async () => {
 		const missing = join(host.scratch, "nowhere", "gone.jsonl");
 		const listed = await listedPaths();
