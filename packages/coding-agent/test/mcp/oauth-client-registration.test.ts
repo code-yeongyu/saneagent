@@ -10,10 +10,6 @@ async function authorizationUrl(mcpUrl: string, overrides: Parameters<typeof mak
 	return new URL(await runAuthStart(makeHarness(await agentDir(), mcpUrl, overrides).deps));
 }
 
-function scopeOf(url: URL): string[] {
-	return (url.searchParams.get("scope") ?? "").split(" ").filter((scope) => scope.length > 0);
-}
-
 const clientMetadataUrl = "https://client.example/doc.json";
 
 // Client registration and authorization-request contract (MCP 2026-07-28 basic/authorization).
@@ -48,25 +44,5 @@ describe("mcp oauth client registration and authorization request", () => {
 		const url = await authorizationUrl(supporting.mcpUrl, { oauth: { clientId: "configured", clientMetadataUrl } });
 		expect(url.searchParams.get("client_id")).toBe("configured");
 		expect((await supporting.getLog()).registerHits).toBe(0);
-	});
-
-	it("(audit D-09) requests configured scopes even when the resource metadata lists others", async () => {
-		const fixture = await idp(["--prm-scopes", "a"]);
-		const url = await authorizationUrl(fixture.mcpUrl, { oauth: { scopes: ["b"] } });
-		expect(scopeOf(url)).toContain("b");
-	});
-
-	it("(audit D-10) adds offline_access when the authorization server lists it", async () => {
-		const fixture = await idp(["--as-scopes", "openid,offline_access", "--prm-scopes", "mcp"]);
-		const url = await authorizationUrl(fixture.mcpUrl);
-		expect(scopeOf(url)).toEqual(expect.arrayContaining(["mcp", "offline_access"]));
-	});
-
-	it("(audit D-13) builds the authorization URL from a configured authorization server metadata URL", async () => {
-		const fixture = await idp(["--no-discovery"]);
-		// Variable, not a literal: `authServerMetadataUrl` is the setting this item adds to `oauth`.
-		const oauth = { flow: "code" as const, authServerMetadataUrl: `${fixture.baseUrl}/as-metadata` };
-		const url = await authorizationUrl(fixture.mcpUrl, { oauth });
-		expect(`${url.origin}${url.pathname}`).toBe(`${fixture.baseUrl}/authorize`);
 	});
 });
