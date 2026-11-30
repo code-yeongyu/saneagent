@@ -8199,6 +8199,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/interactive/session-control-method-exclusions.ts#TUI_METHOD_CLASS_EXCLUSIONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/modes/interactive/session-control-rpc-commands.ts#TUI_RPC_COMMANDS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
