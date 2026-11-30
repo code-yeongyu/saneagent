@@ -164,6 +164,7 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 					service.setMcpElicitationUiProvider(() => (ctx.hasUI ? ctx.ui : undefined));
 					await (ownAttach ?? attach({ type: "session_start", reason: "startup" }, ctx));
 					service.bindMcpMrtrPresentation(pi, ctx.ui, ctx.sessionManager);
+					service.noteMcpTurnStart(pi);
 				}
 				const skills = preview ? [] : ((event.systemPromptOptions.skills ?? []) as readonly SkillLike[]);
 				if (skills.length > 0) {
