@@ -51,6 +51,7 @@ export class TerminalSession {
 	private readonly env: Readonly<Record<string, string | undefined>>;
 	private readonly runtimeVersions: import("./session-bun.ts").BunRuntimeVersions;
 	private readonly bunRuntime: import("./session-bun.ts").BunRuntime | undefined;
+	private readonly onTreeKillFallback: TerminalSessionDependencies["onTreeKillFallback"];
 	private readonly rawOutput: RawOutputTail;
 	private readonly dataHandlers = new Set<TerminalSessionDataHandler>();
 	private readonly exitHandlers = new Set<() => void>();
@@ -78,6 +79,7 @@ export class TerminalSession {
 		this.runtimeVersions =
 			dependencies.runtimeVersions ?? (process.versions as import("./session-bun.ts").BunRuntimeVersions);
 		this.bunRuntime = dependencies.bunRuntime;
+		this.onTreeKillFallback = dependencies.onTreeKillFallback;
 		this.rawOutput = new RawOutputTail(normalizeRawTailBytes(options.rawTailBytes));
 	}
 
@@ -242,17 +244,20 @@ export class TerminalSession {
 		const pid = this.pid;
 		if (process.platform === "win32" || pid === undefined) return this.kill(signal);
 		// Only an unsettled root is still unreaped, so only then does its pid still name the command's shell.
-		const snapshot = this.settledExit === null ? await snapshotDescendants(pid) : undefined;
+		const rootLive = this.settledExit === null;
+		const snapshot = rootLive ? await snapshotDescendants(pid) : undefined;
 		const result = this.kill(signal);
 		if (snapshot !== undefined) signalDescendants(snapshot, signal);
 		const earlier = this.signalledDescendants;
 		if (snapshot !== undefined) this.signalledDescendants = snapshot;
 		if (earlier !== undefined && earlier !== snapshot) await signalSurvivingDescendants(earlier, signal);
-		if (snapshot === undefined && this.settledExit === null)
+		if (rootLive && snapshot === undefined) {
+			this.onTreeKillFallback?.({ pid, signal });
 			return {
 				...result,
 				note: `${result.note} Descendant snapshot unavailable; signalled the process group only.`,
 			};
+		}
 		return result;
 	}
 
