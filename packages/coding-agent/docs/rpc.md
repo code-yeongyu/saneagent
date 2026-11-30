@@ -5143,7 +5143,21 @@ Quiesce and queue options (both optional, combinable with `effectId`):
 {"type": "response", "command": "abort", "success": true, "data": {"effectId": "stop-2", "state": "done", "effect": {"effectId": "stop-2", "kind": "abort", "state": "done", "durableSessionId": "session-id"}, "stopped": true, "idle": true, "cleared": 1}}
 ```
 
-The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
+- `keepQueued: true` (capability `abort_keep_queued`) ends the running turn exactly as a plain abort, but the input
+  queued behind it and not yet delivered to the model stays queued and starts the next turn by itself once the
+  session is idle, one turn as for any queued follow-up. Each such input keeps its `clientMessageId`: no re-send is
+  needed, its receipt never reads `aborted`, and it ends with the outcome of the turn that ran it. Input already
+  delivered into the aborted turn still ends `aborted`. Without a running turn, or while a Stop or run hold pauses
+  the session, the queue waits as after a plain abort. A crash before that turn starts restores the input as queued
+  on reopen, as for any queued input. `keepQueued` with `intent: "stop"` or `clearQueue: true` is refused with
+  `errorCode: "keep_queued_conflict"` and `errorData: { reason: "intent_stop" | "clear_queue" }`, and nothing is
+  aborted.
+
+```json
+{"type": "abort", "keepQueued": true}
+```
+
+The typed `RpcClient` sends these with `abort({ effectId, awaitIdle, clearQueue, graceMs, keepQueued })` and returns the answer; `abort()` with no options keeps the old fire-and-forget contract. `getEffectStatus(effectId, { sessionPath? })` reads a receipt.
 
 An aborted turn's `agent_end` carries `aborted: true`, `abortSource` and, when an RPC client aborted it,
 `abortedBy: { connectionId, effectId? }`; a `session_abort` caused by a client carries the same `abortedBy`. `interrupt` records its caller the same way. An abort that reached no turn is forgotten once it settles, and a new turn starts with none, so a later system or extension abort never inherits an old client's `abortedBy`.
@@ -5176,6 +5190,10 @@ names a job it could not stop with its `reason` (a session on the tool child und
 still running after TERM then KILL). An idle session, or a `turnId` naming another turn, answers both lists empty.
 A stopped session's exit notice does not start a turn: the model reads `Background terminal session <id> was stopped
 when turn <turnId> was interrupted` at its next turn. Without the field nothing but the turn stops, as before.
+
+`"keepQueued": true` keeps the input queued behind the interrupted turn for the next turn, exactly as on `abort`
+(capability `abort_keep_queued`). With `"intent": "stop"` it is refused with `keep_queued_conflict`: a person's Stop
+keeps its semantics.
 
 ```json
 {"type": "interrupt", "turnId": "3", "background": "stop"}
