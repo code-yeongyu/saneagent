@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { persistToolImage, toolMediaRoot } from "../../../src/modes/rpc/tool-media-store.ts";
 
 // senpi#2628: the first check cannot see a link introduced after mkdir.
-it("refuses to write a tool image through a symlink introduced after mkdir", () => {
+it("refuses to write a tool image through a symlink introduced after mkdir", async () => {
 	const fixture = mkdtempSync(join(tmpdir(), "senpi-media-mkdir-recheck-"));
 	try {
 		const scope = { sessionDir: join(fixture, "session"), durableSessionId: "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001" };
@@ -21,7 +21,7 @@ it("refuses to write a tool image through a symlink introduced after mkdir", () 
 			symlinkSync(outside, directory, "junction");
 		};
 
-		const outcome = persistToolImage(
+		const outcome = await persistToolImage(
 			scope,
 			ref,
 			{ data: "iVBORw0KGgo=", mimeType: "image/png" },

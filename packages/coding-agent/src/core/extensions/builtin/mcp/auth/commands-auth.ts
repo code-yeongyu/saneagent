@@ -4,6 +4,7 @@ import { openCallbackChannel } from "./callback.ts";
 import { resolveServerAuth } from "./context.ts";
 import type { OAuthFlowOptions } from "./oauth.ts";
 import {
+	assertAuthorizationResponseIssuer,
 	beginAuthorization,
 	clientCredentialsGrant,
 	completeAuthorization,
@@ -126,6 +127,9 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 			port: configuredCallbackPort(deps),
 			serverName: deps.serverName,
 			validateState: (state) => provider?.consumeState(state) ?? false,
+			checkIssuer: (iss) => {
+				if (provider !== undefined) assertAuthorizationResponseIssuer(provider, iss);
+			},
 		});
 		const loopbackResult = channel.usesLoopback ? channel.waitForCode() : undefined;
 		const usesLoopback = channel.usesLoopback;
