@@ -51,7 +51,9 @@ export async function collectUrlConsent(
 		`Host: ${params.url.host}`,
 	].join("\n");
 	try {
-		const chosen = combined.aborted ? undefined : await presentation.ui.select(prompt, ["Open", "Decline", "Cancel"], opts);
+		const chosen = combined.aborted
+			? undefined
+			: await presentation.ui.select(prompt, ["Open", "Decline", "Cancel"], opts);
 		if (combined.aborted || chosen === undefined) return { action: "cancel" };
 		presentation.admit?.();
 		if (chosen === "Decline") return { action: "decline" };

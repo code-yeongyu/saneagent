@@ -111,8 +111,7 @@ export async function configureMcpElicitation(
 	elicitationEnabled = true,
 	serverLabel: string,
 ): Promise<void> {
-	const { ElicitRequestSchema, ElicitationCompleteNotificationSchema, ErrorCode, McpError } =
-		await loadMcpSdkTypes();
+	const { ElicitRequestSchema, ElicitationCompleteNotificationSchema, ErrorCode, McpError } = await loadMcpSdkTypes();
 	if (!elicitationEnabled) {
 		// The SDK requires an advertised capability for setRequestHandler.
 		// Its public fallback handles unsolicited requests without claiming UI support.
@@ -156,7 +155,11 @@ export async function configureMcpElicitation(
 			if (!url) throw new McpError(ErrorCode.InvalidParams, "Elicitation URL is not allowed");
 			return runUrlConsent(ui, { serverLabel, message: params.message, url }, timeoutMs);
 		}
-		return runElicitationForm(ui, { serverLabel, message: params.message, requestedSchema: params.requestedSchema }, timeoutMs);
+		return runElicitationForm(
+			ui,
+			{ serverLabel, message: params.message, requestedSchema: params.requestedSchema },
+			timeoutMs,
+		);
 	});
 }
 

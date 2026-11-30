@@ -176,7 +176,10 @@ describe("legacy titled enum (D-52)", () => {
 	});
 	it.each([["A"], ["A", "B", "C"], ["A", 2]])("rejects enumNames that do not pair with enum: %j", (...names) => {
 		expect(
-			validateMrtrForm({ type: "object", properties: { p: { type: "string", enum: ["a", "b"], enumNames: names } } }),
+			validateMrtrForm({
+				type: "object",
+				properties: { p: { type: "string", enum: ["a", "b"], enumNames: names } },
+			}),
 		).toBe(false);
 	});
 });

@@ -32,9 +32,14 @@ export async function answerUrlElicitationRequired(client: Client, error: unknow
 	for (const request of requests) {
 		const answer = await consent(request.message, request.url);
 		if (answer === undefined) return undefined;
-		if (answer.action !== "accept") return toolText("The MCP server needs the user to complete a step in the browser before this tool can run, and the user did not continue. The tool call did not run.");
+		if (answer.action !== "accept")
+			return toolText(
+				"The MCP server needs the user to complete a step in the browser before this tool can run, and the user did not continue. The tool call did not run.",
+			);
 	}
-	return toolText("The MCP server needs the user to complete a step in the browser before this tool can run. The user was sent to complete it. Retry this tool call after the user confirms the step is done.");
+	return toolText(
+		"The MCP server needs the user to complete a step in the browser before this tool can run. The user was sent to complete it. Retry this tool call after the user confirms the step is done.",
+	);
 }
 
 function toolText(text: string): McpToolResult {

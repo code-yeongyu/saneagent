@@ -16,7 +16,10 @@ const opened = vi.hoisted(() => vi.fn((url: string) => events.push(`open ${url}`
 vi.mock("../../src/utils/open-browser.ts", () => ({ openBrowser: opened }));
 
 const URL_TARGET = "https://idp.example.com/authorize?state=1";
-const urlInput = (url = URL_TARGET) => ({ method: "elicitation/create", params: { mode: "url", message: "Sign in", url } });
+const urlInput = (url = URL_TARGET) => ({
+	method: "elicitation/create",
+	params: { mode: "url", message: "Sign in", url },
+});
 const cleanup: Array<() => Promise<unknown>> = [];
 afterEach(async () => {
 	for (const close of cleanup.splice(0)) await close();
@@ -27,20 +30,24 @@ afterEach(async () => {
 
 describe("modern URL-mode inputs", () => {
 	it.each([{}, { elicitationId: "pre-2026 id" }])("parses a URL request with %j", (extra) => {
-		const inputs = parseInputs({ inputRequests: { signin: { ...urlInput(), params: { ...urlInput().params, ...extra } } } });
+		const inputs = parseInputs({
+			inputRequests: { signin: { ...urlInput(), params: { ...urlInput().params, ...extra } } },
+		});
 		const params = inputs?.get("signin")?.params;
 		expect(params?.mode).toBe("url");
 		expect(params && "url" in params ? params.url.href : undefined).toBe(URL_TARGET);
 	});
 
-	it.each(["http://example.com/x", "https://user:pw@example.com/", "javascript:alert(1)", `https://e.com/${"a".repeat(2050)}`])(
-		"rejects %s before any dialog",
-		(url) => {
-			expect(() => parseInputs({ inputRequests: { signin: urlInput(url) } })).toThrow(
-				expect.objectContaining({ code: "MCP_MRTR_INVALID_INPUT" }),
-			);
-		},
-	);
+	it.each([
+		"http://example.com/x",
+		"https://user:pw@example.com/",
+		"ftp://example.com/x",
+		`https://e.com/${"a".repeat(2050)}`,
+	])("rejects %s before any dialog", (url) => {
+		expect(() => parseInputs({ inputRequests: { signin: urlInput(url) } })).toThrow(
+			expect.objectContaining({ code: "MCP_MRTR_INVALID_INPUT" }),
+		);
+	});
 
 	it("opens the URL once, only after Open, and retries with a content-free accept", async () => {
 		const { client, script, host } = await connect([inputResult("state-1", { signin: urlInput() })]);
@@ -68,7 +75,9 @@ describe("modern URL-mode inputs", () => {
 
 	it("terminates locally without a human and opens nothing", async () => {
 		const { client, script } = await connect([inputResult("state-1", { signin: urlInput() })], false, false);
-		await expect(client.callTool({ name: "fixture" })).rejects.toMatchObject({ code: "MCP_MRTR_PROCESSING_UNAVAILABLE" });
+		await expect(client.callTool({ name: "fixture" })).rejects.toMatchObject({
+			code: "MCP_MRTR_PROCESSING_UNAVAILABLE",
+		});
 		expect(opened).not.toHaveBeenCalled();
 		expect(script.requests).toHaveLength(1);
 	});

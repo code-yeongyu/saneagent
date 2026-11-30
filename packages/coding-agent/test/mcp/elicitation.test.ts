@@ -111,9 +111,9 @@ describe("legacy elicitation honours the requested schema (D-51)", () => {
 				{ const: "m", title: "Medium" },
 			],
 		};
-		const picked = await (await legacyServer("acme", scriptedUi(queue("Continue", "1. Small", "Submit")).ui)).elicitInput(
-			form({ size }, ["size"]),
-		);
+		const picked = await (
+			await legacyServer("acme", scriptedUi(queue("Continue", "1. Small", "Submit")).ui)
+		).elicitInput(form({ size }, ["size"]));
 		expect(picked).toEqual({ action: "accept", content: { size: "s" } });
 		const defaulted = await (
 			await legacyServer("acme", scriptedUi(queue("Continue", "Use default", "Submit")).ui)
@@ -167,7 +167,12 @@ describe("runElicitationForm", () => {
 	});
 
 	it("requires an explicit submission for a form without fields", async () => {
-		expect(await runElicitationForm(scriptedUi(queue("Continue", "Submit")).ui, request({ type: "object", properties: {} }))).toEqual({
+		expect(
+			await runElicitationForm(
+				scriptedUi(queue("Continue", "Submit")).ui,
+				request({ type: "object", properties: {} }),
+			),
+		).toEqual({
 			action: "accept",
 			content: {},
 		});
