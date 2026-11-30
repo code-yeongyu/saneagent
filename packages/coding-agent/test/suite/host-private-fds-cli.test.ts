@@ -65,7 +65,7 @@ async function launch(
 
 // #4749: the public CLI, real ensure, real supervisor and registered extension all participate.
 describe.skipIf(process.platform === "win32")("private descriptor host CLI deployment", () => {
-	it("survives ensure exit, refuses reuse injection, and replaces only with a fresh channel", async ({ signal }) => {
+	it("survives ensure exit, refuses reuse injection, replaces only with a fresh channel, and a CLI handoff carries one", async ({ signal }) => {
 		const qa = await hostCliSandbox("pf");
 		writeRpcModelsJson(qa.agentDir, "http://127.0.0.1:1");
 		const spec = join(qa.specDir, "launch.json");
@@ -135,43 +135,23 @@ describe.skipIf(process.platform === "win32")("private descriptor host CLI deplo
 		fresh.channel.write("new");
 		expect(String((await freshEcho)[0])).toBe("echo:new");
 		expect(first.channel.destroyed).toBe(true);
-	}, 240_000);
 
-	// A reused host receives nothing, so a client whose channel ended re-delivers it by running `host handoff` itself:
-	// that CLI spawns the successor generation with the fresh descriptor (the desktop's memory-sync re-delivery relies on it).
-	it("a CLI-run handoff hands its fresh channel to the successor generation", async ({ signal }) => {
-		const qa = await hostCliSandbox("pfh");
-		writeRpcModelsJson(qa.agentDir, "http://127.0.0.1:1");
-		const spec = join(qa.specDir, "launch.json");
-		const fixture = join(import.meta.dirname, "../fixtures/private-fd-extension.ts");
-		await writeFile(
-			join(qa.specDir, "private-fd-extension.ts"),
-			`export { default } from ${JSON.stringify(fixture)};\n`,
-			{ mode: 0o600 },
-		);
-		await writeFile(
-			spec,
-			JSON.stringify({
-				spec_version: 1,
-				core: { session_runtime: "in-process", multi_session: true, extensions: ["private-fd-extension.ts"] },
-			}),
-			{ mode: 0o600 },
-		);
-		const first = await launch(qa, spec);
-		expect(first.payload.reused).toBe(false);
-		first.channel.destroy();
-
-		const successor = await launch(qa, spec, "handoff");
-		const peer = await Peer.connect(qa.socket);
-		sockets.push(peer.socket);
-		await authenticate(peer, qa.agentDir);
+		// A reused host receives nothing, so a client whose channel ended re-delivers it by running `host handoff`
+		// itself: that CLI spawns the successor generation with the fresh descriptor (the desktop's memory-sync
+		// re-delivery relies on it, oh-my-openagent#14472).
+		freshPeer.socket.destroy();
+		fresh.channel.destroy();
+		const handed = await launch(qa, spec, "handoff");
+		const handedPeer = await Peer.connect(qa.socket);
+		sockets.push(handedPeer.socket);
+		await authenticate(handedPeer, qa.agentDir);
 		await acknowledgedRequest(
-			peer,
-			{ id: "after-handoff", type: "open_session", cwd: qa.root, provider: MOCK_PROVIDER, modelId: MOCK_MODEL },
+			handedPeer,
+			{ id: "handed", type: "open_session", cwd: qa.root, provider: MOCK_PROVIDER, modelId: MOCK_MODEL },
 			signal,
 		);
-		const echo = once(successor.channel, "data", { signal: AbortSignal.timeout(15_000) });
-		successor.channel.write("handed");
-		expect(String((await echo)[0])).toBe("echo:handed");
+		const handedEcho = once(handed.channel, "data", { signal: AbortSignal.timeout(15_000) });
+		handed.channel.write("handed");
+		expect(String((await handedEcho)[0])).toBe("echo:handed");
 	}, 240_000);
 });
