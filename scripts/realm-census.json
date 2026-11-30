@@ -4951,6 +4951,10 @@
 			"class": "per-copy-safe",
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkResourceDiscovery": {
+			"class": "per-copy-safe",
+			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts#loadMcpSdkStdioTransport": {
 			"class": "per-copy-safe",
 			"reason": "memoized lazy importer; each copy imports its own module, a split only repeats the import"

@@ -82,7 +82,13 @@ import { carryRecovery } from "../../core/session-recovery-identity.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
 import { storedKeyHint, verifyApiKey } from "../../core/verify-api-key.ts";
 import { type Theme, theme } from "../interactive/theme/theme.ts";
-import { automaticInputWouldBeHeld, holdAutomaticInput } from "./automatic-input-gate.ts";
+import {
+	automaticInputWouldBeHeld,
+	holdAutomaticInput,
+	ORIGIN_NOT_PERMITTED,
+	ORIGIN_NOT_PERMITTED_CODE,
+	personInput,
+} from "./automatic-input-gate.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { admitInputChain } from "./chain-admission.ts";
@@ -109,6 +115,7 @@ import {
 	ENTRIES_TAIL_CAPABILITY,
 	INTERACTIVE_USER_CAPABILITY,
 	MEDIA_PLACEHOLDERS_CAPABILITY,
+	PERSON_INPUTS_CAPABILITY,
 	PROVIDER_ACCOUNT_TEST_CAPABILITY,
 	QUESTION_CAPABILITY,
 	QUEUED_MESSAGE_REVISION_CAPABILITY,
@@ -1418,6 +1425,7 @@ export function createRpcConnectionHandler(
 								USER_ACTIVITY_CAPABILITY,
 								SESSION_MODEL_SCOPE_CAPABILITY,
 								RESUME_SESSION_CAPABILITY,
+								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
 								...(options.retryFallbackCommand ? [RETRY_FALLBACK_COMMAND_CAPABILITY] : []),
@@ -1445,28 +1453,26 @@ export function createRpcConnectionHandler(
 			// =================================================================
 
 			case "prompt": {
+				const person = personInput(command.origin, hasRole);
+				if (person === undefined) return error(id, "prompt", ORIGIN_NOT_PERMITTED, ORIGIN_NOT_PERMITTED_CODE);
 				// senpi#6922: a prompt decided at one leaf never runs from another; nothing is appended or sent.
 				// Without a named leaf there is nothing to read, and the prompt is admitted with no turn of the loop between.
 				const leafRefusal =
 					command.expectedLeafId === undefined
 						? undefined
-						: await refusePromptAtMovedLeaf(
-								session,
-								command,
-								automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
-							);
+						: await refusePromptAtMovedLeaf(session, command, automaticInputWouldBeHeld(session, person));
 				if (leafRefusal !== undefined) return error(id, "prompt", leafRefusal.message, leafRefusal.errorCode);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")
 					return error(id, "prompt", chain.refusal.message, chain.refusal.errorCode, chain.refusal.errorData);
-				if (holdAutomaticInput(session, command, hasRole(INTERACTIVE_USER_CAPABILITY)))
+				if (holdAutomaticInput(session, command, person))
 					return success(id, "prompt", { disposition: "handled", heldAsNotice: true });
 				turnRequested = true;
 				const admission = handleClientInput(
 					session,
 					command,
 					{ output, promptCalls },
-					{ interactiveUser: hasRole(INTERACTIVE_USER_CAPABILITY), connectionOrigin: turnOrigin() },
+					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				promptCalls.add(admission);
 				void admission.finally(() => promptCalls.delete(admission));
@@ -1542,17 +1548,19 @@ export function createRpcConnectionHandler(
 
 			case "steer":
 			case "follow_up": {
+				const person = personInput(command.origin, hasRole);
+				if (person === undefined) return error(id, command.type, ORIGIN_NOT_PERMITTED, ORIGIN_NOT_PERMITTED_CODE);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")
 					return error(id, command.type, chain.refusal.message, chain.refusal.errorCode, chain.refusal.errorData);
-				if (holdAutomaticInput(session, command, hasRole(INTERACTIVE_USER_CAPABILITY)))
+				if (holdAutomaticInput(session, command, person))
 					return success(id, command.type, { disposition: "handled", heldAsNotice: true });
 				turnRequested = true;
 				await handleClientInput(
 					session,
 					command,
 					{ output, promptCalls },
-					{ interactiveUser: hasRole(INTERACTIVE_USER_CAPABILITY), connectionOrigin: turnOrigin() },
+					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				return undefined;
 			}

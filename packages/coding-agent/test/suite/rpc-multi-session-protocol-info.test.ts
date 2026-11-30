@@ -58,6 +58,7 @@ describe("multi-session RPC protocol info", () => {
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"resume_session",
 					"attended",
+					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",

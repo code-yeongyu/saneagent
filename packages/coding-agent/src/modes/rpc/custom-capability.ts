@@ -101,6 +101,12 @@ export const DETACH_CONNECTION_CAPABILITY = "detach_connection";
  * client's own `set_client_info` and fixed at that first declaration (see `connection-roles.ts`).
  */
 export const INTERACTIVE_USER_CAPABILITY = "interactive_user";
+/**
+ * Connection role, and the HOST capability that names it in `get_protocol_info`: the connection may mark an individual
+ * `prompt` / `steer` / `follow_up` as a person's with `origin: "person"`; its unmarked input stays automatic. For a client
+ * that carries several senders over one connection. Declared and fixed like `interactive_user`.
+ */
+export const PERSON_INPUTS_CAPABILITY = "person_inputs";
 /** `get_state` and `get_entries` accept `observe: true` and then never count as an attachment (senpi#4267). */
 export const OBSERVE_READS_CAPABILITY = "observe_reads";
 /** `get_entries` accepts `before` and `tail` and answers `next_before` (senpi#4267). */
