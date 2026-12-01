@@ -21,8 +21,6 @@ export interface WebViewClientHost {
 		wanted: () => boolean,
 	): Promise<NativeWebView>;
 	onClientClosed(client: WebViewServiceClient): void;
-	/** A view's owner was stopped: end Chrome unless another view or launch still needs it (senpi#7984). */
-	retireChromeIfIdle(): void;
 }
 
 function stateOf(view: NativeWebView): WebViewState {
@@ -99,7 +97,6 @@ export class WebViewServiceClient {
 				const view = this.#views.get(message.viewId);
 				this.#views.delete(message.viewId);
 				if (view) closeQuietly(view);
-				if (message.ownerStopped === true) this.#host.retireChromeIfIdle();
 				return;
 			}
 			case "listen": {

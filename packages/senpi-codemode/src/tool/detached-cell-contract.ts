@@ -59,19 +59,5 @@ export interface EvalDetachedCellManagerOptions {
 	readonly onStatusChange?: (entries: readonly EvalDetachedCellStatusEntry[]) => void;
 	/** Receives a full per-source liveness snapshot on every detached-cell transition; used by the goal builtin. */
 	readonly onWakeSourceState?: (state: WakeSourceState) => void;
-	/**
-	 * Records a cell as a background job of the turn it detached in (the engine's `ctx.registerRunBackgroundJob`), so
-	 * `interrupt { background: "stop" }` stops and names it even though that turn's abort ends it too (senpi#7984).
-	 * Returns the release, called once the cell ended.
-	 */
-	readonly registerRunJob?: (job: DetachedCellRunJob) => () => void;
 	readonly now?: () => number;
-}
-
-/** A detached cell as one of its turn's background jobs; `stop` ends it without waking the session. */
-export interface DetachedCellRunJob {
-	readonly kind: "eval_cell";
-	readonly id: string;
-	readonly description?: string;
-	stop(): Promise<void>;
 }

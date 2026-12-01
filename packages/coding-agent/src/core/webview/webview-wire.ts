@@ -49,8 +49,7 @@ export type ClientToService =
 			readonly method: WebViewMethod;
 			readonly args: readonly unknown[];
 	  }
-	/** `ownerStopped`: the cell that created the view was stopped, so its Chrome retires once no view needs it (senpi#7984). */
-	| { readonly kind: "close"; readonly viewId: string; readonly ownerStopped?: true }
+	| { readonly kind: "close"; readonly viewId: string }
 	| { readonly kind: "listen"; readonly viewId: string; readonly event: string }
 	| { readonly kind: "close-all"; readonly id: number };
 
@@ -91,7 +90,7 @@ export function parseClientMessage(value: unknown): ClientToService | undefined 
 	const { kind, id, viewId } = value;
 	if (kind === "close-all") return typeof id === "number" ? { kind, id } : undefined;
 	if (typeof viewId !== "string") return undefined;
-	if (kind === "close") return value.ownerStopped === true ? { kind, viewId, ownerStopped: true } : { kind, viewId };
+	if (kind === "close") return { kind, viewId };
 	if (kind === "listen") return typeof value.event === "string" ? { kind, viewId, event: value.event } : undefined;
 	if (typeof id !== "number") return undefined;
 	if (kind === "create") {

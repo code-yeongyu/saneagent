@@ -101,16 +101,7 @@ function createKernelWebView(NativeWebView, requestPort) {
 				const view = new NativeWebView(options);
 				const ref = new WeakRef(view);
 				natives.add(ref);
-				const close = view.close.bind(view);
-				view.close = () => {
-					natives.delete(ref);
-					close();
-				};
-				// A process kernel's Chrome is its own child: once its stopped cell's views were the last open, it ends (senpi#7984).
-				onCellRelease(() => {
-					ref.deref()?.close();
-					if (![...natives].some((each) => each.deref() !== undefined)) NativeWebView.closeAll();
-				});
+				onCellRelease(() => ref.deref()?.close());
 				// oxlint-disable-next-line eslint/no-constructor-return -- Worker-safe calls must return the native view instead of the main-thread proxy.
 				return view;
 			}
@@ -119,12 +110,9 @@ function createKernelWebView(NativeWebView, requestPort) {
 			this.#console = capture;
 			proxied.add(this);
 			live.add(this);
-			// The view belongs to the cell that created it: stopping that cell closes it and lets its Chrome retire (senpi#7984).
-			this.#forgetRelease = onCellRelease(() => this.#close(true));
+			this.#forgetRelease = onCellRelease(() => this.close());
 			const viewId = this.#viewId;
 			this.#ready = connect().then(async client => {
-				// Stopped before the launch was asked for: no Chrome is started for it.
-				if (this.#closed) throw closedError("create");
 				client.register(viewId, this);
 				finalizer.register(this, { client, viewId }, this);
 				const reply = await client.request({ kind: "create", viewId, options: rest, captureConsole: capture !== undefined });
@@ -174,11 +162,6 @@ function createKernelWebView(NativeWebView, requestPort) {
 		}
 
 		close() {
-			this.#close(false);
-		}
-
-		// A launch still in flight is closed once it lands: the close waits for the view to exist.
-		#close(ownerStopped) {
 			if (this.#closed) return;
 			this.#closed = true;
 			this.#forgetRelease?.();
@@ -186,7 +169,7 @@ function createKernelWebView(NativeWebView, requestPort) {
 			const viewId = this.#viewId;
 			this.#ready.then(
 				client => {
-					client.post(ownerStopped ? { kind: "close", viewId, ownerStopped: true } : { kind: "close", viewId });
+					client.post({ kind: "close", viewId });
 					client.forget(viewId);
 					finalizer.unregister(this);
 				},

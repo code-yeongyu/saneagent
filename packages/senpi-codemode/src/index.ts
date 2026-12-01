@@ -304,7 +304,6 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
 			onStatusChange: showDetachedCells(runtime.settings.statusTicker),
 			onWakeSourceState: emitWakeSourceState,
-			registerRunJob: (job) => ctx.registerRunBackgroundJob?.(job) ?? (() => {}),
 			...(options.now === undefined ? {} : { now: options.now }),
 		});
 		activeCells = cellManager;
