@@ -114,7 +114,10 @@ async function armReleaseWatch(harness: Harness): Promise<void> {
 	expect(monitor.isError).toBeFalsy();
 }
 
-/** A regular file where the monitor state dirs live: removing `<state>/<monitor id>` then fails with ENOTDIR, as root too. */
+/**
+ * A regular file where the monitor state dirs live: removing `<state>/<monitor id>` then fails with ENOTDIR on POSIX, as
+ * root too. win32 may report ENOENT instead, which `force: true` ignores, so the callers skip win32.
+ */
 function blockStateDirRemoval(harness: Harness): void {
 	const stateRoot = join(harness.sessionManager.getSessionDir(), "extensions", "terminal", "state");
 	rmSync(stateRoot, { recursive: true, force: true });
@@ -261,39 +264,46 @@ describe("session stop (oh-my-openagent#14390)", () => {
 		);
 	});
 
-	it("reports a monitor whose state dir cannot be removed and still leaves nothing to restore", async () => {
-		const stopped: string[] = [];
-		const first = await open(stopped);
-		await armReleaseWatch(first);
-		blockStateDirRemoval(first);
+	// POSIX only: the blocked removal relies on ENOTDIR, which `rm(..., { force: true })` does not raise on win32.
+	it.skipIf(process.platform === "win32")(
+		"reports a monitor whose state dir cannot be removed and still leaves nothing to restore",
+		async () => {
+			const stopped: string[] = [];
+			const first = await open(stopped);
+			await armReleaseWatch(first);
+			blockStateDirRemoval(first);
 
-		const report = await modelStops(first);
+			const report = await modelStops(first);
 
-		const terminal = report.owners.find((owner) => owner.extensionPath === "<builtin:terminal>");
-		expect(terminal?.stopped.map((item) => item.kind)).toEqual(["monitor"]);
-		expect(terminal?.failed).toEqual([
-			expect.objectContaining({
-				kind: "monitor",
-				label: "release watch",
-				reason: expect.stringMatching(/^stopped, but its state dir could not be removed: ENOTDIR/),
-			}),
-		]);
-		const second = await restart(stopped, first);
-		expect(await heldAfterReopen(second)).toEqual({ goalStatus: null, restoredSessions: 0 });
-	});
+			const terminal = report.owners.find((owner) => owner.extensionPath === "<builtin:terminal>");
+			expect(terminal?.stopped.map((item) => item.kind)).toEqual(["monitor"]);
+			expect(terminal?.failed).toEqual([
+				expect.objectContaining({
+					kind: "monitor",
+					label: "release watch",
+					reason: expect.stringMatching(/^stopped, but its state dir could not be removed: ENOTDIR/),
+				}),
+			]);
+			const second = await restart(stopped, first);
+			expect(await heldAfterReopen(second)).toEqual({ goalStatus: null, restoredSessions: 0 });
+		},
+	);
 
-	it("kill_bash all names a monitor whose state dir it could not remove", async () => {
-		const first = await open([]);
-		await armReleaseWatch(first);
-		blockStateDirRemoval(first);
+	it.skipIf(process.platform === "win32")(
+		"kill_bash all names a monitor whose state dir it could not remove",
+		async () => {
+			const first = await open([]);
+			await armReleaseWatch(first);
+			blockStateDirRemoval(first);
 
-		const killed = await first.session.executeTool("kill_bash", { all: true });
+			const killed = await first.session.executeTool("kill_bash", { all: true });
 
-		const text = killed.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-		expect(text).toMatch(
-			/^Killed 1 session\(s\)\.\n- mon_\S+: stopped, but its state dir could not be removed: ENOTDIR/,
-		);
-	});
+			const text = killed.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+			expect(text).toMatch(
+				/^Killed 1 session\(s\)\.\n- mon_\S+: stopped, but its state dir could not be removed: ENOTDIR/,
+			);
+		},
+	);
 
 	it("is idempotent: a second stop with nothing armed reports nothing and fails nothing", async () => {
 		const first = await open([]);
