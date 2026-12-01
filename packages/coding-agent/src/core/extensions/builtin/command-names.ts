@@ -29,6 +29,7 @@ export const BUILTIN_EXTENSION_COMMAND_NAMES: readonly string[] = [
 	"reasoning",
 	"reload-rules",
 	"rules",
+	"stop",
 	"todo",
 	"ttsr",
 	"tui",
