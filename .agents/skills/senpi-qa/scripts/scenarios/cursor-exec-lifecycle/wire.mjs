@@ -18,7 +18,7 @@ import { tsImport } from "tsx/esm/api";
 import { repoRoot } from "../../lib/common.mjs";
 
 export const RUN_PATH = "/agent.v1.AgentService/Run";
-export const CONNECT_END_STREAM_FLAG = 0b10;
+const CONNECT_END_STREAM_FLAG = 0b10;
 
 let cached;
 

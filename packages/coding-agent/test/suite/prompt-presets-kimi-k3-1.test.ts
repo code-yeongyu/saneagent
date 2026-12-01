@@ -56,12 +56,6 @@ describe("Kimi K3.1 prompt preset", () => {
 		expect(resolvePresetName(createModel(id, "moonshot"), AUTO)).not.toBe("kimi-k3-1");
 	});
 
-	it("allows settings.json to force kimi-k3-1", () => {
-		const preset = resolvePreset(createModel("some-random-model", "custom"), { promptPreset: "kimi-k3-1" });
-
-		expect(preset?.name).toBe("kimi-k3-1");
-	});
-
 	it("renders its own copy of the K3 template rather than delegating to it", () => {
 		const presetDir = new URL("../../src/core/extensions/builtin/prompt-preset/", import.meta.url);
 		const k31Source = readFileSync(new URL("kimi-k3-1.ts", presetDir), "utf8");

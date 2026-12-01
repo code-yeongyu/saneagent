@@ -58,7 +58,11 @@ export interface HostStopInput extends HostEndpointInput {
 	readonly instance?: string;
 	/** With `drain`: how long to wait for that generation to exit. */
 	readonly wait_ms?: number;
+	/** With `drain` and `instance`: the child refuses a busy or attached generation instead of draining it (senpi#6819). */
+	readonly if_idle?: boolean;
 	readonly force?: boolean;
+	/** An owner's stop: no stall wait for the host child; never with `drain` (senpi#7811). */
+	readonly immediate?: boolean;
 	/** A hard stop of exactly this generation; never with `drain`. */
 	readonly expected_generation?: HostStopGeneration;
 }
@@ -155,6 +159,9 @@ function invalidInput(operation: HostOperation): string | undefined {
 	if (operation.operation === "stop") {
 		if ((operation.instance !== undefined || operation.wait_ms !== undefined) && operation.drain !== true)
 			return "instance and wait_ms apply only with drain";
+		if (operation.if_idle === true && (operation.drain !== true || operation.instance === undefined))
+			return "if_idle requires drain and instance";
+		if (operation.immediate === true && operation.drain === true) return "immediate is for a hard stop, not drain";
 		if (operation.expected_generation !== undefined && operation.drain === true)
 			return "expected_generation is for a hard stop, not drain";
 		if (operation.wait_ms !== undefined && (!Number.isSafeInteger(operation.wait_ms) || operation.wait_ms <= 0))
@@ -193,7 +200,9 @@ async function hostRequest(operation: HostOperation, socket: string | undefined)
 				action: "stop",
 				target,
 				drain: operation.drain === true,
+				...(operation.if_idle === true && { ifIdle: true }),
 				force: operation.force === true,
+				immediate: operation.immediate === true,
 				...(operation.expected_generation !== undefined && { expectedGeneration: operation.expected_generation }),
 				...(operation.instance !== undefined && { instanceId: operation.instance }),
 				...(operation.wait_ms !== undefined && { waitMs: operation.wait_ms }),

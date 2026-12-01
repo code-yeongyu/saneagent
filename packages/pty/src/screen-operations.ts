@@ -45,7 +45,7 @@ export function settleOperation(settlers: OperationSettler[], error: Error | nul
 	}
 }
 
-export function trackSettler(settlers: OperationSettler[]): Promise<void> {
+function trackSettler(settlers: OperationSettler[]): Promise<void> {
 	return new Promise<void>((resolve, reject) => {
 		settlers.push({ resolve, reject });
 	});

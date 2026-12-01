@@ -13,7 +13,7 @@ import {
 /** Environment override for the drift that logs a warning, in milliseconds. */
 export const LOOP_LAG_WARN_MS_ENV = "SENPI_RPC_LOOP_LAG_WARN_MS";
 export const DEFAULT_LOOP_LAG_WARN_MS = 500;
-export { DEFAULT_LOOP_LAG_ERROR_MS, LOOP_LAG_ERROR_MS_ENV, loopLagErrorMs } from "./loop-lag-threshold.ts";
+export { DEFAULT_LOOP_LAG_ERROR_MS, LOOP_LAG_ERROR_MS_ENV } from "./loop-lag-threshold.ts";
 /** Measurement interval: short enough to bound the blamed window, cheap enough to ignore. */
 export const LOOP_LAG_TICK_MS = 200;
 /**
@@ -28,7 +28,7 @@ export const LOOP_LAG_IDLE_TICK_MS = 1_000;
 /** How long the host must stay without session activity before the tick slows down. */
 export const LOOP_LAG_IDLE_AFTER_MS = 2_000;
 /** One warning per window, however many stalls it covers. */
-export const LOOP_LAG_WARN_INTERVAL_MS = 10_000;
+const LOOP_LAG_WARN_INTERVAL_MS = 10_000;
 
 /**
  * A heartbeat is refreshed at most once per this fraction of the stall threshold: a reader calls the host

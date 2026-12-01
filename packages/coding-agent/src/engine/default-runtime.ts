@@ -46,7 +46,10 @@ export async function listModelsForSetup(input: ModelsListInput): Promise<Engine
 		type,
 		message,
 	}));
-	const listing = listModelsOf(services.modelRuntime, input.pattern === undefined ? {} : { pattern: input.pattern });
+	const listing = listModelsOf(services.modelRegistry, {
+		...(input.pattern === undefined ? {} : { pattern: input.pattern }),
+		...(input.available === undefined ? {} : { available: input.available }),
+	});
 	return { ...listing, diagnostics };
 }
 

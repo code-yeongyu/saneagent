@@ -434,6 +434,7 @@ export {
 	type ProjectedSessionEntry,
 	parseSessionEntries,
 	type SessionContext,
+	SessionDisposedError,
 	type SessionEntry,
 	type SessionEntryBase,
 	type SessionHeader,
@@ -442,6 +443,7 @@ export {
 	SessionManager,
 	type SessionMessageEntry,
 	type SessionProjection,
+	SessionTranscriptUnreadableError,
 	type SessionTreeNode,
 	sessionEntryToContextMessages,
 	type ThinkingLevelChangeEntry,
@@ -593,6 +595,7 @@ export {
 	HOST_EXIT_USAGE,
 	HOST_PROTOCOL_VERSION,
 	type HostAction,
+	type HostChildRow,
 	type HostDaemonPaths,
 	type HostDecision,
 	type HostDecisionClient,
@@ -721,6 +724,8 @@ export {
 // Exact-pid collection of children whose owning thread is gone (#1962)
 export { collectOrphanedChildren } from "./modes/rpc/child-reaper.ts";
 // Shell utilities
+export { readSessionRetirement, retireSession, type SessionRetirement } from "./core/session-retirement.ts";
+export { agentChildEnvironmentOf, engineOnlyEnvActive } from "./core/engine-only-env.ts";
 export { childEnvironmentOf } from "./modes/rpc/host-identity-env.ts";
 export { withBundledBunCommands } from "./utils/bundled-bun.ts";
 // Clipboard utilities

@@ -33,7 +33,7 @@ export interface UsageCacheFile {
 	readonly fetching: Readonly<Record<string, FetchClaim>>;
 }
 
-export const CLAIM_MS = 30_000;
+const CLAIM_MS = 30_000;
 
 export function usageKey(provider: string, account: string): string {
 	return `${provider}/${account}`;

@@ -100,7 +100,7 @@ async function runLongSession(
 			model: harness.getModel().id,
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 	const summary = deferred<ReturnType<typeof fauxAssistantMessage>>();
 	harness.setResponses([() => summary.promise, fauxAssistantMessage("normal response")]);
@@ -110,8 +110,8 @@ async function runLongSession(
 	// reach startSpeculativeCompaction - which made any invalidation bound vacuous. Pin a
 	// real interactive mode so the speculative lifecycle actually runs.
 	runner.setUIContext(undefined, "tui");
-	if ((harness.session.getContextUsage()?.tokens ?? 0) < threshold - lead)
-		throw new Error(`usage too low: ${harness.session.getContextUsage()?.tokens}`);
+	if (((await harness.session.getContextUsage())?.tokens ?? 0) < threshold - lead)
+		throw new Error(`usage too low: ${(await harness.session.getContextUsage())?.tokens}`);
 	const turn = runner.emit({ type: "agent_end", messages: [] });
 	for (let churnTurn = 0; churnTurn < 36; churnTurn++) {
 		for (let event = 0; event < 9; event++) await runner.emitContext([]);
@@ -139,7 +139,7 @@ async function runLongSession(
 	summary.resolve(fauxAssistantMessage("deterministic speculative summary"));
 	await turn;
 	await harness.session.prompt(`cross the threshold ${"prompt ".repeat(20_000)}`);
-	const firstEntry = harness.sessionManager.getEntries()[0];
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) throw new Error("missing session entry");
 	const applied = await harness.session.applyCompaction(
 		{ summary: "real applied summary", firstKeptEntryId: firstEntry.id, tokensBefore: seedTokens },
@@ -178,7 +178,7 @@ describe("production-shaped compaction thrash regression", () => {
 		expect(thresholdTokens - lead).toBeLessThan(thresholdTokens);
 		expect(thresholdTokens).toBeLessThan(contextWindow - reserve);
 		expect(contextEvents).toBe(36 * 9 + 2);
-		expect(harness.sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "compaction")).toBe(true);
 	});
 
 	it("orders speculation, threshold and emergency points for every shipped window", async () => {
@@ -230,8 +230,8 @@ describe("production-shaped compaction thrash regression", () => {
 			provider: harness.getModel().provider,
 			model: harness.getModel().id,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
-		expect(harness.session.getContextUsage()?.contextWindow).toBe(contextWindow);
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+		expect((await harness.session.getContextUsage())?.contextWindow).toBe(contextWindow);
 		// estimateTotalTokens scales with content length here, so size the payload
 		// directly in the (95K, 190K) band and make it PRUNABLE (tool results are what
 		// hardLimitEmergencyPrune can drop).

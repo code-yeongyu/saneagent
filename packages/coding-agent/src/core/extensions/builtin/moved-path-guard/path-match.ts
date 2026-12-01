@@ -6,7 +6,7 @@ export function currentPathPlatform(): PathPlatform {
 	return process.platform === "darwin" ? "darwin" : "posix";
 }
 
-export function pathSegments(path: string, platform: PathPlatform): string[] {
+function pathSegments(path: string, platform: PathPlatform): string[] {
 	if (platform !== "win32") return path.split("/").filter((segment) => segment.length > 0);
 	const stripped = path.startsWith("\\\\?\\UNC\\")
 		? `\\\\${path.slice(8)}`

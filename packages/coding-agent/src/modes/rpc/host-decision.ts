@@ -20,6 +20,7 @@
  * and says so instead.
  */
 import {
+	comparableEngines,
 	compareEngineOrdinal,
 	type EngineBuildIdentity,
 	engineIdentityOf,
@@ -31,6 +32,7 @@ import {
 	SESSION_KIND_CAPABILITY,
 } from "./custom-capability.ts";
 import { describeHostHolder, type HostHolder } from "./host-holder.ts";
+import { installGoneReplaces } from "./host-install-rule.ts";
 import type { HostProtocolInfo } from "./host-protocol-info.ts";
 import type { RpcLaunchProfile } from "./rpc-types.ts";
 
@@ -97,7 +99,7 @@ export type HostDecision =
 	  }
 	| {
 			readonly action: "refuse";
-			readonly reason: "protocol" | "capability" | "host_stopping";
+			readonly reason: "protocol" | "capability" | "host_stopping" | "host_unresponsive";
 			readonly upgradeable: false;
 	  }
 	| {
@@ -113,7 +115,12 @@ export type HostDecision =
 			readonly upgradeable: boolean;
 			readonly warning?: HostDecisionWarning;
 	  }
-	| { readonly action: "handoff"; readonly reason: "newer_engine" | "profile"; readonly upgradeable: true };
+	| {
+			readonly action: "handoff";
+			/** `install_gone`: the host runs this client's engine from an install no longer on disk (senpi#7086). */
+			readonly reason: "newer_engine" | "profile" | "install_gone";
+			readonly upgradeable: true;
+	  };
 
 /** What a `never` policy can answer: it attaches, starts or refuses, and never touches a running host. */
 export type AttachOnlyDecision = Extract<HostDecision, { action: "start" | "reuse" | "refuse" }>;
@@ -127,6 +134,7 @@ export type HostRefusalReason =
 	| "host_busy"
 	| "host_stopping"
 	| "host_stalled"
+	| "host_unresponsive"
 	| "endpoint_occupied";
 
 /**
@@ -141,6 +149,8 @@ export class HostEnsureRefusedError extends Error {
 	readonly detail: string | undefined;
 	/** The generation in the way, when its registration names one (`foreign_writer`). */
 	readonly holder: HostHolder | undefined;
+	/** `host_stopping`: at most this long until the stopping generation's budget ends; ask again then or sooner. */
+	readonly retryAfterMs: number | undefined;
 
 	constructor(
 		socket: string,
@@ -148,6 +158,7 @@ export class HostEnsureRefusedError extends Error {
 		host: HostProtocolInfo | undefined,
 		detail?: string,
 		holder?: HostHolder,
+		retryAfterMs?: number,
 	) {
 		const heldBy = holder ? ` (held by ${describeHostHolder(holder)})` : "";
 		super(
@@ -158,6 +169,7 @@ export class HostEnsureRefusedError extends Error {
 		this.reason = reason;
 		this.detail = detail;
 		this.holder = holder;
+		this.retryAfterMs = retryAfterMs;
 	}
 }
 
@@ -181,6 +193,8 @@ function refusalDetail(reason: HostRefusalReason, host: HostProtocolInfo | undef
 			return "another process accepts connections on this socket but does not answer as a host, and no host registration names it; it is never removed while it listens, so quit the process holding it and ensure again";
 		case "host_stalled":
 			return "nothing reaches its socket, but its process is alive and its own loop-lag watchdog measured a recent stall: a stalled host is still serving its sessions, so it is neither stopped nor replaced";
+		case "host_unresponsive":
+			return `its supervisor answers, but the host behind it stopped answering new connections${host?.unresponsive ? ` at ${host.unresponsive.since}` : ""}; new work is refused there, and the turns it holds keep running until a successor takes the socket`;
 		default:
 			return assertNever(reason);
 	}
@@ -205,6 +219,8 @@ export function decideHostAction(
 		return { action: "start", reason: client.startedByUs ? "restart_own_host" : "no_host", upgradeable: false };
 	}
 	if (host.lifecycle === "stopping") return { action: "refuse", reason: "host_stopping", upgradeable: false };
+	// Never attached to: it refuses every request a new client sends (oh-my-openagent#14659).
+	if (host.lifecycle === "unresponsive") return { action: "refuse", reason: "host_unresponsive", upgradeable: false };
 	if (host.protocolVersion !== client.protocolVersion) {
 		return { action: "refuse", reason: "protocol", upgradeable: false };
 	}
@@ -232,7 +248,19 @@ export function decideHostAction(
 			upgradeable: true,
 		};
 	}
+	if (policy === "upgrade" && replacesGoneInstall(client, host)) {
+		return { action: "handoff", reason: "install_gone", upgradeable: true };
+	}
 	return { action: "reuse", reason: "compatible", upgradeable, ...(warning && { warning }) };
+}
+
+/** The same engine, serving from an install that is gone, and an extension set that covers the host's (senpi#7086). */
+function replacesGoneInstall(client: HostDecisionClient, host: HostProtocolInfo): boolean {
+	if (!installGoneReplaces(host.installPresent) || host.engineOrdinal === undefined) return false;
+	const running = engineIdentityOf(host.engineVersion ?? "", host.engineOrdinal);
+	if (!comparableEngines(client.identity, running) || compareEngineOrdinal(client.identity, running) !== 0)
+		return false;
+	return covers(client.launchProfile, host.launch_profile);
 }
 
 /** A strictly newer build whose extensions cover everything the host loads - the only handoff candidate. */

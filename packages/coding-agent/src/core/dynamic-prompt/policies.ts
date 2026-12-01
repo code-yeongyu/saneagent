@@ -1,7 +1,6 @@
 import type { SharedSections } from "./types.ts";
 
-export const DEFAULT_ERROR_RULE =
-	"Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).";
+const DEFAULT_ERROR_RULE = "Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).";
 
 const FULL_ERROR_RULE = "Never silently swallow errors; never shotgun-debug with unrelated edits or blind retries.";
 

@@ -81,28 +81,6 @@ export function buildLoginProviderInfos(
 }
 
 /**
- * Build the /logout provider options: every provider with a stored credential,
- * sorted by display name. Environment variables and models.json config are not
- * listed — /logout only removes credentials saved by /login.
- */
-export function buildLogoutProviderInfos(modelRegistry: ModelRegistry): AuthProviderInfo[] {
-	const authStorage = modelRegistry.authStorage;
-	const options: AuthProviderInfo[] = [];
-	for (const providerId of Object.keys(authStorage.getAll())) {
-		const credential = authStorage.get(providerId);
-		if (!credential) {
-			continue;
-		}
-		options.push({
-			id: providerId,
-			name: modelRegistry.getProviderDisplayName(providerId),
-			authType: credential.type,
-		});
-	}
-	return options.sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/**
  * The status of ONE login method row, by one rule for every surface (#3537). A stored credential
  * belongs to the row of its own type. A non-stored sign-in (the provider's own check resolved
  * `type: "oauth"`, e.g. `CLAUDE_CODE_OAUTH_TOKEN` or an ambient Claude Code login) belongs to the

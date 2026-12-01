@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { RpcClient } from "../src/modes/rpc/rpc-client.ts";
 import { MOCK_API_KEY, MOCK_PROVIDER, startFakeModelServer } from "./helpers/rpc-fake-model.ts";
 import { hermeticProviderEnv } from "./helpers/rpc-hermetic.ts";
@@ -48,7 +48,8 @@ const syntheticModels = [
 		upstreamModelId: "test-alias-model",
 	},
 	{
-		id: "test-xhigh-excluded-model",
+		// An id of the xhigh family: only the explicit null keeps xhigh out of its levels.
+		id: "gpt-5.5",
 		api: "anthropic-messages" as const,
 		reasoning: true,
 		thinkingLevelMap: { xhigh: null },
@@ -62,7 +63,7 @@ describe("get_available_models supported thinking levels", () => {
 	let client: RpcClient;
 	let cleanup: (() => Promise<void>) | undefined;
 
-	beforeEach(async () => {
+	beforeAll(async () => {
 		const fakeModelServer = await startFakeModelServer();
 		const agentDirectory = join(tmpdir(), `senpi-rpc-models-${Date.now()}`);
 		mkdirSync(agentDirectory, { recursive: true });
@@ -107,30 +108,19 @@ describe("get_available_models supported thinking levels", () => {
 		await client.start();
 	});
 
-	afterEach(async () => {
+	afterAll(async () => {
 		await cleanup?.();
 		cleanup = undefined;
 	});
 
-	test("returns the standard levels for a synthetic reasoning model", async () => {
+	test.each([
+		["a synthetic reasoning model", "test-reasoning-model", ["off", "minimal", "low", "medium", "high"]],
+		["a synthetic non-reasoning model", "test-non-reasoning-model", ["off"]],
+		["an xhigh-family model that maps xhigh to null", "gpt-5.5", ["off", "minimal", "low", "medium", "high"]],
+	])("returns the supported levels for %s", async (_label, id, levels) => {
 		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-reasoning-model");
 
-		expect(model?.supportedThinkingLevels).toEqual(["off", "minimal", "low", "medium", "high"]);
-	});
-
-	test("returns off only for a synthetic non-reasoning model", async () => {
-		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-non-reasoning-model");
-
-		expect(model?.supportedThinkingLevels).toEqual(["off"]);
-	});
-
-	test("excludes xhigh when a synthetic model explicitly maps it to null", async () => {
-		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-xhigh-excluded-model");
-
-		expect(model?.supportedThinkingLevels).not.toContain("xhigh");
+		expect(models.find((candidate) => candidate.id === id)?.supportedThinkingLevels).toEqual(levels);
 	});
 });
 
@@ -140,7 +130,7 @@ describe("get_available_models resolved service tier", () => {
 	let client: RpcClient;
 	let cleanup: (() => Promise<void>) | undefined;
 
-	beforeEach(async () => {
+	beforeAll(async () => {
 		const fakeModelServer = await startFakeModelServer();
 		const agentDirectory = join(tmpdir(), `senpi-rpc-models-tier-${Date.now()}`);
 		mkdirSync(agentDirectory, { recursive: true });
@@ -177,7 +167,7 @@ describe("get_available_models resolved service tier", () => {
 		await client.start();
 	});
 
-	afterEach(async () => {
+	afterAll(async () => {
 		await cleanup?.();
 		cleanup = undefined;
 	});

@@ -160,6 +160,8 @@ export interface HarnessOptions {
 	siblingFreshRuntime?: boolean;
 	/** Session to continue, for example to test a resume. Default: a new in-memory session. */
 	sessionManager?: SessionManager;
+	/** Restore `sessionManager`'s context into the agent before the session is built, as `createAgentSession` does. */
+	restoreSessionContext?: boolean;
 	/** Working directory tools and extensions see as `ctx.cwd`. Default: the harness temp dir. */
 	cwd?: string;
 	/** Tool runtime for the session (senpi#3566); absent means `in-process`. */
@@ -316,6 +318,10 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 	const resourceLoader =
 		options.resourceLoader ?? createTestResourceLoader(extensionsResult ? { extensionsResult } : undefined);
 
+	if (options.restoreSessionContext) {
+		const existing = await sessionManager.buildSessionContext();
+		if (existing.messages.length > 0) agent.state.messages = existing.messages;
+	}
 	const session = new AgentSession({
 		agent,
 		sessionManager,

@@ -4,8 +4,12 @@
  *
  * Each phase gets a finite allowance from the moment it is entered; every deadline is clipped to
  * `STARTUP_DECISION_BUDGET_MS` after spawn. Only the completion of the current phase grants the next
- * phase its allowance: a replayed milestone, a heartbeat or a same-phase event adds no time. The
- * clock is sampled at every ingress, so an event that arrives at or after the deadline loses to it.
+ * phase its allowance; a replayed milestone adds no time. A progress report from the producer that owns
+ * the current phase moves its deadline to `STARTUP_PROGRESS_STALL_MS` after the report when that is later, up to
+ * twice the phase's allowance from its entry: a slow phase that keeps reporting is not cut at its allowance, one
+ * that stops reporting fails one stall bound after its last report, and none outlives the cap. The clock is
+ * sampled at every ingress, so an event that arrives at or
+ * after the deadline loses to it.
  */
 import { SIGKILL_GRACE_MS } from "./host-ensure-stop.ts";
 import { DEFAULT_CHILD_STALLED_STOP_MAX_MS } from "./host-stalled-evidence.ts";
@@ -13,6 +17,9 @@ import { CHILD_KILL_EXIT_TIMEOUT_MS, CHILD_STOP_TIMEOUT_MS } from "./host-stop-i
 
 /** G: spawn to ready-or-failed decision. */
 export const STARTUP_DECISION_BUDGET_MS = 180_000;
+
+/** How long a phase that has reported progress may go without another report before it fails. */
+export const STARTUP_PROGRESS_STALL_MS = 15_000;
 
 export type StartupPhase =
 	| "supervisor_bootstrap"
@@ -74,7 +81,11 @@ export interface StartupClock {
 export type StartupTimeout = {
 	readonly kind: "timeout";
 	readonly phase: StartupPhase;
-	readonly limit: "phase" | "overall";
+	/**
+	 * `stall`: progress had moved the phase deadline, and then the phase went `STARTUP_PROGRESS_STALL_MS` without
+	 * another report. `phase` covers both an unextended allowance and the twice-the-allowance extension cap.
+	 */
+	readonly limit: "phase" | "stall" | "overall";
 	readonly phaseBudgetMs: number;
 	readonly elapsedMs: number;
 };
@@ -84,6 +95,12 @@ export type StartupOutcome =
 	| StartupTimeout
 	| { readonly kind: "failed"; readonly phase: StartupPhase; readonly cause: Error; readonly elapsedMs: number };
 
+/** One completed phase and when, in ms after spawn on the controller's own clock (senpi#7818). */
+export interface StartupMark {
+	readonly phase: StartupPhase;
+	readonly atMs: number;
+}
+
 export interface StartupController {
 	/** `ignored`: a replay of a completed phase; `rejected`: terminal, expired, or not the current phase. */
 	complete(phase: StartupPhase): "accepted" | "ignored" | "rejected";
@@ -92,7 +109,15 @@ export interface StartupController {
 	 * an initial launch in supervisor_setup may switch; the opaque phase then replaces the child's phases.
 	 */
 	declareOpaqueHost(): "accepted" | "rejected";
+	/**
+	 * The owner of the current phase reports progress (its caller checks ownership): the phase deadline becomes
+	 * `STARTUP_PROGRESS_STALL_MS` from now when that is later, never past twice the phase's allowance from its entry,
+	 * and still clipped to the decision budget.
+	 */
+	progress(): "accepted" | "rejected";
 	fail(cause: Error): void;
+	/** Every accepted phase completion so far, in order: where a start's time went. */
+	readonly timeline: readonly StartupMark[];
 	readonly terminal: StartupOutcome | undefined;
 	readonly phase: StartupPhase;
 	/** Milliseconds left before the current phase's deadline; 0 once terminal. */
@@ -109,6 +134,8 @@ export function startStartupController(options: {
 	readonly clock: StartupClock;
 	/** G for this attempt; only tests lower it. */
 	readonly decisionBudgetMs?: number;
+	/** Told of each accepted phase as it completes (senpi#7818): a start its caller ends still said how far it got. */
+	readonly onMark?: (mark: StartupMark) => void;
 }): StartupController {
 	const { clock } = options;
 	const budget = options.decisionBudgetMs ?? STARTUP_DECISION_BUDGET_MS;
@@ -118,8 +145,13 @@ export function startStartupController(options: {
 	let index = 0;
 	let phaseLimit = 0;
 	let deadline = 0;
+	/** Progress never moves a phase past this: twice its allowance from entry. */
+	let extensionCap = 0;
+	/** Progress has moved this phase's deadline, so a timeout before the cap means the reports stopped. */
+	let extended = false;
 	let timer: unknown;
 	let terminal: StartupOutcome | undefined;
+	const marks: StartupMark[] = [];
 	const listeners = new Set<() => void>();
 
 	const current = (): StartupPhase => path[Math.min(index, path.length - 1)] ?? "supervisor_bootstrap";
@@ -139,16 +171,21 @@ export function startStartupController(options: {
 		settle({
 			kind: "timeout",
 			phase,
-			limit: phaseLimit < ceiling ? "phase" : "overall",
+			limit: phaseLimit >= ceiling ? "overall" : extended && phaseLimit < extensionCap ? "stall" : "phase",
 			phaseBudgetMs: allowance(phase),
 			elapsedMs: deadline - t0,
 		});
 	};
 	const enter = (at: number): void => {
 		phaseLimit = at + allowance(current());
+		extensionCap = at + 2 * allowance(current());
+		extended = false;
+		schedule();
+		notify();
+	};
+	const schedule = (): void => {
 		deadline = Math.min(phaseLimit, ceiling);
 		timer = clock.scheduleAt(deadline, expire);
-		notify();
 	};
 	/** Ingress sampling: at or past the deadline, expiry wins over whatever just arrived. */
 	const expiredAt = (now: number): boolean => {
@@ -181,6 +218,9 @@ export function startStartupController(options: {
 			if (position >= 0 && position < index) return "ignored";
 			if (position !== index) return "rejected";
 			clock.cancel(timer);
+			const mark = { phase, atMs: now - t0 };
+			marks.push(mark);
+			options.onMark?.(mark);
 			index += 1;
 			if (index === path.length) settle({ kind: "ready", elapsedMs: now - t0 });
 			else enter(now);
@@ -193,10 +233,25 @@ export function startStartupController(options: {
 			path = [...before, "opaque_host", ...after.filter((phase) => !OPAQUE_REPLACES.includes(phase))];
 			return "accepted";
 		},
+		progress() {
+			const now = clock.now();
+			if (expiredAt(now)) return "rejected";
+			const limit = Math.min(now + STARTUP_PROGRESS_STALL_MS, extensionCap);
+			if (limit > phaseLimit) {
+				clock.cancel(timer);
+				phaseLimit = limit;
+				extended = true;
+				schedule();
+			}
+			return "accepted";
+		},
 		fail(cause) {
 			const now = clock.now();
 			if (expiredAt(now)) return;
 			settle({ kind: "failed", phase: current(), cause, elapsedMs: now - t0 });
+		},
+		get timeline() {
+			return [...marks];
 		},
 		get terminal() {
 			return terminal;

@@ -117,7 +117,10 @@ export class SessionWorkerClient {
 		this.worker.on("error", (error: unknown) => this.fail(error instanceof Error ? error.message : String(error)));
 	}
 
-	async prepare(configuration: CliRuntimeConfiguration, profile: RpcSessionLaunchProfile): Promise<string> {
+	async prepare(
+		configuration: CliRuntimeConfiguration,
+		profile: RpcSessionLaunchProfile,
+	): Promise<string | undefined> {
 		// The host's poller feeds only the host's store and the isolate reads its own copy, so the isolate starts
 		// from the host's records and then receives each change (senpi#3695). Subscribing before the request is
 		// posted keeps a change that lands in between ordered after the snapshot.
@@ -239,8 +242,11 @@ export class SessionWorkerClient {
 					"type" in command && command.type === "extension_ui_response"
 						? answeredUiRequestId(command as RpcExtensionUIResponse)
 						: undefined;
-				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false)
+				if (answered !== undefined && writer.acceptWorkerGrantResponse(sessionId, answered, connection) === false) {
+					const response = command as RpcExtensionUIResponse;
+					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "grant_answer_refused"));
 					return;
+				}
 				if (answered !== undefined && this.secrets.refuses(answered)) {
 					const response = command as RpcExtensionUIResponse;
 					writer.enqueue(sessionId, refusedExtensionUiResponse(response.id, "secret_answer_refused"));
@@ -261,6 +267,7 @@ export class SessionWorkerClient {
 				});
 			},
 			cancelPendingExtensionUiRequests: () => this.post({ type: "cancel_ui" }),
+			setAnswererPresence: (present) => this.post({ type: "answerer_presence", present }),
 			connectionDetached: (connection) => this.postRetired(this.owners.detach(writer.connectionContext, connection)),
 			dispose: async () => {
 				this.postRetired(this.owners.retireAll());

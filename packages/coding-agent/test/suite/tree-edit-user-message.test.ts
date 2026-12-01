@@ -15,12 +15,12 @@ function isAssistantEntry(entry: { type: string; message?: { role: string } }): 
 	return entry.type === "message" && entry.message?.role === "assistant";
 }
 
-function userEntries(harness: Harness): SessionMessageEntry[] {
-	return harness.sessionManager.getEntries().filter(isUserEntry);
+async function userEntries(harness: Harness): Promise<SessionMessageEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(isUserEntry);
 }
 
-function assistantEntries(harness: Harness): SessionMessageEntry[] {
-	return harness.sessionManager.getEntries().filter(isAssistantEntry);
+async function assistantEntries(harness: Harness): Promise<SessionMessageEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 }
 
 function userMessageOf(entry: SessionMessageEntry): UserMessage {
@@ -28,13 +28,12 @@ function userMessageOf(entry: SessionMessageEntry): UserMessage {
 	return entry.message;
 }
 
-function branchIds(harness: Harness): string[] {
-	return harness.sessionManager.getBranch().map((entry) => entry.id);
+async function branchIds(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getBranch()).map((entry) => entry.id);
 }
 
-function branchRoles(harness: Harness): string[] {
-	return harness.sessionManager
-		.getBranch()
+async function branchRoles(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getBranch())
 		.filter((entry) => entry.type !== "custom" || entry.customType !== "session-lifecycle")
 		.map((entry) => (entry.type === "message" ? entry.message.role : entry.type));
 }
@@ -108,10 +107,10 @@ describe("AgentSession.editUserMessage", () => {
 
 	it("(a) moves the leaf to the target's parent and appends the edited prompt as the new leaf", async () => {
 		const harness = await createConversation();
-		const [u1, u2] = userEntries(harness);
-		const [, a2] = assistantEntries(harness);
+		const [u1, u2] = await userEntries(harness);
+		const [, a2] = await assistantEntries(harness);
 		if (!u1 || !u2 || !a2) throw new Error("expected a two-turn conversation");
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 		const leafBefore = harness.sessionManager.getLeafId();
 
 		const result = await harness.session.editUserMessage(u2.id, "second, edited", { summarize: false });
@@ -121,24 +120,24 @@ describe("AgentSession.editUserMessage", () => {
 		// The edited prompt is already appended; there is nothing for a composer to pick up.
 		expect(result.editorText).toBeUndefined();
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const edited = harness.sessionManager.getEntry(result.entryId);
+		const edited = await harness.sessionManager.getEntry(result.entryId);
 		if (!edited || !isUserEntry(edited)) throw new Error("expected the edited user entry");
 		expect(edited.parentId).toBe(u2.parentId);
 		expect(harness.sessionManager.getLeafId()).toBe(edited.id);
 		expect(userMessageOf(edited).content).toEqual([{ type: "text", text: "second, edited" }]);
 
 		// The target and everything after it stay in the file, off the active path.
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore + 1);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore + 1);
 		expect(getMessageText(userMessageOf(u2))).toBe("second");
-		expect(harness.sessionManager.getEntry(a2.id)).toBeDefined();
-		expect(branchIds(harness)).toContain(edited.id);
-		expect(branchIds(harness)).not.toContain(u2.id);
-		expect(branchIds(harness)).not.toContain(a2.id);
+		expect(await harness.sessionManager.getEntry(a2.id)).toBeDefined();
+		expect(await branchIds(harness)).toContain(edited.id);
+		expect(await branchIds(harness)).not.toContain(u2.id);
+		expect(await branchIds(harness)).not.toContain(a2.id);
 		const file = sessionFileText(harness);
 		expect(file).toContain(u2.id);
 		expect(file).toContain(a2.id);
 
-		const contextMessages = harness.sessionManager.buildSessionContext().messages;
+		const contextMessages = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(contextMessages.map((message) => message.role)).toEqual(["user", "assistant", "user"]);
 		expect(getMessageText(contextMessages[contextMessages.length - 1])).toBe("second, edited");
 		expect(harness.agent.state.messages).toHaveLength(contextMessages.length);
@@ -149,41 +148,41 @@ describe("AgentSession.editUserMessage", () => {
 
 	it("(b) leaves the session untouched when the text did not change", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const result = await harness.session.editUserMessage(u2.id, "  second\n", { summarize: false });
 
 		expect(result.unchanged).toBe(true);
 		expect(result.entryId).toBeUndefined();
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 		expect(beforeTreeEvents).toHaveLength(0);
 		expect(treeEvents).toHaveLength(0);
 	});
 
 	it("(c) rejects a blank replacement with empty", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const error = await rejectionOf(harness.session.editUserMessage(u2.id, "   \n", { summarize: false }));
 
 		expectUserEditError(error, "empty", "empty");
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 	});
 
 	it("(d) rejects an assistant target with not_user and a missing target with not_found", async () => {
 		const harness = await createConversation();
-		const [a1] = assistantEntries(harness);
+		const [a1] = await assistantEntries(harness);
 		if (!a1) throw new Error("expected an assistant entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const notUser = await rejectionOf(harness.session.editUserMessage(a1.id, "x", { summarize: false }));
 		const notFound = await rejectionOf(harness.session.editUserMessage("missing-entry", "x", { summarize: false }));
@@ -191,15 +190,15 @@ describe("AgentSession.editUserMessage", () => {
 		expectUserEditError(notUser, "not-user", "not_user");
 		expectUserEditError(notFound, "not-found", "not_found");
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 	});
 
 	it("(e) refuses a stale token before any extension hears about the navigation", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const error = await rejectionOf(
 			harness.session.editUserMessage(u2.id, "second, edited", {
@@ -210,17 +209,17 @@ describe("AgentSession.editUserMessage", () => {
 
 		expectUserEditError(error, "stale-leaf", "stale_leaf");
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 		expect(beforeTreeEvents).toHaveLength(0);
 		expect(treeEvents).toHaveLength(0);
 	});
 
 	it("(f) reports a stale token even when the replacement text is identical", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const entryCountBefore = harness.sessionManager.getEntries().length;
+		const entryCountBefore = (await harness.sessionManager.getEntries()).length;
 
 		const error = await rejectionOf(
 			harness.session.editUserMessage(u2.id, "  second\n", {
@@ -232,7 +231,7 @@ describe("AgentSession.editUserMessage", () => {
 		// The stale check runs before the unchanged comparison: a stale window never learns "unchanged".
 		expectUserEditError(error, "stale-leaf", "stale_leaf");
 		expect(harness.sessionManager.getLeafId()).toBe(leafBefore);
-		expect(harness.sessionManager.getEntries().length).toBe(entryCountBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(entryCountBefore);
 		expect(beforeTreeEvents).toHaveLength(0);
 		expect(treeEvents).toHaveLength(0);
 	});
@@ -243,7 +242,7 @@ describe("AgentSession.editUserMessage", () => {
 		await harness.session.prompt("describe", {
 			images: [{ type: "image", mimeType: "image/png", data: "ZmFrZQ==" }],
 		});
-		const withImage = userEntries(harness).at(-1);
+		const withImage = (await userEntries(harness)).at(-1);
 		if (!withImage) throw new Error("expected the user entry carrying an image");
 		expect(userMessageOf(withImage).content).toEqual([
 			{ type: "text", text: "describe" },
@@ -255,7 +254,7 @@ describe("AgentSession.editUserMessage", () => {
 		});
 
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const edited = harness.sessionManager.getEntry(result.entryId);
+		const edited = await harness.sessionManager.getEntry(result.entryId);
 		if (!edited || !isUserEntry(edited)) throw new Error("expected the edited user entry");
 		// A user's attachments are input, not model output: dropping them would destroy data.
 		expect(userMessageOf(edited).content).toEqual([
@@ -270,7 +269,7 @@ describe("AgentSession.editUserMessage", () => {
 
 	it("(h) refuses to edit while a response is streaming and keeps the leaf", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		let editResult: unknown;
 		let staleEditResult: unknown;
@@ -299,14 +298,14 @@ describe("AgentSession.editUserMessage", () => {
 			expect((error as SessionStreamingError).code).toBe("streaming");
 		}
 		expect(leafDuringEdit).not.toBe(u2.parentId);
-		expect(userEntries(harness).some((entry) => getMessageText(userMessageOf(entry)) === "edited mid-stream")).toBe(
-			false,
-		);
+		expect(
+			(await userEntries(harness)).some((entry) => getMessageText(userMessageOf(entry)) === "edited mid-stream"),
+		).toBe(false);
 	});
 
 	it("(i) leaves a prompt with no reply as the leaf and runs no turn, in this session or a reopened one", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 		// A turn that auto-ran would consume this response.
 		harness.setResponses([fauxAssistantMessage("must not run")]);
@@ -317,10 +316,10 @@ describe("AgentSession.editUserMessage", () => {
 		await new Promise((resolve) => setImmediate(resolve));
 
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const leaf = harness.sessionManager.getEntry(result.entryId);
+		const leaf = await harness.sessionManager.getEntry(result.entryId);
 		if (!leaf || !isUserEntry(leaf)) throw new Error("expected a user message as the leaf");
 		expect(harness.sessionManager.getLeafId()).toBe(leaf.id);
-		expect(harness.sessionManager.getEntries().some((entry) => entry.parentId === leaf.id)).toBe(false);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.parentId === leaf.id)).toBe(false);
 		expect(harness.session.isStreaming).toBe(false);
 		expect(agentStarts.length).toBe(agentStartsBefore);
 		expect(harness.getPendingResponseCount()).toBe(1);
@@ -329,11 +328,11 @@ describe("AgentSession.editUserMessage", () => {
 		if (!file) throw new Error("expected a persisted session file");
 		const reopened = SessionManager.open(file);
 		const reopenedLeafId = reopened.getLeafId();
-		const reopenedLeaf = reopenedLeafId ? reopened.getEntry(reopenedLeafId) : undefined;
+		const reopenedLeaf = reopenedLeafId ? await reopened.getEntry(reopenedLeafId) : undefined;
 		if (!reopenedLeaf || !isUserEntry(reopenedLeaf)) throw new Error("expected the reopened leaf to be a prompt");
 		expect(reopenedLeafId).toBe(leaf.id);
-		expect(reopened.getEntries().some((entry) => entry.parentId === reopenedLeaf.id)).toBe(false);
-		expect(reopened.buildSessionContext().messages.map((message) => message.role)).toEqual([
+		expect((await reopened.getEntries()).some((entry) => entry.parentId === reopenedLeaf.id)).toBe(false);
+		expect((await reopened.buildSessionContext()).messages.map((message) => message.role)).toEqual([
 			"user",
 			"assistant",
 			"user",
@@ -344,12 +343,12 @@ describe("AgentSession.editUserMessage", () => {
 
 	it("(j) appends exactly one prompt on the next turn and never re-appends the edited one", async () => {
 		const harness = await createConversation();
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 
 		const result = await harness.session.editUserMessage(u2.id, "second, edited", { summarize: false });
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const userCountAfterEdit = userEntries(harness).length;
+		const userCountAfterEdit = (await userEntries(harness)).length;
 		let promptedTexts: string[] = [];
 		harness.setResponses([
 			(context) => {
@@ -363,16 +362,15 @@ describe("AgentSession.editUserMessage", () => {
 		await harness.session.prompt("third");
 
 		// The edited prompt is written once, by the edit. The turn appends only its own prompt.
-		expect(userEntries(harness).length).toBe(userCountAfterEdit + 1);
+		expect((await userEntries(harness)).length).toBe(userCountAfterEdit + 1);
 		expect(promptedTexts.filter((text) => text === "second, edited")).toHaveLength(1);
-		const branchTexts = harness.sessionManager
-			.getBranch()
+		const branchTexts = (await harness.sessionManager.getBranch())
 			.filter(isUserEntry)
 			.map((entry) => getMessageText(userMessageOf(entry)));
 		expect(branchTexts).toEqual(["first", "second, edited", "third"]);
 		// The engine appends every prompt under the current leaf, so a turn started on an
 		// unanswered prompt legitimately leaves two prompts in a row. Nothing is duplicated.
-		expect(branchRoles(harness)).toEqual(["user", "assistant", "user", "user", "assistant"]);
+		expect(await branchRoles(harness)).toEqual(["user", "assistant", "user", "user", "assistant"]);
 	});
 
 	it("(k) assembles context and compacts over the unanswered prompt", async () => {
@@ -390,13 +388,13 @@ describe("AgentSession.editUserMessage", () => {
 				},
 			],
 		});
-		const [, u2] = userEntries(harness);
+		const [, u2] = await userEntries(harness);
 		if (!u2) throw new Error("expected a second user entry");
 
 		const result = await harness.session.editUserMessage(u2.id, "second, edited", { summarize: false });
 
 		if (!result.entryId) throw new Error("expected the edited entry id");
-		const contextMessages = harness.sessionManager.buildSessionContext().messages;
+		const contextMessages = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(contextMessages[contextMessages.length - 1]?.role).toBe("user");
 		expect(harness.session.messages.map((message) => message.role)).toEqual(
 			contextMessages.map((message) => message.role),
@@ -405,7 +403,7 @@ describe("AgentSession.editUserMessage", () => {
 		const compaction = await harness.session.compact();
 
 		expect(compaction.summary).toBe("summary of the abandoned work");
-		const afterCompaction = harness.sessionManager.buildSessionContext().messages;
+		const afterCompaction = (await harness.sessionManager.buildSessionContext()).messages;
 		expect(afterCompaction.map((message) => message.role)).toEqual(["compactionSummary", "user"]);
 		expect(getMessageText(afterCompaction[afterCompaction.length - 1])).toBe("second, edited");
 		expect(harness.session.messages.map((message) => message.role)).toEqual(

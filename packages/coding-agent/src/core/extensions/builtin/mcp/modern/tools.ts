@@ -4,7 +4,7 @@ import { z } from "zod";
 import { loadMcpSdkTypes } from "../sdk.lazy.ts";
 import type { McpJsonSchema } from "../tool-contracts.ts";
 import { McpMrtrError } from "./errors.ts";
-import { compileModernSchema, hasSupportedModernToolSchemas, McpToolSchemaError } from "./tool-schema.ts";
+import { compileModernSchema, McpToolSchemaError } from "./tool-schema.ts";
 
 const jsonSchema = z.union([z.boolean(), z.record(z.string(), z.json())]);
 const modernToolSchema = z.looseObject({
@@ -32,7 +32,8 @@ export async function listModernTools(
 	const raw = await client.request({ method: "tools/list", params }, ResultSchema, options);
 	const parsed = listResult.safeParse(raw);
 	if (!parsed.success) throw new McpMrtrError("MCP_MRTR_INVALID_RESULT");
-	const tools = parsed.data.tools.filter(hasSupportedModernToolSchemas).map((tool) => {
+	// Schema support is decided per tool when the catalog is built (catalog.ts), which reports what it leaves out.
+	const tools = parsed.data.tools.map((tool) => {
 		const metadata = toolMetadata.safeParse(tool);
 		if (!metadata.success) throw new McpMrtrError("MCP_MRTR_INVALID_RESULT");
 		return { ...tool, ...metadata.data };

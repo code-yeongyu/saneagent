@@ -15,13 +15,7 @@ import { sanitizeDisplayJson } from "./display-json-bounds.ts";
 import { MAX_DISPLAY_TEXT_BYTES } from "./display-json-size.ts";
 import { type EvalImageContent, type EvalImageResizer, resizeEvalImage } from "./image-resize.ts";
 
-export {
-	type EvalImageContent,
-	type EvalImageResizeResult,
-	type EvalImageResizer,
-	resizeEvalImage,
-	webpExclusionForModel,
-} from "./image-resize.ts";
+export { type EvalImageContent, type EvalImageResizeResult, type EvalImageResizer } from "./image-resize.ts";
 export { marshalToolResult, toolResultIsError } from "./tool-result-marshal.ts";
 
 // Per-cell display caps: display payloads are retained for the whole result lifetime, so an unbounded

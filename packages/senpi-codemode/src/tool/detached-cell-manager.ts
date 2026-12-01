@@ -235,6 +235,26 @@ export class EvalDetachedCellManager {
 		return this.#snapshot(live);
 	}
 
+	/**
+	 * A client's background stop: every detached cell is stopped at once, each through {@link stop}, and its completion
+	 * notice waits for the next turn instead of starting one. Settles with each cell's outcome, in start order.
+	 */
+	async stopAllDetached(
+		reason: string,
+	): Promise<readonly { readonly cellId: string; readonly summary?: string; readonly error?: unknown }[]> {
+		const cells = [...this.#detached.values()].sort((a, b) => a.startedAtMs - b.startedAtMs);
+		for (const cell of cells) cell.noticeNextTurn = true;
+		const results = await Promise.allSettled(cells.map(async (cell) => await this.stop(cell.cellId, reason)));
+		return cells.map((cell, index) => {
+			const result = results[index];
+			return {
+				cellId: cell.cellId,
+				...(cell.input.summary ? { summary: cell.input.summary } : {}),
+				...(result?.status === "rejected" ? { error: result.reason } : {}),
+			};
+		});
+	}
+
 	peek(cellId: string): EvalDetachedCellSnapshot {
 		const live = this.#cells.get(cellId);
 		return live === undefined ? this.#terminal(cellId) : this.#snapshot(live);
@@ -316,6 +336,7 @@ export class EvalDetachedCellManager {
 						await cell.interruptOutcome?.promise;
 						return this.#snapshot(cell);
 					},
+					nextTurn: () => cell.noticeNextTurn,
 					...settling,
 				});
 			}

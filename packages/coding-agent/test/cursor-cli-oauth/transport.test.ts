@@ -196,12 +196,14 @@ describe("cursor CLI transport", () => {
 		);
 	});
 
-	it("rejects 130001 prompt bytes before spawning", () => {
+	// 449999 bytes fit darwin's ~467 KB per-arg limit but exceed Linux MAX_ARG_STRLEN (131072), so that row must be
+	// rejected by the platform-safe ceiling instead of dying with spawn E2BIG.
+	it.each([MAX_CURSOR_CLI_PROMPT_BYTES + 1, 449_999])("rejects a %i-byte prompt before spawning", (actualBytes) => {
 		const directory = temporaryDirectory();
 		const fixture = fixtureExecutable(directory, "happy");
 		const error = (() => {
 			try {
-				start(directory, fixture.executable, "x".repeat(MAX_CURSOR_CLI_PROMPT_BYTES + 1));
+				start(directory, fixture.executable, "x".repeat(actualBytes));
 			} catch (caught) {
 				return caught;
 			}
@@ -209,27 +211,7 @@ describe("cursor CLI transport", () => {
 		})();
 
 		expect(error).toBeInstanceOf(CursorCliPromptTooLargeError);
-		expect(error).toMatchObject({ kind: "context_overflow", limitBytes: 130_000, actualBytes: 130_001 });
-		expect(() => readFileSync(fixture.dump, "utf8")).toThrow();
-	});
-
-	it("rejects a 449999-byte prompt before spawning", () => {
-		// 449999 bytes fit darwin's ~467 KB per-arg limit but exceed Linux
-		// MAX_ARG_STRLEN (131072), so it must be rejected by the platform-safe
-		// ceiling instead of dying with spawn E2BIG.
-		const directory = temporaryDirectory();
-		const fixture = fixtureExecutable(directory, "happy");
-		const error = (() => {
-			try {
-				start(directory, fixture.executable, "x".repeat(449_999));
-			} catch (caught) {
-				return caught;
-			}
-			throw new Error("expected prompt rejection");
-		})();
-
-		expect(error).toBeInstanceOf(CursorCliPromptTooLargeError);
-		expect(error).toMatchObject({ kind: "context_overflow", limitBytes: 130_000, actualBytes: 449_999 });
+		expect(error).toMatchObject({ kind: "context_overflow", limitBytes: 130_000, actualBytes });
 		expect(() => readFileSync(fixture.dump, "utf8")).toThrow();
 	});
 
