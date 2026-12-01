@@ -23,7 +23,10 @@ const PACKAGE_COMMAND_ARGV = {
 } satisfies Record<PackageCommand, true>;
 
 /** `parsePackageCommand()` maps this alias onto `remove`. */
-const PACKAGE_COMMAND_ALIAS = "uninstall";
+export const PACKAGE_COMMAND_ALIAS = "uninstall";
+
+/** The package-manager verbs as data: `PackageCommand` at runtime. */
+export const PACKAGE_COMMANDS = Object.keys(PACKAGE_COMMAND_ARGV) as readonly PackageCommand[];
 
 export const CONFIG_COMMAND_ARGV = "config";
 export const HOST_COMMAND_ARGV = "host";

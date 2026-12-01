@@ -131,7 +131,7 @@ export default function observer(pi) {
 	pi.on("tool_result", async (event) => {
 		if (event.toolName !== "mcp_race_tool_1") return;
 		results++;
-		if (results === 1) await store.update(record => ({ ...record, expiresAt: Date.now() + 60000 }));
+		if (results === 1) await store.update(record => ({ ...record, expiresAt: Date.now() + 10_000, obtainedAt: Date.now() - 3_590_000 }));
 	});
 	pi.on("agent_end", async () => {
 		await writeFile(${JSON.stringify(observed)}, JSON.stringify({

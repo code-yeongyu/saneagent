@@ -1,10 +1,5 @@
 import { type Api, type AssistantMessage, calculateCost, type Model } from "@earendil-works/pi-ai";
-import { BUILTIN_SDK_TOOLS, mapSdkToolNameToPi, mapToolArgs, TOOL_EXECUTION_DENIED_MESSAGE } from "./tools.ts";
-
-/** @deprecated Resolve the active Context.tools allowlist through resolveSdkTools(). */
-export const sdkTools = [...BUILTIN_SDK_TOOLS];
-/** @deprecated Use TOOL_EXECUTION_DENIED_MESSAGE from tools.ts. */
-export const toolExecutionDeniedMessage = TOOL_EXECUTION_DENIED_MESSAGE;
+import { mapToolArgs } from "./tools.ts";
 
 export type TextBlock = { type: "text"; text: string; index?: number };
 export type ThinkingBlock = { type: "thinking"; thinking: string; thinkingSignature: string; index?: number };
@@ -29,10 +24,6 @@ export function mapStopReason(reason: string | null | undefined): "stop" | "leng
 	if (reason === "tool_use") return "toolUse";
 	if (reason === "max_tokens") return "length";
 	return "stop";
-}
-
-export function mapToolName(name: string): string {
-	return mapSdkToolNameToPi(name);
 }
 
 export function asRecord(value: unknown): Record<string, unknown> {

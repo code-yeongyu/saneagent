@@ -8,7 +8,7 @@ export const EXPECTED_HISTOGRAM = Object.freeze({ eval: 6, read: 2, todo: 2, wri
 
 const EVENTS_PER_SESSION = Object.values(EXPECTED_HISTOGRAM).reduce((sum, count) => sum + count, 0);
 
-export const REQUIRED_PHASES = Object.freeze(["empty", "opened", "after_turns", "after_big_opens", "after_close"]);
+const REQUIRED_PHASES = Object.freeze(["empty", "opened", "after_turns", "after_big_opens", "after_close"]);
 
 export function expectedToolEvents(sessions) {
 	return sessions * EVENTS_PER_SESSION;

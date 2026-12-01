@@ -25,6 +25,7 @@ import { readFileOrUndefined } from "./host-daemon-state.ts";
 import type { HostEndpointEntry } from "./host-endpoints.ts";
 import { anyGenerationLive } from "./host-gc-evidence.ts";
 import { DEFAULT_PROBE_TIMEOUT_MS, observeProtocolInfo } from "./host-probe.ts";
+import type { HostProtocolInfo } from "./host-protocol-info.ts";
 
 export type EndpointLiveness = "routable" | "live_unresponsive" | "dead";
 
@@ -51,8 +52,16 @@ export async function classifyEndpointLiveness(
 			: await observeProtocolInfo(entry.socket, endpointProbeTimeoutMs(entry.endpoint_kind, options.timeoutMs));
 	return judgeEndpointLiveness(
 		hostDaemonDirectoryPaths(entry.dir),
-		host === undefined ? undefined : (host.instanceId ?? null),
+		host === undefined ? undefined : answeredInstance(host),
 	);
+}
+
+/**
+ * The instance an answer names, for `judgeEndpointLiveness`. A supervisor answering for a child that stopped answering
+ * new connections names none: it is alive, never routable (oh-my-openagent#14659).
+ */
+export function answeredInstance(host: HostProtocolInfo): string | null {
+	return host.lifecycle === "unresponsive" ? null : (host.instanceId ?? null);
 }
 
 /**

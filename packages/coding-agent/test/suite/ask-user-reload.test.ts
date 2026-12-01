@@ -70,9 +70,9 @@ describe("ask-user reload", () => {
 		expect(entry.pending.deadlineAtMs).toBe(deadline);
 		expect(delivery.deliveries).toEqual([]);
 		expect(
-			context.sessionManager
-				.getBranch()
-				.filter((item) => item.type === "custom" && item.customType === "ask-user:question"),
+			(await context.sessionManager.getBranch()).filter(
+				(item) => item.type === "custom" && item.customType === "ask-user:question",
+			),
 		).toHaveLength(1);
 		await vi.advanceTimersByTimeAsync(deadline - Date.now());
 		await expect(entry.completion).resolves.toMatchObject({

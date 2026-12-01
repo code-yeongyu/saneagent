@@ -61,6 +61,22 @@ export const loadMcpSdkAuth = memoizeLoader(async (): Promise<SdkAuthModule> => 
 	return module;
 });
 
+/** Protected resource metadata schema, RFC 8707 resource rules and origin-bound fetch for senpi's own discovery. */
+export const loadMcpSdkResourceDiscovery = memoizeLoader(async () => {
+	const [schemas, resources, transport] = await Promise.all([
+		import("@modelcontextprotocol/sdk/shared/auth.js"),
+		import("@modelcontextprotocol/sdk/shared/auth-utils.js"),
+		import("@modelcontextprotocol/sdk/shared/transport.js"),
+	]);
+	return {
+		OAuthProtectedResourceMetadataSchema: schemas.OAuthProtectedResourceMetadataSchema,
+		OAuthMetadataSchema: schemas.OAuthMetadataSchema,
+		checkResourceAllowed: resources.checkResourceAllowed,
+		resourceUrlFromServerUrl: resources.resourceUrlFromServerUrl,
+		fetchWithinOrigin: transport.fetchWithinOrigin,
+	};
+});
+
 /**
  * `StreamableHTTPClientTransport`. Loading it also seats the auth module: the
  * HTTP transport is the only transport that raises the SDK's
@@ -80,6 +96,15 @@ export const loadMcpSdkStreamableHttpTransport = memoizeLoader(async () => {
  * evaluated, and every path that can produce one awaits a loader above first.
  * The class carries no distinguishing `name`, so identity is the only check.
  */
+/**
+ * Whether the SDK's HTTP transport gave up reopening its server-to-client stream. SDK 1.32.1 reports that
+ * only as `Maximum reconnection attempts (N) exceeded.` (client/streamableHttp.js), so the message prefix
+ * is the one signal; `test/mcp/http-stream-reconnect.test.ts` pins it against the real transport.
+ */
+export function isMcpSdkReconnectExhausted(error: unknown): boolean {
+	return error instanceof Error && error.message.startsWith("Maximum reconnection attempts");
+}
+
 export function isMcpSdkUnauthorizedError(error: unknown): boolean {
 	return authModule !== undefined && error instanceof authModule.UnauthorizedError;
 }

@@ -50,7 +50,7 @@ export interface LegacyPiImportResult {
 	readonly failures: readonly LegacyPiImportFailure[];
 }
 
-export function isLegacyPiConfigFile(name: string): name is LegacyPiConfigFile {
+function isLegacyPiConfigFile(name: string): name is LegacyPiConfigFile {
 	return LEGACY_PI_CONFIG_FILES.some((file) => file === name);
 }
 

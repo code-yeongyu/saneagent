@@ -22,7 +22,11 @@ export type ManagedCell = {
 	interruptOutcome: PromiseWithResolvers<void> | undefined;
 	liveResult: LiveResultProvider | undefined;
 	terminalResult: AgentToolResult<EvalToolDetails> | undefined;
+	/** Holds the completion notification until the result the cell ended with has its written files. */
+	finalResult: Promise<void> | undefined;
 	notificationQueued: boolean;
+	/** Set by a client's background stop: the completion notice is delivered at the next turn, never starting one. */
+	noticeNextTurn: boolean;
 	readonly deadlines: CellDeadlines;
 	readonly hardLimitSeconds: number;
 	readonly runBudgetSeconds: number;
@@ -69,7 +73,9 @@ export function createManagedCell(init: ManagedCellInit): ManagedCell {
 		interruptOutcome: undefined,
 		liveResult: undefined,
 		terminalResult: undefined,
+		finalResult: undefined,
 		notificationQueued: false,
+		noticeNextTurn: false,
 		deadlines,
 		hardLimitSeconds,
 		runBudgetSeconds,
