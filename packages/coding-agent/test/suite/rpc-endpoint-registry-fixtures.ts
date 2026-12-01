@@ -28,9 +28,34 @@ async function listen(socket: string, onConnection: (connection: Socket) => void
 	servers.push(server);
 }
 
-/** Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. */
-export function silentSocket(socket: string): Promise<void> {
-	return listen(socket, (connection) => held.push(connection));
+/** A connection a silent socket accepted, as its server sees it. */
+export interface SilentConnection {
+	/** Settles when the client hung up: its probe ended on its own budget. */
+	readonly hungUp: Promise<void>;
+	readonly open: () => boolean;
+	/** Ends the connection from the server side, as if the endpoint finally answered with a close. */
+	readonly close: () => void;
+}
+
+/**
+ * Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. `accepted`
+ * settles with the first connection, observed from the moment it was accepted, so a test can order a probe's
+ * hang-up against another probe's without reading a clock (senpi#7923).
+ */
+export async function silentSocket(socket: string): Promise<{ readonly accepted: Promise<SilentConnection> }> {
+	const accepted = Promise.withResolvers<SilentConnection>();
+	await listen(socket, (connection) => {
+		held.push(connection);
+		let open = true;
+		const hungUp = new Promise<void>((settle) =>
+			connection.once("close", () => {
+				open = false;
+				settle();
+			}),
+		);
+		accepted.resolve({ hungUp, open: () => open, close: () => connection.destroy() });
+	});
+	return { accepted: accepted.promise };
 }
 
 export function answeringSocket(socket: string, instanceId: string): Promise<void> {
