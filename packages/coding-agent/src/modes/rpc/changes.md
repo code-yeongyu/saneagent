@@ -1,3 +1,61 @@
+## 2026-12-01 - open_session's reply names the session's durable id (senpi#7974)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-open-result.ts`: `replyOpen` writes `durableSessionId` beside the routing `sessionId` in the open, claim and move-import replies.
+- `packages/coding-agent/src/modes/rpc/rpc-host-response-types.ts`: the `open_session` success data declares `durableSessionId: string`.
+- `packages/coding-agent/src/modes/rpc/rpc-mode.ts`: the method table's `open_session` reply column names `durableSessionId`.
+
+### Why
+
+- A remote caller reads the open reply verbatim through the relay. It named only the host-local routing id (`rpc-N`), so the caller could not later address the session by the id a wake takes (oh-my-openagent#13600). `session_opened` and `list_sessions` already carry `durableSessionId`.
+
+### Why an extension could not handle it
+
+- The reply is written by the RPC host's open path; no extension hook shapes it.
+
+### Expected merge conflict zones
+
+- LOW: the `data` literal in `replyOpen` and the `open_session` member of the host response union.
+
+## 2026-12-01 - Revert senpi#7776: a restarted host reopens every retained live park again (senpi#7609 reopened)
+
+### What changed
+
+- Reverts merge `ca92f951e8` (senpi#7776). `host-handover-reopen.ts` reopens every inherited live park again; `session-router-dormant.ts`, `session-dormant-handles.ts`, `session-attach-wake.ts`, `session-router-reopen.ts` and `host-handover-resume-fact.ts` are removed, and `reopenParked` is back in `session-router-open.ts`.
+
+### Why
+
+- With #7776, `rpc-host-restart-retained.test.ts` (both restart cases) and `host-session-park.test.ts` (reopen by path and durable id) fail at its own head and on `main`: an idle live park becomes dormant without a `session_opened` and is not listed before the restore classifies it, and a read no longer loads a parked session. The PR never ran `ci / Check and test`.
+
+### Why an extension could not handle it
+
+- The restore and the session listing run in the RPC host before any extension of the session is bound.
+
+### Expected merge conflict zones
+
+- LOW: none beyond the files of senpi#7776.
+
+## 2026-12-01 - open_session.persona.grants and the session_grants capability (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts`: `SessionPersona.grants` in the inbound schema.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `packages/coding-agent/src/modes/rpc/host-capabilities.ts`: `session_grants`, advertised by the multi-session host next to `session_persona`.
+- `packages/coding-agent/src/modes/rpc/rpc-host-command-types.ts`: the `persona` doc names `grants`.
+
+### Why
+
+- A caller that needs a session policy must be able to probe for it and fail closed on a host that would ignore it.
+
+### Why an extension could not handle it
+
+- The open boundary's schema and the host capability list are the host's own.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionPersona` schema object and the multi-session capability list.
+
 ## 2026-12-01 - `host status` names each generation's live host child from the supervisor's own spawn (senpi#7925)
 
 ### What changed

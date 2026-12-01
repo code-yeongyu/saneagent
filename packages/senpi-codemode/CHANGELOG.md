@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-3] - 2026-12-01
 
 ### Breaking Changes
 
@@ -9,6 +9,8 @@
 ### Changed
 
 ### Fixed
+
+- Stopping a JS cell retires its whole process tree on a loaded host: the stop's own process-table reads are no longer killed as the cell's children, which let a forked grandchild escape ([#7975](https://github.com/code-yeongyu/senpi/pull/7975))
 
 ### Removed
 

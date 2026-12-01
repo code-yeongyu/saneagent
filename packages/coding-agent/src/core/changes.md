@@ -1,3 +1,42 @@
+## 2026-12-01 - The runtime's flushed check streams to the first assistant message (omo#15434)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session-runtime.ts`: `wasFlushed` iterates `sessionManager.entries()` and returns at the first assistant message instead of calling `getEntries()`.
+
+### Why
+
+- `getEntries()` materializes every body of the session at once; it ran on every runtime open and hold, so a shared host held the whole transcript of each long session in memory just to learn whether one assistant message exists.
+
+### Why an extension could not handle it
+
+- The check runs inside the runtime's own session hold, before any extension is bound.
+
+### Expected merge conflict zones
+
+- LOW: `wasFlushed` in `agent-session-runtime.ts` (fork-added function).
+
+## 2026-12-01 - persona.grants: a session policy the session runtime holds (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-grants.ts` (new): the grant vocabulary the engine enforces (`context.files`, `skills`, `prompt_templates`, `extensions.prompt`), grant validation (non-empty, at most 256 characters, no surrounding whitespace or control characters, at most 256 grants) and the resource-loader options a grants session is built with.
+- `packages/coding-agent/src/core/session-persona.ts`: `SessionPersona.grants`, validated, frozen and part of persona sameness (order-insensitive), so an attach naming other grants is refused.
+- `packages/coding-agent/src/core/sdk.ts`, `packages/coding-agent/src/core/agent-session-services.ts`, `packages/coding-agent/src/core/agent-session.ts`: `grants` reaches `AgentSession`, which holds them as a set and binds `getSessionGrants` for its extension runner; the session's `streamFn` sends them on every provider request as `sessionGrants` (compaction included, which uses the same stream function).
+- `packages/coding-agent/src/core/egress/wire.ts`: `sessionGrants` is a wire stream option, so a split session's hand-side provider call carries the same policy (it only narrows and is serializable).
+
+### Why
+
+- One host serves sessions with different trust; each session's policy must be enforced by its own runtime and visible to its extensions.
+
+### Why an extension could not handle it
+
+- The session's construction options and the extension context actions are owned by the session runtime.
+
+### Expected merge conflict zones
+
+- LOW: the option lists next to `sessionEnv` in `sdk.ts`, `agent-session-services.ts` and `AgentSessionConfig`, and the `getSessionEnv` context action in `agent-session.ts`.
+
 ## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
 
 ### What changed

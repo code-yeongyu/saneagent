@@ -1,3 +1,21 @@
+## 2026-12-01 - A session's grants narrow its own runtime (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the CLI runtime factory applies `launchProfile.persona.grants` last in the per-session resource-loader overlay (`grantedResourceLoaderOptions`, `core/session-grants.ts`) and passes the grants to `createAgentSessionFromServices`, so a policy-governed session reads no context file and lists no skill or prompt template its grants omit, whatever the host's own flags say.
+
+### Why
+
+- An embedding app opens untrusted-sender sessions on a shared host; their context must be decided per session by the opener's policy, not by the host process.
+
+### Why an extension could not handle it
+
+- Context files, skills and prompt templates are loaded by the resource loader before any extension of the session runs.
+
+### Expected merge conflict zones
+
+- LOW: the end of `resourceLoaderOptions` in `createServices` and the `createAgentSessionFromServices` call in the runtime factory.
+
 ## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
 
 ### What changed

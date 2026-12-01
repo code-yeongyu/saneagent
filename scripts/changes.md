@@ -1,3 +1,27 @@
+## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-ci-evidence.mjs`, `scripts/release-preflight.mjs`: no `assertPlatformsGreen` / `platformBlockers`; `secureCiEvidence` takes no receipt and always waits for the commit's green "Check and test" unless `--force-tests`.
+- `scripts/release-cli-args.mjs`: `--ci-basis-receipt` is gone.
+- `scripts/ci-platform-scope.mjs`: `classify({ event })`; `FULL_CI_LABEL` and the `--labels` option are gone.
+- `scripts/publish-catalog-refresh.mjs`: the refresh PR no longer gets the `run-full-ci` label before auto-merge.
+- `scripts/auto-revert.mjs` (new): picks the merge that turned main red and opens its revert PR (idempotent, never a revert of a revert).
+- `scripts/exact-revert.mjs` (new), `scripts/check-pr-changelog.mjs`: a PR that exactly reverts a commit on its base passes the changelog gate.
+- Deleted: `scripts/ci-platform-red.mjs`, `scripts/cancel-closed-pr-runs.mjs`, `scripts/check-bot-branch-commits.mjs` and their tests.
+
+### Why
+
+- The release reads main's full CI result directly; the platform-red issue and the receipt waiver were parallel gates around it. An automatic revert must pass the changelog gate on its own or auto-merge would never land it.
+
+### Why an extension could not handle it
+
+- Release and CI tooling runs before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the evidence block of `release.mjs`, `secureCiEvidence`, `runPreflight`, `parseArgs` in `release-cli-args.mjs`, and `main()` of `check-pr-changelog.mjs`.
+
 ## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
 
 ### What changed

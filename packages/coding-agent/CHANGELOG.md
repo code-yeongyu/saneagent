@@ -1,14 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-3] - 2026-12-01
 
 ### Breaking Changes
 
 ### Added
 
+- `open_session.persona.grants`: an IAM-style session policy. Present, only the listed grants hold; the engine withholds context files, skills, prompt templates and extension prompt text (except `{ policySafe: true }` handlers) without `context.files`, `skills`, `prompt_templates` and `extensions.prompt`, and extensions read every grant verbatim as `ctx.session.grants`; capability `session_grants`. On the Claude subscription lane such a session loads no Claude Code setting source (CLAUDE.md, skills, agents, plugins) unless it holds `context.files`, `skills` and `extensions.prompt`, and gets no AGENTS.md preset-append without `context.files` ([#7953](https://github.com/code-yeongyu/senpi/pull/7953))
+- RPC `open_session` replies carry the session's `durableSessionId` beside the routing `sessionId` ([#7974](https://github.com/code-yeongyu/senpi/pull/7974))
+
 ### Changed
 
+- A restarted RPC host reopens only the retained sessions that were loaded when its predecessor ended and have work to resume, read from the records on disk without opening them (a cut run, a child or background wait, a running or waiting state, a held drain or notice, an unexplained hold, an active `/loop`, a pending scheduled prompt; anything unprovable counts as work). Every other one stays parked, and no later generation reopens it by itself ([#7776](https://github.com/code-yeongyu/senpi/pull/7776), part of [#7609](https://github.com/code-yeongyu/senpi/issues/7609))
+- `list_sessions` lists every retained session parked on the endpoint (a restart's, the idle sweep's, an unload's) as a `dormant: true` row with its durable id and a handle; a command that brings work (an attach, a prompt, a close) loads it under that handle first, while a read answers `unknown_session` without loading it. `attach_session` naming a parked session's `durableSessionId` with an older handle loads it too, and stop and idle checks count only loaded sessions ([#7776](https://github.com/code-yeongyu/senpi/pull/7776), [#7609](https://github.com/code-yeongyu/senpi/issues/7609))
+- The two senpi#7776 entries above are reverted: a restarted RPC host again reopens every retained session that was loaded when its predecessor ended, `list_sessions` lists no `dormant` rows, and a read of a parked session's path or durable id loads it as before ([#7973](https://github.com/code-yeongyu/senpi/pull/7973), [#7609](https://github.com/code-yeongyu/senpi/issues/7609) reopened)
+
 ### Fixed
+
+- `senpi host` JSON answers written to a pipe arrive whole instead of cut at the 64 KiB pipe buffer ([#7803](https://github.com/code-yeongyu/senpi/pull/7803))
+- A reopened session restores its RPC effect and client-admission receipts from the load's own pass instead of streaming the whole transcript twice more, and the runtime's flushed check stops at the first assistant message instead of holding every body of the session at once; a shared host with long transcripts no longer re-parses each file three extra times per open ([#7967](https://github.com/code-yeongyu/senpi/pull/7967))
 
 ### Removed
 

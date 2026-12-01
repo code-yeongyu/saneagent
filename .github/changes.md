@@ -1,3 +1,27 @@
+## 2026-12-01 - PR CI green merges; a red main run auto-reverts the culprit merge (senpi#7969)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` classify step passes only the event; the header comments name `ci-pr.yml` as the pull request caller and `auto-revert.yml` as the red-main follow-up.
+- `.github/workflows/ci-pr.yml` (new): every pull request calls `ci.yml` from a job named `ci`, so the required `ci / Check and test` keeps its name. It replaces `ci-full-label.yml`.
+- `.github/workflows/auto-revert.yml` (new): on a failed `CI` push run on `main` runs `scripts/auto-revert.mjs` with `UPSTREAM_AUTOMATION_TOKEN`.
+- `.github/workflows/native-prebuilds.yml`: the `full_ci` `workflow_call` input is gone; a pull request classifies by its event only.
+- `.github/workflows/read-summary-binary-parity.yml`, `.github/workflows/session-worker-compile.yml`: no `workflow_call` trigger and no label input to the classifier.
+- `.github/workflows/publish-npm.yml`: the `ci_basis_receipt` and `ci_basis_head` inputs and the "Accept or refuse the CI-basis receipt" step are gone; the hotfix admission no longer reads them.
+- Deleted: `review-claims.yml`, `automation-branch-guard.yml`, `ci-full-label.yml`, `platform-red.yml`, `cancel-closed-pr-runs.yml`.
+
+### Why
+
+- The merge rule is now PR CI green -> merge, with the full suite on main after the merge and an automatic revert when it is red. The review-claim gate, the run-full-ci label, platform-red tracking, the CI-basis receipt and the closed-PR run canceller only gated or reported around that rule.
+
+### Why an extension could not handle it
+
+- These are repository CI and release workflows; no extension runs in them.
+
+### Expected merge conflict zones
+
+- LOW: the `on:` and header comments of `ci.yml`, the classify steps of the three platform workflows, the dispatch inputs and release job of `publish-npm.yml`.
+
 ## 2026-12-01 - A release commit cut before senpi#7902 packages the way it shipped (senpi#7920)
 
 ### What changed
