@@ -10,6 +10,8 @@ it("a direct queued admission's replay reports its current index rather than the
 		heldBy: () => [],
 		cappedBy: () => undefined,
 		heldPeerDeliveries: () => [],
+		retain: (message) => `ticket-${message.details.delivery_id}`,
+		owns: () => true,
 		enqueue: () => {},
 		start: async () => {},
 	});
@@ -27,6 +29,8 @@ it("held deliveries keep their places across a restart, and a new one is held be
 		heldBy: () => ["session_hold"],
 		cappedBy: () => undefined,
 		heldPeerDeliveries: () => ["a", "b"],
+		retain: (message) => `ticket-${message.details.delivery_id}`,
+		owns: () => true,
 		enqueue: () => {},
 		start: async () => {},
 		projectedHold: (depth) => ({ kind: "session_hold", key: "session_hold", queueDepth: depth }),
