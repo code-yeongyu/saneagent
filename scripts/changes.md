@@ -1,3 +1,21 @@
+## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
+
+### What changed
+
+- `scripts/build-binaries.sh`: new `--native-prebuilds <dir>`. Each archive's `native/prebuilds/<host>/senpi_pty.<host>.node` is staged from that merged artifact root by `scripts/copy-native-pty-prebuilds.mjs`, which prints its sha256 and fails on a missing required target; after the archives are extracted, `--verify` checks the archive's addon equals the artifact's bytes. The checked-in `packages/pty/native/prebuilds` file is no longer read; without the flag the archive ships no PTY addon (pipe fallback).
+
+### Why
+
+- The checked-in darwin-arm64 binary decided what the darwin-arm64 archive shipped, independent of the commit's Rust source.
+
+### Why an extension could not handle it
+
+- The archive layout is produced by the release build script.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/build-binaries.sh` (option parsing, the PTY staging block, the archive extraction loop).
+
 ## 2026-11-30 - Hotfix release mode in the release scripts (senpi#7839)
 
 ### What changed

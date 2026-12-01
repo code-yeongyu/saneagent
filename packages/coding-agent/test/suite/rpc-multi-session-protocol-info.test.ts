@@ -47,6 +47,7 @@ describe("multi-session RPC protocol info", () => {
 					"continue_from_leaf",
 					"abort_keep_queued",
 					"eval_cells",
+					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",
 					"provider_account_test",
 					"account_reset",

@@ -166,6 +166,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	read_extension_state:
 		'{"name":"x14-none"} => no:unknown_observable_request:No extension answers x14-none as an observable read',
 	"eval_cells.list": "ok:object",
+	list_background: "ok{items}",
 	"eval_cells.peek": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	"eval_cells.stop": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	get_auth_providers: "ok{providers}",
