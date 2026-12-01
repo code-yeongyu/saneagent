@@ -84,15 +84,7 @@ export function beginStartupAttempt(options: {
 		coordinated,
 		get env(): Readonly<Record<string, string>> {
 			if (!coordinated) return {};
-			return {
-				[HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({
-					binding,
-					role: "supervisor",
-					budgetMs,
-					fillers,
-					progress: true,
-				}),
-			};
+			return { [HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({ binding, role: "supervisor", budgetMs, fillers }) };
 		},
 		stdio(base) {
 			if (!coordinated) return [...base];
