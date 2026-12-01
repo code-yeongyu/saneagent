@@ -110,9 +110,12 @@ function createKernelWebView(NativeWebView, requestPort) {
 			this.#console = capture;
 			proxied.add(this);
 			live.add(this);
-			this.#forgetRelease = onCellRelease(() => this.close());
+			// The view belongs to the cell that created it: stopping that cell closes it and lets its Chrome retire (senpi#7984).
+			this.#forgetRelease = onCellRelease(() => this.#close(true));
 			const viewId = this.#viewId;
 			this.#ready = connect().then(async client => {
+				// Stopped before the launch was asked for: no Chrome is started for it.
+				if (this.#closed) throw closedError("create");
 				client.register(viewId, this);
 				finalizer.register(this, { client, viewId }, this);
 				const reply = await client.request({ kind: "create", viewId, options: rest, captureConsole: capture !== undefined });
@@ -162,6 +165,11 @@ function createKernelWebView(NativeWebView, requestPort) {
 		}
 
 		close() {
+			this.#close(false);
+		}
+
+		// A launch still in flight is closed once it lands: the close waits for the view to exist.
+		#close(ownerStopped) {
 			if (this.#closed) return;
 			this.#closed = true;
 			this.#forgetRelease?.();
@@ -169,7 +177,7 @@ function createKernelWebView(NativeWebView, requestPort) {
 			const viewId = this.#viewId;
 			this.#ready.then(
 				client => {
-					client.post({ kind: "close", viewId });
+					client.post(ownerStopped ? { kind: "close", viewId, ownerStopped: true } : { kind: "close", viewId });
 					client.forget(viewId);
 					finalizer.unregister(this);
 				},

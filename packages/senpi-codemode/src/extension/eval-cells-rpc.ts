@@ -1,4 +1,5 @@
-import { EvalCellNotFoundError, type EvalDetachedCellManager } from "../tool/detached-cell-manager.ts";
+import type { EvalDetachedCellManager } from "../tool/detached-cell-manager.ts";
+import { EvalCellNotFoundError } from "../tool/eval-cell-not-found.ts";
 import { listEvalCells } from "../tool/detached-eval-result.ts";
 
 const DEFAULT_TAIL_BYTES = 8 * 1024;
