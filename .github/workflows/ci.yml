@@ -3,11 +3,11 @@ name: CI
 on:
   push:
     # senpi#7839: a hotfix/v<version> branch is pushed by the hotfix release route; its full matrix runs here after the
-    # publish, and platform-red.yml files an issue when it is red.
+    # publish.
     branches: [main, 'hotfix/v*']
-  # No pull_request trigger: merges are decided on a local whole-suite receipt, so hosted PR CI runs only for a PR
-  # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
-  # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).
+  # Pull requests run this workflow through ci-pr.yml, whose `ci` job calls it, so the required check keeps its name
+  # `ci / Check and test` (senpi#7969). The event decides the set: a pull request runs the light checks, every other
+  # event the full set.
   workflow_call:
   # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
   # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
@@ -19,8 +19,7 @@ on:
 # supersedes. A main push gets its own group per commit, so its run never waits behind another main run and is
 # never cancelled or replaced by a later merge: every main commit ends with its own "Check and test" result, which
 # the release reuses as its test evidence (senpi#2960). After the fixed per-file prefix comes the workflow name, which is
-# the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
-# prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
+# the caller's when ci-pr.yml calls this workflow, so a newer push of the pull request cancels its superseded run.
 concurrency:
   # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
@@ -34,9 +33,9 @@ env:
 
 jobs:
   # Measured 2026-11-21 over 51 CI runs: tuned job caps are ceil(2 × runner-duration p95), with a 5-minute floor.
-  # Hosted macOS and Windows runners are scarce, so a pull request runs the jobs that need one only with the
-  # run-full-ci label (ci-full-label.yml); its diff never turns them on (scripts/ci-platform-scope.mjs, senpi#6834).
-  # A push to main always runs the full set, and platform-red.yml files an issue when a macOS/Windows job fails there.
+  # Hosted macOS and Windows runners are scarce, so a pull request never runs the jobs that need one
+  # (scripts/ci-platform-scope.mjs, senpi#6834). A push to main always runs the full set, and auto-revert.yml opens a
+  # revert of the culprit merge when that run is red (senpi#7969).
   platform-scope:
     name: Platform scope
     runs-on: ubuntu-latest
@@ -60,8 +59,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME" --labels "$PR_LABELS"
+        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
 
   codemode-gate:
     name: codemode-gate

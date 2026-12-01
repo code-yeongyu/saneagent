@@ -44,7 +44,7 @@ import {
 	runPackageLockRefresh,
 } from "./release-artifacts.mjs";
 import { CHANGELOGS, reAddUnreleasedSections, stampChangelogs } from "./release-changelog.mjs";
-import { assertPlatformsGreen, secureCiEvidence, verifyTestedRelease } from "./release-ci-evidence.mjs";
+import { secureCiEvidence, verifyTestedRelease } from "./release-ci-evidence.mjs";
 import { parseArgs, printUsage } from "./release-cli-args.mjs";
 import {
 	captureCommand,
@@ -219,7 +219,7 @@ async function main() {
 					log,
 				});
 	if (hotfix !== null) {
-		log(`hotfix: skipping main's branch, CI evidence and platform checks (${hotfix.base} is already released)`);
+		log(`hotfix: skipping main's branch and CI evidence checks (${hotfix.base} is already released)`);
 	} else if (args.shardResults !== null) {
 		// The forced-suite matrix jobs tested --sha and the release job checked it out (senpi#6642).
 		verifyTestedRelease({ sha: args.sha, shardResults: args.shardResults });
@@ -248,11 +248,9 @@ async function main() {
 
 	if (hotfix === null) {
 		if (args.shardResults === null) {
-			secureCiEvidence(args.dryRun, args.forceTests, args.sha, args.ciBasisReceipt);
+			secureCiEvidence(args.dryRun, args.forceTests, args.sha);
 			await runForcedTests(args.dryRun, args.forceTests);
 		}
-		// Every evidence path: macOS/Windows are tested only on main (senpi#6834), so a red leg there stops the cut.
-		assertPlatformsGreen(args.dryRun);
 	}
 	applyWorkspaceVersions(version, args.dryRun, log, dryRunLog);
 	runSyncVersions(args.dryRun, runCommand, log, dryRunLog);

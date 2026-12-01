@@ -22,7 +22,7 @@ import { appendFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { computeNextVersion } from "./calver.mjs";
-import { lookupCiCheckRuns, platformBlockers } from "./release-ci-evidence.mjs";
+import { lookupCiCheckRuns } from "./release-ci-evidence.mjs";
 import { assertRegistryPackagesKnown, queryNpmRegistry } from "./npm-registry.mjs";
 import { assertReleasableCommit } from "./release-pin.mjs";
 import { assertLiveRunOnMain } from "./release-ref-guard.mjs";
@@ -81,12 +81,11 @@ function formatPreflightOutputs({ baseSha, version, hotfix }) {
  *   tagExists: (tag: string) => boolean,
  *   published: (version: string) => boolean,
  *   assertPublishSetKnown: () => void,
- *   platformBlockers: () => string[],
  *   checkRuns: (sha: string) => Array|null,
  *   hotfix?: Parameters<typeof admitHotfix>[0],
  * }} deps
- * With `hotfix` (senpi#7839) the release ships a published tag plus merged PRs, so main's platform legs and CI evidence
- * are not checked; the hotfix admission is, and its base and picks join the result.
+ * With `hotfix` (senpi#7839) the release ships a published tag plus merged PRs, so main's CI evidence is not checked;
+ * the hotfix admission is, and its base and picks join the result.
  * @returns {{baseSha: string, version: string, refusals: string[], notes: string[], hotfix?: {base: string, picks: Array}}}
  */
 export function runPreflight(deps) {
@@ -127,10 +126,9 @@ export function runPreflight(deps) {
 		if (deps.forceTests) refusals.push("hotfix_prs cannot be combined with force_tests: the full matrix runs on the hotfix branch after the push");
 		const admitted = admitHotfix(deps.hotfix);
 		refusals.push(...admitted.refusals);
-		notes.push(`hotfix: ${admitted.base} plus ${admitted.picks.map(({ number }) => `#${number}`).join(", ") || "no pull request"}; main's platform legs and CI evidence are not checked`);
+		notes.push(`hotfix: ${admitted.base} plus ${admitted.picks.map(({ number }) => `#${number}`).join(", ") || "no pull request"}; main's CI evidence is not checked`);
 		return { baseSha, version, refusals, notes, hotfix: { base: admitted.base, picks: admitted.picks } };
 	}
-	for (const blocker of deps.platformBlockers()) refusals.push(`a macOS/Windows job is red on main: ${blocker}`);
 	if (!deps.forceTests && FULL_SHA.test(baseSha)) {
 		const plan = planCiEvidence({ sha: baseSha, checkRuns: deps.checkRuns(baseSha) });
 		if (plan.action === "stop") refusals.push(`CI failed on ${baseSha.slice(0, 12)}: ${plan.reason}; fix main before releasing`);
@@ -207,7 +205,6 @@ function main() {
 		tagExists: (tag) => capture("git", ["ls-remote", "--tags", "origin", `refs/tags/${tag}`]).trim() !== "",
 		published: (version) => queryNpmRegistry(`@code-yeongyu/senpi@${version}`, "version") !== null,
 		assertPublishSetKnown: () => assertRegistryPackagesKnown(),
-		platformBlockers,
 		checkRuns: lookupCiCheckRuns,
 		hotfix: values["hotfix-prs"] ? hotfixDeps(values["hotfix-base"], values["hotfix-prs"], capture) : undefined,
 	});

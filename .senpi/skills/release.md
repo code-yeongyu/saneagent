@@ -56,9 +56,9 @@ gh workflow run publish-npm.yml --repo code-yeongyu/senpi --ref main \
 
 What the run does:
 
-1. `Release preflight` admits it: the actor and triggering actor hold admin or maintain, the reason and incident are set, the base tag (default: npm `latest`) is published, every PR is merged into `main` and its merge commit is on `main`. It refuses `sha`, `ci_basis_receipt`, `force_tests` and `publish-only` alongside the hotfix inputs. main's macOS/Windows legs and CI evidence are not checked.
+1. `Release preflight` admits it: the actor and triggering actor hold admin or maintain, the reason and incident are set, the base tag (default: npm `latest`) is published, every PR is merged into `main` and its merge commit is on `main`. It refuses `sha`, `force_tests` and `publish-only` alongside the hotfix inputs. main's CI evidence is not checked.
 2. `scripts/release.mjs` checks out the base tag, cherry-picks each merge commit (`-m 1`, in merge order), takes the release tooling (the release workflows and every script they reach) from `main`, rebuilds, stamps the version and changelogs, runs `npm run check` and the build, scans `base..HEAD` with gitleaks, and pushes only `hotfix/v<version>` and the tag. `main` is untouched.
 3. The tag push runs Build Binaries and the publish-only run as for any release: build, smoke on Linux, macOS and Windows, npm publish with provenance, registry read-back, GitHub Release.
-4. After the push, CI runs the full matrix on `hotfix/v<version>`. A red run files a `Hotfix <version>: post-publish ... is red` issue (`platform-red.yml`); judge it there.
+4. After the push, CI runs the full matrix on `hotfix/v<version>`. Read that run before closing the incident: if it is red and the published version is broken, move npm `latest` back (`npm-dist-tag.yml`) and publish a fixed hotfix.
 
-A pick that does not apply to the base stops the run before anything is pushed. Then add the merged PRs the fix builds on to `--prs`, or cut a normal release (`sha` plus `ci_basis_receipt` releases a main commit without waiting for its CI). The fix's changelog fragments stay pending on `main` and ship again with the next normal release.
+A pick that does not apply to the base stops the run before anything is pushed. Then add the merged PRs the fix builds on to `--prs`, or cut a normal release of a main commit (`sha`), which waits for that commit's green CI. The fix's changelog fragments stay pending on `main` and ship again with the next normal release.

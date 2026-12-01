@@ -19,16 +19,13 @@ on:
       - scripts/qa/read-summary-*.mjs
       - scripts/qa/fixtures/read-summary-provider.mjs
       - .github/workflows/read-summary-binary-parity.yml
-  # ci-full-label.yml calls this workflow for the run-full-ci label (senpi#3957).
-  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  # A fixed per-file prefix, then the workflow name (the caller's in a run-full-ci call), so the label run, the PR's own
-  # run and the label run's other called workflows never cancel each other; main pushes get one group per commit and are
-  # never cancelled, so every merge keeps its own macOS/Windows parity result (senpi#3957).
+  # A fixed per-file prefix, then the workflow name; a newer PR head cancels its superseded run, while main pushes get one
+  # group per commit and are never cancelled, so every merge keeps its own macOS/Windows parity result (senpi#3957).
   group: read-summary-parity-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -53,11 +50,10 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME" --labels "$PR_LABELS"
+        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
 
-  # Linux on every matching PR; macOS and Windows only when ci-platform-scope.mjs decides the run is full: a push to
-  # main or the run-full-ci label (ci-full-label.yml), never the diff alone (senpi#3957, senpi#6834).
+  # Linux on every matching PR; macOS and Windows only when ci-platform-scope.mjs decides the run is full: every event
+  # but a pull request (senpi#3957, senpi#6834, senpi#7969).
   parity:
     needs: platform-scope
     name: Read binary parity (${{ matrix.os }})
