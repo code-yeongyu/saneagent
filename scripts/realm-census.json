@@ -9532,10 +9532,6 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/session-dormant-handles.ts#NO_CLAIM": {
-			"class": "constant",
-			"reason": "value computed or aliased at load; never written after load"
-		},
 		"packages/coding-agent/src/modes/rpc/session-dormant-handles.ts#books": {
 			"class": "per-copy-safe",
 			"reason": "WeakMap of the handles this copy's own router contexts reserved for their dormant rows; a split only keeps separate books for hosts that never cross copies"
