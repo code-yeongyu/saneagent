@@ -68,7 +68,7 @@ describe("compaction lane policy — provider scoping", () => {
 describe("compaction lane policy — instance policy", () => {
 	// The query options re-read provider settings every turn; the lane policy must read the same
 	// live value, or a mid-session owner change leaves two owners (or none) for one transcript.
-	it("reads the compaction owner on every call so a mid-session change applies to the next check", () => {
+	it("reads the compaction owner on every call so a mid-session change applies to the next check", async () => {
 		let owner: "sdk" | "senpi" = "sdk";
 		const policy = createCompactionLanePolicy({
 			loadProviderSettings: () => ({ resumeMode: "auto", compactionOwner: owner }),
@@ -78,10 +78,10 @@ describe("compaction lane policy — instance policy", () => {
 		expect(policy.disablesSenpiCompaction(ctx)).toBe(true);
 		owner = "senpi";
 		expect(policy.disablesSenpiCompaction(ctx)).toBe(false);
-		expect(policy.ownsCompaction(ctx, "threshold")).toBe(true);
+		expect(await policy.ownsCompaction(ctx, "threshold")).toBe(true);
 		owner = "sdk";
 		expect(policy.disablesSenpiCompaction(ctx)).toBe(true);
-		expect(policy.ownsCompaction(ctx, "threshold")).toBe(false);
+		expect(await policy.ownsCompaction(ctx, "threshold")).toBe(false);
 	});
 
 	it("leaves senpi compaction enabled for other providers without reading provider settings", () => {
@@ -97,14 +97,14 @@ describe("compaction lane policy — instance policy", () => {
 		expect(loads).toBe(0);
 	});
 
-	it("leaves senpi compaction enabled on the resident lane when compactionOwner is senpi", () => {
+	it("leaves senpi compaction enabled on the resident lane when compactionOwner is senpi", async () => {
 		const policy = createCompactionLanePolicy({
 			loadProviderSettings: () => ({ resumeMode: "auto", compactionOwner: "senpi" }),
 		});
 		const ctx = { cwd: "/repo", model: { provider: "anthropic-subscription" } };
 
 		expect(policy.disablesSenpiCompaction(ctx)).toBe(false);
-		expect(policy.ownsCompaction(ctx, "threshold")).toBe(true);
+		expect(await policy.ownsCompaction(ctx, "threshold")).toBe(true);
 	});
 
 	it("reports an append-only transcript only for the resident lane", () => {

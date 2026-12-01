@@ -16,7 +16,7 @@ export interface ToolBarrierSpec {
 }
 
 export const MAX_TOOL_BARRIER_ID_LENGTH = 256;
-export const MAX_TOOL_BARRIER_DEADLINE_MS = 600_000;
+const MAX_TOOL_BARRIER_DEADLINE_MS = 600_000;
 
 /** Why `value` is not a {@link ToolBarrierSpec}, or undefined when it is one. */
 export function toolBarrierSpecError(value: unknown): string | undefined {

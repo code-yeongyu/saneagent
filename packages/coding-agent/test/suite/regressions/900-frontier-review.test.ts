@@ -57,17 +57,17 @@ describe("frontier review regressions", () => {
 		const manager = SessionManager.inMemory();
 		for (const message of reductionSeed()) manager.appendMessage(message);
 		const { h } = await setup({ sessionManager: manager });
-		h.agent.state.messages = manager.buildSessionContext().messages;
+		h.agent.state.messages = (await manager.buildSessionContext()).messages;
 		h.setResponses([fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
 		await h.session.prompt("Continue.");
-		const first = savedReduction(h);
+		const first = await savedReduction(h);
 		expect(first.engaged).toBe(true);
 		expect(first.cutIndex).toBeGreaterThan(0);
 		await h.session.prompt("Continue again.");
 		const requests = h.faux.getCallLog().map((call) => call.context.messages);
 		expect(requests).toHaveLength(2);
-		expect(savedReduction(h).cutIndex).toBe(first.cutIndex);
-		expect(savedReduction(h).prefixHash).toBe(first.prefixHash);
+		expect((await savedReduction(h)).cutIndex).toBe(first.cutIndex);
+		expect((await savedReduction(h)).prefixHash).toBe(first.prefixHash);
 		const [before, after] = requests;
 		if (!before || !after) throw new Error("Missing real request");
 		expect(reductionBytes(after.slice(0, before.length))).toBe(reductionBytes(before));
@@ -77,7 +77,7 @@ describe("frontier review regressions", () => {
 		const { h, compactions, aborts } = await setup({ maxTokens: 40_000 });
 		appendReduction(h, reductionSeed());
 		let previous = await renderReduction(h);
-		let state = savedReduction(h);
+		let state = await savedReduction(h);
 		let steps = 1;
 		let stable = 0;
 		for (let turn = 0; turn < 60; turn++) {
@@ -87,7 +87,7 @@ describe("frontier review regressions", () => {
 			]);
 			const beforeAborts = aborts.mock.calls.length;
 			const outgoing = await renderReduction(h);
-			const next = savedReduction(h);
+			const next = await savedReduction(h);
 			if (next.cutIndex !== state.cutIndex || next.prefixHash !== state.prefixHash) steps++;
 			else if (aborts.mock.calls.length === beforeAborts) {
 				expect(reductionBytes(outgoing.slice(0, previous.length))).toBe(reductionBytes(previous));
@@ -107,23 +107,23 @@ describe("frontier review regressions", () => {
 		const { h, compactions } = await setup();
 		appendReduction(h, reductionSeed());
 		const runner = h.getExtensionRunner();
-		await runner.prepareProviderRequest(h.sessionManager.buildSessionContext().messages);
-		expect(savedReduction(h).engaged).toBe(false);
+		await runner.prepareProviderRequest((await h.sessionManager.buildSessionContext()).messages);
+		expect((await savedReduction(h)).engaged).toBe(false);
 		await renderReduction(h);
 		appendReduction(h, resultPair(100, "eval", 300));
 		const before = await renderReduction(h);
-		const saved = savedReduction(h);
-		const live = h.sessionManager.buildSessionContext().messages;
+		const saved = await savedReduction(h);
+		const live = (await h.sessionManager.buildSessionContext()).messages;
 		await runner.prepareProviderRequest([
 			{ role: "user", content: "Summary source", timestamp: 200 },
 			...live.slice(0, 20),
 		]);
-		expect(savedReduction(h)).toEqual(saved);
+		expect(await savedReduction(h)).toEqual(saved);
 		await runner.prepareProviderRequest([
 			{ role: "user", content: "cache-friendly summary instruction", timestamp: 201 },
 			...live,
 		]);
-		expect(savedReduction(h)).toEqual(saved);
+		expect(await savedReduction(h)).toEqual(saved);
 		appendReduction(h, resultPair(101, "eval", 300));
 		expect(reductionBytes((await renderReduction(h)).slice(0, before.length))).toBe(reductionBytes(before));
 		expect(compactions).not.toHaveBeenCalled();
@@ -143,15 +143,15 @@ describe("frontier review regressions", () => {
 	it("persists the actual request usage anchor and restores its conservative bound", async () => {
 		const { h } = await setup();
 		appendReduction(h, reductionSeed());
-		const count = h.sessionManager.buildSessionContext().messages.length;
+		const count = (await h.sessionManager.buildSessionContext()).messages.length;
 		await renderReduction(h);
-		const cut = savedReduction(h);
+		const cut = await savedReduction(h);
 		const response = textAssistant(400, 100);
 		response.usage.input = 72_000;
 		response.usage.totalTokens = 72_000;
 		appendReduction(h, [response]);
 		await h.getExtensionRunner().emitMessageEnd({ type: "message_end", message: response });
-		expect(savedReduction(h)).toMatchObject({
+		expect(await savedReduction(h)).toMatchObject({
 			anchorCount: count,
 			anchorCut: cut.cutIndex,
 			anchorHash: cut.prefixHash,
@@ -211,7 +211,7 @@ describe("frontier review regressions", () => {
 		await renderReduction(h);
 		expect(compactions).toHaveBeenCalledTimes(2);
 		expect(continuations).not.toHaveBeenCalled();
-		for (const entry of h.sessionManager.getBranch()) {
+		for (const entry of await h.sessionManager.getBranch()) {
 			if (entry.type !== "custom" || entry.customType !== "senpi.context-reduction.v1") continue;
 			expect(entry.data).not.toHaveProperty("compactionRequested");
 			expect(entry.data).not.toHaveProperty("compactionRequired");
@@ -224,7 +224,7 @@ describe("frontier review regressions", () => {
 		await renderReduction(h);
 		for (let index = 0; index < 6; index++) appendReduction(h, resultPair(100 + index, "read", 300));
 		const expected = await renderReduction(h);
-		const saved = savedReduction(h);
+		const saved = await savedReduction(h);
 		const leaf = h.sessionManager.getLeafId();
 		if (!leaf) throw new Error("Expected branch leaf");
 		if (navigation === "tree") {
@@ -238,14 +238,14 @@ describe("frontier review regressions", () => {
 			h.sessionManager.branch(leaf);
 			await h.getExtensionRunner().emit({ type: "session_tree", oldLeafId: other, newLeafId: leaf });
 			expect(reductionBytes(await renderReduction(h))).toBe(reductionBytes(expected));
-			expect(savedReduction(h).cutIndex).toBe(saved.cutIndex);
+			expect((await savedReduction(h)).cutIndex).toBe(saved.cutIndex);
 			return;
 		}
-		const forkFile = h.sessionManager.createBranchedSession(leaf);
+		const forkFile = await h.sessionManager.createBranchedSession(leaf);
 		if (!forkFile) throw new Error("Expected persisted fork");
 		const { h: fork } = await setup({ sessionManager: SessionManager.open(forkFile), siblingOf: h });
 		await fork.getExtensionRunner().emit({ type: "session_start", reason: "fork" });
 		expect(reductionBytes(await renderReduction(fork))).toBe(reductionBytes(expected));
-		expect(savedReduction(fork).cutIndex).toBe(saved.cutIndex);
+		expect((await savedReduction(fork)).cutIndex).toBe(saved.cutIndex);
 	});
 });

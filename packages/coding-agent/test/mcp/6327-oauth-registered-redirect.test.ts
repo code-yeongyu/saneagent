@@ -71,10 +71,10 @@ function provider(deps: AuthCommandDeps, redirectUrl?: string): McpOAuthProvider
 	return plan.provider;
 }
 
-// What a background connect does on its first 401: the SDK registers the placeholder and stops at the redirect.
+// What a background connect does on its first 401 (audit D-11): its provider only refreshes, so the authorization
+// start ends in needs_auth before any registration.
 async function backgroundConnect(deps: AuthCommandDeps): Promise<void> {
-	const begin = await beginAuthorization(provider(deps));
-	expect(begin.status).toBe("redirect");
+	await expect(beginAuthorization(provider(deps))).rejects.toMatchObject({ oauthKind: "needs_auth" });
 }
 
 // Runs `/mcp auth` like a browser: open the authorize URL, follow the redirect back to the loopback listener.
@@ -102,10 +102,10 @@ async function interactiveAuth(deps: AuthCommandDeps): Promise<{ authorizeStatus
 
 describe("MCP OAuth registers the redirect URI it authorizes with (senpi#6327)", () => {
 	it("/mcp auth after a background connect registers its bound loopback URI instead of reusing port 0", async () => {
-		// Given: a background connect left a dynamic registration for the port-0 placeholder.
+		// Given: a background connect met the 401 and registered nothing (audit D-11), not the port-0 placeholder.
 		const { fixture, deps, store } = await harness();
 		await backgroundConnect(deps);
-		expect((await fixture.getLog()).registrations.map((entry) => entry.redirectUris)).toEqual([[PLACEHOLDER]]);
+		expect((await fixture.getLog()).registrations).toEqual([]);
 
 		// When: the user runs /mcp auth, which binds a real loopback port.
 		const { authorizeStatus, redirectUri } = await interactiveAuth(deps);
@@ -210,9 +210,9 @@ describe("MCP OAuth registers the redirect URI it authorizes with (senpi#6327)",
 	});
 
 	it("client_credentials sends no authorize request, so it uses a stored registration made for another redirect URI", async () => {
-		// Given: a background connect registered the placeholder, and /mcp auth runs with a configured callback URL.
+		// Given: a client registered for an auth-start listener, and /mcp auth runs with a configured callback URL.
 		const { fixture, deps, store } = await harness();
-		await backgroundConnect(deps);
+		await runAuthStart(deps);
 		deps.config = { ...deps.config, oauth: { flow: "client_credentials" } };
 		deps.callbackUrl = "http://127.0.0.1:9/callback";
 
@@ -248,17 +248,74 @@ describe("MCP OAuth registers the redirect URI it authorizes with (senpi#6327)",
 		expect(provider(deps).clientInformation()?.client_id).toBe("dcr-signed-in");
 	});
 
-	it("/mcp auth-start after a background connect reuses the matching port-0 registration", async () => {
-		// Given: a background connect registered the placeholder that auth-start also sends.
+	it("a failed code exchange under a staged client keeps the signed-in grant refreshing (senpi#6339)", async () => {
+		// Given: a completed sign-in, then a paste flow that staged a new registration.
+		const { fixture, deps, store } = await harness();
+		expect((await interactiveAuth(deps)).authorizeStatus).toBe(302);
+		const signedIn = store.read();
+		const url = new URL(await runAuthStart(deps));
+		expect((await fixture.getLog()).registrations).toHaveLength(2);
+
+		// When: the flow's code exchange is rejected.
+		const callback = `${url.searchParams.get("redirect_uri")}?code=not-a-code&state=${url.searchParams.get("state")}`;
+		await expect(runAuthComplete(deps, callback)).rejects.toThrow();
+
+		// Then: the signed-in client and its refresh token survive, and a background refresh still works.
+		expect(store.read()?.clientInfo?.client_id).toBe(signedIn?.clientInfo?.client_id);
+		expect(store.read()?.refreshToken).toBe(signedIn?.refreshToken);
+		await store.update((current) => ({ ...current, expiresAt: 0 }));
+		const refreshed = await new McpRefreshManager(provider(deps)).refresh();
+		expect(refreshed.access_token).toMatch(/^SENTINEL_AT_/);
+	});
+
+	it("clearing everything under a staged client drops the staged client only (senpi#6339)", async () => {
+		// Given: a signed-in grant and a flow that staged a new client.
+		const { deps, store } = await harness();
+		const signedIn = { client_id: "dcr-signed-in", redirect_uris: ["http://127.0.0.1:1/callback"] };
+		await store.update(() => ({ clientInfo: signedIn, accessToken: "AT-live", refreshToken: "RT-live" }));
+		const flow = provider(deps, "http://127.0.0.1:2/callback");
+		await flow.saveClientInformation({ client_id: "dcr-staged", redirect_uris: ["http://127.0.0.1:2/callback"] });
+
+		// When: the SDK's invalid-client retry clears "all" for this flow.
+		await flow.invalidateCredentials("all");
+
+		// Then: the staged client is gone and the signed-in record is intact.
+		expect(store.read()?.pendingClientInfo).toBeUndefined();
+		expect(store.read()?.clientInfo?.client_id).toBe("dcr-signed-in");
+		expect(store.read()?.refreshToken).toBe("RT-live");
+	});
+
+	it("re-saving a known client keeps the redirect URIs it registered with (senpi#6339)", async () => {
+		// Given: a flow staged a client registered for its own redirect URI.
+		const { deps, store } = await harness();
+		const signedIn = { client_id: "dcr-signed-in", redirect_uris: ["http://127.0.0.1:1/callback"] };
+		await store.update(() => ({ clientInfo: signedIn, refreshToken: "RT-live" }));
+		const flow = provider(deps, "http://127.0.0.1:2/callback");
+		await flow.saveClientInformation({ client_id: "dcr-staged", redirect_uris: ["http://localhost:2/callback"] });
+
+		// When: the same client is saved again without the sent redirect URIs.
+		await flow.saveClientInformation({ client_id: "dcr-staged", redirect_uris: ["http://localhost:2/callback"] });
+
+		// Then: the record still names the URI the client was registered with, so the flow still selects it.
+		expect(store.read()?.pendingClientInfo?.redirectUrisSent).toEqual(["http://127.0.0.1:2/callback"]);
+		expect(flow.clientInformation()?.client_id).toBe("dcr-staged");
+	});
+
+	it("/mcp auth-start after a background connect authorizes with its own loopback registration", async () => {
+		// Given: a background connect registered the port-0 placeholder.
 		const { fixture, deps } = await harness();
 		await backgroundConnect(deps);
 
-		// When: the paste flow starts.
+		// When: the paste flow starts; its redirect URI is a real listener (audit D-12), never the placeholder.
 		const url = new URL(await runAuthStart(deps));
 
-		// Then: no second registration, and the authorize request is accepted.
-		expect((await fixture.getLog()).registrations).toHaveLength(1);
-		expect(url.searchParams.get("redirect_uri")).toBe(PLACEHOLDER);
+		// Then: the authorize request names a client registered for that redirect URI, and is accepted.
+		const redirect = url.searchParams.get("redirect_uri");
+		expect(redirect).not.toBe(PLACEHOLDER);
+		const registration = (await fixture.getLog()).registrations.find(
+			(entry) => entry.clientId === url.searchParams.get("client_id"),
+		);
+		expect(registration?.redirectUris).toEqual([redirect]);
 		expect((await fetch(url, { redirect: "manual" })).status).toBe(302);
 	});
 });

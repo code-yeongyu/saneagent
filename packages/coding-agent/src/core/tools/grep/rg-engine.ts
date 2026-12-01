@@ -10,7 +10,7 @@ import { searchSegments } from "./rg/segments.ts";
 export type { RgEngineOptions } from "./rg/process.ts";
 
 /** A recursive rg walk per ordered segment, never a second implementation of ignore rules. */
-export class RgGrepEngine implements GrepEngine {
+class RgGrepEngine implements GrepEngine {
 	readonly name = "rg" as const;
 	private readonly launch: NonNullable<RgEngineOptions["spawn"]>;
 	private readonly now: () => number;
@@ -77,6 +77,7 @@ export class RgGrepEngine implements GrepEngine {
 				run,
 				check,
 				result,
+				excludes: request.excludeEntry,
 				budget: this.batchBudget,
 			});
 			await searchSegments({ candidates, request, walk, matcher, run, check, result, budget: this.batchBudget });

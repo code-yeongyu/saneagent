@@ -14,7 +14,7 @@ export function processStartTimeIsUnreadable(): boolean {
 const STOP_START_TIME_BUDGET_MS = 10_000;
 
 /** The live start time of `pid` now, or undefined when the process is gone. Throws when unreadable. */
-export function readLiveStartTime(pid: number): Promise<string | undefined> {
+function readLiveStartTime(pid: number): Promise<string | undefined> {
 	return readProcessStartTime(pid, process.platform, STOP_START_TIME_BUDGET_MS);
 }
 

@@ -63,9 +63,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 		baselineResults = Array.isArray(parsed) ? parsed : [parsed];
 		if (baselineResults.length !== budgets.length) throw new Error("Baseline budget count differs.");
 	}
-	const results = budgets.map((budget, index) => {
-		const branch = replayContextCache(entries, { ...options, blockBudgetRatio: budget / 100 });
-		return baselineResults ? { baseline: baselineResults[index], branch } : branch;
-	});
+	const results = [];
+	for (const [index, budget] of budgets.entries()) {
+		const branch = await replayContextCache(entries, { ...options, blockBudgetRatio: budget / 100 });
+		results.push(baselineResults ? { baseline: baselineResults[index], branch } : branch);
+	}
 	console.log(JSON.stringify(results.length === 1 ? results[0] : results, null, 2));
 }

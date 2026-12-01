@@ -17,7 +17,7 @@ import { SESSION_REGISTRY_IDLE_TTL_MS } from "./anthropic-subscription-matrix-co
  * total (the bootstrap). A per-turn `query({resume: sameId})` regression
  * spends 6 and fails here.
  */
-export async function phasePlainConversation(run) {
+async function phasePlainConversation(run) {
 	for (let index = 1; index <= 6; index += 1) {
 		await run.turn(`Turn ${index}: reply with TOKEN_T${index}.`, {
 			expectQueries: index === 1 ? 1 : 0,
@@ -33,7 +33,7 @@ export async function phasePlainConversation(run) {
  * `still_queued: []` keeps the live query (0 new), anything else closes the
  * session and the NEXT turn reattaches on the SAME id (1 new).
  */
-export async function phaseAbortMidTurn(run) {
+async function phaseAbortMidTurn(run) {
 	await run.turn("Turn A1: reply with TOKEN_A1.", { expectQueries: 0, expectLineage: "same" });
 	const aborted = await run.turn("Turn A2: this turn is aborted mid-flight.", {
 		abortMidTurn: true,
@@ -59,7 +59,7 @@ export async function phaseAbortMidTurn(run) {
  * the SDK setModel in place, but a model change also moves the options
  * fingerprint, so continuity resolves through a same-lineage reattach.
  */
-export async function phaseModelSwitch(run) {
+async function phaseModelSwitch(run) {
 	await run.switchModel();
 	await run.turn("Turn C1: reply with TOKEN_C1 after the model switch.", {
 		expectQueries: 1,
@@ -72,7 +72,7 @@ export async function phaseModelSwitch(run) {
  * (session-registry-wiring.ts), so the next turn is a reattach boundary:
  * exactly 1 new query on the SAME sdkSessionId.
  */
-export async function phaseThinkingSwitch(run) {
+async function phaseThinkingSwitch(run) {
 	run.switchThinkingLevel();
 	await run.turn("Turn D1: reply with TOKEN_D1 after the thinking switch.", {
 		expectQueries: 1,
@@ -86,7 +86,7 @@ export async function phaseThinkingSwitch(run) {
  * a still-live in-memory entry cannot satisfy the assertions — only the
  * persisted continuity binding can. Reattach boundary: 1 query, SAME id.
  */
-export async function phaseRestartIsolation(run) {
+async function phaseRestartIsolation(run) {
 	run.simulateProcessRestart();
 	await run.turn("Turn E1: reply with TOKEN_E1 after the restart.", {
 		expectQueries: 1,
@@ -99,7 +99,7 @@ export async function phaseRestartIsolation(run) {
  * back history diverges from what the lineage already sent, so continuity
  * resolves to a fork: exactly 1 new query on a NEW sdkSessionId.
  */
-export async function phaseBranchNavigation(run) {
+async function phaseBranchNavigation(run) {
 	run.navigateBackUserTurns(2);
 	await run.turn("Turn G1: reply with TOKEN_G1 on the new branch.", {
 		expectQueries: 1,
@@ -112,7 +112,7 @@ export async function phaseBranchNavigation(run) {
  * elapses between turns with zero wall-clock waiting. The next turn MUST
  * reattach the SAME lineage: 1 new query, same sdkSessionId, never a flatten.
  */
-export async function phaseIdleExpiry(run) {
+async function phaseIdleExpiry(run) {
 	run.advanceRegistryClock(SESSION_REGISTRY_IDLE_TTL_MS + 60_000);
 	await run.turn("Turn H1: reply with TOKEN_H1 after the idle TTL elapsed.", {
 		expectQueries: 1,

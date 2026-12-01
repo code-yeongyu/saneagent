@@ -72,7 +72,7 @@ function forceZeroTokenResourceExhausted(streamFn: StreamFn): StreamFn {
 	};
 }
 
-function seedLargeCursorTranscript(harness: Harness): void {
+async function seedLargeCursorTranscript(harness: Harness): Promise<void> {
 	const now = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -91,7 +91,7 @@ function seedLargeCursorTranscript(harness: Harness): void {
 		content: [{ type: "text", text: "keep going" }],
 		timestamp: now - 2_000,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("issue #1009: Cursor 0-token RE still overflow-compacts under idle guards", () => {
@@ -141,7 +141,7 @@ describe("issue #1009: Cursor 0-token RE still overflow-compacts under idle guar
 		harnesses.push(harness);
 		expect(harness.getModel().provider).toBe("cursor");
 		harness.agent.streamFunction = forceZeroTokenResourceExhausted(harness.agent.streamFunction);
-		seedLargeCursorTranscript(harness);
+		await seedLargeCursorTranscript(harness);
 		expect(estimateContextTokens(harness.session.agent.state.messages).tokens).toBeGreaterThanOrEqual(
 			CURSOR_PAYLOAD_RE_MIN_ESTIMATE,
 		);

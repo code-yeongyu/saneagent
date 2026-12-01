@@ -2,11 +2,11 @@ import { CharCode, FixedRing, isAsciiWhitespace, type ScalarEntry } from "../str
 import type { DetectorMatch } from "../types.ts";
 import { isAsciiAlphanumeric, isBoxDrawing } from "./collapse-scalars.ts";
 
-export const PARAGRAPH_MIN_CHARS = 64;
-export const PARAGRAPH_MIN_WORD_CHARS = 24;
-export const PARAGRAPH_REPEAT_THRESHOLD = 3;
-export const PARAGRAPH_RING_CAPACITY = 64;
-export const PARAGRAPH_TEXT_RETENTION_MAX = 512;
+const PARAGRAPH_MIN_CHARS = 64;
+const PARAGRAPH_MIN_WORD_CHARS = 24;
+const PARAGRAPH_REPEAT_THRESHOLD = 3;
+const PARAGRAPH_RING_CAPACITY = 64;
+const PARAGRAPH_TEXT_RETENTION_MAX = 512;
 
 const SAMPLE_LENGTH = 80;
 const HASH_A_OFFSET = 0x811c9dc5;

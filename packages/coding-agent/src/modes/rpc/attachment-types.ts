@@ -1,3 +1,5 @@
+import type { TelemetryDeclaration } from "../../core/telemetry-consent.ts";
+
 /** Live-only, identity-fenced attachment commands owned by the multi-session host. */
 export type RpcAttachmentCommand =
 	| {
@@ -13,6 +15,13 @@ export type RpcAttachmentCommand =
 			readonly takeover?: true;
 			/** The taking client's stable identity, kept across its reconnects; required with `takeover`. */
 			readonly holder?: string;
+			/**
+			 * This caller's live telemetry answer while it is attached (senpi#7446), as on `open_session.telemetry`;
+			 * an attach without it answers `unanswered`. Requires the host capability `telemetry_consent`.
+			 */
+			readonly telemetry?: TelemetryDeclaration;
+			/** The run's answer key from its `open_session` reply: the caller becomes the run's answerer (senpi#7572). */
+			readonly answerKey?: string;
 	  }
 	| { readonly id?: string; readonly type: "release_attachment"; readonly sessionId: string }
 	| {
@@ -36,6 +45,10 @@ export type RpcAttachmentResponse =
 				readonly holder?: string;
 				readonly generation?: number;
 				readonly released?: number;
+				/** Whether this connection answers the run's prompts now (senpi#7572). */
+				readonly answerer?: boolean;
+				/** Why nobody can answer the run: the host reopened it after a handover (close and reopen for a new key). */
+				readonly answererUnavailable?: "host_handover";
 			};
 	  }
 	| {
