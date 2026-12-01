@@ -31,8 +31,6 @@ interface Pending {
 	endAdmission?: () => void;
 }
 
-const NOTHING_KEPT: KeptPersonInput = { clientMessageIds: [], release: () => {} };
-
 export class StopKeptPersonInput {
 	private pending: Pending | undefined;
 	private readonly host: StopKeptPersonInputHost;
@@ -44,7 +42,7 @@ export class StopKeptPersonInput {
 	/** Called just before the Stop's abort; the answer names the kept inputs. */
 	keep(): KeptPersonInput {
 		const kept = this.host.runEnding() ? this.host.personQueued() : [];
-		if (kept.length === 0) return NOTHING_KEPT;
+		if (kept.length === 0) return { clientMessageIds: [], release: () => {} };
 		const pending: Pending = { ended: false, released: false };
 		this.pending = pending;
 		return {
