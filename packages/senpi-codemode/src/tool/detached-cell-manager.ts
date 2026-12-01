@@ -21,7 +21,6 @@ import {
 } from "./detached-cell-state.ts";
 import { detachedStatusEntries, detachedWakeSourceState } from "./detached-cell-status.ts";
 import { DetachedNotificationQueue } from "./detached-notification-queue.ts";
-import { closestCellId, EvalCellNotFoundError } from "./eval-cell-not-found.ts";
 import { SettlingCells } from "./detached-settling.ts";
 import { createManagedCell, type LiveResultProvider, type ManagedCell } from "./managed-cell.ts";
 import { SettledImageSpill } from "./settled-image-spill.ts";
@@ -36,6 +35,55 @@ export type {
 	EvalDetachedCellState,
 	EvalDetachedCellStatusEntry,
 } from "./detached-cell-contract.ts";
+
+export class EvalCellNotFoundError extends Error {
+	readonly code = "eval_cell_not_found";
+
+	constructor(cellId: string, suggestion?: string) {
+		super(
+			suggestion === undefined
+				? `Unknown detached eval cell "${cellId}"`
+				: `Unknown detached eval cell "${cellId}"; did you mean "${suggestion}"?`,
+		);
+		this.name = "EvalCellNotFoundError";
+	}
+}
+
+function editDistance(a: string, b: string): number {
+	let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+	for (let i = 1; i <= a.length; i++) {
+		const current = [i];
+		for (let j = 1; j <= b.length; j++) {
+			const substitution = (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1);
+			current.push(Math.min((previous[j] ?? 0) + 1, (current[j - 1] ?? 0) + 1, substitution));
+		}
+		previous = current;
+	}
+	return previous[b.length] ?? 0;
+}
+
+/**
+ * The one known id within a quarter of the mistyped id's length (at least 1 edit), or undefined when
+ * none is that close or two or more tie for closest, so a suggestion never picks between candidates.
+ */
+function closestCellId(cellId: string, known: Iterable<string>): string | undefined {
+	const limit = Math.max(1, Math.floor(cellId.length / 4));
+	let best: string | undefined;
+	let bestDistance = Number.POSITIVE_INFINITY;
+	let tied = false;
+	for (const candidate of known) {
+		const distance = editDistance(cellId, candidate);
+		if (distance > limit) continue;
+		if (distance < bestDistance) {
+			best = candidate;
+			bestDistance = distance;
+			tied = false;
+		} else if (distance === bestDistance) {
+			tied = true;
+		}
+	}
+	return tied ? undefined : best;
+}
 
 export class EvalDetachedCellManager {
 	readonly #onStatusChange: ((entries: readonly EvalDetachedCellStatusEntry[]) => void) | undefined;
@@ -52,9 +100,6 @@ export class EvalDetachedCellManager {
 	readonly #hardLimitSeconds: number;
 	readonly #runBudgetSeconds: number;
 	readonly #maxDetachedCells: number;
-	readonly #registerRunJob: EvalDetachedCellManagerOptions["registerRunJob"];
-	/** The release of each detached cell's turn job, dropped once the cell ended. */
-	readonly #runJobs = new Map<string, () => void>();
 
 	constructor(options: EvalDetachedCellManagerOptions = {}) {
 		this.#onStatusChange = options.onStatusChange;
@@ -64,7 +109,6 @@ export class EvalDetachedCellManager {
 		this.#hardLimitSeconds = options.hardLimitSeconds ?? DEFAULT_HARD_LIMIT_SECONDS;
 		this.#runBudgetSeconds = options.runBudgetSeconds ?? DEFAULT_RUN_BUDGET_SECONDS;
 		this.#maxDetachedCells = options.maxDetachedCells ?? DEFAULT_MAX_DETACHED_CELLS;
-		this.#registerRunJob = options.registerRunJob;
 		const artifactsDir = options.artifactsDir;
 		this.#terminalSnapshots = new TerminalSnapshotStore({
 			byteBudget: options.retainedResultsBytes ?? DEFAULT_RETAINED_RESULTS_MB * 1024 * 1024,
@@ -148,13 +192,6 @@ export class EvalDetachedCellManager {
 		cell.detached = true;
 		cell.wasDetached = true;
 		this.#detached.set(cell.cellId, cell);
-		const release = this.#registerRunJob?.({
-			kind: "eval_cell",
-			id: cell.cellId,
-			...(cell.input.summary ? { description: cell.input.summary } : {}),
-			stop: () => this.#stopWithTurn(cell),
-		});
-		if (release !== undefined) this.#runJobs.set(cell.cellId, release);
 		this.#emitStatus();
 		return true;
 	}
@@ -287,8 +324,6 @@ export class EvalDetachedCellManager {
 		this.#cells.delete(cell.cellId);
 		this.#refreshTerminalSnapshot(cell);
 		if (cell.wasDetached) {
-			this.#runJobs.get(cell.cellId)?.();
-			this.#runJobs.delete(cell.cellId);
 			this.#detached.delete(cell.cellId);
 			const settling =
 				cell.finalResult === undefined || cell.notificationQueued
@@ -328,12 +363,6 @@ export class EvalDetachedCellManager {
 			return;
 		}
 		await this.#cancel(cell, expiry.error.message);
-	}
-
-	/** Its interrupted turn stops the cell (`interrupt { background: "stop" }`): the notice waits for the next turn. */
-	async #stopWithTurn(cell: ManagedCell): Promise<void> {
-		cell.noticeNextTurn = true;
-		await this.stop(cell.cellId, "Stopped with its interrupted turn");
 	}
 
 	#cancelQueued(cell: ManagedCell, reason: string, error = new Error(reason)): void {

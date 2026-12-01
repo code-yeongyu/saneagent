@@ -5456,9 +5456,7 @@ With `"background": "stop"` the command also stops the session's whole live back
 every background bash session (run with `run_in_background`, or auto-detached from the foreground), whichever turn
 started it or none, and every detached eval cell, each with its whole process tree. It does so whether or not a turn
 is running: an idle session, or a `turnId` naming another turn, still answers `interrupted: false` and stops the set.
-With a running turn, the jobs that turn started (its background bash sessions and the eval cells it detached) are
-stopped as the turn stops, then the rest; a cell the turn's abort would end is still named. A stopped cell also closes
-the `Bun.WebView`s it opened, and their Chrome exits once no other view uses it. The answer carries
+With a running turn the turn stops first, then the jobs that turn started, then the rest. The answer carries
 `background: { stopped, failed }`: `stopped` names each item as `{ kind, id, description? }` with `kind` `"bash"`
 (a background bash session, `bash_session` in the set) or `"eval_cell"` (a detached cell; `description` is its
 summary), and `failed` names one it could not stop with its `reason` (a session on the tool child under

@@ -499,9 +499,8 @@ emits no `session_paused`/`session_resumed` and no `session_hold_changed`; each 
 `ctx.registerRunBackgroundJob({ kind, id, description?, stop })` records a background job under the turn running at
 that moment (outside a turn it records nothing), and returns the release to call once the job ended on its own. An RPC
 `interrupt` with `background: "stop"` calls `stop(turnId)` for each job that turn recorded and names it in its answer;
-`stop` ends the job without waking the session and rejects with the reason it could not. `kind` is `"bash"` or
-`"eval_cell"`: the terminal builtin records every background bash session this way, and senpi-codemode every cell that
-detached during a turn.
+`stop` ends the job without waking the session and rejects with the reason it could not. The terminal builtin records
+every background bash session this way.
 
 #### held_wakes_released
 
