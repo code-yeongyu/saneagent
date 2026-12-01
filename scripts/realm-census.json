@@ -9588,6 +9588,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/session-router-dormant.ts#writerProbes": {
+			"class": "per-copy-safe",
+			"reason": "WeakMap of the resident-writer liveness cache each of this copy's own router contexts keeps; a split only re-probes a writer once per copy"
+		},
 		"packages/coding-agent/src/modes/rpc/session-router-dormant.ts#wakes": {
 			"class": "per-copy-safe",
 			"reason": "WeakMap of in-flight dormant-session wakes keyed by this copy's own router contexts; a split only keeps separate single-flight maps for hosts that never cross copies"
