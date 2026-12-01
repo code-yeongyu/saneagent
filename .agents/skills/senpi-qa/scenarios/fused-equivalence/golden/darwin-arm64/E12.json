@@ -9269,6 +9269,10 @@
      },
      "fastMode": false,
      "isStreaming": false,
+     "activity": {
+      "busy": false,
+      "wakeSources": {}
+     },
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {

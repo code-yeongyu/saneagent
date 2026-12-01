@@ -117,6 +117,8 @@ export function startStartupController(options: {
 	readonly clock: StartupClock;
 	/** G for this attempt; only tests lower it. */
 	readonly decisionBudgetMs?: number;
+	/** Told of each accepted phase as it completes (senpi#7818): a start its caller ends still said how far it got. */
+	readonly onMark?: (mark: StartupMark) => void;
 }): StartupController {
 	const { clock } = options;
 	const budget = options.decisionBudgetMs ?? STARTUP_DECISION_BUDGET_MS;
@@ -190,7 +192,9 @@ export function startStartupController(options: {
 			if (position >= 0 && position < index) return "ignored";
 			if (position !== index) return "rejected";
 			clock.cancel(timer);
-			marks.push({ phase, atMs: now - t0 });
+			const mark = { phase, atMs: now - t0 };
+			marks.push(mark);
+			options.onMark?.(mark);
 			index += 1;
 			if (index === path.length) settle({ kind: "ready", elapsedMs: now - t0 });
 			else enter(now);

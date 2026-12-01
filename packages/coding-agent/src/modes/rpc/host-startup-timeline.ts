@@ -5,8 +5,14 @@
  */
 import type { StartupMark, StartupPhase } from "./host-startup-policy.ts";
 
-/** A phase or step that took at least this long is named on stderr as well as in the JSON answer. */
+/** A step of the ensure command that took at least this long is named on stderr as it finishes. */
 export const SLOW_STARTUP_STEP_MS = 1_000;
+
+/** The stderr line for one accepted phase, written as it completes: an ensure its caller ends still said how far it got. */
+export const startupMarkLine = (mark: StartupMark): string =>
+	`senpi host ensure: startup phase ${mark.phase} done at ${Math.round(mark.atMs)} ms`;
+
+const startupStepLine = (name: string, ms: number): string => `senpi host ensure: step ${name} took ${ms} ms`;
 
 export interface StartupPhaseSpan {
 	readonly phase: StartupPhase;
@@ -29,8 +35,12 @@ export class StepTimer {
 	private readonly steps: Record<string, number> = {};
 	private readonly now: () => number;
 
-	constructor(now: () => number = () => performance.now()) {
+	private readonly write: (line: string) => void;
+
+	/** `write` is told of a step at or over {@link SLOW_STARTUP_STEP_MS} the moment it finishes. */
+	constructor(now: () => number = () => performance.now(), write: (line: string) => void = () => {}) {
 		this.now = now;
+		this.write = write;
 	}
 
 	async step<T>(name: string, run: () => Promise<T>): Promise<T> {
@@ -38,29 +48,13 @@ export class StepTimer {
 		try {
 			return await run();
 		} finally {
-			this.steps[name] = Math.round(this.now() - startedAt);
+			const ms = Math.round(this.now() - startedAt);
+			this.steps[name] = ms;
+			if (ms >= SLOW_STARTUP_STEP_MS) this.write(startupStepLine(name, ms));
 		}
 	}
 
 	get stepsMs(): Readonly<Record<string, number>> {
 		return { ...this.steps };
 	}
-}
-
-export function slowStartupLines(
-	stepsMs: Readonly<Record<string, number>>,
-	phases: readonly StartupPhaseSpan[],
-	thresholdMs = SLOW_STARTUP_STEP_MS,
-): readonly string[] {
-	return [
-		...Object.entries(stepsMs)
-			.filter(([, ms]) => ms >= thresholdMs)
-			.map(([name, ms]) => `senpi host ensure: step ${name} took ${ms} ms`),
-		...phases
-			.filter((span) => span.took_ms >= thresholdMs)
-			.map(
-				(span) =>
-					`senpi host ensure: startup phase ${span.phase} took ${span.took_ms} ms (done at ${span.at_ms} ms)`,
-			),
-	];
 }
