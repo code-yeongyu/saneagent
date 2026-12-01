@@ -8,13 +8,13 @@ import {
 	CLIENT_ADMISSION_ENTRY,
 	type ClientAdmissionRecord,
 	type ClientMessageAdmission,
-	clientAdmissionRecordSchema,
 	type RpcClientInput,
 } from "./client-admission-record.ts";
 import { type AdmissionHooks, admitClientInput } from "./client-admission-intake.ts";
 import { EFFECT_OUTCOMES, turnErrorOutcome } from "./effect-outcome-copy.ts";
 import type { EffectActor, EffectOutcome } from "./effect-record.ts";
 import { projectAdmission } from "./effect-status.ts";
+import { admissionReceiptHistory } from "./receipt-history.ts";
 import { noteSessionEffect } from "./session-effect-status.ts";
 
 const sessions = new WeakMap<object, ClientAdmissions>();
@@ -100,18 +100,11 @@ export class ClientAdmissions {
 	}
 
 	private async load(): Promise<void> {
-		const loaded = new Map<string, ClientAdmissionRecord>();
+		let loaded: ReadonlyMap<string, ClientAdmissionRecord>;
 		try {
-			for await (const entry of this.session.sessionManager.entries()) {
-				if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) continue;
-				// A custom entry is opaque transcript data: one that does not parse as an admission
-				// (an extension reusing the type, a hand-edited file) is not an admission and must not
-				// keep the session from opening.
-				const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
-				if (parsed.success && parsed.data.durableSessionId === this.durableSessionId) {
-					loaded.set(parsed.data.clientMessageId, parsed.data);
-				}
-			}
+			loaded =
+				(await this.session.sessionManager.reduceHistory(admissionReceiptHistory)).get(this.durableSessionId) ??
+				new Map();
 		} catch (cause) {
 			// A session closed during the read has nothing left to restore or seal: the load ends quietly (senpi#3968).
 			if (cause instanceof SessionDisposedError) return;

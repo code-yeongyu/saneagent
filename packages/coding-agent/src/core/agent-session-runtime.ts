@@ -853,10 +853,13 @@ export class AgentSessionRuntime {
 
 // A persisted session is written to disk with its first assistant message, so one that has an
 // assistant message and no file was moved away after it was read.
+// Streamed, and stopped at the first assistant message: `getEntries()` held every body of the session at once on every
+// open (omo#15434).
 async function wasFlushed(sessionManager: SessionManager): Promise<boolean> {
-	return (await sessionManager.getEntries()).some(
-		(entry) => entry.type === "message" && entry.message.role === "assistant",
-	);
+	for await (const entry of sessionManager.entries()) {
+		if (entry.type === "message" && entry.message.role === "assistant") return true;
+	}
+	return false;
 }
 
 async function holdActiveSession(

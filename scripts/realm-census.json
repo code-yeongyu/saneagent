@@ -12181,6 +12181,14 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/transport.ts#SHUTDOWN_STAGES": {
 			"class": "constant",
 			"reason": "fixed shutdown stage durations; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/receipt-history.ts#effectReceiptHistory": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/receipt-history.ts#admissionReceiptHistory": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }
