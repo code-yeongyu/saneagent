@@ -105,5 +105,5 @@ describe.skipIf(process.platform === "win32")("a parked retained session stays l
 			viewer.socket.destroy();
 			await fake.close();
 		}
-	}, 240_000);
+	});
 });
