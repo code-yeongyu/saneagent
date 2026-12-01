@@ -11982,6 +11982,10 @@
 			"class": "per-copy-safe",
 			"reason": "bounded pool of repeated structural strings this copy's skeletons share; a string from another copy's pool is equal by value, so no reader depends on which copy interned it"
 		},
+		"packages/coding-agent/src/core/session-read-guard.ts#RESULT_MEMBERS": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/host-spare-hop.ts#SPARE_RETRY_DELAYS_MS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

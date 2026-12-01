@@ -443,6 +443,7 @@ export {
 	SessionManager,
 	type SessionMessageEntry,
 	type SessionProjection,
+	SessionReadNotAwaitedError,
 	SessionTranscriptUnreadableError,
 	type SessionTreeNode,
 	sessionEntryToContextMessages,
