@@ -73,6 +73,8 @@ export type RpcHostCommandResponse =
 			success: true;
 			data: {
 				sessionId: string;
+				/** The session's durable id (its file's header id), the id `session_opened`, `list_sessions` and a wake carry (omo#13600). */
+				durableSessionId: string;
 				state: RpcSessionState;
 				attached?: boolean;
 				presence?: RpcSessionPresence;
