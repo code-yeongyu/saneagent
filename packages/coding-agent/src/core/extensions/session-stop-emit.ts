@@ -12,8 +12,19 @@ function isStopItem(value: unknown): boolean {
 	return typeof kind === "string" && typeof id === "string" && (label === undefined || typeof label === "string");
 }
 
-/** Every item is checked, not only the two arrays: the stop's report formats each field of each item. */
+/**
+ * Every item is checked, not only the two arrays: the stop's report formats each field of each item. A getter or Proxy
+ * that throws while being checked makes the answer not a report, so it fails only its own owner.
+ */
 function isStopResult(value: unknown): value is SessionStopResult {
+	try {
+		return hasStopResultShape(value);
+	} catch {
+		return false;
+	}
+}
+
+function hasStopResultShape(value: unknown): value is SessionStopResult {
 	if (typeof value !== "object" || value === null) return false;
 	const { stopped, failed } = value as Partial<SessionStopResult>;
 	return (

@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import goalExtension from "../../src/core/extensions/builtin/goal/index.ts";
@@ -70,12 +72,12 @@ afterEach(async () => {
 async function open(
 	stopped: string[],
 	sibling?: Harness,
-	extra: readonly { factory: ExtensionFactory; path: string }[] = [],
+	factories: readonly { factory: ExtensionFactory; path: string }[] = extensions(stopped),
 ): Promise<Harness> {
 	const file = sibling?.sessionManager.getSessionFile();
 	const harness = await createHarness({
 		persistSession: true,
-		extensionFactories: [...extensions(stopped), ...extra],
+		extensionFactories: [...factories],
 		...(sibling === undefined || file === undefined
 			? {}
 			: { siblingOf: sibling, sessionManager: SessionManager.open(file), cwd: sibling.tempDir }),
@@ -101,6 +103,22 @@ async function armEverything(harness: Harness): Promise<void> {
 		description: "long build",
 	});
 	expect(shell.isError).toBeFalsy();
+}
+
+async function armReleaseWatch(harness: Harness): Promise<void> {
+	const monitor = await harness.session.executeTool("monitor", {
+		description: "release watch",
+		command: "while true; do echo tick; sleep 30; done",
+		persistent: true,
+	});
+	expect(monitor.isError).toBeFalsy();
+}
+
+/** A regular file where the monitor state dirs live: removing `<state>/<monitor id>` then fails with ENOTDIR, as root too. */
+function blockStateDirRemoval(harness: Harness): void {
+	const stateRoot = join(harness.sessionManager.getSessionDir(), "extensions", "terminal", "state");
+	rmSync(stateRoot, { recursive: true, force: true });
+	writeFileSync(stateRoot, "");
 }
 
 /** The model obeys "then stop" inside a turn: it calls `stop_session` by name, and the report comes back as the result. */
@@ -225,8 +243,9 @@ describe("session stop (oh-my-openagent#14390)", () => {
 		]);
 	});
 
-	it("says it stopped nothing when an owner only failed, naming a folder extension by its folder", async () => {
-		const first = await open([], undefined, [failingOwner]);
+	it("says it stopped nothing when the only answering owner failed, naming a folder extension by its folder", async () => {
+		const withoutChildOwner = extensions([]).filter((entry) => entry.path !== "<test:child-owner>");
+		const first = await open([], undefined, [...withoutChildOwner, failingOwner]);
 		first.setResponses([
 			fauxAssistantMessage([fauxToolCall("stop_session", {})], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Stopped."),
@@ -235,11 +254,44 @@ describe("session stop (oh-my-openagent#14390)", () => {
 
 		expect(stopText(first)).toBe(
 			[
-				"Stopped 1 item(s):",
-				'- child-owner: child "fix the login flow"',
+				"Stopped nothing.",
 				"Could not stop 1 item(s):",
 				'- flaky-owner: child "nightly sync": task host unreachable',
 			].join("\n"),
+		);
+	});
+
+	it("reports a monitor whose state dir cannot be removed and still leaves nothing to restore", async () => {
+		const stopped: string[] = [];
+		const first = await open(stopped);
+		await armReleaseWatch(first);
+		blockStateDirRemoval(first);
+
+		const report = await modelStops(first);
+
+		const terminal = report.owners.find((owner) => owner.extensionPath === "<builtin:terminal>");
+		expect(terminal?.stopped.map((item) => item.kind)).toEqual(["monitor"]);
+		expect(terminal?.failed).toEqual([
+			expect.objectContaining({
+				kind: "monitor",
+				label: "release watch",
+				reason: expect.stringMatching(/^stopped, but its state dir could not be removed: ENOTDIR/),
+			}),
+		]);
+		const second = await restart(stopped, first);
+		expect(await heldAfterReopen(second)).toEqual({ goalStatus: null, restoredSessions: 0 });
+	});
+
+	it("kill_bash all names a monitor whose state dir it could not remove", async () => {
+		const first = await open([]);
+		await armReleaseWatch(first);
+		blockStateDirRemoval(first);
+
+		const killed = await first.session.executeTool("kill_bash", { all: true });
+
+		const text = killed.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		expect(text).toMatch(
+			/^Killed 1 session\(s\)\.\n- mon_\S+: stopped, but its state dir could not be removed: ENOTDIR/,
 		);
 	});
 

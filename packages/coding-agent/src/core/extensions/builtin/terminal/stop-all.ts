@@ -6,7 +6,10 @@ import type { TerminalToolContext } from "./tools/context.ts";
 export interface StoppedTerminalWork {
 	readonly monitors: readonly SessionStopItem[];
 	readonly shells: readonly SessionStopItem[];
-	/** Monitors whose restore state dir could not be removed: killed, but a reopen may still find their state. */
+	/**
+	 * Monitors whose state dir could not be removed. Each is killed (and listed under `monitors`) and no restore record
+	 * brings it back; only its state dir is left on disk.
+	 */
 	readonly failed: readonly SessionStopFailedItem[];
 	/** Sessions and watches the kill ended, counted as `kill_bash { all: true }` always reported them. */
 	readonly killed: number;
@@ -46,7 +49,7 @@ export async function stopAllTerminalWork(ctx: TerminalToolContext): Promise<Sto
 					kind: "monitor",
 					id: watch.monitorId,
 					label: watch.description,
-					reason: `its restore state could not be removed: ${error instanceof Error ? error.message : String(error)}`,
+					reason: `stopped, but its state dir could not be removed: ${error instanceof Error ? error.message : String(error)}`,
 				});
 			}
 		}

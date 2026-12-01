@@ -32,7 +32,11 @@ export function createKillBashTool(ctx: TerminalToolContext) {
 				if (terminalDir !== undefined && monitorId !== undefined)
 					await removeMonitorStateDir(terminalDir, monitorId);
 			};
-			if (input.all) return textResult(`Killed ${(await stopAllTerminalWork(ctx)).killed} session(s).`);
+			if (input.all) {
+				const { killed, failed } = await stopAllTerminalWork(ctx);
+				const leftovers = failed.map((item) => `- ${item.id}: ${item.reason}`);
+				return textResult([`Killed ${killed} session(s).`, ...leftovers].join("\n"));
+			}
 			if (!input.bash_id) return errorResult("Provide `bash_id` or set `all:true`.");
 			const sessionId = resolveTerminalId(ctx.manager, input.bash_id);
 			const monitorId = input.bash_id.startsWith("mon_") ? input.bash_id : ctx.manager.monitorIdOf?.(sessionId);

@@ -47,6 +47,15 @@ it("records an answer with a malformed item as failed instead of passing it to t
 			{ extensionPath: "<test:empty-item>", call: () => ({ stopped: [{}], failed: [] }) },
 			{ extensionPath: "<test:no-reason>", call: () => ({ stopped: [], failed: [{ kind: "child", id: "c1" }] }) },
 			{
+				extensionPath: "<test:throwing-getter>",
+				call: () => ({
+					get stopped(): never {
+						throw new Error("revoked");
+					},
+					failed: [],
+				}),
+			},
+			{
 				extensionPath: "<test:ok>",
 				call: () => ({ stopped: [{ kind: "child", id: "c2", label: "sync" }], failed: [] }),
 			},
@@ -72,6 +81,17 @@ it("records an answer with a malformed item as failed instead of passing it to t
 				{
 					kind: "extension",
 					id: "<test:no-reason>",
+					reason: "the session_stop handler answered something that is not a stop report",
+				},
+			],
+		},
+		{
+			extensionPath: "<test:throwing-getter>",
+			stopped: [],
+			failed: [
+				{
+					kind: "extension",
+					id: "<test:throwing-getter>",
 					reason: "the session_stop handler answered something that is not a stop report",
 				},
 			],

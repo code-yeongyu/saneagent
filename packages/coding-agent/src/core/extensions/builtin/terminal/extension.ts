@@ -187,8 +187,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		const { monitors, shells, failed } = await stopAllTerminalWork(toolCtx);
 		await state.manifestWriter?.recordClosed();
 		const named = shells.map((shell) => ({ ...shell, label: described.get(shell.id) ?? shell.label }));
-		const failedIds = new Set(failed.map((item) => item.id));
-		return { stopped: [...monitors.filter((item) => !failedIds.has(item.id)), ...named], failed };
+		return { stopped: [...monitors, ...named], failed };
 	});
 
 	pi.on("session_start", async (event, ctx) => {
