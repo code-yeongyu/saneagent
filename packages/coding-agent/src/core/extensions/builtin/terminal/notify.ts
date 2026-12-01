@@ -109,7 +109,9 @@ function buildNotice(id: string, runtime: TerminalExitView, trustText: string | 
 	const ended =
 		interrupted === undefined
 			? `finished: ${status}${codeText}.`
-			: `was stopped when turn ${interrupted.turnId} was interrupted (${status}${codeText}).`;
+			: interrupted.turnId === undefined
+				? `was stopped by a background stop (${status}${codeText}).`
+				: `was stopped when turn ${interrupted.turnId} was interrupted (${status}${codeText}).`;
 	return `<system-reminder>Background terminal session ${id} ${ended}${reapText}${tailSection}${trustSection}</system-reminder>`;
 }
 

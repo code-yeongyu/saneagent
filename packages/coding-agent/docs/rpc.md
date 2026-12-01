@@ -461,6 +461,44 @@ Use `eval_cells.list` to load initial state after attaching and peek on demand
 for output; transitions need no polling. The liveness event itself adds no
 model context or history.
 
+## Background set
+
+The live background set is the session's work that keeps running after a turn ended: detached eval cells and
+background bash sessions. Hosts that advertise the `background_set` capability in `get_protocol_info` (classic and
+multi-session) answer `list_background`, send the `background_set` event to clients that ask for it, and stop the
+whole set on `interrupt { background: "stop" }` (see "interrupt"), with or without a running turn.
+
+### list_background
+
+```json
+{"id":"bg","type":"list_background"}
+```
+
+```json
+{"id":"bg","type":"response","command":"list_background","success":true,"data":{"items":[{"kind":"bash_session","id":"bash_1","description":"npm run dev","startedAtMs":1720000000000},{"kind":"eval_cell","id":"cell_1","description":"Read the input files","startedAtMs":1720000005000}]}}
+```
+
+Each item has `kind` (`"eval_cell"` or `"bash_session"`), a stable `id` (the cell id `eval_cells.*` takes, or the
+bash session id `bash_output`/`kill_bash` take), a short `description` (the cell's summary, the bash call's
+description; the id when there is none) and `startedAtMs` (epoch milliseconds; `0` when unknown). Items are in start
+order. Each kind lists at most 32 items; `omittedItems` counts the rest, which a background stop still stops. A
+session without codemode or terminal lists none of that kind. On a shared host include the `sessionId`; it is an
+observation: it bypasses the foreign-holder guard and does not renew an idle session.
+
+### background_set event
+
+A client that declares the `background_set` capability (in its launch capabilities or `set_client_info`) receives
+the whole set as one record, once when it subscribes (on bind, on a declaration, on a shared host's attach) and again
+on every change; a client that does not declare it receives none. Each record replaces the previous one: an empty
+`items` means nothing runs in the background anymore.
+
+```json
+{"type":"background_set","items":[{"kind":"eval_cell","id":"cell_1","description":"Read the input files","startedAtMs":1720000005000}]}
+```
+
+`RpcClient` exposes `listBackground()` with the exported `RpcBackgroundSet` / `RpcBackgroundItem` types and the
+`RpcBackgroundSetEvent` record type.
+
 ## Account display names
 
 `get_provider_accounts` returns secret-free descriptors containing `name`, `source`, `blocked`, `pinned`, and optional `displayName`. Render a named account as `displayName (name)`; keep using the immutable `name` for `account_pin`, `account_remove`, and comparisons. Legacy accounts omit `displayName`.
@@ -2308,7 +2346,7 @@ for an interactive terminal's control endpoint; the first writer's kind stands l
 record written before `registry_version`/`endpoint_kind` existed (`{ layout, socket, created_at }`) reads as
 `rpc_host` and is never rewritten to add them. Under the lock the ensure does replace a file that does not name a
 socket hashing to this directory (torn by a crash of an older build, or foreign): left alone, such a file would
-leave the endpoint listed as `socket: null` and kept by `gc` as `unknown_identity` forever. It is the one file a generation's release
+leave the endpoint listed as `socket: null` and kept by `gc` as `unknown_identity` until the horizon below. It is the one file a generation's release
 leaves behind: a supervisor that exits (idle, drained, or after its host child crashed) removes the pointer,
 `settings.json` and its generation directory, and without `endpoint.json` such an endpoint could not even be
 enumerated. A generation that exits because another entry TOOK its public socket removes only its own
@@ -2565,8 +2603,17 @@ which prints the bare socket path).
   its directory is collected by a later gc. The stop itself re-reads the host with 2 s budgets and is refused
   unless both reads answer and report no session, so a host that went silent after it was judged is not stopped.
   `senpi host status --all` marks such a host `stale_old_engine: true`.
-  An `unknown_identity` directory is never removed by gc; remove it by hand only after checking that no pid in
-  its `generations/*/host.pid` or `reservations/*.json` is running and that no process holds files under it.
+  An `unknown_identity` directory is never removed for being unknown (senpi#7564). It is removed, and listed under
+  `removed` as `{ socket: null, dir, reason: "identity_unknown_expired" }`, only when ALL of these hold: nothing in it
+  names a socket (an `endpoint.json` or `settings.json` anywhere makes it no husk); every entry in its tree, the
+  directory included, is older than 14 days, the crash-report window; and every process record in it (each `*.pid`,
+  `owner.json`, and every `reservations/*.json` claim) names a process that is not running, where a record that
+  cannot be read counts as running. Otherwise it stays `unknown_identity`. With no lock to take, gc renames the
+  directory to `.reap-<name>-<pid>`, which no reader lists, reads the evidence again there, and deletes it only
+  then; a tree that no longer qualifies is renamed back. A `.reap-*` tree whose reaper died is deleted on the same
+  evidence, or renamed back. The budgeted pass applies the same rule. No writer but the identity writer creates an
+  endpoint directory: a session-path claim, a generation directory or its scratch against a collected endpoint
+  fails and is reported instead of leaving such a directory behind.
   An ensure that raced a gc simply re-creates `endpoint.json` under the lock after gc released it.
   The library call `gcHostEndpoints(agentDir, { kinds: ["tui"] })` narrows a run to endpoints of those
   `endpoint_kind`s (a terminal reaping dead `tui` endpoints at its own startup): every other endpoint, and
@@ -5298,22 +5345,26 @@ answers after the turn settled.
 {"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": true, "turnId": "3"}}
 ```
 
-With `"background": "stop"` the command also stops the background jobs the interrupted turn started: each bash
-session that turn ran with `run_in_background`, or that auto-detached from the foreground, while that turn was running.
-Sessions an earlier turn started keep running. The stop happens after the turn settled, and the answer then carries
-`background: { stopped, failed }`: `stopped` names each job as `{ kind: "bash", id, description? }`, and `failed`
-names a job it could not stop with its `reason` (a session on the tool child under `--tool-runtime child`, or one
-still running after TERM then KILL). An idle session, or a `turnId` naming another turn, answers both lists empty.
-A stopped session's exit notice does not start a turn: the model reads `Background terminal session <id> was stopped
-when turn <turnId> was interrupted` at its next turn. Without the field nothing but the turn stops, as before.
+With `"background": "stop"` the command also stops the session's whole live background set (see "Background set"):
+every background bash session (run with `run_in_background`, or auto-detached from the foreground), whichever turn
+started it or none, and every detached eval cell, each with its whole process tree. It does so whether or not a turn
+is running: an idle session, or a `turnId` naming another turn, still answers `interrupted: false` and stops the set.
+With a running turn the turn stops first, then the jobs that turn started, then the rest. The answer carries
+`background: { stopped, failed }`: `stopped` names each item as `{ kind, id, description? }` with `kind` `"bash"`
+(a background bash session, `bash_session` in the set) or `"eval_cell"` (a detached cell; `description` is its
+summary), and `failed` names one it could not stop with its `reason` (a session on the tool child under
+`--tool-runtime child`, or one still running after TERM then KILL). Stopped work never starts a turn: the model reads
+`Background terminal session <id> was stopped when turn <turnId> was interrupted` (or `was stopped by a background
+stop` for one no interrupted turn started) and the cell's ordinary `senpi-codemode:notification` at its next turn.
+Without the field nothing but the turn stops, as before. A host advertising `background_set` has this behaviour.
 
 `"keepQueued": true` keeps the input queued behind the interrupted turn for the next turn, exactly as on `abort`
 (capability `abort_keep_queued`). With `"intent": "stop"` it is refused with `keep_queued_conflict`: a person's Stop
 keeps its semantics.
 
 ```json
-{"type": "interrupt", "turnId": "3", "background": "stop"}
-{"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": true, "turnId": "3", "background": {"stopped": [{"kind": "bash", "id": "bash_1", "description": "sleep 60"}], "failed": []}}}
+{"type": "interrupt", "background": "stop"}
+{"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": false, "background": {"stopped": [{"kind": "bash", "id": "bash_1", "description": "sleep 60"}, {"kind": "eval_cell", "id": "cell_1", "description": "Read the input files"}], "failed": []}}}
 ```
 
 With `"intent": "stop"` (on `abort` or `interrupt`) the command is a user Stop: the session is paused before the
