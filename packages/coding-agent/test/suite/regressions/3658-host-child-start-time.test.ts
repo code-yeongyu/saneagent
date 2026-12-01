@@ -43,6 +43,7 @@ afterEach(async () => {
 });
 
 const starved = { kind: "error", error: new Error("probe timed out") } as const;
+const noOsStart = async (): Promise<string | undefined> => undefined;
 
 async function recorded(): Promise<{ pid: number; processStartTime: string | null }> {
 	return JSON.parse(await readFile(generation.childPidFile, "utf8"));
@@ -54,7 +55,7 @@ async function heartbeat(ageMs: number): Promise<void> {
 
 it("retries a starved identity probe and records the child's start time", async () => {
 	vi.mocked(processIdentity.readProcessIdentity).mockResolvedValueOnce(starved).mockResolvedValueOnce(starved);
-	await recordChildPid(generation.childPidFile, stranger.pid as number, () => true);
+	await recordChildPid(generation.childPidFile, stranger.pid as number, () => true, noOsStart);
 	const record = await recorded();
 	expect(record.pid).toBe(stranger.pid);
 	expect(typeof record.processStartTime).toBe("string");
@@ -62,8 +63,8 @@ it("retries a starved identity probe and records the child's start time", async 
 });
 
 it("never records an identity read after the child exited (its pid may already belong to another process)", async () => {
-	await recordChildPid(generation.childPidFile, stranger.pid as number, () => false);
-	expect(await recorded()).toEqual({ pid: stranger.pid, processStartTime: null });
+	await recordChildPid(generation.childPidFile, stranger.pid as number, () => false, noOsStart);
+	expect(await recorded()).toEqual({ pid: stranger.pid, processStartTime: null, osStart: null });
 });
 
 it("releases a generation whose child identity was never recorded once its heartbeat stopped", async () => {

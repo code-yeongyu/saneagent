@@ -2291,6 +2291,8 @@ directory can never read each other's state:
       host.pid                                 { pid, processStartTime, instance_id, generation,
                                                  engineVersion, engineOrdinal, launchProfileId,
                                                  socket, writer }
+      host-child.pid                           { pid, processStartTime, osStart } - the host CHILD the
+                                                 supervisor spawned, from its own spawn handle
       settings.json  scratch/
     reservations/                              cross-generation session-path claims
 ```
@@ -2480,13 +2482,36 @@ which prints the bare socket path).
   `RssAnon` on Linux): unlike RSS it keeps counting compressed and swapped pages, so a host whose RSS reads
   1.3 GB can hold 14 GB, and it is the number to watch when a host grows. All are `null` where the platform does not publish them
   (`open_fds` is `/proc`-only). `generations` lists every ALIVE generation of
-  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit }`, newest
-  ordinal last: `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
+  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit, host? }`, newest
+  ordinal last: `pid` is the generation's SUPERVISOR; `host` is its engine host child (see "Generation host child"
+  below); `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
   and kernel memory footprint of its supervisor and host processes. An unavailable measurement is `null`. `unit` names
   the cgroup and unit its supervisor runs in (`{ cgroup, name, own }`, `null` off Linux or for an ended generation), and `sessions` counts the session files it
   still claims in `reservations/` - the one occupancy number that is observable for a generation which no
   longer answers on the socket. Records of generations that ended are pruned by the read itself, so a status
   never lists a dead pid.
+
+  **Generation host child (`host`).** A generation row carries `host: { pid, osStart }` naming the engine host
+  child its supervisor spawned: the process sessions and extensions run in, and the one that connects out. `pid` is
+  a number and `osStart` a string, the process's start on the OS's own clock: on Linux field 22 of
+  `/proc/<pid>/stat` (start time in clock ticks since boot) as a decimal string; on macOS the output of
+  `ps -o lstart= -p <pid>` under `LC_ALL=C LANG=C TZ=UTC` with runs of whitespace collapsed to one space (for
+  example `"Tue Dec 1 09:30:12 2026"`). The supervisor records it in its own generation directory
+  (`generations/<instanceId>/host-child.pid`, written by rename) from its OWN spawn handle, right after the spawn,
+  while the pid can only name that child; no process is ever matched by its argv or name. The status read re-reads
+  the OS and reports `host` only while that pid is alive, not an exited (zombie) process, still the child of the
+  row's supervisor `pid`, and its current `osStart` equals the recorded one. A reused pid, a child that exited or
+  was reparented, a record without `osStart`, and Windows (no comparable start clock) all omit the field; a
+  generation never respawns its child, so a replaced child is a new generation with its own row. Only that one
+  process is ever listed: the tools, kernels, terminals, servers and any other process the host child spawns never
+  appear as any row's `host`, whatever their argv looks like. The field is additive and its presence is the version
+  signal: no capability advertises it, and an engine that predates it simply never sets it. `status --all` rows
+  carry the same field.
+
+  Consumer rule: a caller that must decide which process is the engine (to give it authority at a gateway, for
+  example) records a `(pid, osStart)` only when it equals the `host` of a generation whose supervisor (`pid`) the
+  caller itself spawned, and it compares a peer it later sees against that pair on the same OS clock. Anything that
+  merely looks like an engine by argv is not one. An engine whose rows carry no `host` field needs another proof.
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
