@@ -322,12 +322,20 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 	// A full stop (oh-my-openagent#14390) ends every detached cell, so no background cell keeps spawning children or
 	// wakes the stopped session with its completion notice. The kernels stay: they hold state, not running work.
 	pi.on("session_stop", async () => {
-		const stopped =
-			(await activeCells?.stopDetached("Session stopped; detached eval cell cancelled", { silent: true })) ?? [];
-		if (stopped.length === 0) return undefined;
+		const outcomes =
+			(await activeCells?.stopAllDetached("Session stopped; detached eval cell cancelled", { notice: "none" })) ??
+			[];
+		if (outcomes.length === 0) return undefined;
+		const item = ({ cellId, summary }: { cellId: string; summary?: string }) => ({
+			kind: "eval_cell",
+			id: cellId,
+			label: summary ?? cellId,
+		});
 		return {
-			stopped: stopped.map(({ cellId, summary }) => ({ kind: "eval_cell", id: cellId, label: summary ?? cellId })),
-			failed: [],
+			stopped: outcomes.filter((outcome) => outcome.error === undefined).map(item),
+			failed: outcomes
+				.filter((outcome) => outcome.error !== undefined)
+				.map((outcome) => ({ ...item(outcome), reason: String(outcome.error) })),
 		};
 	});
 	pi.on("model_select", async (event, ctx) => {

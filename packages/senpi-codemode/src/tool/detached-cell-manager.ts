@@ -236,15 +236,24 @@ export class EvalDetachedCellManager {
 	}
 
 	/**
-	 * A client's background stop: every detached cell is stopped at once, each through {@link stop}, and its completion
-	 * notice waits for the next turn instead of starting one. Settles with each cell's outcome, in start order.
+	 * Stop every detached cell at once, each through {@link stop}, and settle with each cell's outcome in start order.
+	 * `notice` decides what a stopped cell's completion notice does: `next-turn` (a client's background stop) waits for
+	 * the next turn instead of starting one, `wake` delivers it as usual, and `none` (a full session stop,
+	 * oh-my-openagent#14390) queues none, so the stop never wakes the session it just stopped.
 	 */
 	async stopAllDetached(
 		reason: string,
+		{ notice = "next-turn" }: { readonly notice?: "next-turn" | "wake" | "none" } = {},
 	): Promise<readonly { readonly cellId: string; readonly summary?: string; readonly error?: unknown }[]> {
 		const cells = [...this.#detached.values()].sort((a, b) => a.startedAtMs - b.startedAtMs);
-		for (const cell of cells) cell.noticeNextTurn = true;
+		for (const cell of cells) {
+			if (notice === "next-turn") cell.noticeNextTurn = true;
+			if (notice === "none") cell.notificationQueued = true;
+		}
+		// Dequeue first: interrupting an active run can synchronously start its next waiter.
+		for (const cell of cells) if (cell.state === "queued") this.#cancelQueued(cell, reason);
 		const results = await Promise.allSettled(cells.map(async (cell) => await this.stop(cell.cellId, reason)));
+		if (cells.length === 0) this.#emitWakeSourceState([]);
 		return cells.map((cell, index) => {
 			const result = results[index];
 			return {
@@ -285,25 +294,8 @@ export class EvalDetachedCellManager {
 		return this.#snapshot(cell);
 	}
 
-	/**
-	 * Stop every detached cell, queued ones included, and return what was stopped. With `silent`, a stopped cell queues
-	 * no completion notice: a session stop (oh-my-openagent#14390) must not wake the session it just stopped.
-	 */
-	async stopDetached(
-		reason: string,
-		{ silent = false }: { readonly silent?: boolean } = {},
-	): Promise<readonly { readonly cellId: string; readonly summary: string | undefined }[]> {
-		const detached = [...this.#detached.values()];
-		if (silent) for (const cell of detached) cell.notificationQueued = true;
-		// Dequeue first: interrupting an active run can synchronously start its next waiter.
-		for (const cell of detached) if (cell.state === "queued") this.#cancelQueued(cell, reason);
-		await Promise.allSettled(detached.map(async (cell) => await this.stop(cell.cellId, reason)));
-		if (detached.length === 0) this.#emitWakeSourceState([]);
-		return detached.map((cell) => ({ cellId: cell.cellId, summary: cell.input.summary }));
-	}
-
 	async dispose(): Promise<void> {
-		await this.stopDetached("Session ended; detached eval cell cancelled");
+		await this.stopAllDetached("Session ended; detached eval cell cancelled", { notice: "wake" });
 		await this.#notificationQueue.flush();
 		this.#cells.clear();
 		this.#terminalSnapshots.clear();
