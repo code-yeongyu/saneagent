@@ -11026,6 +11026,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/worker-kill-guard.js#engineSpawnDepth": {
+			"class": "per-copy-safe",
+			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
+		},
 		"packages/senpi-codemode/src/kernels/js/worker-kill-guard.js#engineSpawnSync": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"

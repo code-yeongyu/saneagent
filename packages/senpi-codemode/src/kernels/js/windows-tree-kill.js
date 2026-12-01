@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { spawnAsEngine } from "./engine-spawn.js";
+import { spawnAsEngine } from "./worker-kill-guard.js";
 
 // Plain JS (with windows-tree-kill.d.ts) because the worker runtime imports it. `taskkill /T`
 // adopts every process whose recorded ParentProcessId equals the root's pid, and Windows never rewrites that

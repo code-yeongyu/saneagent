@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
-import { spawnAsEngine } from "./engine-spawn.js";
 import { killWindowsTree, listWindowsRows } from "./windows-tree-kill.js";
-import { signalUnjudged as signal } from "./worker-kill-guard.js";
+import { signalUnjudged as signal, spawnAsEngine } from "./worker-kill-guard.js";
 
 // Plain JS (with process-tree.d.ts) because the worker runtime imports it and
 // worker files cannot import TypeScript; the host imports the same module so a

@@ -1,7 +1,6 @@
 import { assertCellLive } from "./cell-run-context.js";
-import { isEngineSpawn } from "./engine-spawn.js";
 import { groupSignalNotice, noticeChildProcessGroupSignals, shellCommandText, signalsProcessGroup } from "./group-signal-notice.js";
-import { createKillGuard, installKillGuardWrappers, renderShellTemplate } from "./worker-kill-guard.js";
+import { createKillGuard, installKillGuardWrappers, isEngineSpawn, renderShellTemplate } from "./worker-kill-guard.js";
 
 const SHELL_CONFIG_METHODS = ["env", "cwd", "nothrow", "throws"];
 const SHELL_READ_METHODS = ["text", "json", "lines", "arrayBuffer", "bytes", "blob"];

@@ -232,7 +232,7 @@ describe.skipIf(!bunAvailable)("JavaScript kernel under Bun interrupts a running
 	// #1697: interrupt signalled the tracked shell only, leaving its sleep to init.
 	// #2881: the stop's own release killed its slow process-table reads, so neither kill leg found the grandchild.
 	it(
-		"Given a cell awaiting a shell that forked a grandchild when interrupted while process lookups are slow then the whole tree is gone when the stop resolves",
+		"Given a cell awaiting a shell that forked a grandchild when interrupted then the whole tree is gone",
 		async () => {
 			const report = await runInterruptDriver(SPAWN_TREE_CELL, COOPERATIVE_BOUNDS, undefined, { slowLookups: true });
 
