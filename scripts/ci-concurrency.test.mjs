@@ -43,8 +43,8 @@ function evaluate(value, run) {
 }
 
 const mainPush = (sha) => ({ event: "push", ref: "refs/heads/main", sha });
-const LABEL_WORKFLOW = "CI full set (run-full-ci label)";
-const pullRequest = (sha, workflow = LABEL_WORKFLOW) => ({ event: "pull_request", ref: "refs/pull/7/merge", sha, workflow });
+const PR_WORKFLOW = "CI (pull request)";
+const pullRequest = (sha, workflow = PR_WORKFLOW) => ({ event: "pull_request", ref: "refs/pull/7/merge", sha, workflow });
 
 describe("CI concurrency (senpi#2960)", () => {
 	// senpi#7910 (was senpi#2960's one group per commit): the hosted pool cannot run every main commit, so a newer push
@@ -58,11 +58,11 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.notEqual(evaluate(group, hotfix), evaluate(group, mainPush("c1")));
 	});
 
-	it("runs on a pull request only when the run-full-ci label workflow calls it (senpi#4968)", () => {
+	it("runs on a pull request only when ci-pr.yml calls it, which keeps the required check name (senpi#7969)", () => {
 		assert.deepEqual(Object.keys(workflow.on).sort(), ["push", "schedule", "workflow_call", "workflow_dispatch"]);
 	});
 
-	it("keeps one group per labelled pull request, so a newer push or restack still cancels the superseded run", () => {
+	it("keeps one group per pull request, so a newer push or restack still cancels the superseded run", () => {
 		const { group, "cancel-in-progress": cancel } = workflow.concurrency;
 		assert.equal(evaluate(group, pullRequest("p1")), evaluate(group, pullRequest("p2")));
 		assert.equal(evaluate(cancel, pullRequest("p1")), true);
@@ -79,7 +79,7 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.equal(evaluate(cancel, checkpoint("schedule", "c1")), false);
 	});
 
-	it("never shares a group between a labelled pull request run and a main push run", () => {
+	it("never shares a group between a pull request run and a main push run", () => {
 		const { group } = workflow.concurrency;
 		assert.notEqual(evaluate(group, pullRequest("c1")), evaluate(group, mainPush("c1")));
 	});

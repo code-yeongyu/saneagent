@@ -1,0 +1,75 @@
+name: Auto-revert red main
+
+# senpi#7969: pull requests merge on green PR CI (the light set); the push to main after the merge runs the full set.
+# When that CI run is red, this opens one revert pull request of the merge that turned main red
+# (scripts/auto-revert.mjs), comments on the original pull request and enables auto-merge on the revert, which lands
+# once its own CI is green. It never reverts a revert and never opens a second revert for the same merge.
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+# No concurrency group: GitHub keeps one pending run per group and cancels the older pending one, which would drop a red
+# report. Runs go side by side; one branch per culprit and a non-force push keep a racing pair from opening two reverts.
+jobs:
+  revert:
+    name: Revert the merge that turned main red
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # main's own copy of the script runs, never one from the red commit's pull request; no cache is written.
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 200
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+
+      - name: Open the revert pull request
+        env:
+          # A PAT is required: a pull request opened with GITHUB_TOKEN runs no CI, so the revert could never auto-merge.
+          GH_TOKEN: ${{ secrets.UPSTREAM_AUTOMATION_TOKEN }}
+          RED_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::UPSTREAM_AUTOMATION_TOKEN is required so the revert pull request runs CI."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          node scripts/auto-revert.mjs
+
+      - name: Workflow summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          RED_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        shell: bash
+        run: |
+          {
+            echo "## Auto-revert red main"
+            echo
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Job status | ${JOB_STATUS} |"
+            echo "| Red commit | ${RED_SHA} |"
+            echo "| CI run | ${RUN_URL} |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -25,7 +25,6 @@ const green = (overrides = {}) => ({
 	tagExists: () => false,
 	published: () => false,
 	assertPublishSetKnown: () => {},
-	platformBlockers: () => [],
 	checkRuns: () => checkRun("success"),
 	...overrides,
 });
@@ -51,12 +50,11 @@ describe("runPreflight", () => {
 				assertPublishSetKnown: () => {
 					throw new Error("unknown to the npm registry: @code-yeongyu/senpi-new");
 				},
-				platformBlockers: () => ["ci.yml: macOS combined failed"],
 				checkRuns: () => checkRun("failure"),
 			}),
 		);
-		assert.equal(result.refusals.length, 6, result.refusals.join("\n"));
-		for (const pattern of [/not on main/, /tag v2026\.11\.21-3 already exists/, /already published/, /senpi-new/, /macOS combined/, /CI failed on a{12}/]) {
+		assert.equal(result.refusals.length, 5, result.refusals.join("\n"));
+		for (const pattern of [/not on main/, /tag v2026\.11\.21-3 already exists/, /already published/, /senpi-new/, /CI failed on a{12}/]) {
 			assert.ok(result.refusals.some((refusal) => pattern.test(refusal)), `${pattern} missing`);
 		}
 	});
