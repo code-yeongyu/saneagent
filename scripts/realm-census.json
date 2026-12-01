@@ -9046,7 +9046,11 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/host-startup-beacon.ts#reporter": {
+		"packages/coding-agent/src/modes/rpc/host-startup-beacon.ts#LAST_STARTUP_MILESTONE": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/host-startup-beacon.ts#beacon": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
@@ -9515,10 +9519,6 @@
 		"packages/coding-agent/src/modes/rpc/session-context-patch.ts#RESERVED_SESSION_CONTEXT_KEYS": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
-		},
-		"packages/coding-agent/src/modes/rpc/session-control-actions-data.ts#NOTHING_STOPPED": {
-			"class": "constant",
-			"reason": "lookup data literal; never written after load (the empty background-stop outcome an idle interrupt answers)"
 		},
 		"packages/coding-agent/src/modes/rpc/session-effect-status.ts#dirty": {
 			"class": "per-copy-safe",
@@ -11989,6 +11989,14 @@
 		"packages/coding-agent/src/modes/rpc/socket-transport.ts#CHALLENGE_BUDGET_MS": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/modes/rpc/background-stop.ts#NOTHING_STOPPED": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load (the empty background-stop outcome of a session without codemode)"
+		},
+		"packages/coding-agent/src/core/background-set.ts#BACKGROUND_SOURCES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load (the wake sources whose items are the background set)"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/cli-args.ts#SHORT_ALIASES": {
 			"class": "constant",

@@ -41,7 +41,7 @@ export class TerminalSessionBundle {
 	/** Age events that came due while parked: only the newest per session is worth delivering. */
 	#parkedAges = new Map<string, TerminalBackgroundAgeEvent>();
 	/** Background sessions an interrupted turn's stop ended, by the turn id: their exit notice does not wake. */
-	readonly #interruptStops = new Map<string, string>();
+	readonly #interruptStops = new Map<string, { readonly turnId?: string }>();
 	readonly #runJobReleases = new Map<string, () => void>();
 	#torndown = false;
 
@@ -104,11 +104,14 @@ export class TerminalSessionBundle {
 		this.#runJobReleases.set(id, release);
 	}
 
-	/** Stop a session the interrupted turn `turnId` started; its exit notice then reaches the next turn without waking. */
-	async stopForInterrupt(id: string, turnId: string): Promise<void> {
+	/**
+	 * Stop a session the interrupted turn `turnId` started, or (no turn) one a background stop of the whole set took; its
+	 * exit notice then reaches the next turn without waking.
+	 */
+	async stopForInterrupt(id: string, turnId?: string): Promise<void> {
 		const runtime = this.manager.get(id);
 		if (runtime === null) throw new Error(`${id} runs on the session's tool child, which this stop does not reach`);
-		this.#interruptStops.set(id, turnId);
+		this.#interruptStops.set(id, turnId === undefined ? {} : { turnId });
 		const stopped = await this.manager.stop(id);
 		if (stopped && runtime.exited) return;
 		this.#interruptStops.delete(id);
@@ -129,9 +132,9 @@ export class TerminalSessionBundle {
 		if (this.#torndown) return;
 		this.#runJobReleases.get(id)?.();
 		this.#runJobReleases.delete(id);
-		const interruptedTurn = this.#interruptStops.get(id);
+		const interruptStop = this.#interruptStops.get(id);
 		this.#interruptStops.delete(id);
-		const runtime = interruptedTurn === undefined ? exited : stoppedByInterruptView(exited, interruptedTurn);
+		const runtime = interruptStop === undefined ? exited : stoppedByInterruptView(exited, interruptStop);
 		const subject = this.#ages.remove(id);
 		this.#parkedAges.delete(id);
 		if (subject && runtime.autoReapedAfterMinutes !== undefined) {
@@ -184,13 +187,13 @@ export class TerminalSessionBundle {
 	}
 }
 
-function stoppedByInterruptView(runtime: TerminalExitView, turnId: string): TerminalExitView {
+function stoppedByInterruptView(runtime: TerminalExitView, stop: { readonly turnId?: string }): TerminalExitView {
 	return {
 		exitResult: runtime.exitResult,
 		...(runtime.autoReapedAfterMinutes === undefined
 			? {}
 			: { autoReapedAfterMinutes: runtime.autoReapedAfterMinutes }),
-		stoppedByInterrupt: { turnId },
+		stoppedByInterrupt: stop,
 		fullOutput: () => runtime.fullOutput(),
 	};
 }
