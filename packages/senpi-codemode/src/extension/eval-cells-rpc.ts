@@ -22,6 +22,23 @@ export function registerEvalCellsRpc(
 		const cells = getCells();
 		return cells === undefined ? [] : listEvalCells(cells);
 	});
+	// The engine's `interrupt { background: "stop" }` (senpi#7862): every detached cell, its notice held for the next turn.
+	rpc?.handle?.("eval_cells.stop_all", async () => {
+		const outcomes = (await getCells()?.stopAllDetached("Stopped by a background stop")) ?? [];
+		const named = (cellId: string, summary: string | undefined) => ({
+			cellId,
+			...(summary === undefined ? {} : { summary }),
+		});
+		return {
+			stopped: outcomes.filter((outcome) => !("error" in outcome)).map((o) => named(o.cellId, o.summary)),
+			failed: outcomes
+				.filter((outcome) => "error" in outcome)
+				.map((o) => ({
+					...named(o.cellId, o.summary),
+					reason: o.error instanceof Error ? o.error.message : String(o.error),
+				})),
+		};
+	});
 	for (const action of ["peek", "stop"] as const) {
 		rpc?.handle?.(`eval_cells.${action}`, async (data) => {
 			if (

@@ -49,6 +49,7 @@ export const ATTACH_GATE_EXEMPT: ReadonlySet<RpcCommand["type"]> = new Set<RpcCo
 	"memory_report",
 	"eval_cells.list",
 	"eval_cells.peek",
+	"list_background",
 	"check_reload_veto",
 	"resolve_path",
 	// Folder reads the desktop's settings panes send through the relay's folder route, which holds no session.
