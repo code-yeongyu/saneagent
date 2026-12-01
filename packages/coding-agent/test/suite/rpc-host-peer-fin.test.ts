@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CHILD_PROBE_MS_ENV } from "../../src/modes/rpc/host-child-health.ts";
 import { ensureHost } from "../../src/modes/rpc/host-ensure.ts";
 import { attachJsonlLineReader } from "../../src/modes/rpc/jsonl.ts";
@@ -27,7 +27,7 @@ import { reapSpawnedHosts } from "../helpers/spawned-host-reaper.ts";
  * (the public key filter in the host itself) and a supervised one (the supervisor's proxy, then the sealed hop to the
  * host child). Every peer is half-open, so it stays connected after its own FIN and only the host can end the
  * connection: the host answers what the peer asked before its FIN, then ends, and releases the socket while the peer
- * still holds its end. Each case starts its own host inside the test.
+ * still holds its end. Each path starts one host for its cases.
  */
 type Wire = Record<string, unknown>;
 type Path = "bare" | "supervised";
@@ -107,29 +107,44 @@ async function supervisedHost(qa: ReturnType<typeof generationScratch>): Promise
 	};
 }
 
-/** Starts a host on `path`, runs `body` against it, then reaps every process under its scratch root. */
-async function withHost(path: Path, body: (host: Host, peers: Socket[]) => Promise<void>): Promise<void> {
-	const peers: Socket[] = [];
+interface StartedHost {
+	readonly host: Host;
+	readonly teardown: () => Promise<void>;
+}
+
+/** Starts a host on `path`; its teardown reaps every process under its scratch root and removes it. */
+async function startHost(path: Path): Promise<StartedHost> {
 	if (path === "bare") {
 		const root = mkdtempSync(join(tmpdir(), "senpi-peer-fin-bare-"));
-		try {
-			await body(await bareHost(root), peers);
-		} finally {
-			for (const socket of peers) socket.destroy();
+		const teardown = async () => {
 			await reapSpawnedHosts({ roots: [root] });
 			await rm(root, { recursive: true, force: true });
+		};
+		try {
+			return { host: await bareHost(root), teardown };
+		} catch (cause) {
+			await teardown();
+			throw cause;
 		}
-		return;
 	}
 	const qa = generationScratch("peer-fin");
-	try {
-		await body(await supervisedHost(qa), peers);
-	} finally {
-		for (const socket of peers) socket.destroy();
+	const teardown = async () => {
 		await reapProcessesUnder(qa.root);
 		await rm(qa.root, { recursive: true, force: true });
+	};
+	try {
+		return { host: await supervisedHost(qa), teardown };
+	} catch (cause) {
+		await teardown();
+		throw cause;
 	}
 }
+
+/** The host with every process's socket baseline taken now, before a case's peers connect. */
+const baselinedNow = (host: Host): Host => ({
+	...host,
+	processes: host.processes.map((held) => ({ ...held, baseline: unixSockets(held.pid) })),
+});
 
 /** A half-open peer: writes `input`, sends its FIN, and resolves with every record it read once the host ends. */
 async function finPeer(path: string, input: string, peers: Socket[]): Promise<Wire[]> {
@@ -155,8 +170,27 @@ const released = (host: Host) =>
 const nothingLeft = (host: Host) => host.processes.map(() => []);
 
 function cases(path: Path) {
+	// One host per path: a host start costs seconds on a loaded runner, and ten of them ate each case's budget. Every
+	// case takes its own socket baseline, so a case still sees only what its own peers left behind.
+	let started: StartedHost | undefined;
+	beforeAll(async () => {
+		started = await startHost(path);
+	}, 120_000);
+	afterAll(async () => {
+		await started?.teardown();
+	}, 120_000);
+	const withHost = async (body: (host: Host, peers: Socket[]) => Promise<void>): Promise<void> => {
+		if (started === undefined) throw new Error(`the ${path} host did not start`);
+		const peers: Socket[] = [];
+		try {
+			await body(baselinedNow(started.host), peers);
+		} finally {
+			for (const socket of peers) socket.destroy();
+		}
+	};
+
 	it("answers a request sent right before the FIN, then ends", () =>
-		withHost(path, async (host, peers) => {
+		withHost(async (host, peers) => {
 			const all = await Promise.all(
 				Array.from({ length: PEERS }, () =>
 					finPeer(host.socket, '{"id":"p","type":"get_protocol_info","observe":true}\n', peers),
@@ -167,7 +201,7 @@ function cases(path: Path) {
 		}));
 
 	it("answers a slow request (a session open) sent right before the FIN, then ends", () =>
-		withHost(path, async (host, peers) => {
+		withHost(async (host, peers) => {
 			const records = await finPeer(
 				host.socket,
 				`${JSON.stringify({ id: "o", type: "open_session", cwd: host.cwd, sessionPath: join(host.sessionDir, "fin.jsonl") })}\n`,
@@ -178,7 +212,7 @@ function cases(path: Path) {
 		}));
 
 	it("answers a partial last line as a record of its own, then ends", () =>
-		withHost(path, async (host, peers) => {
+		withHost(async (host, peers) => {
 			const records = await finPeer(host.socket, '{"id":"x","ty', peers);
 			expect(records).toContainEqual(
 				expect.objectContaining({ type: "response", command: "parse", success: false }),
@@ -187,13 +221,13 @@ function cases(path: Path) {
 		}));
 
 	it("ends a connection whose peer sends its FIN without any request", () =>
-		withHost(path, async (host, peers) => {
+		withHost(async (host, peers) => {
 			await Promise.all(Array.from({ length: PEERS }, () => finPeer(host.socket, "", peers)));
 			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 
 	it("releases a connection whose peer destroys it", () =>
-		withHost(path, async (host, peers) => {
+		withHost(async (host, peers) => {
 			for (let index = 0; index < PEERS; index++) {
 				const socket = createConnection(host.socket);
 				socket.on("error", () => {});
