@@ -114,6 +114,7 @@ import {
 	buildCustomUnsupportedRequest,
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DEFAULT_CUSTOM_EXTENSION_LABEL,
+	BACKGROUND_SET_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
 	EXTENSION_EVENTS_CAPABILITY,
 	ENTRIES_TAIL_CAPABILITY,
@@ -178,6 +179,7 @@ import { sessionUiAnswerLedger } from "./ui-answer-ledger.ts";
 import type {
 	RpcAuthProvider,
 	RpcCommand,
+	RpcBackgroundSetEvent,
 	RpcExtensionEvent,
 	RpcExtensionUIProgress,
 	RpcExtensionUIRequest,
@@ -201,6 +203,7 @@ import {
 import { SESSION_MODEL_SCOPE_CAPABILITY } from "./rpc-session-command-types.ts";
 import { runPauseForRun, runResumeForRun } from "./run-hold-commands.ts";
 import { interruptRunningTurn } from "./session-control-actions-data.ts";
+import { backgroundSetEvent, subscribeBackgroundSet } from "./background-set-events.ts";
 import { SessionExtensionUiRequests, sessionDialogRequests } from "./session-extension-ui-requests.ts";
 import { subscribeSessionRecords } from "./session-record-stream.ts";
 import { RPC_ERROR_TOOLS_DISABLED, sessionToolsDisabled } from "./session-tools-disabled.ts";
@@ -321,6 +324,8 @@ export interface RpcConnectionHandler {
 	connectionDetached(connectionId: string): void;
 	/** Sends the extensions' current state to one receiver, as `extension_event` records. */
 	replayExtensionEvents(receiver: (record: RpcExtensionEvent) => void): void;
+	/** Sends the session's current background set to one receiver, as a `background_set` record (senpi#7862). */
+	replayBackgroundSet(receiver: (record: RpcBackgroundSetEvent) => void): void;
 	/**
 	 * Tear down subscriptions and dispose the runtime. Never calls process.exit; `processExit` tells the runtime the
 	 * caller exits right after (senpi#3711).
@@ -471,6 +476,7 @@ export function createRpcConnectionHandler(
 	let unsubscribeBackpressure: (() => void) | undefined;
 	let unsubscribeLoadedSurfaces: (() => void) | undefined;
 	let unsubscribeExtensionEvents: (() => void) | undefined;
+	let unsubscribeBackgroundSet: (() => void) | undefined;
 	let mcpWireStatus: McpWireStatusSnapshot = { servers: [] };
 	/** Abort owner of the last settled turn; `session.currentAbortSource` clears on settle. */
 	let lastAbortSource: AgentAbortSource | undefined;
@@ -1053,17 +1059,29 @@ export function createRpcConnectionHandler(
 					outputEvent({ type: "extension_event", name, data } satisfies RpcExtensionEvent);
 				})
 			: undefined;
+		unsubscribeBackgroundSet = subscribeBackgroundSet(session, clientCapabilities, outputEvent);
+	};
+	const unsubscribeEventStreams = (): void => {
+		unsubscribeExtensionEvents?.();
+		unsubscribeExtensionEvents = undefined;
+		unsubscribeBackgroundSet?.();
+		unsubscribeBackgroundSet = undefined;
 	};
 
 	/** A classic connection's own declaration (senpi#4006); a shared host routes it through `clientInfo` instead. */
 	const replaceClientCapabilities = (next: readonly string[]): void => {
 		const hadEvents = clientCapabilities?.includes(EXTENSION_EVENTS_CAPABILITY) ?? false;
+		const hadBackgroundSet = clientCapabilities?.includes(BACKGROUND_SET_CAPABILITY) ?? false;
 		const hadQuestion = clientCapabilities?.includes(QUESTION_CAPABILITY) ?? false;
 		clientCapabilities = next;
 		// A structured question the client can no longer answer settles once as cancelled.
 		if (hadQuestion && !next.includes(QUESTION_CAPABILITY)) questions.cancelAll();
-		if (hadEvents === next.includes(EXTENSION_EVENTS_CAPABILITY)) return;
-		unsubscribeExtensionEvents?.();
+		if (
+			hadEvents === next.includes(EXTENSION_EVENTS_CAPABILITY) &&
+			hadBackgroundSet === next.includes(BACKGROUND_SET_CAPABILITY)
+		)
+			return;
+		unsubscribeEventStreams();
 		subscribeExtensionEvents();
 	};
 
@@ -1074,7 +1092,7 @@ export function createRpcConnectionHandler(
 		unbindMcpForms = undefined;
 		unsubscribeSecurityNotices?.();
 		unsubscribeLoadedSurfaces?.();
-		unsubscribeExtensionEvents?.();
+		unsubscribeEventStreams();
 		// The outgoing identity is the one recorded at its bind, not read now: an in-memory fork reuses the outgoing
 		// session's manager and starts the new session in it before this rebind, so the outgoing AgentSession
 		// already reads the replacement's id and file here.
@@ -1441,6 +1459,7 @@ export function createRpcConnectionHandler(
 								CONTINUE_FROM_LEAF_CAPABILITY,
 								ABORT_KEEP_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
+								BACKGROUND_SET_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
 								PROVIDER_ACCOUNT_TEST_CAPABILITY,
 								ACCOUNT_RESET_CAPABILITY,
@@ -2439,6 +2458,9 @@ export function createRpcConnectionHandler(
 					: error(id, "write_user_skill_file", result.message, result.errorCode, result.errorData);
 			}
 
+			case "list_background":
+				return success(id, "list_background", session.backgroundSet);
+
 			case "read_extension_state": {
 				if (command.name.trim().length === 0)
 					return error(id, command.type, "Extension RPC request name cannot be empty");
@@ -2833,12 +2855,11 @@ export function createRpcConnectionHandler(
 		unsubscribeStructured?.();
 		unsubscribeBackpressure?.();
 		unsubscribeLoadedSurfaces?.();
-		unsubscribeExtensionEvents?.();
+		unsubscribeEventStreams();
 		unsubscribe = undefined;
 		unsubscribeStructured = undefined;
 		unsubscribeBackpressure = undefined;
 		unsubscribeLoadedSurfaces = undefined;
-		unsubscribeExtensionEvents = undefined;
 		// The session teardown aborts the run after this dispose: a relocation answer already given reaches its tool first.
 		await relocationSettled;
 		if (options.disposeRuntime !== false) {
@@ -2889,6 +2910,9 @@ export function createRpcConnectionHandler(
 		},
 		replayExtensionEvents(receiver) {
 			session.extensionRunner.replayRpcState(({ name, data }) => receiver({ type: "extension_event", name, data }));
+		},
+		replayBackgroundSet(receiver) {
+			receiver(backgroundSetEvent(session.backgroundSet));
 		},
 		async dispose(disposeOptions) {
 			rpcOwners.dispose();
