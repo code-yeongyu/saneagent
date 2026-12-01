@@ -199,12 +199,14 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 			},
 		}),
 	);
-	// The CHILD's own identity, so a reader can tell "supervisor gone, child still running" apart.
+	// The CHILD's own identity, so a reader can tell "supervisor gone, child still running" apart, and `host status` can
+	// name the generation's host child from this spawn handle rather than from anything a process looks like.
 	if (child.pid !== undefined)
 		void recordChildPid(
 			generation.childPidFile,
 			child.pid,
 			() => child.exitCode === null && child.signalCode === null,
+			() => identity.osStart(),
 		);
 	child.once("exit", (code, signal) => {
 		// Recorded BEFORE any shutdown it triggers: `shutdown` ends in `process.exit`. A stop the
