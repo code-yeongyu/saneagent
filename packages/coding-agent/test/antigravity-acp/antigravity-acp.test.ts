@@ -2964,6 +2964,31 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		const [bridged] = bridgeTools([tool], []);
 		const anyOf = bridged?.inputSchema.anyOf as Array<Record<string, unknown>> | undefined;
 		expect(anyOf?.[0]?.properties).toEqual({ x: { const: { title: "B" } } });
+
+		// Long literal `description` data inside const/enum/default/examples is never truncated as an annotation.
+		const prefix = "x".repeat(170);
+		const literalTool: Tool = {
+			name: "pick-long",
+			description: "Pick",
+			parameters: {
+				type: "object",
+				properties: {
+					x: { const: { description: `${prefix}A` } },
+					y: { enum: [{ description: `${prefix}E` }], default: { description: `${prefix}D` } },
+				},
+				anyOf: [{ properties: { x: { const: { description: `${prefix}B` } } } }],
+			} as never,
+		};
+		const [bridgedLiteral] = bridgeTools([literalTool], []);
+		const literalSchema = bridgedLiteral?.inputSchema as {
+			properties: Record<string, unknown>;
+			anyOf: Array<Record<string, unknown>>;
+		};
+		expect(literalSchema.properties).toEqual({
+			x: { const: { description: `${prefix}A` } },
+			y: { enum: [{ description: `${prefix}E` }], default: { description: `${prefix}D` } },
+		});
+		expect(literalSchema.anyOf[0]?.properties).toEqual({ x: { const: { description: `${prefix}B` } } });
 	});
 
 	test("abort during a pending detach does not publish the call as detached until detachIds runs (H4)", async () => {

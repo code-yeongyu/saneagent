@@ -579,9 +579,15 @@ function compactToolSchema(
 			out[key] = defs;
 			continue;
 		}
-		out[key] = compactSchemaValue(value, pass);
+		out[key] = isLiteralKeyword(key) ? value : compactSchemaValue(value, pass);
 	}
 	return out;
+}
+
+// Values of these keywords are literal data, not schemas: compacting them (e.g. truncating a
+// `description` field inside a `const` object) would change the constraint itself.
+function isLiteralKeyword(key: string): boolean {
+	return key === "const" || key === "enum" || key === "default" || key === "examples";
 }
 
 function compactRootUnionBranch(
@@ -713,7 +719,7 @@ function tryCollapseConstUnion(
 			out[key] = truncateDescription(value, isRoot ? pass.topDescriptionMax : pass.nestedDescriptionMax);
 			continue;
 		}
-		out[key] = compactSchemaValue(value, pass);
+		out[key] = isLiteralKeyword(key) ? value : compactSchemaValue(value, pass);
 	}
 	if (out.type === undefined && literalType !== undefined) {
 		out.type = literalType;
