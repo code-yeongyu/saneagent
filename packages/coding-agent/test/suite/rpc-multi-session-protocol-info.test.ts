@@ -46,6 +46,7 @@ describe("multi-session RPC protocol info", () => {
 					"steer_when_idle",
 					"continue_from_leaf",
 					"abort_keep_queued",
+					"stop_keep_person_queued", // senpi#7983: a person's Stop with keepQueued runs the person's queued input next.
 					"eval_cells",
 					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",

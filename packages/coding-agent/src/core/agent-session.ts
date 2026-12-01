@@ -322,6 +322,7 @@ import {
 	copyInputTurnMark,
 	endTurnContinuation,
 	hasInputTurnMark,
+	inputPersonStarted,
 	inputTurnMark,
 	markInputTurnOrigin,
 	noteRunStart,
@@ -391,6 +392,7 @@ import {
 import { rejectedImageSources } from "./provider-rejected-images.ts";
 import { createProviderTimeoutRetryPlan, runBoundedRetryContinuation } from "./provider-timeout-retry.ts";
 import { QueuedInputAges } from "./queued-input-age.ts";
+import { type KeptPersonInput, StopKeptPersonInput } from "./stop-kept-person-input.ts";
 import { checkSessionReloadVeto } from "./reload-veto.ts";
 import { RequiredCompactionError } from "./required-compaction-error.ts";
 import type { ResourceExtensionPaths, ResourceLoader } from "./resource-loader.ts";
@@ -1674,6 +1676,18 @@ export class AgentSession {
 	private _followUpMessages: string[] = [];
 	/** Queued-input ids a person enqueued (see `hasQueuedPersonInput`); stale ids are pruned on read. */
 	private readonly _personQueuedIds = new Set<string>();
+	private readonly _stopKeptPersonInput = new StopKeptPersonInput({
+		runEnding: () => this.isStreaming || this._retryAbortController !== undefined,
+		personQueued: () => this.getQueuedInputs().filter((input) => this._queuedInputPersonStarted(input.queuedId)),
+		holdAdmission: () => this._holdAdmissionForKeptRun(),
+		parkOtherQueued: () => this._parkOtherThanPersonQueued(),
+		runQueue: () => {
+			// The kept input is the person's: its run is a human one, which an interrupted run waits for.
+			this._lifecycleBinding.controller.humanInput(new Date().toISOString());
+			this._runKeptQueue();
+		},
+		waitForIdle: () => this.waitForIdle(),
+	});
 	/** Recovery-only order across both native queue modes and TUI compaction ownership. */
 	private _queuedInputOrder: QueuedInput[] = [];
 	/** The cause of the abort in flight, reported on the `agent_end` it produces. */
@@ -9736,6 +9750,7 @@ export class AgentSession {
 		const releaseStranded = () => {
 			if (resumesQueue && this._canRunKeptQueue()) this._runKeptQueue();
 			else this._releaseQueuedDeliveries(this._queuedDeliveryTickets(), "aborted");
+			this._stopKeptPersonInput.runEnded();
 		};
 		if (this.isIdle) releaseStranded();
 		else
@@ -9759,6 +9774,72 @@ export class AgentSession {
 		} catch {
 			// Extension runner may be torn down during RPC close — best-effort.
 		}
+	}
+
+	/**
+	 * Called just before a person's Stop (senpi#7983): the person's input queued behind the run the Stop ends runs next,
+	 * once that run ended and the caller released it, while the Stop keeps holding automatic work.
+	 */
+	keepPersonQueuedThroughStop(): KeptPersonInput {
+		return this._stopKeptPersonInput.keep();
+	}
+
+	/**
+	 * Between a Stop's end and its kept run, new input waits behind the kept input: queueable input joins a claimed start
+	 * (queued into the kept run), and a plain prompt waits on the session work, so neither starts a turn ahead of it.
+	 */
+	private _holdAdmissionForKeptRun(): () => void {
+		const endWork = this._sessionWorkBarrier.begin();
+		const claim: { started?: boolean; joined?: boolean } | undefined = this._promptStartPending ? undefined : {};
+		if (claim !== undefined) {
+			this._promptStartPending = true;
+			this._promptStartClaim = claim;
+		}
+		return () => {
+			if (claim !== undefined && this._promptStartClaim === claim) {
+				claim.started = true;
+				this._promptStartPending = false;
+				this._notifyAdmissionIdle();
+			}
+			endWork();
+		};
+	}
+
+	private _queuedInputPersonStarted(queuedId: string): boolean {
+		const message = this._queuedMessages.get(queuedId);
+		return message !== undefined && inputPersonStarted(message);
+	}
+
+	/**
+	 * Queued input that is not a person's stays out of the kept person run; the returned function puts it back. The
+	 * stopped turn is over, so a person's steer is their next input like a follow-up: the kept run takes both in the
+	 * order they arrived, not steers first.
+	 */
+	private _parkOtherThanPersonQueued(): () => void {
+		const parked: { mode: QueuedInput["mode"]; message: AgentMessage }[] = [];
+		const personSteers: AgentMessage[] = [];
+		for (const input of this.getQueuedInputs()) {
+			const message = this._queuedMessages.get(input.queuedId);
+			if (message === undefined) continue;
+			const person = inputPersonStarted(message);
+			if (person && input.mode === "followUp") continue;
+			if (!this.agent.removeQueuedMessage(message)) continue;
+			if (person) personSteers.push(message);
+			else parked.push({ mode: input.mode, message });
+		}
+		this._requeueAtOriginalPlace(personSteers, "followUp");
+		return () => {
+			const stillQueued = new Set(this._queuedMessages.values());
+			for (const mode of ["steer", "followUp"] as const) {
+				const back = parked.filter((entry) => entry.mode === mode && stillQueued.has(entry.message));
+				this._requeueAtOriginalPlace(
+					back.map((entry) => entry.message),
+					mode,
+				);
+			}
+			// A person input that released the Stop meanwhile would have run this input with it: it runs now.
+			if (this._canRunKeptQueue()) this._runKeptQueue();
+		};
 	}
 
 	private _canRunKeptQueue(): boolean {

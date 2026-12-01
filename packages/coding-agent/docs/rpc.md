@@ -5373,9 +5373,9 @@ Quiesce and queue options (both optional, combinable with `effectId`):
   needed, its receipt never reads `aborted`, and it ends with the outcome of the turn that ran it. Input already
   delivered into the aborted turn still ends `aborted`. Without a running turn, or while a Stop or run hold pauses
   the session, the queue waits as after a plain abort. A crash before that turn starts restores the input as queued
-  on reopen, as for any queued input. `keepQueued` with `intent: "stop"` or `clearQueue: true` is refused with
-  `errorCode: "keep_queued_conflict"` and `errorData: { reason: "intent_stop" | "clear_queue" }`, and nothing is
-  aborted.
+  on reopen, as for any queued input. With `intent: "stop"` it keeps only the person's input; see "A person's Stop
+  that keeps the person's queued input" under `interrupt`. `keepQueued` with `clearQueue: true` is refused with
+  `errorCode: "keep_queued_conflict"` and `errorData: { reason: "clear_queue" }`, and nothing is aborted.
 
 ```json
 {"type": "abort", "keepQueued": true}
@@ -5420,8 +5420,7 @@ stop` for one no interrupted turn started) and the cell's ordinary `senpi-codemo
 Without the field nothing but the turn stops, as before. A host advertising `background_set` has this behaviour.
 
 `"keepQueued": true` keeps the input queued behind the interrupted turn for the next turn, exactly as on `abort`
-(capability `abort_keep_queued`). With `"intent": "stop"` it is refused with `keep_queued_conflict`: a person's Stop
-keeps its semantics.
+(capability `abort_keep_queued`). With `"intent": "stop"` it keeps only the person's input, as below.
 
 ```json
 {"type": "interrupt", "background": "stop"}
@@ -5440,6 +5439,24 @@ reports `paused`, `pausedNoticeCount` and `pausedHeldInputCount`.
 ```json
 {"type": "set_client_info", "width": 120, "capabilities": ["interactive_user"]}
 {"type": "abort", "intent": "stop", "awaitIdle": true}
+```
+
+**A person's Stop that keeps the person's queued input** (capability `stop_keep_person_queued`). A Stop with
+`"keepQueued": true` pauses automatic work exactly as above, but the person's input queued behind the turn it stops
+runs next instead of waiting: input admitted as a person's (from an `interactive_user` connection, or marked
+`origin: "person"` on a `person_inputs` connection), decided per input by how it was admitted, whichever connection
+sends the Stop. It runs once the stopped turn has ended, and on `interrupt` with `"background": "stop"` after the
+background stop, in the order it arrived (a queued `steer` takes its place among the follow-ups: the turn it was
+meant for is over), one queued turn after another. Queued input from any other origin stays queued and held, and
+automatic wakes stay notices, until human input or `resume_session` releases the Stop; running the kept input does
+not release it. Person input sent after the Stop is answered after the kept input, never before it. The answer adds
+`keptClientMessageIds`, the kept inputs' `clientMessageId`s in the order they run (`[]` when the Stop ended no
+turn or nothing was kept); their receipts end with the outcome of the turn that ran them, never `aborted` or
+`cleared`. With `clearQueue: true` it is refused with `keep_queued_conflict`.
+
+```json
+{"type": "interrupt", "intent": "stop", "background": "stop", "keepQueued": true}
+{"type": "response", "command": "interrupt", "success": true, "data": {"interrupted": true, "turnId": "3", "background": {"stopped": [], "failed": []}, "keptClientMessageIds": ["msg-1", "msg-2"]}}
 ```
 
 #### hold_input
