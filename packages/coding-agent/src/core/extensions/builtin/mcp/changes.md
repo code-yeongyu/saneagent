@@ -1,3 +1,18 @@
+## 2026-12-01 - Stdio late discovery no longer depends on reply order; a forced 2026-07-28 era is not probed under the 2 s window (senpi#7935)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/stdio-probe.ts` `awaitLateDiscovery`: an `initialize` error that classifies as -32022 (`UnsupportedProtocolVersionError`) naming 2026-07-28, arriving while the probe's discovery reply is still outstanding, is held instead of delivered. A complete discovery reply naming 2026-07-28 then upgrades the stream to modern exactly as an in-order late reply does; an incomplete discovery reply, the child's exit or error, or the rest of the connect timeout releases the held error unchanged. This amends the stdio probe note below, which relied on in-order replies.
+- `stdio-probe.ts` `exchange`: when `protocol` forces 2026-07-28 (`requireModern`), discovery gets the whole connect timeout instead of `min(STDIO_PROBE_MS, timeout / 4)`; there is no era to detect, so the short window only failed slow modern servers.
+
+### Why
+
+- A modern-only stdio server that boots slowly (the AWS MCP gateway proxy) answers the SDK's `initialize` with -32022 before its own late `server/discover` reply. The -32022 reached the SDK as a connect failure, so the server could never connect, in the auto era or in the forced modern era.
+
+### Why an extension could not handle it
+
+- The era probe is internal to the builtin MCP client's stdio transport.
+
 ## 2026-11-30 - MCP config and command parity with pi: per-entry validation, pi keys, project overrides, shell CLI, resource templates (senpi#7858)
 
 ### What changed

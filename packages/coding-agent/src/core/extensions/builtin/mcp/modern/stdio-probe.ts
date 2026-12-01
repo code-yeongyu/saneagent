@@ -1,5 +1,5 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, MessageExtraInfo } from "@modelcontextprotocol/sdk/types.js";
 import { ConnectError } from "../errors.ts";
 import type { McpLogger } from "../log.ts";
 import { reapProcessTree } from "../process-tree.ts";
@@ -19,7 +19,7 @@ import { sanitizeModernMessage } from "./diagnostics.ts";
 import { McpMrtrError } from "./errors.ts";
 import { getModernDispatchGuard, getModernPrivacy } from "./request.ts";
 import { type McpAsyncErrorSink, safeTimer } from "../wrap.ts";
-import { MODERN_PROTOCOL_VERSION, modernizeRequest } from "./wire.ts";
+import { classifyModernError, MODERN_PROTOCOL_VERSION, modernizeRequest } from "./wire.ts";
 
 /** How long a stdio child gets to answer discovery (at most a quarter of the connect timeout) before it is treated as legacy. */
 const STDIO_PROBE_MS = 2_000;
@@ -90,9 +90,10 @@ export function probeStdioTransport(
 		const reply = Promise.withResolvers<unknown>();
 		// A plain timer (not AbortSignal.timeout) so the window follows the process clock, fake timers included.
 		const window = new AbortController();
+		// A forced 2026-07-28 era has nothing to detect: discovery gets the whole connect budget (senpi#7935).
 		const silence = safeTimer(
 			"stdio-probe.window",
-			Math.min(probeMs, Math.floor(timeoutMs / 4)),
+			requireModern ? timeoutMs : Math.min(probeMs, Math.floor(timeoutMs / 4)),
 			() => window.abort(),
 			sink,
 		);
@@ -148,12 +149,16 @@ export function probeStdioTransport(
 	 * first reply to the SDK arrives the probe window is still open: an exit or non-JSON stdout then restarts the
 	 * child and replays initialize on the fresh process. A complete discovery reply that arrives late upgrades the
 	 * stream to modern when the server rejects initialize (any error: a legacy server cannot produce a complete
-	 * discovery). This relies on the server answering in order, as stdio servers do. Once settled, the wrappers
+	 * discovery). A -32022 to initialize that names 2026-07-28 may come before the discovery reply (senpi#7935):
+	 * it is held until that reply arrives, at most for the rest of the connect timeout. Once settled, the wrappers
 	 * are removed.
 	 */
 	function awaitLateDiscovery(): void {
 		const { onmessage: deliver, onclose, onerror } = transport;
 		let late: DiscoveryResult | undefined;
+		let discoveryAnswered = false;
+		// The initialize error of a modern-only server, held while its discovery reply is still due.
+		let held: { readonly message: JSONRPCMessage; readonly extra: MessageExtraInfo | undefined } | undefined;
 		let initialize: JSONRPCMessage | undefined;
 		let initializeId: string | number | undefined;
 		// Set while the child is replaced; sends that arrive meanwhile wait for the fresh process.
@@ -167,7 +172,36 @@ export function probeStdioTransport(
 			transport.onerror = onerror;
 			transport.send = send;
 		};
+		const modernUpgrade = (discovery: DiscoveryResult, extra?: MessageExtraInfo) => {
+			logger.info(`MCP server ${serverName}: late discovery reply; switching to modern`);
+			settle();
+			speakModern(discovery, MODERN_PROTOCOL_VERSION);
+			onModern?.(MODERN_PROTOCOL_VERSION);
+			deliver?.(
+				{
+					jsonrpc: "2.0",
+					id: initializeId as string | number,
+					result: modernInitializeResult(discovery, MODERN_PROTOCOL_VERSION),
+				},
+				extra,
+			);
+		};
+		const legacyReply = (message: JSONRPCMessage, extra?: MessageExtraInfo) => {
+			settle();
+			onLegacy?.();
+			deliver?.(message, extra);
+		};
+		const releaseHeld = () => {
+			const pending = held;
+			held = undefined;
+			if (pending) legacyReply(pending.message, pending.extra);
+		};
 		const unclean = (report: () => void) => {
+			// The server died before its discovery reply: the held -32022 is the connect's answer.
+			if (held) {
+				releaseHeld();
+				return report();
+			}
 			if (restarting) return report();
 			// Only an initialize sent before the old child died needs replaying; a later one waits and goes once.
 			const replay = initialize;
@@ -187,37 +221,39 @@ export function probeStdioTransport(
 		transport.onmessage = (message, extra) => {
 			if ("id" in message && !("method" in message) && typeof message.id === "string") {
 				if (message.id.startsWith(STDIO_PROBE_ID)) {
+					discoveryAnswered = true;
 					late ??= discoveryReply(message, message.id);
+					if (!held) return;
+					if (late?.supportedVersions.includes(MODERN_PROTOCOL_VERSION)) {
+						held = undefined;
+						modernUpgrade(late, extra);
+					} else releaseHeld();
 					return;
 				}
 			}
 			const isInitializeReply = initializeId !== undefined && "id" in message && message.id === initializeId;
+			if (!isInitializeReply) return deliver?.(message, extra);
+			if ("error" in message && late?.supportedVersions.includes(MODERN_PROTOCOL_VERSION)) {
+				return modernUpgrade(late, extra);
+			}
+			const refusal = "error" in message ? classifyModernError(message) : undefined;
 			if (
-				isInitializeReply &&
-				late &&
-				"error" in message &&
-				late.supportedVersions.includes(MODERN_PROTOCOL_VERSION)
+				!discoveryAnswered &&
+				refusal?.kind === "UnsupportedProtocolVersionError" &&
+				refusal.supportedVersions?.includes(MODERN_PROTOCOL_VERSION)
 			) {
-				const discovery = late;
-				logger.info(`MCP server ${serverName}: late discovery reply; switching to modern`);
-				settle();
-				speakModern(discovery, MODERN_PROTOCOL_VERSION);
-				onModern?.(MODERN_PROTOCOL_VERSION);
-				deliver?.(
-					{
-						jsonrpc: "2.0",
-						id: initializeId as string | number,
-						result: modernInitializeResult(discovery, MODERN_PROTOCOL_VERSION),
-					},
-					extra,
+				// The -32022 already proves a modern server; its discovery reply is still on the way.
+				held = { message, extra };
+				clearTimeout(unanswered);
+				unanswered = safeTimer(
+					"stdio-probe.held-initialize",
+					Math.max(0, timeoutMs - (Date.now() - startedAt)),
+					releaseHeld,
+					sink,
 				);
 				return;
 			}
-			if (isInitializeReply) {
-				settle();
-				onLegacy?.();
-			}
-			deliver?.(message, extra);
+			legacyReply(message, extra);
 		};
 		transport.send = async (message, sendOptions) => {
 			if ("method" in message && message.method === "initialize" && "id" in message) {
