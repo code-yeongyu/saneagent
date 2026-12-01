@@ -46,7 +46,7 @@ export async function resolveSessionRef(
 
 /** A dormant row (senpi#7609) is a parked session the host lists without loading it: it resumes as any park does. */
 function fromRow(row: SessionRow): ResolvedSessionRef {
-	if (row.dormant === true && row.sessionPath !== undefined && row.durableSessionId !== undefined)
+	if (Reflect.get(row, "dormant") === true && row.sessionPath !== undefined && row.durableSessionId !== undefined)
 		return parked({ path: row.sessionPath, cwd: row.cwd, id: row.durableSessionId });
 	return { kind: "live", row };
 }
