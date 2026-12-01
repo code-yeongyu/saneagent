@@ -100,7 +100,11 @@ import type {
 	ToolDefinition,
 } from "./types.ts";
 import type { ToolMachine } from "../tools/machine.ts";
-import { type SecretResolverRegistration, SecretResolvers } from "../secret-fill/resolvers.ts";
+import {
+	SecretResolverConflictError,
+	type SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
 import { DEFAULT_EXTENSION_SESSION_PROFILE, DeviceMachineConflictError, EMPTY_SESSION_CONTEXT } from "./types.ts";
 
 /** Per-session extension inputs a caller may name; every absent one takes its classic default. */
@@ -482,12 +486,14 @@ function createExtensionAPI(
 		runtime.assertActive();
 	};
 	let deviceMachineStaged = false;
+	const stagedSecretPrefixes = new Set<string>();
 	const applyRuntimeChange = (change: () => void) => {
 		if (state === "loading") pendingRuntimeChanges.push(change);
 		else change();
 	};
 	const clearPending = () => {
 		deviceMachineStaged = false;
+		stagedSecretPrefixes.clear();
 		pendingFlagValues.clear();
 		pendingRuntimeChanges.length = 0;
 		loadingUnsubscribers.length = 0;
@@ -574,7 +580,13 @@ function createExtensionAPI(
 
 		registerSecretResolver(registration: SecretResolverRegistration): void {
 			runtime.assertActive();
-			runtime.secretResolvers.register(registration, extension.path);
+			runtime.secretResolvers.assertRegistrable(registration, extension.path);
+			if (stagedSecretPrefixes.has(registration.prefix)) {
+				throw new SecretResolverConflictError(registration.prefix, extension.path, extension.path);
+			}
+			// Staged like providers: an extension that fails to load leaves no resolver behind.
+			if (state === "loading") stagedSecretPrefixes.add(registration.prefix);
+			applyRuntimeChange(() => runtime.secretResolvers.register(registration, extension.path));
 		},
 
 		registerTool(tool: ToolDefinition): void {

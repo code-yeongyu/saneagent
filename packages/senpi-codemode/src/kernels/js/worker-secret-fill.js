@@ -3,6 +3,7 @@
 // the origin the browser reports; the host resolves it, adds the value to the session scrub and answers. The value
 // reaches only that library: every output of the session is scrubbed of it.
 const SECRET_RESOLVER_HOOK = Symbol.for("omowright/secret-resolver/v1");
+// Mirrors RESERVED_SECRET_FILL_TOOL in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const RESERVED_SECRET_FILL_TOOL = "__secret_fill__";
 
 export function installSecretResolverHook(callTool) {

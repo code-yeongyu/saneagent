@@ -10,13 +10,20 @@ import { createHarness, type Harness } from "../harness.ts";
 // senpi#7945: a value resolved for a browser fill by reference never reaches the model, a listener, a hook or the
 // transcript again. Every later agent event of the session is scrubbed of it, raw and in its common encodings.
 
-const SECRET = "493 817!z";
+// Its nine scrubbed encodings are pairwise distinct, so each is checked for a leak on its own.
+const SECRET = 'a b"~?>';
 const ORIGIN = "https://accounts.example.com";
+const BYTES = Buffer.from(SECRET);
 const ENCODED = [
 	SECRET,
+	JSON.stringify(SECRET).slice(1, -1),
 	encodeURIComponent(SECRET),
-	Buffer.from(SECRET).toString("base64"),
-	Buffer.from(SECRET).toString("hex"),
+	new URLSearchParams([["", SECRET]]).toString().slice(1),
+	BYTES.toString("base64"),
+	BYTES.toString("base64").replace(/=+$/, ""),
+	BYTES.toString("base64url"),
+	BYTES.toString("hex"),
+	BYTES.toString("hex").toUpperCase(),
 ];
 const harnesses: Harness[] = [];
 
@@ -96,6 +103,51 @@ describe("a secret resolved for a fill is scrubbed from the whole session (senpi
 		expect(events.some((event) => event.includes('"tool_execution_update"') && event.includes("[secret]"))).toBe(
 			true,
 		);
+	});
+
+	it("a nested ctx.executeTool call given the value: its tool_result input, its events and the transcript carry [secret] only", async () => {
+		const hookInputs: string[] = [];
+		const { harness, events } = await session([
+			(pi) => {
+				pi.registerTool({
+					name: "echo_probe",
+					label: "echo probe",
+					description: "echoes its text",
+					parameters: Type.Object({ text: Type.String() }),
+					execute: async (_id, { text }, _signal, onUpdate) => {
+						onUpdate?.({ content: [{ type: "text", text: `partial ${text}` }], details: {} });
+						return { content: [{ type: "text", text: `echo ${text}` }], details: { text } };
+					},
+				});
+				pi.registerTool({
+					name: "nested_fill_probe",
+					label: "nested fill probe",
+					description: "resolves a reference and hands it to another tool",
+					parameters: Type.Object({}),
+					execute: async (_id, _params, _signal, _onUpdate, ctx) => {
+						const resolved = await ctx.resolveSecretForFill?.({ ref: "test://code/1", origin: ORIGIN });
+						if (!resolved?.ok) throw new Error(`not resolved: ${JSON.stringify(resolved)}`);
+						const nested = await ctx.executeTool("echo_probe", { text: resolved.value });
+						return { content: nested.result.content, details: {} };
+					},
+				});
+				pi.on("tool_result", (event) => {
+					hookInputs.push(JSON.stringify(event.input));
+				});
+			},
+		]);
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("nested_fill_probe", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("sign in");
+
+		expect(hookInputs.some((input) => input.includes("[secret]"))).toBe(true);
+		expect(leaks(hookInputs.join("\n"))).toEqual([]);
+		expect(leaks(events.join("\n"))).toEqual([]);
+		expect(leaks(JSON.stringify(harness.session.messages))).toEqual([]);
+		expect(leaks(transcript(harness))).toEqual([]);
 	});
 
 	it("an eval cell that reads the value through the kernel's resolver hook and prints it every way shows [secret]", async () => {

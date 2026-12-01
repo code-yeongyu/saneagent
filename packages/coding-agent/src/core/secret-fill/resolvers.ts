@@ -75,16 +75,21 @@ export class SecretResolvers {
 	}
 
 	register(registration: SecretResolverRegistration, extensionPath: string): void {
+		this.assertRegistrable(registration, extensionPath);
+		this.#resolvers.set(registration.prefix, { registration, extensionPath });
+	}
+
+	/** Throws what {@link register} would throw, without registering: a loading extension stages the registration. */
+	assertRegistrable(registration: SecretResolverRegistration, extensionPath: string): void {
 		const prefix: unknown = registration?.prefix;
-		if (typeof prefix !== "string" || !/^[a-z][a-z0-9+.-]*:\/\/(?:[^\s]*\/)?$/i.test(prefix)) {
+		if (typeof prefix !== "string" || !/^[a-z][a-z0-9+.-]*:\/\/(?:[^\s]*\/)?$/.test(prefix)) {
 			throw new TypeError(
-				`Secret resolver prefix must be "<scheme>://" optionally followed by a path ending in "/".`,
+				`Secret resolver prefix must be a lowercase "<scheme>://" optionally followed by a path ending in "/".`,
 			);
 		}
 		if (typeof registration.resolve !== "function") throw new TypeError("Secret resolver must define resolve().");
 		const existing = this.#resolvers.get(prefix);
 		if (existing) throw new SecretResolverConflictError(prefix, existing.extensionPath, extensionPath);
-		this.#resolvers.set(prefix, { registration, extensionPath });
 	}
 
 	/**

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createEventBus } from "../../src/core/event-bus.ts";
+import { createExtensionRuntime, loadExtensionFromFactory } from "../../src/core/extensions/loader.ts";
 import {
 	SecretResolverConflictError,
 	type SecretResolverRegistration,
@@ -26,8 +28,9 @@ describe("SecretResolvers (senpi#7945)", () => {
 		const resolvers = new SecretResolvers();
 		const scrub = new FilledSecretScrub();
 		const seen: string[] = [];
-		resolvers.register(fixed("typevault://", { ok: false, code: "not_allowed" }), "vault");
+		// The specific prefix registers first, so a last-registered-wins match would answer from the generic one.
 		resolvers.register(fixed("typevault://mail-otp/", { ok: true, value: "493817" }, seen), "mail");
+		resolvers.register(fixed("typevault://", { ok: false, code: "not_allowed" }), "vault");
 
 		const answer = await resolvers.resolve({ ref: "typevault://mail-otp/abc", origin: ORIGIN }, scrub);
 
@@ -55,13 +58,13 @@ describe("SecretResolvers (senpi#7945)", () => {
 		expect(scrub.active).toBe(false);
 	});
 
-	it("a prefix registered twice throws, naming the first owner; a malformed prefix throws", () => {
+	it("a prefix registered twice throws, naming the first owner; a malformed or mixed-case prefix throws", () => {
 		const resolvers = new SecretResolvers();
 		resolvers.register(fixed("test://code/", { ok: true, value: "x" }), "first");
-		expect(() => resolvers.register(fixed("test://code/", { ok: true, value: "x" }), "second")).toThrow(
-			SecretResolverConflictError,
-		);
-		for (const prefix of ["", "test", "test:/", "test://code", "test://co de/"])
+		const second = () => resolvers.register(fixed("test://code/", { ok: true, value: "x" }), "second");
+		expect(second).toThrow(SecretResolverConflictError);
+		expect(second).toThrow(/already registered by "first"/);
+		for (const prefix of ["", "test", "test:/", "test://code", "test://co de/", "Test://code/"])
 			expect(() => resolvers.register(fixed(prefix, { ok: true, value: "x" }), "bad")).toThrow(TypeError);
 	});
 
@@ -109,34 +112,38 @@ describe("SecretResolvers (senpi#7945)", () => {
 	});
 });
 
-describe("FilledSecretScrub (senpi#7945)", () => {
-	it("masks a value raw and in its JSON, URL, base64 and hex forms, leaves image bytes and short values alone", () => {
-		const scrub = new FilledSecretScrub();
-		const value = 'p@ss "w/0rd"';
-		scrub.add(value);
-		scrub.add("123");
-		const bytes = Buffer.from(value);
-		const event = {
-			content: [
-				{
-					type: "text",
-					text: [
-						value,
-						JSON.stringify(value),
-						encodeURIComponent(value),
-						bytes.toString("base64"),
-						bytes.toString("hex"),
-						"123",
-					].join(" "),
+describe("pi.registerSecretResolver while an extension loads (senpi#7945)", () => {
+	it("an extension that fails to load after registering leaves no resolver behind", async () => {
+		const runtime = createExtensionRuntime();
+		await expect(
+			loadExtensionFromFactory(
+				(pi) => {
+					pi.registerSecretResolver(fixed("test://code/", { ok: true, value: "493817" }));
+					throw new Error("factory failed");
 				},
-				{ type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
-			],
-		};
-		scrub.inPlace(event);
-		expect(event.content[0]).toEqual({
-			type: "text",
-			text: `${FILLED_SECRET_MASK} "${FILLED_SECRET_MASK}" ${FILLED_SECRET_MASK} ${FILLED_SECRET_MASK} ${FILLED_SECRET_MASK} 123`,
-		});
-		expect(event.content[1]?.data).toBe(bytes.toString("base64"));
+				process.cwd(),
+				createEventBus(),
+				runtime,
+			),
+		).rejects.toThrow("factory failed");
+		const answer = await runtime.secretResolvers.resolve(
+			{ ref: "test://code/1", origin: ORIGIN },
+			new FilledSecretScrub(),
+		);
+		expect(answer).toEqual({ ok: false, code: "no_resolver" });
+	});
+
+	it("a loading extension that registers one prefix twice throws at once", async () => {
+		await expect(
+			loadExtensionFromFactory(
+				(pi) => {
+					pi.registerSecretResolver(fixed("test://code/", { ok: true, value: "x" }));
+					pi.registerSecretResolver(fixed("test://code/", { ok: true, value: "x" }));
+				},
+				process.cwd(),
+				createEventBus(),
+				createExtensionRuntime(),
+			),
+		).rejects.toThrow(SecretResolverConflictError);
 	});
 });

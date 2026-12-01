@@ -2702,7 +2702,8 @@ export class AgentSession {
 		parentToolCallId?: string,
 	) {
 		const runner = this._extensionRunner;
-		// tool_result handlers (memory capture among them) read the result before any agent event carries it.
+		// tool_result handlers (memory capture among them) read the input and result before any agent event carries them.
+		this._secretScrub.inPlace(args);
 		this._secretScrub.inPlace(result);
 		const hookResult = runner.hasHandlers("tool_result")
 			? await runner.emitToolResult({
@@ -2795,6 +2796,8 @@ export class AgentSession {
 				});
 			},
 			emit: async (event) => {
+				// Nested calls bypass _handleAgentEvent, so their start args and partial results are scrubbed here.
+				this._secretScrub.inPlace(event);
 				await this._extensionRunner.emit(event);
 				this._emit(event);
 			},

@@ -10348,11 +10348,11 @@
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
-		"packages/senpi-codemode/src/bridge/reserved.ts#RESERVED_SECRET_FILL_TOOL": {
+		"packages/senpi-codemode/src/bridge/reserved.ts#RESERVED_SCHEMA_TOOL": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
-		"packages/senpi-codemode/src/bridge/reserved.ts#RESERVED_SCHEMA_TOOL": {
+		"packages/senpi-codemode/src/bridge/reserved.ts#RESERVED_SECRET_FILL_TOOL": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},

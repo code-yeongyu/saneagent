@@ -3220,7 +3220,8 @@ export interface ExtensionAPI {
 	 * reference and the origin the browser reports for the field; it answers the value or a refusal code. The longest
 	 * matching prefix wins; a prefix registered twice in the session throws `SecretResolverConflictError`. A resolver
 	 * that throws, answers another shape or takes longer than 10 s is answered `unavailable`. A returned value is masked
-	 * as `[secret]` in every later tool result, message, transcript entry and display of the session.
+	 * as `[secret]` in every later tool result, message, transcript entry and display of the session, except values
+	 * shorter than 4 characters and the pixels of an image.
 	 */
 	registerSecretResolver(registration: SecretResolverRegistration): void;
 
