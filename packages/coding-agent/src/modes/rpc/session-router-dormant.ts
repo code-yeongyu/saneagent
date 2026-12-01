@@ -26,18 +26,11 @@ const writerProbes = new WeakMap<RouterContext, ReturnType<typeof residentWriter
 
 const key = (sessionPath: string): string => canonicalSessionPath(sessionPath, outsideThisMachine);
 
-/**
- * Parks neither loaded nor routed here, nor held by a process that still runs them (a draining predecessor's resident
- * stamp). An inherited live park is one: until the restore reopens it, it is listed and woken like any other, so a
- * restarted host lists every retained session from its first `list_sessions` on.
- */
-async function parksNotLoaded(host: RouterContext): Promise<HandoverParkedEntry[]> {
+/** Parks not held by a process that still runs them (a draining predecessor's resident stamp). */
+async function parksNotHeld(host: RouterContext): Promise<HandoverParkedEntry[]> {
 	const dir = host.handoverParkedDir;
 	if (dir === undefined || host.draining) return [];
-	const loaded = new Set(host.registry.list().flatMap((row) => (row.sessionPath ? [key(row.sessionPath)] : [])));
-	const parks = (await readHandoverParkedSessions(dir)).filter(
-		(park) => !loaded.has(key(park.sessionPath)) && host.routes.handleFor(park.sessionPath) === undefined,
-	);
+	const parks = await readHandoverParkedSessions(dir);
 	let alive = writerProbes.get(host);
 	if (alive === undefined) {
 		alive = residentWriterProbe();
@@ -50,19 +43,57 @@ async function parksNotLoaded(host: RouterContext): Promise<HandoverParkedEntry[
 	return parks.filter((_, index) => !held[index]);
 }
 
-export async function dormantRows(host: RouterContext): Promise<RpcSessionRow[]> {
-	const rows: RpcSessionRow[] = [];
-	for (const park of await parksNotLoaded(host)) {
+/** A park routed to a predecessor or loaded under one of `rows` is that session's, never a dormant one. */
+function parkIsUnloaded(host: RouterContext, park: HandoverParkedEntry, rows: readonly RpcSessionRow[]): boolean {
+	const path = key(park.sessionPath);
+	return (
+		host.routes.handleFor(park.sessionPath) === undefined &&
+		!rows.some((row) => row.sessionPath !== undefined && key(row.sessionPath) === path)
+	);
+}
+
+/**
+ * Parks neither loaded nor routed here, nor held by a process that still runs them. An inherited live park is one:
+ * until the restore reopens it, it is listed and woken like any other, so a restarted host lists every retained
+ * session from its first `list_sessions` on.
+ */
+async function parksNotLoaded(host: RouterContext): Promise<HandoverParkedEntry[]> {
+	const parks = await parksNotHeld(host);
+	const rows = host.registry.list();
+	return parks.filter((park) => parkIsUnloaded(host, park, rows));
+}
+
+/** A park with its session file on disk, read ahead of the listing that decides whether it is dormant. */
+export interface ListablePark {
+	readonly park: HandoverParkedEntry;
+	readonly mtimeMs: number;
+}
+
+/**
+ * Every park a listing may name as dormant, with its file read. Whether it is dormant is decided by `dormantRows`
+ * against the loaded rows the listing publishes, read after this resolves: a session whose open registers while these
+ * reads are in flight (the restore's, a client's wake) is then listed once, by its loaded row (senpi#7615).
+ */
+export async function listableParks(host: RouterContext): Promise<ListablePark[]> {
+	const listable: ListablePark[] = [];
+	for (const park of await parksNotHeld(host)) {
 		const file = await stat(park.sessionPath).catch(() => undefined);
-		// Read again after the await: a session loaded meanwhile is listed by its own row, never as a dormant one too.
-		const loaded = host.registry
-			.list()
-			.some((row) => row.sessionPath !== undefined && key(row.sessionPath) === key(park.sessionPath));
-		const sessionId = file === undefined || loaded ? undefined : dormantHandle(host, park.sessionPath);
-		if (file !== undefined && sessionId !== undefined)
-			rows.push(dormantRow(park, sessionId, Math.max(0, Math.round(Date.now() - file.mtimeMs))));
+		if (file !== undefined) listable.push({ park, mtimeMs: file.mtimeMs });
 	}
-	return rows;
+	return listable;
+}
+
+/** The dormant rows of `parks` beside the loaded `rows` of the same listing; synchronous, so both are one snapshot. */
+export function dormantRows(
+	host: RouterContext,
+	parks: readonly ListablePark[],
+	rows: readonly RpcSessionRow[],
+): RpcSessionRow[] {
+	const now = Date.now();
+	return parks.flatMap(({ park, mtimeMs }) => {
+		const sessionId = parkIsUnloaded(host, park, rows) ? dormantHandle(host, park.sessionPath) : undefined;
+		return sessionId === undefined ? [] : [dormantRow(park, sessionId, Math.max(0, Math.round(now - mtimeMs)))];
+	});
 }
 
 function dormantRow(park: HandoverParkedEntry, sessionId: string, idleMs: number): RpcSessionRow {
