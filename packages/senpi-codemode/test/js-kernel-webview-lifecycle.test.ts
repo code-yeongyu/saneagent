@@ -169,7 +169,7 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 		await expectNoBunChrome();
 	});
 
-	it("closes the view of a cell that hangs past its timeout, and ends its Chrome", async () => {
+	it("closes the view of a cell that hangs past its timeout", async () => {
 		const kernel = openKernel();
 		const run = await runJavaScriptCell(
 			kernel,

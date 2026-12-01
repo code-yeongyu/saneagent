@@ -7536,6 +7536,20 @@
 			],
 			"reason": "senpi#7901: contract tests that eval kernels never inherit the launch-listed engine-only names (<BRAND>_ENGINE_ONLY_ENV) or the list itself: the runtime's inherited env withholds them while the engine keeps them, a worker-configured session runs its JS cells in their own process (an in-process kernel reads the engine's launch environment through /proc/self/environ), and a Python cell reads them unset. No prompt, schema, helper, invariant or import cell moves.",
 			"changes": []
+		},
+		"senpi#7986": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/tool/eval-cell-not-found.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/eval-cell-not-found.ts",
+				"legacyContracts/test/eval-detached-turn-job.test.ts/a detached cell as its turn's background job is recorded when it detaches, and its job's stop ends it without waking the session",
+				"legacyContracts/test/eval-detached-turn-job.test.ts/a detached cell as its turn's background job is released once the cell ended on its own, so no later stop names it",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels closes a running cell's view and ends its Chrome when the cell is stopped, keeping the kernel",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels closes a view whose launch was in flight when its cell was stopped",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels keeps a finished cell's view open when a later cell of the kernel is stopped",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels ends a process-isolated kernel's stopped cell's Chrome, which runs under the kernel child"
+			],
+			"reason": "senpi#7986 (fixes #7984): a stopped cell closes the WebViews it opened and their Chrome exits once no other view uses it (worker kernels through the main-thread service, process kernels in the kernel child), and a detached cell is recorded as its turn's eval_cell run job so interrupt { background: \"stop\" } names it. eval-cell-not-found.ts is EvalCellNotFoundError and closestCellId moved verbatim out of detached-cell-manager.ts, so it enters the extension and first-kernel import sets through the same importers. New contracts: the turn-job record/stop/release cases and the real-Chrome stop, in-flight launch, finished-cell and process-kernel lifecycle cases. The existing timeout case keeps its title; it now asserts Chrome exits. No prompt, schema, helper or invariant cell moves.",
+			"changes": []
 		}
 	}
 }
