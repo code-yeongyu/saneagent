@@ -241,7 +241,7 @@ function parseGemma4Array(arrayString: string, partial = false): unknown[] {
 	return items;
 }
 
-export function parseGemma4Args(argsString: string, partial = false): Record<string, unknown> {
+function parseGemma4Args(argsString: string, partial = false): Record<string, unknown> {
 	if (!argsString.trim()) {
 		return {};
 	}

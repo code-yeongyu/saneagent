@@ -54,7 +54,7 @@ describe("expected-snapshot builder", () => {
 	const small = smallSession();
 
 	test("on a small fixture the list deep-equals the legacy get_entries entries", async () => {
-		const legacy = SessionManager.open(small).getEntries().map(describeUsageLimitEntry);
+		const legacy = (await SessionManager.open(small).getEntries()).map(describeUsageLimitEntry);
 		const expected = await collectExpected(small);
 		expect(expected).toEqual(legacy);
 		const last = expected.at(-1);

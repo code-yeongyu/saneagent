@@ -2,6 +2,7 @@
 /* oxlint-disable eslint/no-template-curly-in-string -- these tests feed literal MCP config text such as "${TOKEN}" to the interpolation under test. */
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { McpConfigValidationError } from "../../../src/core/extensions/builtin/mcp/config-error.ts";
 import {
 	mergeProjectEnv,
 	PROJECT_MCP_SAFE_BASE_NAMES,
@@ -79,7 +80,9 @@ it("restores a granted bearer variable and only granted remote references", () =
 	expect(granted.withheld).toEqual(["PATH_PART"]);
 });
 
-it("keeps trusted stdio expansion and command-substitution refusal", () => {
+// Security contract (MCP audit D-57): nothing in config is ever executed. `$(` is literal text, and the one refused
+// value is a whole `!` env/header value (pi would run it); trusted `${VAR}` expansion is unchanged.
+it("keeps trusted stdio expansion, passes $( through literally and refuses a whole '!' env value", () => {
 	expect(
 		projectMcpEnvironment(
 			{ command: "synthetic", env: { REF: "${VALUE}" } },
@@ -89,7 +92,10 @@ it("keeps trusted stdio expansion and command-substitution refusal", () => {
 			{ VALUE: "ambient" },
 		).env.REF,
 	).toBe("caller");
-	expect(() => projectMcpEnvironment({ command: "$(synthetic)" }, true, [])).toThrow("command substitution");
+	expect(projectMcpEnvironment({ command: "$(synthetic)" }, true, []).declaration.command).toBe("$(synthetic)");
+	expect(() => projectMcpEnvironment({ command: "synthetic", env: { TOKEN: "!synthetic" } }, true, [])).toThrow(
+		McpConfigValidationError,
+	);
 });
 
 it("replaces every Windows key variant with the later declared key", () => {

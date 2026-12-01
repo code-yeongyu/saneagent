@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	loadEntriesFromFile,
+	loadEntriesFromFileAsync,
 	SessionManager,
 	setSessionEntryLoaderForTesting,
 } from "../../src/core/session-manager.ts";
@@ -21,15 +21,15 @@ describe("SessionManager entry count", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("excludes the session header from the count", () => {
+	it("excludes the session header from the count", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		expect(session.getEntryCount()).toBe(0);
 		session.appendMessage(assistantMsg("ready"));
 		expect(session.getEntryCount()).toBe(1);
-		expect(session.getEntryCount()).toBe(session.getEntries().length);
+		expect(session.getEntryCount()).toBe((await session.getEntries()).length);
 	});
 
-	it("keeps the full-history count across compaction trim without loading history", () => {
+	it("keeps the full-history count across compaction trim without loading history", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		session.appendMessage(userMsg("pruned"));
@@ -43,9 +43,9 @@ describe("SessionManager entry count", () => {
 		session.appendCompaction("summary", firstKeptEntryId, 100);
 
 		let loadCount = 0;
-		const restoreLoader = setSessionEntryLoaderForTesting((filePath) => {
+		const restoreLoader = setSessionEntryLoaderForTesting((...args) => {
 			loadCount++;
-			return loadEntriesFromFile(filePath);
+			return loadEntriesFromFileAsync(...args);
 		});
 		try {
 			// The trimmed mirror drops pre-compaction entries, but the full-history
@@ -64,7 +64,7 @@ describe("SessionManager entry count", () => {
 			expect(loadCount).toBe(0);
 
 			// Explicit full-history retrieval still loads once and agrees with the count.
-			expect(session.getEntries()).toHaveLength(appendedBeforeCompaction + 2);
+			expect(await session.getEntries()).toHaveLength(appendedBeforeCompaction + 2);
 			expect(loadCount).toBe(1);
 		} finally {
 			restoreLoader();
@@ -91,7 +91,7 @@ describe("SessionManager entry count", () => {
 		expect(reopened.getEntryCount()).toBe(fullCount);
 	});
 
-	it("counts only the retained path in a persisted branched session", () => {
+	it("counts only the retained path in a persisted branched session", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendMessage(assistantMsg("ready"));
 		const firstEntryId = session.appendMessage(userMsg("one"));
@@ -99,10 +99,10 @@ describe("SessionManager entry count", () => {
 		session.appendMessage(userMsg("three"));
 		expect(session.getEntryCount()).toBe(4);
 
-		const branchedFile = session.createBranchedSession(firstEntryId);
+		const branchedFile = await session.createBranchedSession(firstEntryId);
 		expect(branchedFile).toBeDefined();
 		expect(session.getEntryCount()).toBe(2);
-		expect(session.getEntryCount()).toBe(session.getEntries().length);
+		expect(session.getEntryCount()).toBe((await session.getEntries()).length);
 
 		session.appendCustomEntry("synthetic", {});
 		expect(session.getEntryCount()).toBe(3);

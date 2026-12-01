@@ -27,7 +27,7 @@ export interface SkillAllowedSet {
 	readonly files: readonly string[];
 	readonly digest: string;
 }
-export const EMPTY_SKILL_ALLOWED_SET: SkillAllowedSet = { roots: [], files: [], digest: "" };
+const EMPTY_SKILL_ALLOWED_SET: SkillAllowedSet = { roots: [], files: [], digest: "" };
 
 export function skillProjectRoot(cwd: string): string {
 	let current = resolve(cwd);
@@ -45,7 +45,7 @@ export function buildSkillAllowedSet(sources: readonly string[]): SkillAllowedSe
 	const roots = new Set<string>();
 	const files = new Set<string>();
 	// Package resolution retains the selected root on every discovered skill.
-	// Walk each spelling once, without collapsing differently ignored aliases.
+	// Dedupe exact spellings only; distinct aliases are still walked.
 	const realpaths = new Map<string, string>();
 	const realpath = (path: string): string => {
 		let canonical = realpaths.get(path);

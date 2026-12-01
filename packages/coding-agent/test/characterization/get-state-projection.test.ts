@@ -57,6 +57,7 @@ const IDLE_KEYS = [
 	"sessionModelThinkingLevels",
 	"steering",
 	"steeringMode",
+	"streamStartTimeoutMs",
 	"thinkingLevel",
 	"thinkingLevelSource",
 	"usageTotals",
@@ -127,6 +128,8 @@ describe("X5: get_state projection", () => {
 			pause: wire(fixture.session.pauseView),
 			isCompacting: false,
 			retryAttempt: 0,
+			// The faux harness builds its Agent without settings, so the guard is off.
+			streamStartTimeoutMs: 0,
 			isBashRunning: false,
 			projectTrusted: false,
 			permissionPreset: "full-access",

@@ -14,6 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { access, chmod, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getAgentDir } from "../config.ts";
@@ -34,7 +35,7 @@ export interface BundledBunHost {
 /** Bun's embedded filesystem root: `/$bunfs/` on POSIX, `<drive>:\~BUN\` on Windows. */
 const EMBEDDED_ENTRY = /^(?:\/\$bunfs\/|[A-Za-z]:[\\/]~BUN[\\/])/;
 
-export function isCompiledBunExecutable(main: string | undefined): boolean {
+function isCompiledBunExecutable(main: string | undefined): boolean {
 	return main !== undefined && EMBEDDED_ENTRY.test(main);
 }
 
@@ -66,24 +67,89 @@ function shimKey(host: BundledBunHost): string {
 	return [host.execPath, trust.file, closure, trust.owner, trust.fallbackReason ?? "complete"].join("\0");
 }
 
-function writeIfChanged(path: string, content: string): void {
+/** The shims and their directory sit in the agent dir, which keeps its files private: owner only, whatever the umask. */
+const PRIVATE_DIR = 0o700;
+const PRIVATE_SHIM = 0o700;
+const PRIVATE_RECORD = 0o600;
+
+function writeIfChanged(path: string, content: string, mode: number): void {
 	let current: string | undefined;
 	try {
 		current = readFileSync(path, "utf8");
 	} catch {}
 	if (current !== content) {
 		const staged = `${path}.${process.pid}.tmp`;
-		writeFileSync(staged, content, { mode: 0o755 });
+		writeFileSync(staged, content, { mode });
 		renameSync(staged, path);
 	}
-	chmodSync(path, 0o755);
+	chmodSync(path, mode);
+}
+
+/** The generation file a shim directory was written for, so a later start can tell whether it is still in use. */
+const GENERATION_RECORD = ".generation";
+const LEGACY_POSIX_GENERATION = /NODE_EXTRA_CA_CERTS='((?:[^']|'\\'')*)'/u;
+const LEGACY_CMD_GENERATION = /set "NODE_EXTRA_CA_CERTS=([^"\r\n]*)"/u;
+
+async function readText(path: string): Promise<string | undefined> {
+	try {
+		return await readFile(path, "utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+/** The generation file a shim directory serves: its record, or (written before the record existed) its launcher's text. */
+async function generationOf(dir: string): Promise<string | undefined> {
+	const recorded = await readText(join(dir, GENERATION_RECORD));
+	if (recorded !== undefined) return recorded;
+	const posix = (await readText(join(dir, "bun")))?.match(LEGACY_POSIX_GENERATION)?.[1];
+	if (posix !== undefined) return posix.replaceAll(`'\\''`, "'");
+	return (await readText(join(dir, "bun.cmd")))?.match(LEGACY_CMD_GENERATION)?.[1]?.replaceAll("%%", "%");
+}
+
+async function exists(path: string): Promise<boolean> {
+	try {
+		await access(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * senpi#7668: each start under a trust generation writes its own directory, keyed by that start's generation file,
+ * which the generation's owner deletes when the start ends. A directory whose generation file is gone serves no
+ * live engine, so it is removed; a live engine's generation file exists, and a directory without a generation
+ * (no adopted trust) is keyed by the executable alone and is never swept. It runs in the background: nothing waits
+ * for cleanup, and the session path stays free of synchronous work.
+ */
+export async function sweepFinishedGenerations(root: string, keep: string): Promise<void> {
+	let names: string[];
+	try {
+		names = await readdir(root);
+	} catch {
+		return;
+	}
+	for (const name of names) {
+		const dir = join(root, name);
+		if (dir === keep) continue;
+		const generation = await generationOf(dir);
+		if (generation === undefined || generation === "" || (await exists(generation))) continue;
+		await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+	}
 }
 
 function materialize(root: string, host: BundledBunHost): string | undefined {
 	const dir = join(root, createHash("sha256").update(shimKey(host)).digest("hex").slice(0, 16));
 	try {
-		mkdirSync(dir, { recursive: true });
-		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content);
+		mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR });
+		// A directory an earlier version created world-readable is narrowed too, off the session path.
+		for (const created of [root, dir]) void chmod(created, PRIVATE_DIR).catch(() => undefined);
+		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content, PRIVATE_SHIM);
+		if (host.trust !== undefined) {
+			writeIfChanged(join(dir, GENERATION_RECORD), host.trust.file, PRIVATE_RECORD);
+			void sweepFinishedGenerations(root, dir);
+		}
 		return dir;
 	} catch {
 		return undefined;

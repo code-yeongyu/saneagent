@@ -51,7 +51,7 @@ describe("issue #7150: RPC prompt during manual compaction", () => {
 		harness.sessionManager.appendMessage(
 			fauxAssistantMessage("old assistant response", { timestamp: timestamp - 500 }),
 		);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("probe response")]);
 
 		const compactPromise = harness.session.compact();
@@ -73,11 +73,9 @@ describe("issue #7150: RPC prompt during manual compaction", () => {
 			await compactPromise;
 		}
 
-		const persistedUserTexts = harness.sessionManager
-			.getEntries()
-			.flatMap((entry) =>
-				entry.type === "message" && entry.message.role === "user" ? [getMessageText(entry.message)] : [],
-			);
+		const persistedUserTexts = (await harness.sessionManager.getEntries()).flatMap((entry) =>
+			entry.type === "message" && entry.message.role === "user" ? [getMessageText(entry.message)] : [],
+		);
 
 		expect(preflightResult).toBe(false);
 		expect(promptError).toEqual(

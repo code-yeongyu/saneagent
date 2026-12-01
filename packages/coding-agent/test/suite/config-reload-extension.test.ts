@@ -1123,7 +1123,7 @@ describe("config reload builtin extension", () => {
 			content: [{ type: "text", text: "message to keep" }],
 			timestamp: now,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		writeJson(settingsPath, { theme: "light" });
 
 		const compaction = harness.session.compact();
