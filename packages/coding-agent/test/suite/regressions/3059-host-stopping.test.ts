@@ -4,13 +4,12 @@ import { rm } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
+import { createDaemonDirectories, createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { writeHostRegistration } from "../../../src/modes/rpc/host-daemon-registration.ts";
 import { writeHostSettings } from "../../../src/modes/rpc/host-daemon-state.ts";
 import * as hostEnsure from "../../../src/modes/rpc/host-ensure.ts";
 import { settledOpportunisticHostGc } from "../../../src/modes/rpc/host-gc-pass.ts";
 import * as hostProbe from "../../../src/modes/rpc/host-probe.ts";
-import { observeProtocolInfo } from "../../../src/modes/rpc/host-probe.ts";
 import { runHostSessionRequest } from "../../../src/modes/rpc/host-session-runner.ts";
 import { readHostStatus } from "../../../src/modes/rpc/host-status.ts";
 import * as ownershipLock from "../../../src/modes/rpc/ownership-safe-lock.ts";
@@ -18,6 +17,7 @@ import { RpcClient, RpcCommandError } from "../../../src/modes/rpc/rpc-client.ts
 import { readProcessStartTime } from "../../../src/utils/process-identity.ts";
 import { generationEnv, generationScratch, JsonlPeer } from "../../helpers/rpc-generation-support.ts";
 import { hostSpawnEnv } from "../../helpers/rpc-host-spawn-env.ts";
+import { observeSandboxHost, sandboxRpcClient } from "../../helpers/rpc-sandbox-host.ts";
 
 const fixture = join(import.meta.dirname, "../../fixtures/rpc-stopping-supervisor.ts");
 const cleanups: Array<() => Promise<void>> = [];
@@ -25,6 +25,8 @@ const cleanups: Array<() => Promise<void>> = [];
 async function rig() {
 	const qa = generationScratch("3059");
 	const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
+	// An endpoint is registered before its generations, as every production start does (senpi#7564).
+	await createDaemonDirectories(paths);
 	await writeHostSettings(paths, {
 		socket: qa.socket,
 		capabilities: [],
@@ -126,7 +128,7 @@ async function rig() {
 			return peer;
 		},
 		client: async () => {
-			const client = new RpcClient({ socketPath: qa.socket });
+			const client = sandboxRpcClient(qa);
 			clients.push(client);
 			await client.start();
 			return client;
@@ -177,7 +179,7 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 			});
 		// A public request proves ensure reached the stopping generation, not a scheduling delay.
 		await r.wait("public-probe", after);
-		expect(await observeProtocolInfo(r.qa.socket, 1_000)).toMatchObject({ lifecycle: "stopping" });
+		expect(await observeSandboxHost(r.qa, 1_000)).toMatchObject({ lifecycle: "stopping" });
 		expect(settled).toBe(false);
 		r.supervisor.send("exit");
 		await r.exit;
@@ -191,6 +193,39 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 		} finally {
 			next.release();
 		}
+	});
+
+	it("refuses with host_stopping once its grace ends while the generation still drains, instead of waiting it out (senpi#7811)", async () => {
+		const r = await rig();
+		await r.stop();
+		const started = Date.now();
+		const outcome = await hostEnsure
+			.ensureHost({
+				socket: r.qa.socket,
+				agentDir: r.qa.agentDir,
+				_test: { spawn: r.launch, stoppingGraceMs: 300 },
+			})
+			.then(
+				(host) => ({ host }),
+				(error: unknown) => ({ error }),
+			);
+		const elapsed = Date.now() - started;
+		if ("host" in outcome) {
+			outcome.host.release();
+			throw new Error("a draining generation was waited out instead of refused");
+		}
+		expect(outcome.error).toMatchObject({ reason: "host_stopping", retryAfterMs: expect.any(Number) });
+		expect((outcome.error as { retryAfterMs: number }).retryAfterMs).toBeGreaterThan(0);
+		expect(String((outcome.error as Error).message)).toMatch(/still stopping; up to \d+s of its stop budget left/);
+		expect(elapsed).toBeLessThan(5_000);
+		expect(r.successors).toEqual([]);
+		// The refusal released the ensure lock: a second ensure reaches the same generation, not a lock wait.
+		const again = await hostEnsure
+			.ensureHost({ socket: r.qa.socket, agentDir: r.qa.agentDir, _test: { spawn: r.launch, stoppingGraceMs: 300 } })
+			.catch((error: unknown) => error);
+		expect(again).toMatchObject({ reason: "host_stopping" });
+		r.supervisor.send("exit");
+		await r.exit;
 	});
 
 	it("retries a launch-owning open into a fresh host after a typed refusal", async () => {
@@ -296,7 +331,7 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 	it("reports stopping through both discovery and host status while the child remains alive", async () => {
 		const r = await rig();
 		await r.stop();
-		expect(await observeProtocolInfo(r.qa.socket, 1_000)).toMatchObject({
+		expect(await observeSandboxHost(r.qa, 1_000)).toMatchObject({
 			instanceId: "stopping-generation",
 			lifecycle: "stopping",
 		});
@@ -323,7 +358,7 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 		).rejects.toMatchObject({ reason: "host_stopping" });
 		expect(r.supervisor.exitCode).toBeNull();
 		expect(r.messages).not.toContain("child-exited");
-		expect(await observeProtocolInfo(r.qa.socket, 1_000)).toMatchObject({
+		expect(await observeSandboxHost(r.qa, 1_000)).toMatchObject({
 			instanceId: "stopping-generation",
 			lifecycle: "stopping",
 		});
@@ -347,7 +382,7 @@ describe.skipIf(process.platform === "win32")("stopping host admission", () => {
 		await r.wait("child-draining");
 		const client = await r.client();
 		await expect(client.openSession({ cwd: r.qa.cwd })).rejects.toMatchObject({ errorCode: "host_stopping" });
-		expect(await observeProtocolInfo(r.qa.socket, 1_000)).toMatchObject({ lifecycle: "stopping" });
+		expect(await observeSandboxHost(r.qa, 1_000)).toMatchObject({ lifecycle: "stopping" });
 		expect(r.messages).not.toContain("open-reached-child");
 	});
 });

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { realpathSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
@@ -82,6 +82,8 @@ it("lets a successor reopen immediately after close completes when claim deletio
 		const pid = child.pid;
 		if (pid === undefined) throw new Error("Foreign generation did not start");
 		const daemonDir = join(root, "daemon");
+		// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+		await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 		const path = join(root, "session.jsonl");
 		const predecessor = createSessionPathReservations({ daemonDir, instanceId: "predecessor", pid });
 		const successor = createSessionPathReservations({ daemonDir, instanceId: "successor" });
@@ -155,6 +157,8 @@ it("does not overwrite a successor claim with an attachment update already being
 		const pid = child.pid;
 		if (pid === undefined) throw new Error("Foreign generation did not start");
 		const daemonDir = join(root, "daemon");
+		// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+		await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 		const path = join(root, "session.jsonl");
 		const predecessor = createSessionPathReservations({ daemonDir, instanceId: "predecessor", pid });
 		const successor = createSessionPathReservations({ daemonDir, instanceId: "successor" });
@@ -209,6 +213,8 @@ it("lets a successor reopen after a failed runtime start reports its failure", a
 		const pid = child.pid;
 		if (pid === undefined) throw new Error("Foreign generation did not start");
 		const daemonDir = join(root, "daemon");
+		// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+		await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 		const path = join(root, "session.jsonl");
 		const predecessor = createSessionPathReservations({ daemonDir, instanceId: "predecessor", pid });
 		const successor = createSessionPathReservations({ daemonDir, instanceId: "successor" });

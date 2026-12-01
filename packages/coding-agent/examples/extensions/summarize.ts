@@ -146,7 +146,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("summarize", {
 		description: "Summarize the current conversation in a custom UI",
 		handler: async (_args, ctx) => {
-			const branch = ctx.sessionManager.getBranch();
+			const branch = await ctx.sessionManager.getBranch();
 			const conversationText = buildConversationText(branch);
 
 			if (!conversationText.trim()) {

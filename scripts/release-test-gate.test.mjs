@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { replacedBeforeStart } from "./release-ci-evidence.mjs";
 import { awaitCiEvidence, planCiEvidence } from "./release-test-gate.mjs";
 
 const CHECK_NAME = "Check and test";
@@ -180,11 +181,40 @@ describe("awaitCiEvidence (senpi#2943)", () => {
 		assert.deepEqual(calls.merges, []);
 	});
 
+	// senpi#7914: a newer push replaced the commit's own push run before it started; the checkpoint run then proves the
+	// same commit, and its green "Check and test" is the same evidence. A replaced run is never counted as green.
+	it("waits past a replaced push run and releases on the checkpoint run's green Check and test", () => {
+		const replaced = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		const { deps } = world({
+			timeline: [
+				{ sha: "c1", at: 0, until: 90_000, runs: replaced },
+				{ sha: "c1", at: 90_000, runs: [...replaced, checkRun("c1", "completed", "success")] },
+			],
+		});
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns: replaced }).action, "superseded");
+		assert.equal(awaitCiEvidence({ timeoutMs: 600_000, pollMs: 30_000 }, deps), "c1");
+	});
+
 	it("fails with a clear message instead of running the suite serially when no evidence arrives in time", () => {
 		const { deps } = world({ runs: { c1: [] } });
 		assert.throws(
 			() => awaitCiEvidence({ timeoutMs: 90_000, pollMs: 30_000 }, deps),
 			/no Check and test result for c1 within 2 min/,
 		);
+	});
+});
+
+// senpi#7910: a newer main push replaces a main run still waiting in the queue; it ends cancelled with no job, so no
+// "Check and test" check run ever reports for that commit.
+describe("a main run replaced before it started", () => {
+	it("is superseded, so the release follows main instead of waiting for a check run that never comes", () => {
+		const checkRuns = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns }).action, "superseded");
+	});
+
+	it("still waits while the run is queued, and never turns a missing or failed run into superseded", () => {
+		for (const runs of [[{ status: "queued", conclusion: null }], [{ status: "completed", conclusion: "failure" }], [], undefined]) {
+			assert.equal(planCiEvidence({ sha: "c1", checkRuns: replacedBeforeStart("c1", runs) }).action, "wait", JSON.stringify(runs));
+		}
 	});
 });

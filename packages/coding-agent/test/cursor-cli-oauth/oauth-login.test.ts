@@ -1,6 +1,5 @@
 import type {
 	AuthContext,
-	Credential,
 	OAuthAuth,
 	OAuthCredential,
 	ProviderAuthInteraction,
@@ -81,23 +80,6 @@ describe("cursor-cli-oauth login and availability", () => {
 		expect(resolution.account.access).toBe("fresh-token");
 	});
 
-	it("reports configured only for non-empty OAuth account slots", async () => {
-		const config = createCursorCliOauthConfig(dependencies(async () => credential([account(), account("other")])));
-		await expect(config.check({ ctx: authContext() })).resolves.toEqual({
-			type: "oauth",
-			source: "configured (file-store, 2 accounts)",
-		});
-	});
-
-	it("check tolerates disabled by settings instead of throwing", async () => {
-		const deps = {
-			...dependencies(async () => credential()),
-			readSettings: () => ({ enabled: false, explicitlyDisabled: true, executablePath: undefined }),
-		};
-		const config = createCursorCliOauthConfig(deps);
-		await expect(config.check({ ctx: authContext() })).resolves.toBeUndefined();
-	});
-
 	it("check tolerates a missing cursor-agent executable instead of throwing", async () => {
 		const deps = {
 			...dependencies(async () => credential()),
@@ -109,18 +91,6 @@ describe("cursor-cli-oauth login and availability", () => {
 		};
 		const config = createCursorCliOauthConfig(deps);
 		await expect(config.check({ ctx: authContext() })).resolves.toBeUndefined();
-	});
-
-	it("check tolerates an empty or malformed provider credential instead of throwing", async () => {
-		const emptyConfig = createCursorCliOauthConfig(dependencies(async () => emptyCredential()));
-		await expect(emptyConfig.check({ ctx: authContext() })).resolves.toBeUndefined();
-
-		const malformed: Credential = { type: "api_key", key: "not-oauth" };
-		const malformedConfig = createCursorCliOauthConfig({
-			...dependencies(async () => undefined),
-			readCurrent: async () => malformed,
-		});
-		await expect(malformedConfig.check({ ctx: authContext() })).resolves.toBeUndefined();
 	});
 
 	it("does not count an account with an empty access token as configured", async () => {

@@ -303,7 +303,7 @@ export function validateProviderConfig(config: SearchProviderEntry): ProviderVal
 	return { ok: true, config };
 }
 
-export function validateWebsearchConfig(
+function validateWebsearchConfig(
 	config: WebsearchConfig,
 ): ProviderValidationResult | { ok: true; config: WebsearchConfig } {
 	if (!STRATEGIES.includes(config.strategy)) {

@@ -2,10 +2,10 @@ import { type FixedRing, isAsciiWhitespace, type ScalarEntry } from "../stream-u
 import type { DetectorMatch } from "../types.ts";
 import { isAsciiAlphanumeric, isDecorativeScalar } from "./collapse-scalars.ts";
 
-export const PERIOD_MIN = 2;
-export const PERIOD_MAX = 64;
-export const PERIOD_SPAN_MIN = 256;
-export const PERIOD_REPS_MIN = 8;
+const PERIOD_MIN = 2;
+const PERIOD_MAX = 64;
+const PERIOD_SPAN_MIN = 256;
+const PERIOD_REPS_MIN = 8;
 
 const SLOT_COUNT = PERIOD_MAX + 1;
 const BASE64_EXTRA_CODES: ReadonlySet<number> = new Set([43, 47, 61]);

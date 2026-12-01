@@ -1,5 +1,7 @@
 /** The options and result of `ensureHost`, kept apart so the ensure's helpers can name them without a cycle. */
+import type { ServingProbeClock } from "./host-endpoint-serving.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
+import type { StartupMark } from "./host-startup-policy.ts";
 import type { Duplex } from "node:stream";
 
 /**
@@ -31,11 +33,15 @@ export interface EnsureHostOptions {
 	readonly upgrade?: HostUpgradePolicy;
 	/** Maximum wait for an already-stopping generation; capped by the normal stop budget. */
 	readonly stoppingTimeoutMs?: number;
+	/** Told of each accepted startup phase of a generation this ensure starts, as it completes (senpi#7818). */
+	readonly onStartupMark?: (mark: StartupMark) => void;
 	readonly _test?: {
 		/** Lowers this start's decision budget G (senpi#4602); every phase deadline is clipped to it. */
 		readonly readinessTimeoutMs?: number;
 		/** How long the existing-host probe waits for get_protocol_info; tests shorten it. */
 		readonly existingHostProbeTimeoutMs?: number;
+		/** How long an ensure waits for a stopping generation to exit before it refuses with `host_stopping`. */
+		readonly stoppingGraceMs?: number;
 		readonly stopTimeoutMs?: number;
 		readonly spawn?: { readonly command: string; readonly args: readonly string[] };
 		/** Builds the spawnable command from supervisor argv; tests point it at the source entry. */
@@ -57,6 +63,8 @@ export interface EnsureHostOptions {
 		readonly beforeReadinessTeardown?: () => Promise<void>;
 		/** Overrides the process-identity probe so a test can force its failure. */
 		readonly readProcessStartTime?: (pid: number) => Promise<string | undefined>;
+		/** Drives the serving probe's deadline and confirmation wait (senpi#4769), so a test decides when each ends. */
+		readonly servingProbeClock?: ServingProbeClock;
 	};
 }
 
@@ -64,6 +72,8 @@ export interface EnsuredHost {
 	readonly pid: number;
 	readonly socket: string;
 	readonly reused: boolean;
+	/** The start attempt's completed phases, for a generation this ensure started itself (senpi#7818). */
+	readonly startup?: readonly StartupMark[];
 	/**
 	 * Ends this ensure's attach hold (host-attach-hold.ts). Until then the host counts this client as
 	 * attached, so its idle window cannot close before the client's own connection is up; release it

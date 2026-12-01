@@ -183,9 +183,3 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 		renderResult: (result, options, theme) => renderSearchResult(result, options, theme),
 	});
 }
-
-export const web_search = createWebSearchTool(() => ({
-	ok: false,
-	reason: "missing_config",
-	message: "Missing websearch config. Create .pi/websearch.json or ~/.pi/websearch.json before starting pi.",
-}));

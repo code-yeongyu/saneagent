@@ -41,9 +41,8 @@ function relativeOrder(names: readonly string[], selected: ReadonlySet<string>):
 	return names.filter((name) => selected.has(name));
 }
 
-function toolResultTexts(harness: Harness): string[] {
-	return harness.sessionManager
-		.getEntries()
+async function toolResultTexts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.filter((entry) => entry.message.role === "toolResult")
 		.map((entry) => JSON.stringify(entry.message));
@@ -78,7 +77,7 @@ describe("registered shared tool_search", () => {
 		expect(providerTools[2]).toContain("weather_forecast");
 		expect(providerTools[2]).not.toContain("calendar_create");
 
-		const results = toolResultTexts(harness);
+		const results = await toolResultTexts(harness);
 		const searchResult = results.find((text) => text.includes("Found 1 tool(s)"));
 		expect(searchResult).toBeDefined();
 		expect(searchResult).toContain("weather_forecast");
@@ -136,6 +135,6 @@ describe("registered shared tool_search", () => {
 		await harness.session.prompt("search for a capability that does not exist");
 
 		expect(providerTools[1]).toEqual(providerTools[0]);
-		expect(toolResultTexts(harness).some((text) => text.includes("No catalog tools matched"))).toBe(true);
+		expect((await toolResultTexts(harness)).some((text) => text.includes("No catalog tools matched"))).toBe(true);
 	});
 });

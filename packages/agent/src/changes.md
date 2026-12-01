@@ -1,3 +1,71 @@
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` is removed; the read tool uses the exported `encodeBase64` of `execution/device-files.ts` (btoa over 32 KiB chunks). Both emit standard padded base64. (Landed in 4d521a6714 without its tracker entry; recorded here so the whole-tree audit passes.)
+
+### Why
+
+- Two encoders for the same output is duplicate code with two places to fix.
+
+### Why an extension could not handle it
+
+- The read tool's image encoding is part of the agent harness, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `image.ts` lost one function; an upstream change to that encoder would conflict there.
+
+## 2026-11-22 - Expose transport activity to Agent callers (#5018)
+
+### What changed
+- `packages/agent/src/agent.ts` adds `Agent.onTransportActivity(listener)` and forwards the loop's `onTransportActivity` (SSE pings, keep-alive comments of the active request) to its subscribers.
+
+### Why
+- `packages/agent/src/agent.ts` kept transport bytes inside the loop, so the session retry watchdog could not tell a provider that was alive but not yet streaming from a wedged one.
+
+### Why an extension could not handle it
+- Transport bytes are reported only through the loop config `packages/agent/src/agent.ts` builds; no event or extension hook carries them.
+
+### Expected merge conflict zones
+- `packages/agent/src/agent.ts`: the public fields block, the method next to `subscribe`, and the loop config object (`streamKeepAliveTimeoutMs` neighbourhood).
+
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7729, part of senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` next to `detectSupportedImageMimeType` is removed; `harness/tools/read.ts` imports the exported `encodeBase64` from `execution/device-files.ts` instead. Both emit standard padded base64, so the read tool's image output is byte-for-byte unchanged.
+
+### Why
+
+- Two base64 encoders with the same contract in one package; the read tool now shares the one the device file transfer already uses.
+
+### Why an extension could not handle it
+
+- This is an internal helper of a built-in tool, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the import block of `harness/tools/read.ts` and the tail of `harness/tools/image.ts`.
+
+## 2026-11-04 - Thinking-off is never sent to a thinking-only model (senpi#5720)
+
+### What changed
+
+- `packages/agent/src/agent-loop.ts`: `streamAssistantResponse` sends thinking-off to a model whose level map vetoes `off` at that model's lowest supported level (`clampThinkingLevel(model, "off")`), and records that level on the reply. Explicit levels and models that support `off` are unchanged.
+
+### Why
+
+- A level carried over from another model (a mid-session switch to Kimi K3.1 Pro at `off`) reached the provider unclamped; K3.1 Pro rejects thinking-off with a 400 on every attempt (code-yeongyu/oh-my-openagent#12316).
+
+### Why an extension could not handle it
+
+- The request's model and level are fixed inside the loop after `prepareRequest`; only the loop sees the pair that is actually sent.
+
+### Expected merge conflict zones
+
+- LOW: the `streamFunction` call and the `result()` thinking-level stamp in `streamAssistantResponse`.
+
 ## 2026-11-20 - parked follow-ups join the next run's first turn; `all` lists every queued message (oh-my-openagent#14428)
 
 ### What changed

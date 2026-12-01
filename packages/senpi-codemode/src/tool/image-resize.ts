@@ -19,7 +19,7 @@ export type EvalImageResizer = (
 
 type WebpModel = { readonly provider: string; readonly api: string } | undefined;
 
-export function webpExclusionForModel(model: WebpModel): true | undefined {
+function webpExclusionForModel(model: WebpModel): true | undefined {
 	if (model === undefined) return undefined;
 	return model.provider === "ollama" ||
 		model.provider === "ollama-cloud" ||

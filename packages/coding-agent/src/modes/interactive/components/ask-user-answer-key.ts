@@ -11,7 +11,7 @@ import { QUESTION_ANSWER_FALLBACK_KEY, QUESTION_ANSWER_PRIMARY_KEY } from "../..
 import { formatKeyText, keyText } from "./keybinding-hints.ts";
 
 /** Rebindable action that expands the pending question, retaining the legacy Option-letter chord. */
-export const ASK_USER_ANSWER_KEYBINDING = "app.question.answer";
+const ASK_USER_ANSWER_KEYBINDING = "app.question.answer";
 
 /** Prefer the arrow chord, or the retained letter chord on terminals that commonly reserve it. */
 export function askUserAnswerKeyHint(env: NodeJS.ProcessEnv = process.env): string {
@@ -60,7 +60,7 @@ const DARWIN_OPTION_GLYPHS: Readonly<Record<string, readonly [string, string]>> 
 };
 
 /** Glyphs the bound `alt+<letter>` chords type on darwin when Option composes. */
-export function darwinOptionGlyphs(keys: readonly KeyId[]): ReadonlySet<string> {
+function darwinOptionGlyphs(keys: readonly KeyId[]): ReadonlySet<string> {
 	const glyphs = new Set<string>();
 	for (const key of keys) {
 		const letter = /^alt\+([a-z])$/i.exec(key)?.[1]?.toLowerCase();
