@@ -5,6 +5,7 @@ import { holdDrainedTurns } from "./session-drain-hold.ts";
 import { forgetSessionOwnership } from "./session-router-attachments.ts";
 import { finalizeClose, tryClaimClose } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
+import { parkRecordCompletable } from "./host-handover-parked-complete.ts";
 import { recordRetainedSession } from "./session-router-residency.ts";
 import { removedSessionDirectories, sessionDirectoryRemovedIn } from "./session-path-on-this-machine.ts";
 import { selectSweepEvictions } from "./session-sweep.ts";
@@ -58,7 +59,7 @@ export function sweepDrain(host: RouterContext): Promise<void> {
 
 async function drainOnce(host: RouterContext): Promise<void> {
 	// An accepted open can still be constructing a runtime or binding.
-	if (host.activeRequests.has(undefined)) return;
+	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
 	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
 	// sessions failed as a whole, exactly like one whose verdicts throw: the drain timer retries it (senpi#2285).
 	let removed: ReadonlySet<string>;
@@ -68,7 +69,7 @@ async function drainOnce(host: RouterContext): Promise<void> {
 		process.stderr.write(`senpi rpc handoff drain pass failed, retrying: ${String(cause)}\n`);
 		return;
 	}
-	if (host.activeRequests.has(undefined)) return;
+	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
@@ -201,6 +202,10 @@ async function evictIdleSession(
 	const owners = handoff
 		? [...host.sessionsByConnection].filter(([, owned]) => owned.has(sessionId)).map(([connection]) => connection)
 		: [];
+	// An idle park whose record could not be completed would reopen under this host's defaults (senpi#7380): the session
+	// stays resident instead, and the next sweep tries again.
+	if (reason === undefined && parkedPath !== undefined && retained !== undefined && !parkRecordCompletable(retained))
+		return;
 	// A failed claim means an explicit close raced us and owns the entry now; nothing is recorded,
 	// or a closed session would come back on the next host start (MEDIUM-1, senpi#3282 review).
 	const claim = tryClaimClose(host, sessionId, { drainAttachments: true });

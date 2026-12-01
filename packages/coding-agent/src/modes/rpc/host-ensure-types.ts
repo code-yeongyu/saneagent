@@ -1,6 +1,7 @@
 /** The options and result of `ensureHost`, kept apart so the ensure's helpers can name them without a cycle. */
 import type { ServingProbeClock } from "./host-endpoint-serving.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
+import type { StartupMark } from "./host-startup-policy.ts";
 import type { Duplex } from "node:stream";
 
 /**
@@ -32,6 +33,8 @@ export interface EnsureHostOptions {
 	readonly upgrade?: HostUpgradePolicy;
 	/** Maximum wait for an already-stopping generation; capped by the normal stop budget. */
 	readonly stoppingTimeoutMs?: number;
+	/** Told of each accepted startup phase of a generation this ensure starts, as it completes (senpi#7818). */
+	readonly onStartupMark?: (mark: StartupMark) => void;
 	readonly _test?: {
 		/** Lowers this start's decision budget G (senpi#4602); every phase deadline is clipped to it. */
 		readonly readinessTimeoutMs?: number;
@@ -69,6 +72,8 @@ export interface EnsuredHost {
 	readonly pid: number;
 	readonly socket: string;
 	readonly reused: boolean;
+	/** The start attempt's completed phases, for a generation this ensure started itself (senpi#7818). */
+	readonly startup?: readonly StartupMark[];
 	/**
 	 * Ends this ensure's attach hold (host-attach-hold.ts). Until then the host counts this client as
 	 * attached, so its idle window cannot close before the client's own connection is up; release it

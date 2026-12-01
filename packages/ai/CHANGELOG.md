@@ -12,6 +12,61 @@
 
 ### Removed
 
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- The TPS notice and persisted timing measure summarized thinking from the response start instead of the first summary chunk ([#3399](https://github.com/code-yeongyu/senpi/issues/3399))
+- OpenAI-compatible streams no longer repeatedly serialize the growing `reasoning_details` signature. Completed and interrupted thinking blocks retain the same replay data.
+- OpenAI Responses, ChatGPT subscription and Azure reuse the same cache key when only the tail after a marked stable prompt prefix changes ([#7268](https://github.com/code-yeongyu/senpi/pull/7268)).
+- Explain account- and model-scoped credit refusals and tell users to add credit or choose another configured provider ([#7361](https://github.com/code-yeongyu/senpi/pull/7361)).
+- Tool-call recovery accepts overlapping native tool calls (monotonic starts, completions in any order), so Kimi and Claude Responses streams that start several calls before closing them no longer fail with `Invalid native tool call event order` and lose every call ([#7393](https://github.com/code-yeongyu/senpi/pull/7393), closes [#2203](https://github.com/code-yeongyu/senpi/issues/2203); from [#2320](https://github.com/code-yeongyu/senpi/pull/2320) by @nahwan-kim)
+- Gemini 3/4 no longer rejects a session resumed after another provider's tool calls: historical unsigned tool calls are replayed as text, prefixed model ids are recognized, and user text after tool results keeps `functionResponse` parts last ([#7825](https://github.com/code-yeongyu/senpi/pull/7825))
+
+### Removed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.11.30-2] - 2026-11-30
 
 ### Breaking Changes

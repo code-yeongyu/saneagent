@@ -1,3 +1,59 @@
+## 2026-11-30 - a linked macOS Claude sign-in is told truly: missing, unreadable or stale (senpi#7887)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts`: the Keychain read checks the item without its secret first, then reads it; it answers `token`, `missing`, `unreadable` or `stale`.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: the linked branch answers `claude_linked_sign_in_missing`, `claude_linked_sign_in_unreadable` or `claude_linked_sign_in_stale`.
+
+### Why
+
+- A prompt nobody answered, a refusal or a missing item was reported as an expired sign-in.
+
+### Why an extension could not handle it
+
+- This is the builtin's own credential path.
+
+### Expected merge conflict zones
+
+- LOW: the linked branch of `prepareClaudeCliSlot` and the Keychain reader.
+
+## 2026-11-22 - Share Claude pool refusal headings with fallback (senpi#4712)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/guidance.ts` and `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream-guidance.ts` share the fixed refusal heading and model-limit lead with the classifier. Rendered guidance is unchanged.
+
+### Why
+
+- The fallback engine needs the pool's summary and retry hint without interpreting account names as error codes.
+
+### Why an extension could not handle it
+
+- This builtin renders the guidance, but the core engine owns retry classification.
+
+### Expected merge conflict zones
+
+- LOW: the all-account refusal heading and model-limit lead.
+
+## 2026-11-30 - a linked Claude CLI account reads the owner's token from the macOS Keychain (senpi#7837)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/claude-cli-keychain.ts` (new): reads, read only, the Keychain item the claude CLI keeps for a config dir (`Claude Code-credentials-<sha256 prefix>`, account `$USER`), with a bounded `security` call; never off macOS.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/auth-lane.ts`: a linked claude-cli slot tries the owner account dir's file store, then its Keychain item.
+
+### Why
+
+- On macOS the claude CLI keeps its login in the Keychain, so a linked agent's Claude CLI account had no token there.
+
+### Why an extension could not handle it
+
+- The token source is part of this builtin's auth lane.
+
+### Expected merge conflict zones
+
+- LOW: the linked branch of `prepareClaudeCliSlot`.
+
 ## 2026-11-30 - a Claude CLI slot on a linked store runs on the owner's current token (senpi#7815)
 
 ### What changed

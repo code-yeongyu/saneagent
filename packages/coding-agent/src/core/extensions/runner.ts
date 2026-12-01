@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { openTimingEnabled, startOpenTimer } from "../open-timing.ts";
 import { SecretInputUnavailableError } from "./secret-input.ts";
 import type { ExtensionRpcRequestContext } from "./rpc-context.ts";
-import { requestExtensionRpc } from "./rpc-request.ts";
+import { readObservableExtensionState, requestExtensionRpc } from "./rpc-request.ts";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { localDeviceFiles } from "@earendil-works/pi-agent-core/node";
 import type { Api, ImageContent, Model, Provider, ProviderHeaders } from "@earendil-works/pi-ai";
@@ -117,6 +117,7 @@ import type {
 	ProjectTrustEventResult,
 	ProviderConfig,
 	ProviderRequestPreparation,
+	RefreshToolsHandler,
 	RegisteredChildModule,
 	RegisteredCommand,
 	RegisteredMcpServerDeclaration,
@@ -243,7 +244,7 @@ function withoutSession(context: ExtensionContext, boundMembers: ReadonlySet<str
 	}
 }
 
-export { ExtensionRpcRequestNotFoundError } from "./rpc-request.ts";
+export { ExtensionRpcRequestNotFoundError, ObservableReadError } from "./rpc-request.ts";
 
 // Extension shortcuts compete with canonical keybinding ids from keybindings.json.
 // Only editor-global shortcuts are reserved here. Picker-specific bindings are not.
@@ -814,6 +815,8 @@ export class ExtensionRunner {
 	 */
 	bindSessionlessFacts(facts: {
 		readonly getAllTools: GetAllToolsHandler;
+		/** Runs when an extension registers a tool after the runtime was built, so its registry takes the tool in. */
+		readonly refreshTools?: RefreshToolsHandler;
 		readonly getLoadedHookSources?: ExtensionContextActions["getLoadedHookSources"];
 		/** The loop facts of the loop-hook call in progress on a hand (S33), if any. */
 		readonly loopHookCall?: () => LoopHookCallFacts | undefined;
@@ -836,6 +839,7 @@ export class ExtensionRunner {
 		readonly promptSurfaceOf?: (toolCallId: string) => PromptSurface | undefined;
 	}): void {
 		this.runtime.getAllTools = facts.getAllTools;
+		if (facts.refreshTools !== undefined) this.runtime.refreshTools = facts.refreshTools;
 		if (facts.isModelIssuedToolCall !== undefined) this.isModelIssuedToolCallFn = facts.isModelIssuedToolCall;
 		if (facts.promptSurfaceOf !== undefined) this.promptSurfaceOfFn = facts.promptSurfaceOf;
 		this.loopHookCallFn = facts.loopHookCall;
@@ -1158,6 +1162,10 @@ export class ExtensionRunner {
 		const questionFn = ui.question;
 		return inheritMcpMrtrPresentation(ui, {
 			...ui,
+			// Read through, not copied: an RPC UI's capabilities change while the session runs (senpi#7572 `answerer`).
+			get capabilities() {
+				return ui.capabilities;
+			},
 			select: (title, options, opts) => this.withUIPrompt("select", title, () => ui.select(title, options, opts)),
 			confirm: (title, message, opts) => this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts)),
 			input: (title, placeholder, opts) =>
@@ -1789,6 +1797,11 @@ export class ExtensionRunner {
 
 	async requestRpc(name: string, data: unknown, context?: ExtensionRpcRequestContext): Promise<unknown> {
 		return requestExtensionRpc(this.extensions, name, data, context, () => this.assertActive());
+	}
+
+	/** `read_extension_state` (senpi#7107): an observable handler, called with no request context. */
+	async readObservableState(request: { name: string; data: unknown; sessionNamed: boolean }): Promise<unknown> {
+		return readObservableExtensionState(this.extensions, request, () => this.assertActive());
 	}
 
 	/**

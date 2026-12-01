@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
+import { AccountUsageLimitError } from "../src/core/retry-fallback/usage-limit.ts";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { LoadExtensionsResult } from "../src/core/extensions/index.ts";
@@ -278,6 +279,33 @@ describe("RPC prompt response semantics", () => {
 			const [response] = getPromptResponses(rpcIo.outputLines, "nk");
 			expect(response).toMatchObject({ success: false, errorCode, error: expect.stringContaining(error) });
 			expect(response?.errorData).toEqual(errorData);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	// A Dori's link client tells a definite refusal from a lost frame only by errorCode: a usage-limit refusal answered
+	// with no code was taken as "unproven", dropped and redelivered forever.
+	it("refuses a prompt no account can serve with errorCode account_usage_limit", async () => {
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: true,
+			arrange: (session: AgentSession) => {
+				vi.spyOn(session, "prompt").mockRejectedValue(
+					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit", 1_800_000_000_000),
+				);
+			},
+		});
+
+		try {
+			lineHandler(JSON.stringify({ id: "ul", type: "prompt", message: "Hello" }));
+
+			await vi.waitFor(() => expect(getPromptResponses(rpcIo.outputLines, "ul")).toHaveLength(1));
+			expect(getPromptResponses(rpcIo.outputLines, "ul")[0]).toMatchObject({
+				success: false,
+				errorCode: "account_usage_limit",
+				// The reset the provider stated, so a client can say when (a guessed hold carries none).
+				errorData: { resetsAt: 1_800_000_000_000 },
+			});
 		} finally {
 			await cleanup();
 		}

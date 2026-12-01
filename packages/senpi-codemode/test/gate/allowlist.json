@@ -7506,6 +7506,16 @@
 				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime"
 			],
 			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers. The new kernel module kernels/js/retire-offer.js (the kernel side of an offer) enters the first-kernel import set through worker-core.js."
+		},
+		"senpi#7901": {
+			"additions": [
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels withholds the listed name and the list variable, keeps the rest, and leaves the engine's env alone",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels forces process isolation over a worker setting and a worker env flag",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels a worker-configured session runs JS cells in their own process, where no channel reads them",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels a Python cell cannot read them"
+			],
+			"reason": "senpi#7901: contract tests that eval kernels never inherit the launch-listed engine-only names (<BRAND>_ENGINE_ONLY_ENV) or the list itself: the runtime's inherited env withholds them while the engine keeps them, a worker-configured session runs its JS cells in their own process (an in-process kernel reads the engine's launch environment through /proc/self/environ), and a Python cell reads them unset. No prompt, schema, helper, invariant or import cell moves.",
+			"changes": []
 		}
 	}
 }

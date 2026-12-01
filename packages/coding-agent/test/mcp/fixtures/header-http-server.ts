@@ -8,7 +8,7 @@ import { createMcpLogger } from "../../../src/core/extensions/builtin/mcp/log.ts
 
 export async function openHeaderFixture(
 	tools: unknown[],
-	options: { legacy?: boolean; headers?: Record<string, string>; sse?: boolean } = {},
+	options: { legacy?: boolean; headers?: Record<string, string>; sse?: boolean; requiredHeader?: string } = {},
 ) {
 	const requests: Array<{
 		message: { id: string | number; method: string; params?: Record<string, unknown> };
@@ -27,6 +27,17 @@ export async function openHeaderFixture(
 		if (message.method === "server/discover" && options.legacy) {
 			response.writeHead(400, { "Content-Type": "application/json" });
 			response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Unknown" } }));
+			return;
+		}
+		if (
+			message.method === "tools/call" &&
+			options.requiredHeader !== undefined &&
+			request.headers[options.requiredHeader.toLowerCase()] === undefined
+		) {
+			response.writeHead(400, { "Content-Type": "application/json" });
+			response.end(
+				JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32020, message: "Header mismatch" } }),
+			);
 			return;
 		}
 		if (message.method === "notifications/initialized") {

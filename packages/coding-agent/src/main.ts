@@ -1339,6 +1339,12 @@ export async function main(args: string[], options?: MainOptions) {
 		await exitAfterOutput("", scheduleExitCode);
 	}
 
+	// `senpi mcp add|remove|list|login|logout` works without a session; loaded on demand like the deferred commands.
+	if (args[0] === "mcp") {
+		const { runMcpCliProcess } = await import("./core/extensions/builtin/mcp/cli.ts");
+		await exitAfterOutput("", await runMcpCliProcess(args.slice(1), cwd, agentDir));
+	}
+
 	const parsed = parseArgs(args);
 	if (parsed.diagnostics.length > 0) {
 		for (const d of parsed.diagnostics) {
@@ -1478,7 +1484,7 @@ export async function main(args: string[], options?: MainOptions) {
 			...(await collectAuthDiagnostics(services.authStorage, "model listing", { persistSeen: true })),
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-		await printThenExit(() => listModels(services.modelRuntime, searchPattern), 0);
+		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.

@@ -11,13 +11,16 @@ export interface IdpLog {
 		rpcMethod?: string;
 		grantType?: string;
 		resource?: string;
+		scope?: string;
+		authorization?: "bearer" | "none";
 		note?: string;
 	}[];
 	tokenHits: number;
 	registerHits: number;
 	discoveryHits: number;
 	familyInvalidated: boolean;
-	registrations: { clientId: string; redirectUris: string[] }[];
+	registrations: { clientId: string; redirectUris: string[]; clientName?: string }[];
+	rejectedMcpMethods: string[];
 }
 
 export interface IdpFixture {

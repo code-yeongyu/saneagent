@@ -216,6 +216,7 @@ async function carrying(
 	return matches;
 }
 
+/** Which session file of this host carries `durableSessionId`; also how `open_session { forkFrom }` finds its source. */
 export async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
 	const files = await sessionFiles(options.agentDir);
 	const suffix = `_${options.durableSessionId}.jsonl`;
