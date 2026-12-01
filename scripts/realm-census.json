@@ -3903,6 +3903,30 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-session.ts#choiceSchema": {
+			"class": "constant",
+			"reason": "ACP option schema created at load; no session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-session.ts#configSchema": {
+			"class": "constant",
+			"reason": "ACP configuration schema created at load; no session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-session.ts#readbackSchema": {
+			"class": "constant",
+			"reason": "option readback schema created at load; no session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-session.ts#sessionSchema": {
+			"class": "constant",
+			"reason": "session response schema created at load; no session state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-settings.ts#subscriptionSchema": {
+			"class": "constant",
+			"reason": "global settings schema created at load; no account state"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-tools.ts#taskParameters": {
+			"class": "constant",
+			"reason": "tool parameter schema created at load; no task state"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/workspace.ts#AGENT_DESCRIPTION": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"

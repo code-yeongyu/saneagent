@@ -26,8 +26,6 @@ const AGY_ENVIRONMENT_ALLOWLIST = [
 	"https_proxy",
 	"all_proxy",
 	"no_proxy",
-	"SSL_CERT_FILE",
-	"NODE_EXTRA_CA_CERTS",
 	"SYSTEMROOT",
 ] as const;
 
@@ -69,6 +67,11 @@ export function agyChildEnvironment(
 	for (const name of AGY_ENVIRONMENT_ALLOWLIST) {
 		const value = parent[name];
 		if (value !== undefined) environment[name] = value;
+	}
+	// Bundled Bun can supply empty CA overrides; agy needs them absent to use system trust.
+	for (const name of ["SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"] as const) {
+		const value = parent[name];
+		if (value) environment[name] = value;
 	}
 
 	const platform = options.platform ?? process.platform;

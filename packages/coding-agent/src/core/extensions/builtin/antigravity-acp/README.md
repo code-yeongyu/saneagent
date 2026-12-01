@@ -28,3 +28,21 @@ In your global agent `settings.json` (e.g. `~/.senpi/agent/settings.json` or `~/
 - `SENPI_ANTIGRAVITY_ACP_EXECUTABLE` (custom path to `agy`)
 - `SENPI_ANTIGRAVITY_ACP_AUTH_METHOD` (`gemini-api-key` | `agent-platform`)
 - `SENPI_ANTIGRAVITY_ACP_RESUME` (`auto` | `off`)
+
+## Use an existing Antigravity subscription for a task
+
+Sign in with the official Antigravity CLI first. In global `settings.json`, opt in to delegation separately from the API-key or Agent Platform model provider:
+
+```json
+{
+  "antigravityAcpProvider": {
+    "subscription": { "enabled": true }
+  }
+}
+```
+
+Alternatively, set `SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED=true`. Antigravity uses its existing sign-in; switch accounts in the official CLI. Senpi does not select or infer your subscription tier.
+
+Call `antigravity_acp_models` to see what the account can use now. Pass one of the returned model IDs to `antigravity_acp_task`, for example `{ "task": "Rewrite this sentence in the active voice: The map was drawn by Jo.", "model": "gemini-4-neon", "thought_level": "low" }`. Omit `thought_level` to keep AGY's model-specific default. The list comes from the current ACP session; a model reported on another account or an earlier date might not appear.
+
+Antigravity runs the task through completion. Senpi receives the result as a tool response; it does not add the subscription's models to its provider picker or use the subscription for fallback inference. Google describes the permitted harness and subagent uses in the [Additional Terms](https://antigravity.google/terms/) and [FAQ](https://antigravity.google/docs/faq/).

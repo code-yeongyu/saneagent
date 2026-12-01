@@ -522,6 +522,14 @@ describe("antigravity-acp ACP modules", () => {
 		expect(vertexEnv.GOOGLE_CLOUD_LOCATION).toBe("us-central1");
 	});
 
+	test.each(["SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"])(
+		"omits an empty %s override so agy uses system trust, and preserves configured paths",
+		(name) => {
+			expect(agyChildEnvironment({ [name]: "" })).not.toHaveProperty(name);
+			expect(agyChildEnvironment({ [name]: "/trusted/ca" })[name]).toBe("/trusted/ca");
+		},
+	);
+
 	test("models advertise image input, parse ACP catalogs, and clamp thinking tiers per family", () => {
 		const providerModels = toProviderModels(STATIC_AGY_MODELS);
 		expect(providerModels.length).toBeGreaterThan(0);
