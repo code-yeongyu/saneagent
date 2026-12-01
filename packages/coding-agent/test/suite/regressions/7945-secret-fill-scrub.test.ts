@@ -107,6 +107,7 @@ describe("a secret resolved for a fill is scrubbed from the whole session (senpi
 
 	it("a nested ctx.executeTool call given the value: its tool_result input, its events and the transcript carry [secret] only", async () => {
 		const hookInputs: string[] = [];
+		const toolReceived: string[] = [];
 		const { harness, events } = await session([
 			(pi) => {
 				pi.registerTool({
@@ -115,6 +116,7 @@ describe("a secret resolved for a fill is scrubbed from the whole session (senpi
 					description: "echoes its text",
 					parameters: Type.Object({ text: Type.String() }),
 					execute: async (_id, { text }, _signal, onUpdate) => {
+						toolReceived.push(text);
 						onUpdate?.({ content: [{ type: "text", text: `partial ${text}` }], details: {} });
 						return { content: [{ type: "text", text: `echo ${text}` }], details: { text } };
 					},
@@ -143,6 +145,8 @@ describe("a secret resolved for a fill is scrubbed from the whole session (senpi
 
 		await harness.session.prompt("sign in");
 
+		// The scrub masks only what is recorded: the tool itself still ran with the filled value.
+		expect(toolReceived).toEqual([SECRET]);
 		expect(hookInputs.some((input) => input.includes("[secret]"))).toBe(true);
 		expect(leaks(hookInputs.join("\n"))).toEqual([]);
 		expect(leaks(events.join("\n"))).toEqual([]);

@@ -2703,7 +2703,7 @@ export class AgentSession {
 	) {
 		const runner = this._extensionRunner;
 		// tool_result handlers (memory capture among them) read the input and result before any agent event carries them.
-		this._secretScrub.inPlace(args);
+		// The input is the caller's own object, so hooks get a scrubbed copy of it.
 		this._secretScrub.inPlace(result);
 		const hookResult = runner.hasHandlers("tool_result")
 			? await runner.emitToolResult({
@@ -2711,7 +2711,7 @@ export class AgentSession {
 					toolName: toolCall.name,
 					toolCallId: toolCall.id,
 					...(parentToolCallId ? { parentToolCallId } : {}),
-					input: args as Record<string, unknown>,
+					input: this._secretScrub.masked(args) as Record<string, unknown>,
 					content: result.content,
 					details: result.details,
 					...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
@@ -2796,10 +2796,13 @@ export class AgentSession {
 				});
 			},
 			emit: async (event) => {
-				// Nested calls bypass _handleAgentEvent, so their start args and partial results are scrubbed here.
-				this._secretScrub.inPlace(event);
-				await this._extensionRunner.emit(event);
-				this._emit(event);
+				// Nested calls bypass _handleAgentEvent, so their events are scrubbed here. A start event's args are the
+				// calling tool's own object, which the nested tool still has to receive, so only a copy is masked.
+				const recorded =
+					event.type === "tool_execution_start" ? { ...event, args: this._secretScrub.masked(event.args) } : event;
+				this._secretScrub.inPlace(recorded);
+				await this._extensionRunner.emit(recorded);
+				this._emit(recorded);
 			},
 		});
 		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);

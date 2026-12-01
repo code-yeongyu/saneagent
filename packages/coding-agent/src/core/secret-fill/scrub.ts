@@ -80,6 +80,14 @@ export class FilledSecretScrub {
 		return this.#pattern ? text.replace(this.#pattern, FILLED_SECRET_MASK) : text;
 	}
 
+	/** A scrubbed copy, for values the session records but does not own (a tool call's arguments): the original is untouched. */
+	masked<T>(value: T): T {
+		if (!this.active || typeof value !== "object" || value === null) return value;
+		const copy = structuredClone(value);
+		this.inPlace(copy);
+		return copy;
+	}
+
 	/**
 	 * Rewrites every string key and string value in a graph in place, so the object agent state keeps, the transcript
 	 * persists and every listener reads is the scrubbed one. Only an image block's `data` bytes are left as they are.
