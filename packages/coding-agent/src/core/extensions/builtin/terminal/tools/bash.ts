@@ -337,8 +337,9 @@ async function runForeground(
 	if (detachDelayMs === undefined) {
 		// Interrupt means "stop now": SIGKILL the whole process group in one shot.
 		// kill() is one-shot idempotent, so a gentle SIGTERM first would block any
-		// escalation, and a SIGTERM-ignoring command would pin the agent forever.
-		const onAbort = () => runtime.session.kill("SIGKILL");
+		// escalation, and a SIGTERM-ignoring command would pin the agent forever. The tree kill also reaches
+		// descendants that left the group (`timeout`, `setsid`), within the kill grace (senpi#7863).
+		const onAbort = () => void runtime.session.killTree("SIGKILL");
 		if (signal) {
 			if (signal.aborted) onAbort();
 			else signal.addEventListener("abort", onAbort, { once: true });
@@ -354,7 +355,7 @@ async function runForeground(
 	} else {
 		const abortGate = new AbortController();
 		const onAbort = () => {
-			runtime.session.kill("SIGKILL");
+			void runtime.session.killTree("SIGKILL");
 			abortGate.abort();
 		};
 		if (signal) {

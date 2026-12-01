@@ -8,6 +8,7 @@ import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
 
+import { PromptAnswerers } from "./prompt-answerer.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -48,6 +49,8 @@ export class RouterContext {
 
 	/** Opens currently awaiting runtime/binding setup, keyed by connection. */
 	readonly opensByConnection = new Map<string, Set<Promise<void>>>();
+	/** Every physical open, including a clientless retained-session reopen before its registry row exists. */
+	opensInFlight = 0;
 
 	/** Connections whose socket has already been detached. */
 	readonly releasedConnections = new Set<string>();
@@ -91,6 +94,8 @@ export class RouterContext {
 	readonly connectionRoles = new ConnectionRoles();
 	/** senpi#6245: read once at host start; true only under the dated migration opt-out. */
 	readonly allowUnattached = readUnattachedOptOut(process.env);
+	/** Who may answer each run's prompts (senpi#7572); memory only. */
+	readonly answerers = new PromptAnswerers();
 
 	readonly finalizations = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 
@@ -112,6 +117,8 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
+	/** A conditional drain admits no further requests, including on already accepted connections. */
+	conditionalDrain = false;
 
 	handoffParks = 0;
 

@@ -65,6 +65,7 @@ import { EntryIdSet } from "./session-entry-id-set.ts";
 import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
 import { SessionDisposedError } from "./session-read-errors.ts";
+import { guardAsyncReads } from "./session-read-guard.ts";
 import {
 	BaseContentHash,
 	captureAndCloseFileIdentity,
@@ -119,7 +120,11 @@ import { isVirtualModel } from "./virtual-models.ts";
 export type { SessionListProgress } from "./session-discovery.ts";
 export { loadEntriesFromFile, loadEntriesFromFileAsync } from "./session-entry-file.ts";
 export type { SessionRecovery, SessionRecoveryCause } from "./session-write-recovery.ts";
-export { SessionDisposedError, SessionTranscriptUnreadableError } from "./session-read-errors.ts";
+export {
+	SessionDisposedError,
+	SessionReadNotAwaitedError,
+	SessionTranscriptUnreadableError,
+} from "./session-read-errors.ts";
 
 // Fork change: inlined UUIDv7 (upstream uses the `uuid` npm package). Keeps this
 // package self-contained so consumers don't need a transitive `uuid` install.
@@ -1225,6 +1230,11 @@ const SETUP_ENTRY_TYPES: ReadonlySet<FileEntry["type"]> = new Set([
 
 /** A `custom` entry is disposable when its writer marked it as startup bookkeeping (senpi#3263) or it is lifecycle bookkeeping. */
 function isDisposableEntry(entry: FileEntry): boolean {
+	// Even a session with no conversation may have acknowledged a peer's first delivery.
+	if (
+		entry.type === "custom" && entry.customType === "work-custody" &&
+		typeof entry.data === "object" && entry.data !== null && "external" in entry.data
+	) return false;
 	if (entry.type === "custom") return entry.startupBookkeeping === true || LIFECYCLE_ENTRY_TYPES.has(entry.customType);
 	return SETUP_ENTRY_TYPES.has(entry.type);
 }
@@ -3870,3 +3880,17 @@ export class SessionManager {
 		}
 	}
 }
+
+guardAsyncReads(SessionManager.prototype, [
+	"getLeafEntry",
+	"getEntry",
+	"getChildren",
+	"getBranch",
+	"getFullBranch",
+	"buildContextEntries",
+	"buildSessionProjection",
+	"buildSessionContext",
+	"getEntries",
+	"reduceHistory",
+	"getTree",
+]);

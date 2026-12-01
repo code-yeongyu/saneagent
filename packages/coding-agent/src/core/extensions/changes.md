@@ -1,3 +1,143 @@
+## 2026-12-01 - ctx.session.grants and the policySafe declaration (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.session?: ExtensionSessionFacts` with `grants: ReadonlySet<string> | undefined`; `SystemPromptHandlerOptions.policySafe` (base of `BeforeAgentStartHandlerOptions`, and the `model_select` registration options); `ExtensionContextActions.getSessionGrants`; `Extension.policySafeHandlers`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: records `{ policySafe: true }` registrations of `before_agent_start` and `model_select`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ctx.session` returns a fresh copy of the session's grants on every read; without `extensions.prompt`, `emitBeforeAgentStart` and `emitModelSelect` still run every handler but keep the `systemPrompt` / `message` only of policy-safe ones.
+
+### Why
+
+- Extensions that bind sessions or inject per-user context (memory, instructions) must see the session's policy, and extension prompt text must not reach a session whose policy withholds it.
+
+### Why an extension could not handle it
+
+- The extension context and the composition of handler results belong to the runner.
+
+### Expected merge conflict zones
+
+- LOW: `ExtensionContext` after `sessionEnv`, `BeforeAgentStartHandlerOptions`, the `model_select` overload, `Extension` after `previewSafeHandlers`; the `getSessionEnv` binding and getter in `runner.ts`; the head of `emitModelSelect` and the result branch of `emitBeforeAgentStart`.
+
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionAPI.registerSecretResolver`, optional `ExtensionContext.resolveSecretForFill` (also in `ExtensionRuntimeContext`), `ExtensionRuntimeState.secretResolvers`, `ExtensionActions.secretScrub`; re-exports of the secret-fill types.
+- `packages/coding-agent/src/core/extensions/loader.ts`: the runtime gets a `SecretResolvers`; `pi.registerSecretResolver` validates at once and stages the registration like providers, so an extension that fails to load leaves no resolver.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `bindCore` copies `secretScrub`; the context's `resolveSecretForFill` resolves through the runtime's resolvers into the session scrub.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- It is a new extension API surface: extensions register resolvers, and the eval extension resolves through `ctx`.
+
+### Expected merge conflict zones
+
+- MEDIUM: `types.ts` `ExtensionAPI` (after `registerDeviceMachine`), `ExtensionContext` (after `evalHandleHost`), `ExtensionRuntimeContext` pick list, `ExtensionRuntimeState` head, `ExtensionActions` head. LOW: `loader.ts` runtime literal head and `registerTool` neighbour; `runner.ts` runtime-context member list, `bindCore` head, `evalHandleHost` getter neighbour.
+
+## 2026-11-19 - session_stop: one stop for everything a session owns (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `session_stop` event (`SessionStopEvent { requestedBy: "user" | "agent", signal }`), its handler result `SessionStopResult { stopped, failed }` with `SessionStopItem` / `SessionStopFailedItem`, the per-owner `SessionStopOwnerReport` and `SessionStopReport { owners }`, the `pi.on("session_stop", ...)` overload, and the optional `ExtensionContext.stopSession(requestedBy)`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.emitSessionStop(requestedBy)` runs every `session_stop` handler through `runSessionStopHandlers` (new `session-stop-emit.ts`) under the `session_shutdown` handler budget and reports a handler that throws, answers something that is not a report (every item is checked, and a check that throws counts as not a report), or runs past the hard cap under `failed`; the extension context's `stopSession` calls it. `session_stop` is excluded from the generic `emit()`, so no caller can bypass the budget and the report.
+- `packages/coding-agent/src/core/extensions/index.ts`: re-exports the new `SessionStop*` types.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: places `session_stop` as `split`.
+
+### Why
+
+A user who said "do this, then stop" still had a goal continuing, persistent monitors that came back after a restart, and children running: stopping took `/goal clear`, `kill_bash` per watch and `/tasks` separately, and nothing removed a persistent monitor's restore record. One event every owner answers lets one command stop everything, with a report of what stopped and what could not.
+
+### Why an extension could not handle it
+
+The work lives in several extensions (goal, terminal, and outside packages such as a task engine); only the runner can reach every loaded extension's handlers and bound each one, and the context capability that starts the stop is created by the runner.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionMoveImportEvent` neighborhood, the `ExtensionEvent` union and the `on(...)` overload list in `types.ts`; the context object in `runner.ts` next to `registerRunBackgroundJob`; the type export list in `index.ts`.
+
+## 2026-11-30 - an extension can register a handler as an observable read (senpi#7107)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/rpc-context.ts`: `ExtensionRpcObserveScope` (`"device" | "session"`) and `ExtensionRpcHandleOptions` with `observe`.
+- `packages/coding-agent/src/core/extensions/types.ts`: `pi.rpc.handle(name, handler, options?)` takes those options; the `Extension` record gains `rpcObserveScopes`; the two new types are re-exported.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `handle` records the handler's observe scope beside the handler when `options.observe` is set.
+- `packages/coding-agent/src/core/extensions/rpc-request.ts`: `readObservableExtensionState` reaches only a handler registered with `observe` and calls it with no request context; `ObservableReadError` carries `unknown_observable_request` (also for a handler that is not observable) or `ambiguous_observable_request` (a `"session"`-scoped handler read without a named session).
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.readObservableState` and the `ObservableReadError` re-export.
+
+### Why
+
+- senpi#7107: a status client could read an extension's state only by attaching to a session, which resumes it and lets the host park it again. The read needs a handler the extension itself declares side-effect free.
+
+### Why an extension could not handle it
+
+- Which handlers a host-level read may reach, and that it never receives a request context, is decided by the extension runner, not by any one extension.
+
+### Expected merge conflict zones
+
+- LOW: the `rpc.handle` signature in `types.ts`; the `rpc.handle` body in `loader.ts`; `requestRpc` in `runner.ts`.
+
+## 2026-11-27 - `ExtensionUIContext.capabilities.answerer` (senpi#7593, senpi#7572)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: optional read-only `capabilities.answerer?: "present" | "absent"`; an RPC session reports `"absent"` while its run asked for a designated answerer and none is attached. Read it at ask time. Absent for every other UI, so an extension that never reads it behaves as before.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the prompt-wrapped UI context reads `capabilities` through instead of copying it once, so a change while the session runs reaches every extension.
+
+### Why
+
+- A prompt raised in a run nobody may answer would wait forever; the permission system needs to know at ask time that nobody can answer.
+
+### Why an extension could not handle it
+
+- Which connections are attached to a run is known only to the RPC host; the UI context is the one channel from host to extensions.
+
+### Expected merge conflict zones
+
+- LOW: the `capabilities` field of `ExtensionUIContext` (one optional member beside `secretInput`); `wrapUIPromptContext` in `runner.ts` (one getter after the spread).
+
+## 2026-11-30 - `pi.session` reserves and restores turn numbers (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `AdmitExternalMessageInput.start_turn_epoch`, admission kind `busy`, `SessionControlActions.reserveTurnsThrough(epoch)` and `restoreTurnEpoch(epoch)`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `pi.session.reserveTurnsThrough` and `pi.session.restoreTurnEpoch` forward to the bound session.
+
+### Why
+
+- oh-my-openagent#15871: the omo gateway, an extension, reserves turn ids for queued follow-ups and restores the session's issued ids after an engine restart.
+
+### Why an extension could not handle it
+
+- `pi.session` is the engine's own surface; the numbers live in the session's admission.
+
+### Expected merge conflict zones
+
+- LOW: the `session:` block of `loader.ts`'s API object.
+
+## 2026-11-30 - Retiring an extension generation delivers its session_shutdown first (senpi#7785)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.invalidate(message, shutdown?)` delivers `session_shutdown` (default `{ reason: "quit" }`) before it retires a generation that never had one dispatched. A host emission (`emitSessionShutdownEvent`, which every runtime dispose, replacement and reload path already does first) marks the generation, so it is never delivered twice. New `whenRetired()` settles once those handlers have settled or used up the `session_shutdown` handler budget; the runner then closes the handles its extension instances still hold (`reclaimRunnerHandles`, senpi#2292), as on the emitted path.
+- `packages/coding-agent/src/core/extensions/retirement-shutdown.ts` (new): starts each handler in order under the shutdown handler budget (`runBudgetedHandler`, with its `signal`) while its ctx is still live, because retirement is synchronous. A handler's synchronous part, where extensions stop their timers, listeners and watchers, runs before the generation goes stale. In its asynchronous remainder `StaleExtensionContextError` and `SessionDisposedError` are dropped (the session it served is gone); any other failure, and a handler past its budget, is reported as an extension error.
+
+### Why
+
+- A bare `AgentSession.dispose()` (an SDK host, an RPC host's own disposal, a test) retired the generation without `session_shutdown`, so every extension teardown kept there was skipped. The handoff-hint prompt-cache timer stayed armed for ~300 s per disposed session holding that session's extension context, then threw `StaleExtensionContextError` into unrelated work (senpi#7785). User extensions' timers and sockets were not reclaimed either.
+
+### Why an extension could not handle it
+
+- Extensions cannot observe a retirement they are never told about; the runner owns the generation's lifecycle.
+
+### Expected merge conflict zones
+
+- LOW: `invalidate()` and the `isSessionShutdown` line in `dispatchEmit` in `runner.ts`.
+
 ## 2026-11-29 - resources_discover may return a skill allow-list (senpi#7778)
 
 ### What changed

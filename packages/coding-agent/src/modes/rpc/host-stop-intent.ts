@@ -58,6 +58,8 @@ export interface HostStopIntent {
 	readonly reason: string;
 	readonly signal: string;
 	readonly at: string;
+	/** An owner's stop: the supervisor skips the stall wait (SIGTERM, then SIGKILL after the ordinary window; senpi#7811). */
+	readonly immediate?: true;
 }
 
 export async function writeStopIntent(
@@ -118,6 +120,7 @@ export function layeredSupervisorIntent(
 		reason: `${outer.reason} -> ${stop.reason}`,
 		signal: "SIGTERM",
 		at: stop.at,
+		...(outer.immediate === true ? { immediate: true } : {}),
 	};
 }
 
@@ -133,6 +136,7 @@ function parseStopIntent(raw: Record<string, unknown>): HostStopIntent | undefin
 		reason: raw.reason,
 		signal: typeof raw.signal === "string" ? raw.signal : "SIGTERM",
 		at: raw.at,
+		...(raw.immediate === true ? { immediate: true } : {}),
 	};
 }
 

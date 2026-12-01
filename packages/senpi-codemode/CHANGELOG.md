@@ -12,6 +12,127 @@
 
 ### Removed
 
+## [2026.12.1-4] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1-3] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping a JS cell retires its whole process tree on a loaded host: the stop's own process-table reads are no longer killed as the cell's children, which let a forked grandchild escape ([#7975](https://github.com/code-yeongyu/senpi/pull/7975))
+
+### Removed
+
+## [2026.12.1-2] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+- `eval_cells.stop_all` extension RPC: stops every detached cell and delivers each notice at the next turn instead of starting one ([#7867](https://github.com/code-yeongyu/senpi/pull/7867))
+- The JavaScript kernel installs the `omowright/secret-resolver/v1` hook, backed by the reserved `__secret_fill__` bridge call, so omowright's `fillSecret` resolves references through the session's registered resolvers ([#7950](https://github.com/code-yeongyu/senpi/pull/7950))
+
+### Changed
+
+### Fixed
+
+- `/stop all` and `stop_session` stop every detached eval cell (and the `agent()` fan-outs and workflow runs inside it) without waking the stopped session ([#7084](https://github.com/code-yeongyu/senpi/pull/7084))
+
+### Removed
+
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Eval kernels (js, py, rb, jl) and their children never inherit the names listed in `<BRAND>_ENGINE_ONLY_ENV`, and while such a list is set the JS kernel always runs in its own process, whatever `isolation.js` or `SENPI_CODEMODE_JS_ISOLATION` says ([#7901](https://github.com/code-yeongyu/senpi/pull/7901))
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- An idle Python eval kernel no longer keeps exited children of dropped `Popen` handles as zombies ([#7347](https://github.com/code-yeongyu/senpi/pull/7347))
+
+### Removed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-2] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- An idle JavaScript eval kernel gives its memory back after 30 minutes by default, but only when nothing a cell started (a server, a timer, a child process, a socket) is still alive in it. A kernel holding such work stays, state intact. `memory.idleParkMinutes: 0` turns this off ([#7773](https://github.com/code-yeongyu/senpi/pull/7773), part of [#7770](https://github.com/code-yeongyu/senpi/issues/7770))
+
+### Fixed
+
+### Removed
+
 ## [2026.11.29-4] - 2026-11-29
 
 ### Breaking Changes

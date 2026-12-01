@@ -1,6 +1,26 @@
 {
 	"version": 1,
 	"nodes": {
+		"senpi#7950": {
+			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/worker-secret-fill.js",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) hands the reference, the origin and the cell's signal to the session resolver and returns its answer",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) answers unavailable on a route without a resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses {\"origin\":\"https://a.example\"} without asking the resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses {\"ref\":\"test://code/1\",\"origin\":7} without asking the resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses null without asking the resolver"
+			],
+			"reason": "senpi#7950 (fixes #7945): the JS worker installs the omowright/secret-resolver/v1 hook at init, so the first kernel imports worker-secret-fill.js, a 10-line module that defines one non-enumerable global backed by the reserved __secret_fill__ bridge call. The five contract titles are the __secret_fill__ dispatch tests: the request and the cell's signal reach the session resolver, a route without one answers unavailable, and a malformed request is refused before the resolver is asked. No prompt cell, schema or existing measurement moves.",
+			"changes": []
+		},
+		"senpi#7084": {
+			"additions": [
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) stops every detached cell, reports it, and does not wake the stopped session",
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) reports a detached cell whose kernel refuses the interrupt under failed, with the reason",
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) answers nothing when no detached cell is running"
+			],
+			"reason": "senpi#7084 (oh-my-openagent#14390): codemode answers the new session_stop event by stopping every detached eval cell without queuing a completion notice. The three contract titles are the new tests that a stop ends and reports a detached cell without waking the session, that a cell whose kernel refuses the interrupt is reported under failed with the reason, and that a stop with nothing detached answers nothing."
+		},
 		"senpi#7536": {
 			"additions": [
 				"legacyContracts/test/config.test.ts/codemode settings uses statusTicker default true and reads false from the settings file",
@@ -7506,6 +7526,30 @@
 				"legacyContracts/test/js-kernel-retire-if-idle.test.ts/JavaScript kernel retireIfIdle (process isolation) Given a cell still running when the kernel is offered retirement then it declines without asking the runtime"
 			],
 			"reason": "senpi#7770: an idle JavaScript kernel is offered retirement and retires only when nothing a cell started is alive in it; unset memory.idleParkMinutes now parks JavaScript kernels after 30 idle minutes. New contracts: the IdleParkingKernel retire-offer cases, the session manager's default and explicit-zero cases, and the real worker and process kernel offers. The new kernel module kernels/js/retire-offer.js (the kernel side of an offer) enters the first-kernel import set through worker-core.js."
+		},
+		"senpi#7901": {
+			"additions": [
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels withholds the listed name and the list variable, keeps the rest, and leaves the engine's env alone",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels forces process isolation over a worker setting and a worker env flag",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels a worker-configured session runs JS cells in their own process, where no channel reads them",
+				"legacyContracts/test/engine-only-env.test.ts/engine-only environment names never reach eval kernels a Python cell cannot read them"
+			],
+			"reason": "senpi#7901: contract tests that eval kernels never inherit the launch-listed engine-only names (<BRAND>_ENGINE_ONLY_ENV) or the list itself: the runtime's inherited env withholds them while the engine keeps them, a worker-configured session runs its JS cells in their own process (an in-process kernel reads the engine's launch environment through /proc/self/environ), and a Python cell reads them unset. No prompt, schema, helper, invariant or import cell moves.",
+			"changes": []
+		},
+		"senpi#7986": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/tool/eval-cell-not-found.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/eval-cell-not-found.ts",
+				"legacyContracts/test/eval-detached-turn-job.test.ts/a detached cell as its turn's background job is recorded when it detaches, and its job's stop ends it without waking the session",
+				"legacyContracts/test/eval-detached-turn-job.test.ts/a detached cell as its turn's background job is released once the cell ended on its own, so no later stop names it",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels closes a running cell's view and ends its Chrome when the cell is stopped, keeping the kernel",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels closes a view whose launch was in flight when its cell was stopped",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels keeps a finished cell's view open when a later cell of the kernel is stopped",
+				"legacyContracts/test/js-kernel-webview-lifecycle.test.ts/Bun.WebView lifecycle across eval kernels ends a process-isolated kernel's stopped cell's Chrome, which runs under the kernel child"
+			],
+			"reason": "senpi#7986 (fixes #7984): a stopped cell closes the WebViews it opened and their Chrome exits once no other view uses it (worker kernels through the main-thread service, process kernels in the kernel child), and a detached cell is recorded as its turn's eval_cell run job so interrupt { background: \"stop\" } names it. eval-cell-not-found.ts is EvalCellNotFoundError and closestCellId moved verbatim out of detached-cell-manager.ts, so it enters the extension and first-kernel import sets through the same importers. New contracts: the turn-job record/stop/release cases and the real-Chrome stop, in-flight launch, finished-cell and process-kernel lifecycle cases. The existing timeout case keeps its title; it now asserts Chrome exits. No prompt, schema, helper or invariant cell moves.",
+			"changes": []
 		}
 	}
 }

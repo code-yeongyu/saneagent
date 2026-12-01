@@ -40,10 +40,13 @@ function run(file: string, args: readonly string[]): Promise<string> {
 	});
 }
 
-/** Bun-spawned Chrome = a direct child launched with `--remote-debugging-pipe`; one left after teardown is a leak. */
-export async function bunChromeChildren(): Promise<number[]> {
+/**
+ * Bun-spawned Chrome = a direct child of `parentPid` (this process, or a process-isolated kernel) launched with
+ * `--remote-debugging-pipe`; one left after teardown is a leak.
+ */
+export async function bunChromeChildren(parentPid = process.pid): Promise<number[]> {
 	if (process.platform === "win32") {
-		const script = `Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid}" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*--remote-debugging-pipe*' } | ForEach-Object { $_.ProcessId }`;
+		const script = `Get-CimInstance Win32_Process -Filter "ParentProcessId=${parentPid}" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*--remote-debugging-pipe*' } | ForEach-Object { $_.ProcessId }`;
 		const stdout = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
 		return stdout
 			.split(/\r?\n/u)
@@ -54,7 +57,7 @@ export async function bunChromeChildren(): Promise<number[]> {
 	const pids: number[] = [];
 	for (const line of stdout.split("\n")) {
 		const [pidText, ppidText, ...command] = line.trim().split(/\s+/u);
-		if (Number(ppidText) !== process.pid) continue;
+		if (Number(ppidText) !== parentPid) continue;
 		if (!command.join(" ").includes("--remote-debugging-pipe")) continue;
 		pids.push(Number(pidText));
 	}

@@ -83,8 +83,17 @@ const ACTIONS: Record<Exclude<ProviderFailureCategory, "unknown">, { reason: str
 	network: { reason: "the connection to the provider failed", action: "check connectivity" },
 };
 
+/**
+ * An `auth` failure rules out its provider for the rest of the fallback walk: every other model of that provider
+ * goes through the same credential (senpi#7832), and a request-level refusal of a key that served moments ago
+ * (senpi#2491) is no better. A fallback to another provider can still help.
+ */
+export function refusesProvider(message: AssistantMessage): boolean {
+	return sanitizeProviderDiagnostic(message.providerDiagnostic)?.category === "auth";
+}
+
 /** An `auth` failure on a credential that served a response moments before: the request was refused, not the key. */
-export function isRequestLevelRefusal(message: AssistantMessage): boolean {
+function isRequestLevelRefusal(message: AssistantMessage): boolean {
 	return (
 		message.credentialServedRecently === true &&
 		sanitizeProviderDiagnostic(message.providerDiagnostic)?.category === "auth"

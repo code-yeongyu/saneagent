@@ -172,12 +172,16 @@ async function stopChild(context: SupervisorShutdown, reason: string): Promise<v
 		termAttempted = true;
 		if (provenGone(context, await signalProvenChild(child, identity, "SIGTERM"))) return;
 		if (await waitForChildExit(child, CHILD_STOP_TIMEOUT_MS)) return;
-		const stallWaitMs = await waitOutStalledChild({
-			child,
-			generation,
-			signalledAt,
-			waitForExit: waitForChildExit,
-		});
+		// An owner's stop wants the turn ended: it does not wait out a stalled child (senpi#7811).
+		const stallWaitMs =
+			intent.immediate === true
+				? 0
+				: await waitOutStalledChild({
+						child,
+						generation,
+						signalledAt,
+						waitForExit: waitForChildExit,
+					});
 		if (childExited(child)) return;
 		if (stallWaitMs > 0) {
 			const escalated = { ...intent, reason: `${intent.reason}; escalated_after_stall_wait=${stallWaitMs}` };

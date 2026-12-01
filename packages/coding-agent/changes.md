@@ -1,3 +1,59 @@
+## 2026-11-16 - Document and prove conditional drain admission (senpi#6819)
+
+### What changed
+
+- RPC documentation specifies conditional drain JSON, exit codes, atomic admission, instance ownership, Windows authentication, positive exit evidence, and the fail-closed worker limitation.
+- The inbound sample generator and its generated method fixture include the new connection-local command; the delegation corpus checks its host-admin refusal.
+- Regression tests exercise real authenticated sockets, real session activity and bash, pending questions, in-flight requests and opens, attach and automatic-turn ordering, and the source CLI with its supervisor. CLI, generation, and shared test-quarantine sandboxes create their key directories with owner-only permissions on systems with a permissive umask.
+
+### Why
+
+- A successful conditional drain is irreversible. Refused work must remain admitted, and tests must distinguish feature failures from an unsafe fixture directory.
+
+### Why an extension could not handle it
+
+- These are host lifecycle and CLI process contracts, tested at their production boundaries.
+
+### Expected merge conflict zones
+
+- LOW: additive regression files, the CLI sandbox directory mode, and the named-drain documentation section.
+
+## 2026-11-30 - the path identity worker is an exported entry (senpi#7817)
+
+### What changed
+
+- `packages/coding-agent/package.json`: exports `./path-identity-worker` (`dist/bundle/path-identity-worker.js`), a main bundle entry built from the permission system's resolver worker.
+
+### Why
+
+- A binary that embeds this engine compiles the worker in as an explicit entry and names it in `SENPI_PATH_IDENTITY_WORKER_ENTRY`; without an exported subpath it could not resolve the worker, the worker failed to start, and path rules matched by spelling only.
+
+### Why an extension could not handle it
+
+- The package's export map is the engine's own manifest.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map of `packages/coding-agent/package.json`.
+
+## 2026-11-30 - Public host shutdown reason entry (senpi#7806)
+
+### What changed
+
+- `packages/coding-agent/package.json`: one more `exports` entry, a bundle entry with declarations and served to extensions from the running engine: `./host-shutdown-reason` (`hostShutdownReason`, `type HostShutdownReason`, `type HostShutdownKind`).
+
+### Why
+
+- oh-my-openagent's host exit record must name why the supervisor in its process ended a generation (idle, owner_gone, handoff, stop_request); every planned end otherwise reads as exit code 0 (senpi#7806).
+
+### Why an extension could not handle it
+
+- The package's export map is its public contract.
+
+### Expected merge conflict zones
+
+- LOW: the `exports` map in `package.json`, beside `./host-launch`.
+
 ## 2026-11-29 - Public CLI routing and host launch identity entries (senpi#7691 follow-up)
 
 ### What changed

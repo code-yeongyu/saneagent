@@ -104,7 +104,8 @@ export async function registerDirectMcpTools(
 			});
 		}
 		const cachedResources = entry.cachedCatalog?.resources ?? [];
-		if (cachedResources.length > 0) {
+		const cachedResourceTemplates = entry.cachedCatalog?.resourceTemplates ?? [];
+		if (cachedResources.length > 0 || cachedResourceTemplates.length > 0) {
 			resourceServers.push({
 				ensureFresh: entry.ensureFresh,
 				requestOrigin: entry.requestOrigin,
@@ -114,6 +115,7 @@ export async function registerDirectMcpTools(
 				outputGuard: config.settings.outputGuard,
 				requestTimeoutMs: server.config.requestTimeoutMs,
 				resources: cachedResources,
+				resourceTemplates: cachedResourceTemplates,
 				server: entry.name,
 			});
 		}

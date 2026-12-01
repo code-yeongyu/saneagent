@@ -1,3 +1,241 @@
+## 2026-12-01 - The CLI runtime factory restores a session's recorded persona (senpi#7979)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `createRuntime` takes the session's persona from `durableSessionPersona` (the file's record, else the opener's, recorded now) before it builds services, so `--session`, a switch and every host open build the runtime under it, and returns it as the result's `persona`.
+
+### Why
+
+- Every runtime is built here; a persona applied only from the opener's launch profile was lost by an open that named none (senpi#7979).
+
+### Why an extension could not handle it
+
+- The runtime's tool flags are fixed here before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the parameter list and first lines of `createRuntime`, and its return object.
+
+## 2026-12-01 - A session's grants narrow its own runtime (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the CLI runtime factory applies `launchProfile.persona.grants` last in the per-session resource-loader overlay (`grantedResourceLoaderOptions`, `core/session-grants.ts`) and passes the grants to `createAgentSessionFromServices`, so a policy-governed session reads no context file and lists no skill or prompt template its grants omit, whatever the host's own flags say.
+
+### Why
+
+- An embedding app opens untrusted-sender sessions on a shared host; their context must be decided per session by the opener's policy, not by the host process.
+
+### Why an extension could not handle it
+
+- Context files, skills and prompt templates are loaded by the resource loader before any extension of the session runs.
+
+### Expected merge conflict zones
+
+- LOW: the end of `resourceLoaderOptions` in `createServices` and the `createAgentSessionFromServices` call in the runtime factory.
+
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SECRET_RESOLVER_CODES`, `SecretResolverConflictError` and the secret-fill types.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- Extensions and the codemode package import these types from the public entry.
+
+### Expected merge conflict zones
+
+- LOW: the export block after `withCredentialProxy`.
+
+## 2026-12-01 - Export `SessionReadNotAwaitedError` (senpi#7942)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionReadNotAwaitedError` beside `SessionDisposedError` and `SessionTranscriptUnreadableError`.
+
+### Why
+
+- Extensions and hosts can recognise the named failure of a read used without `await` (senpi#7941).
+
+### Why an extension could not handle it
+
+- The error class is part of the package's public API.
+
+### Expected merge conflict zones
+
+- LOW: the `session-manager.ts` export list in `index.ts`.
+
+## 2026-12-01 - Export `HostChildRow` (senpi#7925)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: export the `HostChildRow` type beside `HostGenerationRow`.
+
+### Why
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: `host status` generation rows carry the new `host` field; embedders type it from the package.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: package type exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: the `HostGenerationRow` export lists.
+
+## 2026-11-25 - Launch checks, launch key and model listing shared with the engine functions (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the four checks run after argument parsing (rpc with `@file`, the `--fork`, `--rebind` and `--session-id` conflicts, the session id format) come from `src/cli/session-flag-refusal.ts` and print the same `Error:` line with exit 1. `--list-models` builds its services through `src/cli/model-listing.ts`. `auth check` runs `runAuthCheck` from `src/cli/auth-check.ts` and prints the same output with the same exit codes. A launch key delivered on the private descriptor `api-key` is read once at startup (`src/cli/launch-key.ts`) into the place `--api-key` lands; with no such descriptor nothing changes. `--help` or `--version` as the first token (the classifier's own predicate, `firstTokenMetaRequest`) is answered at the top of `main()`, before the auth commands and every action branch, so no later option can start or run anything first. `MainOptions.beforeActions` is called once main() is past those answers and about to reach its action branches; the binary passes nothing, and a caller that drives `main()` in process observes that point there.
+
+### Why
+
+- The omo SDK needs an importable launch and the gated inputs of the engine functions (oh-my-openagent#14943, slice E1a-s). The exported functions and the CLI must share one core per operation, and the security design (oh-my-openagent#14946) fixes a launch key's carrier as a readable handle on a private descriptor, never argv or environment.
+
+### Why an extension could not handle it
+
+- These are the CLI's own startup checks and built-in root commands, run before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the removed `validateForkFlags`, `validateRebindFlags` and `validateSessionIdFlags` and their call site; the `--list-models` block; the `auth check` branch of `runAuthCommand`; one block after argument diagnostics; imports.
+
+## 2026-11-25 - The entry refuses an unusable launch key before any hop (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`: calls `refuseUnusableLaunchKey()` (`src/cli/launch-key.ts`) once, for an invocation `classifyInvocation()` (`src/cli/invocation-class.ts`) says reads the table, after the kill-guard judge and before the re-exec under Bun and the isolated child. `src/cli-main.ts` makes the same call before any dispatch. When the private table offered the `api-key` channel a descriptor this process cannot adopt, it prints `Error: launch_key_unreadable: ...` and exits 78. Otherwise it does nothing, so every other start is unchanged.
+
+### Why
+
+- A hop forwards a refused descriptor as `null`, which the next process reads as "taken upstream, no key here", and that engine would start on another credential in silence. Only the process that refused the descriptor knows it was refused, so the refusal must happen there (review of senpi#7463, M1).
+
+### Why an extension could not handle it
+
+- It runs in the entry before any extension, runtime selection or engine import.
+
+### Expected merge conflict zones
+
+- LOW: one import and one call next to `dispatchKillGuardCommand`.
+
+## 2026-11-19 - Root exports for session_stop (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionStopEvent`, `SessionStopItem`, `SessionStopFailedItem`, `SessionStopResult`, `SessionStopOwnerReport` and `SessionStopReport` from the package root.
+
+### Why
+
+An extension package outside this repository answers `session_stop` with these shapes (the task engine cancels its children there).
+
+### Why an extension could not handle it
+
+The package root's export list is the public contract; an extension cannot add exports to it.
+
+### Expected merge conflict zones
+
+- LOW: the extension type export list in `index.ts`.
+
+## 2026-11-30 - Export `agentChildEnvironmentOf` (senpi#7901)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `agentChildEnvironmentOf` and `engineOnlyEnvActive` (from `core/engine-only-env.ts`) so `senpi-codemode` builds its kernel environments with the same filter, and forces process isolation while a list is set, through the public package API. `childEnvironmentOf` stays exported.
+
+### Why
+
+- One helper owns which names an agent-reachable child may inherit; the eval extension must not copy it.
+
+### Why an extension could not handle it
+
+- The public package API is the only way the eval extension reaches the helper.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts` (one export line beside `childEnvironmentOf`).
+
+## 2026-11-30 - `senpi mcp` shell subcommand (senpi#7858)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `senpi mcp ...` is routed to the MCP builtin's `runMcpCliProcess` after the schedule dispatch and exits with its code; the module is imported on demand.
+
+### Why
+
+- pi documents `pi mcp add|remove|list|login|logout`; agents and scripts need to add, check and sign in to servers without an interactive session.
+
+### Why an extension could not handle it
+
+- Extensions register flags and slash commands, not top-level CLI subcommands that run before argument parsing.
+
+### Expected merge conflict zones
+
+- LOW: the subcommand dispatch block in `main()` next to `dispatchScheduleCommand`.
+
+## 2026-11-30 - engine.models.list says which models a session can switch to (senpi#7891)
+
+### What changed
+
+- `packages/coding-agent/src/engine/models.ts`: `listModelsOf` takes the model registry (`modelRuntime` plus `getAvailable`) instead of the runtime alone; every `ListedModel` carries `available: boolean` (its provider has configured auth, the `ModelRegistry.getAvailable()` set), and `ModelsListInput.available: true` lists only those models. The `available` count of the listing is unchanged.
+- `packages/coding-agent/src/engine/exported-packages.ts`: `models.list` reads an optional boolean `available` and refuses any other type as `invalid_input`.
+- `packages/coding-agent/src/engine/default-runtime.ts`: the default listing passes the session services' model registry.
+- `packages/coding-agent/src/main.ts`: `--list-models` passes the services' model registry to the CLI renderer; its output is unchanged.
+
+### Why
+
+- omo's FAP `models` op lists the models a host can run through `engine.models.list`; a listing without availability named models `set_model` refuses, because `set_model` accepts only the registry's available set.
+
+### Why an extension could not handle it
+
+- The listing is the engine's exported function; an extension has no export to change, and availability is the registry's rule, which the listing must use rather than copy.
+
+### Expected merge conflict zones
+
+- LOW: `ModelsListInput`, `ListedModel` and `listModelsOf` in `engine/models.ts`; the `models.list` member in `engine/exported-packages.ts`; the `--list-models` branch in `main.ts`.
+
+## 2026-11-30 - the Bun launcher repair points at the installed package bin (senpi#7874)
+
+### What changed
+
+- `packages/coding-agent/src/bun-global-launcher.ts`: the post-install repair reads `bin[executable]` from the installed package and refuses a missing entrypoint.
+
+### Why
+
+- It hardcoded `dist/cli.js`, which the package does not ship, so a Bun global self-update left `senpi` unable to start.
+
+### Why an extension could not handle it
+
+- Self-update is the CLI's own install path.
+
+### Expected merge conflict zones
+
+- LOW: `createBunLauncherRepairCommand`.
+
+## 2026-11-22 - show_html_page reads images bounded and writes pages exclusively (senpi#7242)
+
+### What changed
+
+- `packages/coding-agent/src/extensions/html-render/images.ts`: every local image is read from its own file descriptor in bounded chunks, at most `MAX_IMAGE_BYTES + 1` bytes total, and refused as soon as the cap is exceeded; the stat-based pre-check and the unbounded whole-file read are gone. An unreadable path still lands in `missing`.
+- `packages/coding-agent/src/extensions/html-render/tool.ts`: the page file is written as `<safeTitle>-<Date.now base36>-<random hex>.html` with flag `wx`, retrying on `EEXIST`, so two same-title pages written in the same millisecond no longer overwrite each other.
+
+### Why
+
+- The size check and the read were separate steps, so an image that grew after its stat was read whole into memory before the cap refused it (senpi#2840); and the millisecond-resolution filename with a default overwrite flag let concurrent same-title calls replace each other's files.
+
+### Why an extension could not handle it
+
+- The image inlining and the page file write are this extension's own implementation; the fd-bounded read and the exclusive write are its internal file handling.
+
+### Expected merge conflict zones
+
+- LOW: `readImageWithinLimit` and the read loop in `images.ts`; `writePageExclusively` and the filename construction in `tool.ts`.
+
 ## 2026-11-29 - Revert: the agent dir is created with the umask's mode again (reverts senpi#7160, senpi#6560 reopens)
 
 ### What changed

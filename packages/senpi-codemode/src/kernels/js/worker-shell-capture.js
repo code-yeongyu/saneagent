@@ -1,6 +1,6 @@
 import { assertCellLive } from "./cell-run-context.js";
 import { groupSignalNotice, noticeChildProcessGroupSignals, shellCommandText, signalsProcessGroup } from "./group-signal-notice.js";
-import { createKillGuard, installKillGuardWrappers, renderShellTemplate } from "./worker-kill-guard.js";
+import { createKillGuard, installKillGuardWrappers, isEngineSpawn, renderShellTemplate } from "./worker-kill-guard.js";
 
 const SHELL_CONFIG_METHODS = ["env", "cwd", "nothrow", "throws"];
 const SHELL_READ_METHODS = ["text", "json", "lines", "arrayBuffer", "bytes", "blob"];
@@ -194,12 +194,15 @@ function judgeSpawn(guard, first) {
 
 function capturedSpawn(originalSpawn, options, pinEnv, guard) {
 	return (...args) => {
-		assertCellLive();
+		// The engine's own process-table reads (senpi#2881) are not the cell's: a released cell does not refuse them and
+		// they are never tracked as its children. The kill guard still judges them.
+		const engine = isEngineSpawn();
+		if (!engine) assertCellLive();
 		judgeSpawn(guard, args[0]);
 		const [first, second] = args;
 		// The pinned environment applies whether or not a cell is running: a spawn from a timer or callback after its cell
 		// settled would otherwise inherit the OS environ, which still holds withheld credentials (senpi#6820).
-		if (!options.isActive()) {
+		if (engine || !options.isActive()) {
 			if (!pinEnv) return originalSpawn(...args);
 			if (Array.isArray(first)) {
 				const spawnOptions = second ?? {};

@@ -93,6 +93,7 @@ export interface CreateAgentSessionFromServicesOptions {
 	promptSurface?: CreateAgentSessionOptions["promptSurface"];
 	browserEngine?: CreateAgentSessionOptions["browserEngine"];
 	sessionEnv?: CreateAgentSessionOptions["sessionEnv"];
+	grants?: CreateAgentSessionOptions["grants"];
 	toolRuntime?: CreateAgentSessionOptions["toolRuntime"];
 }
 
@@ -305,6 +306,7 @@ export async function createAgentSessionFromServices(
 		promptSurface: options.promptSurface,
 		browserEngine: options.browserEngine,
 		sessionEnv: options.sessionEnv,
+		grants: options.grants,
 		executionPipelineWitness: options.executionPipelineWitness,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});

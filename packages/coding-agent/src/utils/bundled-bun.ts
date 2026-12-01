@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { access, readdir, readFile, rm } from "node:fs/promises";
+import { access, chmod, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getAgentDir } from "../config.ts";
@@ -67,17 +67,22 @@ function shimKey(host: BundledBunHost): string {
 	return [host.execPath, trust.file, closure, trust.owner, trust.fallbackReason ?? "complete"].join("\0");
 }
 
-function writeIfChanged(path: string, content: string): void {
+/** The shims and their directory sit in the agent dir, which keeps its files private: owner only, whatever the umask. */
+const PRIVATE_DIR = 0o700;
+const PRIVATE_SHIM = 0o700;
+const PRIVATE_RECORD = 0o600;
+
+function writeIfChanged(path: string, content: string, mode: number): void {
 	let current: string | undefined;
 	try {
 		current = readFileSync(path, "utf8");
 	} catch {}
 	if (current !== content) {
 		const staged = `${path}.${process.pid}.tmp`;
-		writeFileSync(staged, content, { mode: 0o755 });
+		writeFileSync(staged, content, { mode });
 		renameSync(staged, path);
 	}
-	chmodSync(path, 0o755);
+	chmodSync(path, mode);
 }
 
 /** The generation file a shim directory was written for, so a later start can tell whether it is still in use. */
@@ -137,10 +142,12 @@ export async function sweepFinishedGenerations(root: string, keep: string): Prom
 function materialize(root: string, host: BundledBunHost): string | undefined {
 	const dir = join(root, createHash("sha256").update(shimKey(host)).digest("hex").slice(0, 16));
 	try {
-		mkdirSync(dir, { recursive: true });
-		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content);
+		mkdirSync(dir, { recursive: true, mode: PRIVATE_DIR });
+		// A directory an earlier version created world-readable is narrowed too, off the session path.
+		for (const created of [root, dir]) void chmod(created, PRIVATE_DIR).catch(() => undefined);
+		for (const [name, content] of shimFiles(host, dir)) writeIfChanged(join(dir, name), content, PRIVATE_SHIM);
 		if (host.trust !== undefined) {
-			writeIfChanged(join(dir, GENERATION_RECORD), host.trust.file);
+			writeIfChanged(join(dir, GENERATION_RECORD), host.trust.file, PRIVATE_RECORD);
 			void sweepFinishedGenerations(root, dir);
 		}
 		return dir;

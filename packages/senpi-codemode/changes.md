@@ -1,3 +1,110 @@
+## 2026-12-01 - A stop's process-table reads are no longer killed as the cell's own children (senpi#2881)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-kill-guard.js`: new `spawnAsEngine(fn)` / `isEngineSpawn()`, a synchronous depth counter marking a subprocess the engine starts for itself.
+- `packages/senpi-codemode/src/kernels/js/process-tree.js`, `packages/senpi-codemode/src/kernels/js/windows-tree-kill.js`: the `ps` lookups (and the Windows listing and `taskkill`) that retire a cell's tree start as engine spawns.
+- `packages/senpi-codemode/src/kernels/js/worker-shell-capture.js`: `capturedSpawn` never refuses an engine spawn from a released cell or tracks it as a cell child; the kill guard still judges it and the pinned environment still applies.
+
+### Why
+
+- A stop's `ps` lookups ran through the cell-capturing `Bun.spawn` while the cell was active, so they were recorded as its children, and the stop's own release killed them mid-read. On a loaded host both kill legs then read empty output, signalled only the tracked shell, and the shell's forked grandchild escaped to init (the main-run flake in `js-kernel-interrupt-bun` "whole tree is gone").
+
+### Why an extension could not handle it
+
+- The defect is inside the eval kernel's own worker runtime; nothing outside the kernel sees its retirement subprocesses.
+
+### Expected merge conflict zones
+
+- LOW: `capturedSpawn` in `worker-shell-capture.js` and the `ps()` helper in `process-tree.js`; fork-only files.
+
+## 2026-11-30 - A session stop ends every detached eval cell (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/senpi-codemode/src/index.ts`: answers `session_stop` by stopping every detached eval cell and reporting each as an `eval_cell` item named by its summary.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`: `stopAllDetached(reason, { notice })` (the client background stop's method) takes `notice`: `next-turn` (the background stop, unchanged), `wake` (`dispose()`, unchanged) or `none` (the session stop: a stopped cell queues no completion notice). Queued cells are dequeued first; `dispose()` now uses it.
+
+### Why
+
+- A detached cell is where `agent()` fan-outs and workflow runs live. Left running after `/stop all` it kept spawning children, and its cancellation notice (`triggerTurn: true`) would wake the session the user had just stopped.
+
+### Why an extension could not handle it
+
+- Only codemode owns its detached cells and their notification queue.
+
+### Expected merge conflict zones
+
+- LOW: the `CodemodeEvent` union and the `session_shutdown` handler in `index.ts`; `stopAllDetached()` and `dispose()` in `detached-cell-manager.ts`.
+
+## 2026-11-30 - Eval kernels never inherit engine-only names (senpi#7901)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: the kernels' inherited environment is `agentChildEnvironmentOf(process.env)` (JS worker and process kernels, py/rb/jl interpreters, the pip installer, the written-files git runner, JS environments).
+- `packages/senpi-codemode/src/kernels/session-env.ts`: `inheritedEnvironmentDelta` removes a name whose inherited value is `undefined` (a withheld name), not only an absent one, so a worker-thread kernel drops it from its `process.env` copy.
+- `packages/senpi-codemode/src/config/feature-settings.ts`: `JsIsolationHost` gains `engineOnlyEnv` (from `engineOnlyEnvActive()`), and `resolveJsIsolation` returns `process` whenever it is set, over the `isolation.js` setting and `SENPI_CODEMODE_JS_ISOLATION`.
+
+### Why
+
+- Model code in an eval cell could read variables meant for the engine's extensions only.
+- A worker or inline JS kernel runs inside the engine's process: whatever its `process.env` view, its cells read the engine's launch environment through `/proc/self/environ` (measured under Bun and Node on Linux), so while an engine-only list is set the JS kernel must be its own process.
+
+### Why an extension could not handle it
+
+- This is the eval extension's own spawn path.
+
+### Expected merge conflict zones
+
+- LOW: `packages/senpi-codemode/src/extension/runtime-factory.ts` (import and `inheritedEnv`), `packages/senpi-codemode/src/kernels/session-env.ts` (`removedEnv`), `packages/senpi-codemode/src/config/feature-settings.ts` (`JsIsolationHost`, the first line of `resolveJsIsolation`).
+
+## 2026-11-22 - An idle Python kernel reaps children whose Popen handle a cell dropped (senpi#7246)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: `main()` runs `subprocess._cleanup()` after each handled message and on a 1 s timed wait on the command queue.
+
+### Why
+
+- CPython collects a child whose `Popen` handle was dropped only when a later `Popen` starts, so an idle kernel kept it as a zombie that `kill(pid, 0)` liveness checks read as alive. The reaper waits only on dropped handles: retained handles and `os.fork`, `os.spawn*` or `pty.fork` children keep their exit status.
+
+### Why an extension could not handle it
+
+- The kernel's own main loop is the only place that runs between cells in the kernel process.
+
+### Expected merge conflict zones
+
+- LOW: the command-queue wait at the top of the loop in `main()` in `prelude.py`.
+
+## 2026-11-29 - An idle JavaScript kernel with nothing alive in it retires itself (senpi#7770)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/types.ts`: `EvalKernel.retireIfIdle?()`. True: the kernel ended itself because nothing was alive in it and is closed as after `close()`. False: something is alive, or a cell is running or queued; the kernel stays, state intact.
+- `packages/senpi-codemode/src/bridge/protocol.ts`: host-to-kernel `retire-offer` and kernel-to-host `retire-declined`.
+- `packages/senpi-codemode/src/kernels/js/retire-offer.js` (new) and `worker-core.js`: on `retire-offer` with no cell, tool call or kernel tool, the kernel asks its transport to stop holding the event loop open (`release()`) and arms an unref'd 200 ms timer. With nothing else alive the runtime ends the kernel first; otherwise the timer restores the transport and answers `retire-declined`. A message that arrives during the offer ends it first.
+- `packages/senpi-codemode/src/kernels/js/permission-runtime.js`: the worker transport's `release()` unrefs `parentPort` and keeps its listener.
+- `packages/senpi-codemode/src/kernels/js/process-control-channel.js` (new) and `process-entry.js`: on the private control fd the channel is read by its own thread instead of a stream on the fd, which cannot let go of the loop without being closed. `release()` unrefs that thread and the fd 1 output thread. Where fd 0 is the channel itself (no libc), the stream stays and an offer is always declined.
+- `packages/senpi-codemode/src/kernels/shared/subprocess-queue.ts`: ignores `retire-declined`, which only the JS kernel sends.
+- `packages/senpi-codemode/src/kernels/js/worker-slot.ts`: `offerRetire()` holds every host message back while an offer is open, sends them in order on a decline, and takes the worker's end during an offer as acceptance rather than a crash.
+- `packages/senpi-codemode/src/kernels/js/context-manager.ts`: `JavaScriptKernel.retireIfIdle()`; on acceptance the kernel closes as `close()` does.
+- `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`: a kernel with `retireIfIdle` is only offered retirement when its window elapses; a declined offer re-arms the window, and a cell submitted during an offer waits for the answer. `parkWhenIdle` takes the unset setting: a kernel with `retireIfIdle` gets a 30-minute window by default, any other kernel is left alone. `0` wraps nothing, and `N` wraps every kernel.
+- `packages/senpi-codemode/src/extension/session-manager.ts`: passes `memory.idleParkMinutes` through unset instead of reading unset as 0.
+- `packages/senpi-codemode/src/config/memory-settings.ts`: the setting's documented meaning.
+
+### Why
+
+- A session that ran one JavaScript cell kept its kernel (a worker thread of 7-15 MB, or a 19 MB process) for as long as the session stayed loaded. The opt-in `memory.idleParkMinutes` closed kernels blindly, ending servers, timers and children a cell left running, so it could not be the default (senpi#7770).
+- The runtime's own event loop is the one authority on whether anything is alive. `process.getActiveResourcesInfo()` is always empty on Bun, and a list of wrapped resource kinds would miss whatever it does not wrap.
+
+### Why an extension could not handle it
+
+- The kernel runtimes, their transports and the session's kernel ownership are the codemode extension itself.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/realm-census.json` (process-entry bindings); the control-channel block of `process-entry.js` (the token reader and the `transport` object), `onMessage` in `worker-core.js`, `#publish` and `postMessage` in `worker-slot.ts`, `#park` and `parkWhenIdle` in `idle-parking-kernel.ts`.
+
 ## 2026-11-29 - Every bridge route requires the session bearer token (senpi#7681)
 
 ### What changed

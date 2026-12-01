@@ -6,7 +6,7 @@
  * the engine's own entrypoint without its trust.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -196,5 +196,30 @@ describe("bundled bun shim of an adopted generation (Windows .cmd)", () => {
 		expect(text).not.toContain("omo.exe");
 		expect(text).toContain("trust-path-unrepresentable");
 		expect(text).toContain("exit /b 78");
+	});
+});
+
+// S22 (local Dori QA): the shims live inside the agent dir, which keeps every file owner-only. A loose umask must not
+// make them, the generation record or their directories readable by group or others, and a directory an older
+// version left at 0755 is narrowed on the next start.
+describe.skipIf(process.platform === "win32")("bundled bun shim file modes", () => {
+	it("writes owner-only shims, generation record and directories, whatever the umask", async () => {
+		const previous = process.umask(0o022);
+		try {
+			const h = host({ trust: serverMarker });
+			const root = h.shimRoots[0] ?? "";
+			mkdirSync(root, { recursive: true, mode: 0o755 });
+			chmodSync(root, 0o755);
+			const dir = bundledBunDir(h);
+			if (dir === undefined) throw new Error("no shim directory");
+			const mode = (path: string) => statSync(path).mode & 0o777;
+			expect(mode(dir)).toBe(0o700);
+			expect(mode(join(dir, "bun"))).toBe(0o700);
+			expect(mode(join(dir, "bunx"))).toBe(0o700);
+			expect(mode(join(dir, ".generation"))).toBe(0o600);
+			await expect.poll(() => mode(root)).toBe(0o700);
+		} finally {
+			process.umask(previous);
+		}
 	});
 });

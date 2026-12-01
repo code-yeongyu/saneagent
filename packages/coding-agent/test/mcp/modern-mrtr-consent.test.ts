@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { collectMrtrForm } from "../../src/core/extensions/builtin/mcp/modern/elicitation.ts";
-import { validateMrtrForm } from "../../src/core/extensions/builtin/mcp/modern/form-schema.ts";
+import { enums, validateMrtrForm } from "../../src/core/extensions/builtin/mcp/modern/form-schema.ts";
 import type { ExtensionUIContext } from "../../src/core/extensions/types.ts";
 
 function runElicitationForm(
@@ -162,5 +162,24 @@ describe("private MRTR consent", () => {
 		});
 		expect(result).toEqual({ action: "accept", content: { value: 3 } });
 		expect(input).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("legacy titled enum (D-52)", () => {
+	it("accepts enumNames of the same length and uses them as labels", () => {
+		const property = { type: "string", enum: ["a", "b"], enumNames: ["A", "B"] };
+		expect(validateMrtrForm({ type: "object", properties: { p: property } })).toBe(true);
+		expect(enums(property)).toEqual([
+			{ value: "a", label: "A" },
+			{ value: "b", label: "B" },
+		]);
+	});
+	it.each([["A"], ["A", "B", "C"], ["A", 2]])("rejects enumNames that do not pair with enum: %j", (...names) => {
+		expect(
+			validateMrtrForm({
+				type: "object",
+				properties: { p: { type: "string", enum: ["a", "b"], enumNames: names } },
+			}),
+		).toBe(false);
 	});
 });

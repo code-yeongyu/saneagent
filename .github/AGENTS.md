@@ -21,9 +21,11 @@ upstream.json  Accepted upstream baseline recorded by merges (read by scripts)
 |---|---|
 | CI parity for local checks | `workflows/ci.yml` (Node 24, `npm ci --ignore-scripts`, bun 1.4.4 pinned through `oven-sh/setup-bun` in the jobs that run bun, fan-in job named exactly `Check and test`) |
 | npm publish path | `workflows/publish-npm.yml` (the ONLY publisher; triggered after release tag) |
+| Roll back or move an npm dist-tag | `workflows/npm-dist-tag.yml` (`scripts/npm-dist-tag.mjs`; `latest` needs confirm, reason, main, admin/maintain; writes use the `NPM_TOKEN` secret) |
 | Binary/native builds | `workflows/build-binaries.yml`, `workflows/native-prebuilds.yml` |
 | PR changelog gate | `workflows/changelog-gate.yml` (drives `scripts/check-pr-changelog.mjs`) |
-| macOS/Windows coverage | Pull requests run Linux only; the `run-full-ci` label (`workflows/ci-full-label.yml`) is the one opt-in for the macOS/Windows legs. Main pushes, releases and dispatches always run them; `workflows/platform-red.yml` files one tracking issue when one fails on main, and the release refuses meanwhile (`scripts/ci-platform-red.mjs`, senpi#6834) |
+| macOS/Windows coverage | The CI event decides the set (`scripts/ci-platform-scope.mjs`): a pull request runs the light Linux checks; a push to `main`, a release call or a dispatch runs the full set with the macOS/Windows legs. No label changes it. A newer push replaces a main run still queued (senpi#7910), so a red run covers every commit since the last green one. |
+| Red `main` after a merge | `workflows/auto-revert.yml` (`scripts/auto-revert.mjs`): a failed `CI` push run on `main` opens one revert PR of the culprit merge (the only PR merge since the last green run, else the newest), comments on the original PR and auto-merges the revert when its CI is green. It never reverts a revert and never opens a second revert for the same merge. |
 | Merge agent procedure | `agent/README.md`, `agent/merge-driver.md`, `agent/skills/merge-upstream/` |
 | Release audit agent | `agent/release-driver.md`, `agent/skills/release-publish/` |
 | Changelog audit command | `agent/commands/cl.md` |

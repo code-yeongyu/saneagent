@@ -49,7 +49,13 @@ const SESSION_LIFECYCLE_EVENTS = ["session_start", "session_shutdown"] as const;
 
 type SessionLifecycleEvent = (typeof SESSION_LIFECYCLE_EVENTS)[number];
 
-type CodemodeEvent = SessionLifecycleEvent | "model_select" | "turn_start" | "tool_call_ready" | "tool_execution_end";
+type CodemodeEvent =
+	| SessionLifecycleEvent
+	| "session_stop"
+	| "model_select"
+	| "turn_start"
+	| "tool_call_ready"
+	| "tool_execution_end";
 
 export interface CodemodeExtensionAPI {
 	registerTool(tool: ReturnType<typeof createEvalTool>): void;
@@ -298,6 +304,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
 			onStatusChange: showDetachedCells(runtime.settings.statusTicker),
 			onWakeSourceState: emitWakeSourceState,
+			registerRunJob: (job) => ctx.registerRunBackgroundJob?.(job) ?? (() => {}),
 			...(options.now === undefined ? {} : { now: options.now }),
 		});
 		activeCells = cellManager;
@@ -312,6 +319,28 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 	pi.on("session_shutdown", async () => {
 		recovery.sessionEnded();
 		await dropRuntime();
+	});
+	// A full stop (oh-my-openagent#14390) ends every detached cell, so no background cell keeps spawning children or
+	// wakes the stopped session with its completion notice. The kernels stay: they hold state, not running work.
+	pi.on("session_stop", async () => {
+		const outcomes =
+			(await activeCells?.stopAllDetached("Session stopped; detached eval cell cancelled", { notice: "none" })) ??
+			[];
+		if (outcomes.length === 0) return undefined;
+		const item = ({ cellId, summary }: { cellId: string; summary?: string }) => ({
+			kind: "eval_cell",
+			id: cellId,
+			label: summary ?? cellId,
+		});
+		return {
+			stopped: outcomes.filter((outcome) => outcome.error === undefined).map(item),
+			failed: outcomes
+				.filter((outcome) => outcome.error !== undefined)
+				.map((outcome) => ({
+					...item(outcome),
+					reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+				})),
+		};
 	});
 	pi.on("model_select", async (event, ctx) => {
 		activeContext = ctx;

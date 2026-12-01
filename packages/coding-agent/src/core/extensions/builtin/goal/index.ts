@@ -24,10 +24,14 @@ import {
 import { GOAL_CONTINUATION_SCHEDULED_EVENT, MonitorAwareGoalContinuation } from "./monitor-continuation.ts";
 import { reengageGoalAfterReload } from "./reload-reengagement.ts";
 import { registerGoalFireNowRequest } from "./rpc-wait-surface.ts";
-import { queueGoalContinuation, readTrailingGoalContinuations } from "./session-start-continuation.ts";
+import {
+	queueGoalContinuation,
+	readTrailingGoalContinuations,
+	readTrailingProviderFailure,
+} from "./session-start-continuation.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 import { interruptedRunHeld, markStopPaused, markStopResumed, pausedByStop, stopHoldLive } from "./stop-pause.ts";
-import { accountGoalUsage, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
+import { accountGoalUsage, clearGoal, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
 import { GOAL_STORE_CHANGED_EVENT, isGoalStoreChangedEvent } from "./store-changed-event.ts";
 import { goalStoreRef as buildGoalStoreRef } from "./store-ref.ts";
 import { staleGoalTodoReminder, todoResultAddsOpenTasks } from "./todo-gate.ts";
@@ -128,6 +132,20 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			void queueGoalContinuationForCurrentSession(extensionApi, commandCtx, goal);
 		},
 		refreshGoalUi,
+	});
+
+	// A full stop (oh-my-openagent#14390) clears the goal rather than pausing it, and cancels any continuation already
+	// scheduled, so nothing resumes the work now or after a reopen. The armed continuation is cancelled before the first
+	// await: a continuation falling due during the store reads, or a handler cut off at its budget, must not resume work.
+	pi.on("session_stop", async (_event, ctx) => {
+		monitorContinuation.syncGoal(null);
+		const goal = await readGoal(goalStoreRef(ctx));
+		if (goal === null) return undefined;
+		await accountCurrentAgentTurn(ctx, "active");
+		await clearGoal(goalStoreRef(ctx));
+		clearAgentGoalAccounting();
+		refreshGoalUiBestEffort(ctx, null);
+		return { stopped: [{ kind: "goal", id: goal.id, label: goal.objective }], failed: [] };
 	});
 
 	const unsubscribeGoalStoreChanged =
@@ -260,7 +278,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					"info",
 				);
 			} else {
-				await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
+				// A run that ended on a provider error was waiting out its retry backoff, not cut by the restart: resume that
+				// wait, so the restart neither asks the provider again at once nor wakes every such session together (senpi#7449).
+				// Held engine turns ask nothing anyway; they keep the held wake the queue path records (senpi#3853).
+				const providerFailure =
+					(event.reason === "startup" || event.reason === "resume") && ctx.engineTurnsHeld?.() !== true
+						? readTrailingProviderFailure(await ctx.sessionManager.getBranch())
+						: undefined;
+				if (providerFailure !== undefined) {
+					monitorContinuation.resumeProviderRetryAfterRestart(ctx, goal, providerFailure);
+				} else {
+					await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
+				}
 			}
 		}
 	});

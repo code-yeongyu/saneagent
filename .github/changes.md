@@ -1,3 +1,85 @@
+## 2026-12-01 - PR CI green merges; a red main run auto-reverts the culprit merge (senpi#7969)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` classify step passes only the event; the header comments name `ci-pr.yml` as the pull request caller and `auto-revert.yml` as the red-main follow-up.
+- `.github/workflows/ci-pr.yml` (new): every pull request calls `ci.yml` from a job named `ci`, so the required `ci / Check and test` keeps its name. It replaces `ci-full-label.yml`.
+- `.github/workflows/auto-revert.yml` (new): on a failed `CI` push run on `main` runs `scripts/auto-revert.mjs` with `UPSTREAM_AUTOMATION_TOKEN`.
+- `.github/workflows/native-prebuilds.yml`: the `full_ci` `workflow_call` input is gone; a pull request classifies by its event only.
+- `.github/workflows/read-summary-binary-parity.yml`, `.github/workflows/session-worker-compile.yml`: no `workflow_call` trigger and no label input to the classifier.
+- `.github/workflows/publish-npm.yml`: the `ci_basis_receipt` and `ci_basis_head` inputs and the "Accept or refuse the CI-basis receipt" step are gone; the hotfix admission no longer reads them.
+- Deleted: `review-claims.yml`, `automation-branch-guard.yml`, `ci-full-label.yml`, `platform-red.yml`, `cancel-closed-pr-runs.yml`.
+
+### Why
+
+- The merge rule is now PR CI green -> merge, with the full suite on main after the merge and an automatic revert when it is red. The review-claim gate, the run-full-ci label, platform-red tracking, the CI-basis receipt and the closed-PR run canceller only gated or reported around that rule.
+
+### Why an extension could not handle it
+
+- These are repository CI and release workflows; no extension runs in them.
+
+### Expected merge conflict zones
+
+- LOW: the `on:` and header comments of `ci.yml`, the classify steps of the three platform workflows, the dispatch inputs and release job of `publish-npm.yml`.
+
+## 2026-12-01 - A release commit cut before senpi#7902 packages the way it shipped (senpi#7920)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: the Build binaries step runs only when the checked-out source commit has `scripts/copy-native-pty-prebuilds.mjs`; otherwise a second step runs that commit's own `./scripts/build-binaries.sh` without `--native-prebuilds` and says so in the run summary.
+- `.github/workflows/publish-npm.yml`: the same split for the "Stage PTY prebuilds into the pty package" step; without the script it runs the pre-senpi#7902 copy loop and writes one summary line.
+
+### Why
+
+- A publish-only release dispatched on main checks out the release commit; one cut before senpi#7902 has neither the staging script nor the flag, so the 2026.11.30-5 publish could not run.
+
+### Why an extension could not handle it
+
+- Release packaging runs in CI before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the Build binaries step of `.github/workflows/build-binaries.yml` and the PTY staging step of `.github/workflows/publish-npm.yml`.
+
+## 2026-11-30 - Build Binaries ships the CI-built native PTY prebuilds (senpi#7902)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: a new `native-prebuilds` job calls `native-prebuilds.yml` for the source ref; `build` waits for its `ready` output (as `publish-npm.yml` does), downloads the merged `native-prebuild-*` artifacts into the runner temp, and passes them to `./scripts/build-binaries.sh --native-prebuilds`.
+- `.github/workflows/publish-npm.yml`: the "Stage PTY prebuilds into the pty package" step runs `scripts/copy-native-pty-prebuilds.mjs` instead of its inline copy loop, so a missing required target fails at staging.
+
+### Why
+
+- The standalone archives copied the checked-in darwin-arm64 PTY addon while npm shipped the CI-built one, so an archive could carry an addon older than its Rust source.
+
+### Why an extension could not handle it
+
+- Release packaging runs in CI before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: `.github/workflows/build-binaries.yml` (head of `jobs`, the `build` job header and its Build binaries step).
+
+## 2026-11-30 - Emergency hotfix route on the Release workflow (senpi#7839)
+
+### What changed
+
+- `.github/workflows/publish-npm.yml`: new inputs `hotfix_prs`, `hotfix_base`, `hotfix_reason`, `hotfix_incident`. The preflight job's new step "Admit the hotfix dispatch" refuses a hotfix unless the actor and triggering actor hold admin or maintain, a reason and an incident issue URL are set, and `sha`, `ci_basis_receipt` and `force_tests` are empty; publish-only refuses hotfix inputs. Preflight passes the admitted base and picks to the release job, which installs a checksum-pinned gitleaks and runs `release.mjs` in hotfix mode.
+- `.github/workflows/ci.yml`: also runs on pushes of `hotfix/v*` branches, the full matrix of a published hotfix.
+- `.github/workflows/platform-red.yml`: new `hotfix-report` job files or comments on one issue per hotfix version when its branch run is red; main's platform-red issue is untouched.
+
+### Why
+
+- A release certifies main's tip: it refused while any macOS/Windows job was red on main and waited for full CI, so an urgent fix to a broken published release could wait hours. A hotfix ships a release users already run plus PRs main already merged, and runs the matrix after the publish.
+
+### Why an extension could not handle it
+
+- Release automation lives in the workflows; npm trusted publishing is bound to `publish-npm.yml`, so the route must be inputs on that file.
+
+### Expected merge conflict zones
+
+- LOW: the `on.push.branches` line of `ci.yml`; the input list and preflight steps of `publish-npm.yml`.
+
 ## 2026-11-29 - CI runs the Windows suites on two shared-setup runners (senpi#7728, part of #7700)
 
 ### What changed
