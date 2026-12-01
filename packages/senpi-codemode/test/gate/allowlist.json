@@ -1,6 +1,11 @@
 {
 	"version": 1,
 	"nodes": {
+		"senpi#7950": {
+			"additions": ["imports/firstKernel/packages/senpi-codemode/src/kernels/js/worker-secret-fill.js"],
+			"reason": "senpi#7950 (fixes #7945): the JS worker installs the omowright/secret-resolver/v1 hook at init, so the first kernel imports worker-secret-fill.js, a 10-line module that defines one non-enumerable global backed by the reserved __secret_fill__ bridge call. No prompt cell, schema or existing measurement moves.",
+			"changes": []
+		},
 		"senpi#7536": {
 			"additions": [
 				"legacyContracts/test/config.test.ts/codemode settings uses statusTicker default true and reads false from the settings file",
