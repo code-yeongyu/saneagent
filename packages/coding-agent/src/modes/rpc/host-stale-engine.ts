@@ -97,5 +97,10 @@ async function observedSessionCount(socket: string): Promise<number | undefined>
 	);
 	if (typeof reply !== "object" || reply === null) return undefined;
 	const sessions: unknown = Reflect.get(reply, "sessions");
-	return Array.isArray(sessions) ? sessions.length : undefined;
+	// A dormant row (senpi#7609) is a parked session the engine does not hold.
+	return Array.isArray(sessions)
+		? sessions.filter(
+				(row: unknown) => typeof row !== "object" || row === null || Reflect.get(row, "dormant") !== true,
+			).length
+		: undefined;
 }

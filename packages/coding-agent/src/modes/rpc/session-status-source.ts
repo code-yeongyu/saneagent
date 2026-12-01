@@ -11,6 +11,7 @@ import { sessionQuestionBridges } from "./connection-question-bridge.ts";
 import { sessionRowHold } from "./session-row-hold.ts";
 import { publishedSessionContext } from "./session-context-patch.ts";
 import type { RpcSessionEntry, RpcSessionRow } from "./session-registry-types.ts";
+import type { ParkedListing } from "./host-handover-parked.ts";
 import type { SessionStatusEntryView, SessionStatusRuntimeView } from "./session-status.ts";
 import type { SessionStatusSource } from "./session-status-stream.ts";
 
@@ -92,6 +93,16 @@ function entryView(entry: RpcSessionEntry): SessionStatusEntryView {
 		...(settled !== undefined ? { settled } : {}),
 		context: publishedSessionContext(entry.context, entry.contextOverlay),
 		openContext: entry.context,
+	};
+}
+
+/** The row fields the session file decides, as the park record keeps them for a dormant row (senpi#7609). */
+export function sessionFileFields(entry: RpcSessionEntry): ParkedListing {
+	const { name, archived } = entryView(entry);
+	return {
+		...(name !== undefined ? { name } : {}),
+		archived: archived === true,
+		...(settledOf(entry) ?? { settled: false }),
 	};
 }
 

@@ -73,6 +73,8 @@ export interface RpcSessionEntry {
 	retainOnDisconnect?: boolean;
 	/** The session path this host's handover-parked record entry is keyed by; it follows a transcript switch. */
 	recordedPath?: string;
+	/** The listing fields that record entry was last written with; a change rewrites it (senpi#7609). */
+	recordedListing?: string;
 	/** Timestamp of the last routed command / observed activity; drives idle eviction. */
 	lastCommandAt: number;
 	/**
@@ -197,6 +199,11 @@ export interface RpcSessionRow {
 	model?: { provider: string; id: string };
 	/** `none`: a memory-only session (senpi#7567), never the user's conversation; a session list leaves it out. */
 	persistence?: "none";
+	/**
+	 * senpi#7609: a retained session parked on this endpoint and not loaded. Its row has no memory, presence or
+	 * generation; a command that brings work (an attach, a prompt) loads it under this handle first, a read does not.
+	 */
+	dormant?: true;
 }
 
 export interface OpenRpcSession {
