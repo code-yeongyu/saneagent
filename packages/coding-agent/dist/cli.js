@@ -34,6 +34,8 @@ import { runtimeExecArgv } from "./utils/runtime-exec-argv.js";
 import { prepareRuntimeSnapshot } from "./runtime-snapshot/enter.js";
 import { handleBootstrapSelfUpdate } from "./self-update-bootstrap.js";
 import { preparePrivateFdSpawn, spawnWithPrivateFds } from "./private-fd-spawn.js";
+import { classifyInvocation } from "./cli/invocation-class.js";
+import { refuseUnusableLaunchKey } from "./cli/launch-key.js";
 import { HOST_STARTUP_EVENTS_ENV } from "./modes/rpc/host-identity-env.js";
 import { STARTUP_EVENT_FD } from "./modes/rpc/host-startup-wire.js";
 /**
@@ -123,6 +125,8 @@ function reexecUnderBunIfNeeded() {
 // The kill guard's runtime shims ask this executable to judge a signal (senpi#5349). Hidden and never in help; it
 // loads only the judge, so it answers before any runtime re-exec or engine import.
 await dispatchKillGuardCommand(process.argv.slice(2));
+if (classifyInvocation(process.argv.slice(2)) === "reads_table")
+    refuseUnusableLaunchKey();
 if (reexecUnderBunIfNeeded()) {
     process.exit();
 }

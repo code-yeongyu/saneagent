@@ -108,8 +108,8 @@ describe("one publisher per release tag (senpi#7469)", () => {
 		assert.equal(allowed.status, 0, allowed.output);
 	});
 
-	it("titles each run with the version and marks publish-only and dry runs, which the guard and the cleanup read", () => {
-		assert.match(workflow, /\nrun-name: Release \$\{\{ inputs\.version \|\| 'auto' \}\}\$\{\{ inputs\.publish-only && ' publish-only' \|\| '' \}\}\$\{\{ inputs\.dry_run && ' dry-run' \|\| '' \}\}/);
+	it("titles each run with the version and marks publish-only, hotfix and dry runs, which the guard, the cleanup and hotfix-release.mjs read", () => {
+		assert.match(workflow, /\nrun-name: Release \$\{\{ inputs\.version \|\| 'auto' \}\}\$\{\{ inputs\.publish-only && ' publish-only' \|\| '' \}\}\$\{\{ inputs\.hotfix_prs && ' hotfix' \|\| '' \}\}\$\{\{ inputs\.dry_run && ' dry-run' \|\| '' \}\}/);
 		const buildBinaries = readFileSync(new URL("../.github/workflows/build-binaries.yml", import.meta.url), "utf8");
 		assert.match(buildBinaries, /\nrun-name: Build Binaries \$\{\{ github\.event\.inputs\.tag \|\| github\.ref_name \}\}/);
 	});

@@ -6,117 +6,19 @@
  * session's tools are resolved exactly as in a daemon-opened session. Only the model is faked: it records the tools
  * each request offered and calls the tool the case names, which writes a marker file when it runs.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseArgs } from "../../../src/cli/args.ts";
-import { createCliRuntimeFactory } from "../../../src/main.ts";
 import { isHandoverParkedEntry } from "../../../src/modes/rpc/host-handover-parked.ts";
 import { parkedEntryFromProfile, parkedOpenCommand } from "../../../src/modes/rpc/host-handover-parked-open.ts";
-import type { RpcCommand } from "../../../src/modes/rpc/rpc-types.ts";
-import { SessionCommandRouter } from "../../../src/modes/rpc/session-command-router.ts";
-import { SessionEventWriter } from "../../../src/modes/rpc/session-event-writer.ts";
-import { RpcSessionRegistry } from "../../../src/modes/rpc/session-registry.ts";
-
-type WireRecord = Record<string, unknown> & { id?: string; type?: string; sessionId?: string };
+import { personaHost as openPersonaHost } from "./omo-13057-persona-host-support.ts";
 
 const disposers: Array<() => Promise<void>> = [];
 afterEach(async () => {
 	for (const dispose of disposers.splice(0).reverse()) await dispose();
 });
 
-async function personaHost(hostFlags: readonly string[] = []) {
-	const scratch = await mkdtemp(join(tmpdir(), "senpi-omo13057-"));
-	const cwd = join(scratch, "project");
-	const agentDir = join(scratch, "agent");
-	await mkdir(cwd);
-	await mkdir(agentDir);
-	const faux = fauxProvider({ api: "fauxpersona", provider: "fauxpersona" });
-	const model = faux.getModel();
-	const parsed = parseArgs([
-		"--mode",
-		"rpc",
-		"--multi-session",
-		"--no-skills",
-		"--no-context-files",
-		"--provider",
-		model.provider,
-		"--model",
-		model.id,
-		"--api-key",
-		"faux-key",
-		...hostFlags,
-	]);
-	const registry = new RpcSessionRegistry({
-		agentDir,
-		createRuntime: createCliRuntimeFactory(
-			{ parsed, cwd, agentDir, appMode: "rpc" },
-			{ extensionFactories: [(pi) => pi.registerProvider(faux.provider)] },
-		),
-		closeGraceMs: 1_000,
-	});
-	const records: WireRecord[] = [];
-	const idleWaiters = new Map<string, () => void>();
-	const observe = (line: string): void => {
-		const record = JSON.parse(line) as WireRecord;
-		records.push(record);
-		if (record.type === "agent_idle" && record.sessionId !== undefined) idleWaiters.get(record.sessionId)?.();
-	};
-	const writer = new SessionEventWriter(observe);
-	writer.registerConnection("client", { writeRaw: observe, waitForBackpressure: async () => {} });
-	const router = new SessionCommandRouter(registry, writer, { cwd });
-	let serial = 0;
-	const send = async (command: Record<string, unknown>): Promise<WireRecord | undefined> => {
-		const id = `req-${++serial}`;
-		const direct = await writer.withConnection("client", () => router.handle({ ...command, id } as RpcCommand));
-		await writer.flush();
-		return (direct as WireRecord | undefined) ?? records.find((record) => record.id === id);
-	};
-	disposers.push(async () => {
-		await router.dispose();
-		await rm(scratch, { recursive: true, force: true });
-	});
-	return {
-		cwd,
-		send,
-		async open(fields: Record<string, unknown> = {}): Promise<string> {
-			const opened = await send({ type: "open_session", cwd, ...fields });
-			const sessionId = (opened?.data as { sessionId?: string } | undefined)?.sessionId;
-			if (!sessionId) throw new Error(`open_session failed: ${JSON.stringify(opened)}`);
-			return sessionId;
-		},
-		session(sessionId: string) {
-			const session = registry.peek(sessionId)?.runtime?.session;
-			if (!session) throw new Error(`no live session ${sessionId}`);
-			return session;
-		},
-		/** One turn whose model calls `tool` with `args`; resolves with the tool names that request offered. */
-		async turn(sessionId: string, tool: string, args: Record<string, string>): Promise<readonly string[]> {
-			const firstCall = faux.getCallLog().length;
-			faux.setResponses([
-				fauxAssistantMessage([fauxToolCall(tool, args, { id: "call-1" })], { stopReason: "toolUse" }),
-				fauxAssistantMessage("done"),
-			]);
-			const idle = new Promise<void>((resolve, reject) => {
-				const timer = setTimeout(() => reject(new Error(`no agent_idle for ${sessionId} within 30s`)), 30_000);
-				idleWaiters.set(sessionId, () => {
-					clearTimeout(timer);
-					resolve();
-				});
-			});
-			const prompted = await send({ type: "prompt", sessionId, message: "go" });
-			if (prompted?.success === false) throw new Error(`prompt failed: ${String(prompted.error)}`);
-			await idle;
-			idleWaiters.delete(sessionId);
-			// The tools the model was offered on the turn's first request, as the provider received them.
-			const request = faux.getCallLog()[firstCall]?.context;
-			if (request === undefined) throw new Error("the turn sent no request");
-			return (request.tools ?? []).map((offeredTool) => offeredTool.name);
-		},
-	};
-}
+const personaHost = (hostFlags: readonly string[] = []) => openPersonaHost(disposers, { hostFlags });
 
 const marker = (cwd: string, name: string) => ({ path: join(cwd, name), content: "ran" });
 

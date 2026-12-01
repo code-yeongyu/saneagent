@@ -28,9 +28,55 @@ async function listen(socket: string, onConnection: (connection: Socket) => void
 	servers.push(server);
 }
 
-/** Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. */
-export function silentSocket(socket: string): Promise<void> {
-	return listen(socket, (connection) => held.push(connection));
+/** A connection a silent socket accepted, as its server sees it. */
+export interface SilentConnection {
+	/** Settles when the client hung up: its probe ended on its own budget. */
+	readonly hungUp: Promise<void>;
+	readonly open: () => boolean;
+}
+
+export interface SilentSocket {
+	/** The first connection, observed from the moment it was accepted. */
+	readonly accepted: Promise<SilentConnection>;
+	/** From now on the endpoint hangs up on every connection, the open ones and any later one, without a byte. */
+	readonly hangUp: () => void;
+}
+
+/**
+ * Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. `accepted` lets a
+ * test order one probe's hang-up against another's without reading a clock (senpi#7923); `hangUp` ends the
+ * silence so a caller holding a long budget returns.
+ */
+export async function silentSocket(socket: string): Promise<SilentSocket> {
+	const accepted = Promise.withResolvers<SilentConnection>();
+	const mine: Socket[] = [];
+	let hangingUp = false;
+	await listen(socket, (connection) => {
+		if (hangingUp) {
+			connection.destroy();
+			return;
+		}
+		held.push(connection);
+		mine.push(connection);
+		// Read and drop what the client sends: a socket nobody reads never sees its peer's FIN, so the hang-up below
+		// would only arrive when the fixture itself is torn down. Nothing is ever written back.
+		connection.resume();
+		let open = true;
+		const hungUp = new Promise<void>((settle) =>
+			connection.once("close", () => {
+				open = false;
+				settle();
+			}),
+		);
+		accepted.resolve({ hungUp, open: () => open });
+	});
+	return {
+		accepted: accepted.promise,
+		hangUp: () => {
+			hangingUp = true;
+			for (const connection of mine.splice(0)) connection.destroy();
+		},
+	};
 }
 
 export function answeringSocket(socket: string, instanceId: string): Promise<void> {

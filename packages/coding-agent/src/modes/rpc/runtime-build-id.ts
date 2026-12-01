@@ -23,13 +23,14 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isBunBinary } from "../../config.ts";
+import { getAgentDir, isBunBinary } from "../../config.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { BUILTIN_PATH_PREFIX } from "../../core/source-info.ts";
 import type { RpcLaunchProfileCore } from "./rpc-types.ts";
+import { openRuntimeDigestCache, type RuntimeDigestCache } from "./runtime-digest-cache.ts";
 
 /** Host capability: reports `runtimeBuildId` and runs the conditional idle handover. */
 export const RUNTIME_IDENTITY_HANDOVER_CAPABILITY = "runtime_identity_handover";
@@ -57,6 +58,8 @@ export interface RuntimeBuildIdInput {
 	readonly platform?: string;
 	readonly arch?: string;
 	readonly engine?: string;
+	/** Where file digests are remembered across starts; defaults to the agent dir's `rpc-host-daemon/runtime-digests.json`. */
+	readonly digestCachePath?: string;
 }
 
 /** A well-formed id, or undefined: anything else proves nothing. */
@@ -66,17 +69,21 @@ export function parseRuntimeBuildId(value: unknown): string | undefined {
 
 export async function computeRuntimeBuildId(input: RuntimeBuildIdInput): Promise<string> {
 	const source = input.source ?? loadedRuntimeSource();
-	const plugins = await Promise.all(input.profile.extensions.map((path) => extensionDigest(path)));
+	const cache = await openRuntimeDigestCache(
+		input.digestCachePath ?? join(getAgentDir(), "rpc-host-daemon", "runtime-digests.json"),
+	);
+	const plugins = await Promise.all(input.profile.extensions.map((path) => extensionDigest(path, cache)));
 	const manifest = {
 		schema: 1,
 		flavour: source.flavour,
 		platform: input.platform ?? process.platform,
 		arch: input.arch ?? process.arch,
 		engine: input.engine ?? engineBuildIdentity().text,
-		runtime: await treeDigest(source.root),
+		runtime: await treeDigest(source.root, cache),
 		plugins: plugins.sort(),
 		profile: { multi_session: input.profile.multi_session, session_runtime: input.profile.session_runtime },
 	};
+	await cache.save();
 	return `sha256:${sha256(JSON.stringify(manifest))}`;
 }
 
@@ -85,7 +92,7 @@ export async function computeRuntimeBuildId(input: RuntimeBuildIdInput): Promise
  * package root is the nearest ancestor holding a `package.json`, and the tree this module sits in
  * names the flavour: `dist/bundle` (the bundle), `dist` (the unbundled tree) or `src` (a checkout).
  */
-function loadedRuntimeSource(): RuntimeSource {
+export function loadedRuntimeSource(): RuntimeSource {
 	if (isBunBinary) return { flavour: "compiled", root: process.execPath };
 	const moduleDir = dirname(fileURLToPath(import.meta.url));
 	const packageRoot = nearestPackageRoot(moduleDir);
@@ -107,20 +114,17 @@ function nearestPackageRoot(start: string): string {
  * A `builtin:<name>` extension is code inside the runtime, already in its digest; the launch profile
  * resolves it against the cwd like a path, so only its name counts here.
  */
-function extensionDigest(path: string): Promise<string> {
+function extensionDigest(path: string, cache: RuntimeDigestCache): Promise<string> {
 	const name = basename(path);
-	return name.startsWith(BUILTIN_PATH_PREFIX) ? Promise.resolve(sha256(name)) : treeDigest(path);
+	return name.startsWith(BUILTIN_PATH_PREFIX) ? Promise.resolve(sha256(name)) : treeDigest(path, cache);
 }
 
-async function treeDigest(root: string): Promise<string> {
+async function treeDigest(root: string, cache: RuntimeDigestCache): Promise<string> {
 	const files: [string, string][] = [];
 	const top = await stat(root);
 	if (top.isFile()) files.push(["", root]);
 	else await collect(await realpath(root), "", files, new Set());
-	const digests = await mapLimited(files, READ_CONCURRENCY, async ([path, file]) => [
-		path,
-		sha256(await readFile(file)),
-	]);
+	const digests = await mapLimited(files, READ_CONCURRENCY, async ([path, file]) => [path, await cache.digest(file)]);
 	digests.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 	return sha256(JSON.stringify(digests));
 }

@@ -40,7 +40,9 @@ export default function nestedAgentsMd(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
-		if (disabled) return undefined;
+		// A session whose grants omit "context.files" reads no instruction file (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (disabled || (grants !== undefined && !grants.has("context.files"))) return undefined;
 		if (!isReadToolResult(event) || event.isError) return undefined;
 		const filePath = event.input.path;
 		if (typeof filePath !== "string" || filePath.length === 0) return undefined;

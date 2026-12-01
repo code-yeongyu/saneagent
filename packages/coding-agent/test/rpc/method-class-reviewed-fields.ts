@@ -14,6 +14,7 @@ export const REVIEWED_FIELDS = {
 	get_state: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_snapshot: { fields: ["admissionId", "id", "maxBytes", "observe", "sessionId", "tail", "type"] },
 	get_entries: { fields: ["admissionId", "before", "id", "limit", "maxBytes", "sessionId", "since", "tail", "type"] },
+	read_extension_state: { fields: ["admissionId", "data", "id", "name", "observe", "sessionId", "type"] },
 	get_messages: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_tree: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_fork_messages: { fields: ["admissionId", "id", "sessionId", "type"] },
@@ -33,6 +34,7 @@ export const REVIEWED_FIELDS = {
 	get_media: { fields: ["admissionId", "contentIndex", "id", "sessionId", "toolCallId", "type"] },
 	memory_report: { fields: ["admissionId", "id", "sessionId", "type"] },
 	"eval_cells.list": { fields: ["admissionId", "id", "sessionId", "type"] },
+	list_background: { fields: ["admissionId", "id", "sessionId", "type"] },
 	"eval_cells.peek": { fields: ["admissionId", "cellId", "id", "sessionId", "tailBytes", "type"] },
 	prompt: {
 		version: 1,
@@ -47,6 +49,7 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"sessionTitlePrompt",
 			"streamingBehavior",
@@ -68,6 +71,7 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"type",
 			"whenIdle",
@@ -85,15 +89,27 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"type",
 			"whenIdle",
 		],
 	},
 	abort: {
-		fields: ["admissionId", "awaitIdle", "clearQueue", "effectId", "graceMs", "id", "intent", "sessionId", "type"],
+		fields: [
+			"admissionId",
+			"awaitIdle",
+			"clearQueue",
+			"effectId",
+			"graceMs",
+			"id",
+			"intent",
+			"keepQueued",
+			"sessionId",
+			"type",
+		],
 	},
-	interrupt: { fields: ["admissionId", "background", "id", "intent", "sessionId", "turnId", "type"] },
+	interrupt: { fields: ["admissionId", "background", "id", "intent", "keepQueued", "sessionId", "turnId", "type"] },
 	abort_retry: { fields: ["admissionId", "id", "sessionId", "type"] },
 	abort_compaction: { fields: ["admissionId", "id", "sessionId", "type"] },
 	abort_branch_summary: { fields: ["admissionId", "id", "sessionId", "type"] },
@@ -186,6 +202,9 @@ export const REVIEWED_FIELDS = {
 	extension_ui_response: {
 		fields: [
 			"answerId",
+			// `answerKey` (senpi#7572) is the run's answer key: the router checks it and strips it before dispatch, so it only
+			// narrows who may answer; no path or process, class unchanged.
+			"answerKey",
 			"answers",
 			"cancelled",
 			"comment",
@@ -197,10 +216,11 @@ export const REVIEWED_FIELDS = {
 			"value",
 		],
 	},
-	extension_ui_progress: { fields: ["answers", "comment", "id", "sessionId", "type"] },
+	extension_ui_progress: { fields: ["answerKey", "answers", "comment", "id", "sessionId", "type"] },
 	new_session: { version: 1, fields: ["admissionId", "id", "parentSession", "sessionId", "type"] },
 	open_session: {
-		version: 2,
+		// `forkFrom` (omo#13031) reads another session's file on this host: rule version 3 moves it to device_admin.
+		version: 3,
 		fields: [
 			"admissionId",
 			"attended",
@@ -208,15 +228,20 @@ export const REVIEWED_FIELDS = {
 			"browserEngine",
 			"context",
 			"cwd",
+			// `designatedAnswerer` (senpi#7572) only chooses whether the run this open creates takes answers from its opener alone:
+			// no path, credential or process, class unchanged.
+			"designatedAnswerer",
 			"durableSessionId",
 			"env",
 			"expectedHostInstance",
+			"forkFrom",
 			"id",
 			"kind",
 			"modelId",
 			"permissionPreset",
 			// `persona` (omo#13057) is prompt text and tool names that only narrow the session this open creates (the caller
 			// could open it with every tool): no path, credential or process, class unchanged. Its text is never read as a file.
+			// Its `grants` (senpi#7944) only withhold context and capabilities from that session, so the class stays unchanged.
 			"persona",
 			// `persistence` (senpi#7567) only narrows what the open writes: `none` writes nothing. No path or credential, class unchanged.
 			"persistence",
@@ -267,6 +292,8 @@ export const REVIEWED_FIELDS = {
 	attach_session: {
 		fields: [
 			"admissionId",
+			// `answerKey` (senpi#7572): presenting the run's key makes the caller its answerer; class unchanged.
+			"answerKey",
 			"durableSessionId",
 			"expectedHostInstance",
 			"holder",

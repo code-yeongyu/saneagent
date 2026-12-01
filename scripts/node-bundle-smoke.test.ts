@@ -24,6 +24,7 @@ const PROGRAM_SUBPATHS = new Set([
 	"./valid-cwd",
 	"./private-fd-startup-release",
 	"./session-worker",
+	"./path-identity-worker",
 	"./kill-guard-command",
 	"./bun-runtime",
 	"./client",

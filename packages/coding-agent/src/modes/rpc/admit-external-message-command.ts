@@ -11,12 +11,27 @@
  * runs first, and an id the transcript already holds is answered `already_admitted` after a restart too.
  */
 import type { AgentSession } from "../../core/agent-session.ts";
+import type { ExternalAdmissionKind } from "../../core/extensions/session-control-types.ts";
 import { writtenDeliveryIds } from "../../core/delivery-ids.ts";
 import { MAX_HELD_PEER_DELIVERIES } from "../../core/engine-turn-hold-notices.ts";
+import { ExternalCustodyRefused } from "../../core/external-admission.ts";
+import {
+	type DeliveryAdmission,
+	deliveryUnder,
+	messageDigest,
+	noteDeliveryAdmitted,
+	writtenDeliveriesOf,
+	writtenPromptsOf,
+} from "./admission-id-book.ts";
 import type { ConnectionOrigin, InputTurnMark } from "../../core/turn-origin.ts";
-import type { RpcAdmitExternalMessageCommand, RpcAdmitExternalMessageReply } from "./admit-external-message-wire.ts";
+import type {
+	RpcAdmitExternalMessageAdmission,
+	RpcAdmitExternalMessageCommand,
+	RpcAdmitExternalMessageReply,
+} from "./admit-external-message-wire.ts";
 import { admitInputChain, type ChainRefusal } from "./chain-admission.ts";
 import type { RpcRemoteOrigin } from "./remote-origin.ts";
+import { ClientAdmissions } from "./client-admissions.ts";
 import { RPC_ERROR_SESSION_CLOSING } from "./rpc-error-types.ts";
 
 /** The connection a delivery arrived on, as the host knows it. */
@@ -44,6 +59,25 @@ function ledgerId(deliveryId: string, origin: RpcRemoteOrigin | undefined): stri
 	return origin === undefined
 		? `rpc:local/${deliveryId}`
 		: `device:${encodeURIComponent(origin.deviceId)}/${deliveryId}`;
+}
+
+/** What a later prompt under the delivery's id is told: an admission that took the delivery, in the prompt's words. */
+function firstAnswer(
+	kind: ExternalAdmissionKind,
+	epoch: number,
+	digest: string,
+	ledgerId: string,
+): DeliveryAdmission | undefined {
+	switch (kind) {
+		case "started":
+		case "steered":
+			return { digest, disposition: "started", turnId: String(epoch), ledgerId };
+		case "queued":
+		case "held":
+			return { digest, disposition: "queued", ledgerId };
+		default:
+			return undefined;
+	}
 }
 
 /** The turn a delivery opens: a steer joins the running turn; anything else counts as the connection's turn origin. */
@@ -78,15 +112,47 @@ export async function admitExternalMessage(
 		};
 	const id = ledgerId(command.deliveryId, origin);
 	// Read before the admission checks below, so they and the admit stay one synchronous step.
-	const written = (await session.sessionManager.reduceHistory(writtenDeliveryIds)).has(id);
+	const [writtenIds, writtenBook, writtenPrompts] = await Promise.all([
+		session.sessionManager.reduceHistory(writtenDeliveryIds),
+		writtenDeliveriesOf(session),
+		writtenPromptsOf(session),
+	]);
+	const written = writtenIds.has(id);
 	const admission = session.externalAdmission;
 	// A release or a graceful close ended admission (oh-my-openagent#14313): the sender keeps the delivery, typed.
 	if (admission.closed !== undefined)
 		return { ok: false, refusal: { message: admission.closed, errorCode: RPC_ERROR_SESSION_CLOSING } };
-	const answer = (kind: RpcAdmitExternalMessageReply["kind"], epoch: number): AdmitExternalMessageAnswer => ({
+	const answer = (kind: RpcAdmitExternalMessageAdmission["kind"], epoch: number): AdmitExternalMessageAnswer => ({
 		ok: true,
 		data: { kind, turnId: String(epoch) },
 	});
+	// One id space with prompts, across every origin (senpi#7479): the same message under an admitted id is that
+	// admission, a different one the conflict; either answer names the outcome and the id, nothing of the first message.
+	const digest = messageDigest(command.text);
+	const prior =
+		ClientAdmissions.admittedUnder(session, command.deliveryId) ??
+		writtenPrompts.get(command.deliveryId) ??
+		deliveryUnder(session, command.deliveryId, writtenBook);
+	if (prior !== undefined) {
+		const priorDigest = "digest" in prior ? prior.digest : prior.messageDigest;
+		if (priorDigest !== undefined && priorDigest !== digest)
+			return { ok: true, data: { kind: "id_conflict", deliveryId: command.deliveryId } };
+		// A duplicate known only from a reopened transcript has no turn on record: it answers without one (senpi#7479).
+		const fromTranscript = "written" in prior && prior.written === true;
+		const turnId = prior.turnId ?? (fromTranscript ? undefined : String(admission.turnEpoch));
+		// A delivery's resend still answers its own place while it waits (senpi#7590); a prompt's id has none.
+		const place = "ledgerId" in prior ? admission.position(prior.ledgerId) : undefined;
+		return {
+			ok: true,
+			data: {
+				kind: "already_admitted",
+				...(turnId === undefined ? {} : { turnId }),
+				...(place === undefined
+					? {}
+					: { queuePosition: place.queue_position, ...(place.hold && { hold: place.hold }) }),
+			},
+		};
+	}
 	// A resend of a written id, a held notice's included (senpi#7588), still answers its own place while it waits (senpi#7590).
 	if (written) {
 		const { queue_position, hold } = admission.position(id);
@@ -103,41 +169,58 @@ export async function admitExternalMessage(
 	const expected = command.expectedTurnId;
 	if (expected !== undefined && !CANONICAL_TURN_ID.test(expected)) return answer("turn_conflict", admission.turnEpoch);
 	const displayText = command.displayText ?? (origin === undefined ? undefined : command.text);
-	const result = admission.admit(
-		{
-			delivery_id: id,
-			text: command.text,
-			deliverAs: command.deliverAs,
-			...(command.sender === undefined ? {} : { sender: command.sender }),
-			...(displayText === undefined ? {} : { display_text: displayText }),
-			...(expected === undefined ? {} : { expected_turn_id: Number(expected) }),
-			...(command.whenIdle === undefined ? {} : { whenIdle: command.whenIdle }),
-		},
-		{
-			...(origin === undefined ? {} : { remoteOrigin: origin }),
-			...(chain.chainCount === undefined ? {} : { chainCount: chain.chainCount }),
-			turnMark: deliveryTurnMark(command, peer),
-		},
-	);
-	// Nothing was written past the cap, so the sender keeps the delivery (senpi#7588); the admission decides it for every
-	// entry point (senpi#7628), and the wire answers it as the refusal it has always been.
-	if (result.kind === "held_deliveries_full")
+	try {
+		const result = admission.admit(
+			{
+				delivery_id: id,
+				text: command.text,
+				deliverAs: command.deliverAs,
+				...(command.sender === undefined ? {} : { sender: command.sender }),
+				...(displayText === undefined ? {} : { display_text: displayText }),
+				...(expected === undefined ? {} : { expected_turn_id: Number(expected) }),
+				...(command.whenIdle === undefined ? {} : { whenIdle: command.whenIdle }),
+			},
+			{
+				...(origin === undefined ? {} : { remoteOrigin: origin }),
+				...(chain.chainCount === undefined ? {} : { chainCount: chain.chainCount }),
+				turnMark: deliveryTurnMark(command, peer),
+			},
+		);
+		// Nothing was written past the cap, so the sender keeps the delivery (senpi#7588); the admission decides it for every
+		// entry point (senpi#7628), and the wire answers it as the refusal it has always been.
+		if (result.kind === "held_deliveries_full")
+			return {
+				ok: false,
+				refusal: {
+					message: `${HELD_DELIVERIES_FULL}: the session already holds ${MAX_HELD_PEER_DELIVERIES} peer deliveries while paused; resume it first`,
+					errorCode: HELD_DELIVERIES_FULL,
+				},
+			};
+		const first = firstAnswer(result.kind, result.turn_epoch, digest, id);
+		if (first !== undefined) noteDeliveryAdmitted(session, command.deliveryId, first);
+		if (result.kind === "already_admitted")
+			return {
+				ok: true,
+				data: {
+					kind: "already_admitted",
+					turnId: String(result.turn_epoch),
+					...(result.queue_position !== undefined && { queuePosition: result.queue_position }),
+					...(result.hold && { hold: result.hold }),
+				},
+			};
 		return {
-			ok: false,
-			refusal: {
-				message: `${HELD_DELIVERIES_FULL}: the session already holds ${MAX_HELD_PEER_DELIVERIES} peer deliveries while paused; resume it first`,
-				errorCode: HELD_DELIVERIES_FULL,
+			ok: true,
+			data: {
+				kind: result.kind,
+				turnId: String(result.turn_epoch),
+				...(result.queue_position !== undefined && { queuePosition: result.queue_position }),
+				...(result.hold && { hold: result.hold }),
+				...(result.holds === undefined ? {} : { holds: [...result.holds] }),
+				...(result.engine_turn_cap === undefined ? {} : { engineTurnCap: result.engine_turn_cap }),
 			},
 		};
-	return {
-		ok: true,
-		data: {
-			kind: result.kind,
-			turnId: String(result.turn_epoch),
-			...(result.queue_position !== undefined && { queuePosition: result.queue_position }),
-			...(result.hold && { hold: result.hold }),
-			...(result.holds === undefined ? {} : { holds: [...result.holds] }),
-			...(result.engine_turn_cap === undefined ? {} : { engineTurnCap: result.engine_turn_cap }),
-		},
-	};
+	} catch (error) {
+		if (!(error instanceof ExternalCustodyRefused)) throw error;
+		return { ok: false, refusal: { message: error.message, errorCode: "delivery_not_persisted" } };
+	}
 }

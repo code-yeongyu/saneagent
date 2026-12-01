@@ -218,8 +218,8 @@ describe("default-branch cache scope writers", () => {
 
 	it("finds the workflows that run in the default-branch scope on outside input", () => {
 		const outside = files.filter((file) => outsideTriggers.test(readFileSync(join(workflowsDir, file), "utf8"))).sort();
-		// platform-red.yml (senpi#6834) checks out only its reporter script from the default branch and writes no cache.
-		assert.deepEqual(outside, ["issue-analysis.yml", "issue-triage-labels.yml", "platform-red.yml", "publish-model-catalog.yml", "remove-inprogress-on-close.yml", "review-claims.yml"], "a new outside-input workflow needs a review against the native prebuild cache before it joins this list");
+		// auto-revert.yml (senpi#7969) checks out main, runs only scripts/auto-revert.mjs from it and writes no cache.
+		assert.deepEqual(outside, ["auto-revert.yml", "issue-analysis.yml", "issue-triage-labels.yml", "publish-model-catalog.yml", "remove-inprogress-on-close.yml"], "a new outside-input workflow needs a review against the native prebuild cache before it joins this list");
 	});
 
 	it("never checks out a pull request head, and gates workflow_run to this repository's own pushes to main", () => {

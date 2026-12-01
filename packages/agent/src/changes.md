@@ -1,3 +1,35 @@
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` is removed; the read tool uses the exported `encodeBase64` of `execution/device-files.ts` (btoa over 32 KiB chunks). Both emit standard padded base64. (Landed in 4d521a6714 without its tracker entry; recorded here so the whole-tree audit passes.)
+
+### Why
+
+- Two encoders for the same output is duplicate code with two places to fix.
+
+### Why an extension could not handle it
+
+- The read tool's image encoding is part of the agent harness, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `image.ts` lost one function; an upstream change to that encoder would conflict there.
+
+## 2026-11-22 - Expose transport activity to Agent callers (#5018)
+
+### What changed
+- `packages/agent/src/agent.ts` adds `Agent.onTransportActivity(listener)` and forwards the loop's `onTransportActivity` (SSE pings, keep-alive comments of the active request) to its subscribers.
+
+### Why
+- `packages/agent/src/agent.ts` kept transport bytes inside the loop, so the session retry watchdog could not tell a provider that was alive but not yet streaming from a wedged one.
+
+### Why an extension could not handle it
+- Transport bytes are reported only through the loop config `packages/agent/src/agent.ts` builds; no event or extension hook carries them.
+
+### Expected merge conflict zones
+- `packages/agent/src/agent.ts`: the public fields block, the method next to `subscribe`, and the loop config object (`streamKeepAliveTimeoutMs` neighbourhood).
+
 ## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7729, part of senpi#7703)
 
 ### What changed

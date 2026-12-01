@@ -3,6 +3,7 @@
  * (senpi#7450), so a downstream registry enumerates them from the engine and not from a hand-kept list.
  */
 
+import { AUTH_COMMANDS } from "./metadata-auth.ts";
 import {
 	type EngineCommandMetadata,
 	flag,
@@ -15,16 +16,19 @@ import {
 	SETUP_FLAGS,
 	TRUST_FLAGS,
 } from "./metadata-flags.ts";
+import { LAUNCH_COMMANDS } from "./metadata-launch.ts";
 
-export {
-	type EngineCommandFlag,
-	type EngineCommandMetadata,
-	type EngineCommandPositional,
-	type EngineFlagMapping,
-	GATED_SLICE,
+export type {
+	EngineCommandFlag,
+	EngineCommandMetadata,
+	EngineCommandPositional,
+	EngineFlagFormat,
+	EngineFlagMapping,
 } from "./metadata-flags.ts";
 
 export const ENGINE_COMMANDS: readonly EngineCommandMetadata[] = [
+	...AUTH_COMMANDS,
+	...LAUNCH_COMMANDS,
 	{
 		call: "packages.install",
 		argv: ["install"],
@@ -149,7 +153,9 @@ export const ENGINE_COMMANDS: readonly EngineCommandMetadata[] = [
 			flag(["--drain"], false, input("drain", true)),
 			flag(["--instance"], true, input("instance")),
 			flag(["--wait-ms"], true, input("wait_ms")),
+			flag(["--if-idle"], false, input("if_idle", true)),
 			flag(["--force"], false, input("force", true)),
+			flag(["--immediate"], false, input("immediate", true)),
 			flag(["--expected-generation"], true, input("expected_generation")),
 		]),
 	},

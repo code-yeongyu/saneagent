@@ -21,10 +21,11 @@ export function printUsage() {
 		"                  Release --sha on the forced-suite matrix jobs' result files",
 		"                  (publish-npm.yml, force_tests): every one must have passed on",
 		"                  --sha, and HEAD must be --sha. Skips the suite and the CI wait.",
-		"  --ci-basis-receipt <id>",
-		"                  Skip the wait for the hosted \"Check and test\" run: the",
-		"                  release workflow accepted this CI-basis receipt for the",
-		"                  pinned --sha (publish-npm.yml, ci_basis_receipt). Needs --sha.",
+		"  --hotfix-base <tag> --hotfix-picks <pr>=<sha>[,...]",
+		"                  Hotfix (senpi#7839): release the published tag plus these merged",
+		"                  PRs' merge commits, with release tooling from HEAD; push only",
+		"                  hotfix/v<version> and the tag, never main. preflight resolves",
+		"                  the picks (publish-npm.yml hotfix_prs). Needs --version.",
 		"  --help, -h      Show this help and exit.",
 		"",
 		"Default flow: compute next version via scripts/calver.mjs, then release.",
@@ -45,9 +46,16 @@ export function parseArgs(argv) {
 		forceTests: false,
 		sha: null,
 		shardResults: null,
-		ciBasisReceipt: null,
+		hotfixBase: null,
+		hotfixPicks: null,
 	};
-	const valueOptions = { "--sha": "sha", "--version": "version", "--shard-results": "shardResults", "--ci-basis-receipt": "ciBasisReceipt" };
+	const valueOptions = {
+		"--sha": "sha",
+		"--version": "version",
+		"--shard-results": "shardResults",
+		"--hotfix-base": "hotfixBase",
+		"--hotfix-picks": "hotfixPicks",
+	};
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--help" || arg === "-h") {
@@ -68,14 +76,11 @@ export function parseArgs(argv) {
 		if (args.sha === null) fail("--shard-results needs --sha, the commit the forced-suite matrix jobs tested");
 		if (args.forceTests) fail("--shard-results and --force-tests exclude each other: the suite already ran in the matrix jobs");
 	}
-	if (args.ciBasisReceipt !== null) {
-		// senpi#6859: the workflow accepted the receipt for one pinned commit; it waives only that commit's hosted CI wait.
-		if (args.ciBasisReceipt.trim() === "" || args.ciBasisReceipt !== args.ciBasisReceipt.trim()) {
-			fail("--ci-basis-receipt is blank or has leading or trailing whitespace");
-		}
-		if (args.sha === null) fail("--ci-basis-receipt needs --sha, the pinned commit the receipt covers");
-		if (args.forceTests || args.shardResults !== null) {
-			fail("--ci-basis-receipt waives the hosted CI wait, which --force-tests and --shard-results releases do not have");
+	if ((args.hotfixBase === null) !== (args.hotfixPicks === null)) fail("--hotfix-base and --hotfix-picks go together");
+	if (args.hotfixBase !== null) {
+		if (args.version === null) fail("--hotfix-base needs --version, the version preflight fixed");
+		if (args.sha !== null || args.forceTests || args.shardResults !== null) {
+			fail("a hotfix release takes no --sha, --force-tests or --shard-results: its commit is the base tag plus the picks");
 		}
 	}
 	return args;

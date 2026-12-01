@@ -1,3 +1,23 @@
+## 2026-11-19 - A session stop kills every shell and monitor and empties the restore record (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/stop-all.ts` (new): `stopAllTerminalWork` tree-kills every terminal session and every monitor (command, file and rpc watches), drops each monitor's restore state dir and reports the monitors and the still-running background shells (an already exited shell is not reported); a state dir that cannot be removed is reported as failed (the monitor is still killed and not restored) without skipping the rest.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: answers `session_stop`: waits for a restore in flight, stops all terminal work, then records the manifest closed (the record a graceful close leaves), so a reopen restores nothing.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/kill-bash.ts`: `kill_bash { all: true }` uses the same kill path; its reported count is unchanged, and a monitor state dir it could not remove is named under it.
+
+### Why
+
+Persistent monitors came back after a restart even though the user had asked to stop; only a graceful close removed their restore record.
+
+### Why an extension could not handle it
+
+The terminal builtin owns the sessions, the monitors and the restore manifest.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerRestoreDigestRenderer` in `extension.ts`; the `input.all` branch in `kill-bash.ts`.
+
 ## 2026-11-29 - An actionable restore digest tells the model to report and wait (senpi#7690)
 
 ### What changed

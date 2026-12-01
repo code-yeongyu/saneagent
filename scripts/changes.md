@@ -1,3 +1,42 @@
+## 2026-11-30 - Standalone archives take the PTY addon from the CI artifact (senpi#7902)
+
+### What changed
+
+- `scripts/build-binaries.sh`: new `--native-prebuilds <dir>`. Each archive's `native/prebuilds/<host>/senpi_pty.<host>.node` is staged from that merged artifact root by `scripts/copy-native-pty-prebuilds.mjs`, which prints its sha256 and fails on a missing required target; after the archives are extracted, `--verify` checks the archive's addon equals the artifact's bytes. The checked-in `packages/pty/native/prebuilds` file is no longer read; without the flag the archive ships no PTY addon (pipe fallback).
+
+### Why
+
+- The checked-in darwin-arm64 binary decided what the darwin-arm64 archive shipped, independent of the commit's Rust source.
+
+### Why an extension could not handle it
+
+- The archive layout is produced by the release build script.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/build-binaries.sh` (option parsing, the PTY staging block, the archive extraction loop).
+
+## 2026-11-30 - Hotfix release mode in the release scripts (senpi#7839)
+
+### What changed
+
+- `scripts/release.mjs`, `scripts/release-cli-args.mjs`: `--hotfix-base <tag> --hotfix-picks <pr>=<sha>,...` builds the hotfix tree before stamping, skips main's branch, CI-evidence and platform checks, and pushes only `hotfix/v<version>` and the tag.
+- `scripts/release-preflight.mjs`: `--hotfix-prs`/`--hotfix-base` admit the hotfix (base published, each PR merged into main with its merge commit on main) and output `hotfix_base`/`hotfix_picks`.
+- `scripts/release-hotfix.mjs`, `scripts/release-hotfix-run.mjs`: admission, the base-tag-plus-picks tree with the release tooling taken from the dispatch commit, the gitleaks scan of the delta, the run record.
+- `scripts/hotfix-release.mjs`: the one command agents run; it checks locally and dispatches the workflow.
+
+### Why
+
+- See the `.github/changes.md` entry of senpi#7839.
+
+### Why an extension could not handle it
+
+- Release tooling, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the evidence and push section of `release.mjs` `main()`; `runPreflight` in `release-preflight.mjs`.
+
 ## 2026-11-29 - Packed and compiled checks for the global default extensions (senpi#7782)
 
 ### What changed

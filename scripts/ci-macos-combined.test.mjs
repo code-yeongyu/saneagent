@@ -45,7 +45,7 @@ function assertSuiteConditions(steps) {
 test("CI allocates one macOS runner while retaining the other matrix legs", () => {
 	assert.ok(combined);
 	assert.equal(combined["runs-on"], "macos-latest");
-	// Pull requests run it only with the run-full-ci label (senpi#6834, ci-platform-scope.test.mjs).
+	// Pull requests never run it; every push to main does (senpi#6834, senpi#7969, ci-platform-scope.test.mjs).
 	assert.equal(combined.if, "needs.platform-scope.outputs.full == 'true'");
 	assert.deepEqual(Object.keys(jobs).filter((name) =>
 		JSON.stringify(jobs[name]["runs-on"]).includes("macos") ||
@@ -123,7 +123,9 @@ test("suite conditions survive earlier failures but refuse failed installs, snap
 	]) {
 		const needs = Object.fromEntries(jobs["check-and-test"].needs.map((name) =>
 			[name, { result: name === "macos-combined" ? result : "success" }]));
-		const script = gate.run.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/, full);
+		const script = gate.run
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.full\s*\}\}/, full)
+			.replace(/\$\{\{\s*needs\.platform-scope\.outputs\.heavy\s*\}\}/, "true");
 		const run = spawnSync("bash", ["-c", script], {
 			cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 5000,
 			env: { ...process.env, NEEDS_JSON: JSON.stringify(needs) },

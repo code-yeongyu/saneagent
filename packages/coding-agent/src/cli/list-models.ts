@@ -4,7 +4,7 @@
 
 import chalk from "chalk";
 import { formatNoModelsAvailableMessage } from "../core/auth-guidance.ts";
-import type { ModelRuntime } from "../core/model-runtime.ts";
+import type { ModelRegistry } from "../core/model-registry.ts";
 import { listModelsOf } from "../engine/models.ts";
 
 /**
@@ -26,11 +26,11 @@ function formatTokenCount(count: number): string {
  * List available models, optionally filtered by search pattern
  */
 export async function listModels(
-	modelRuntime: ModelRuntime,
+	modelRegistry: ModelRegistry,
 	searchPattern?: string,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const { value: listing } = listModelsOf(modelRuntime, searchPattern ? { pattern: searchPattern } : {});
+	const { value: listing } = listModelsOf(modelRegistry, searchPattern ? { pattern: searchPattern } : {});
 	if (listing.loadError) {
 		console.error(chalk.yellow(`Warning: errors loading models.json:\n${listing.loadError}`));
 	}

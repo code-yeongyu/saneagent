@@ -165,16 +165,8 @@ Method source: openclaw test-audit skill.
 - `packages/ai` tests alias `@earendil-works/pi-telemetry` to telemetry source, so telemetry breakage fails AI tests. Node floors differ: packages require >=22.19.0, root and CI use Node 24.
 - `packages/tui` uses tabs in source and its own `node --test` runner — do not apply coding-agent test habits there. `packages/coding-agent/bin/senpi` is only a symlink to built output; launcher logic lives in `src/cli.ts` / `src/bun-runtime.ts`.
 
-## Review claim labels (merge-gating)
+## MERGE RULE
 
-Three PR labels drive the review workflow; automation lives in `.github/workflows/review-claims.yml`:
+PR CI green -> merge. A pull request runs the light CI set (`ci / Check and test`) plus the `Changelog gate`; once both are green it merges with a merge commit. Nothing else gates a merge: no review-claim label, no full-matrix label, no local test receipt, no merge train.
 
-- `will-review` — a reviewer claims the PR ("I will review this"). Applying it auto-requests the labeler as reviewer and BLOCKS merge via the required `Review claim gate` check.
-- `in-review` — the claimer is actively reviewing. Same merge-blocking + auto-reviewer-request effects.
-- `stale-review` — a claim sat 3+ days without the claimer's review; the sweep removes the claim labels and applies this one. A fresh claim clears it.
-
-Rules:
-- Apply `will-review` when you plan to review a PR; switch to `in-review` when you start.
-- NEVER merge a PR carrying `will-review` or `in-review`; the gate check enforces this.
-- Claim labels are removed automatically ONLY when the claimer (the person who applied the label) submits an approve or request-changes review. Do not remove someone else's claim label by hand.
-- If a PR shows `stale-review`, it needs a (new) reviewer: claim it.
+`main` runs the full suite (Linux heavy jobs plus the macOS/Windows legs) on every push after the merge. A red `main` run opens an automatic revert PR of the merge that turned it red (`.github/workflows/auto-revert.yml`, `scripts/auto-revert.mjs`), comments on the original PR, and auto-merges the revert once its own CI is green. To land the change again, fix it and open a new PR.

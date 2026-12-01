@@ -42,6 +42,7 @@ export const WIRE_STREAM_OPTION_KEYS = [
 	"samplingParams",
 	"serviceTier",
 	"sessionAffinityKey",
+	"sessionGrants",
 	"sessionId",
 	"streamKind",
 	"temperature",

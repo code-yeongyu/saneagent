@@ -1,45 +1,49 @@
-import type {
-	OAuthClientProvider,
-	OAuthDiscoveryState,
-	OAuthServerInfo,
-	auth as sdkAuth,
-} from "@modelcontextprotocol/sdk/client/auth.js";
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { loadMcpSdkAuth } from "../sdk.lazy.ts";
-import { isInvalidGrant, OAuthFlowError } from "./oauth-errors.ts";
+import {
+	boundedOAuthText,
+	describeOAuthError,
+	isInvalidGrant,
+	OAuthFlowError,
+	oauthErrorCode,
+} from "./oauth-errors.ts";
 import { oauthFetch } from "./oauth-fetch.ts";
 import { validatedAuthorizationServerIssuer } from "./oauth-issuer.ts";
 import type { McpOAuthProvider } from "./oauth-provider.ts";
 import { assertS256Supported } from "./oauth-refresh.ts";
+import type { McpAuthorizationFlow } from "./token-store.ts";
+import { selectMcpResource } from "./resource.ts";
+import { scopeUnion, selectAuthorizationScope } from "./scope.ts";
+import { discoverForSignIn, type SignInDiscoveryOptions } from "./sign-in-discovery.ts";
 
-export interface OAuthFlowOptions {
-	fetchFn?: FetchLike;
-	discover?: (serverUrl: string) => Promise<OAuthServerInfo>;
-}
+export type OAuthFlowOptions = SignInDiscoveryOptions;
 
 export interface BeginAuthResult {
 	status: "redirect" | "authorized";
 	authorizationUrl: URL | undefined;
 }
 
-// Pre-flight: discover the authorization server and REFUSE (typed) if it does
-// not advertise PKCE S256. Runs before any authorize redirect.
-async function assertAuthorizable(
-	provider: McpOAuthProvider,
-	options: OAuthFlowOptions = {},
-): Promise<OAuthServerInfo> {
-	const info = await discover(provider, options);
-	assertS256Supported(info.authorizationServerMetadata, provider.serverName);
-	return info;
-}
-
+// Pre-flight: discover the authorization server and REFUSE (typed) if it does not advertise PKCE S256, or if its
+// metadata names another resource. Runs before any authorize redirect.
 export async function beginAuthorization(
 	provider: McpOAuthProvider,
 	options: OAuthFlowOptions = {},
 ): Promise<BeginAuthResult> {
-	await assertAuthorizable(provider, options);
+	const { info, challenge } = await discoverForSignIn(provider, options);
+	assertS256Supported(info.authorizationServerMetadata, provider.serverName);
+	const stepUpScope = provider.challenges.stepUpScope();
+	const scope = selectAuthorizationScope({
+		stepUpScope,
+		grantedScope: provider.store.read()?.scope,
+		challengeScope: challenge?.scope,
+		configuredScopes: provider.scopes,
+		scopesSupported: info.resourceMetadata?.scopes_supported,
+		authorizationServerScopes: info.authorizationServerMetadata?.scopes_supported,
+		refreshTokenGrant: provider.clientMetadata.grant_types?.includes("refresh_token") === true,
+	});
 	const { auth } = await loadMcpSdkAuth();
-	const result = await auth(provider, { serverUrl: provider.serverUrl, fetchFn: oauthFetch(options.fetchFn) });
+	const run = () => auth(provider, { serverUrl: provider.serverUrl, scope, fetchFn: oauthFetch(options.fetchFn) });
+	const result = stepUpScope === undefined ? await run() : await provider.withoutStoredGrant(run);
 	return {
 		status: result === "AUTHORIZED" ? "authorized" : "redirect",
 		authorizationUrl: provider.lastAuthorizationUrl,
@@ -52,75 +56,76 @@ export async function completeAuthorization(
 	redirectInput: string,
 	options: OAuthFlowOptions = {},
 ): Promise<void> {
-	const { code, state, iss } = parseRedirect(redirectInput, provider);
-	if (!provider.consumeState(state)) {
-		throw new OAuthFlowError(
-			"state_mismatch",
-			`MCP server ${provider.serverName} authorization state did not match (possible CSRF or a stale/replayed link); restart with /mcp auth-start.`,
-			{ serverName: provider.serverName },
-		);
-	}
+	const { code, iss } = parseRedirect(redirectInput, provider);
 	await finishAuthorization(provider, code, options, iss);
 }
 
-// Exchange an already-validated authorization code (state was checked by the
-// loopback callback server). Uses the provider's stored PKCE verifier.
+// Exchange an already-validated authorization code (state was checked by the loopback callback server) with the
+// client, redirect URI, resource and PKCE verifier this flow authorized with. One token request: the SDK's auth()
+// retries a refused exchange with the same code and clears credentials on the way, hiding the server's answer.
 export async function finishAuthorization(
 	provider: McpOAuthProvider,
 	code: string,
 	options: OAuthFlowOptions = {},
 	iss?: string,
 ): Promise<void> {
-	assertAuthorizationResponseIssuer(provider, iss);
-	let result: Awaited<ReturnType<typeof sdkAuth>>;
-	const { auth } = await loadMcpSdkAuth();
+	const flow = assertAuthorizationResponseIssuer(provider, iss);
+	const serverName = provider.serverName;
+	const client = provider.clientInformation();
+	if (client === undefined || (flow.clientId !== undefined && client.client_id !== flow.clientId)) {
+		throw new OAuthFlowError(
+			"needs_auth",
+			`MCP server ${serverName} has no client registration for this sign-in; restart with /mcp auth-start ${serverName}.`,
+			{ serverName },
+		);
+	}
+	const issuer = flow.issuer;
+	const { fetchToken } = await loadMcpSdkAuth();
 	try {
-		result = await provider.withFreshAuthorization(() =>
-			auth(provider, {
-				serverUrl: provider.serverUrl,
+		await provider.withFreshAuthorization(async () => {
+			const tokens = await fetchToken(provider, flow.authorizationServerUrl, {
+				metadata: flow.authorizationServerMetadata,
+				// RFC 8707: the resource this flow authorized with, byte for byte (D-04).
+				resource: flow.resource,
 				authorizationCode: code,
 				fetchFn: oauthFetch(options.fetchFn),
-			}),
-		);
+			});
+			await provider.saveTokens({ ...tokens, issuer });
+		});
+		// The answer is redeemed: its verifier and flow record are spent.
+		await provider.invalidateCredentials("verifier");
 	} catch (error) {
 		if (isInvalidGrant(error) || isRejectedAuthorizationCode(error)) {
-			await provider.invalidateCredentials("tokens");
+			// A refused code is spent; a refused client cannot sign in again. Stored tokens are another grant's.
+			if (isRejectedClient(error)) await provider.invalidateCredentials("client");
 			await provider.invalidateCredentials("verifier");
 			throw new OAuthFlowError(
 				"expired_code",
-				`MCP server ${provider.serverName} authorization code was rejected or expired; restart with /mcp auth-start ${provider.serverName}.`,
-				{ cause: error, serverName: provider.serverName },
+				`MCP server ${serverName} authorization server refused the authorization code (${describeOAuthError(error)}); restart with /mcp auth-start ${serverName}.`,
+				{ cause: error, serverName },
 			);
 		}
 		throw error;
-	}
-	if (result !== "AUTHORIZED") {
-		throw new OAuthFlowError("needs_auth", `MCP server ${provider.serverName} did not complete authorization.`, {
-			serverName: provider.serverName,
-		});
 	}
 }
 
 // RFC 9207: an authorization response that names another authorization server, or that omits `iss`
 // although this server promises to send it, may have been injected by a mix-up attack; never exchange its code.
-function assertAuthorizationResponseIssuer(provider: McpOAuthProvider, iss: string | undefined): void {
-	const discovery = provider.discoveryState();
-	if (discovery === undefined) {
+// The expected issuer is the one this flow redirected to (D-22), never the store's discovery at answer time.
+export function assertAuthorizationResponseIssuer(
+	provider: McpOAuthProvider,
+	iss: string | undefined,
+): McpAuthorizationFlow {
+	const flow = provider.authorizationFlow();
+	if (flow === undefined) {
 		throw new OAuthFlowError(
 			"needs_auth",
-			`MCP server ${provider.serverName} has no trusted authorization discovery; restart with /mcp auth-start ${provider.serverName}.`,
+			`MCP server ${provider.serverName} has no record of the sign-in this answer belongs to; restart with /mcp auth-start ${provider.serverName}.`,
 			{ serverName: provider.serverName },
 		);
 	}
-	const metadata = discovery.authorizationServerMetadata;
-	const issuer = validatedAuthorizationServerIssuer(discovery, provider.serverName);
-	// The SDK keeps unknown metadata fields (loose schema) but does not type this RFC 9207 one.
-	const promised =
-		metadata !== undefined &&
-		"authorization_response_iss_parameter_supported" in metadata &&
-		metadata.authorization_response_iss_parameter_supported === true;
-	if (iss === undefined && !promised) return;
-	if (iss !== undefined && iss === issuer) return;
+	if (iss === undefined && !flow.issParameterSupported) return flow;
+	if (iss !== undefined && iss === flow.issuer) return flow;
 	throw new OAuthFlowError(
 		"needs_auth",
 		iss === undefined
@@ -134,7 +139,7 @@ export async function clientCredentialsGrant(
 	provider: McpOAuthProvider,
 	options: OAuthFlowOptions = {},
 ): Promise<void> {
-	const info = await discover(provider, options);
+	const { info } = await discoverForSignIn(provider, { ...options, probe: false });
 	const clientInformation = provider.clientInformation();
 	if (clientInformation === undefined) {
 		throw new OAuthFlowError(
@@ -145,7 +150,7 @@ export async function clientCredentialsGrant(
 			},
 		);
 	}
-	const requestedScope = provider.scopes?.join(" ");
+	const requestedScope = scopeUnion(provider.scopes, provider.challenges.stepUpScope());
 	// Explicit delegate: spreading the class instance would drop its getters.
 	const credentialsProvider: OAuthClientProvider = {
 		get redirectUrl() {
@@ -172,11 +177,11 @@ export async function clientCredentialsGrant(
 		},
 	};
 	const { fetchToken } = await loadMcpSdkAuth();
-	await provider.validateResourceURL(provider.serverUrl, provider.serverUrl);
+	const resource = await selectMcpResource(provider.serverUrl, info.resourceMetadata, provider.serverName);
 	await provider.withFreshAuthorization(async () => {
 		const tokens = await fetchToken(credentialsProvider, info.authorizationServerUrl, {
 			metadata: info.authorizationServerMetadata,
-			resource: new URL(provider.serverUrl),
+			resource,
 			fetchFn: oauthFetch(options.fetchFn),
 		});
 		await provider.saveTokens({ ...tokens, issuer: validatedAuthorizationServerIssuer(info, provider.serverName) });
@@ -187,30 +192,7 @@ export async function logout(provider: McpOAuthProvider): Promise<void> {
 	await provider.store.clear();
 }
 
-async function discover(provider: McpOAuthProvider, options: OAuthFlowOptions): Promise<OAuthServerInfo> {
-	const cached = provider.discoveryState();
-	if (cached !== undefined) return cached;
-	const { discoverOAuthServerInfo } = await loadMcpSdkAuth();
-	const info =
-		options.discover !== undefined
-			? await options.discover(provider.serverUrl)
-			: await discoverOAuthServerInfo(provider.serverUrl, { fetchFn: oauthFetch(options.fetchFn) });
-	await provider.saveDiscoveryState(toDiscoveryState(info));
-	return info;
-}
-
-function toDiscoveryState(info: OAuthServerInfo): OAuthDiscoveryState {
-	return {
-		authorizationServerUrl: info.authorizationServerUrl,
-		authorizationServerMetadata: info.authorizationServerMetadata,
-		resourceMetadata: info.resourceMetadata,
-	};
-}
-
-function parseRedirect(
-	input: string,
-	provider: McpOAuthProvider,
-): { code: string; state: string | undefined; iss: string | undefined } {
+function parseRedirect(input: string, provider: McpOAuthProvider): { code: string; iss: string | undefined } {
 	const serverName = provider.serverName;
 	let url: URL;
 	try {
@@ -222,11 +204,19 @@ function parseRedirect(
 			{ serverName },
 		);
 	}
-	assertAuthorizationResponseIssuer(provider, url.searchParams.get("iss") ?? undefined);
-	const error = url.searchParams.get("error");
-	if (error !== null) {
-		throw new OAuthFlowError("needs_auth", `MCP server ${serverName} authorization failed: ${error}`, { serverName });
+	// Spec 2026-07-28 security considerations: an answer with a missing or unknown state is discarded, and the pending
+	// state stays valid for the right answer.
+	if (!provider.consumeState(url.searchParams.get("state") ?? undefined)) {
+		throw new OAuthFlowError(
+			"state_mismatch",
+			`MCP server ${serverName} authorization state did not match (possible CSRF or a stale/replayed link); paste the redirect of the current sign-in, or restart with /mcp auth-start ${serverName}.`,
+			{ serverName },
+		);
 	}
+	const iss = url.searchParams.get("iss") ?? undefined;
+	assertAuthorizationResponseIssuer(provider, iss);
+	const error = url.searchParams.get("error");
+	if (error !== null) throw authorizationDenied(serverName, error, url.searchParams.get("error_description"));
 	const code = url.searchParams.get("code");
 	if (code === null || code.length === 0) {
 		throw new OAuthFlowError(
@@ -235,7 +225,23 @@ function parseRedirect(
 			{ serverName },
 		);
 	}
-	return { code, state: url.searchParams.get("state") ?? undefined, iss: url.searchParams.get("iss") ?? undefined };
+	return { code, iss };
+}
+
+/** RFC 6749 section 4.1.2.1: the authorization server refused the sign-in; its error and description are shown. */
+export function authorizationDenied(serverName: string, error: string, description: string | null): OAuthFlowError {
+	const code = boundedOAuthText(error);
+	const detail = description === null ? "" : boundedOAuthText(description);
+	return new OAuthFlowError(
+		"authorization_denied",
+		`MCP server ${serverName} sign-in was refused by its authorization server (${code}${detail.length === 0 ? "" : `: ${detail}`}).`,
+		{ serverName, oauthError: code, oauthErrorDescription: detail.length === 0 ? undefined : detail },
+	);
+}
+
+function isRejectedClient(error: unknown): boolean {
+	const code = oauthErrorCode(error);
+	return code === "invalid_client" || code === "unauthorized_client";
 }
 
 function isRejectedAuthorizationCode(error: unknown): boolean {
