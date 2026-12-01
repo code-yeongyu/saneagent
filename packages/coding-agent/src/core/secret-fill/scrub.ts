@@ -1,7 +1,7 @@
 /** What a scrubbed secret reads as in every output of the session. */
 export const FILLED_SECRET_MASK = "[secret]";
 /** A shorter value would blank unrelated text; the browser library masks its own reads of the filled field instead. */
-export const FILLED_SECRET_MIN_LENGTH = 4;
+const FILLED_SECRET_MIN_LENGTH = 4;
 
 function encodings(value: string): string[] {
 	const bytes = Buffer.from(value, "utf8");

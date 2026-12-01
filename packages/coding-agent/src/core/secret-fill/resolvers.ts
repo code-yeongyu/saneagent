@@ -34,7 +34,7 @@ export interface SecretFillRequest {
 export type SecretFillResolution = { ok: true; value: string } | { ok: false; code: SecretResolutionCode };
 
 /** How long a resolver may take before the fill is answered `unavailable`. */
-export const SECRET_RESOLVE_TIMEOUT_MS = 10_000;
+const SECRET_RESOLVE_TIMEOUT_MS = 10_000;
 
 export class SecretResolverConflictError extends Error {
 	readonly name = "SecretResolverConflictError";

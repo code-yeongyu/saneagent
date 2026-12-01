@@ -125,5 +125,5 @@ describe("a secret resolved for a fill is scrubbed from the whole session (senpi
 		expect(text).toContain('{\\"ok\\":false,\\"code\\":\\"not_found\\"}');
 		expect(text).toContain('{\\"ok\\":false,\\"code\\":\\"no_resolver\\"}');
 		expect(leaks(transcript(harness))).toEqual([]);
-	}, 60_000);
+	});
 });
