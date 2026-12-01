@@ -1,3 +1,39 @@
+## 2026-11-30 - Terminal control endpoint advertises stream_start_timeout_state (senpi#7889)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-commands.ts`: the terminal endpoint's `get_protocol_info` lists `stream_start_timeout_state`; its `get_state` already answers through `buildRpcSessionState`.
+
+### Why
+
+- The terminal is where `streamStartTimeoutMs` changes live (the HTTP idle timeout setting), so its clients need the same capability gate as host clients.
+
+### Why an extension could not handle it
+
+- The endpoint's capability list is built in core; extensions cannot extend it.
+
+### Expected merge conflict zones
+
+- LOW: the capability import and list in `session-control-commands.ts`.
+
+## 2026-11-30 - Control endpoint answers `busy` (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-input-commands.ts`: the new admission kind `busy` is answered as a refusal (nothing delivered, send again once idle).
+
+### Why
+
+- oh-my-openagent#15871 adds `busy` to the admission kinds; every switch over them answers it.
+
+### Why an extension could not handle it
+
+- The endpoint's input commands are part of the TUI host.
+
+### Expected merge conflict zones
+
+- LOW: the admission-kind switch.
+
 ## 2026-11-30 - Terminal control endpoint refuses input origin (senpi#7850)
 
 ### What changed

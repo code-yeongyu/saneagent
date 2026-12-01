@@ -12,6 +12,90 @@
 
 ### Removed
 
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+- `open_session` takes `forkFrom` (a durable id, or a session file path inside this host's session folder) and opens a fork of that session: a new session with its history, the source left untouched. A source the host cannot read is refused, `fork_source_not_local` or `fork_source_not_found`, and nothing is opened. Hosts advertise `open_session_fork` ([#7085](https://github.com/code-yeongyu/senpi/pull/7085))
+- `get_state` reports whether a session owns work and the live counts for its wake sources ([#7283](https://github.com/code-yeongyu/senpi/pull/7283)).
+- `get_protocol_info` on a multi-session host now includes `connectionId`, the asking connection's own id, so a client can recognise the `raisedBy` of questions it raised ([#7307](https://github.com/code-yeongyu/senpi/pull/7307)).
+- RPC: an opener can ask that only the run's designated answerer resolve its permission prompts and questions (`open_session.designatedAnswerer: true`, capability `prompt_answerer`); any other client's answer, including one from a program the run itself started, is refused with `prompt_answerer_required` and the prompt stays pending ([#7593](https://github.com/code-yeongyu/senpi/pull/7593))
+- MCP servers accept `protocol: "auto" | "legacy" | "2026-07-28"` to pin the protocol revision; `legacy` starts with `initialize`, as pi does ([#7857](https://github.com/code-yeongyu/senpi/pull/7857))
+- `senpi mcp add|remove|list|login|logout` manages MCP servers from a shell with pi's flags and exit codes; `list --json` exits 1 when an entry is invalid or a server does not connect ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- `/mcp login <server>` as another name for `/mcp auth <server>` ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- `mcp_list_resource_templates` lists the URI templates of connected MCP servers ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- MCP config reads pi's server keys (`timeout`, `description`, `type: "streamable-http"`, `oauth.scope`, `oauth.clientName`, `exposure: "deferred"`), and a project entry without `command`, `url` or `type` overrides the exposure fields of a global server ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- `read_extension_state`: an RPC client reads an extension's state without attaching to a session. It reaches only handlers registered with `pi.rpc.handle(name, handler, { observe: "device" | "session" })`, calls them with no request context, never loads or reopens a session, and counts as an observing read ([#7879](https://github.com/code-yeongyu/senpi/pull/7879))
+- RPC session state (`get_state`, `open_session.state`, `get_snapshot.state`, the terminal control endpoint) carries `streamStartTimeoutMs`, the provider stream-start timeout the session's next request runs with (`0` = off), advertised as capability `stream_start_timeout_state` ([#7889](https://github.com/code-yeongyu/senpi/pull/7889))
+- `OMO_ENGINE_ONLY_ENV` / `SENPI_ENGINE_ONLY_ENV`: a launch-provided, comma-separated list of environment names only the engine and its extensions may read; the bash tool, PTY bash, `!` commands, the tool child and eval kernels never inherit them or the list ([#7901](https://github.com/code-yeongyu/senpi/pull/7901))
+- RPC `account_remove` and `senpi host session remove-account` answer `next`: the account that takes over for the session (`{ name }`), `null` when none remains, absent when the provider's lane picks per request ([#7912](https://github.com/code-yeongyu/senpi/pull/7912))
+
+### Changed
+
+- MCP: the default request timeout is 60 seconds; tool calls that report progress keep running up to ten times that, and stdio servers get 2 seconds to exit after their input closes before senpi signals them ([#7856](https://github.com/code-yeongyu/senpi/pull/7856))
+- MCP servers see the application's name, title and package version as `clientInfo` instead of `senpi-mcp-client` `0.0.0` ([#7857](https://github.com/code-yeongyu/senpi/pull/7857))
+- An MCP connection remembers whether its server is legacy or 2026-07-28, so reconnects to a legacy server skip the discovery probe ([#7857](https://github.com/code-yeongyu/senpi/pull/7857))
+- One unknown key or invalid MCP server entry no longer disables the whole config file: unknown keys are ignored with a diagnostic and only the bad entry is listed as invalid ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- MCP config refuses only a whole `env` or `headers` value starting with `!`; `$(` and `!` elsewhere are passed as written ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+- `host ensure` names each startup phase and each step of 1 s or more on stderr as it completes, so a start its caller ends early still shows how far it got ([#7898](https://github.com/code-yeongyu/senpi/pull/7898))
+
+### Fixed
+
+- A socket host started from one install of a build is replaced by another install of the same build once its own install is removed (`host ensure`, or an idle handover at its next idle point); while it is present the host keeps serving, so two live installs never hand it back and forth. `host handoff --when idle` reports an `already_current` refusal instead of `handover_completed` when nothing moved, and `host status` shows `binaryPath` and `installPresent` ([#7088](https://github.com/code-yeongyu/senpi/pull/7088))
+- A host restart no longer re-runs sessions whose last turn ended on a provider error such as a 429 rate limit; those sessions stay paused with the reason `ended_on_provider_error` until resumed ([#7454](https://github.com/code-yeongyu/senpi/pull/7454)).
+- A goal whose last turn ended on a provider error no longer asks the provider again as soon as its session reopens after a restart; it waits out the remaining retry backoff, and sessions that failed together wake at different times ([#7454](https://github.com/code-yeongyu/senpi/pull/7454)).
+- MCP: a tool call that timed out is no longer sent to the server a second time ([#7856](https://github.com/code-yeongyu/senpi/pull/7856))
+- MCP: transient HTTP failures (connection refused, 408, 429, 503) are retried where the request cannot have run, and an HTTP server's notification stream is reopened after a short outage ([#7856](https://github.com/code-yeongyu/senpi/pull/7856))
+- MCP: a slow or busy legacy server no longer loses its running call to an unanswered health ping ([#7856](https://github.com/code-yeongyu/senpi/pull/7856))
+- MCP: on Windows, disconnecting a stdio server ends its whole process tree ([#7856](https://github.com/code-yeongyu/senpi/pull/7856))
+- A legacy stdio MCP server that stops answering after the discovery probe is restarted once without the probe instead of timing out ([#7857](https://github.com/code-yeongyu/senpi/pull/7857))
+- An MCP config entry with `type: "sse"`, a non-loopback `oauth.callbackUrl`, a cleartext non-loopback `oauth.authServerMetadataUrl`, or a literal `oauth.clientSecret` in a project config is listed as invalid with the reason instead of failing the whole file or the sign-in ([#7857](https://github.com/code-yeongyu/senpi/pull/7857))
+- MCP resource templates were never collected into the server catalog ([#7858](https://github.com/code-yeongyu/senpi/pull/7858))
+
+### Removed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+- `host stop --drain --instance <id> --if-idle` atomically refuses busy or attached generations before draining, with optional `--wait-ms` exit evidence ([#6819](https://github.com/code-yeongyu/senpi/issues/6819)).
+- MCP URL-mode elicitation in both protocol eras: the URL opens in the browser only after the user chooses Open ([#7854](https://github.com/code-yeongyu/senpi/pull/7854))
+- MCP servers accept `oauth.clientSecret` (reference object recommended), `oauth.clientRegistration` (`auto`, `cimd`, `dcr`) and a per-server loopback `oauth.callbackUrl` ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- MCP servers accept `oauth.authServerMetadataUrl`, an authorization server metadata document used instead of discovery for servers whose discovery is missing or broken; changing or removing it requires a new sign-in ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- MCP OAuth adds `offline_access` to the requested scope where the authorization server offers it, so OpenID Connect style servers issue refresh tokens ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- Gateway follow-ups can start at a reserved turn number (`start_turn_epoch`), other runs skip reserved numbers (`pi.session.reserveTurnsThrough`), and a restarted engine never reissues a turn number (`pi.session.restoreTurnEpoch`) ([#7890](https://github.com/code-yeongyu/senpi/pull/7890))
+- `engine.models.list` marks each model `available` when its provider has configured auth and lists only those with `available: true`, so a caller can list exactly the models a session can switch to ([#7891](https://github.com/code-yeongyu/senpi/pull/7891))
+- `senpi host session accounts <ref>` lists a session's connected provider accounts (never a credential), `senpi host session remove-account <ref> <provider> <name>` removes one, and `senpi host session logout <ref> <provider> [--slot <id>] [--expected-login <id>]` signs a provider out; engine refusals exit 3 with their code ([#7900](https://github.com/code-yeongyu/senpi/pull/7900))
+- RPC `account_remove` refusals carry `errorCode` `account_not_found`, `env_account` or `linked_signin` ([#7900](https://github.com/code-yeongyu/senpi/pull/7900))
+
+### Changed
+
+### Fixed
+
+- A compact `open_session` that is cancelled while it runs no longer gets a second response when ending its route fails ([#6573](https://github.com/code-yeongyu/senpi/pull/6573)).
+- A compact `open_session`, `subscribe_sessions` or `reset_stream` sent while the connection is recovering from an overflow no longer goes unanswered ([#6596](https://github.com/code-yeongyu/senpi/pull/6596)).
+- Worker sessions acknowledge a refused grant answer with its own frame ID, as in-process sessions do ([#7290](https://github.com/code-yeongyu/senpi/pull/7290)).
+- `release_session` without `interrupt` no longer ends a live background job: it refuses with the job's wake source named; with `interrupt` the answer names what was ended ([#7332](https://github.com/code-yeongyu/senpi/pull/7332))
+- A credential refusal (401) no longer falls back to another model of the same provider; the original error is the turn's error ([#7834](https://github.com/code-yeongyu/senpi/pull/7834))
+- MCP elicitation prompts name the requesting server and offer Decline on legacy connections, honour defaults, titled and multi-select choices and field rules, and accept `enumNames` ([#7854](https://github.com/code-yeongyu/senpi/pull/7854))
+- MCP OAuth uses a configured client metadata URL only where the authorization server supports it and otherwise registers a client, instead of failing with invalid_client ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- `/mcp auth-start` redirects to a real loopback listener instead of port 0, completes from the browser callback or `/mcp auth-complete`, and closes the listener when the sign-in ends or the session shuts down ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- MCP OAuth always requests configured `oauth.scopes` (joined with a server's challenge scope) instead of using them only when the server lists no scopes ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- MCP background connects no longer register a client with a port-0 redirect URI when a server answers 401; they report that sign-in is needed and leave registration to `/mcp auth` ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- MCP HTTP servers with only non-credential headers (for example a tenant header) still offer OAuth sign-in on a 401 ([#7855](https://github.com/code-yeongyu/senpi/pull/7855))
+- A second OS user on the same computer can start an RPC host: the ensure-lock directory is per user and private, and a planted or foreign one is refused with `host_lock_dir_unsafe` ([#7872](https://github.com/code-yeongyu/senpi/pull/7872))
+- After a Bun global self-update, `senpi` starts again: the launcher repair execs the installed package's `bin` instead of a missing `dist/cli.js` ([#7874](https://github.com/code-yeongyu/senpi/pull/7874))
+- MCP OAuth refuses protected resource metadata that names another service, sends the metadata's resource exactly as written, follows the server's 401 challenge (metadata URL and scope) when signing in, keeps the sign-in when the metadata cannot be read during a refresh, and turns a `403 insufficient_scope` into a sign-in request for the missing scope ([#7875](https://github.com/code-yeongyu/senpi/pull/7875))
+- A modern (2026-07-28) MCP server that rejects an access token mid-session gets one locked token refresh and one resend instead of "use /mcp auth-start", and a non-OAuth 403 reads as an HTTP error with its status ([#7877](https://github.com/code-yeongyu/senpi/pull/7877))
+- MCP: on 2026-07-28 connections the configured `logLevel` is sent with every request when the server declares `logging`, and server log messages of operations that carry no private form answer reach the MCP log with their level and text ([#7883](https://github.com/code-yeongyu/senpi/pull/7883))
+- A linked agent on macOS reports a missing, unreadable or stale Claude sign-in by its own code instead of a false "expired", and never waits on a Keychain prompt for a missing item ([#7887](https://github.com/code-yeongyu/senpi/pull/7887))
+
+### Removed
+
 ## [2026.11.30-4] - 2026-11-30
 
 ### Breaking Changes

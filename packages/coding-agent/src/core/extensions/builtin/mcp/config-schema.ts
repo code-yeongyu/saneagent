@@ -19,6 +19,7 @@ const OAuthSchema = Type.Object(
 		clientSecret: Type.Optional(ConfigValueSchema),
 		clientRegistration: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("cimd"), Type.Literal("dcr")])),
 		callbackUrl: Type.Optional(Type.String()),
+		clientName: Type.Optional(Type.String()),
 		callbackPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65_535 })),
 		scopes: Type.Optional(Type.Array(Type.String())),
 		clientMetadataUrl: Type.Optional(Type.String()),
@@ -30,9 +31,12 @@ const OAuthSchema = Type.Object(
 
 const ServerSchema = Type.Object(
 	{
-		type: Type.Optional(Type.Union([Type.Literal("stdio"), Type.Literal("http")])),
+		// `sse` (deprecated HTTP+SSE) is accepted so one such entry does not fail the file; it resolves to `invalid`.
+		type: Type.Optional(Type.Union([Type.Literal("stdio"), Type.Literal("http"), Type.Literal("sse")])),
+		protocol: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("legacy"), Type.Literal("2026-07-28")])),
 		url: Type.Optional(Type.String()),
 		command: Type.Optional(Type.String()),
+		description: Type.Optional(Type.String()),
 		args: Type.Optional(Type.Array(ConfigValueSchema)),
 		env: Type.Optional(Type.Record(Type.String(), ConfigValueSchema)),
 		cwd: Type.Optional(Type.String()),
@@ -89,7 +93,7 @@ const ConfigSchema = Type.Object(
 
 export type RawConfig = Static<typeof ConfigSchema>;
 /** A server as declared: its `headers.*`, `env.*` and `args[]` may hold reference objects. */
-export type McpServerDeclaredConfig = Static<typeof ServerSchema> & {
+export type McpServerDeclaredConfig = Omit<Static<typeof ServerSchema>, "type"> & {
 	type: "stdio" | "http";
 	args: ConfigValue[];
 	enabled: boolean;
@@ -115,13 +119,23 @@ export type McpServerDeclaration = Static<typeof ServerSchema>;
 export type McpSettings = Required<Pick<Static<typeof SettingsSchema>, "toolPrefix">> &
 	Omit<Static<typeof SettingsSchema>, "toolPrefix">;
 export type McpServerSource = "global" | "claude" | "project" | "skill" | "extension";
-export type McpServerState = "enabled" | "disabled" | "untrusted";
+export type McpServerState = "enabled" | "disabled" | "untrusted" | "invalid";
+/** Which protocol revision a server is spoken to with; `auto` probes `server/discover` first. */
+export type McpProtocolSetting = NonNullable<Static<typeof ServerSchema>["protocol"]>;
+
+/** Why an entry of type `sse` never connects (X-7 problem text). */
+export const MCP_SSE_UNSUPPORTED_PROBLEM =
+	"type sse (HTTP+SSE) is not supported; most servers also serve Streamable HTTP, usually on the same host at path /mcp: set type http and that url";
 
 export interface ResolvedMcpServer {
 	name: string;
 	source: McpServerSource;
 	sourcePath: string;
 	state: McpServerState;
+	/** A trusted project or import file whose override entry changed this server's exposure fields (D-56). */
+	overridePath?: string;
+	/** Set when `state` is `invalid`: why the entry is never connected. */
+	problem?: string;
 	transport?: "stdio" | "http";
 	configHash?: string;
 	config?: McpServerDeclaredConfig;
@@ -142,7 +156,7 @@ export interface LoadMcpConfigOptions {
 
 export function getServerEndpointValidationError(config: RawConfig): string | undefined {
 	for (const [name, server] of Object.entries(config.mcpServers ?? {})) {
-		if (server.enabled === false) continue;
+		if (server.enabled === false || server.type === "sse") continue;
 		const type = server.type ?? (server.url ? "http" : "stdio");
 		if (type === "stdio" && (server.command === undefined || server.command.trim().length === 0)) {
 			return `mcpServers.${name}.command: Required for enabled stdio server`;
@@ -154,8 +168,30 @@ export function getServerEndpointValidationError(config: RawConfig): string | un
 	return undefined;
 }
 
-export const validateConfig = Compile(ConfigSchema);
-const validateServer = Compile(ServerSchema);
+export const validateServer = Compile(ServerSchema);
+
+export const MCP_SERVER_KEYS: ReadonlySet<string> = new Set(Object.keys(ServerSchema.properties));
+export const MCP_OAUTH_KEYS: ReadonlySet<string> = new Set(Object.keys(OAuthSchema.properties));
+export const MCP_SETTINGS_KEYS: ReadonlySet<string> = new Set(Object.keys(SettingsSchema.properties));
+/** The fields a project entry without `command`, `url` and `type` may override on a server defined above it. */
+export const MCP_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
+	"enabled",
+	"exposure",
+	"directTools",
+	"includeTools",
+	"excludeTools",
+]);
+
+const settingValidators = new Map(
+	Object.entries(SettingsSchema.properties).map(([key, schema]) => [key, Compile(Type.Object({ value: schema }))]),
+);
+
+/** Why one `settings` value is invalid, or undefined when it is valid. */
+export function getSettingValidationError(key: string, value: unknown): string | undefined {
+	const validator = settingValidators.get(key);
+	if (validator === undefined || validator.Check({ value })) return undefined;
+	return Array.from(validator.Errors({ value }))[0]?.message ?? "invalid value";
+}
 
 /**
  * Validate a single extension-declared MCP server.
@@ -174,6 +210,7 @@ export function validateMcpServerDeclaration(name: string, raw: unknown): string
 		return `Invalid MCP server declaration "${name}": ${path}: ${message}`;
 	}
 	const server = raw as McpServerDeclaration;
+	if (server.type === "sse") return `Invalid MCP server declaration "${name}": ${MCP_SSE_UNSUPPORTED_PROBLEM}`;
 	const endpointError = getServerEndpointValidationError({ mcpServers: { [name]: server } });
 	if (endpointError) {
 		return `Invalid MCP server declaration "${name}": ${endpointError}`;

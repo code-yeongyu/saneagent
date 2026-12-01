@@ -51,6 +51,7 @@ const resourceServer = (fixture: Fixture): McpResourceServer => ({
 	server: "configured-fixture",
 	connection: fixture.connection,
 	resources: [{ uri: "test://data", name: "data" }],
+	resourceTemplates: [],
 });
 function writeOn(stream: Fixture["streams"][number], method: string, params: Record<string, unknown> = {}) {
 	stream.response.write(

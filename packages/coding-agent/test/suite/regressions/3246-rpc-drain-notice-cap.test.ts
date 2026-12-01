@@ -50,6 +50,24 @@ describe.skipIf(process.platform === "win32")("senpi#3246 host session drain fai
 		} finally {
 			control.dispose();
 		}
+		let failing = true;
+		const registration = await control.register({
+			inboxDir: join(root, "inbox"),
+			drain: () => {
+				if (failing) throw new Error("inbox store unreadable");
+				return undefined;
+			},
+		});
+		if (registration.status !== "registered") throw new Error(`registration ${registration.status}`);
+		for (let wake = 0; wake < 3; wake += 1) await control.wake();
+		const whileFailing = reports.filter((line) => line.includes("drain failed")).length;
+		failing = false;
+		await control.wake();
+		failing = true;
+		await control.wake();
+		control.dispose();
+		// The inbox watch may still be writing its arming sentinel into the scratch: the removal waits for it (senpi#7892).
+		await registration.dispose();
 
 		expect({ whileFailing, afterRecovery: reports.filter((line) => line.includes("drain failed")).length }).toEqual({
 			whileFailing: 1,

@@ -56,6 +56,7 @@ import type {
 	EditAssistantMessageResult,
 	EditUserMessageResult,
 	RpcCommand,
+	RpcBackgroundSet,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 	RpcExtensionUIProgress,
@@ -1248,6 +1249,29 @@ export class RpcClient {
 		return this.getData<T>(response);
 	}
 
+	/** Read the session's live background set: detached eval cells and background bash sessions (senpi#7862). */
+	async listBackground(): Promise<RpcBackgroundSet> {
+		return this.getData<RpcBackgroundSet>(await this.send({ type: "list_background" }));
+	}
+
+	/**
+	 * Read an extension's observable state without attaching (senpi#7107). Without `sessionId` the host's oldest loaded
+	 * session answers, and only a handler registered with `observe: "device"` may.
+	 */
+	async readExtensionState<T = unknown>(
+		name: string,
+		options: { data?: unknown; sessionId?: string } = {},
+	): Promise<T> {
+		const response = await this.send({
+			type: "read_extension_state",
+			name,
+			observe: true,
+			...(options.data === undefined ? {} : { data: options.data }),
+			...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+		});
+		return this.getData<T>(response);
+	}
+
 	/** Read live and recently settled eval cells without a model tool call. */
 	async listEvalCells(): Promise<RpcEvalCell[]> {
 		return this.getData<RpcEvalCell[]>(await this.send({ type: "eval_cells.list" }));
@@ -1310,11 +1334,17 @@ export class RpcClient {
 	 * Remove a persisted provider account slot. Environment slots are read-only. `notice` is set when the account was
 	 * removed but something could not be cleaned up (a Claude CLI sign-out that could not run, a malformed slot).
 	 */
-	async removeProviderAccount(provider: string, name: string): Promise<{ notice?: string }> {
-		const data = this.getData<{ notice: string } | undefined>(
+	async removeProviderAccount(
+		provider: string,
+		name: string,
+	): Promise<{ notice?: string; next?: { name: string } | null }> {
+		const data = this.getData<{ notice?: string; next?: { name: string } | null } | undefined>(
 			await this.send({ type: "account_remove", provider, name }),
 		);
-		return data === undefined ? {} : { notice: data.notice };
+		return {
+			...(data?.notice === undefined ? {} : { notice: data.notice }),
+			...(data?.next === undefined ? {} : { next: data.next }),
+		};
 	}
 
 	/** Reset one account's local health on a host advertising `account_reset`; rejects with RpcCommandError on failure. */
