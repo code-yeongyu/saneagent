@@ -518,6 +518,7 @@ import {
 	requestedActiveToolNames,
 	resolveEvalOnlyToolNames,
 	toolExposureOf,
+	withinToolCeiling,
 } from "./runtime/active-tools.ts";
 import type { SourceInfo } from "./source-info.ts";
 import { toolInfosOf } from "./tool-info.ts";
@@ -5966,7 +5967,8 @@ export class AgentSession {
 		);
 	}
 
-	setActiveToolsByName(toolNames: string[]): void {
+	setActiveToolsByName(requestedToolNames: string[]): void {
+		const toolNames = withinToolCeiling(requestedToolNames, this._allowedToolNames, this._excludedToolNames);
 		const armed = armedEvalOnlyToolNames(this._evalOnlyToolNames, this._toolRegistry);
 		this._publishEvalOnlyToolHints();
 		const { active: validToolNames, withheld } = directActiveToolNames(

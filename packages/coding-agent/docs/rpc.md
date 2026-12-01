@@ -3463,6 +3463,31 @@ and opens the session with every tool. A malformed persona (an unknown key, a no
 name over 128 characters, more than 256 names, an empty prompt, or a prompt over 100,000 UTF-8 bytes) is refused
 with `invalid_launch_profile`.
 
+##### The persona lives in the session file (`session_persona_durable`)
+
+An open that names a persona records it, with the folder the session was opened in, in the session file before the
+session's first turn: one `custom` entry `{ customType: "session-persona", data: { persona, cwd } }`, written and synced
+through the header so the file exists (and outlives a close) even when no turn ever ran. The first record decides; no
+later open writes another, and a fork or clone of the file carries it. EVERY later open of that file runs under the
+recorded persona, whatever it names: `open_session` with the `sessionPath` (after `unload_session`, an idle park or a
+handoff), a successor's restore from a park record, a delivery that resumes a parked session, a fresh host process,
+`--session`, and a `switch_session` to the file. An open that names no persona gets the recorded one, never an
+unrestricted session. The open is refused instead when:
+
+- it names another persona: `session_path_in_use` `{ reason: "persona_mismatch", action: "open_a_new_session" }`,
+  the live attach's shape;
+- the session would work in another folder than the one recorded (an explicit `cwd`): `open_failed`
+  `{ reason: "persona_cwd_mismatch", action: "open_with_recorded_cwd", recordedCwd }`; an open that names no `cwd`
+  works in the folder its file names, which is the recorded one;
+- the record cannot be restored (malformed): `open_failed` `{ reason: "persona_record_invalid" }`;
+- the record cannot be made durable before the session starts: `open_failed` `{ reason: "persona_record_unwritten" }`.
+
+The session's tool allowlist (the host's `--tools` narrowed by the persona's `tools`, minus every excluded tool) is
+also a hard ceiling on every activation: an extension's `setActiveTools` naming a tool outside it activates nothing,
+so that tool is never offered to the model and never runs. A session opened without a persona is unchanged and its file
+gets no record. A client that opens restricted sessions requires `session_persona_durable` in `get_protocol_info`: a
+host without it keeps the persona on the live session only, and a reopen naming none runs with every tool.
+
 A session opened with no tools (`persona.tools: []`, the per-session `--no-tools`) has an empty active tool set, and
 the RPC commands that would run a process on its behalf are refused for it with `errorCode: "tools_disabled"`
 (`error: "tools_disabled: ..."`), so nothing runs for it even when a client asks: today that is `bash`. Commands that
