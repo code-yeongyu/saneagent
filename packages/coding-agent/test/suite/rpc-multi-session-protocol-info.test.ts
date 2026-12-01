@@ -47,6 +47,7 @@ describe("multi-session RPC protocol info", () => {
 					"continue_from_leaf",
 					"abort_keep_queued",
 					"eval_cells",
+					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",
 					"provider_account_test",
 					"account_reset",
@@ -58,13 +59,16 @@ describe("multi-session RPC protocol info", () => {
 					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
 					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
 					"resume_session",
+					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
 					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",
+					"prompt_answerer", // senpi#7572: an opener can ask that only its run's designated answerer resolve its prompts.
 					"retain_on_disconnect",
 					"open_session_header_cwd", // senpi#6427: an open by path with no cwd works where the file's header says.
+					"open_session_fork", // omo#13031: an open with forkFrom forks a session file of this host.
 					"detach_connection",
 					"delegated_connection_v1",
 					"delegation_roles_v1",

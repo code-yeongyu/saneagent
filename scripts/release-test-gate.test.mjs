@@ -181,6 +181,20 @@ describe("awaitCiEvidence (senpi#2943)", () => {
 		assert.deepEqual(calls.merges, []);
 	});
 
+	// senpi#7914: a newer push replaced the commit's own push run before it started; the checkpoint run then proves the
+	// same commit, and its green "Check and test" is the same evidence. A replaced run is never counted as green.
+	it("waits past a replaced push run and releases on the checkpoint run's green Check and test", () => {
+		const replaced = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		const { deps } = world({
+			timeline: [
+				{ sha: "c1", at: 0, until: 90_000, runs: replaced },
+				{ sha: "c1", at: 90_000, runs: [...replaced, checkRun("c1", "completed", "success")] },
+			],
+		});
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns: replaced }).action, "superseded");
+		assert.equal(awaitCiEvidence({ timeoutMs: 600_000, pollMs: 30_000 }, deps), "c1");
+	});
+
 	it("fails with a clear message instead of running the suite serially when no evidence arrives in time", () => {
 		const { deps } = world({ runs: { c1: [] } });
 		assert.throws(

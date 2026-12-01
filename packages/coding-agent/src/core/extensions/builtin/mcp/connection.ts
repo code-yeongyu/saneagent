@@ -14,14 +14,17 @@ import { ConnectError } from "./errors.ts";
 import { legacyMcpFormEligible } from "./elicitation.ts";
 import { isModernMcpClient, legacyMcpFormsAdvertised } from "./modern/request.ts";
 import type { McpLogger } from "./log.ts";
+import { McpEraMemory } from "./modern/era-memory.ts";
 import { requestMcpServerLogLevel, subscribeMcpServerLogging } from "./logging.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { subscribeMcpListChanged } from "./notifications.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
 import { trackMcpResourceInterest } from "./resources.ts";
+import { isMcpSdkReconnectExhausted } from "./sdk.lazy.ts";
 import {
 	connectMcpTransport,
 	createMcpTransport,
+	type McpShutdownMode,
 	type McpTransportConnection,
 	shutdownMcpTransport,
 } from "./transport.ts";
@@ -58,6 +61,8 @@ export class ServerConnection {
 	#renegotiatingForms: Promise<Client> | undefined;
 	#stopFormReadiness: (() => void) | undefined;
 	#lastError: Error | undefined;
+	/** Outlives renew(): later connects skip the era probe while it holds (D-36). */
+	readonly #era = new McpEraMemory();
 	#skippedTools: ReadonlyMap<string, string> = new Map();
 	readonly #stateListeners = new Set<ServerConnectionListener<ServerConnectionStateChangedEvent>>();
 	readonly #toolsListeners = new Set<ServerConnectionListener<ServerConnectionToolsChangedEvent>>();
@@ -271,7 +276,7 @@ export class ServerConnection {
 		return this.#disposeOwnedConnections();
 	}
 
-	async dispose(): Promise<void> {
+	async dispose(mode: McpShutdownMode = "graceful"): Promise<void> {
 		this.#stopFormReadiness?.();
 		this.#stopFormReadiness = undefined;
 		this.#requestLifetime.abort();
@@ -279,7 +284,7 @@ export class ServerConnection {
 		this.#generation++;
 		this.#pendingConnect = undefined;
 		this.#setState("disabled");
-		await this.#disposeOwnedConnections();
+		await this.#disposeOwnedConnections(mode);
 	}
 
 	markDegraded(error: Error): void {
@@ -347,6 +352,7 @@ export class ServerConnection {
 						},
 			elicitationUiProvider: this.#elicitationUiProvider,
 			elicitationEnabled: this.#elicitationEnabled,
+			eraMemory: this.#era,
 			logger: this.#logger,
 			resolveConfig: this.#resolveConfig,
 			serverName: this.serverName,
@@ -433,6 +439,7 @@ export class ServerConnection {
 		if (generation !== this.#generation || this.state === "disabled") {
 			throw this.#connectError(`MCP server ${this.serverName} connect was superseded`, "connect", true);
 		}
+		this.#watchStreamExhaustion(connection, generation);
 		// Readiness can change while initialize is in flight; never publish that stale negotiation as connected.
 		if (this.#legacyFormsChanged(connection.client)) return this.renew();
 		this.#setState("connected");
@@ -440,7 +447,27 @@ export class ServerConnection {
 		return connection.client;
 	}
 
-	async #disposeOwnedConnections(): Promise<void> {
+	// Once the SDK stops reopening the server-to-client stream, notifications stop arriving while requests still
+	// work; degrading hands the connection to the reconnect path, whose fresh transport reopens the stream.
+	#watchStreamExhaustion(connection: McpTransportConnection, generation: number): void {
+		const client = connection.client;
+		const previous = client.onerror;
+		client.onerror = (error) => {
+			previous?.(error);
+			if (!isMcpSdkReconnectExhausted(error)) return;
+			if (connection !== this.#connection || generation !== this.#generation || this.#state !== "connected") return;
+			this.markDegraded(
+				this.#connectError(
+					`MCP server ${this.serverName} stopped reopening its notification stream; reconnecting`,
+					"stream",
+					true,
+					error,
+				),
+			);
+		};
+	}
+
+	async #disposeOwnedConnections(mode: McpShutdownMode = "graceful"): Promise<void> {
 		const connections = new Set<McpTransportConnection>();
 		const connection = this.#connection;
 		this.#connection = undefined;
@@ -448,17 +475,17 @@ export class ServerConnection {
 		const pendingConnection = this.#pendingConnection;
 		this.#pendingConnection = undefined;
 		if (pendingConnection !== undefined) connections.add(pendingConnection);
-		await Promise.all([...connections].map((item) => this.#shutdown(item)));
+		await Promise.all([...connections].map((item) => this.#shutdown(item, mode)));
 	}
 
-	async #shutdown(connection: McpTransportConnection): Promise<void> {
+	async #shutdown(connection: McpTransportConnection, mode: McpShutdownMode = "graceful"): Promise<void> {
 		const pending = this.#shutdownConnections.get(connection);
 		if (pending !== undefined) {
 			await pending;
 			return;
 		}
 		const shutdown = (async () => {
-			await shutdownMcpTransport(connection);
+			await shutdownMcpTransport(connection, { mode });
 		})();
 		this.#shutdownConnections.set(connection, shutdown);
 		try {

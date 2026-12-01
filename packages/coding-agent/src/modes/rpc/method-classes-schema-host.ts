@@ -39,6 +39,7 @@ const uiResponseFrame = {
 	id: Id,
 	uiRequestId: OptId,
 	answerId: OptId,
+	answerKey: OptStr,
 };
 
 const openProperties = {
@@ -56,6 +57,7 @@ const openProperties = {
 	kind: Opt(SessionKind),
 	context: Opt(SessionContext),
 	auto_title: OptBool,
+	designatedAnswerer: OptBool,
 	durableSessionId: OptId,
 	promptSurface: Opt(literals("terminal", "app", "chat")),
 	browserEngine: Opt(literals("connected", "builtin", "none")),
@@ -81,7 +83,12 @@ export const HOST_RECORD_SCHEMAS = {
 		auth: Opt(Type.Object({ client_nonce: Id })),
 		observe: OptBool,
 	}),
-	open_session: command("open_session", { ...openProperties, reopenRetired: Opt(Type.Literal(true)) }),
+	// `forkFrom` belongs to the open alone: a claimed park and a move's import open never fork (omo#13031).
+	open_session: command("open_session", {
+		...openProperties,
+		forkFrom: OptPath,
+		reopenRetired: Opt(Type.Literal(true)),
+	}),
 	claim_session: command("claim_session", { ...openProperties, cwd: PathStr }),
 	park_session: command("park_session", { cwd: PathStr, kind: Opt(SessionKind), context: Opt(SessionContext) }),
 	close_session: command("close_session", { sessionId: Id, retire: OptBool }),
@@ -168,6 +175,7 @@ export const HOST_RECORD_SCHEMAS = {
 		takeover: Opt(Type.Literal(true)),
 		holder: OptId,
 		telemetry: Opt(TelemetryDeclaration),
+		answerKey: OptStr,
 	}),
 	set_telemetry_consent: command("set_telemetry_consent", { sessionId: Id, consent: TelemetryConsent }),
 	release_attachment: command("release_attachment", { sessionId: Id }),
@@ -190,6 +198,7 @@ export const HOST_RECORD_SCHEMAS = {
 		answers: Opt(QuestionAnswers),
 		comment: OptStr,
 		sessionId: OptId,
+		answerKey: OptStr,
 	}),
 	host_response: Type.Object({
 		type: Type.Literal("host_response"),

@@ -19,6 +19,7 @@ import { installOpenBinding } from "./session-router-open-binding.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { code, detail, error } from "./session-router-errors.ts";
 import { openSessionFolder } from "./open-session-folder.ts";
+import { forkForOpen } from "./session-router-open-fork.ts";
 import { invalidSpawnedBy, validatedOpenProfile } from "./session-router-open-profile.ts";
 import { holdOpenConnection, type OpenReplyAs, ownOpen, publishOpen, replyOpen } from "./session-router-open-result.ts";
 import { sweepDrain } from "./session-router-occupancy.ts";
@@ -90,7 +91,7 @@ export function reopenParked(host: RouterContext, entry: HandoverParkedEntry): P
 
 export async function open(
 	host: RouterContext,
-	command: Extract<RpcCommand, { type: "open_session" }>,
+	requested: Extract<RpcCommand, { type: "open_session" }>,
 	owner?: string,
 	options?: {
 		readonly reply?: boolean;
@@ -111,11 +112,21 @@ export async function open(
 		readonly routedSince?: number;
 	},
 ): Promise<RpcResponse | undefined> {
-	if (options?.defaults !== false) command = await withParkedChoices(host, command);
-	const validated = validatedOpenProfile(host, command, options);
-	if ("type" in validated) return validated;
-	// A conditional drain admits nothing more (senpi#6819); an ordinary drain still routes opens to the next generation (senpi#7098).
-	if (host.conditionalDrain) return error(command.id, "open_session", "host_draining");
+	const chosen = options?.defaults === false ? requested : await withParkedChoices(host, requested);
+	const asked = validatedOpenProfile(host, chosen, options);
+	if ("type" in asked) return asked;
+	// A conditional drain admits nothing more (senpi#6819), a fork included: refused before any fork file is written.
+	if (host.conditionalDrain) return error(chosen.id, "open_session", "host_draining");
+	// A fork (omo#13031) is written before the open and then opened by its file; a refused fork opens nothing.
+	const forked = await forkForOpen(host, chosen);
+	if (forked !== undefined && "type" in forked) return forked;
+	const command = forked?.command ?? chosen;
+	const validated = forked === undefined ? asked : validatedOpenProfile(host, command, options);
+	if ("type" in validated) {
+		await forked?.discard();
+		return validated;
+	}
+	// An ordinary drain still routes opens to the next generation (senpi#7098).
 	host.opensInFlight++;
 	let opened: OpenRpcSession | undefined;
 	let retirement: Awaited<ReturnType<typeof admitRetirement>>;
@@ -250,6 +261,8 @@ export async function open(
 			}
 			if (!opened.attached || !compactUpdatesEnabled()) host.writer.forgetSession(opened.sessionId);
 		}
+		// A fork that could not be opened leaves no file behind: the caller gets the refusal, never an orphan copy.
+		await forked?.discard();
 		if (cause instanceof CompactAdmissionError) throw cause;
 		if (cause instanceof RetirementFault) return error(command.id, command.type, cause.code, cause.detail);
 		if (

@@ -47,7 +47,10 @@ import {
 // senpi#7446 adds one thread command, set_telemetry_consent, which moves the digest.
 // oh-my-openagent#15268 adds one thread command, retire_session, which moves the digest.
 // senpi#6819 adds drain_if_idle (device_admin).
-const DIGEST_ON_BASE = "aa5c4e83ad0b4047e506ebb0eb9d9e19ff0be9ef6a68ab8d9736263a9bbe2113";
+// senpi#7085 moves open_session's rule to version 3 (forkFrom makes an open device_admin), which moves it again.
+// senpi#7107 adds one observe command, read_extension_state, which moves the digest.
+// senpi#7862 adds one observe command, list_background, which moves the digest.
+const DIGEST_ON_BASE = "f277c98063a8749d039ea2a94d881ca2b57b6acd8f41ab714e687b8ac3837c7f";
 const FORWARDABLE = [
 	"observe",
 	"drive",

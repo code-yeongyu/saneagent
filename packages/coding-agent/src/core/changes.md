@@ -1,3 +1,151 @@
+## 2026-11-30 - ModelRuntime.getSessionNextAccount (senpi#7912)
+
+### What changed
+
+- `packages/coding-agent/src/core/model-runtime.ts`: `getSessionNextAccount(model, sessionId)` names the account the session's next turn starts on; `sessionSlotAuth` and it share one private `sessionSlot` (the unchanged `selectSessionSlot` pick).
+
+### Why
+
+- `account_remove` reports which account takes over from the same pick the rotation stream and auxiliary requests use.
+
+### Why an extension could not handle it
+
+- The pick reads the runtime's private credential pool, limit readings and per-session round-robin state.
+
+### Expected merge conflict zones
+
+- LOW: `sessionSlotAuth` in `model-runtime.ts`.
+
+## 2026-11-30 - `<BRAND>_ENGINE_ONLY_ENV` names never reach agent-reachable children (senpi#7901)
+
+### What changed
+
+- `packages/coding-agent/src/core/engine-only-env.ts` (new): reads `<BRAND>_ENGINE_ONLY_ENV` (`OMO_ENGINE_ONLY_ENV`, `SENPI_ENGINE_ONLY_ENV`, through `envValue`) once, when the first engine copy loads, into a realm registry (`@code-yeongyu/senpi/engine-only-env/v1`): a comma-separated list of exact names, trimmed, empty and invalid (`^[A-Za-z_][A-Za-z0-9_]*$`) entries ignored, plus the list variable names themselves. `agentChildEnvironmentOf(env)` is `childEnvironmentOf(env)` with every such name set to `undefined` (case-insensitive on win32), which every spawner (`child_process`, `Bun.spawn`, the PTY backends) reads as unset, including over a value the engine process inherited. `engineOnlyEnvActive()` says whether the launch listed any valid name.
+
+### Why
+
+- An embedding app passes the engine variables only its extensions may use (a socket whose peers are admitted by pid). Every child the engine started for the model inherited them, and an extension cannot remove them: under Bun `delete process.env.X` does not unsetenv for spawned children, and the native PTY builds its child from the real process environment.
+
+### Why an extension could not handle it
+
+- Child environments are built by core (shell env, tool child) and by the eval extension; an extension that owns the variable has no hook into either.
+
+### Expected merge conflict zones
+
+- LOW: none; the module is new.
+
+## 2026-11-27 - A run's launch profile carries its opener's request for a designated answerer (senpi#7593, senpi#7572)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session-runtime.ts`: `AgentSessionLaunchProfile.designatedAnswerer` records that the opener asked that only the run's designated answerer resolve its prompts (`open_session.designatedAnswerer`); only the flag, never the answer key
+
+### Why
+
+- A run that asked must keep the rule across a host handover: the successor reopens it from the parked record built from this profile, and reopens it with no answerer instead of with the rule off.
+
+### Why an extension could not handle it
+
+- The parked record and the successor's reopen are built by the RPC host from the launch profile before any extension of the session loads.
+
+### Expected merge conflict zones
+
+- LOW: the `AgentSessionLaunchProfile` field list (one field after `persona`).
+
+## 2026-11-25 - A host restart does not re-run a run that ended on a provider error (senpi#7449)
+
+### What changed
+
+- `packages/coding-agent/src/core/host-restart-continuation.ts`: `restartVerdict` reads the stop reason of the newest model response in the engine-started run. When that response ended with `stopReason: "error"` (a provider 429 `rate_limit_error`, for example), the run is not continued: the interrupted-run hold stays, and `restartHoldData()` names it with the new `RestartHoldReason` `ended_on_provider_error`. A run the restart cut (aborted, or mid-tool) still continues under the senpi#7020 / senpi#7079 rules, including `RESTART_CONTINUATION_LIMIT`.
+
+### Why
+
+- An RPC host stopped itself on idle, and the next host start continued every session whose last engine-started run was unfinished. Thirty-one of those turns had already ended on their own with a provider 429, so within about 2 s each one sent another request into the same limit. The restart had not cut those runs, so it has nothing to continue.
+
+### Why an extension could not handle it
+
+- The restart decision runs inside `AgentSession` while a reopened session binds, before any extension can see a turn.
+
+### Expected merge conflict zones
+
+- LOW: the backward walk in `restartVerdict` and the `RestartHoldReason` union in `host-restart-continuation.ts`.
+
+## 2026-11-22 - Read current session-owned activity (senpi#3733)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-activity.ts` exposes the tracker's per-source counts.
+- `packages/coding-agent/src/core/agent-session.ts` reports those counts together with `isSessionBusy`.
+
+### Why
+
+- A client that reattaches cannot reconstruct work that started before it connected.
+
+### Why an extension could not handle it
+
+- The engine owns both its in-session work barrier and the aggregate wake-source registry.
+
+### Expected merge conflict zones
+
+- Activity getters in `AgentSession` and `WakeSourceTracker`.
+
+## 2026-11-30 - account removal refusals carry a code (senpi#7900)
+
+### What changed
+
+- `packages/coding-agent/src/core/credential-accounts.ts`, `credential-account-remove-error.ts`: `removeCredentialAccount` refuses an unknown or environment-defined account with `CredentialAccountRemoveError` (`code` `account_not_found` or `env_account`; same messages as before).
+
+### Why
+
+- RPC clients branch on the refusal's code, never on its message.
+
+### Why an extension could not handle it
+
+- The removal and its refusals live in the core credential-account module every entry point shares.
+
+### Expected merge conflict zones
+
+- LOW: the two `throw` lines of `removeCredentialAccount`.
+
+## 2026-11-30 - Reserved turn epochs for gateway follow-ups (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/core/turn-epochs.ts` (new): `TurnEpochs` owns the session's turn numbers: the current run's number, the highest number issued, the reservation floor (`reserveThrough`), an explicit next start (`startAt`), the restored high-water (`restore`) and a run count. An ordinary run takes `max(highest issued, reserved floor) + 1`.
+- `packages/coding-agent/src/core/external-admission.ts`: numbering delegates to `TurnEpochs`. `admit` takes `start_turn_epoch`: on an idle session the delivery starts its own run at exactly that number (`started` with it); otherwise it answers `busy` and enqueues nothing; a number a run already took (begun here, or restored) answers `turn_conflict`, so no turn id is issued twice. A pending delivery start is tracked by run count instead of epoch value. New `reserveTurnsThrough(n)` and `restoreTurnEpoch(n)`.
+- `packages/coding-agent/src/core/session-control-actions.ts`: `pi.session.reserveTurnsThrough` / `restoreTurnEpoch` reach the session's admission.
+
+### Why
+
+- oh-my-openagent#15871 (FAP host conformance): a queued `follow_up` must be its own turn with the turn id its receipt promised. The gateway reserves that id when it queues the message, so the engine must start the follow-up at that id, keep every other run off reserved ids, and never reissue an id after an engine restart (the counter restarted at 0).
+
+### Why an extension could not handle it
+
+- The turn number is issued inside `AgentSession`'s run start (`_beginAgentRun` -> `ExternalAdmission.beginTurn`); no extension hook can choose or skip it.
+
+### Expected merge conflict zones
+
+- LOW: `external-admission.ts` around `admitOnce`'s start branch and `pendingStartTurn`.
+
+## 2026-11-30 - a credential refusal never falls back within its provider (senpi#7832)
+
+### What changed
+
+- `packages/coding-agent/src/core/provider-failure.ts`: `refusesProvider(message)` is true for any `auth` provider diagnostic.
+- `packages/coding-agent/src/core/agent-session.ts`: the hard-error fallback eligibility and walk refuse the failed provider through `refusesProvider` instead of only for a request-level refusal.
+
+### Why
+
+- A 401 walked to another model of the same provider and credential, which cannot succeed and hid the original 401.
+
+### Why an extension could not handle it
+
+- The fallback walk is decided inside the session's retry path.
+
+### Expected merge conflict zones
+
+- LOW: the two `refusedProvider` call sites in `agent-session.ts`.
+
 ## 2026-11-30 - a sync credential write refuses a linked sign-in store (senpi#7869)
 
 ### What changed

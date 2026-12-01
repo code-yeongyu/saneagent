@@ -783,6 +783,23 @@ Import handlers must be idempotent: a handler that already applied the state, or
 
 Setting `sessionShutdownHandlerTimeoutMs` to `0` removes the cap for move handlers too: a hung `session_move_export` handler then holds the `move` release (and, on its `interrupt` path, the session's closed admission) until it returns, and a hung `session_move_import` handler holds the session open.
 
+#### session_stop
+
+Fired by a full stop of the session: `/stop all`, the model's `stop_session` tool, or `ctx.stopSession()`. Stop every piece of work your extension owns for the session for good, so none of it continues, wakes the session, or comes back on the next open, and return what you stopped and what you could not. Return `undefined` when you own nothing a stop ends. A stop with nothing armed must succeed.
+
+```typescript
+pi.on("session_stop", async (event, ctx) => {
+  // event.requestedBy: "user" | "agent"; event.signal aborts at the handler budget's hard cap
+  const ended = await myWorker.cancelAll(event.signal);
+  return {
+    stopped: ended.map((job) => ({ kind: "job", id: job.id, label: job.name })),
+    failed: [],
+  };
+});
+```
+
+Each handler runs under the `session_shutdown` handler budget. A handler that throws, answers something that is not `{ stopped, failed }` (every item needs a string `kind` and `id`, and every failed item a string `reason`), or is still running at the hard cap is reported under `failed` with the reason (as an item of kind `extension`, which handlers must not use themselves), and the stop moves on to the next extension. The builtins answer it too: `goal` clears the goal (it does not pause it) and cancels any scheduled continuation, and `terminal` kills every background shell and monitor (persistent ones included) and empties its restore record, so a restart restores none of them.
+
 ### Agent Events
 
 #### before_agent_start
@@ -1460,10 +1477,11 @@ An opened session keeps entry bodies (message text, tool results, summaries) in 
 
 `options` is `{ readonly signal?: AbortSignal }`. Each read covers the history as of the call; entries appended while it is pending are not included, and the arrays it returns are yours. Aborting the signal rejects the read with `signal.reason` (an `AbortError` when none is given). The free functions `buildSessionContext(entries, leafId)` and `buildSessionProjection(entries, leafId)` stay synchronous folds over entries you already read.
 
-Two errors are exported from `@code-yeongyu/senpi`:
+Three errors are exported from `@code-yeongyu/senpi`:
 
 - `SessionDisposedError` (`name === "SessionDisposedError"`): the session was disposed (unloaded, switched, reloaded or closed) while the read or an iterator's `next()` was pending. It never resolves with partial data. A read awaited inside a handler finishes before the event completes, so it settles with data; a read that is not awaited (a timer, a watcher, fire-and-forget) can reject with this error and must catch it.
 - `SessionTranscriptUnreadableError` (`name === "SessionTranscriptUnreadableError"`, plus `entryId`): the session file no longer holds a body its index recorded (deleted, truncated or rewritten), even after one re-index. A read never returns a placeholder.
+- `SessionReadNotAwaitedError` (`name === "SessionReadNotAwaitedError"`, `code === "session_read_not_awaited"`, plus `method`): code used a read's result without awaiting it, for example `for (const entry of ctx.sessionManager.getBranch())`, `getBranch().filter(...)`, `getBranch()[0]` or `buildSessionContext().messages`. Extensions written for the legacy synchronous SessionManager API fail this way. Other index reads (`getBranch()[1]`) and fields the error does not know return `undefined` instead, so always await the read as shown in the migration below. The extension's error report names the extension.
 
 A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since, without reading the file again. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
 
@@ -1586,6 +1604,10 @@ pi.on("tool_call", (event, ctx) => {
   }
 });
 ```
+
+### ctx.stopSession()
+
+`ctx.stopSession(requestedBy)` stops everything the session owns: it emits [`session_stop`](#session_stop) to every extension and resolves with `{ owners }`, one `{ extensionPath, stopped, failed }` report per invoked handler, in handler order. A handler that answered `undefined` is left out; one that threw, answered something that is not a report, or ran past its cap appears with a host-recorded `failed` item of kind `extension` and the reason. `/stop all` and the `stop_session` tool call it. Safe to call when nothing is running. The method is optional on `ExtensionContext` (a host without a runner has none), so guard it: `if (ctx.stopSession) await ctx.stopSession("agent")`.
 
 ### ctx.getContextUsage()
 
@@ -2024,7 +2046,7 @@ Use this for extension-to-client state such as progress snapshots. It is separat
 extension-local event-bus communication and must not carry secrets, prompts, transcripts, or other
 data the client did not explicitly opt into receiving.
 
-### pi.rpc.handle(name, handler)
+### pi.rpc.handle(name, handler, options?)
 
 Register one structured request handler that an RPC client can invoke without turning the request
 into a model prompt:
@@ -2046,6 +2068,18 @@ Use this for trusted RPC-client controls over extension-owned state. Do not use 
 prompts as a control transport: `pi.rpc.handle` executes directly without invoking the model. An
 older Senpi host that does not expose `handle` can be supported by feature-detecting the method
 before registration.
+
+`options.observe` also lets a status client read the handler through `read_extension_state`
+(senpi#7107) without attaching to the session. Only mark a side-effect-free read: such a call
+always gets no request context. Use `"device"` when every session of the host gives the same
+answer (a read that names no session may then ask it), and `"session"` when the answer depends on
+the session, so the client must name one:
+
+```typescript
+pi.rpc.handle("acme.status", () => ({ queued: queue.length }), { observe: "device" });
+```
+
+An older host ignores the option, and the handler stays reachable through `extension_request` only.
 
 ### pi.registerTool(definition)
 

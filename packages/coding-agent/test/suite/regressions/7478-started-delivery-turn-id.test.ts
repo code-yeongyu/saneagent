@@ -132,10 +132,10 @@ describe("an external message that starts a turn is answered with that turn (sen
 		expect(started).toEqual({ kind: "started", turn_epoch: 1 });
 		expect(joined).toEqual({ kind: "steered", turn_epoch: 1 });
 		expect(deliveredIn.get("d-2")).toBe(1);
-		// A Stop this early cancels the engine run the started delivery asked for: it is not run and stays pending
-		// with no carrier and no held report, which senpi#7484 tracks.
-		expect(deliveredIn.has("d-1")).toBe(false);
-		expect(admission.list().pending).toEqual(["d-1"]);
+		// A Stop this early cancels the engine run the started delivery asked for; its durable custody hands it to the
+		// next run instead of leaving it pending with no carrier (senpi#7484, senpi#7513).
+		expect(deliveredIn.has("d-1")).toBe(true);
+		expect(admission.list().pending).toEqual([]);
 		// Two runs after the cut start: each takes a new epoch, so no turn id is reused.
 		expect(runEpochs).toEqual([1, 2]);
 	});

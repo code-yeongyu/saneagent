@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
@@ -58,6 +58,8 @@ const wedge = (daemonDir: string, path: string): void => {
 it("completes close within the grace window and reports it when the claim removal never settles", async () => {
 	// Given a session whose claim file removal hangs.
 	const daemonDir = join(root, "daemon");
+	// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+	await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 	const path = join(root, "session.jsonl");
 	const reservations = createSessionPathReservations({ daemonDir, instanceId: "owner" });
 	expect(await reservations.claim(path)).toBeUndefined();
@@ -107,6 +109,8 @@ it("completes close within the grace window and reports it when the claim remova
 it("reports a failed open within the grace window when its rollback's claim removal never settles", async () => {
 	// Given a registry whose runtime cannot start and whose claim removal hangs.
 	const daemonDir = join(root, "daemon");
+	// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+	await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 	const path = join(root, "session.jsonl");
 	const registry = new RpcSessionRegistry({
 		agentDir: join(root, "agent"),
