@@ -80,7 +80,7 @@ describe("endpoint.json registry schema", () => {
  * Each case pairs the silent terminal with a silent HOST endpoint as a witness: the host row's probe runs on the
  * caller's budget, so the terminal probe hanging up while the witness probe is still open proves the terminal row
  * was cut at its own budget - an ordering of two events, never an elapsed-time bound a loaded runner can miss
- * (senpi#7923). The witness is then closed from the server side so the listing returns.
+ * (senpi#7923). The witness then hangs up on every connection so the listing returns.
  */
 describe.skipIf(process.platform === "win32")("status --all with a registered-but-silent tui endpoint", () => {
 	it("cuts the tui row at its own budget while a host row still holds the default one, the tui row reported live_unresponsive", async () => {
@@ -98,7 +98,7 @@ describe.skipIf(process.platform === "win32")("status --all with a registered-bu
 		const [terminalProbe, hostProbe] = await Promise.all([terminal.accepted, host.accepted]);
 		await terminalProbe.hungUp;
 		expect(hostProbe.open()).toBe(true);
-		hostProbe.close();
+		host.hangUp();
 		const { exitCode, endpoints } = await listing;
 
 		expect(exitCode).toBe(3);
@@ -139,7 +139,7 @@ describe.skipIf(process.platform === "win32")("status --all with a registered-bu
 		const [terminalProbe, hostProbe] = await Promise.all([terminal.accepted, host.accepted]);
 		await terminalProbe.hungUp;
 		expect(hostProbe.open()).toBe(true);
-		hostProbe.close();
+		host.hangUp();
 		const rows = await reading;
 
 		expect(endpointRow(rows, tui)).toMatchObject({ reason: "live_unresponsive", session_rows: [] });

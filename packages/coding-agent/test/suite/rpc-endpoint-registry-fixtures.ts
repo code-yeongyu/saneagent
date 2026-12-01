@@ -33,19 +33,31 @@ export interface SilentConnection {
 	/** Settles when the client hung up: its probe ended on its own budget. */
 	readonly hungUp: Promise<void>;
 	readonly open: () => boolean;
-	/** Ends the connection from the server side, as if the endpoint finally answered with a close. */
-	readonly close: () => void;
+}
+
+export interface SilentSocket {
+	/** The first connection, observed from the moment it was accepted. */
+	readonly accepted: Promise<SilentConnection>;
+	/** From now on the endpoint hangs up on every connection, the open ones and any later one, without a byte. */
+	readonly hangUp: () => void;
 }
 
 /**
- * Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. `accepted`
- * settles with the first connection, observed from the moment it was accepted, so a test can order a probe's
- * hang-up against another probe's without reading a clock (senpi#7923).
+ * Accepts every connection and never writes a byte: a suspended terminal, as a client sees it. `accepted` lets a
+ * test order one probe's hang-up against another's without reading a clock (senpi#7923); `hangUp` ends the
+ * silence so a caller holding a long budget returns.
  */
-export async function silentSocket(socket: string): Promise<{ readonly accepted: Promise<SilentConnection> }> {
+export async function silentSocket(socket: string): Promise<SilentSocket> {
 	const accepted = Promise.withResolvers<SilentConnection>();
+	const mine: Socket[] = [];
+	let hangingUp = false;
 	await listen(socket, (connection) => {
+		if (hangingUp) {
+			connection.destroy();
+			return;
+		}
 		held.push(connection);
+		mine.push(connection);
 		let open = true;
 		const hungUp = new Promise<void>((settle) =>
 			connection.once("close", () => {
@@ -53,9 +65,15 @@ export async function silentSocket(socket: string): Promise<{ readonly accepted:
 				settle();
 			}),
 		);
-		accepted.resolve({ hungUp, open: () => open, close: () => connection.destroy() });
+		accepted.resolve({ hungUp, open: () => open });
 	});
-	return { accepted: accepted.promise };
+	return {
+		accepted: accepted.promise,
+		hangUp: () => {
+			hangingUp = true;
+			for (const connection of mine.splice(0)) connection.destroy();
+		},
+	};
 }
 
 export function answeringSocket(socket: string, instanceId: string): Promise<void> {

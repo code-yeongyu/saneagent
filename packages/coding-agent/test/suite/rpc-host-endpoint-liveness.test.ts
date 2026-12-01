@@ -57,7 +57,7 @@ describe.skipIf(process.platform === "win32")("liveness verdict", () => {
 		await terminalProbe.hungUp;
 		const elapsed = Date.now() - started;
 		expect(hostProbe.open()).toBe(true);
-		hostProbe.close();
+		host.hangUp();
 
 		expect(await verdict).toBe("live_unresponsive");
 		expect(await hostVerdict).toBe("live_unresponsive");
