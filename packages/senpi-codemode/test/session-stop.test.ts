@@ -52,7 +52,14 @@ afterEach(async () => {
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-async function started() {
+class UninterruptibleKernel extends QueuedFakeKernel {
+	override async interrupt(reason?: string): Promise<never> {
+		this.interrupts.push(reason);
+		throw new Error("kernel did not answer the interrupt");
+	}
+}
+
+async function started(kernel = new QueuedFakeKernel()) {
 	const cwd = await mkdtemp(join(tmpdir(), "senpi-codemode-stop-"));
 	dirs.push(cwd);
 	await mkdir(join(cwd, ".senpi"));
@@ -61,7 +68,6 @@ async function started() {
 		JSON.stringify({ languages: { js: true, py: false, rb: false, jl: false }, cellTimeoutSeconds: 1 }),
 	);
 	const pi = new StopPi();
-	const kernel = new QueuedFakeKernel();
 	const base = fakeExtensionContext();
 	const ctx: ExtensionToolContext = {
 		...base,
@@ -116,6 +122,36 @@ describe("codemode session stop (oh-my-openagent#14390)", () => {
 		// Shutdown flushes every queued notice: a cell the stop cancelled must have queued none.
 		await pi.emit("session_shutdown", {}, ctx);
 		expect(pi.messages).toEqual([]);
+	});
+
+	it("reports a detached cell whose kernel refuses the interrupt under failed, with the reason", async () => {
+		const { pi, kernel, ctx, tool } = await started(new UninterruptibleKernel());
+		vi.useFakeTimers();
+		const admitted = kernel.admitted("stuck");
+		const pending = tool.execute(
+			"stuck",
+			{ language: "js", code: "await workflow()", summary: "stuck fan-out" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		await admitted;
+		await vi.advanceTimersByTimeAsync(1000);
+		await pending;
+
+		const [answer] = await pi.emit("session_stop", { type: "session_stop", requestedBy: "user" }, ctx);
+
+		expect(answer).toEqual({
+			stopped: [],
+			failed: [
+				{
+					kind: "eval_cell",
+					id: "stuck",
+					label: "stuck fan-out",
+					reason: "Error: kernel did not answer the interrupt",
+				},
+			],
+		});
 	});
 
 	it("answers nothing when no detached cell is running", async () => {
