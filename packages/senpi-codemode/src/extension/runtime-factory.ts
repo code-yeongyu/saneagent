@@ -1,6 +1,6 @@
 import {
 	activeKillGuardEnvironment,
-	childEnvironmentOf,
+	agentChildEnvironmentOf,
 	type ExtensionContext,
 	readKillGuardSetting,
 	withBundledBunCommands,
@@ -100,8 +100,8 @@ export async function createRuntime(
 	const jsProcessIsolation = resolveJsIsolation(settings) === "process";
 	const artifacts = resolveSessionArtifactsDir(ctx.sessionManager.getSessionFile());
 	const activeTools = reachableToolNames(pi);
-	// Kernels and their children never see the RPC host's supervisor hand-off (senpi#5635).
-	const inheritedEnv = () => childEnvironmentOf(process.env);
+	// Kernels and their children never see the RPC host's supervisor hand-off (senpi#5635) or an engine-only name.
+	const inheritedEnv = () => agentChildEnvironmentOf(process.env);
 	const writtenFiles = new WrittenFiles({
 		cwd: ctx.cwd,
 		artifactsDir: artifacts.dir,

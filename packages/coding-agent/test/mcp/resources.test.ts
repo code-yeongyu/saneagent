@@ -80,6 +80,7 @@ async function connectLegacy(slug: string, args: string[] = []) {
 		server: "fx",
 		connection,
 		resources: [{ uri: "fixture://resource/one", name: "fixture-resource" }],
+		resourceTemplates: [],
 	};
 	return { ...fixture, connection, server };
 }
@@ -125,6 +126,37 @@ describe("mcp resources", () => {
 			testContext() as ExtensionToolContext,
 		);
 		expect(textContent(read)).toBe("resource body for fixture://resource/one");
+	});
+
+	// Model-facing tool contract (audit D-60): templated resources are discoverable through the list tool.
+	it("lists a server's resource templates with their uriTemplate", async () => {
+		const root = mcpRoot("res-template");
+		setConfig(root, { fx: stdioServer(["--tools", "1", "--resource-template", "file:///{path}"]) });
+		const pi = capturingPi();
+		await attach(root, pi);
+		await awaitMcpToolRegistration("fx");
+		await awaitMcpTool(pi, "mcp_list_resource_templates");
+
+		const list = await registeredTool(pi, "mcp_list_resource_templates").execute(
+			"t1",
+			{ server: "fx" },
+			undefined,
+			undefined,
+			testContext() as ExtensionToolContext,
+		);
+
+		expect(textContent(list)).toContain("file:///{path}");
+	});
+
+	it("registers no template tool when no server lists templates", async () => {
+		const root = mcpRoot("res-no-template");
+		setConfig(root, { fx: stdioServer(["--tools", "1"]) });
+		const pi = capturingPi();
+		await attach(root, pi);
+		await awaitMcpToolRegistration("fx");
+		await awaitMcpTool(pi, "mcp_list_resources");
+
+		expect(pi.registeredTools).not.toContain("mcp_list_resource_templates");
 	});
 
 	it("stays absent when no server lists resources", async () => {
@@ -224,7 +256,10 @@ describe("mcp resources", () => {
 		const first = shared.attach(fx.options, {}, "first");
 		const second = shared.attach(fx.options, {}, "second");
 		await shared.connect();
-		await readMcpResourceAsText({ server: "fx", connection: first, resources: [] }, "fixture://resource/one");
+		await readMcpResourceAsText(
+			{ server: "fx", connection: first, resources: [], resourceTemplates: [] },
+			"fixture://resource/one",
+		);
 		await waitForCondition(() => fx.uris("resources/subscribe").length === 1, 10_000);
 		await first.dispose();
 		await second.client.ping();
