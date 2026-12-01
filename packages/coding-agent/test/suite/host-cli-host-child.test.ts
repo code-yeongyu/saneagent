@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHostDaemonPaths, generationPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
+import { stopHost } from "../../src/modes/rpc/host-stop.ts";
 import { writeJsonAtomic } from "../../src/modes/rpc/host-state-json.ts";
 import { writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
 import { killAndWait, processAlive, waitForPidGone } from "../helpers/spawned-host-reaper.ts";
@@ -169,7 +170,7 @@ describe.skipIf(process.platform === "win32")("senpi host status: the generation
 		expect(processAlive(host.pid)).toBe(true);
 		const os = await osProcess(host.pid);
 		expect({ ppid: os?.ppid, osStart: os?.osStart }).toEqual({ ppid: ensured.pid, osStart: host.osStart });
-	}, 180_000);
+	});
 
 	it("never names a process the host child spawned, an engine lookalike, or a record naming a non-child", async ({
 		signal,
@@ -199,7 +200,7 @@ describe.skipIf(process.platform === "win32")("senpi host status: the generation
 		} finally {
 			await killAndWait(impostor);
 		}
-	}, 240_000);
+	});
 
 	it("drops a record whose start no longer matches the live pid (a reused pid)", async () => {
 		const qa = await hostCliSandbox("hc-reuse");
@@ -215,9 +216,9 @@ describe.skipIf(process.platform === "win32")("senpi host status: the generation
 		expect(stale.find((row) => row.current)?.pid).toBe(ensured.pid);
 		expect(hostPids(stale)).toEqual([]);
 		expect(hostPids(restored)).toEqual([recorded.pid]);
-	}, 180_000);
+	});
 
-	it("stops naming a child that exited, and names the replacement generation's own child", async () => {
+	it("stops naming a child that exited while its record is still on disk", async () => {
 		const qa = await hostCliSandbox("hc-exit");
 		const first = await ensure(qa);
 		const recorded = await childRecord(qa, first.instanceId);
@@ -233,7 +234,15 @@ describe.skipIf(process.platform === "win32")("senpi host status: the generation
 		}
 		expect(exitedRows.find((row) => row.instanceId === first.instanceId)?.pid).toBe(first.pid);
 		expect(hostPids(exitedRows)).toEqual([]);
-		expect(await waitForPidGone(first.pid, 60_000)).toBe(true);
+	});
+
+	it("names only the replacement generation's own child after the first generation ends", async () => {
+		const qa = await hostCliSandbox("hc-next");
+		const first = await ensure(qa);
+		const recorded = await childRecord(qa, first.instanceId);
+		const stopped = await stopHost({ socket: qa.socket, agentDir: qa.agentDir });
+		expect(stopped.action).toBe("stopped");
+		expect(await waitForPidGone(first.pid, 20_000)).toBe(true);
 
 		const second = await ensure(qa);
 		const replacement = await childRecord(qa, second.instanceId);
@@ -242,5 +251,5 @@ describe.skipIf(process.platform === "win32")("senpi host status: the generation
 		expect(replacement.pid).not.toBe(recorded.pid);
 		expect(hostPids(rows)).toEqual([replacement.pid]);
 		expect(rows.find((row) => row.host !== undefined)?.pid).toBe(second.pid);
-	}, 240_000);
+	});
 });
