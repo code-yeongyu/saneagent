@@ -14,12 +14,14 @@ const POLICY_REFUSAL_PATTERNS: readonly RegExp[] = [
 
 /**
  * Returns true when an assistant response is a provider policy refusal: the model declined the
- * content, which no retry or other model recovers (senpi#7989). Typed stop details decide first;
- * the provider's wording is read only when a lane delivered the block as plain error text.
+ * content, which no retry or other model recovers (senpi#7989). Only provider stop/error fields are read, never
+ * message content or tool output: typed stop details decide first; the wording is matched only in the error text of
+ * a provider error, so a reply or tool result that quotes it is never a refusal.
  */
 export function isClassifierRefusal(message: AssistantMessage): boolean {
 	if (message.stopReason !== "error" && message.stopReason !== "toolUse") return false;
 	if (message.stopDetails?.type === "refusal" || message.stopDetails?.type === "sensitive") return true;
 	const text = message.errorMessage;
-	return text ? POLICY_REFUSAL_PATTERNS.some((pattern) => pattern.test(text)) : false;
+	if (!text || message.stopReason !== "error" || message.failureSource === "local") return false;
+	return POLICY_REFUSAL_PATTERNS.some((pattern) => pattern.test(text));
 }
