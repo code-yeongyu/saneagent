@@ -10,11 +10,11 @@ import { validateGitRevision } from "./changes-md-git.mjs";
 
 import { changelogSections, collectPrFacts, isChangelogChange } from "./check-pr-changelog-facts.mjs";
 
-export { restrictTrackerEntriesToAddedLines, validateGitRevision };
+export { restrictTrackerEntriesToAddedLines,  };
 
 const NO_CHANGELOG_LABEL = "no-changelog";
 
-export { isRuntimeSourceChange };
+;
 
 function releasedChangelogViolations({ path, before, after, taggedSections = {} }) {
 	const [previous, current] = [before, after].map(changelogSections);
@@ -200,7 +200,7 @@ export function parseArgs(argv, env = process.env) {
 	return args;
 }
 
-export function main(argv) {
+function main(argv) {
 	if (argv.includes("--help") || argv.includes("-h")) {
 		printUsage();
 		return 0;

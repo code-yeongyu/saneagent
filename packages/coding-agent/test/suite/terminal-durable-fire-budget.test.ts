@@ -175,7 +175,6 @@ function deliveryChain(options: { wakesPerHour?: number; spill?: boolean } = {})
 			wakeBudget: 5,
 			wakesPerHour: 12,
 		}),
-		pauseMonitors: (ids) => chainRegistry.pause(ids),
 		wakesPerHour: (id) => {
 			const pacing = chainRegistry.wakePacing(id);
 			return pacing === undefined ? undefined : (pacing.wakesPerHour ?? options.wakesPerHour ?? 12);
@@ -387,31 +386,24 @@ describe("runaway guard", () => {
 		expect(runawaySummaries(events)).toHaveLength(2);
 	});
 
-	it("a runaway pause summary does not clear the notifier's session-global wake streak", () => {
-		// Wake gaps equal rateLimitMs: a larger gap (> rateLimitMs x 2) legitimately breaks a
-		// line-only streak, so every batch below must land inside that quiet-gap bound.
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
-			settings: { coalesceWindowMs: 10, rateLimitMs: 1000, wakeBudget: 6 },
+	it("a runaway pause summary does not end the notifier's paced wake streak", () => {
+		const { notifier, scheduler, sent } = createNotifier({
+			settings: { coalesceWindowMs: 10, rateLimitMs: 1000, wakeBudget: 2 },
 		});
-		for (let index = 0; index < 4; index += 1) {
+		for (let index = 0; index < 2; index += 1) {
 			notifier.notifyEvent(line("bash_ci", "ci", `wake ${index}`));
 			scheduler.advanceBy(1000);
 		}
-		expect(sent).toHaveLength(4);
-		expect(pauseMonitors).not.toHaveBeenCalled();
-
 		const pause = runawayPauseSummary("bash_ci", 120, 5);
 		notifier.notifyEvent(summary("bash_ci", "ci", pause));
 		scheduler.advanceBy(1000);
-		expect(sent).toHaveLength(5);
-		expect(sent[4]?.message.content).toContain(RUNAWAY_PAUSE_SUMMARY_PREFIX);
-		expect(pauseMonitors).not.toHaveBeenCalled();
+		expect(sent.map(({ at }) => at)).toEqual([10, 1010, 2010]);
+		expect(sent[2]?.message.content).toContain(RUNAWAY_PAUSE_SUMMARY_PREFIX);
 
+		// The streak counts the pause wake too: the next line waits 1000 x 2^2 after it, not the base rate.
 		notifier.notifyEvent(line("bash_ci", "ci", "wake after runaway pause"));
-		scheduler.advanceBy(1000);
-		expect(sent).toHaveLength(6);
-		expect(pauseMonitors).toHaveBeenCalledTimes(1);
-		expect(pauseMonitors).toHaveBeenCalledWith(["bash_ci"]);
+		scheduler.advanceBy(10_000);
+		expect(sent.map(({ at }) => at)).toEqual([10, 1010, 2010, 6010]);
 	});
 });
 

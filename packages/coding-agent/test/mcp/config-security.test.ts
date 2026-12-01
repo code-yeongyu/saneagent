@@ -1,10 +1,7 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-	loadMcpConfig,
-	McpConfigValidationError,
-	visitSpawnableMcpServers,
-} from "../../src/core/extensions/builtin/mcp/config.ts";
+import { loadMcpConfig, visitSpawnableMcpServers } from "../../src/core/extensions/builtin/mcp/config.ts";
 import { makeRoot, writeJson, writeRaw } from "./config-test-helpers.ts";
 
 const PROJECT_COMMAND_EXPR = "$" + "{PROJECT_COMMAND}";
@@ -14,96 +11,72 @@ const MISSING_URL_EXPR = "$" + "{MISSING_URL}";
 const EMPTY_URL_DEFAULT_EXPR = "$" + "{EMPTY_URL:-}";
 
 describe("mcp config security boundaries", () => {
-	it("rejects command substitution syntax without executing config", () => {
+	// Security + config contract (audit D-57): nothing in config is executed; only a whole-value '!' in env or headers
+	// is refused, for that entry alone, and the refusal never echoes the value.
+	it("loads a literal $( argument as written", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: { a: { command: "sh", args: ["-c", "echo $(date)"] } },
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.a).toMatchObject({ state: "enabled", config: { args: ["-c", "echo $(date)"] } });
+	});
+
+	it("marks only an entry with a '!' header invalid, without echoing or running it", () => {
+		const root = makeRoot();
+		const marker = join(root.cwd, "bang-ran");
+		writeJson(join(root.agentDir, "mcp.json"), {
 			mcpServers: {
-				shellBang: { command: "!curl https://example.invalid/install.sh" },
+				a: { command: "node" },
+				b: { url: "https://x.example/mcp", headers: { Authorization: `!echo Bearer x > ${marker}` } },
 			},
 		});
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			/MCP config interpolation rejected command substitution at mcpServers\.shellBang\.command.*security/i,
-		);
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
 
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: {
-				subshell: { command: "node", args: ["$(touch should-not-exist)"] },
-			},
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			/MCP config interpolation rejected command substitution at mcpServers\.subshell\.args\.0.*security/i,
-		);
+		expect(result.servers.a).toMatchObject({ state: "enabled" });
+		expect(result.servers.b).toMatchObject({ state: "invalid" });
+		expect(result.diagnostics).toEqual([expect.stringContaining("b.headers.Authorization")]);
+		expect(result.diagnostics[0]).not.toContain("echo");
+		expect(existsSync(marker)).toBe(false);
 	});
 
-	it("rejects enabled servers without a matching command or url", () => {
+	it.each([
+		{ name: "missingCommand", server: {}, env: undefined, field: "command: Required for enabled stdio server" },
+		{ name: "missingUrl", server: { type: "http" }, env: undefined, field: "url: Required for enabled http server" },
+		{
+			name: "emptyAfterEnv",
+			server: { command: MISSING_COMMAND_EXPR },
+			env: {},
+			field: "command: Required for enabled stdio server",
+		},
+		{
+			name: "emptyDefault",
+			server: { command: EMPTY_COMMAND_DEFAULT_EXPR },
+			env: {},
+			field: "command: Required for enabled stdio server",
+		},
+		{
+			name: "emptyAfterEnv",
+			server: { type: "http", url: MISSING_URL_EXPR },
+			env: {},
+			field: "url: Required for enabled http server",
+		},
+		{
+			name: "emptyDefault",
+			server: { type: "http", url: EMPTY_URL_DEFAULT_EXPR },
+			env: {},
+			field: "url: Required for enabled http server",
+		},
+	])("marks enabled server $name $server without a usable endpoint invalid", ({ name, server, env, field }) => {
 		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { missingCommand: {} },
-		});
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { [name]: server } });
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.missingCommand.command: Required for enabled stdio server",
-			),
-		);
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env, projectTrusted: true });
 
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { missingUrl: { type: "http" } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.missingUrl.url: Required for enabled http server",
-			),
-		);
-	});
-
-	it("rejects enabled stdio servers when interpolation produces an empty command", () => {
-		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyAfterEnv: { command: MISSING_COMMAND_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyAfterEnv.command: Required for enabled stdio server",
-			),
-		);
-
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyDefault: { command: EMPTY_COMMAND_DEFAULT_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyDefault.command: Required for enabled stdio server",
-			),
-		);
-	});
-
-	it("rejects enabled http servers when interpolation produces an empty url", () => {
-		const root = makeRoot();
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyAfterEnv: { type: "http", url: MISSING_URL_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyAfterEnv.url: Required for enabled http server",
-			),
-		);
-
-		writeJson(join(root.agentDir, "mcp.json"), {
-			mcpServers: { emptyDefault: { type: "http", url: EMPTY_URL_DEFAULT_EXPR } },
-		});
-
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: {}, projectTrusted: true })).toThrow(
-			new McpConfigValidationError(
-				"Invalid MCP config at mcpServers.emptyDefault.url: Required for enabled http server",
-			),
-		);
+		expect(result.servers[name]).toMatchObject({ state: "invalid", problem: `mcpServers.${name}.${field}` });
 	});
 
 	it("allows disabled placeholder servers without command or url", () => {

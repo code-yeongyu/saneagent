@@ -24,7 +24,7 @@ export function rememberConfigReferenceOrigin(value: ConfigValue, context: Confi
 	if (typeof value !== "string") origins.set(value, context);
 }
 
-export function configReferenceContext(
+function configReferenceContext(
 	value: ConfigValue,
 	context?: ConfigReferenceContext,
 ): ConfigReferenceContext | undefined {

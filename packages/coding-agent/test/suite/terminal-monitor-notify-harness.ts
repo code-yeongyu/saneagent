@@ -1,4 +1,3 @@
-import { vi } from "vitest";
 import {
 	type MonitorNotificationScheduler,
 	MonitorNotifier,
@@ -6,6 +5,8 @@ import {
 import type { MonitorEvent } from "../../src/core/extensions/builtin/terminal/monitor-registry.ts";
 
 export type SentMessage = {
+	/** Scheduler time of the send. */
+	readonly at: number;
 	readonly message: {
 		readonly customType: string;
 		readonly content: string;
@@ -79,9 +80,8 @@ export function createNotifier(
 ) {
 	const scheduler = new FakeScheduler();
 	const sent: SentMessage[] = [];
-	const pauseMonitors = vi.fn((_ids: readonly string[]) => ["bash_budget"]);
 	const notifier = new MonitorNotifier({
-		sendMessage: (message, options) => sent.push({ message, options }),
+		sendMessage: (message, options) => sent.push({ at: scheduler.now(), message, options }),
 		getContext: () =>
 			({
 				mode: overrides.ctxMode ?? "tui",
@@ -97,8 +97,7 @@ export function createNotifier(
 			wakesPerHour: 12,
 			...overrides.settings,
 		}),
-		pauseMonitors,
 		scheduler,
 	});
-	return { notifier, pauseMonitors, scheduler, sent };
+	return { notifier, scheduler, sent };
 }

@@ -61,14 +61,14 @@ export function sandboxHostEnv(agentDir, extra = {}) {
 
 const BUILT_SUPERVISOR = fileURLToPath(new URL("../../../dist/modes/rpc/host-lifecycle.js", import.meta.url));
 /** Readiness bound for a host start on a loaded machine; still bounded inside `ensureHost`. */
-export const QA_READINESS_TIMEOUT_MS = 90_000;
+const QA_READINESS_TIMEOUT_MS = 90_000;
 
 /**
  * Supervisor launch for the QA host. `built` runs the package's `dist` supervisor (whose host child is
  * `dist/cli.js`), the product a user runs; `cpuDir` runs it under `bun --cpu-prof`, and the host child
  * inherits the flags through the supervisor's exec argv.
  */
-export function qaHostLaunch({ built, cpuDir }) {
+function qaHostLaunch({ built, cpuDir }) {
 	const profile = cpuDir ? ["--cpu-prof", `--cpu-prof-dir=${cpuDir}`] : [];
 	return (supervisorArgs) => {
 		if (built && !existsSync(BUILT_SUPERVISOR)) throw new Error(`${BUILT_SUPERVISOR} not found; run npm run build first`);

@@ -54,11 +54,13 @@ async function closeFixture() {
 			case "command":
 			case "prompt_surface":
 			case "browser_engine":
+			case "telemetry_callers":
 			case "permission_preset":
 				queueMicrotask(() => this.emit("message", { type: "result", request: message.request }));
 				break;
 			case "close":
 			case "cancel_ui":
+			case "answerer_presence":
 			case "cancel_grant":
 			case "cancel_secret":
 			case "subscription_limits":

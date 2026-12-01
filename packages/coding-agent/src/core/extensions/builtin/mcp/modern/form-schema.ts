@@ -12,7 +12,16 @@ export function enums(property: Property): Array<{ value: string; label: string 
 		property.enum.length > 0 &&
 		property.enum.every((entry) => typeof entry === "string")
 	) {
-		return property.enum.map((value) => ({ value, label: value }));
+		// LegacyTitledEnumSchema (2026-07-28): optional enumNames label each enum value by position.
+		const names = property.enumNames;
+		if (names === undefined) return property.enum.map((value) => ({ value, label: value }));
+		if (
+			!Array.isArray(names) ||
+			names.length !== property.enum.length ||
+			!names.every((name) => typeof name === "string")
+		)
+			return undefined;
+		return property.enum.map((value, index) => ({ value, label: names[index] as string }));
 	}
 	const choices = property.oneOf ?? property.anyOf;
 	if (
@@ -120,7 +129,7 @@ export function validateMrtrForm(schema: unknown): schema is Form {
 		const allowed = ["type", "title", "description", "default"];
 		switch (property.type) {
 			case "string":
-				allowed.push("minLength", "maxLength", "format", "enum", "oneOf");
+				allowed.push("minLength", "maxLength", "format", "enum", "oneOf", "enumNames");
 				if (
 					property.format !== undefined &&
 					!["email", "uri", "date", "date-time"].includes(String(property.format))
@@ -128,6 +137,7 @@ export function validateMrtrForm(schema: unknown): schema is Form {
 					return false;
 				if ((own(property, "enum") || own(property, "oneOf")) && !enums(property)) return false;
 				if (own(property, "enum") && own(property, "oneOf")) return false;
+				if (own(property, "enumNames") && !own(property, "enum")) return false;
 				break;
 			case "number":
 			case "integer":

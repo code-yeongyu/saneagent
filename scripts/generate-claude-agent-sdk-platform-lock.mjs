@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, "..");
 const lockPath = join(root, "package-lock.json");
 const sdkLockPath = "packages/coding-agent/node_modules/@anthropic-ai/claude-agent-sdk";
 
-export async function updateClaudeAgentSdkPlatformLock({ check = false } = {}) {
+async function updateClaudeAgentSdkPlatformLock({ check = false } = {}) {
 	const source = readFileSync(lockPath, "utf8");
 	const lock = JSON.parse(source);
 	const sdk = lock.packages?.[sdkLockPath];

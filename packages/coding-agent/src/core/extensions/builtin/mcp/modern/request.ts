@@ -11,20 +11,27 @@ import {
 import { AuthError } from "../errors.ts";
 import { loadMcpSdkProtocol, loadMcpSdkTypes, loadMcpSdkZodCompat } from "../sdk.lazy.ts";
 import { type McpClock, mcpElapsedClock, mcpInterrupted as interrupted, onMcpClientClose } from "../wrap.ts";
-import { collectMrtrForm, type MrtrInputResponse } from "./elicitation.ts";
+import { collectMrtrForm } from "./elicitation.ts";
 import { isRecord, validateMrtrForm } from "./form-schema.ts";
 import { McpMrtrError } from "./errors.ts";
 import { queuedForm } from "./consent-queue.ts";
 import { parseInputs } from "./inputs.ts";
+import { collectUrlConsent, MCP_ELICITATION_FORM_AND_URL, type McpInputResponse } from "./url-elicitation.ts";
 import { ParameterHeaderValidationError } from "./parameter-headers.ts";
+import { type ModernPrivacy, readModernServerError } from "./diagnostics.ts";
+import { HEADER_MISMATCH, relistForHeaderMismatch } from "./header-mismatch.ts";
 import { followMcpTask, MCP_TASK_EXTENSION, mcpTaskTimeoutMs } from "./tasks.ts";
 
-export const MAX_MCP_MRTR_ROUNDS = 8;
+const MAX_MCP_MRTR_ROUNDS = 8;
 const capableMethods = new Set(["tools/call", "resources/read", "prompts/get"]);
 const capabilitiesKey = "io.modelcontextprotocol/clientCapabilities";
 /** Local dispatch guard survives SDK object spreads but is never JSON serialized. */
 export const modernDispatchGuard = Symbol("mcp-modern-dispatch");
+/** Whether the request's operation has sent a private answer; same carriage as the dispatch guard. */
+export const modernOperationPrivacy = Symbol("mcp-modern-privacy");
 export interface ModernProtocolState {
+	/** Streamable HTTP: requests mirror Mcp-Param headers, so a HeaderMismatch can be repaired by a re-list. */
+	http?: boolean;
 	privateForms?: boolean;
 	legacyFormEligible?: boolean;
 	version?: string;
@@ -39,9 +46,23 @@ export const legacyMcpFormsAdvertised = (client: Client) => states.get(physicalM
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 const byteSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-export function getModernDispatchGuard(params: unknown): ((credential?: string) => void) | undefined {
+export function getModernPrivacy(params: unknown): ModernPrivacy {
+	return isRecord(params) &&
+		(params as { [modernOperationPrivacy]?: ModernPrivacy })[modernOperationPrivacy] === "private"
+		? "private"
+		: "open";
+}
+
+/** The operation's own 401 refresh: the credential it was refused with and the one the locked refresh produced. */
+export interface ModernOwnRefresh {
+	readonly from: string | undefined;
+	readonly to: string | undefined;
+}
+export type ModernDispatchGuard = (credential?: string, refreshed?: ModernOwnRefresh) => void;
+
+export function getModernDispatchGuard(params: unknown): ModernDispatchGuard | undefined {
 	return isRecord(params)
-		? (params as { [modernDispatchGuard]?: (credential?: string) => void })[modernDispatchGuard]
+		? (params as { [modernDispatchGuard]?: ModernDispatchGuard })[modernDispatchGuard]
 		: undefined;
 }
 
@@ -81,7 +102,8 @@ export function installModernRequestAdapter(
 		const duration = Math.min(sdkOptions.maxTotalTimeout ?? Infinity, 9 * timeout + 300_000);
 		let deadline = start + duration;
 		const operation = new AbortController();
-		const credential = readCredential();
+		let credential = readCredential();
+		let baselineMoved = false;
 		const serverExtensions = client.getServerCapabilities()?.extensions;
 		const tasksEnabled = isRecord(serverExtensions) && isRecord(serverExtensions[MCP_TASK_EXTENSION]);
 		const taskTimeout = tasksEnabled && request.method === "tools/call" ? mcpTaskTimeoutMs() : 0;
@@ -93,6 +115,9 @@ export function installModernRequestAdapter(
 		let consentSpent = 0;
 		let continuation: Record<string, unknown> = {};
 		let failure: McpMrtrError | undefined;
+		// Private from the first request that carries an input answer, for the rest of the operation.
+		let privacy: ModernPrivacy = "open";
+		let relisted = false;
 		const stop = (code: ConstructorParameters<typeof McpMrtrError>[0]) => {
 			failure ??= new McpMrtrError(code);
 			operation.abort(failure);
@@ -146,20 +171,26 @@ export function installModernRequestAdapter(
 			const { safeParse } = await interrupted(loadMcpSdkZodCompat(), operation.signal);
 			// Use the SDK's own Zod identity, including when npm installs another copy for this package.
 			const { ResultSchema } = await interrupted(loadMcpSdkTypes(), operation.signal);
+			// Private presenters show forms only; a host presentation also shows URL-mode consent.
 			const requestCapabilities = () => ({
-				...((origin?.privateFormsEnforced ? origin.privateForm?.ready() : !presentationLost && origin?.presentation)
-					? { elicitation: {} }
-					: {}),
+				...(origin?.privateFormsEnforced
+					? origin.privateForm?.ready()
+						? { elicitation: {} }
+						: {}
+					: !presentationLost && origin?.presentation
+						? MCP_ELICITATION_FORM_AND_URL
+						: {}),
 				...(tasksEnabled ? { extensions: { [MCP_TASK_EXTENSION]: {} } } : {}),
 			});
 			const collectInputs = async (result: Record<string, unknown>, activeSignal = operation.signal, round = 0) => {
 				const inputs = parseInputs(result);
-				const responses: Record<string, MrtrInputResponse> = Object.create(null);
+				const responses: Record<string, McpInputResponse> = Object.create(null);
 				let cancelled = false;
 				for (const [key, input] of inputs ?? []) {
+					const params = input.params;
 					await resolveAuthority();
 					activeSignal.throwIfAborted();
-					if (input.params.mode === "url") {
+					if (params.mode === "url" && origin?.privateFormsEnforced) {
 						throw new McpMrtrError("MCP_MRTR_UNSUPPORTED_INPUT");
 					} else if (cancelled) {
 						throw new McpMrtrError("MCP_MRTR_CANCELLED");
@@ -167,7 +198,7 @@ export function installModernRequestAdapter(
 						throw new McpMrtrError("MCP_MRTR_PROCESSING_UNAVAILABLE");
 					} else if (origin?.privateFormsEnforced) {
 						const presenter = origin.privateForm;
-						const schema = input.params.requestedSchema;
+						const schema = params.mode === "url" ? undefined : params.requestedSchema;
 						if (!presenter?.ready() || !validateMrtrForm(schema))
 							throw new McpMrtrError("MCP_MRTR_PROCESSING_UNAVAILABLE");
 						const began = clock.now();
@@ -176,7 +207,7 @@ export function installModernRequestAdapter(
 							inputId: key,
 							round,
 							server: { label: origin.serverLabel, source: origin.serverSource ?? "user" },
-							message: input.params.message,
+							message: params.message,
 							schema,
 							operationSignal: activeSignal,
 							presentationSignal: presenter.signal,
@@ -200,14 +231,12 @@ export function installModernRequestAdapter(
 						let presented = false;
 						try {
 							const answer = await interrupted(
-								queuedForm(origin.binding, signal, () => {
+								queuedForm<McpInputResponse>(origin.binding, signal, () => {
 									presented = true;
-									return collectMrtrForm(
-										origin.presentation as NonNullable<McpRequestOrigin["presentation"]>,
-										origin.serverLabel,
-										{ message: input.params.message, requestedSchema: input.params.requestedSchema },
-										signal,
-									);
+									const presentation = origin.presentation as NonNullable<McpRequestOrigin["presentation"]>;
+									return params.mode === "url"
+										? collectUrlConsent(presentation, origin.serverLabel, params, signal)
+										: collectMrtrForm(presentation, origin.serverLabel, params, signal);
 								}),
 								activeSignal,
 							);
@@ -237,9 +266,25 @@ export function installModernRequestAdapter(
 					...params,
 					...continuation,
 					_meta: { ...metadata, [capabilitiesKey]: capabilities },
-					[modernDispatchGuard]: (snapshot?: string) => {
+					[modernOperationPrivacy]: privacy,
+					[modernDispatchGuard]: (snapshot?: string, refreshed?: ModernOwnRefresh) => {
 						check();
-						if ((snapshot ?? readCredential()) !== credential) throw new McpMrtrError("MCP_MRTR_CONTEXT_CHANGED");
+						const current = snapshot ?? readCredential();
+						// D-25: the only baseline move. Once per operation, before any input round, from the credential this
+						// operation was refused with to exactly the one its own locked refresh produced; anything else (a
+						// logout or another sign-in racing the resend) still ends the operation.
+						if (
+							refreshed !== undefined &&
+							!baselineMoved &&
+							privacy === "open" &&
+							refreshed.from === credential &&
+							refreshed.to !== undefined &&
+							current === refreshed.to
+						) {
+							credential = refreshed.to;
+							baselineMoved = true;
+						}
+						if (current !== credential) throw new McpMrtrError("MCP_MRTR_CONTEXT_CHANGED");
 					},
 				};
 				let result: Record<string, unknown>;
@@ -261,10 +306,21 @@ export function installModernRequestAdapter(
 									sdkOptions.onprogress?.({
 										progress: progress.progress,
 										...(progress.total === undefined ? {} : { total: progress.total }),
+										...(privacy === "open" && typeof progress.message === "string"
+											? { message: progress.message }
+											: {}),
 									});
 								}
 							: undefined,
 					});
+				} catch (error) {
+					// HeaderMismatch before any input round: re-list once so the header map is current, then resend once.
+					const replayable = round === 0 && !relisted && request.method === "tools/call" && protocol.http === true;
+					if (!replayable || readModernServerError(error)?.code !== HEADER_MISMATCH) throw error;
+					relisted = true;
+					await relistForHeaderMismatch(client, params.name, operation.signal);
+					round--;
+					continue;
 				} finally {
 					operation.signal.removeEventListener("abort", forward);
 				}
@@ -303,12 +359,14 @@ export function installModernRequestAdapter(
 								if (signal) check();
 							};
 							guard();
+							if (own(taskParams, "inputResponses")) privacy = "private";
 							return await sdkRequest(
 								{
 									method,
 									params: {
 										...taskParams,
 										_meta: { ...metadata, [capabilitiesKey]: requestCapabilities() },
+										[modernOperationPrivacy]: privacy,
 										[modernDispatchGuard]: guard,
 									},
 								},
@@ -337,13 +395,19 @@ export function installModernRequestAdapter(
 				if (round >= MAX_MCP_MRTR_ROUNDS) throw new McpMrtrError("MCP_MRTR_ROUND_LIMIT");
 				continuation = own(result, "requestState") ? { requestState: result.requestState } : {};
 				const responses = await collectInputs(result, operation.signal, round);
-				if (own(result, "inputRequests")) continuation.inputResponses = responses;
+				if (own(result, "inputRequests")) {
+					continuation.inputResponses = responses;
+					privacy = "private";
+				}
 			}
 		} catch (error) {
 			check();
 			if (error instanceof McpMrtrError) throw error;
 			if (error instanceof AuthError) throw error;
 			if (error instanceof ParameterHeaderValidationError) throw error;
+			const server = readModernServerError(error);
+			if (server !== undefined && privacy === "open")
+				throw new McpMrtrError("MCP_MRTR_SERVER_ERROR", server.code, undefined, { remoteMessage: server.text });
 			const remoteCode = isRecord(error) && typeof error.code === "number" ? error.code : undefined;
 			throw new McpMrtrError("MCP_MRTR_TRANSPORT_FAILED", remoteCode);
 		} finally {

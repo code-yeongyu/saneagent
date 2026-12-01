@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
+import { delaySlowStart, logFixtureRequest, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
 
 interface SessionEntry {
@@ -21,11 +21,32 @@ async function main(): Promise<void> {
 
 	const sessions = new Map<string, SessionEntry>();
 	let firstToolCallExpired = false;
+	let failedOnce = false;
+	let getStreams = 0;
 	const httpServer = createServer(async (req, res) => {
 		try {
 			if (options.authLog) appendFileSync(options.authLog, `${req.headers.authorization ?? "-"}\n`);
 			if (options.bearerToken && req.headers.authorization !== `Bearer ${options.bearerToken}`) {
 				writeJson(res, 401, { error: "missing fixture bearer token" });
+				return;
+			}
+			if (req.method === "GET" && options.getStreamFailures !== null) {
+				const attempt = getStreams++;
+				const failing = attempt >= 1 && attempt <= options.getStreamFailures;
+				if (options.getLog) appendFileSync(options.getLog, failing ? "fail\n" : "open\n");
+				if (failing) {
+					writeJson(res, 503, { error: "fixture GET stream outage" });
+					return;
+				}
+				const header = req.headers["mcp-session-id"];
+				const entry = sessions.get(Array.isArray(header) ? (header[0] ?? "") : (header ?? ""));
+				if (!entry) {
+					writeJson(res, 404, { error: "fixture session expired" });
+					return;
+				}
+				const handled = entry.transport.handleRequest(req, res);
+				if (attempt === 0) setImmediate(() => res.destroy());
+				await handled;
 				return;
 			}
 			if (req.method !== "POST") {
@@ -37,6 +58,13 @@ async function main(): Promise<void> {
 				return;
 			}
 			const body = await readJsonBody(req);
+			logFixtureRequest(options.requestLog, body);
+			if (options.failOnce && !failedOnce && requestMethod(body) === options.failOnce.method) {
+				failedOnce = true;
+				res.writeHead(options.failOnce.status, { "content-type": "text/plain", "retry-after": "0" });
+				res.end("fixture transient failure");
+				return;
+			}
 			const entry = createOrFindSession(body, req, sessions);
 			if (!entry || entry.expired) {
 				writeJson(res, 404, { error: "fixture session expired" });
@@ -111,6 +139,12 @@ function createOrFindSession(
 
 function isToolCallRequest(body: unknown): boolean {
 	return typeof body === "object" && body !== null && "method" in body && body.method === "tools/call";
+}
+
+function requestMethod(body: unknown): string | undefined {
+	return typeof body === "object" && body !== null && "method" in body && typeof body.method === "string"
+		? body.method
+		: undefined;
 }
 
 function isToolListRequest(body: unknown): boolean {
