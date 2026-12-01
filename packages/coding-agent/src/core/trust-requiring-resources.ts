@@ -21,6 +21,7 @@ type Walk<T> = Generator<Probe, T, Answer>;
 const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"settings.json",
 	"mcp.json",
+	"acp.json",
 	"extensions",
 	"skills",
 	"prompts",

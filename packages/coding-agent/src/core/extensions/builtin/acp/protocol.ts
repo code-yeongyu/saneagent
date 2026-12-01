@@ -42,6 +42,10 @@ export const allowFirstPolicy: AcpPermissionPolicy = async (_sessionId, options)
 /** Rejects every permission request; use for read-only agents or untrusted servers. */
 export const rejectPolicy: AcpPermissionPolicy = async () => ({ outcome: "rejected" });
 
+/** Upper bound on agent message text collected during one `session/prompt` turn. */
+export const MAX_AGENT_MESSAGE_CHARS = 1_000_000;
+const TRUNCATION_MARKER = "\n[ACP agent message truncated at 1,000,000 characters]";
+
 interface AcpSessionUpdate {
 	readonly sessionUpdate?: string;
 	readonly content?: { text?: string };
@@ -105,6 +109,10 @@ export class AcpClient {
 			env: this.#options.env,
 			stdio: ["pipe", "pipe", "ignore"],
 		});
+		this.#child.once("error", (error) => {
+			this.#failure = `ACP child failed to start: ${errorMessage(error)}`;
+			this.#failAllPending(new AcpError(this.#failure, undefined));
+		});
 		this.#child.stdout?.setEncoding("utf8");
 		const stdout = this.#child.stdout;
 		if (stdout === null) throw new AcpError("ACP child has no stdout pipe", undefined);
@@ -135,10 +143,19 @@ export class AcpClient {
 	async prompt(sessionId: string, text: string, timeoutMs?: number): Promise<AcpPromptOutcome> {
 		const chunks: string[] = [];
 		const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
+		let collected = 0;
+		let truncated = false;
 		const collect = (update: AcpSessionUpdate): void => {
 			if (update.sessionUpdate === "agent_message_chunk") {
 				const piece = update.content?.text;
-				if (typeof piece === "string") chunks.push(piece);
+				if (typeof piece !== "string" || truncated) return;
+				collected += piece.length;
+				if (collected > MAX_AGENT_MESSAGE_CHARS) {
+					truncated = true;
+					chunks.push(TRUNCATION_MARKER);
+					return;
+				}
+				chunks.push(piece);
 			} else if (update.sessionUpdate === "usage_update") {
 				const meta = update._meta;
 				if (meta?.promptTokens !== undefined) usage.promptTokens = meta.promptTokens;
@@ -171,42 +188,40 @@ export class AcpClient {
 	async stop(sessionId?: string): Promise<void> {
 		if (this.#stopped) return;
 		this.#stopped = true;
-		for (const pending of this.#pending.values()) {
-			clearTimeout(pending.timer);
-			pending.reject(new AcpError("ACP client stopped", undefined));
-		}
-		this.#pending.clear();
+		this.#failAllPending(new AcpError("ACP client stopped", undefined));
 		const child = this.#child;
-		if (child === undefined) return;
+		if (child === undefined || child.pid === undefined) return;
 		if (child.exitCode !== null || child.signalCode !== null) return;
-		if (sessionId !== undefined && child.stdin !== undefined && child.exitCode === null) {
+		if (sessionId !== undefined && child.stdin !== undefined) {
 			try {
 				this.#send({ jsonrpc: "2.0", method: "session/close", params: { sessionId } });
 			} catch {
 				// The child died mid-write; the exit race below still resolves stop().
 			}
 		}
-		const graceTimer = setTimeout(() => {
+		const termTimer = setTimeout(() => {
+			child.kill("SIGTERM");
+		}, 1_000);
+		const killTimer = setTimeout(() => {
 			child.kill("SIGKILL");
-		}, 2_000);
+		}, 5_000);
 		await new Promise<void>((resolve) => {
 			// resolve only after the exit event so the caller can rely on the child being reaped.
-			child.once("exit", () => {
-				clearTimeout(graceTimer);
-				resolve();
-			});
-			child.once("error", () => {
-				clearTimeout(graceTimer);
-				resolve();
-			});
+			child.once("exit", () => resolve());
+			child.once("close", () => resolve());
+			child.once("error", () => resolve());
 		});
+		clearTimeout(termTimer);
+		clearTimeout(killTimer);
 	}
 
 	#sessionUpdateCollector: ((update: AcpSessionUpdate) => void) | undefined;
+	#failure: string | undefined;
 
 	async #request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
 		if (this.#child === undefined || this.#child.stdin === undefined)
 			throw new AcpError("ACP client not started", undefined);
+		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
 		const id = this.#nextId++;
 		return await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
@@ -219,9 +234,18 @@ export class AcpClient {
 	}
 
 	#send(message: unknown): void {
+		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
 		const stdin = this.#child?.stdin;
 		if (stdin === null || stdin === undefined) throw new AcpError("ACP client not started", undefined);
 		stdin.write(`${JSON.stringify(message)}\n`);
+	}
+
+	#failAllPending(error: Error): void {
+		for (const pending of this.#pending.values()) {
+			clearTimeout(pending.timer);
+			pending.reject(error);
+		}
+		this.#pending.clear();
 	}
 
 	#handleLine(line: string): void {
@@ -274,4 +298,8 @@ export class AcpClient {
 			error: { code: -32601, message: "ACP client does not handle this request" },
 		});
 	}
+}
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }

@@ -46,7 +46,7 @@ async function runAcpTaskWithConfig(
 	ctx: ExtensionContext,
 	signal: AbortSignal | undefined,
 ) {
-	const config = loadAcpConfig({ cwd: ctx.cwd });
+	const config = loadAcpConfig({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 	if (config.servers.length === 0) {
 		const hint = config.problems.length > 0 ? ` Config problems: ${config.problems.join("; ")}` : "";
 		throw new Error(`No ACP servers configured. Add an "acp" tool server to acp.json.${hint}`);

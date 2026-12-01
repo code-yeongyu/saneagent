@@ -148,7 +148,17 @@ if (argv[0] === "--self-test") {
 	const realHome = process.env.HOME;
 	const command = [join(realHome ?? "/home", ".local", "bin", "vibe-acp")];
 	driveAcpToolTurn({
-		acpServer: { command, env: { HOME: realHome }, permission: "auto-approve", timeoutMs: 600000 },
+		acpServer: {
+			command,
+			env: {
+				HOME: realHome,
+				PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+				TMPDIR: process.env.TMPDIR ?? "/tmp",
+				LANG: process.env.LANG ?? "C.UTF-8",
+			},
+			permission: "auto-approve",
+			timeoutMs: 600000,
+		},
 		prompt: "Reply with a single short sentence confirming you received this task.",
 		timeoutMs: 600000,
 		evidenceSlug: flagValue(argv, "--evidence") ?? "acp-tool-live",

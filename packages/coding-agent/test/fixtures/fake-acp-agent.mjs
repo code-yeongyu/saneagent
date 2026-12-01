@@ -6,6 +6,7 @@
 //   permission - request permission before finishing; echo the outcome
 //   hang       - initialize and create sessions, never answer prompts
 //   garbage    - emit a non-JSON line before the happy flow
+//   flood      - stream three 600k-char chunks to exercise the collection cap
 
 import { writeFileSync } from "node:fs";
 
@@ -14,7 +15,7 @@ const MODE = process.env.FAKE_ACP_MODE ?? "happy";
 const PID_FILE = process.env.FAKE_ACP_PID_FILE;
 
 if (PID_FILE !== undefined && PID_FILE !== "") {
-	writeFileSync(PID_FILE, `${process.pid}\n`);
+	writeFileSync(PID_FILE, `${process.pid}\n${Object.keys(process.env).sort().join(",")}\n`);
 }
 
 function send(message) {
@@ -27,8 +28,14 @@ function update(sessionId, updateBody) {
 
 function finishPrompt(request) {
 	const sessionId = request.params.sessionId;
-	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "FAKE-ACP-OK " } });
-	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: request.params.prompt[0].text } });
+	if (MODE === "flood") {
+		for (let i = 0; i < 3; i++) {
+			update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "x".repeat(600_000) } });
+		}
+	} else {
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: "FAKE-ACP-OK " } });
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: request.params.prompt[0].text } });
+	}
 	update(sessionId, {
 		sessionUpdate: "usage_update",
 		_meta: { promptTokens: 11, completionTokens: 4, totalTokens: 15 },

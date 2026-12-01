@@ -1,5 +1,5 @@
 import type { ExtensionContext } from "../../types.ts";
-import type { AcpServerConfig } from "./config.ts";
+import { childEnvFor, type AcpServerConfig } from "./config.ts";
 import { AcpClient, AcpError, allowFirstPolicy, rejectPolicy, type AcpPromptOutcome } from "./protocol.ts";
 
 export interface AcpTaskParams {
@@ -48,7 +48,7 @@ export async function runAcpTask(
 	const client = new AcpClient({
 		command: server.command,
 		cwd: server.cwd ?? ctx.cwd,
-		env: server.env === undefined ? undefined : { ...process.env, ...server.env },
+		env: childEnvFor(server),
 		permissionPolicy: server.permission === "auto-approve" ? allowFirstPolicy : rejectPolicy,
 	});
 	let sessionId: string | undefined;
