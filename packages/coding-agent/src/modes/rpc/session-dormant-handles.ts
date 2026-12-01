@@ -1,18 +1,33 @@
 /**
  * The handles this generation gave the parked sessions it lists (senpi#7609). A parked session's row names a handle
  * reserved from the registry, and the open that loads it uses that handle, so the session a client listed keeps the
- * handle it was listed under. A handle is taken by that open and never handed out again.
+ * handle it was listed under. The handle stays bound to the path for the whole open, which awaits before the session
+ * shows in the registry: a listing in between names the same handle, never a second one. A handle is released once
+ * its session is loaded and never handed out again; an open that fails leaves it to the dormant row.
  */
 import { canonicalSessionPath } from "./session-path-key.ts";
 import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RouterContext } from "./session-router-context.ts";
 
+interface Bound {
+	readonly handle: string;
+	/** An open is loading the session under this handle; a second open of the path takes another. */
+	opening: boolean;
+}
+
 interface DormantHandles {
-	readonly byPath: Map<string, string>;
+	readonly byPath: Map<string, Bound>;
 	readonly byHandle: Map<string, string>;
 }
 
+/** The handle an open loads its session under, settled with whether that open loaded it. */
+interface DormantHandleClaim {
+	readonly handle: string | undefined;
+	settle(loaded: boolean): void;
+}
+
 const books = new WeakMap<RouterContext, DormantHandles>();
+const NO_CLAIM: DormantHandleClaim = { handle: undefined, settle: () => {} };
 
 function book(host: RouterContext): DormantHandles {
 	let handles = books.get(host);
@@ -25,30 +40,65 @@ function book(host: RouterContext): DormantHandles {
 
 const key = (sessionPath: string): string => canonicalSessionPath(sessionPath, outsideThisMachine);
 
-export function dormantHandle(host: RouterContext, sessionPath: string): string | undefined {
+function reserve(host: RouterContext, path: string): Bound | undefined {
+	const handle = host.registry.reserveHandle?.();
+	if (handle === undefined) return undefined;
+	const bound = { handle, opening: false };
 	const handles = book(host);
+	handles.byPath.set(path, bound);
+	handles.byHandle.set(handle, path);
+	return bound;
+}
+
+/** The handle a dormant row of `sessionPath` is listed under, the one an open in flight loads it under included. */
+export function dormantHandle(host: RouterContext, sessionPath: string): string | undefined {
 	const path = key(sessionPath);
-	const known = handles.byPath.get(path);
-	if (known !== undefined) return known;
-	const reserved = host.registry.reserveHandle?.();
-	if (reserved === undefined) return undefined;
-	handles.byPath.set(path, reserved);
-	handles.byHandle.set(reserved, path);
-	return reserved;
+	return (book(host).byPath.get(path) ?? reserve(host, path))?.handle;
 }
 
 export function dormantPathOf(host: RouterContext, handle: string): string | undefined {
 	return book(host).byHandle.get(handle);
 }
 
-/** The handle an open of `sessionPath` loads the session under; the open takes it, so it is never listed again. */
-export function takeDormantHandle(host: RouterContext, sessionPath: string | undefined): string | undefined {
-	if (sessionPath === undefined) return undefined;
-	const handles = book(host);
+/**
+ * Binds the handle an open of `sessionPath` loads the session under: the listed one, else a new one when the path is
+ * not loaded yet (a listing during the open must name it). Undefined when another open of the path holds it or the
+ * path is loaded: that open attaches under the loaded session's own handle.
+ */
+function claimDormantHandle(host: RouterContext, sessionPath: string | undefined): DormantHandleClaim {
+	if (sessionPath === undefined) return NO_CLAIM;
 	const path = key(sessionPath);
-	const handle = handles.byPath.get(path);
-	if (handle === undefined) return undefined;
-	handles.byPath.delete(path);
-	handles.byHandle.delete(handle);
-	return handle;
+	const loaded = host.registry.list().some((row) => row.sessionPath !== undefined && key(row.sessionPath) === path);
+	const handles = book(host);
+	const bound = handles.byPath.get(path) ?? (loaded ? undefined : reserve(host, path));
+	if (bound === undefined || bound.opening) return NO_CLAIM;
+	bound.opening = true;
+	return {
+		handle: bound.handle,
+		settle: (wasLoaded) => {
+			bound.opening = false;
+			if (!wasLoaded || handles.byPath.get(path) !== bound) return;
+			handles.byPath.delete(path);
+			handles.byHandle.delete(bound.handle);
+		},
+	};
+}
+
+/** Runs the registry open of `sessionPath` under the predecessor route's handle, else under its bound dormant one. */
+export async function openUnderDormantHandle<T>(
+	host: RouterContext,
+	sessionPath: string | undefined,
+	routed: string | undefined,
+	openSession: (handle: string | undefined) => Promise<T>,
+): Promise<T> {
+	if (routed !== undefined) return openSession(routed);
+	const claim = claimDormantHandle(host, sessionPath);
+	try {
+		const opened = await openSession(claim.handle);
+		claim.settle(true);
+		return opened;
+	} catch (cause) {
+		claim.settle(false);
+		throw cause;
+	}
 }

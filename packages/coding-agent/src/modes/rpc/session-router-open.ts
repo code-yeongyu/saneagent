@@ -8,7 +8,7 @@ import { CompactAdmissionError } from "./compact-admission-error.ts";
 import { runAdmissionProducer } from "./compact-admission-producer.ts";
 
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
-import { takeDormantHandle } from "./session-dormant-handles.ts";
+import { openUnderDormantHandle } from "./session-dormant-handles.ts";
 
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 
@@ -136,17 +136,20 @@ export async function open(
 		const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
 		retirement = await admitRetirement(agentDir, command, options?.explicitReopen);
 		const ancestry = command.spawnedBy;
-		opened = await host.registry.openSession(
-			ancestry ? { ...profile, spawnedBy: ancestry } : profile,
-			// Host lifecycle policy, deliberately outside the immutable launch profile.
-			{
-				routedHandle: host.routes.handleFor(command.sessionPath) ?? takeDormantHandle(host, command.sessionPath),
-				retainOnDisconnect: command.retain_on_disconnect === true,
-				attachOnly: command.expectedHostInstance !== undefined,
-				...(options?.park ? { speculative: true } : {}),
-				// The successor's restore has no requesting connection to own an attachment (senpi#7020).
-				...(options?.unattached === true ? { unattached: true } : {}),
-			},
+		const routed = host.routes.handleFor(command.sessionPath);
+		opened = await openUnderDormantHandle(host, command.sessionPath, routed, (routedHandle) =>
+			host.registry.openSession(
+				ancestry ? { ...profile, spawnedBy: ancestry } : profile,
+				// Host lifecycle policy, deliberately outside the immutable launch profile.
+				{
+					routedHandle,
+					retainOnDisconnect: command.retain_on_disconnect === true,
+					attachOnly: command.expectedHostInstance !== undefined,
+					...(options?.park ? { speculative: true } : {}),
+					// The successor's restore has no requesting connection to own an attachment (senpi#7020).
+					...(options?.unattached === true ? { unattached: true } : {}),
+				},
+			),
 		);
 		timer.mark("registry_open");
 		options?.signal?.throwIfAborted();

@@ -54,7 +54,11 @@ export async function dormantRows(host: RouterContext): Promise<RpcSessionRow[]>
 	const rows: RpcSessionRow[] = [];
 	for (const park of await parksNotLoaded(host)) {
 		const file = await stat(park.sessionPath).catch(() => undefined);
-		const sessionId = file === undefined ? undefined : dormantHandle(host, park.sessionPath);
+		// Read again after the await: a session loaded meanwhile is listed by its own row, never as a dormant one too.
+		const loaded = host.registry
+			.list()
+			.some((row) => row.sessionPath !== undefined && key(row.sessionPath) === key(park.sessionPath));
+		const sessionId = file === undefined || loaded ? undefined : dormantHandle(host, park.sessionPath);
 		if (file !== undefined && sessionId !== undefined)
 			rows.push(dormantRow(park, sessionId, Math.max(0, Math.round(Date.now() - file.mtimeMs))));
 	}
