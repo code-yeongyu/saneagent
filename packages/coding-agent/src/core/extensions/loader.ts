@@ -966,6 +966,14 @@ function createExtensionAPI(
 				runtime.assertActive();
 				return sessionControlOf(runtime).listAdmittedDeliveries();
 			},
+			reserveTurnsThrough(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).reserveTurnsThrough(epoch);
+			},
+			restoreTurnEpoch(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).restoreTurnEpoch(epoch);
+			},
 			persistHeaderNow() {
 				runtime.assertActive();
 				return sessionControlOf(runtime).persistHeaderNow();
@@ -994,7 +1002,7 @@ function createExtensionAPI(
 					data,
 				} satisfies ExtensionRpcEvent);
 			},
-			handle(name, handler) {
+			handle(name, handler, options) {
 				runtime.assertActive();
 				const normalizedName = name.trim();
 				if (normalizedName.length === 0) throw new Error("RPC extension request name must not be empty");
@@ -1004,6 +1012,11 @@ function createExtensionAPI(
 				}
 				handlers.set(normalizedName, ownedBy(extension, handler));
 				extension.rpcHandlers = handlers;
+				if (options?.observe !== undefined) {
+					const scopes = extension.rpcObserveScopes ?? new Map();
+					scopes.set(normalizedName, options.observe);
+					extension.rpcObserveScopes = scopes;
+				}
 			},
 		},
 

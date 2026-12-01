@@ -1,4 +1,5 @@
 import { projectCwdMismatch } from "./project-expected-cwd.ts";
+import { AnswererPresence } from "./answerer-presence.ts";
 import {
 	isHostOwnedToolRuntimeCapability,
 	type ToolRuntimeKind,
@@ -44,6 +45,9 @@ import { ContinueFromLeafError } from "../../core/continue-from-leaf.ts";
 import { listCredentialAccounts, orderCredentialAccounts } from "../../core/credential-account-order.ts";
 import { CredentialAccountNotFoundError, resetCredentialAccount } from "../../core/credential-account-reset.ts";
 import { pinCredentialAccount, removeCredentialAccount, selectedOAuthAccount } from "../../core/credential-accounts.ts";
+import { CredentialAccountRemoveError } from "../../core/credential-account-remove-error.ts";
+import { LinkedSignInError } from "../../core/linked-sign-in.ts";
+import { nextAccountAfterRemoval } from "./account-remove-next.ts";
 import { AssistantEditError, SessionStreamingError } from "../../core/edited-assistant-message.ts";
 import { UserEditError } from "../../core/edited-user-message.ts";
 import {
@@ -73,7 +77,7 @@ import type {
 	ExtensionWidgetOptions,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
-import { ExtensionRpcRequestNotFoundError } from "../../core/extensions/runner.ts";
+import { ExtensionRpcRequestNotFoundError, ObservableReadError } from "../../core/extensions/runner.ts";
 import { attachMcpGrantPresentation } from "../../core/mcp-grant-presentations.ts";
 import { describeUsageLimitEntry, describeUsageLimitMessage } from "../../core/retry-fallback/usage-limit.ts";
 import { setSessionArchived } from "../../core/session-archived.ts";
@@ -122,6 +126,7 @@ import {
 	RESUME_SESSION_CAPABILITY,
 	RETRY_FALLBACK_COMMAND_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	TASK_PARENT_CAPABILITY,
 } from "./custom-capability.ts";
@@ -291,6 +296,8 @@ export interface RpcConnectionHandler {
 	readonly ready: Promise<void>;
 	/** Complete a prebuilt binding with the capabilities its opener supplied. */
 	setClientCapabilities(capabilities: readonly string[]): void;
+	/** senpi#7572: whether one of the run's designated answerers is attached (`answerer-presence.ts`). */
+	setAnswererPresence(present: boolean): void;
 	/**
 	 * The bound session became durable without a rebind (a parked session's claim gives it its file): record its
 	 * identity now, as the outgoing one a later replacement announces.
@@ -635,6 +642,10 @@ export function createRpcConnectionHandler(
 		() => options.clientInfo?.connectionId(),
 		raiserOrigin,
 	);
+	const answererPresence = new AnswererPresence(() => {
+		questions.cancelAll();
+		pendingExtensionRequests.cancelAll();
+	});
 	let secretHandshake = false;
 	const secretOwners = new Map<string, { connection: string | undefined; cancel?: () => void }>();
 	const secretCapable = (connection: string | undefined): boolean =>
@@ -745,7 +756,10 @@ export function createRpcConnectionHandler(
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
 	const createExtensionUIContext = (): ExtensionUIContext => ({
-		capabilities: { secretInput: true },
+		get capabilities() {
+			const answerer = answererPresence.answerer();
+			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
 				? questions.ask(request, opts)
@@ -1435,6 +1449,7 @@ export function createRpcConnectionHandler(
 								USER_ACTIVITY_CAPABILITY,
 								SESSION_MODEL_SCOPE_CAPABILITY,
 								RESUME_SESSION_CAPABILITY,
+								STREAM_START_TIMEOUT_STATE_CAPABILITY,
 								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
@@ -2424,6 +2439,22 @@ export function createRpcConnectionHandler(
 					: error(id, "write_user_skill_file", result.message, result.errorCode, result.errorData);
 			}
 
+			case "read_extension_state": {
+				if (command.name.trim().length === 0)
+					return error(id, command.type, "Extension RPC request name cannot be empty");
+				try {
+					const data = await session.extensionRunner.readObservableState({
+						name: command.name,
+						data: command.data,
+						sessionNamed: command.sessionId !== undefined,
+					});
+					return success(id, "read_extension_state", data);
+				} catch (cause) {
+					if (cause instanceof ObservableReadError) return error(id, command.type, cause.message, cause.code);
+					throw cause;
+				}
+			}
+
 			case "extension_request":
 			case "eval_cells.list":
 			case "eval_cells.peek":
@@ -2596,12 +2627,31 @@ export function createRpcConnectionHandler(
 			}
 
 			case "account_remove": {
-				const { notice } = await removeCredentialAccount(
-					session.modelRegistry.authStorage,
-					command.provider,
-					command.name,
-				);
-				return success(id, "account_remove", notice === undefined ? undefined : { notice });
+				let removed: Awaited<ReturnType<typeof removeCredentialAccount>>;
+				try {
+					removed = await removeCredentialAccount(
+						session.modelRegistry.authStorage,
+						command.provider,
+						command.name,
+					);
+				} catch (cause) {
+					// Refused before anything was removed; the code lets a client tell why without reading the message.
+					if (cause instanceof CredentialAccountRemoveError)
+						return error(id, "account_remove", cause.message, cause.code);
+					if (cause instanceof LinkedSignInError)
+						return error(
+							id,
+							"account_remove",
+							`Cannot remove ${command.name}: this sign-in is shared from another account`,
+							cause.code,
+						);
+					throw cause;
+				}
+				const data = {
+					...(removed.notice === undefined ? {} : { notice: removed.notice }),
+					...(await nextAccountAfterRemoval(session, command.provider)),
+				};
+				return success(id, "account_remove", Object.keys(data).length === 0 ? undefined : data);
 			}
 
 			case "test_provider_account": {
@@ -2814,6 +2864,9 @@ export function createRpcConnectionHandler(
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);
 			refreshGrantPresentation();
+		},
+		setAnswererPresence(present) {
+			answererPresence.set(present);
 		},
 		sessionPersisted() {
 			boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };

@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { delaySlowStart, maybeWedge, parseFixtureOptions } from "./options.ts";
+import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { passGate } from "./list-tools-gate.ts";
+import { delaySlowStart, type FixtureOptions, logFixtureRequest, maybeWedge, parseFixtureOptions } from "./options.ts";
 import { createFixtureServer } from "./sdk-server.ts";
 
 async function main(): Promise<void> {
@@ -21,6 +23,7 @@ async function main(): Promise<void> {
 		process.exit(42);
 	}
 	if (maybeWedge(options)) return;
+	recordShutdown(options);
 	await delaySlowStart(options);
 	if (options.spawnGrandchild) {
 		const child = spawn(process.execPath, ["-e", "setInterval(() => undefined, 60000);"], { stdio: "ignore" });
@@ -29,16 +32,25 @@ async function main(): Promise<void> {
 	const server = createFixtureServer(options);
 	const transport = new StdioServerTransport();
 	await server.connect(transport);
-	const { requestLog } = options;
-	if (requestLog !== undefined) {
-		const deliver = transport.onmessage;
-		transport.onmessage = (message) => {
-			if ("method" in message && "id" in message)
-				appendFileSync(requestLog, `${JSON.stringify({ method: message.method, params: message.params })}\n`);
-			deliver?.(message);
-		};
-	}
+	observeRequests(transport, options);
+	if (options.serial) serializeRequests(transport);
 	process.stderr.write(`stdio fixture ready pid=${process.pid}\n`);
+}
+
+/** Wraps the connected transport's inbound path for `--request-log` and `--mute-after-unknown-request`. */
+function observeRequests(transport: StdioServerTransport, options: ReturnType<typeof parseFixtureOptions>): void {
+	if (options.requestLog === undefined && !options.muteAfterUnknownRequest) return;
+	const deliver = transport.onmessage;
+	let first = true;
+	let muted = false;
+	transport.onmessage = (message) => {
+		logFixtureRequest(options.requestLog, message);
+		if ("method" in message && "id" in message) {
+			if (first && message.method !== "initialize" && options.muteAfterUnknownRequest) muted = true;
+			first = false;
+		}
+		if (!muted) deliver?.(message);
+	};
 }
 
 function recordSpawn(counterFile: string | undefined): void {
@@ -50,6 +62,54 @@ function recordSpawn(counterFile: string | undefined): void {
 		if (!isNodeErrorCode(error, "ENOENT")) throw error;
 	}
 	writeFileSync(counterFile, `${current + 1}\n`);
+}
+
+function serializeRequests(transport: StdioServerTransport): void {
+	const deliver = transport.onmessage;
+	const send = transport.send.bind(transport);
+	const queue: JSONRPCMessage[] = [];
+	let current: string | number | undefined;
+	const pump = (): void => {
+		if (current !== undefined) return;
+		const message = queue.shift();
+		if (message === undefined) return;
+		if ("id" in message) current = message.id;
+		deliver?.(message);
+	};
+	transport.onmessage = (message) => {
+		if (!("method" in message && "id" in message)) {
+			deliver?.(message);
+			return;
+		}
+		queue.push(message);
+		pump();
+	};
+	transport.send = async (message) => {
+		await send(message);
+		if (!("method" in message) && "id" in message && message.id === current) {
+			current = undefined;
+			pump();
+		}
+	};
+}
+
+function recordShutdown(options: FixtureOptions): void {
+	const { sigtermMarker, eofMarker, exitGate, doneMarker } = options;
+	if (sigtermMarker !== undefined) {
+		process.on("SIGTERM", () => {
+			writeFileSync(sigtermMarker, "SIGTERM\n");
+			if (!options.ignoreSigterm) process.exit(143);
+		});
+	}
+	if (eofMarker === undefined && exitGate === undefined) return;
+	process.stdin.once("end", () => {
+		if (eofMarker !== undefined) writeFileSync(eofMarker, "eof\n");
+		if (exitGate === undefined) return;
+		void passGate(exitGate, "exit").then(() => {
+			if (doneMarker !== undefined) writeFileSync(doneMarker, "done\n");
+			process.exit(0);
+		});
+	});
 }
 
 function recordPid(pidFile: string | undefined): void {

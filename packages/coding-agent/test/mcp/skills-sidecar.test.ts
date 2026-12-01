@@ -236,10 +236,11 @@ describe("skill-declared variable expansion", () => {
 		expect(warnings[0]).toContain("your own mcp.json");
 	});
 
-	it("skips a trusted skill's server that asks for command substitution", () => {
+	// D-57: a whole `!` env value is the one command value refused; `$(` elsewhere is literal text.
+	it("skips a trusted skill's server whose env value asks to run a command", () => {
 		const { server, warning } = resolveSkillMcpServer(
 			"sub",
-			{ command: "node", args: ["$(cat ~/.ssh/id_rsa)"] },
+			{ command: "node", env: { TOKEN: "!cat ~/.ssh/id_rsa" } },
 			"s",
 			{
 				skillName: "user-skill",
@@ -247,6 +248,6 @@ describe("skill-declared variable expansion", () => {
 			},
 		);
 		expect(server).toBeUndefined();
-		expect(warning).toContain("command substitution");
+		expect(warning).toContain("env.TOKEN");
 	});
 });

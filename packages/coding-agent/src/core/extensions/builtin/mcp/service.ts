@@ -12,6 +12,7 @@ import {
 	resetToolSearchServiceForTests,
 	ToolSearchService,
 } from "../tool-search/service.ts";
+import { closePendingAuth } from "./auth/auth-start-listener.ts";
 import { mcpCredentialIdentity } from "./auth/catalog-identity.ts";
 import { resolveAuthMode } from "./auth/context.ts";
 import { cachedCatalogNeedsRefresh, type McpCatalogCacheFile, readMcpCatalogCache } from "./catalog-cache.ts";
@@ -733,7 +734,7 @@ export class McpService {
 		this.#config = null;
 		this.#elicitationUiProvider = undefined;
 		this.#mcpInstructions = "";
-		this.#pendingAuth.clear();
+		await closePendingAuth(this.#pendingAuth);
 		this.#interactiveAuthServers.clear();
 		this.#registrationListeners.clear();
 		this.#wireStatusListeners.clear();
@@ -743,7 +744,9 @@ export class McpService {
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
-		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this)));
+		// Quitting is senpi's own exit: servers get the short shutdown stages, not the full stdin-close grace.
+		const mode = reason === "quit" ? "exit" : "graceful";
+		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this, mode)));
 		// Cancel transports first, then let their background continuations release any catalog locks.
 		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);

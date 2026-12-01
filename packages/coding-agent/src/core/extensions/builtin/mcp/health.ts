@@ -2,10 +2,12 @@ import type { ServerConnection } from "./connection.ts";
 import {
 	AuthError,
 	ConnectError,
+	isMcpRequestTimeout,
 	isMcpSessionExpiredError,
 	isRetriableMcpError,
 	SessionExpiredError,
 } from "./errors.ts";
+import { OAuthFlowError } from "./auth/oauth-errors.ts";
 import { probeMcpLiveness } from "./liveness.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
@@ -18,6 +20,7 @@ const MCP_PING_TIMEOUT_MS = 2_000;
 interface McpHealthState {
 	lastSuccessfulPingAtMs: number | undefined;
 	pendingValidation: Promise<void> | undefined;
+	requestsInFlight: number;
 }
 
 const healthByConnection = new WeakMap<ServerConnection, McpHealthState>();
@@ -47,6 +50,8 @@ export async function ensureMcpToolCallConnection(
 	}
 	// A modern connection has no session to validate; a failed request reports a dead server by itself.
 	if (isModernMcpClient(connection.client)) return;
+	// A request on the wire is itself the liveness evidence; a single-threaded server could not answer a probe now.
+	if (health.requestsInFlight > 0) return;
 	const lastSuccessfulPingAtMs = health.lastSuccessfulPingAtMs;
 	if (lastSuccessfulPingAtMs !== undefined && Date.now() - lastSuccessfulPingAtMs <= MCP_PING_STALE_MS) {
 		return;
@@ -60,6 +65,19 @@ export async function ensureMcpToolCallConnection(
 	});
 	health.pendingValidation = pendingValidation;
 	await pendingValidation;
+}
+
+/** Runs one request on the connection: while it is on the wire no probe is sent, and its answer counts as one. */
+export async function trackMcpRequest<T>(connection: ServerConnection, request: () => Promise<T>): Promise<T> {
+	const health = healthStateFor(connection);
+	health.requestsInFlight++;
+	try {
+		const result = await request();
+		health.lastSuccessfulPingAtMs = Date.now();
+		return result;
+	} finally {
+		health.requestsInFlight--;
+	}
 }
 
 export async function withMcpSessionExpiryRetry<T>(
@@ -115,7 +133,7 @@ export async function withMcpRetriableFailedSendRetry<T>(
 function healthStateFor(connection: ServerConnection): McpHealthState {
 	let health = healthByConnection.get(connection);
 	if (health === undefined) {
-		health = { lastSuccessfulPingAtMs: undefined, pendingValidation: undefined };
+		health = { lastSuccessfulPingAtMs: undefined, pendingValidation: undefined, requestsInFlight: 0 };
 		healthByConnection.set(connection, health);
 	}
 	return health;
@@ -126,6 +144,10 @@ async function pingOrRenew(connection: ServerConnection, health: McpHealthState)
 		await probeMcpLiveness(connection, { timeoutMs: MCP_PING_TIMEOUT_MS });
 		health.lastSuccessfulPingAtMs = Date.now();
 	} catch (error) {
+		// An unanswered probe proves nothing while the transport is open: the server may be slow or busy.
+		// Renewing then would abort every request on the connection, so the call goes ahead instead.
+		if (isMcpRequestTimeout(error) && connection.state === "connected") return;
+		if (health.requestsInFlight > 0) return;
 		connection.markDegraded(error instanceof Error ? error : new Error(String(error)));
 		await renewConnection(connection, health);
 	}
@@ -190,9 +212,18 @@ function sessionExpiredError(connection: ServerConnection, cause: unknown, retri
 	});
 }
 
+function stepUpMessage(error: unknown, depth = 0): string | undefined {
+	if (error instanceof OAuthFlowError && error.oauthKind === "insufficient_scope") return error.message;
+	if (depth >= 5 || typeof error !== "object" || error === null || !("cause" in error)) return undefined;
+	return stepUpMessage(error.cause, depth + 1);
+}
+
 function headlessAuthError(connection: ServerConnection, cause?: unknown): AuthError {
+	// A step-up names the scope the server asked for; the generic hint would not say why signing in again helps.
+	const stepUp = stepUpMessage(cause);
 	return new AuthError(
-		`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
+		stepUp ??
+			`MCP server ${connection.serverName} needs OAuth. Run senpi interactive, then /mcp auth-start ${connection.serverName} and /mcp auth-complete ${connection.serverName} <redirect-url>.`,
 		{ cause, phase: "auth", serverName: connection.serverName },
 	);
 }
