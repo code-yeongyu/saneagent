@@ -12,6 +12,9 @@ vi.mock("node:fs", async (importOriginal) => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+const writesWhole = ((_fd: number, data: string | NodeJS.ArrayBufferView) =>
+	typeof data === "string" ? Buffer.byteLength(data) : data.byteLength) as typeof fs.writeSync;
+
 // #3073: pin the public argv and JSON/exit contract, including verbatim prompt files.
 describe("host session command", () => {
 	it.each([
@@ -82,7 +85,7 @@ describe("host session command", () => {
 	});
 
 	it("returns usage with one stdout JSON line and stderr help", async () => {
-		const stdout = vi.spyOn(fs, "writeSync").mockReturnValue(0);
+		const stdout = vi.spyOn(fs, "writeSync").mockImplementation(writesWhole);
 		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		expect(await runHostSessionCommand([])).toBe(2);
 		expect(stdout).toHaveBeenCalledTimes(1);
@@ -95,7 +98,7 @@ describe("host session command", () => {
 	});
 
 	it("reports an unreadable prompt file as usage", async () => {
-		const stdout = vi.spyOn(fs, "writeSync").mockReturnValue(0);
+		const stdout = vi.spyOn(fs, "writeSync").mockImplementation(writesWhole);
 		vi.spyOn(process.stderr, "write").mockReturnValue(true);
 		expect(await runHostSessionCommand(["prompt", "ref", "@/nonexistent/host-session-prompt"])).toBe(2);
 		expect(JSON.parse(String(stdout.mock.calls[0][1]))).toMatchObject({ reason: "prompt_file_unreadable" });
@@ -109,7 +112,7 @@ describe("host session command", () => {
 			const run = vi
 				.spyOn(runner, "runHostSessionRequest")
 				.mockResolvedValue({ exitCode: 0, payload: { action: "prompt" } });
-			vi.spyOn(fs, "writeSync").mockReturnValue(0);
+			vi.spyOn(fs, "writeSync").mockImplementation(writesWhole);
 			expect(await runHostSessionCommand(["prompt", "ref", `@${file}`])).toBe(0);
 			expect(run).toHaveBeenCalledWith(expect.objectContaining({ text: "hello\n\n" }));
 		} finally {
