@@ -105,6 +105,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_env",
 					"retry_fallback_profile",
 					"session_persona",
+					"session_persona_durable", // senpi#7979: the persona is recorded in the session file.
 					"session_grants", // senpi#7944: persona.grants is the session's own policy.
 					"session_persistence_none",
 					"session_tools_none_enforced",

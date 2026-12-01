@@ -107,6 +107,7 @@ import { sessionExtensionFlagValues } from "./core/session-extension-flags.ts";
 import { grantedResourceLoaderOptions } from "./core/session-grants.ts";
 import { SessionManager, sessionFileNameId } from "./core/session-manager.ts";
 import { personaToolsUnsupported, withSessionPersona } from "./core/session-persona.ts";
+import { durableSessionPersona } from "./core/session-persona-record.ts";
 import { classifySessionRepository, readSessionCwd, rebindSessionFile } from "./core/session-rebind.ts";
 import { collectSettingsDiagnosticsWithContext } from "./core/settings-diagnostics.ts";
 import { SettingsManager } from "./core/settings-manager.ts";
@@ -1034,9 +1035,15 @@ export function createCliRuntimeFactory(
 		sessionManager,
 		sessionStartEvent,
 		projectTrustContext,
-		launchProfile,
+		launchProfile: requestedProfile,
 		mcpRegistry,
 	}) => {
+		// The persona the session file records, or the opener's recorded now: never less than the file holds (senpi#7979).
+		const persona = await durableSessionPersona(sessionManager, requestedProfile?.persona, cwd);
+		const launchProfile =
+			persona === requestedProfile?.persona
+				? requestedProfile
+				: Object.freeze({ ...(requestedProfile ?? { cwd }), persona });
 		const isInitialRuntime = sessionStartEvent === undefined;
 		const markSwitch = (label: string): void => {
 			if (sessionStartEvent?.reason === "resume") time(label, "switch");
@@ -1169,6 +1176,7 @@ export function createCliRuntimeFactory(
 			...created,
 			services,
 			diagnostics,
+			...(persona !== undefined ? { persona } : {}),
 		};
 	};
 	// A host open creates its session with no start event, so a warm prepares exactly that open.

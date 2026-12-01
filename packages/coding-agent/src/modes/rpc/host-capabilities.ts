@@ -45,6 +45,7 @@ import {
 	SESSION_CONTEXT_CAPABILITY,
 	SESSION_GRANTS_CAPABILITY,
 	SESSION_PERSONA_CAPABILITY,
+	SESSION_PERSONA_DURABLE_CAPABILITY,
 	SESSION_PERSISTENCE_NONE_CAPABILITY,
 	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
 	SESSION_RETIREMENT_CAPABILITY,
@@ -232,6 +233,8 @@ export function multiSessionHostCapabilities(options: {
 			RETRY_FALLBACK_PROFILE_CAPABILITY,
 			// Each session's instructions and tool policy narrow its own runtime, held on its launch profile (omo#13057).
 			SESSION_PERSONA_CAPABILITY,
+			// The persona is recorded in the session file and every reopen runs under it (senpi#7979).
+			SESSION_PERSONA_DURABLE_CAPABILITY,
 			// A persona's grants are that session's own policy, enforced by its runtime and its extensions (senpi#7944).
 			SESSION_GRANTS_CAPABILITY,
 			// A session can be opened in memory only: no file, no record, gone with its last attachment (senpi#7567).

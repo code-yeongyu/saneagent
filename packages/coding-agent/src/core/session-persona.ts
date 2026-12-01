@@ -132,7 +132,7 @@ export function frozenPersona(persona: SessionPersona): SessionPersona {
 }
 
 /** Whether two opens name the same persona; a session's persona never changes once it is open. */
-function samePersona(a: SessionPersona | undefined, b: SessionPersona | undefined): boolean {
+export function samePersona(a: SessionPersona | undefined, b: SessionPersona | undefined): boolean {
 	return (
 		a?.appendSystemPrompt === b?.appendSystemPrompt &&
 		sameNames(a?.grants, b?.grants) &&
