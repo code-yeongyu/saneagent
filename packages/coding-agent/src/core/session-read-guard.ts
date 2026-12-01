@@ -1,6 +1,6 @@
 /**
- * Named failure for synchronous use of the async session reads (senpi#7941). A caller written for the synchronous Pi
- * API iterates the Promise a read returns, or reads `.length`, `.filter` or a field of it, and used to fail with an
+ * Named failure for synchronous use of the async session reads (senpi#7941). A caller written for the legacy synchronous
+ * API iterates the Promise a read returns, or reads `.length`, `.filter`, `[0]` or a field of it, and used to fail with an
  * anonymous `TypeError: {} is not iterable` (or silently read `undefined`). The read still returns a native Promise, so
  * `await` and its ordering are unchanged; only the members of the resolved value throw `SessionReadNotAwaitedError`
  * when a caller reaches for them on the Promise itself.
@@ -14,7 +14,7 @@ const RESULT_MEMBERS: readonly PropertyKey[] = [
 		[
 			...Object.getOwnPropertyNames(Array.prototype),
 			...Object.getOwnPropertyNames(Map.prototype),
-			...["type", "id", "parentId", "timestamp", "message", "messages", "thinkingLevel", "model"],
+			...["0", "type", "id", "parentId", "timestamp", "message", "messages", "thinkingLevel", "model"],
 		].filter((name) => !(name in Promise.prototype)),
 	),
 ];

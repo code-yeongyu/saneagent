@@ -10,7 +10,7 @@ import { SessionManager, SessionReadNotAwaitedError } from "../../../src/core/se
 import { createInMemoryModelRegistry } from "../../model-runtime-test-utils.ts";
 
 // senpi#7941: since #7445 the SessionManager body reads return Promises. An extension written for the synchronous
-// Pi API (for example @cortexkit/pi-magic-context 0.49.93) iterated the Promise and failed with an anonymous
+// SessionManager API (for example @cortexkit/pi-magic-context 0.49.93) iterated the Promise and failed with an anonymous
 // "TypeError: {} is not iterable". The read now fails with a named error that says which read must be awaited.
 describe("regression #7941: a synchronous caller of an async session read gets a named error", () => {
 	let tempDir: string;
@@ -70,6 +70,7 @@ describe("regression #7941: a synchronous caller of an async session read gets a
 			},
 		],
 		["getBranch", "an array method", () => (sessionManager.getBranch() as unknown as unknown[]).filter(Boolean)],
+		["getBranch", "the first index", () => (sessionManager.getBranch() as unknown as unknown[])[0]],
 		["getBranch", "length", () => (sessionManager.getBranch() as unknown as unknown[]).length],
 		[
 			"buildSessionContext",
