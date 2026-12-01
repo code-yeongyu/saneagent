@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
+import { CHILD_PROBE_MS_ENV } from "../../src/modes/rpc/host-child-health.ts";
 import { ensureHost } from "../../src/modes/rpc/host-ensure.ts";
 import {
 	GENERATION_HOST_ARGS,
@@ -51,7 +52,10 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 				socket: qa.socket,
 				agentDir: qa.agentDir,
 				hostArgs: [...GENERATION_HOST_ARGS],
-				env: { ...generationEnv(qa), ...(bun ? { SENPI_RUNTIME: "bun" } : {}) },
+				// The supervisor's child probe opens a fresh connection to the child every interval; one open while a count
+				// is read (or held across the SIGSTOP) shifts it by one (senpi#7897). Pushed past the case, counts move only
+				// with the test's peers.
+				env: { ...generationEnv(qa), [CHILD_PROBE_MS_ENV]: "600000", ...(bun ? { SENPI_RUNTIME: "bun" } : {}) },
 				policy: { idleExitMs: 600_000 },
 				_test: {
 					launch: bun

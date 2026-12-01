@@ -6,6 +6,7 @@ import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { CHILD_PROBE_MS_ENV } from "../../src/modes/rpc/host-child-health.ts";
 import { ensureHost } from "../../src/modes/rpc/host-ensure.ts";
 import { attachJsonlLineReader } from "../../src/modes/rpc/jsonl.ts";
 import {
@@ -78,7 +79,9 @@ async function supervisedHost(qa: ReturnType<typeof generationScratch>): Promise
 		socket: qa.socket,
 		agentDir: qa.agentDir,
 		hostArgs: [...GENERATION_HOST_ARGS],
-		env: generationEnv(qa),
+		// The supervisor's child probe opens a fresh connection to the child every interval; one open while a count is
+		// read shifts that count by one (senpi#7897). Pushed past the case, every count moves only with the test's peers.
+		env: { ...generationEnv(qa), [CHILD_PROBE_MS_ENV]: "600000" },
 		policy: { idleExitMs: 600_000 },
 		_test: { launch: supervisorLaunch, readinessTimeoutMs: 60_000 },
 	});
