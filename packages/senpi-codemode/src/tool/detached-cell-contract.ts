@@ -27,6 +27,8 @@ export interface EvalDetachedCellNotification {
 	readonly content: string;
 	/** Images the cell displayed, delivered with the notification the way a foreground result delivers them. */
 	readonly images?: readonly EvalImageContent[];
+	/** The cell was stopped by a client's background stop: its notice waits for the next turn instead of starting one. */
+	readonly nextTurn?: true;
 }
 
 export interface EvalDetachedCellNotifier {

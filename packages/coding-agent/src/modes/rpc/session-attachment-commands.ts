@@ -1,7 +1,7 @@
 import { takeOver } from "./attach-takeover.ts";
 import { compactOpen } from "./compact-open-admission.ts";
 import { attachAnswerer } from "./prompt-answerer-gate.ts";
-import { EXTENSION_EVENTS_CAPABILITY } from "./custom-capability.ts";
+import { BACKGROUND_SET_CAPABILITY, EXTENSION_EVENTS_CAPABILITY } from "./custom-capability.ts";
 import type { RpcAttachmentCommand } from "./attachment-types.ts";
 import { clearRetainedRecord } from "./session-router-residency.ts";
 import { hostInstanceId } from "./protocol-identity.ts";
@@ -72,10 +72,12 @@ function attach(host: RouterContext, owner: string, sessionId: string): void {
  * gets the session's current extension state for itself. Called once its attach baseline is on its queue.
  */
 function replayState(host: RouterContext, owner: string, sessionId: string): void {
-	if (!host.writer.getConnectionCapabilities(owner)?.includes(EXTENSION_EVENTS_CAPABILITY)) return;
-	host.bindings
-		.get(sessionId)
-		?.replayExtensionEvents?.((record) => host.writer.enqueueForAttachment(sessionId, owner, record));
+	const capabilities = host.writer.getConnectionCapabilities(owner);
+	const binding = host.bindings.get(sessionId);
+	const enqueue = (record: object) => host.writer.enqueueForAttachment(sessionId, owner, record);
+	if (capabilities?.includes(EXTENSION_EVENTS_CAPABILITY)) binding?.replayExtensionEvents?.(enqueue);
+	// The background set's snapshot on attach (senpi#7862).
+	if (capabilities?.includes(BACKGROUND_SET_CAPABILITY)) binding?.replayBackgroundSet?.(enqueue);
 }
 
 function attachWithState(host: RouterContext, owner: string, sessionId: string): void {

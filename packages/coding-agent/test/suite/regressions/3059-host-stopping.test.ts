@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
+import { createDaemonDirectories, createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { writeHostRegistration } from "../../../src/modes/rpc/host-daemon-registration.ts";
 import { writeHostSettings } from "../../../src/modes/rpc/host-daemon-state.ts";
 import * as hostEnsure from "../../../src/modes/rpc/host-ensure.ts";
@@ -25,6 +25,8 @@ const cleanups: Array<() => Promise<void>> = [];
 async function rig() {
 	const qa = generationScratch("3059");
 	const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
+	// An endpoint is registered before its generations, as every production start does (senpi#7564).
+	await createDaemonDirectories(paths);
 	await writeHostSettings(paths, {
 		socket: qa.socket,
 		capabilities: [],
