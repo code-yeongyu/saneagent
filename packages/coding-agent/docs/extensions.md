@@ -1460,10 +1460,11 @@ An opened session keeps entry bodies (message text, tool results, summaries) in 
 
 `options` is `{ readonly signal?: AbortSignal }`. Each read covers the history as of the call; entries appended while it is pending are not included, and the arrays it returns are yours. Aborting the signal rejects the read with `signal.reason` (an `AbortError` when none is given). The free functions `buildSessionContext(entries, leafId)` and `buildSessionProjection(entries, leafId)` stay synchronous folds over entries you already read.
 
-Two errors are exported from `@code-yeongyu/senpi`:
+Three errors are exported from `@code-yeongyu/senpi`:
 
 - `SessionDisposedError` (`name === "SessionDisposedError"`): the session was disposed (unloaded, switched, reloaded or closed) while the read or an iterator's `next()` was pending. It never resolves with partial data. A read awaited inside a handler finishes before the event completes, so it settles with data; a read that is not awaited (a timer, a watcher, fire-and-forget) can reject with this error and must catch it.
 - `SessionTranscriptUnreadableError` (`name === "SessionTranscriptUnreadableError"`, plus `entryId`): the session file no longer holds a body its index recorded (deleted, truncated or rewritten), even after one re-index. A read never returns a placeholder.
+- `SessionReadNotAwaitedError` (`name === "SessionReadNotAwaitedError"`, `code === "session_read_not_awaited"`, plus `method`): code used a read's result without awaiting it, for example `for (const entry of ctx.sessionManager.getBranch())`, `getBranch().filter(...)` or `buildSessionContext().messages`. Extensions written for the synchronous Pi API fail this way; await the read as shown in the migration below. The extension's error report names the extension.
 
 A handler that runs every turn and needs only the latest or the since-last of something should use `reduceHistory` instead of scanning `getEntries()`. A reducer is a stable, module-level `{ initial(), add(state, entry) }`; the session reads the history once and folds only the entries appended since, without reading the file again. Treat the returned state as read-only, and do not rely on `parentId`: an entry kept across a compaction can carry a rewritten link, as in `getEntries()`. A reducer that throws starts over on the next call.
 

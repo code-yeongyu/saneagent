@@ -11,6 +11,25 @@ export class SessionDisposedError extends Error {
 	}
 }
 
+/**
+ * A caller used the result of an async read as if the read were synchronous: it iterated the Promise, called an array
+ * method on it or read a field of it (senpi#7941). Extensions written for the synchronous Pi SessionManager API hit
+ * this; the fix is to `await` the read.
+ */
+export class SessionReadNotAwaitedError extends Error {
+	readonly code = "session_read_not_awaited";
+	readonly method: string;
+
+	constructor(method: string) {
+		super(
+			`SessionManager.${method}() returns a Promise since senpi 2026.11.29-4 (session bodies stay on disk): await it. ` +
+				"Code written for the synchronous Pi SessionManager API must be updated.",
+		);
+		this.name = "SessionReadNotAwaitedError";
+		this.method = method;
+	}
+}
+
 /** The session file no longer holds a body its index recorded, even after the file was indexed again. */
 export class SessionTranscriptUnreadableError extends Error {
 	readonly entryId: string;
