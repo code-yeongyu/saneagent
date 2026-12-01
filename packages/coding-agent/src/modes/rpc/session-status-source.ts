@@ -99,7 +99,11 @@ function entryView(entry: RpcSessionEntry): SessionStatusEntryView {
 /** The row fields the session file decides, as the park record keeps them for a dormant row (senpi#7609). */
 export function sessionFileFields(entry: RpcSessionEntry): ParkedListing {
 	const { name, archived } = entryView(entry);
-	return { ...(name !== undefined ? { name } : {}), archived: archived === true, ...(settledOf(entry) ?? { settled: false }) };
+	return {
+		...(name !== undefined ? { name } : {}),
+		archived: archived === true,
+		...(settledOf(entry) ?? { settled: false }),
+	};
 }
 
 /**
