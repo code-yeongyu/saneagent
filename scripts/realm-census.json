@@ -12077,6 +12077,14 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/transport.ts#SHUTDOWN_STAGES": {
 			"class": "constant",
 			"reason": "fixed shutdown stage durations; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/config.ts#VALID_PERMISSION_MODES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/acp/index.ts#ACP_PARAMETERS": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
 		}
 	}
 }
