@@ -1,5 +1,5 @@
-import { stat } from "node:fs/promises";
 import { processStartTimeMs, readProcessStartTime } from "../../utils/process-identity.ts";
+import { parseJson, readFileOrUndefined } from "./host-daemon-state.ts";
 
 /**
  * Whether this platform can record a process start time at registration. On Windows the CIM probe often
@@ -19,14 +19,15 @@ function readLiveStartTime(pid: number): Promise<string | undefined> {
 }
 
 /**
- * Proves, without a recorded start time, that `pid` is still the process that wrote `registrationFile`:
- * that process started before it wrote the file, so a live start time LATER than the file's mtime is a
- * reused pid. Gone, unreadable or unparseable is not proven.
+ * Proves, without a recorded start time, that `pid` is still the process `registrationFile` registered: that
+ * process started before its generation was first registered (`registered_at`). The file's own times are no
+ * cutoff: each write replaces it by rename, so they move with every promotion. A record without the instant
+ * (written by an older engine) is not proof.
  */
 export async function startedBeforeRegistration(pid: number, registrationFile: string): Promise<boolean> {
 	const live = await readLiveStartTime(pid).catch(() => undefined);
 	const startedMs = live === undefined ? undefined : processStartTimeMs(live);
 	if (startedMs === undefined) return false;
-	const written = await stat(registrationFile).catch(() => undefined);
-	return written !== undefined && startedMs <= written.mtimeMs;
+	const registeredAt = parseJson(await readFileOrUndefined(registrationFile).catch(() => undefined))?.registered_at;
+	return typeof registeredAt === "number" && startedMs <= registeredAt;
 }
