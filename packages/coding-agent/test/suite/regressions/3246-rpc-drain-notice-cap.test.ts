@@ -38,7 +38,7 @@ describe.skipIf(process.platform === "win32")("senpi#3246 host session drain fai
 				return undefined;
 			},
 		});
-		expect(registration.status).toBe("registered");
+		if (registration.status !== "registered") throw new Error(`registration ${registration.status}`);
 		for (let wake = 0; wake < 3; wake += 1) await control.wake();
 		const whileFailing = reports.filter((line) => line.includes("drain failed")).length;
 		failing = false;
@@ -46,6 +46,8 @@ describe.skipIf(process.platform === "win32")("senpi#3246 host session drain fai
 		failing = true;
 		await control.wake();
 		control.dispose();
+		// The inbox watch may still be writing its arming sentinel into the scratch: the removal waits for it (senpi#7892).
+		await registration.dispose();
 
 		expect({ whileFailing, afterRecovery: reports.filter((line) => line.includes("drain failed")).length }).toEqual({
 			whileFailing: 1,
