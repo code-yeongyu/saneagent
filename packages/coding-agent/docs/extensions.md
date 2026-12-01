@@ -2673,6 +2673,26 @@ import { createToolMachine } from "@code-yeongyu/senpi";
 pi.registerDeviceMachine(createToolMachine({ ops: myDeviceOps }));
 ```
 
+### pi.registerSecretResolver(registration)
+
+Register the resolver for one secret reference prefix, so a browser library driven from an eval cell can fill a sign-in field by reference without the value ever reaching the model. The JS eval kernel installs a resolver hook on its realm under `Symbol.for("omowright/secret-resolver/v1")`; omowright's `page.fillSecret(selector, { ref })` calls it with the origin the browser reports for the field, and the session answers through the resolver whose prefix matches.
+
+```typescript
+pi.registerSecretResolver({
+  prefix: "typevault://mail-otp/",
+  resolve: async ({ ref, origin, signal }) =>
+    origin === "https://accounts.example.com" ? { ok: true, value: await takeCode(ref, signal) } : { ok: false, code: "origin_mismatch" },
+});
+```
+
+- `prefix` is `<scheme>://` optionally followed by a path ending in `/`. The longest matching prefix wins; a prefix registered twice in the session throws `SecretResolverConflictError`. A reference no prefix matches is answered `no_resolver`.
+- `origin` is a serialized URL origin (`https://host[:port]`); anything else is refused `not_allowed` before the resolver is asked.
+- `resolve` answers `{ ok: true, value }` or `{ ok: false, code }` with `code` one of `not_found`, `origin_mismatch`, `unverified_sender`, `not_allowed`, `unavailable`. A resolver that throws, answers another shape or code, or takes longer than 10 s (its `signal` aborts) is answered `unavailable`; its error never surfaces.
+- A returned value joins the session's scrub before the caller holds it: from then on every agent event of the session (tool results and their partial updates, `tool_result` hook input, messages of every role, hence the transcript, compaction input and every display) carries `[secret]` in place of the value and its JSON-escaped, URL-encoded, base64 and hex forms. Values shorter than 4 characters are not scrubbed by value; the browser library masks its own reads of the filled field.
+- Code in the session's own kernel can call the hook directly with any origin. The guarantee is that the value never reaches a tool result, transcript, store or display, not that no code on the machine can reach it.
+
+`ctx.resolveSecretForFill({ ref, origin }, signal?)` is the resolution the eval kernel's bridge calls; it is meant for that bridge only.
+
 ### pi.registerFlag(name, options)
 
 Register a CLI flag.

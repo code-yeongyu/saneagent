@@ -720,6 +720,12 @@ Session generations fence retired kernels and callbacks; each cell settles once
 across completion, errors, cancellation, timeout, bridge failure, or a kernel
 crash.
 
+The JavaScript kernel installs a secret resolver hook on its realm under
+`Symbol.for("omowright/secret-resolver/v1")`: `({ ref, origin }) => Promise<{ ok: true, value } | { ok: false, code }>`.
+omowright's `page.fillSecret(selector, { ref })` calls it to type a secret into a sign-in field; the host resolves
+the reference through `pi.registerSecretResolver` and scrubs the value from every later output of the session
+(`[secret]`), so the model never reads it back. Other kernels have no hook.
+
 GPT models use the same JavaScript `eval` worker trust boundary as other JavaScript cells;
 there is no separate execution runtime. `eval` is excluded from the nested tool
 namespace to prevent recursive execution.

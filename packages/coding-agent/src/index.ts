@@ -99,6 +99,17 @@ export {
 	releaseKillGuardRuntime,
 } from "./core/kill-guard/runtime.ts";
 export { CREDENTIAL_PLACEHOLDER, withCredentialProxy } from "./core/credential-proxy/runtime.ts";
+export {
+	SECRET_RESOLVER_CODES,
+	SecretResolverConflictError,
+	type SecretFillRequest,
+	type SecretFillResolution,
+	type SecretResolutionCode,
+	type SecretResolverAnswer,
+	type SecretResolverCode,
+	type SecretResolverRegistration,
+	type SecretResolverRequest,
+} from "./core/secret-fill/resolvers.ts";
 // Job widgets: hosts register background jobs and their widget-author model route
 export * from "./core/extensions/builtin/job-widgets/public.ts";
 export {

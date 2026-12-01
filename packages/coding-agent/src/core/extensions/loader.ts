@@ -100,6 +100,7 @@ import type {
 	ToolDefinition,
 } from "./types.ts";
 import type { ToolMachine } from "../tools/machine.ts";
+import { type SecretResolverRegistration, SecretResolvers } from "../secret-fill/resolvers.ts";
 import { DEFAULT_EXTENSION_SESSION_PROFILE, DeviceMachineConflictError, EMPTY_SESSION_CONTEXT } from "./types.ts";
 
 /** Per-session extension inputs a caller may name; every absent one takes its classic default. */
@@ -327,6 +328,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 	};
 
 	const runtime: ExtensionRuntime = {
+		secretResolvers: new SecretResolvers(),
 		deviceMachine: undefined,
 		isLoopRemote: () => false,
 		sendMessage: notInitialized,
@@ -568,6 +570,11 @@ function createExtensionAPI(
 			applyRuntimeChange(() => {
 				runtime.deviceMachine = { machine, extensionPath: extension.path };
 			});
+		},
+
+		registerSecretResolver(registration: SecretResolverRegistration): void {
+			runtime.assertActive();
+			runtime.secretResolvers.register(registration, extension.path);
 		},
 
 		registerTool(tool: ToolDefinition): void {

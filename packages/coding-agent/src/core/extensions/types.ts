@@ -141,6 +141,22 @@ import type {
 import type { SessionDialogApi } from "./session-dialog-api.ts";
 import type { UserActivityKind } from "./user-activity.ts";
 import type { RunBackgroundJob } from "../run-background-jobs.ts";
+import type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
+import type { FilledSecretScrub } from "../secret-fill/scrub.ts";
+export type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolutionCode,
+	SecretResolverAnswer,
+	SecretResolverCode,
+	SecretResolverRegistration,
+	SecretResolverRequest,
+} from "../secret-fill/resolvers.ts";
 import type { InstructionScope } from "../instruction-scope.ts";
 
 export type { ExecOptions, ExecResult } from "../exec.ts";
@@ -685,6 +701,12 @@ export interface ExtensionContext {
 	 * Provided by the task owner through `pi.provideEvalHandleHost`; absent on runtimes without a provider.
 	 */
 	readonly evalHandleHost?: EvalHandleHost;
+	/**
+	 * Resolve a secret reference for a browser fill through the session's registered resolvers (senpi#7945). The
+	 * value is added to the session scrub before this returns. Meant for the eval kernel's fill bridge only: the value
+	 * must go to the browser field, never into a tool result.
+	 */
+	readonly resolveSecretForFill?: (request: SecretFillRequest, signal?: AbortSignal) => Promise<SecretFillResolution>;
 	/** Abort the current agent operation */
 	abort(source?: "user" | "system"): void;
 	/** Whether there are queued messages waiting */
@@ -835,6 +857,7 @@ export type ExtensionRuntimeContext = Pick<
 	| "isProjectTrusted"
 	| "kernelTools"
 	| "evalHandleHost"
+	| "resolveSecretForFill"
 	| "shutdown"
 	| "getLookAtSettings"
 	| "getAskUserSettings"
@@ -3133,6 +3156,16 @@ export interface ExtensionAPI {
 	 */
 	registerDeviceMachine(machine: ToolMachine): void;
 
+	/**
+	 * Register the resolver for one secret reference prefix (`typevault://mail-otp/`), so a browser library in the
+	 * eval kernel can fill a field by reference without the value reaching the model (senpi#7945). `resolve` gets the
+	 * reference and the origin the browser reports for the field; it answers the value or a refusal code. The longest
+	 * matching prefix wins; a prefix registered twice in the session throws `SecretResolverConflictError`. A resolver
+	 * that throws, answers another shape or takes longer than 10 s is answered `unavailable`. A returned value is masked
+	 * as `[secret]` in every later tool result, message, transcript entry and display of the session.
+	 */
+	registerSecretResolver(registration: SecretResolverRegistration): void;
+
 	/** Register a CLI flag. */
 	registerFlag(
 		name: string,
@@ -3905,6 +3938,8 @@ export type PendingProviderRegistration =
  */
 export interface ExtensionRuntimeState {
 	flagValues: Map<string, boolean | string>;
+	/** `pi.registerSecretResolver` registrations, resolved through `ctx.resolveSecretForFill` (senpi#7945). */
+	readonly secretResolvers: SecretResolvers;
 	/** Backs `pi.isLoopRemote()`; a hand's runner with a wake route sets it (H3). */
 	isLoopRemote: () => boolean;
 	/** The device the session's tools run on, and the extension that registered it (registerDeviceMachine). */
@@ -3952,6 +3987,11 @@ export interface ExtensionRuntimeState {
  */
 export interface ExtensionActions {
 	lifecycle?: LifecycleApi;
+	/**
+	 * The session's resolved-secret scrub (senpi#7945): `ctx.resolveSecretForFill` adds every value to it, and the
+	 * session scrubs every agent event with it. A host without one resolves nothing (`unavailable`).
+	 */
+	secretScrub?: FilledSecretScrub;
 	sendMessage: SendMessageHandler;
 	/** Hosts without itemized custody omit it: an itemized send is then delivered plainly and answers no receipts. */
 	sendItemizedMessage?: SendItemizedMessageHandler;
