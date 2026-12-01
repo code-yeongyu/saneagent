@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
+import { createDaemonDirectories, createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { writeHostRegistration } from "../../../src/modes/rpc/host-daemon-registration.ts";
 import { writeHostSettings } from "../../../src/modes/rpc/host-daemon-state.ts";
 import { settledOpportunisticHostGc } from "../../../src/modes/rpc/host-gc-pass.ts";
@@ -27,6 +27,8 @@ const cleanups: Array<() => Promise<void>> = [];
 async function rig(fixture = liveSession) {
 	const qa = generationScratch("7132");
 	const paths = createHostDaemonPaths({ socket: qa.socket, agentDir: qa.agentDir });
+	// An endpoint is registered before its generations, as every production start does (senpi#7564).
+	await createDaemonDirectories(paths);
 	await writeHostSettings(paths, {
 		socket: qa.socket,
 		capabilities: [],
