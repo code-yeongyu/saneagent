@@ -1,6 +1,6 @@
 /**
  * Retained sessions parked on this endpoint and not loaded (senpi#7609): a restart's park of a session with no work,
- * an idle-sweep park and an unload all end here alike. `list_sessions` keeps listing each one as a `dormant` row, so a
+ * an idle-sweep park, an unload, and an inherited live park the restore has not reopened yet all end here alike. `list_sessions` keeps listing each one as a `dormant` row, so a
  * client that finds sessions through the listing still reaches it, and a command that brings work loads it under the
  * listed handle first. A read does not load it: it answers as for any handle nothing is loaded under.
  */
@@ -22,25 +22,37 @@ import { error } from "./session-router-errors.ts";
 import { reopenParked } from "./session-router-reopen.ts";
 
 const wakes = new WeakMap<RouterContext, Map<string, Promise<RpcResponse | undefined>>>();
+const writerProbes = new WeakMap<RouterContext, ReturnType<typeof residentWriterProbe>>();
 
 const key = (sessionPath: string): string => canonicalSessionPath(sessionPath, outsideThisMachine);
 
-/** Parks neither loaded nor routed here. Without `live`, also only plain parks: a live one is the restore's to open. */
-async function parksNotLoaded(host: RouterContext, live: boolean): Promise<HandoverParkedEntry[]> {
+/**
+ * Parks neither loaded nor routed here, nor held by a process that still runs them (a draining predecessor's resident
+ * stamp). An inherited live park is one: until the restore reopens it, it is listed and woken like any other, so a
+ * restarted host lists every retained session from its first `list_sessions` on.
+ */
+async function parksNotLoaded(host: RouterContext): Promise<HandoverParkedEntry[]> {
 	const dir = host.handoverParkedDir;
 	if (dir === undefined || host.draining) return [];
 	const loaded = new Set(host.registry.list().flatMap((row) => (row.sessionPath ? [key(row.sessionPath)] : [])));
-	return (await readHandoverParkedSessions(dir)).filter(
-		(park) =>
-			(live || (park.live !== true && park.residentWriter === undefined)) &&
-			!loaded.has(key(park.sessionPath)) &&
-			host.routes.handleFor(park.sessionPath) === undefined,
+	const parks = (await readHandoverParkedSessions(dir)).filter(
+		(park) => !loaded.has(key(park.sessionPath)) && host.routes.handleFor(park.sessionPath) === undefined,
 	);
+	let alive = writerProbes.get(host);
+	if (alive === undefined) {
+		alive = residentWriterProbe();
+		writerProbes.set(host, alive);
+	}
+	const probe = alive;
+	const held = await Promise.all(
+		parks.map((park) => (park.residentWriter === undefined ? false : probe(park.residentWriter))),
+	);
+	return parks.filter((_, index) => !held[index]);
 }
 
 export async function dormantRows(host: RouterContext): Promise<RpcSessionRow[]> {
 	const rows: RpcSessionRow[] = [];
-	for (const park of await parksNotLoaded(host, false)) {
+	for (const park of await parksNotLoaded(host)) {
 		const file = await stat(park.sessionPath).catch(() => undefined);
 		const sessionId = file === undefined ? undefined : dormantHandle(host, park.sessionPath);
 		if (file !== undefined && sessionId !== undefined)
@@ -99,7 +111,7 @@ export function wakeForCommand(host: RouterContext, command: RpcCommand): Promis
 	const path = dormantPathOf(host, sessionId);
 	if (path === undefined || (ATTACH_GATE_EXEMPT.has(command.type) && classifyRpcMethod(command) === "observe"))
 		return undefined;
-	return parksNotLoaded(host, false).then(async (parks) => {
+	return parksNotLoaded(host).then(async (parks) => {
 		const park = parks.find((candidate) => key(candidate.sessionPath) === path);
 		const refused = park === undefined ? undefined : await wake(host, park);
 		return refused?.success === false ? error(command.id, command.type, refused.error) : undefined;
@@ -108,14 +120,11 @@ export function wakeForCommand(host: RouterContext, command: RpcCommand): Promis
 
 /**
  * The handle of the parked session `durableSessionId` names once it is loaded here (an attach by durable id with a
- * handle from another generation); undefined when no park names it. A park whose resident writer still runs is that
- * process's session, not one to load here.
+ * handle from another generation); undefined when no park names it.
  */
 export async function wakeByDurableId(host: RouterContext, durableSessionId: string): Promise<string | undefined> {
-	const alive = residentWriterProbe();
-	const park = (await parksNotLoaded(host, true)).find((entry) => entry.durableSessionId === durableSessionId);
+	const park = (await parksNotLoaded(host)).find((entry) => entry.durableSessionId === durableSessionId);
 	if (park === undefined) return undefined;
-	if (park.residentWriter !== undefined && (await alive(park.residentWriter))) return undefined;
 	const refused = await wake(host, park);
 	if (refused !== undefined) {
 		const why = refused.success === false ? refused.error : "open_failed";

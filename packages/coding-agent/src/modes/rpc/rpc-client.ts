@@ -582,6 +582,8 @@ export class RpcClient {
 			status: "opening" | "open" | "closing" | "closed";
 			/** Live client attachments; absent from hosts older than the `retain_on_disconnect` capability. */
 			attachments?: number;
+			/** senpi#7609: a retained session parked on the endpoint and not loaded. */
+			dormant?: true;
 		}>
 	> {
 		const response = await this.send({ type: "list_sessions", ...options }, false);
@@ -594,6 +596,7 @@ export class RpcClient {
 				name?: string;
 				status: "opening" | "open" | "closing" | "closed";
 				attachments?: number;
+				dormant?: true;
 			}>;
 		}>(response).sessions;
 	}

@@ -4065,7 +4065,11 @@ What the host does enforce are lifecycle windows, and they only ever return memo
   under that handle too. A read naming it (`get_state`, `get_messages` and the other unattached reads) does not load
   it and answers `unknown_session`, so a poll over the listing never loads every parked session. An `attach_session`
   naming its `durableSessionId` with a handle from another generation loads it the same way and answers with the
-  session's `sessionId`. The load is an attended open, not a continuation of the stopped run. A dormant row is not a
+  session's `sessionId`. The load is an attended open. A session the restore has not reached yet is listed the same
+  way from the restarted host's first `list_sessions` on, and the restore's own reopen of it keeps the listed
+  `sessionId`; a command that loads it first continues it as the restore would have (senpi#7020), while a park the
+  restore found without work is no continuation. `senpi host session <ref>` resumes a dormant row like any parked
+  session (retained, unattended), so a read through the CLI loads it as before. A dormant row is not a
   session the host holds: the stop and idle checks count only loaded sessions. Not reopened: an entry whose session file is gone (a session that
   never received a message has none), an explicitly closed or reclaimed session (its entry is removed), and a session
   whose context `task_status` is terminal (`completed`, `cancelled`, `error`, `failed`, `lost`, `interrupted`). There is
