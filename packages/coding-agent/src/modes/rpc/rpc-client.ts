@@ -56,6 +56,7 @@ import type {
 	EditAssistantMessageResult,
 	EditUserMessageResult,
 	RpcCommand,
+	RpcBackgroundSet,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 	RpcExtensionUIProgress,
@@ -1246,6 +1247,11 @@ export class RpcClient {
 			...(data === undefined ? {} : { data }),
 		});
 		return this.getData<T>(response);
+	}
+
+	/** Read the session's live background set: detached eval cells and background bash sessions (senpi#7862). */
+	async listBackground(): Promise<RpcBackgroundSet> {
+		return this.getData<RpcBackgroundSet>(await this.send({ type: "list_background" }));
 	}
 
 	/**

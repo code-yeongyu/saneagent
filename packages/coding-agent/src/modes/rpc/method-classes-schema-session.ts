@@ -276,6 +276,7 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 	"eval_cells.list": session("eval_cells.list", {}),
 	"eval_cells.peek": session("eval_cells.peek", { cellId: Id, tailBytes: OptNum }),
 	"eval_cells.stop": session("eval_cells.stop", { cellId: Id }),
+	list_background: session("list_background", {}),
 	get_auth_providers: session("get_auth_providers", {}),
 	login_start: session("login_start", { provider: Id, slotId: OptId }),
 	login_cancel: session("login_cancel", { provider: Id }),
