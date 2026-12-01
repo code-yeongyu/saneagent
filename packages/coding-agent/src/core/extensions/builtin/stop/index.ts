@@ -1,4 +1,4 @@
-import { basename, extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 import { Type } from "typebox";
 import type {
 	ExtensionAPI,
@@ -12,12 +12,17 @@ const STOP_USAGE =
 	"Usage: /stop all - end the goal, every monitor (persistent ones included), background shells and child tasks, so nothing resumes or comes back after a restart.";
 const LABEL_MAX = 60;
 
-/** `<builtin:goal>` -> `goal`; an extension file path -> its file name without the extension. */
+/**
+ * `<builtin:goal>` -> `goal`; an extension file path -> its file name without the extension, or the folder's name for a
+ * folder extension's `index` entry file.
+ */
 function ownerName(extensionPath: string): string {
 	const builtin = /^<[^:>]+:([^>]+)>$/.exec(extensionPath);
 	if (builtin?.[1] !== undefined) return builtin[1];
 	const file = basename(extensionPath);
-	return file.slice(0, file.length - extname(file).length) || extensionPath;
+	const stem = file.slice(0, file.length - extname(file).length);
+	if (stem === "index") return basename(dirname(extensionPath)) || extensionPath;
+	return stem || extensionPath;
 }
 
 function itemText(item: SessionStopItem): string {
@@ -34,7 +39,7 @@ function formatStopReport(report: SessionStopReport): string {
 	);
 	const lines =
 		stopped.length === 0
-			? ["Stopped: nothing was running."]
+			? [failed.length === 0 ? "Stopped: nothing was running." : "Stopped nothing."]
 			: [
 					`Stopped ${stopped.reduce((count, owner) => count + owner.stopped.length, 0)} item(s):`,
 					...stopped.map(

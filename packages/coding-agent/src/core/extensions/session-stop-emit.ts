@@ -1,15 +1,27 @@
 import { type ExtensionHandlerBudget, type ExtensionHandlerStall, runBudgetedHandler } from "./handler-budget.ts";
-import type { SessionStopOwnerReport, SessionStopReport, SessionStopResult } from "./types.ts";
+import type { SessionStopFailedItem, SessionStopOwnerReport, SessionStopReport, SessionStopResult } from "./types.ts";
 
 export interface SessionStopHandlerCall {
 	readonly extensionPath: string;
 	readonly call: (signal: AbortSignal) => unknown;
 }
 
+function isStopItem(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const { kind, id, label } = value as Partial<SessionStopFailedItem>;
+	return typeof kind === "string" && typeof id === "string" && (label === undefined || typeof label === "string");
+}
+
+/** Every item is checked, not only the two arrays: the stop's report formats each field of each item. */
 function isStopResult(value: unknown): value is SessionStopResult {
 	if (typeof value !== "object" || value === null) return false;
 	const { stopped, failed } = value as Partial<SessionStopResult>;
-	return Array.isArray(stopped) && Array.isArray(failed);
+	return (
+		Array.isArray(stopped) &&
+		Array.isArray(failed) &&
+		stopped.every(isStopItem) &&
+		failed.every((item) => isStopItem(item) && typeof (item as Partial<SessionStopFailedItem>).reason === "string")
+	);
 }
 
 function ownerFailure(extensionPath: string, reason: string): SessionStopOwnerReport {

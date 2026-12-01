@@ -7,7 +7,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it("reports an owner that never answers, or throws, under failed and still runs every later owner", async () => {
+it("records an owner that never answers or throws as failed and still runs every later owner", async () => {
 	vi.useFakeTimers();
 	const reached: string[] = [];
 	const stopping = runSessionStopHandlers(
@@ -39,4 +39,43 @@ it("reports an owner that never answers, or throws, under failed and still runs 
 		["<test:answers>", 1, 0],
 	]);
 	expect(report.owners[1]?.failed[0]?.reason).toBe("child store is locked");
+});
+
+it("records an answer with a malformed item as failed instead of passing it to the report", async () => {
+	const report = await runSessionStopHandlers(
+		[
+			{ extensionPath: "<test:empty-item>", call: () => ({ stopped: [{}], failed: [] }) },
+			{ extensionPath: "<test:no-reason>", call: () => ({ stopped: [], failed: [{ kind: "child", id: "c1" }] }) },
+			{
+				extensionPath: "<test:ok>",
+				call: () => ({ stopped: [{ kind: "child", id: "c2", label: "sync" }], failed: [] }),
+			},
+		],
+		{ warnMs: 0, timeoutMs: 1_000 },
+	);
+	expect(report.owners).toEqual([
+		{
+			extensionPath: "<test:empty-item>",
+			stopped: [],
+			failed: [
+				{
+					kind: "extension",
+					id: "<test:empty-item>",
+					reason: "the session_stop handler answered something that is not a stop report",
+				},
+			],
+		},
+		{
+			extensionPath: "<test:no-reason>",
+			stopped: [],
+			failed: [
+				{
+					kind: "extension",
+					id: "<test:no-reason>",
+					reason: "the session_stop handler answered something that is not a stop report",
+				},
+			],
+		},
+		{ extensionPath: "<test:ok>", stopped: [{ kind: "child", id: "c2", label: "sync" }], failed: [] },
+	]);
 });

@@ -179,13 +179,16 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 	registerRestoreDigestRenderer(pi);
 
 	// A full stop (oh-my-openagent#14390): every session and watch ends, and the restore manifest is emptied so a
-	// reopen brings none of them back (the same record a graceful close leaves).
+	// reopen brings none of them back (the same record a graceful close leaves). A restore still in flight finishes
+	// first, as on a close, so no restored monitor is adopted after the manifest was emptied.
 	pi.on("session_stop", async () => {
+		await state.restoreInFlight;
 		const described = new Map(state.bundle?.backgroundSnapshot().map((entry) => [entry.id, entry.description]));
-		const { monitors, shells } = await stopAllTerminalWork(toolCtx);
+		const { monitors, shells, failed } = await stopAllTerminalWork(toolCtx);
 		await state.manifestWriter?.recordClosed();
 		const named = shells.map((shell) => ({ ...shell, label: described.get(shell.id) ?? shell.label }));
-		return { stopped: [...monitors, ...named], failed: [] };
+		const failedIds = new Set(failed.map((item) => item.id));
+		return { stopped: [...monitors.filter((item) => !failedIds.has(item.id)), ...named], failed };
 	});
 
 	pi.on("session_start", async (event, ctx) => {

@@ -335,7 +335,10 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			stopped: outcomes.filter((outcome) => outcome.error === undefined).map(item),
 			failed: outcomes
 				.filter((outcome) => outcome.error !== undefined)
-				.map((outcome) => ({ ...item(outcome), reason: String(outcome.error) })),
+				.map((outcome) => ({
+					...item(outcome),
+					reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+				})),
 		};
 	});
 	pi.on("model_select", async (event, ctx) => {

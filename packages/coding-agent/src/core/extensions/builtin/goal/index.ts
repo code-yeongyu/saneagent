@@ -135,14 +135,15 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	});
 
 	// A full stop (oh-my-openagent#14390) clears the goal rather than pausing it, and cancels any continuation already
-	// scheduled, so nothing resumes the work now or after a reopen.
+	// scheduled, so nothing resumes the work now or after a reopen. The armed continuation is cancelled before the first
+	// await: a continuation falling due during the store reads, or a handler cut off at its budget, must not resume work.
 	pi.on("session_stop", async (_event, ctx) => {
+		monitorContinuation.syncGoal(null);
 		const goal = await readGoal(goalStoreRef(ctx));
 		if (goal === null) return undefined;
 		await accountCurrentAgentTurn(ctx, "active");
 		await clearGoal(goalStoreRef(ctx));
 		clearAgentGoalAccounting();
-		monitorContinuation.syncGoal(null);
 		refreshGoalUiBestEffort(ctx, null);
 		return { stopped: [{ kind: "goal", id: goal.id, label: goal.objective }], failed: [] };
 	});

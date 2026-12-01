@@ -37,6 +37,17 @@ const livenessProbe: ExtensionFactory = (pi) => {
 	});
 };
 
+/** An owner whose work could not be stopped, loaded from a folder extension's `index.ts` entry file. */
+const failingOwner = {
+	factory: ((pi: ExtensionAPI) => {
+		pi.on("session_stop", () => ({
+			stopped: [],
+			failed: [{ kind: "child", id: "c1", label: "nightly sync", reason: "task host unreachable" }],
+		}));
+	}) satisfies ExtensionFactory,
+	path: "/extensions/flaky-owner/index.ts",
+};
+
 function extensions(stopped: string[]) {
 	return [
 		{ factory: sessionLivenessExtension, path: "<builtin:session-liveness>" },
@@ -56,11 +67,15 @@ afterEach(async () => {
 	}
 });
 
-async function open(stopped: string[], sibling?: Harness): Promise<Harness> {
+async function open(
+	stopped: string[],
+	sibling?: Harness,
+	extra: readonly { factory: ExtensionFactory; path: string }[] = [],
+): Promise<Harness> {
 	const file = sibling?.sessionManager.getSessionFile();
 	const harness = await createHarness({
 		persistSession: true,
-		extensionFactories: extensions(stopped),
+		extensionFactories: [...extensions(stopped), ...extra],
 		...(sibling === undefined || file === undefined
 			? {}
 			: { siblingOf: sibling, sessionManager: SessionManager.open(file), cwd: sibling.tempDir }),
@@ -95,9 +110,18 @@ async function modelStops(harness: Harness): Promise<SessionStopReport> {
 		fauxAssistantMessage("Stopped."),
 	]);
 	await harness.session.prompt("Ship the release, then stop.");
+	return stopResult(harness).details as SessionStopReport;
+}
+
+function stopResult(harness: Harness) {
 	const end = harness.eventsOfType("tool_execution_end").findLast((event) => event.toolName === "stop_session");
 	expect(end?.isError).toBe(false);
-	return end?.result.details as SessionStopReport;
+	return end?.result;
+}
+
+function stopText(harness: Harness): string {
+	const content: readonly { type: string; text?: string }[] = stopResult(harness)?.content ?? [];
+	return content.map((part) => part.text ?? "").join("");
 }
 
 async function restart(stopped: string[], harness: Harness): Promise<Harness> {
@@ -187,6 +211,36 @@ describe("session stop (oh-my-openagent#14390)", () => {
 		await modelStops(first);
 
 		expect(fold?.working()).toBe(false);
+	});
+
+	it("does not report a shell that already exited as stopped", async () => {
+		const first = await open([]);
+		const done = await first.session.executeTool("bash", { command: "echo finished" });
+		expect(done.isError).toBeFalsy();
+
+		const report = await modelStops(first);
+
+		expect(report.owners.flatMap((owner) => owner.stopped)).toEqual([
+			{ kind: "child", id: "child-1", label: "fix the login flow" },
+		]);
+	});
+
+	it("says it stopped nothing when an owner only failed, naming a folder extension by its folder", async () => {
+		const first = await open([], undefined, [failingOwner]);
+		first.setResponses([
+			fauxAssistantMessage([fauxToolCall("stop_session", {})], { stopReason: "toolUse" }),
+			fauxAssistantMessage("Stopped."),
+		]);
+		await first.session.prompt("Stop.");
+
+		expect(stopText(first)).toBe(
+			[
+				"Stopped 1 item(s):",
+				'- child-owner: child "fix the login flow"',
+				"Could not stop 1 item(s):",
+				'- flaky-owner: child "nightly sync": task host unreachable',
+			].join("\n"),
+		);
 	});
 
 	it("is idempotent: a second stop with nothing armed reports nothing and fails nothing", async () => {

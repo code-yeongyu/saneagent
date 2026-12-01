@@ -1734,7 +1734,11 @@ export interface SessionStopEvent {
 	signal: AbortSignal;
 }
 
-/** One piece of work a `session_stop` handler ended; `kind` names its class (`goal`, `monitor`, `child`, ...). */
+/**
+ * One piece of work a `session_stop` handler ended; `kind` names its class (`goal`, `monitor`, `child`, ...). The kind
+ * `extension` is reserved for the failure the host records when a handler throws, answers something that is not a
+ * report, or runs past its cap; a handler must not report that kind itself, because the runner treats it as a host error.
+ */
 export interface SessionStopItem {
 	kind: string;
 	id: string;

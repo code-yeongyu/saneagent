@@ -798,7 +798,7 @@ pi.on("session_stop", async (event, ctx) => {
 });
 ```
 
-Each handler runs under the `session_shutdown` handler budget. A handler that throws, answers something that is not `{ stopped, failed }`, or is still running at the hard cap is reported under `failed` with the reason, and the stop moves on to the next extension. The builtins answer it too: `goal` clears the goal (it does not pause it) and cancels any scheduled continuation, and `terminal` kills every background shell and monitor (persistent ones included) and empties its restore record, so a restart restores none of them.
+Each handler runs under the `session_shutdown` handler budget. A handler that throws, answers something that is not `{ stopped, failed }` (every item needs a string `kind` and `id`, and every failed item a string `reason`), or is still running at the hard cap is reported under `failed` with the reason (as an item of kind `extension`, which handlers must not use themselves), and the stop moves on to the next extension. The builtins answer it too: `goal` clears the goal (it does not pause it) and cancels any scheduled continuation, and `terminal` kills every background shell and monitor (persistent ones included) and empties its restore record, so a restart restores none of them.
 
 ### Agent Events
 
@@ -1606,7 +1606,7 @@ pi.on("tool_call", (event, ctx) => {
 
 ### ctx.stopSession()
 
-`ctx.stopSession(requestedBy)` stops everything the session owns: it emits [`session_stop`](#session_stop) to every extension and resolves with `{ owners }`, one `{ extensionPath, stopped, failed }` report per extension that answered. `/stop all` and the `stop_session` tool call it. Safe to call when nothing is running.
+`ctx.stopSession(requestedBy)` stops everything the session owns: it emits [`session_stop`](#session_stop) to every extension and resolves with `{ owners }`, one `{ extensionPath, stopped, failed }` report per invoked handler, in handler order. A handler that answered `undefined` is left out; one that threw, answered something that is not a report, or ran past its cap appears with a host-recorded `failed` item of kind `extension` and the reason. `/stop all` and the `stop_session` tool call it. Safe to call when nothing is running. The method is optional on `ExtensionContext` (a host without a runner has none), so guard it: `if (ctx.stopSession) await ctx.stopSession("agent")`.
 
 ### ctx.getContextUsage()
 
