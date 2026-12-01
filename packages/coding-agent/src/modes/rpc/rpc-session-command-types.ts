@@ -401,6 +401,7 @@ export type RpcSessionCommand =
 	| { id?: string; type: "eval_cells.list" }
 	| { id?: string; type: "eval_cells.peek"; cellId: string; tailBytes?: number }
 	| { id?: string; type: "eval_cells.stop"; cellId: string }
+	| { id?: string; type: "list_background" }
 
 	// Auth (task 13) is additive. get_auth_providers, login_api_key and logout
 	// answer synchronously. login_start responds immediately (flow-started) and

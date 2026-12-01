@@ -97,6 +97,7 @@ export const admissionCommands = [
 	"extension_request",
 	"read_extension_state",
 	"eval_cells.list",
+	"list_background",
 	"eval_cells.peek",
 	"eval_cells.stop",
 	"get_auth_providers",
