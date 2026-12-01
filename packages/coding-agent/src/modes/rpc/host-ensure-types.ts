@@ -33,6 +33,8 @@ export interface EnsureHostOptions {
 	readonly upgrade?: HostUpgradePolicy;
 	/** Maximum wait for an already-stopping generation; capped by the normal stop budget. */
 	readonly stoppingTimeoutMs?: number;
+	/** Told of each accepted startup phase of a generation this ensure starts, as it completes (senpi#7818). */
+	readonly onStartupMark?: (mark: StartupMark) => void;
 	readonly _test?: {
 		/** Lowers this start's decision budget G (senpi#4602); every phase deadline is clipped to it. */
 		readonly readinessTimeoutMs?: number;
