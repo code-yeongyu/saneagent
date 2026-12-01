@@ -6,9 +6,12 @@ import { describe, expect, it } from "vitest";
 import { isObservingRequest } from "./host-observe-request.ts";
 
 describe("observing reads (senpi#4267)", () => {
-	it.each(["get_state", "get_entries"])("get_state observe: a marked %s is an observing read", (type) => {
-		expect(isObservingRequest(JSON.stringify({ type, sessionId: "s1", observe: true }))).toBe(true);
-	});
+	it.each(["get_state", "get_entries", "read_extension_state"])(
+		"get_state observe: a marked %s is an observing read",
+		(type) => {
+			expect(isObservingRequest(JSON.stringify({ type, sessionId: "s1", observe: true }))).toBe(true);
+		},
+	);
 
 	it.each(["get_state", "get_entries"])("an unmarked %s is not an observing read", (type) => {
 		expect(isObservingRequest(JSON.stringify({ type, sessionId: "s1" }))).toBe(false);

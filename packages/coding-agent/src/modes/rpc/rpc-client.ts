@@ -1248,6 +1248,24 @@ export class RpcClient {
 		return this.getData<T>(response);
 	}
 
+	/**
+	 * Read an extension's observable state without attaching (senpi#7107). Without `sessionId` the host's oldest loaded
+	 * session answers, and only a handler registered with `observe: "device"` may.
+	 */
+	async readExtensionState<T = unknown>(
+		name: string,
+		options: { data?: unknown; sessionId?: string } = {},
+	): Promise<T> {
+		const response = await this.send({
+			type: "read_extension_state",
+			name,
+			observe: true,
+			...(options.data === undefined ? {} : { data: options.data }),
+			...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+		});
+		return this.getData<T>(response);
+	}
+
 	/** Read live and recently settled eval cells without a model tool call. */
 	async listEvalCells(): Promise<RpcEvalCell[]> {
 		return this.getData<RpcEvalCell[]>(await this.send({ type: "eval_cells.list" }));
