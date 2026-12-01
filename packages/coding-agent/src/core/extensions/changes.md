@@ -1,3 +1,44 @@
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionAPI.registerSecretResolver`, optional `ExtensionContext.resolveSecretForFill` (also in `ExtensionRuntimeContext`), `ExtensionRuntimeState.secretResolvers`, `ExtensionActions.secretScrub`; re-exports of the secret-fill types.
+- `packages/coding-agent/src/core/extensions/loader.ts`: the runtime gets a `SecretResolvers`; `pi.registerSecretResolver` validates at once and stages the registration like providers, so an extension that fails to load leaves no resolver.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `bindCore` copies `secretScrub`; the context's `resolveSecretForFill` resolves through the runtime's resolvers into the session scrub.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- It is a new extension API surface: extensions register resolvers, and the eval extension resolves through `ctx`.
+
+### Expected merge conflict zones
+
+- MEDIUM: `types.ts` `ExtensionAPI` (after `registerDeviceMachine`), `ExtensionContext` (after `evalHandleHost`), `ExtensionRuntimeContext` pick list, `ExtensionRuntimeState` head, `ExtensionActions` head. LOW: `loader.ts` runtime literal head and `registerTool` neighbour; `runner.ts` runtime-context member list, `bindCore` head, `evalHandleHost` getter neighbour.
+
+## 2026-11-19 - session_stop: one stop for everything a session owns (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `session_stop` event (`SessionStopEvent { requestedBy: "user" | "agent", signal }`), its handler result `SessionStopResult { stopped, failed }` with `SessionStopItem` / `SessionStopFailedItem`, the per-owner `SessionStopOwnerReport` and `SessionStopReport { owners }`, the `pi.on("session_stop", ...)` overload, and the optional `ExtensionContext.stopSession(requestedBy)`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.emitSessionStop(requestedBy)` runs every `session_stop` handler through `runSessionStopHandlers` (new `session-stop-emit.ts`) under the `session_shutdown` handler budget and reports a handler that throws, answers something that is not a report (every item is checked, and a check that throws counts as not a report), or runs past the hard cap under `failed`; the extension context's `stopSession` calls it. `session_stop` is excluded from the generic `emit()`, so no caller can bypass the budget and the report.
+- `packages/coding-agent/src/core/extensions/index.ts`: re-exports the new `SessionStop*` types.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: places `session_stop` as `split`.
+
+### Why
+
+A user who said "do this, then stop" still had a goal continuing, persistent monitors that came back after a restart, and children running: stopping took `/goal clear`, `kill_bash` per watch and `/tasks` separately, and nothing removed a persistent monitor's restore record. One event every owner answers lets one command stop everything, with a report of what stopped and what could not.
+
+### Why an extension could not handle it
+
+The work lives in several extensions (goal, terminal, and outside packages such as a task engine); only the runner can reach every loaded extension's handlers and bound each one, and the context capability that starts the stop is created by the runner.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionMoveImportEvent` neighborhood, the `ExtensionEvent` union and the `on(...)` overload list in `types.ts`; the context object in `runner.ts` next to `registerRunBackgroundJob`; the type export list in `index.ts`.
+
 ## 2026-11-30 - an extension can register a handler as an observable read (senpi#7107)
 
 ### What changed

@@ -1,3 +1,104 @@
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: owns a `FilledSecretScrub` for the session's lifetime, passes it to the runner through `bindCore` actions (`secretScrub`), scrubs every agent event in place at the top of `_handleAgentEvent`, the input and result handed to `tool_result` hooks in `_emitAfterToolCallHooks`, and the events of nested `ctx.executeTool()` calls in `_executeNestedToolCall`'s emit host.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- The scrub has to run before listeners, persistence, agent state and other extensions' `tool_result` handlers read an event or result; only the session sits at that point.
+
+### Expected merge conflict zones
+
+- LOW: `_handleAgentEvent` first lines (beside `redactAssistantErrorText`), `_emitAfterToolCallHooks` first lines, the `_executeNestedToolCall` emit host, the `bindCore` actions object.
+
+## 2026-12-01 - A synchronous caller of an async session read gets SessionReadNotAwaitedError (senpi#7942)
+
+### What changed
+
+- `packages/coding-agent/src/core/session-manager.ts`: after the class, `guardAsyncReads(SessionManager.prototype, [...])` wraps the eleven async body reads (`getLeafEntry`, `getEntry`, `getChildren`, `getBranch`, `getFullBranch`, `buildContextEntries`, `buildSessionProjection`, `buildSessionContext`, `getEntries`, `reduceHistory`, `getTree`), and the module re-exports `SessionReadNotAwaitedError`. The guard (`session-read-guard.ts`) keeps each result a native Promise and only swaps its prototype for one that inherits `Promise.prototype` and throws `SessionReadNotAwaitedError` from `Symbol.iterator`, index `0`, Array/Map members and the common entry/context fields. Other index reads and unknown fields still read `undefined`; `docs/extensions.md` says so.
+
+### Why
+
+- Since #7445 these reads are async. Extensions written for the legacy synchronous SessionManager API (for example `@cortexkit/pi-magic-context` 0.49.93, the `awesome-pi-themes` footer) iterated the Promise and failed with an anonymous `TypeError: {} is not iterable` (senpi#7941). They now fail with an error that names the read and says to await it. A synchronous compatibility result was rejected: it could only be content-free skeletons or a blocking file read, which #7445 removed.
+
+### Why an extension could not handle it
+
+- The failure happens inside third-party extensions calling the session manager; only the session manager's own return values can name the cause.
+
+### Expected merge conflict zones
+
+- LOW: the end of `session-manager.ts` (one call after the class) and its `session-read-errors.ts` re-export.
+
+## 2026-11-30 - The session's live background set, and a stop for all of it (senpi#7862)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts`: `backgroundSet` projects the session's `WakeSourceTracker` fold of the `senpi-codemode` and `terminal-background-sessions` wake sources into one list (`core/background-set.ts`); `onBackgroundSetChange` reports each change (published from the existing `wake_source_state` bus subscription, deduplicated by content). `registerRunBackgroundJob` now records a job that became background while no turn ran (a detached eval cell's auto-detached `tool.bash`, a direct tool call), and `stopAllRunBackgroundJobs` stops every recorded job.
+- `packages/coding-agent/src/core/run-background-jobs.ts`: jobs register under no turn when none runs; `stopAll()` stops them all at once; `RunBackgroundJob.stop` takes an optional turn.
+- `packages/coding-agent/src/core/session-activity.ts`: `WakeSourceTracker.itemsOf(source)`.
+
+### Why
+
+An RPC client could neither see nor stop work that outlived its turn (detached eval cells, background bash sessions), so an embedding product showed the agent as done while a command kept running.
+
+### Why an extension could not handle it
+
+The fold of wake sources and the run-job registry live on `AgentSession`; the RPC handler reads the session, not an extension's private state.
+
+### Expected merge conflict zones
+
+- LOW: the `wake_source_state` subscription in `_bindExtensionCore` and the run-job methods beside `stopRunBackgroundJobs`.
+
+## 2026-11-26 - Record external delivery custody before returning a receipt (senpi#7513)
+
+### What changed
+
+- `packages/coding-agent/src/core/agent-session.ts` reserves the payload in work custody before launching or enqueueing it. Each held brief has its own notice. Abort retains an unwritten admission; an explicit handback cancels it.
+- `packages/coding-agent/src/core/session-manager.ts` keeps files containing external admission records even before the first conversation entry.
+- `packages/coding-agent/src/core/agent-session.ts` reports RPC notification failures separately from append failures. A subscriber cannot turn a committed delivery into a refusal.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts` restores one carrier per delivery ID and retries rejected replays independently on the next restore or input.
+
+### Why
+
+- `packages/coding-agent/src/core/agent-session.ts` used to acknowledge a launch or queue insertion without requiring a replayable payload. The sender could discard its copy before the receiver wrote anything.
+- `packages/coding-agent/src/core/session-manager.ts` treated all work custody as disposable startup bookkeeping.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts` replayed duplicate tickets from older files and stopped scheduling acknowledged work after the first rejected send.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/agent-session.ts` owns the admission decision, native queues, and lifecycle replay.
+- `packages/coding-agent/src/core/session-manager.ts` decides which session files survive header-only cleanup.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts` reconciles durable tickets before extensions can admit another copy.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/agent-session.ts`: external admission wiring, entry publication, prompt restore, custom-turn cancellation, and held-notice release.
+- `packages/coding-agent/src/core/lifecycle-session-binding.ts`: restore-time reservations and per-ticket replay.
+- `packages/coding-agent/src/core/session-manager.ts`: `isDisposableEntry`.
+
+## 2026-11-24 - omo dev builds are ordered by their build epoch (senpi#7428)
+
+### What changed
+
+- `packages/coding-agent/src/core/engine-build-identity.ts`: a pair where either side is an omo dev build (the version before `+` has the prerelease part `omob`) and both carry a build epoch is comparable, and `compareEngineOrdinal` orders it by that epoch alone. Release pairs keep the CalVer order, and a dev build without an epoch stays unordered.
+
+### Why
+
+- omo stamps its dev builds `0.0.0-omob.<omo>.<senpi>` by contract, so their version names no release position, and `olderEngineDetail` refused a later dev build as `older_engine` (running `2026.11.19-2-1-omob.6d05a3b.1975499+1795063675.1975499`, successor `0.0.0-omob.2a41028.6cbd012+1795530578.6cbd012`).
+
+### Why an extension could not handle it
+
+- The engine order decides the host handoff before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: `comparableEngines` and `compareEngineOrdinal` in `engine-build-identity.ts`.
+
 ## 2026-11-30 - ModelRuntime.getSessionNextAccount (senpi#7912)
 
 ### What changed
