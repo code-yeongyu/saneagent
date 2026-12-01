@@ -58,6 +58,9 @@ export async function silentSocket(socket: string): Promise<SilentSocket> {
 		}
 		held.push(connection);
 		mine.push(connection);
+		// Read and drop what the client sends: a socket nobody reads never sees its peer's FIN, so the hang-up below
+		// would only arrive when the fixture itself is torn down. Nothing is ever written back.
+		connection.resume();
 		let open = true;
 		const hungUp = new Promise<void>((settle) =>
 			connection.once("close", () => {
