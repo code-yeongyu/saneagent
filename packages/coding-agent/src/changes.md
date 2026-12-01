@@ -1,3 +1,111 @@
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SECRET_RESOLVER_CODES`, `SecretResolverConflictError` and the secret-fill types.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- Extensions and the codemode package import these types from the public entry.
+
+### Expected merge conflict zones
+
+- LOW: the export block after `withCredentialProxy`.
+
+## 2026-12-01 - Export `SessionReadNotAwaitedError` (senpi#7942)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionReadNotAwaitedError` beside `SessionDisposedError` and `SessionTranscriptUnreadableError`.
+
+### Why
+
+- Extensions and hosts can recognise the named failure of a read used without `await` (senpi#7941).
+
+### Why an extension could not handle it
+
+- The error class is part of the package's public API.
+
+### Expected merge conflict zones
+
+- LOW: the `session-manager.ts` export list in `index.ts`.
+
+## 2026-12-01 - Export `HostChildRow` (senpi#7925)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: export the `HostChildRow` type beside `HostGenerationRow`.
+
+### Why
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: `host status` generation rows carry the new `host` field; embedders type it from the package.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: package type exports are not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts`, `packages/coding-agent/src/modes/index.ts`: the `HostGenerationRow` export lists.
+
+## 2026-11-25 - Launch checks, launch key and model listing shared with the engine functions (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: the four checks run after argument parsing (rpc with `@file`, the `--fork`, `--rebind` and `--session-id` conflicts, the session id format) come from `src/cli/session-flag-refusal.ts` and print the same `Error:` line with exit 1. `--list-models` builds its services through `src/cli/model-listing.ts`. `auth check` runs `runAuthCheck` from `src/cli/auth-check.ts` and prints the same output with the same exit codes. A launch key delivered on the private descriptor `api-key` is read once at startup (`src/cli/launch-key.ts`) into the place `--api-key` lands; with no such descriptor nothing changes. `--help` or `--version` as the first token (the classifier's own predicate, `firstTokenMetaRequest`) is answered at the top of `main()`, before the auth commands and every action branch, so no later option can start or run anything first. `MainOptions.beforeActions` is called once main() is past those answers and about to reach its action branches; the binary passes nothing, and a caller that drives `main()` in process observes that point there.
+
+### Why
+
+- The omo SDK needs an importable launch and the gated inputs of the engine functions (oh-my-openagent#14943, slice E1a-s). The exported functions and the CLI must share one core per operation, and the security design (oh-my-openagent#14946) fixes a launch key's carrier as a readable handle on a private descriptor, never argv or environment.
+
+### Why an extension could not handle it
+
+- These are the CLI's own startup checks and built-in root commands, run before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the removed `validateForkFlags`, `validateRebindFlags` and `validateSessionIdFlags` and their call site; the `--list-models` block; the `auth check` branch of `runAuthCommand`; one block after argument diagnostics; imports.
+
+## 2026-11-25 - The entry refuses an unusable launch key before any hop (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/cli.ts`: calls `refuseUnusableLaunchKey()` (`src/cli/launch-key.ts`) once, for an invocation `classifyInvocation()` (`src/cli/invocation-class.ts`) says reads the table, after the kill-guard judge and before the re-exec under Bun and the isolated child. `src/cli-main.ts` makes the same call before any dispatch. When the private table offered the `api-key` channel a descriptor this process cannot adopt, it prints `Error: launch_key_unreadable: ...` and exits 78. Otherwise it does nothing, so every other start is unchanged.
+
+### Why
+
+- A hop forwards a refused descriptor as `null`, which the next process reads as "taken upstream, no key here", and that engine would start on another credential in silence. Only the process that refused the descriptor knows it was refused, so the refusal must happen there (review of senpi#7463, M1).
+
+### Why an extension could not handle it
+
+- It runs in the entry before any extension, runtime selection or engine import.
+
+### Expected merge conflict zones
+
+- LOW: one import and one call next to `dispatchKillGuardCommand`.
+
+## 2026-11-19 - Root exports for session_stop (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `SessionStopEvent`, `SessionStopItem`, `SessionStopFailedItem`, `SessionStopResult`, `SessionStopOwnerReport` and `SessionStopReport` from the package root.
+
+### Why
+
+An extension package outside this repository answers `session_stop` with these shapes (the task engine cancels its children there).
+
+### Why an extension could not handle it
+
+The package root's export list is the public contract; an extension cannot add exports to it.
+
+### Expected merge conflict zones
+
+- LOW: the extension type export list in `index.ts`.
+
 ## 2026-11-30 - Export `agentChildEnvironmentOf` (senpi#7901)
 
 ### What changed

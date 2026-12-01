@@ -12,6 +12,23 @@
 
 ### Removed
 
+## [2026.12.1-2] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+- `eval_cells.stop_all` extension RPC: stops every detached cell and delivers each notice at the next turn instead of starting one ([#7867](https://github.com/code-yeongyu/senpi/pull/7867))
+- The JavaScript kernel installs the `omowright/secret-resolver/v1` hook, backed by the reserved `__secret_fill__` bridge call, so omowright's `fillSecret` resolves references through the session's registered resolvers ([#7950](https://github.com/code-yeongyu/senpi/pull/7950))
+
+### Changed
+
+### Fixed
+
+- `/stop all` and `stop_session` stop every detached eval cell (and the `agent()` fan-outs and workflow runs inside it) without waking the stopped session ([#7084](https://github.com/code-yeongyu/senpi/pull/7084))
+
+### Removed
+
 ## [2026.12.1] - 2026-12-01
 
 ### Breaking Changes

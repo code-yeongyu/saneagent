@@ -1,3 +1,22 @@
+## 2026-11-30 - A session stop ends every detached eval cell (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/senpi-codemode/src/index.ts`: answers `session_stop` by stopping every detached eval cell and reporting each as an `eval_cell` item named by its summary.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`: `stopAllDetached(reason, { notice })` (the client background stop's method) takes `notice`: `next-turn` (the background stop, unchanged), `wake` (`dispose()`, unchanged) or `none` (the session stop: a stopped cell queues no completion notice). Queued cells are dequeued first; `dispose()` now uses it.
+
+### Why
+
+- A detached cell is where `agent()` fan-outs and workflow runs live. Left running after `/stop all` it kept spawning children, and its cancellation notice (`triggerTurn: true`) would wake the session the user had just stopped.
+
+### Why an extension could not handle it
+
+- Only codemode owns its detached cells and their notification queue.
+
+### Expected merge conflict zones
+
+- LOW: the `CodemodeEvent` union and the `session_shutdown` handler in `index.ts`; `stopAllDetached()` and `dispose()` in `detached-cell-manager.ts`.
+
 ## 2026-11-30 - Eval kernels never inherit engine-only names (senpi#7901)
 
 ### What changed

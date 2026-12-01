@@ -31,6 +31,19 @@ export async function socketHoldersByIdentity(identity: {
 		);
 	});
 	if (listing === undefined) return undefined;
+	return holdersNamingEntry(listing, identity);
+}
+
+/**
+ * The pids of an `lsof -F pn` listing that hold a unix socket whose name resolves to `identity` NOW. lsof's own match of
+ * a path argument is not proof: on Linux it compares the inode a socket was bound at, which it keeps after that file is
+ * unlinked, so a listener whose file is gone matches a newer file that reused the inode number (senpi#7927). A name
+ * that resolves to the entry proves the holder; a name that is gone or names another file does not.
+ */
+export async function holdersNamingEntry(
+	listing: string,
+	identity: { readonly dev: number; readonly ino: number },
+): Promise<number[]> {
 	const pids = new Set<number>();
 	const sameInode = new Map<string, boolean>();
 	let pid: number | undefined;

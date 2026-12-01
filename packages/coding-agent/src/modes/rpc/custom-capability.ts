@@ -220,6 +220,14 @@ export const RETRY_FALLBACK_PROFILE_CAPABILITY = "retry_fallback_profile";
  * A caller sends a persona only to a host that names this.
  */
 export const SESSION_PERSONA_CAPABILITY = "session_persona";
+/**
+ * HOST capability: this host honors `open_session.persona.grants` (senpi#7944), a per-session policy: present, only
+ * the listed grants hold. The engine enforces `context.files`, `skills`, `prompt_templates` and `extensions.prompt`
+ * (without it only `{ policySafe: true }` handlers change the prompt) and hands every grant verbatim to the session's
+ * extensions as `ctx.session.grants`. A host without it may ignore the field and give the session everything, so a
+ * caller that needs a policy fails closed without it.
+ */
+export const SESSION_GRANTS_CAPABILITY = "session_grants";
 export const SESSION_RETIREMENT_CAPABILITY = "session_retirement";
 /** `retire_session`: retire a session this host holds only as a file, by its durable id (oh-my-openagent#15268). */
 export const RETIRE_SESSION_CAPABILITY = "retire_session";

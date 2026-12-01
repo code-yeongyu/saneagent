@@ -4,12 +4,14 @@ import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { cappedRunnerArguments, workerBudget } from "./heavy-run-workers.mjs";
 import { signalGroup } from "./package-manager.mjs";
 import { quarantineAgentDirEnv } from "./test-agent-dir.mjs";
 import { reportTempLeaks, tempEntries } from "./test-temp-guard.mjs";
 
-const [runner, ...args] = process.argv.slice(2);
+const [runner, ...runnerArgs] = process.argv.slice(2);
 if (!runner) throw new Error("usage: run-tests.mjs <vitest|executable> [arguments...]");
+const args = cappedRunnerArguments(runner, runnerArgs, workerBudget());
 const entry =
 	runner === "vitest"
 		? join(dirname(createRequire(import.meta.url).resolve("vitest/package.json")), "vitest.mjs")

@@ -141,6 +141,22 @@ import type {
 import type { SessionDialogApi } from "./session-dialog-api.ts";
 import type { UserActivityKind } from "./user-activity.ts";
 import type { RunBackgroundJob } from "../run-background-jobs.ts";
+import type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
+import type { FilledSecretScrub } from "../secret-fill/scrub.ts";
+export type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolutionCode,
+	SecretResolverAnswer,
+	SecretResolverCode,
+	SecretResolverRegistration,
+	SecretResolverRequest,
+} from "../secret-fill/resolvers.ts";
 import type { InstructionScope } from "../instruction-scope.ts";
 
 export type { ExecOptions, ExecResult } from "../exec.ts";
@@ -619,6 +635,14 @@ export interface ExtensionContext {
 	/** Caller env the opener gave THIS session (`open_session.env`, senpi#4381); absent when it gave none. */
 	readonly sessionEnv?: Readonly<Record<string, string>>;
 	/**
+	 * Facts about the session this context belongs to. `grants` is the session's policy (`open_session.persona.grants`,
+	 * senpi#7944): `undefined` is unrestricted; a set holds exactly the grants the opener gave, verbatim. The engine
+	 * enforces `context.files`, `skills`, `prompt_templates` and `extensions.prompt`; an extension enforces its own
+	 * (`grants === undefined || grants.has("memory.read")`). Optional for contexts built outside a runner; every
+	 * runner-built context has it.
+	 */
+	readonly session?: ExtensionSessionFacts;
+	/**
 	 * Whether telemetry attributed to THIS session may be collected or delivered now (senpi#7446): the host permits it
 	 * AND every caller of the session granted it. It changes while the session runs, so read it when an event is
 	 * collected and again before a buffered event is delivered. Optional for contexts built outside a runner, and
@@ -665,6 +689,11 @@ export interface ExtensionContext {
 	 * Outside a turn nothing is recorded. The returned release drops the job once it ended on its own.
 	 */
 	registerRunBackgroundJob?(job: RunBackgroundJob): () => void;
+	/**
+	 * Stop everything the session owns for good (oh-my-openagent#14390): emits `session_stop` to every extension and
+	 * returns each owner's report. Safe to call with nothing armed.
+	 */
+	stopSession?(requestedBy: SessionStopEvent["requestedBy"]): Promise<SessionStopReport>;
 	/** Whether project-local trust is active for this context. */
 	isProjectTrusted(): boolean;
 	/** The current abort signal, or undefined when the agent is not streaming. */
@@ -685,6 +714,12 @@ export interface ExtensionContext {
 	 * Provided by the task owner through `pi.provideEvalHandleHost`; absent on runtimes without a provider.
 	 */
 	readonly evalHandleHost?: EvalHandleHost;
+	/**
+	 * Resolve a secret reference for a browser fill through the session's registered resolvers (senpi#7945). The
+	 * value is added to the session scrub before this returns. Meant for the eval kernel's fill bridge only: the value
+	 * must go to the browser field, never into a tool result.
+	 */
+	readonly resolveSecretForFill?: (request: SecretFillRequest, signal?: AbortSignal) => Promise<SecretFillResolution>;
 	/** Abort the current agent operation */
 	abort(source?: "user" | "system"): void;
 	/** Whether there are queued messages waiting */
@@ -835,6 +870,7 @@ export type ExtensionRuntimeContext = Pick<
 	| "isProjectTrusted"
 	| "kernelTools"
 	| "evalHandleHost"
+	| "resolveSecretForFill"
 	| "shutdown"
 	| "getLookAtSettings"
 	| "getAskUserSettings"
@@ -1714,6 +1750,53 @@ export interface SessionMoveImportEvent {
 	signal: AbortSignal;
 }
 
+/**
+ * Fired by a full stop of the session (`/stop all` or the `stop_session` tool, oh-my-openagent#14390). Stop every piece
+ * of work this extension owns for the session for good, so none of it continues, wakes the session, or comes back on
+ * the next open, and return what was stopped and what could not be. Each handler runs under the `session_shutdown`
+ * handler budget; one that throws or is still running at its hard cap is reported as failed and the stop moves on.
+ * A stop with nothing armed must succeed and report nothing.
+ */
+export interface SessionStopEvent {
+	type: "session_stop";
+	/** Who asked for the stop: a person (`/stop all`) or the model (`stop_session`). */
+	requestedBy: "user" | "agent";
+	/** Aborted when the host stops waiting on this handler (the `session_shutdown` handler budget's hard cap). */
+	signal: AbortSignal;
+}
+
+/**
+ * One piece of work a `session_stop` handler ended; `kind` names its class (`goal`, `monitor`, `child`, ...). The kind
+ * `extension` is reserved for the failure the host records when a handler throws, answers something that is not a
+ * report, or runs past its cap; a handler must not report that kind itself, because the runner treats it as a host error.
+ */
+export interface SessionStopItem {
+	kind: string;
+	id: string;
+	/** A short human name for the stop's report (a goal objective, a monitor description). */
+	label?: string;
+}
+
+export interface SessionStopFailedItem extends SessionStopItem {
+	reason: string;
+}
+
+/** A `session_stop` handler's answer; return undefined when the extension owns nothing a stop ends. */
+export interface SessionStopResult {
+	stopped: readonly SessionStopItem[];
+	failed: readonly SessionStopFailedItem[];
+}
+
+/** One extension's part of a stop: its answer, or the failure the host recorded when it threw or ran past its cap. */
+export interface SessionStopOwnerReport extends SessionStopResult {
+	extensionPath: string;
+}
+
+/** Everything a stop ended, per owning extension, in handler order. */
+export interface SessionStopReport {
+	owners: readonly SessionStopOwnerReport[];
+}
+
 /** Fired on the old extension runner when a reload or session replacement rebuilds the runner and one or more extensions are absent from it. */
 export interface SessionExtensionsRemovedEvent {
 	type: "session_extensions_removed";
@@ -1770,6 +1853,7 @@ export type SessionEvent =
 	| SessionExtensionsRemovedEvent
 	| SessionMoveExportEvent
 	| SessionMoveImportEvent
+	| SessionStopEvent
 	| SessionBeforeTreeEvent
 	| SessionTreeEvent;
 
@@ -1878,8 +1962,19 @@ export interface ProviderHookOptions extends HandlerRegistrationOptions {
 	providers?: readonly ProviderId[];
 }
 
+/** Registration options of the handlers that may change a session's system prompt (`before_agent_start`, `model_select`). */
+export interface SystemPromptHandlerOptions extends HandlerRegistrationOptions {
+	/**
+	 * Declares that the text this handler returns (`systemPrompt`, and a `before_agent_start` `message`) comes from the
+	 * engine and the handler's own fixed copy, never from files, memory, user configuration or other per-user context.
+	 * In a session whose grants omit `extensions.prompt` (senpi#7944) only such handlers change the prompt: every other
+	 * handler still runs, and its returned text is discarded.
+	 */
+	policySafe?: boolean;
+}
+
 /** Registration options for `pi.on("before_agent_start", handler, options)`. */
-export interface BeforeAgentStartHandlerOptions extends HandlerRegistrationOptions {
+export interface BeforeAgentStartHandlerOptions extends SystemPromptHandlerOptions {
 	/**
 	 * Declares that the handler has no side effects when `event.preview` is `true`: it only
 	 * computes the system prompt a real turn would get, and consumes no one-shot state,
@@ -2727,6 +2822,12 @@ export type SessionContext = Readonly<Record<string, string>>;
 /** What a session opened without `context` sees - shared so no caller invents its own. */
 export const EMPTY_SESSION_CONTEXT: SessionContext = Object.freeze({});
 
+/** What `ExtensionContext.session` reports about the session a handler runs for. */
+export interface ExtensionSessionFacts {
+	/** The session's grants verbatim; `undefined` is unrestricted. A fresh copy per read. */
+	readonly grants: ReadonlySet<string> | undefined;
+}
+
 /** The per-session facts an extension factory may branch on at registration time. */
 export interface ExtensionSessionProfile {
 	readonly sessionKind: SessionKind;
@@ -2881,6 +2982,11 @@ export interface ExtensionAPI {
 		options?: HandlerRegistrationOptions,
 	): () => void;
 	on(
+		event: "session_stop",
+		handler: ExtensionHandler<SessionStopEvent, SessionStopResult | undefined>,
+		options?: HandlerRegistrationOptions,
+	): () => void;
+	on(
 		event: "session_before_tree",
 		handler: ExtensionHandler<SessionBeforeTreeEvent, SessionBeforeTreeResult>,
 		options?: HandlerRegistrationOptions,
@@ -3000,7 +3106,7 @@ export interface ExtensionAPI {
 	on(
 		event: "model_select",
 		handler: ExtensionHandler<ModelSelectEvent, ModelSelectEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: SystemPromptHandlerOptions,
 	): () => void;
 	on(
 		event: "provider_login_start",
@@ -3132,6 +3238,17 @@ export interface ExtensionAPI {
 	 * cannot silently fight over where commands run.
 	 */
 	registerDeviceMachine(machine: ToolMachine): void;
+
+	/**
+	 * Register the resolver for one secret reference prefix (`typevault://mail-otp/`), so a browser library in the
+	 * eval kernel can fill a field by reference without the value reaching the model (senpi#7945). `resolve` gets the
+	 * reference and the origin the browser reports for the field; it answers the value or a refusal code. The longest
+	 * matching prefix wins; a prefix registered twice in the session throws `SecretResolverConflictError`. A resolver
+	 * that throws, answers another shape or takes longer than 10 s is answered `unavailable`. A returned value is masked
+	 * as `[secret]` in every later tool result, message, transcript entry and display of the session, except values
+	 * shorter than 4 characters and the pixels of an image.
+	 */
+	registerSecretResolver(registration: SecretResolverRegistration): void;
 
 	/** Register a CLI flag. */
 	registerFlag(
@@ -3905,6 +4022,8 @@ export type PendingProviderRegistration =
  */
 export interface ExtensionRuntimeState {
 	flagValues: Map<string, boolean | string>;
+	/** `pi.registerSecretResolver` registrations, resolved through `ctx.resolveSecretForFill` (senpi#7945). */
+	readonly secretResolvers: SecretResolvers;
 	/** Backs `pi.isLoopRemote()`; a hand's runner with a wake route sets it (H3). */
 	isLoopRemote: () => boolean;
 	/** The device the session's tools run on, and the extension that registered it (registerDeviceMachine). */
@@ -3952,6 +4071,11 @@ export interface ExtensionRuntimeState {
  */
 export interface ExtensionActions {
 	lifecycle?: LifecycleApi;
+	/**
+	 * The session's resolved-secret scrub (senpi#7945): `ctx.resolveSecretForFill` adds every value to it, and the
+	 * session scrubs every agent event with it. A host without one resolves nothing (`unavailable`).
+	 */
+	secretScrub?: FilledSecretScrub;
 	sendMessage: SendMessageHandler;
 	/** Hosts without itemized custody omit it: an itemized send is then delivered plainly and answers no receipts. */
 	sendItemizedMessage?: SendItemizedMessageHandler;
@@ -4035,6 +4159,7 @@ export interface ExtensionContextActions {
 	getBrowserEngine?: () => BrowserEngine | undefined;
 	getTelemetryPermitted?: () => boolean;
 	getSessionEnv?: () => Readonly<Record<string, string>> | undefined;
+	getSessionGrants?: () => ReadonlySet<string> | undefined;
 	getDeviceFiles?: () => DeviceFiles;
 	getImageSettings: () => { autoResize: boolean; blockImages: boolean };
 	sessionSettings: ExtensionSessionSettings;
@@ -4133,6 +4258,8 @@ export interface Extension {
 	handlers: Map<string, HandlerFn[]>;
 	/** `before_agent_start` handlers registered with `{ previewSafe: true }`. */
 	previewSafeHandlers?: WeakSet<HandlerFn>;
+	/** `before_agent_start` and `model_select` handlers registered with `{ policySafe: true }`. */
+	policySafeHandlers?: WeakSet<HandlerFn>;
 	/** `before_agent_start` handlers registered with `{ runLast: true }`. */
 	runLastHandlers?: WeakSet<HandlerFn>;
 	/** `context`/`context_with_system` handlers registered with `{ mutatesMessages: false }`. */

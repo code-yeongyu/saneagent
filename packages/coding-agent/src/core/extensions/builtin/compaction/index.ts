@@ -1144,7 +1144,7 @@ export default function compactionExtension(
 		if (!message) return undefined;
 		return { message };
 	};
-	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
+	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true, policySafe: true });
 
 	const contextReduction = registerContextReductionLifecycle(pi, {
 		emergencyPruneLatch,

@@ -160,6 +160,11 @@ export async function writeGenerationRecord(
 		throw new HostDaemonStateError(paths.dir, cause);
 	});
 	await createGenerationDirectory(generation);
+	// A Windows generation-bound stop proves its pid by "started before this generation was registered" (#4071). Every
+	// write replaces the file by rename (#3305), so the file's own times move with each promotion: the first write's
+	// instant lives in the record and every later write of the same generation carries it forward.
+	const previous = parseJson(await readFileOrUndefined(generation.pidFile));
+	const registeredAt = typeof previous?.registered_at === "number" ? previous.registered_at : Date.now();
 	await writeStateFile(generation.pidFile, {
 		...registration.record,
 		instance_id: registration.instanceId,
@@ -167,6 +172,7 @@ export async function writeGenerationRecord(
 		...(build && { engineVersion: build.text, engineOrdinal: build.ordinal }),
 		launchProfileId: registration.launchProfileId,
 		socket: registration.socket,
+		registered_at: registeredAt,
 		writer,
 	});
 	return { generation, writer };
