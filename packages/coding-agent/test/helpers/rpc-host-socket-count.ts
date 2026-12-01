@@ -7,7 +7,7 @@
  * startup connection) lowers the count and hides a leak or fails a clean run (senpi#7897).
  *
  * A socket table read across a process boundary publishes no event, so `openedSince` re-reads it until no
- * socket opened since the baseline is left or the deadline passes, and returns what is left.
+ * unexplained socket opened since the baseline is left or the deadline passes, and returns what is left.
  */
 import { execFileSync } from "node:child_process";
 import { readdirSync, readlinkSync } from "node:fs";
@@ -31,20 +31,26 @@ export function unixSockets(pid: number): ReadonlySet<string> {
 	return new Set(listing.split("\n").filter((line) => line.startsWith("d")));
 }
 
-/** The sockets `pid` holds that it did not hold at `baseline`, once none are left or the deadline passed. */
+/**
+ * The sockets `pid` holds that it did not hold at `baseline`, once at most `kept` are left or the deadline passed;
+ * `[]` when no more than `kept` are. `kept` is what the process legitimately re-opens on its own: a supervisor keeps
+ * one spare engine hop and re-arms it after every client takes it (`host-spare-hop.ts`, senpi#7055), so it and its
+ * child each hold one socket newer than any baseline. A leaked connection adds its own socket on top of that.
+ */
 export async function openedSince(
 	pid: number,
 	baseline: ReadonlySet<string>,
+	kept = 0,
 	deadlineMs = 10_000,
 ): Promise<readonly string[]> {
 	const deadline = performance.now() + deadlineMs;
 	const fresh = () => [...unixSockets(pid)].filter((socket) => !baseline.has(socket));
 	let left = fresh();
-	while (left.length > 0 && performance.now() < deadline) {
+	while (left.length > kept && performance.now() < deadline) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
 		left = fresh();
 	}
-	return left;
+	return left.length > kept ? left : [];
 }
 
 /** The host child a supervisor runs: its one child process. */

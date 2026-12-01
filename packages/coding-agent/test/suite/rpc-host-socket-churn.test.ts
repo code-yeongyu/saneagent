@@ -83,8 +83,9 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 				process.kill(child, "SIGCONT");
 			}
 			expect({
-				supervisor: await openedSince(supervisor, baseline.supervisor),
-				child: await openedSince(child, baseline.child),
+				// One socket on each side is the supervisor's re-armed spare engine hop (senpi#7055).
+				supervisor: await openedSince(supervisor, baseline.supervisor, 1),
+				child: await openedSince(child, baseline.child, 1),
 			}).toEqual({ supervisor: [], child: [] });
 		} finally {
 			for (const socket of peers) socket.destroy();

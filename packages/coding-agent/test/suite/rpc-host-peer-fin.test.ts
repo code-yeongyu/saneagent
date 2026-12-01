@@ -37,8 +37,15 @@ interface Host {
 	readonly socket: string;
 	readonly sessionDir: string;
 	readonly cwd: string;
-	/** Every process that holds a socket per public connection, with the sockets it held before any test connection. */
-	readonly processes: ReadonlyArray<{ readonly pid: number; readonly baseline: ReadonlySet<string> }>;
+	/**
+	 * Every process that holds a socket per public connection, with the sockets it held before any test connection and
+	 * how many it re-opens on its own (the supervisor's spare engine hop, one socket on each side).
+	 */
+	readonly processes: ReadonlyArray<{
+		readonly pid: number;
+		readonly baseline: ReadonlySet<string>;
+		readonly kept: number;
+	}>;
 }
 
 async function bareHost(root: string): Promise<Host> {
@@ -70,7 +77,7 @@ async function bareHost(root: string): Promise<Host> {
 	);
 	await waitForStderr(child, "senpi rpc listening on");
 	const pid = child.pid ?? 0;
-	return { socket, sessionDir, cwd, processes: [{ pid, baseline: unixSockets(pid) }] };
+	return { socket, sessionDir, cwd, processes: [{ pid, baseline: unixSockets(pid), kept: 0 }] };
 }
 
 async function supervisedHost(qa: ReturnType<typeof generationScratch>): Promise<Host> {
@@ -94,8 +101,8 @@ async function supervisedHost(qa: ReturnType<typeof generationScratch>): Promise
 		sessionDir: qa.sessionDir,
 		cwd: qa.cwd,
 		processes: [
-			{ pid: supervisor, baseline: unixSockets(supervisor) },
-			{ pid: child, baseline: unixSockets(child) },
+			{ pid: supervisor, baseline: unixSockets(supervisor), kept: 1 },
+			{ pid: child, baseline: unixSockets(child), kept: 1 },
 		],
 	};
 }
@@ -142,8 +149,9 @@ async function finPeer(path: string, input: string, peers: Socket[]): Promise<Wi
 const response = (records: Wire[], id: string) =>
 	records.find((record) => record.type === "response" && record.id === id);
 
-/** Each process's sockets opened since its baseline that are still held; peers still hold their ends while it is read. */
-const released = (host: Host) => Promise.all(host.processes.map(({ pid, baseline }) => openedSince(pid, baseline)));
+/** Each process's unexplained sockets opened since its baseline; peers still hold their ends while it is read. */
+const released = (host: Host) =>
+	Promise.all(host.processes.map(({ pid, baseline, kept }) => openedSince(pid, baseline, kept)));
 const nothingLeft = (host: Host) => host.processes.map(() => []);
 
 function cases(path: Path) {
