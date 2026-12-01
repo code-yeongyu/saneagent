@@ -291,7 +291,7 @@ describe("RPC prompt response semantics", () => {
 			withAuth: true,
 			arrange: (session: AgentSession) => {
 				vi.spyOn(session, "prompt").mockRejectedValue(
-					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit"),
+					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit", 1_800_000_000_000),
 				);
 			},
 		});
@@ -303,6 +303,8 @@ describe("RPC prompt response semantics", () => {
 			expect(getPromptResponses(rpcIo.outputLines, "ul")[0]).toMatchObject({
 				success: false,
 				errorCode: "account_usage_limit",
+				// The reset the provider stated, so a client can say when (a guessed hold carries none).
+				errorData: { resetsAt: 1_800_000_000_000 },
 			});
 		} finally {
 			await cleanup();
