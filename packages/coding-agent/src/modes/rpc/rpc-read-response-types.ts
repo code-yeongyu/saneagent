@@ -109,6 +109,7 @@ export type RpcReadResponse =
 				next_before?: string;
 			};
 	  }
+	| { id?: string; type: "response"; command: "read_extension_state"; success: true; data: unknown }
 	| {
 			id?: string;
 			type: "response";

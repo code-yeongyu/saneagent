@@ -393,6 +393,11 @@ export type RpcSessionCommand =
 	| { id?: string; type: "read_user_skill_file"; skill: string }
 	| { id?: string; type: "write_user_skill_file"; skill: string; content: string; ifEtag: string | null }
 	| { id?: string; type: "extension_request"; name: string; data?: unknown }
+	/**
+	 * An observing read of extension state (senpi#7107): reaches only a handler registered with `observe`, never
+	 * attaches, and without `sessionId` is answered by the oldest loaded session.
+	 */
+	| { id?: string; type: "read_extension_state"; name: string; data?: unknown; observe?: boolean }
 	| { id?: string; type: "eval_cells.list" }
 	| { id?: string; type: "eval_cells.peek"; cellId: string; tailBytes?: number }
 	| { id?: string; type: "eval_cells.stop"; cellId: string }

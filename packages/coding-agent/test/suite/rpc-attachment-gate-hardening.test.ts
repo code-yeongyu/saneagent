@@ -61,6 +61,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"open_session",
 			"park_session",
 			"claim_session",
+			// senpi#7107: an observing read of an observable extension handler, with no request context.
+			"read_extension_state",
 			// senpi#6307: reads one allowlisted instruction file, without effect like get_project_settings;
 			// write_project_file stays gated.
 			"read_project_file",

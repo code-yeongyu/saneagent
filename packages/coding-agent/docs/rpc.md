@@ -4622,7 +4622,7 @@ names a valid preset.
 | `attach_session` | `sessionId`, `durableSessionId`, `expectedHostInstance?`, `takeover?`, `holder?` | `{ sessionId, attached: true, holder?, generation?, released? }` | Live-only, identity-fenced attachment; never opens/resumes or changes the launch profile. `takeover` (headless engine only) lets the other clients go quietly. Capability `attach_session`. |
 | `release_attachment` | `sessionId` | `{ deferred: boolean }` | Releases exactly one caller hold with disconnect semantics; `deferred` is true only when settlement owns the final release, and false while draining. Capability `release_attachment`. |
 | `reclaim_session` | `sessionPath`, `durableSessionId`, `expectedHostInstance` | `{ reclaimed: true, sessionId }` | Atomic attach-and-claim of every caller hold; refuses other connections before aborting. Capability `reclaim_session`. |
-| `get_protocol_info` | - | `{ protocolVersion: 1, serverVersion: string, capabilities: string[], mode: "classic"\|"multi", instanceId: string, generation: number, engineVersion: string, engineOrdinal: [y, m, d, n, epoch], launch_profile: { profile_id, core }, method_classes: { version, digest }, memory_pressure?: boolean }` | Answered in BOTH modes; side-effect-free; the capability probe. Multi-session hosts include `multi_session`, `session_held` (the active foreign-holder admission guard, in both runtimes), `retain_on_disconnect`, `session_kind`, `session_context`, `auto_title_per_session`, `durable_session_id`, `moved_path_guard` (senpi resolves and guards paths the OmO desktop moved with its data home), `prompt_surface` and `prompt_surface_chat` plus the negotiated launch capabilities. Those are HOST capabilities (a client never sends them) and are advertised only in multi-session mode, where the host owns the attachment refcount and the per-session launch profile. The identity fields are described under "Host identity" above; compatibility is decided from `protocolVersion`, `capabilities` and `engineOrdinal`, NEVER from `serverVersion`. |
+| `get_protocol_info` | - | `{ protocolVersion: 1, serverVersion: string, capabilities: string[], mode: "classic"\|"multi", connectionId?: string, instanceId: string, generation: number, engineVersion: string, engineOrdinal: [y, m, d, n, epoch], launch_profile: { profile_id, core }, method_classes: { version, digest }, memory_pressure?: boolean }` | Answered in BOTH modes; side-effect-free; the capability probe. Multi-session hosts include `multi_session`, `session_held` (the active foreign-holder admission guard, in both runtimes), `retain_on_disconnect`, `session_kind`, `session_context`, `auto_title_per_session`, `durable_session_id`, `moved_path_guard` (senpi resolves and guards paths the OmO desktop moved with its data home), `prompt_surface` and `prompt_surface_chat` plus the negotiated launch capabilities. Those are HOST capabilities (a client never sends them) and are advertised only in multi-session mode, where the host owns the attachment refcount and the per-session launch profile. The identity fields are described under "Host identity" above; compatibility is decided from `protocolVersion`, `capabilities` and `engineOrdinal`, NEVER from `serverVersion`. |
 | `open_session` | `sessionPath?`, `cwd?`, `provider?`, `modelId?`, `thinkingLevel?`, `permissionPreset?`, `retain_on_disconnect?`, `kind?`, `context?`, `auto_title?`, `durableSessionId?`, `promptSurface?`, `browserEngine?`, `retryFallback?`, `persona?`, `persistence?`, `env?`, `telemetry?` (all optional; paths MUST be absolute) | `{ sessionId, state: RpcSessionState, attached?: true }` | `sessionPath` = today's `--session` semantics (open-if-exists else create persisting there, `session-manager.ts:926-940`); an omitted `cwd` means the folder the file's header names when `sessionPath` is an existing session file (capability `open_session_header_cwd`; see "The folder an open_session works in"), and the host's cwd otherwise; `provider`/`modelId` applied only on create (resume restores the session's model — mirrors `SenpiSessionRuntime.ts:198-200`); params form the immutable launch profile (D8). When the path is already held by a fully-open session, the open ATTACHES to it: same routing handle, `attached: true`, one more attachment counted; the runtime is torn down only when the last attachment closes. Idle sessions past the eviction window are closed by the host itself. `retain_on_disconnect: true` (default false) makes a dropped connection DETACH from this session instead of closing it — see "Retained sessions" below. `kind` (default `interactive`) and the opaque `context` map are described under "Session kind and context" above; both are stored frozen for the session's life and never influence auth, model or resource resolution. |
 | `close_session` | `sessionId` | `{}` | Refused with `unknown_session` when the requesting connection never attached to that handle (a close releases the CALLER's attachment, and `list_sessions` publishes every handle). Otherwise aborts active work, awaits agent idle + settled persistence for up to the host grace window (default 10s), then quarantines any worker that has not exited without releasing its path reservation; its response is the LAST record tagged with that handle for the first closer — no events after (test-pinned). An admitted concurrent close joins the same teardown and receives its own successful response; output saturation rejects admission with the bounded close-overflow/resync notice described above. |
 | `list_hands` | `sessionId?` | `{ hands: [{ device, label, platform, reachable }], selected? }` | Headless engine with a hand directory only (capability `hand_selection`; otherwise `hand_selection_unsupported`). See "Hand selection (headless engine)". |
@@ -4648,8 +4648,10 @@ Hosts that do this advertise `open_session_header_cwd`. A host without it opens 
 
 #### attach_session
 
-`attach_session { sessionId, durableSessionId, expectedHostInstance?, telemetry? }` attaches the current connection
-only to the live session selected by both routing and durable identity. A vanished or non-open target
+`attach_session { sessionId, durableSessionId, expectedHostInstance?, telemetry?, answerKey? }` attaches the current connection
+only to the live session selected by both routing and durable identity. The answer carries `answerer: true` when this
+connection now answers the run's prompts: with `answerKey`, the run's key from its `open_session` reply, the caller
+becomes an answerer (see "Designated answerer"); without it, or with a wrong key, `answerer` is `false`. A vanished or non-open target
 returns `unknown_session`; a recycled routing id or mismatching host instance returns
 `session_identity_mismatch`. A draining or shutting-down host refuses before admission with
 `session_busy_lifecycle` and `errorData: { reason: "host_draining" }`; a caller without a connection
@@ -5551,6 +5553,7 @@ Response:
     "serviceTier": "priority",
     "fastMode": true,
     "isStreaming": false,
+    "activity": {"busy": true, "wakeSources": {"terminal-monitors": 2}},
     "isCompacting": false,
     "currentTurnId": "3",
     "steeringMode": "all",
@@ -5570,6 +5573,10 @@ Response:
   }
 }
 ```
+
+`activity.busy` uses the host's idle-eviction predicate: a session can own work even between model
+turns. `activity.wakeSources` reports current counts by extension source, not just changes since
+this client attached. Older engines may omit `activity`; absence is not evidence that the session is idle.
 
 `permissionPreset`, `permissionPresetSource`, `permissionPresetStatus` and `effectivePermissionPreset` report the approval mode the session enforces. `permissionPresetSource` is `client` when a client named a valid preset for this session (`open_session.permissionPreset`, an attach naming one, or `set_permission_preset`) and `host_default` when the host's own default applies (its `--permission-preset` flag, then project and global settings, then `full-access`). `permissionPresetStatus` is `invalid` when the named preset or the host's setting cannot be parsed: the open is still accepted, but every gated tool call is refused, and an invalid preset never counts as one the client set. `effectivePermissionPreset` is the preset the next permission decision uses, `null` while the status is `invalid`. A client confirms a mode it asked for only when `permissionPreset` equals it and `permissionPresetStatus` is `applied`. The `open_session` reply carries the first three fields in `data` as well as in `data.state`.
 
@@ -7348,6 +7355,33 @@ data as opaque; the owning extension and client must validate their payloads.
 In multi-session mode this command requires the owning routing `sessionId`. The response receives
 the same `sessionId`, and another session's extension handlers are never consulted.
 
+### read_extension_state
+
+An observing read of extension state (senpi#7107). It reaches only a handler its extension
+registered as observable with `pi.rpc.handle(name, handler, { observe: "device" | "session" })`,
+and always calls it with no request context, whatever the caller's grants:
+
+```json
+{ "id": "req-43", "type": "read_extension_state", "name": "acme.status", "observe": true }
+```
+
+Success returns the handler's value as `data`, like `extension_request`.
+
+- It never attaches: the caller does not join the session, the session's attachment count, events and
+  idle clock are unchanged, and the supervisor counts the line as an observing read (method class
+  `observe`).
+- With `sessionId`, that session must already be loaded; a parked, closed or unknown session is never
+  loaded or reopened for the read. Without `sessionId`, the oldest loaded session answers, and only a
+  `"device"`-scoped handler may answer such a read.
+
+Refusals (`errorCode`, or `error` for the routing one):
+
+| Code | Meaning |
+|---|---|
+| `unknown_observable_request` | No handler of that name is registered as observable. A handler only `extension_request` reaches answers the same way. |
+| `ambiguous_observable_request` | A `"session"`-scoped handler was read without naming the session. |
+| `extension_runtime_unavailable` | No loaded session can answer: nothing is loaded, or the named session is not loaded. |
+
 ## Events
 
 Events are streamed to stdout as JSON lines during agent operation. Events do not generally include an `id` field; `bash_execution_update` includes the `id` of its originating `bash` command when one was provided.
@@ -8737,7 +8771,7 @@ Set the text in the input editor. Fire-and-forget.
 
 Present one or more questions to the user. Requires the `question` client capability (advertised in `set_client_info`). Questions are broadcast to all attached connections, not just the requester. Pending questions survive the assistant message and are replayed to connections that attach later via `open_session` state.
 
-Every `question` frame carries `raisedBy`: the `connectionId` whose command raised it (the same connection a `select`, `confirm`, `input` or `editor` raised at that point is delivered to; for a model tool call, the connection whose prompt started the turn), or `"agent"` when no connection's command started the work (for example a goal continuation, or a classic stdio session). A client uses it to tell a question it raised from one another connection raised; the frame still reaches every attached connection, and any of them may answer. The field is optional and additive: a client that ignores it is unaffected, and frames from older hosts omit it. The replayed frames in `pendingQuestions` carry the same value.
+Every `question` frame carries `raisedBy`: the `connectionId` whose command raised it (the same connection a `select`, `confirm`, `input` or `editor` raised at that point is delivered to; for a model tool call, the connection whose prompt started the turn), or `"agent"` when no connection's command started the work (for example a goal continuation queued at session start or after a restart, or a classic stdio session). A goal continuation that the prompting turn's own `agent_end` queues runs in that connection's context and carries its `connectionId`. A client uses it to tell a question it raised from one another connection raised, comparing it with its own `connectionId` from `get_protocol_info` (multi-session hosts only); the frame still reaches every attached connection, and any of them may answer. The field is optional and additive: a client that ignores it is unaffected, and frames from older hosts omit it. The replayed frames in `pendingQuestions` carry the same value.
 
 #### Remote origin
 
@@ -8867,6 +8901,52 @@ carrying the frame's `id`:
 session has that id); on a terminal `unknown_request`, `question_incomplete` or `invalid_response`. A single-session stdio
 connection answers every response it resolves the same way, and ignores one that matches none of its
 requests. A client may still fire and forget: the reply is an ordinary `response` record.
+
+#### Designated answerer (`prompt_answerer`)
+
+On a multi-session host that advertises `prompt_answerer`, an opener asks for the rule with
+`open_session.designatedAnswerer: true`; without it (the default) a run takes answers from any attached client, as
+before. In a run that asked, only its designated answerer resolves its dialogs and questions
+(`extension_ui_response`, `extension_ui_progress`). Any other answer is refused before the session or its worker sees
+it, with `error: "prompt_answerer_required"` and `errorData.reason` `not_answerer` (or `host_handover`, below), and the
+request stays pending.
+
+- An `open_session` that creates a run answers `answerer: true` and `answerKey`, a random 32-byte key encoded as
+  base64url, sent once in that reply only. The opener's connection answers the run while it stays attached.
+- `attach_session { answerKey }` makes another connection an answerer (a reconnect after a dropped socket presents
+  it too); one answer may instead carry `answerKey` itself, which is meant for a relay or a routed connection. Every
+  open and attach reply of such a run says `answerer: true|false`; a run that did not ask keeps its replies byte for
+  byte as before.
+- The host keeps only the key's SHA-256 digest, in memory. The key is never written to a file, the environment,
+  argv, a log, a list row, `get_state`, an error or a message to a worker isolate, and the host strips it from an
+  answer before dispatch. A client must keep it the same way: a process the session's own tools start can read any
+  file, environment variable or argument of the user.
+- A run that asked and that the host reopens on its own (a handover restore) has no answerer: no key survives a
+  generation change. Every open and attach reply on it says `answerer: false, answererUnavailable: "host_handover"`,
+  and every answer is refused with `errorData.reason: "host_handover"`, so a client can close it, open it again and
+  take a new key without a person. Only the flag that the run asked travels in the host's parked record, never the
+  key or its digest; a parked record from an engine without this field reopens with the rule off, as before.
+- After a handover a controller checks `prompt_answerer` on the SUCCESSOR: a successor engine that does not know the
+  field reopens such a run with the rule off, and a controller that finds the capability absent treats the run's
+  prompts as advisory. A same-user process that can rewrite the host's parked records can switch the rule off for the
+  next reopen in the same way.
+- Secret inputs keep their own raiser route and are not checked here.
+- No hang: while none of a run's answerers is attached (the opener dropped and nobody presented the key, or the run
+  came back from a handover), the session's UI reports `capabilities.answerer: "absent"`. A permission ask then is
+  refused at once with a reason naming that the run's designated answerer is not connected, and no dialog is raised.
+  A dialog or question already raised when the last answerer left stays pending for 30 seconds; an answerer that
+  attaches with the key within that window answers it, otherwise it is settled as unanswered, and a permission prompt
+  settled this way gets the same refusal. A run that did not ask for the rule never reports `answerer`.
+
+What this protects: the prompts of a **live** run, against every client but the one that opened it, including a
+program that run itself started with the user's RPC keys. It does not bind the session across runs. Whoever opens a
+session that is not running becomes that new run's answerer, so a client that expects to answer and receives
+`answerer: false` should tell the person instead of driving the session. Closing, releasing, unloading or replacing a
+run is not limited to its answerer. What it cannot stop: a same-user process that can read the opener's or the host's
+memory (ptrace allowed, root, a debugger entitlement), that can kill the host and open the session as a run of its
+own, or that changes the client's own files or the user's shell configuration so that the next opener is a program it
+controls. An opener whose session tools run as another OS user or in a container that cannot reach the user's files
+and processes is not exposed to these.
 
 ```json
 {"type": "extension_ui_response", "id": "answer-1", "uiRequestId": "uuid-1", "value": "Allow"}

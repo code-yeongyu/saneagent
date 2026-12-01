@@ -8,6 +8,7 @@ const observations: ReadonlySet<string> = new Set([
 	"get_pending_inputs",
 	"get_messages",
 	"get_entries",
+	"read_extension_state",
 	"get_tree",
 	"get_recovery_page",
 	"release_recovery",

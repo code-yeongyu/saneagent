@@ -61,6 +61,8 @@ export interface McpOAuthProviderOptions {
 	authServerMetadataUrl?: string;
 	/** `oauth.clientRegistration`: which kinds of client a flow may use when no `clientId` is configured. */
 	clientRegistration?: "auto" | "cimd" | "dcr";
+	/** `oauth.clientName`: the `client_name` sent on dynamic registration instead of the brand name. */
+	clientName?: string;
 	logger?: McpLogger;
 	onRedirect?: (url: URL) => void | Promise<void>;
 }
@@ -131,7 +133,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 			grant_types: ["authorization_code", "refresh_token"],
 			response_types: ["code"],
 			token_endpoint_auth_method: "none",
-			client_name: oauthBrandName(),
+			client_name: this.#options.clientName ?? oauthBrandName(),
 			scope: this.#options.scopes?.join(" "),
 		};
 	}

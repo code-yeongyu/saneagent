@@ -16,6 +16,7 @@ import { withoutRefreshToken } from "./auth/context.ts";
 import { clientCredentialsGrant } from "./auth/oauth.ts";
 import type { McpOAuthProvider } from "./auth/oauth-provider.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
+import { retryingMcpFetch } from "./http-retry.ts";
 import type { McpLogger } from "./log.ts";
 import { modernCredentialSnapshot } from "./modern/http-fetch.ts";
 import { createMcpRequestClient, mcpClientInfo } from "./modern/client.ts";
@@ -122,15 +123,18 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 	const provider = spec.authProvider;
 	const transport = new StreamableHTTPClientTransport(spec.url, {
 		authProvider: provider === undefined ? undefined : withoutRefreshToken(provider),
-		fetch:
+		// Retries wrap the challenge handling, so every resent attempt goes through it and is authorized afresh.
+		fetch: retryingMcpFetch(
 			provider === undefined
-				? undefined
+				? (url, init) => fetch(url, init)
 				: challengeAwareFetch(
 						(url, init) => fetch(url, init),
 						provider,
 						provider.clientCredentials ? () => clientCredentialsGrant(provider) : undefined,
 					),
+		),
 		requestInit: spec.requestInit,
+		reconnectionOptions: MCP_STREAM_RECONNECTION,
 	});
 	dropNullNextCursor(transport);
 	return {
@@ -140,6 +144,14 @@ async function materializeHttp(spec: McpHttpTransportSpec, client: Client): Prom
 		transport,
 	};
 }
+
+// The server-to-client stream survives a few seconds of outage before the connection is handed to reconnect.
+const MCP_STREAM_RECONNECTION = {
+	maxRetries: 5,
+	initialReconnectionDelay: 1_000,
+	maxReconnectionDelay: 30_000,
+	reconnectionDelayGrowFactor: 1.5,
+};
 
 // OMP pattern: hand stdio OAuth servers the current access token via env.
 function oauthAccessTokenEnv(authProvider: McpOAuthProvider | undefined): Record<string, string> {

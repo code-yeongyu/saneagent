@@ -1,6 +1,6 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "689267fa6b17acdbc2f4c1e42e4c761929a0701ebf995ec462d95c9608d5492d",
+	"methodClassesDigest": "006cbec069e5273e8dca0d72e7abc48968f1c6810297b5c6386f9840f5ea0e7b",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
 	"methodCount": 141,
@@ -738,15 +738,6 @@
 			}
 		},
 		{
-			"method": "list_background",
-			"class": "observe",
-			"sampleClass": "observe",
-			"connectionLocal": false,
-			"sample": {
-				"type": "list_background"
-			}
-		},
-		{
 			"method": "list_hands",
 			"class": "observe",
 			"sampleClass": "observe",
@@ -889,6 +880,17 @@
 			"sample": {
 				"type": "prompt",
 				"message": "Sample prompt."
+			}
+		},
+		{
+			"method": "read_extension_state",
+			"class": "observe",
+			"sampleClass": "observe",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_extension_state",
+				"name": "rpc-inbound-sample",
+				"observe": true
 			}
 		},
 		{
