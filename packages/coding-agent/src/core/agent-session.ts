@@ -4721,7 +4721,7 @@ export class AgentSession {
 			}
 			if (retryOutcome === "not-handled" && !userAbortSuppressedQueuedContinuation && isClassifierRefusal(msg)) {
 				await this._commitBoundaryDrafts(
-					refusedExchangeEdits(this.agent.state.messages, msg, (message) => this._entryIdsByMessage.get(message)),
+					refusedExchangeEdits(this.agent.state.messages, (message) => this._entryIdsByMessage.get(message)),
 				);
 			}
 			if (retryOutcome === "not-handled" && this._retryAttempt > 0 && msg.errorMessage) {
@@ -11733,6 +11733,9 @@ export class AgentSession {
 				fromExtension,
 				willRetry: request.willRetry,
 			});
+			// One microtask turn for compaction_end listeners: the TUI hands the input it held during the
+			// compaction to the session here, before the caller decides whether queued input resumes a turn.
+			await Promise.resolve();
 
 			return {
 				accepted: true,
