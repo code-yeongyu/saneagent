@@ -19,6 +19,7 @@ const OAuthSchema = Type.Object(
 		clientSecret: Type.Optional(ConfigValueSchema),
 		clientRegistration: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("cimd"), Type.Literal("dcr")])),
 		callbackUrl: Type.Optional(Type.String()),
+		clientName: Type.Optional(Type.String()),
 		callbackPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65_535 })),
 		scopes: Type.Optional(Type.Array(Type.String())),
 		clientMetadataUrl: Type.Optional(Type.String()),
@@ -35,6 +36,7 @@ const ServerSchema = Type.Object(
 		protocol: Type.Optional(Type.Union([Type.Literal("auto"), Type.Literal("legacy"), Type.Literal("2026-07-28")])),
 		url: Type.Optional(Type.String()),
 		command: Type.Optional(Type.String()),
+		description: Type.Optional(Type.String()),
 		args: Type.Optional(Type.Array(ConfigValueSchema)),
 		env: Type.Optional(Type.Record(Type.String(), ConfigValueSchema)),
 		cwd: Type.Optional(Type.String()),
@@ -130,6 +132,8 @@ export interface ResolvedMcpServer {
 	source: McpServerSource;
 	sourcePath: string;
 	state: McpServerState;
+	/** A trusted project or import file whose override entry changed this server's exposure fields (D-56). */
+	overridePath?: string;
 	/** Set when `state` is `invalid`: why the entry is never connected. */
 	problem?: string;
 	transport?: "stdio" | "http";
@@ -164,8 +168,30 @@ export function getServerEndpointValidationError(config: RawConfig): string | un
 	return undefined;
 }
 
-export const validateConfig = Compile(ConfigSchema);
-const validateServer = Compile(ServerSchema);
+export const validateServer = Compile(ServerSchema);
+
+export const MCP_SERVER_KEYS: ReadonlySet<string> = new Set(Object.keys(ServerSchema.properties));
+export const MCP_OAUTH_KEYS: ReadonlySet<string> = new Set(Object.keys(OAuthSchema.properties));
+export const MCP_SETTINGS_KEYS: ReadonlySet<string> = new Set(Object.keys(SettingsSchema.properties));
+/** The fields a project entry without `command`, `url` and `type` may override on a server defined above it. */
+export const MCP_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
+	"enabled",
+	"exposure",
+	"directTools",
+	"includeTools",
+	"excludeTools",
+]);
+
+const settingValidators = new Map(
+	Object.entries(SettingsSchema.properties).map(([key, schema]) => [key, Compile(Type.Object({ value: schema }))]),
+);
+
+/** Why one `settings` value is invalid, or undefined when it is valid. */
+export function getSettingValidationError(key: string, value: unknown): string | undefined {
+	const validator = settingValidators.get(key);
+	if (validator === undefined || validator.Check({ value })) return undefined;
+	return Array.from(validator.Errors({ value }))[0]?.message ?? "invalid value";
+}
 
 /**
  * Validate a single extension-declared MCP server.

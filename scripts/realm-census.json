@@ -3471,6 +3471,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/engine-only-env.ts#captured": {
+			"class": "realm-registry",
+			"reason": "realm registry instance shared by every copy, so the engine-only names the first copy read at load are withheld from every agent child any copy builds; a later process.env edit cannot change them"
+		},
 		"packages/coding-agent/src/core/engine-build-identity.ts#BUILT": {
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
@@ -4766,10 +4770,6 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#defaultSettings": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
-		},
-		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#validateConfig": {
-			"class": "constant",
-			"reason": "schema or descriptor built once at load; never written after load"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#validateServer": {
 			"class": "constant",
@@ -11994,6 +11994,46 @@
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/cli-args.ts#SHORT_ALIASES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/cli.ts#HELP_HINT": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/cli.ts#USAGE": {
+			"class": "constant",
+			"reason": "value derived from constants at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-entries.ts#TOP_LEVEL_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#MCP_SERVER_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#MCP_OAUTH_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#MCP_SETTINGS_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#MCP_OVERRIDE_KEYS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts#settingValidators": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/resource-templates.ts#ListTemplatesParams": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-fetch.ts#NO_ASYNC_ERRORS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -12001,6 +12041,38 @@
 		"packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-refresh.ts#managers": {
 			"class": "per-copy-safe",
 			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts#READ_ONLY_METHODS": {
+			"class": "constant",
+			"reason": "lookup set built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts#NOT_YET_RUN_STATUSES": {
+			"class": "constant",
+			"reason": "lookup set built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts#MAYBE_RAN_STATUSES": {
+			"class": "constant",
+			"reason": "lookup set built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts#CONNECT_ERROR_CODES": {
+			"class": "constant",
+			"reason": "lookup set built once at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts#defaultMcpRetryClock": {
+			"class": "constant",
+			"reason": "stateless adapter over Date, Math.random and the wrap.ts scheduler; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/process-tree.ts#defaultDeps": {
+			"class": "constant",
+			"reason": "stateless adapter over process and child_process; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/transport-sdk.ts#MCP_STREAM_RECONNECTION": {
+			"class": "constant",
+			"reason": "fixed SDK reconnection options; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mcp/transport.ts#SHUTDOWN_STAGES": {
+			"class": "constant",
+			"reason": "fixed shutdown stage durations; never written after load"
 		}
 	}
 }
