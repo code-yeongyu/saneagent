@@ -608,17 +608,55 @@ function compactRootUnionBranch(
 }
 
 function schemasHaveSameConstraint(left: unknown, right: unknown): boolean {
-	return JSON.stringify(stripDescriptions(left)) === JSON.stringify(stripDescriptions(right));
+	return JSON.stringify(stripSchemaAnnotations(left)) === JSON.stringify(stripSchemaAnnotations(right));
 }
 
-function stripDescriptions(value: unknown): unknown {
-	if (Array.isArray(value)) return value.map(stripDescriptions);
+const SCHEMA_MAP_KEYWORDS = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+const SCHEMA_VALUE_KEYWORDS = new Set([
+	"items",
+	"additionalItems",
+	"prefixItems",
+	"additionalProperties",
+	"unevaluatedItems",
+	"unevaluatedProperties",
+	"propertyNames",
+	"contains",
+	"not",
+	"if",
+	"then",
+	"else",
+	"anyOf",
+	"oneOf",
+	"allOf",
+]);
+
+// Drops `title`/`description` only where they annotate a schema. Inside `const`, `enum`, `default`,
+// `examples` and property-name maps the same keys are data or names, so they are kept verbatim.
+function stripSchemaAnnotations(schema: unknown): unknown {
+	if (Array.isArray(schema)) return schema.map(stripSchemaAnnotations);
+	if (!isPlainRecord(schema)) return schema;
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(schema).sort()) {
+		if (key === "description" || key === "title") continue;
+		const value = schema[key];
+		if (SCHEMA_MAP_KEYWORDS.has(key) && isPlainRecord(value)) {
+			const map: Record<string, unknown> = {};
+			for (const name of Object.keys(value).sort()) map[name] = stripSchemaAnnotations(value[name]);
+			out[key] = map;
+		} else if (SCHEMA_VALUE_KEYWORDS.has(key)) {
+			out[key] = stripSchemaAnnotations(value);
+		} else {
+			out[key] = canonicalData(value);
+		}
+	}
+	return out;
+}
+
+function canonicalData(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalData);
 	if (!isPlainRecord(value)) return value;
 	const out: Record<string, unknown> = {};
-	for (const key of Object.keys(value).sort()) {
-		if (key === "description" || key === "title") continue;
-		out[key] = stripDescriptions(value[key]);
-	}
+	for (const key of Object.keys(value).sort()) out[key] = canonicalData(value[key]);
 	return out;
 }
 
@@ -940,17 +978,15 @@ function processSessionEvent(
 		throw new Error(`agy acp exited unexpectedly (code ${event.code ?? "null"}): ${session.client.stderrTail}`);
 	}
 	if (event.promptSeq !== expectedPromptSeq) {
+		// A stale control snapshot must never overwrite controls verified after it was emitted;
+		// invalidate so the next request re-reads and re-verifies instead.
 		if (event.type === "update") {
 			const staleUpdate = event.notification.update;
-			if (staleUpdate !== undefined) {
-				if (Array.isArray(staleUpdate.configOptions)) {
-					applyConfigOptionUpdate(session, staleUpdate.configOptions);
-				} else if (
-					staleUpdate.sessionUpdate === "config_option_update" ||
-					staleUpdate.configOptions !== undefined
-				) {
-					invalidateSessionControls(session);
-				}
+			if (
+				staleUpdate !== undefined &&
+				(staleUpdate.sessionUpdate === "config_option_update" || staleUpdate.configOptions !== undefined)
+			) {
+				invalidateSessionControls(session);
 			}
 		}
 		return "continue";

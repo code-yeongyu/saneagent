@@ -83,9 +83,11 @@ import {
 	createAntigravityStream,
 	MAX_BRIDGE_TOOLS_BYTES,
 } from "../../src/core/extensions/builtin/antigravity-acp/stream.ts";
+import { ToolCallQueue } from "../../src/core/extensions/builtin/antigravity-acp/tool-bridge.ts";
 import {
 	acquireWorkspaceOwnership,
 	hashTools,
+	hasLiveWorkspaceOwner,
 	prepareSessionWorkspace,
 	pruneStaleSessionWorkspaces,
 	releaseWorkspaceOwnership,
@@ -122,6 +124,7 @@ let activeSystemAppend = "";
 let activeModel = "gemini-4-neon";
 let activeThought = "high";
 const cancelledPrompts = new Set();
+let staleIdleConfigSid = undefined;
 
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 const sendUpdate = (sessionId, update) => send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
@@ -254,6 +257,16 @@ async function handle(msg) {
   }
 
   if (method === "session/set_config_option") {
+    if (staleIdleConfigSid !== undefined) {
+      sendUpdate(staleIdleConfigSid, {
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          { id: "model", category: "model", currentValue: activeModel, options: [{ value: "gemini-4-neon" }, { value: "gemini-3.8-flash" }, { value: "claude-opus-5-5" }] },
+          { id: "thought_level", category: "thought_level", currentValue: activeThought, options: [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "xhigh" }] },
+        ],
+      });
+      staleIdleConfigSid = undefined;
+    }
     if (params.configId === "model") activeModel = params.value;
     if (params.configId === "thought_level") activeThought = params.value;
     send({
@@ -291,6 +304,14 @@ async function handle(msg) {
 
     if (textJoined.includes("EMIT_NAMELESS_BUILTIN_CALL")) {
       sendUpdate(sid, { sessionUpdate: "tool_call", toolCallId: "tc-ambig", title: "Run command: echo mcp_senpi-host_read", status: "in_progress" });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+      return;
+    }
+
+    if (textJoined.includes("EMIT_STALE_IDLE_CONFIG")) {
+      // The snapshot is held back and sent while the next turn is configuring, so it arrives idle.
+      staleIdleConfigSid = sid;
+      sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "STALE_IDLE_REPLY" } });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
       return;
     }
@@ -2861,6 +2882,104 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		);
 		expect(res.final.stopReason).toBe("error");
 		expect(res.final.errorMessage).toContain("control drift");
+	});
+
+	test("a queued stale config snapshot cannot overwrite controls verified after it (H8 replay)", async () => {
+		const streamFn = makeStream();
+		const claudeModel: Model<Api> = { ...testModel, id: "claude-opus-5-5" };
+		const u1: Message = { role: "user", content: "EMIT_STALE_IDLE_CONFIG", timestamp: 1 };
+		const t1 = await collectStream(
+			streamFn(claudeModel, { systemPrompt: "", messages: [u1], tools: [] } as never, {
+				sessionId: "s-stale-replay",
+				streamKind: "main",
+				reasoning: "high",
+			}),
+		);
+		expect(t1.final.stopReason).toBe("stop");
+		const u2: Message = { role: "user", content: "second", timestamp: 3 };
+		const t2 = await collectStream(
+			streamFn(claudeModel, { systemPrompt: "", messages: [u1, t1.final, u2], tools: [] } as never, {
+				sessionId: "s-stale-replay",
+				streamKind: "main",
+				reasoning: "medium",
+			}),
+		);
+		expect(t2.final.stopReason).toBe("stop");
+		const u3: Message = { role: "user", content: "third", timestamp: 5 };
+		const t3 = await collectStream(
+			streamFn(claudeModel, { systemPrompt: "", messages: [u1, t1.final, u2, t2.final, u3], tools: [] } as never, {
+				sessionId: "s-stale-replay",
+				streamKind: "main",
+				reasoning: "high",
+			}),
+		);
+		expect(t3.final.stopReason).toBe("stop");
+		const thoughtSets = readWorkspaceLogs(agentDir)
+			.filter((row) => row.method === "session/set_config_option")
+			.map((row) => row.params as { configId?: string; value?: string })
+			.filter((p) => p.configId === "thought_level")
+			.map((p) => p.value);
+		// Turn 2 switches the server to medium; turn 3 must switch it back rather than trust the replayed "high".
+		expect(thoughtSets.slice(-2)).toEqual(["medium", "high"]);
+		expect(t3.final.providerThinkingLevel).toBe("high");
+	});
+
+	test("retired child exit does not release the replacement's owner record when the token is reused (H10)", async () => {
+		const input = { key: "s-owner-reuse", agentDir, systemPrompt: "sys", projectCwd: projectDir, tools: [] };
+		const prepared1 = await prepareAgySession(input);
+		const session1 = await startAgySession({
+			prepared: prepared1,
+			executable: binPath,
+			modelId: "gemini-4-neon",
+			tools: [],
+			authMethod: "gemini-api-key",
+		});
+		const retiredClosed = new Promise<void>((resolve) => session1.process.once("close", () => resolve()));
+		// Production order: the replacement is prepared while the old session is still resident.
+		const prepared2 = await prepareAgySession(input);
+		expect(prepared2.token).toBe(prepared1.token);
+		const session2 = await startAgySession({
+			prepared: prepared2,
+			executable: binPath,
+			modelId: "gemini-4-neon",
+			tools: [],
+			authMethod: "gemini-api-key",
+		});
+		await retiredClosed;
+		expect(getSession("s-owner-reuse")).toBe(session2);
+		expect(session2.exited).toBe(false);
+		expect(hasLiveWorkspaceOwner(session2.workspace.dir)).toBe(true);
+	});
+
+	test("keeps branch properties whose constraints differ only inside const data named title/description (M6)", () => {
+		const tool: Tool = {
+			name: "pick",
+			description: "Pick",
+			parameters: {
+				type: "object",
+				properties: { x: { const: { title: "A" } } },
+				anyOf: [{ properties: { x: { const: { title: "B" } } } }],
+			} as never,
+		};
+		const [bridged] = bridgeTools([tool], []);
+		const anyOf = bridged?.inputSchema.anyOf as Array<Record<string, unknown>> | undefined;
+		expect(anyOf?.[0]?.properties).toEqual({ x: { const: { title: "B" } } });
+	});
+
+	test("abort during a pending detach does not publish the call as detached until detachIds runs (H4)", async () => {
+		const queue = new ToolCallQueue();
+		const controller = new AbortController();
+		const call = queue.enqueue("read", { path: "a" }, controller.signal);
+		const rejected = call.then(
+			() => false,
+			() => true,
+		);
+		const ids = queue.beginDetach();
+		controller.abort();
+		expect(await rejected).toBe(true);
+		expect(queue.isDetached(ids[0] ?? "")).toBe(false);
+		expect(queue.detachIds(new Set(ids), "timed out")).toEqual(ids);
+		expect(queue.isDetached(ids[0] ?? "")).toBe(true);
 	});
 
 	test("marks placeholder model costs as unknown so calculateCost sets costUnknown (M1)", () => {

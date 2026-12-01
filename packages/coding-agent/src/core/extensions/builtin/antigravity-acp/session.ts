@@ -462,6 +462,13 @@ function applySessionMetadata(
 	if (catalog.length > 0) rememberCatalogEntries(catalog);
 }
 
+// A replacement can reuse the retired session's bridge token, so the owner record is keyed by
+// workspace generation plus token; a retired child's late exit then only releases its own record.
+// The generation leads because owner file names are truncated to 64 characters.
+function workspaceOwnerId(session: Pick<AgySession, "token" | "workspaceGeneration">): string {
+	return `g${session.workspaceGeneration}-${session.token}`;
+}
+
 export async function startAgySession(input: StartAgySessionInput): Promise<AgySession> {
 	const prior = sessions.get(input.prepared.key);
 	if (prior !== undefined) closeSession(prior.key, "replaced", { keepConversation: true });
@@ -510,7 +517,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		onExit: (code) => {
 			session.exited = true;
 			session.exitCode = code;
-			releaseWorkspaceOwnership(session.workspace.dir, session.token);
+			releaseWorkspaceOwnership(session.workspace.dir, workspaceOwnerId(session));
 			clearHoldTimer(session);
 			clearKillTimer(session);
 			terminating.delete(session);
@@ -559,7 +566,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		killTimer: undefined,
 	};
 
-	acquireWorkspaceOwnership(session.workspace.dir, session.token);
+	acquireWorkspaceOwnership(session.workspace.dir, workspaceOwnerId(session));
 	sessions.set(session.key, session);
 	registerBridgeSession(session.token, {
 		listTools: () => session.tools,
@@ -878,7 +885,7 @@ export function closeSession(key: string, reason: string, options: { readonly ke
 	else bindings.delete(key);
 	unregisterBridgeSession(session.token);
 	session.queue.rejectAll(reason);
-	releaseWorkspaceOwnership(session.workspace.dir, session.token);
+	releaseWorkspaceOwnership(session.workspace.dir, workspaceOwnerId(session));
 	terminate(session);
 	if (!options.keepConversation) {
 		const tryRemoveWorkspace = () => {

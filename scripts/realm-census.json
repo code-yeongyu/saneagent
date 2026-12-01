@@ -3907,6 +3907,14 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/stream.ts#SCHEMA_MAP_KEYWORDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/stream.ts#SCHEMA_VALUE_KEYWORDS": {
+			"class": "constant",
+			"reason": "lookup collection filled at load; never written after load"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/subscription-session.ts#choiceSchema": {
 			"class": "constant",
 			"reason": "ACP option schema created at load; no session state"

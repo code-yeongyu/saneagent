@@ -26,6 +26,8 @@ type AvailabilityWaiter = {
 export class ToolCallQueue {
 	readonly #pending: PendingEntry[] = [];
 	readonly #detached = new Set<string>();
+	// Calls aborted while a detach transition is pending; published to #detached only by detachIds.
+	readonly #abortedWhileDetaching = new Set<string>();
 	readonly #availabilityWaiters: AvailabilityWaiter[] = [];
 
 	get size(): number {
@@ -51,7 +53,7 @@ export class ToolCallQueue {
 				onAbort: () => {
 					if (!this.#removeEntry(entry)) return;
 					if (entry.detaching) {
-						this.#detached.add(entry.toolCallId);
+						this.#abortedWhileDetaching.add(entry.toolCallId);
 					}
 					reject(abortError(signal));
 				},
@@ -118,6 +120,7 @@ export class ToolCallQueue {
 
 	clearDetached(): void {
 		this.#detached.clear();
+		this.#abortedWhileDetaching.clear();
 	}
 
 	beginDetach(): string[] {
@@ -145,6 +148,11 @@ export class ToolCallQueue {
 			entry.resolve(result);
 		}
 		ids.reverse();
+		for (const id of targetIds) {
+			if (!this.#abortedWhileDetaching.delete(id)) continue;
+			this.#detached.add(id);
+			ids.push(id);
+		}
 		return ids;
 	}
 
@@ -171,6 +179,7 @@ export class ToolCallQueue {
 			entry.resolve(result);
 		}
 		this.#detached.clear();
+		this.#abortedWhileDetaching.clear();
 	}
 
 	#wakeAvailabilityWaiters(): void {
