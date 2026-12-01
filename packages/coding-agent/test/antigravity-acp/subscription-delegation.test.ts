@@ -32,8 +32,8 @@ let thought = "low";
 let pending;
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 const config = () => [
- { id: "model", currentValue: model, options: [{value:"eligible",name:"Eligible"}] },
- ...(mode === "no-thought" ? [] : [{ id: "thought_level", currentValue: thought, options: [{value:"low"}, {value:"xhigh"}] }])
+ { id: "model", currentValue: model, options: [{value:"eligible",name:"Eligible"}, {value:"orchestrator",name:"Orchestrator"}, {value:"carbon",name:"Carbon"}] },
+ ...(mode === "no-thought" || model === "orchestrator" ? [] : [{ id: "thought_level", currentValue: thought, options: [{value:"low"}, {value:"medium"}, {value:"xhigh"}] }])
 ];
 readline.createInterface({input:process.stdin}).on("line", (line) => {
  const msg = JSON.parse(line);
@@ -57,7 +57,10 @@ readline.createInterface({input:process.stdin}).on("line", (line) => {
   return reply({sessionId:"s", models:{availableModels:[{modelId:"eligible-xhigh",name:"Legacy Eligible (XHigh)"}]}, configOptions:config()});
  }
  if (method === "session/set_config_option") {
-  if (params.configId === "model") model = mode === "model-mismatch" ? "other" : params.value;
+  if (params.configId === "model") {
+   model = mode === "model-mismatch" ? "other" : params.value;
+   if (model === "carbon") thought = "medium";
+  }
   if (params.configId === "thought_level") {
    thought = mode === "thought-mismatch" ? "low" : params.value;
    if (mode === "model-drift-at-thought") model = "other";
@@ -94,8 +97,12 @@ describe("official ACP delegation wire contract", () => {
 		vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/must-not-inherit");
 		const path = executable();
 		const result = await runSubscriptionSession({ executable: path, settings: { enabled: true } });
-		expect(result.models).toEqual([{ id: "eligible", label: "Eligible" }]);
-		expect(result.thought_level).toEqual({ currentValue: "low", values: ["low", "xhigh"] });
+		expect(result.models).toEqual([
+			{ id: "eligible", label: "Eligible" },
+			{ id: "orchestrator", label: "Orchestrator" },
+			{ id: "carbon", label: "Carbon" },
+		]);
+		expect(result.thought_level).toEqual({ currentValue: "low", values: ["low", "medium", "xhigh"] });
 		const cwd = readFileSync(join(path, "..", "cwd"), "utf8");
 		expect(() => readFileSync(join(cwd, ".agents", "agents", "senpi-host", "agent.md"))).toThrow();
 	});
@@ -106,7 +113,7 @@ describe("official ACP delegation wire contract", () => {
 			settings: { enabled: true },
 			task: { task: "Solve using supplied context", model: "eligible", thought_level: "xhigh" },
 		});
-		expect(result).toMatchObject({
+		expect(result).toEqual({
 			model: "eligible",
 			thought_level: "xhigh",
 			stopReason: "end_turn",
@@ -120,7 +127,28 @@ describe("official ACP delegation wire contract", () => {
 			settings: { enabled: true },
 			task: { task: "task", model: "eligible" },
 		});
-		expect(result).toMatchObject({ model: "eligible", text: "finished", stopReason: "end_turn" });
+		expect(result).toEqual({ model: "eligible", text: "finished", stopReason: "end_turn" });
+	});
+
+	test("uses post-switch readback for omitted thought_level instead of leaking initial model options", async () => {
+		const orchestratorResult = await runSubscriptionSession({
+			executable: executable("ok"),
+			settings: { enabled: true },
+			task: { task: "task", model: "orchestrator" },
+		});
+		expect(orchestratorResult).toEqual({ model: "orchestrator", text: "finished", stopReason: "end_turn" });
+
+		const carbonResult = await runSubscriptionSession({
+			executable: executable("ok"),
+			settings: { enabled: true },
+			task: { task: "task", model: "carbon" },
+		});
+		expect(carbonResult).toEqual({
+			model: "carbon",
+			thought_level: "medium",
+			text: "finished",
+			stopReason: "end_turn",
+		});
 	});
 
 	test("rejects a requested thought level when the model has no thought control", async () => {
@@ -173,13 +201,13 @@ describe("official ACP delegation wire contract", () => {
 		).rejects.toThrow(mode === "turn-drift" ? "controls changed" : "did not complete");
 	});
 
-	test("reports unavailable account with a local sign-in hint without authenticating", async () => {
+	test("reports unavailable account with RPC detail and local sign-in hint without authenticating", async () => {
 		await expect(
 			runSubscriptionSession({
 				executable: executable("signed-out"),
 				settings: { enabled: true },
 			}),
-		).rejects.toThrow("sign in locally with agy");
+		).rejects.toThrow(/unauthenticated.*sign in locally with agy/);
 	});
 
 	test("refuses a pre-aborted caller before starting a process", async () => {

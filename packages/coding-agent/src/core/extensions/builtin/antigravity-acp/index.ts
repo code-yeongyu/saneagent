@@ -6,7 +6,7 @@ import { getAgentDir } from "../../../../config.ts";
 import type { ExtensionAPI, ProviderConfig } from "../../types.ts";
 import { createAntigravityAuthConfig } from "./auth.ts";
 import { createAgyAuthStatusReader, lastProbedModels, probeAgyAuthStatus, probeAgyModels } from "./availability.ts";
-import { stopBridgeServer } from "./bridge-server.ts";
+import { stopBridgeServerIfIdle } from "./bridge-server.ts";
 import {
 	ANTIGRAVITY_ACP_API_ID,
 	ANTIGRAVITY_ACP_NAME,
@@ -24,7 +24,7 @@ import {
 	toProviderModels,
 	writeCachedAgyModels,
 } from "./models.ts";
-import { closeAllSessions, closeSession, type SeedBindingInput, seedBinding } from "./session.ts";
+import { activeSessionCount, closeOwnedSessions, closeSession, type SeedBindingInput, seedBinding } from "./session.ts";
 import {
 	type AntigravityAcpSettings,
 	DEFAULT_ANTIGRAVITY_AUTH_METHOD,
@@ -57,6 +57,7 @@ function readStoredCredential(agentDir: string): OAuthCredential | undefined {
 export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 	let currentCwd = process.cwd();
 	const discoveredBySession = new Map<string, Set<string>>();
+	const ownedSessionKeys = new Set<string>();
 	const agentDir = getAgentDir();
 	registerSubscriptionTools(pi, agentDir);
 	const cachePath = join(agentDir, "antigravity-acp", "models.json");
@@ -86,6 +87,9 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 				? []
 				: pi.getAllTools().filter((tool) => names.has(tool.name) && isBridgeDiscoverable(tool));
 		},
+		onSessionKey: (key) => {
+			ownedSessionKeys.add(key);
+		},
 		onBinding: (_key, binding) => {
 			pi.appendEntry(BINDING_ENTRY_TYPE, {
 				schemaVersion: 1,
@@ -108,8 +112,15 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 				rememberCatalogEntries(cached);
 				return toProviderModels(cached);
 			}
+			if (context.signal.aborted || !context.allowNetwork) {
+				return toProviderModels(STATIC_AGY_MODELS);
+			}
 			const settings = loadSettings();
-			if (context.signal.aborted || settings.enabled === false) {
+			if (settings.enabled === false || settings.invalidAuthMethod !== undefined) {
+				return toProviderModels(STATIC_AGY_MODELS);
+			}
+			const optedIn = settings.enabled === true || readStoredCredential(agentDir)?.access === SENTINEL_API_KEY;
+			if (!optedIn) {
 				return toProviderModels(STATIC_AGY_MODELS);
 			}
 
@@ -140,7 +151,7 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 		fallbackEligible: () => {
 			try {
 				const settings = loadSettings();
-				if (settings.enabled === false) return false;
+				if (settings.enabled === false || settings.invalidAuthMethod !== undefined) return false;
 				return settings.enabled === true || readStoredCredential(agentDir)?.access === SENTINEL_API_KEY;
 			} catch {
 				return false;
@@ -159,6 +170,7 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 	pi.on("session_start", (event, ctx) => {
 		if (ctx.cwd) currentCwd = ctx.cwd;
 		const sessionId = ctx.sessionManager.getSessionId();
+		ownedSessionKeys.add(sessionId);
 		if (event.reason === "new" || event.reason === "fork") {
 			discoveredBySession.delete(sessionId);
 			return;
@@ -174,6 +186,7 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 	pi.on("tool_result", (event, ctx) => {
 		if (event.toolName !== "tool_search" || ctx.model?.provider !== ANTIGRAVITY_ACP_PROVIDER_ID) return;
 		const key = ctx.sessionManager.getSessionId();
+		ownedSessionKeys.add(key);
 		let discovered = discoveredBySession.get(key);
 		if (discovered === undefined) {
 			discovered = new Set<string>();
@@ -183,8 +196,10 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 	});
 	pi.on("session_shutdown", async () => {
 		discoveredBySession.clear();
-		await closeAllSessions();
-		await stopBridgeServer();
+		const keys = new Set(ownedSessionKeys);
+		ownedSessionKeys.clear();
+		await closeOwnedSessions(keys);
+		if (activeSessionCount() === 0) await stopBridgeServerIfIdle();
 	});
 }
 

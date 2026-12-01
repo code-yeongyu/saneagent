@@ -93,6 +93,7 @@ export type AntigravityStreamDeps = {
 	readonly cancelTimeoutMs?: number;
 	readonly toolBatchCoalesceMs?: number;
 	readonly discoveredTools?: (key: string) => readonly Tool[];
+	readonly onSessionKey?: (key: string) => void;
 	readonly onBinding?: (key: string, binding: AntigravityBinding) => void;
 };
 
@@ -179,6 +180,11 @@ async function runStream(
 		if (options?.signal?.aborted) throw abortError(options.signal);
 		const projectCwd = options?.cwd ?? deps.getCwd?.() ?? process.cwd();
 		const settings = deps.loadSettings(projectCwd);
+		if (settings.invalidAuthMethod !== undefined) {
+			throw new Error(
+				`Unsupported antigravity-acp authMethod "${settings.invalidAuthMethod}". Supported values: "gemini-api-key", "agent-platform".`,
+			);
+		}
 		const executable = deps.resolveExecutable(settings);
 		const extracted = extractContext(rawContext);
 		const requestedSessionId = options?.sessionId;
@@ -186,6 +192,7 @@ async function runStream(
 
 		const key = ephemeral ? `aux-${randomUUID()}` : requestedSessionId;
 		if (key === undefined) throw new Error("Antigravity main streams require a session id.");
+		deps.onSessionKey?.(key);
 		const tools = ephemeral ? [] : bridgeTools(extracted.tools, deps.discoveredTools?.(key) ?? []);
 		const prepared = await prepareAgySession({
 			key,
@@ -251,6 +258,7 @@ async function runStream(
 				expectedPromptSeq = session.promptSeq;
 				stream.push({ type: "start", partial: output });
 			} else {
+				let fellBackToFreshSession = false;
 				const refreshed = await refreshSessionConfig(session, prepared.workspace, tools, options?.signal);
 				if (!refreshed) {
 					closeSession(key, "config_refresh_failed", { keepConversation: true });
@@ -267,6 +275,13 @@ async function runStream(
 						signal: options?.signal,
 					});
 					session.turnActive = true;
+					if (!session.resumedFromConversation) {
+						fellBackToFreshSession = true;
+						session.syncedCount = 0;
+						session.prefixDigest = messagePrefixDigest([]);
+						session.lastAssistantDigest = undefined;
+						session.lastInputDigest = undefined;
+					}
 				}
 				const target = await configureSessionModel(session, model.id, options?.reasoning, options?.signal);
 				output.responseModel = target.agyModelId;
@@ -275,9 +290,11 @@ async function runStream(
 				stream.push({ type: "start", partial: output });
 				expectedPromptSeq = sendPrompt(
 					session,
-					renderLateToolResultBlocks(resolution.results, resolution.steering, {
-						reason: toolsChanged || systemPromptChanged ? "config-refresh" : "timeout",
-					}),
+					fellBackToFreshSession
+						? renderBootstrapBlocks(...splitBootstrapMessages(extracted.messages))
+						: renderLateToolResultBlocks(resolution.results, resolution.steering, {
+								reason: toolsChanged || systemPromptChanged ? "config-refresh" : "timeout",
+							}),
 				);
 			}
 		} else {
@@ -304,7 +321,7 @@ async function runStream(
 					modelId: initialTarget.agyModelId,
 					...(conversationId === undefined ? {} : { conversationId }),
 					tools,
-					authMethod: settings.authMethod,
+					authMethod: settings.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD,
 					holdLimitMs: deps.holdLimitMs,
 					cancelTimeoutMs: deps.cancelTimeoutMs,
 					signal: options?.signal,

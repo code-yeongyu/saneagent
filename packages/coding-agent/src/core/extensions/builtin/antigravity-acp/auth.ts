@@ -41,7 +41,7 @@ export type AntigravityAuthDeps = {
 export function createAntigravityAuthConfig(deps: AntigravityAuthDeps): AntigravityOAuthConfig {
 	const configuredFor = async (stored: OAuthCredential | undefined, signal?: AbortSignal): Promise<boolean> => {
 		const settings = deps.readSettings();
-		if (settings.enabled === false) return false;
+		if (settings.enabled === false || settings.invalidAuthMethod !== undefined) return false;
 		const optedIn = stored?.access === SENTINEL_API_KEY || settings.enabled === true;
 		if (!optedIn) return false;
 		return deps.readAuthStatus(signal);
@@ -65,6 +65,11 @@ export function createAntigravityAuthConfig(deps: AntigravityAuthDeps): Antigrav
 
 		async login(callbacks) {
 			const settings = deps.readSettings();
+			if (settings.invalidAuthMethod !== undefined) {
+				throw new Error(
+					`Unsupported antigravity-acp authMethod "${settings.invalidAuthMethod}". Supported values: "gemini-api-key", "agent-platform".`,
+				);
+			}
 			deps.resolveExecutable(settings);
 			if (!(await deps.readAuthStatus(callbacks.signal, { force: true }))) {
 				throw new Error(signInGuidance(settings.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD));

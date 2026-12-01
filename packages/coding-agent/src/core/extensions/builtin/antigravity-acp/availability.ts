@@ -173,7 +173,7 @@ export async function probeAgyModels(options: ProbeAgyModelsOptions): Promise<Ag
 }
 
 export type ProbeAgyAuthStatusOptions = {
-	settings?: { executablePath?: string; authMethod?: AntigravityAuthMethod };
+	settings?: { executablePath?: string; authMethod?: AntigravityAuthMethod; invalidAuthMethod?: string };
 	timeoutMs?: number;
 	env?: Record<string, string>;
 	parentEnv?: Record<string, string | undefined>;
@@ -245,6 +245,7 @@ function hasEnvAuth(authMethod: AntigravityAuthMethod, parentEnv: Record<string,
 }
 
 export async function probeAgyAuthStatus(options: ProbeAgyAuthStatusOptions = {}): Promise<boolean> {
+	if (options.settings?.invalidAuthMethod !== undefined) return false;
 	let executable: string;
 	try {
 		executable = (options.resolveExecutable ?? resolveAgyExecutable)(options.settings ?? {});

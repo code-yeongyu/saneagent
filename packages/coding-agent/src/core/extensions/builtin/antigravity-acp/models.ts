@@ -188,6 +188,11 @@ const PREFERENCE_BY_REASONING: Record<string, readonly AgyThinkingTier[]> = {
 	off: ["low", "medium", "high", "xhigh"],
 };
 
+export function preferredAgyThinkingTier(reasoning: ThinkingLevel | undefined): AgyThinkingTier | undefined {
+	if (reasoning === undefined) return undefined;
+	return PREFERENCE_BY_REASONING[reasoning]?.[0];
+}
+
 export type ResolveAgyModelTargetOptions = {
 	readonly entries?: readonly AgyModelEntry[];
 	readonly advertisedConfigModels?: readonly string[];
@@ -277,6 +282,24 @@ export function resolveAgyModelTarget(
 				thinkingTier: tier,
 				configModelId: exact.id,
 			};
+		}
+		const staticFamily = familyInfo(STATIC_AGY_MODELS).get(exact.id);
+		if (
+			reasoning !== undefined &&
+			(staticFamily !== undefined || (advertisedTiers !== undefined && advertisedTiers.length > 0))
+		) {
+			const picked = clampThoughtLevel(
+				PREFERENCE_BY_REASONING[reasoning] ?? ["xhigh", "high", "medium", "low"],
+				staticFamily?.tiers,
+			);
+			if (picked !== undefined) {
+				return {
+					agyModelId: exact.id,
+					thinkingTier: picked,
+					configModelId: exact.id,
+					thoughtLevel: picked,
+				};
+			}
 		}
 		return {
 			agyModelId: exact.id,

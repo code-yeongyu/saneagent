@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
 import {
 	AcpClient,
+	type AcpConfigOption,
 	type AcpContentBlock,
 	type AcpMcpServerConfig,
 	type AcpPermissionRequest,
@@ -24,6 +25,7 @@ import { agyChildEnvironment } from "./environment.ts";
 import {
 	extractConfigOptionValues,
 	parseAgyAcpModels,
+	preferredAgyThinkingTier,
 	rememberCatalogEntries,
 	type ResolvedAgyModelTarget,
 	resolveAgyModelTarget,
@@ -172,6 +174,7 @@ export type AgySession = {
 	activeThoughtLevel: string | undefined;
 	advertisedConfigModels: string[] | undefined;
 	advertisedThoughtLevels: string[] | undefined;
+	thoughtControlPresent?: boolean;
 	systemPromptAppend: string;
 	systemPromptHash: string;
 	toolsHash: string;
@@ -257,10 +260,13 @@ export function findContinuationDeltaStart(
 	binding: AgySessionBinding | undefined,
 ): number | undefined {
 	if (binding === undefined || binding.syncedCount <= 0) return undefined;
+	const syncedAssistant = messages[binding.syncedCount - 1];
 	if (
 		messages.length > binding.syncedCount &&
-		messages[binding.syncedCount - 1]?.role === "assistant" &&
-		messagePrefixDigest(messages.slice(0, binding.syncedCount - 1)) === binding.prefixDigest
+		syncedAssistant?.role === "assistant" &&
+		messagePrefixDigest(messages.slice(0, binding.syncedCount - 1)) === binding.prefixDigest &&
+		(binding.lastAssistantDigest === undefined ||
+			assistantMessageDigest(syncedAssistant) === binding.lastAssistantDigest)
 	) {
 		return binding.syncedCount;
 	}
@@ -328,14 +334,40 @@ function mcpServersFor(bridgeUrl: string, token: string): AcpMcpServerConfig[] {
 	];
 }
 
-function applySessionMetadata(session: AgySession, result: AcpSessionResult): void {
+type ControlStateSession = Pick<
+	AgySession,
+	| "advertisedConfigModels"
+	| "activeConfigModel"
+	| "advertisedThoughtLevels"
+	| "activeThoughtLevel"
+	| "thoughtControlPresent"
+>;
+
+function applyConfigOptions(
+	session: ControlStateSession,
+	configOptions: readonly AcpConfigOption[] | undefined,
+): {
+	readonly modelOpt: ReturnType<typeof extractConfigOptionValues>;
+	readonly thoughtOpt: ReturnType<typeof extractConfigOptionValues>;
+} {
+	const modelOpt = extractConfigOptionValues(configOptions, "model");
+	const thoughtOpt = extractConfigOptionValues(configOptions, "thought_level");
+	const hasThoughtControl =
+		configOptions?.some((opt) => opt.id === "thought_level" || opt.category === "thought_level") ?? false;
+	session.advertisedConfigModels = modelOpt.values.length > 0 ? modelOpt.values : undefined;
+	session.activeConfigModel = modelOpt.currentValue;
+	session.advertisedThoughtLevels = thoughtOpt.values.length > 0 ? thoughtOpt.values : undefined;
+	session.activeThoughtLevel = thoughtOpt.currentValue;
+	session.thoughtControlPresent = hasThoughtControl;
+	return { modelOpt, thoughtOpt };
+}
+
+function applySessionMetadata(
+	session: Pick<AgySession, "conversationId"> & ControlStateSession,
+	result: AcpSessionResult,
+): void {
 	session.conversationId = result.sessionId;
-	const modelOpt = extractConfigOptionValues(result.configOptions, "model");
-	const thoughtOpt = extractConfigOptionValues(result.configOptions, "thought_level");
-	if (modelOpt.values.length > 0) session.advertisedConfigModels = modelOpt.values;
-	if (modelOpt.currentValue !== undefined) session.activeConfigModel = modelOpt.currentValue;
-	if (thoughtOpt.values.length > 0) session.advertisedThoughtLevels = thoughtOpt.values;
-	if (thoughtOpt.currentValue !== undefined) session.activeThoughtLevel = thoughtOpt.currentValue;
+	applyConfigOptions(session, result.configOptions);
 	const catalog = parseAgyAcpModels(result.models?.availableModels, result.configOptions);
 	if (catalog.length > 0) rememberCatalogEntries(catalog);
 }
@@ -345,10 +377,11 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 	if (prior !== undefined) closeSession(prior.key, "replaced", { keepConversation: true });
 	evictToCapacity();
 
+	const authMethod = input.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD;
 	const args = input.acpArgs ? [...input.acpArgs] : ["acp", "--agent", AGENT_NAME, "--process-per-session"];
 	const child = spawn(input.executable, args, {
 		cwd: input.prepared.workspace.dir,
-		env: agyChildEnvironment(process.env, { authMethod: input.authMethod }),
+		env: agyChildEnvironment(process.env, { authMethod }),
 		stdio: ["pipe", "pipe", "pipe"],
 		detached: process.platform !== "win32",
 		windowsHide: true,
@@ -395,7 +428,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		queue,
 		workspace: input.prepared.workspace,
 		bridgeUrl: input.prepared.bridgeUrl,
-		authMethod: input.authMethod,
+		authMethod,
 		holdLimitMs: input.holdLimitMs ?? DEFAULT_HOLD_LIMIT_MS,
 		cancelTimeoutMs: input.cancelTimeoutMs ?? DEFAULT_CANCEL_TIMEOUT_MS,
 		conversationId: input.conversationId ?? stored?.conversationId,
@@ -405,6 +438,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		activeThoughtLevel: undefined,
 		advertisedConfigModels: undefined,
 		advertisedThoughtLevels: undefined,
+		thoughtControlPresent: false,
 		systemPromptAppend: input.prepared.workspace.systemPromptAppend,
 		systemPromptHash: input.prepared.workspace.systemPromptHash,
 		toolsHash: input.prepared.workspace.toolsHash,
@@ -433,7 +467,6 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 
 	try {
 		await client.initialize({ timeoutMs: STARTUP_TIMEOUT_MS, signal: input.signal });
-		const authMethod = input.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD;
 		await client.authenticate(authMethod, { timeoutMs: STARTUP_TIMEOUT_MS, signal: input.signal });
 
 		const mcpServers = mcpServersFor(input.prepared.bridgeUrl, input.prepared.token);
@@ -477,7 +510,20 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 }
 
 export async function refreshSessionConfig(
-	session: AgySession,
+	session: Pick<
+		AgySession,
+		| "tools"
+		| "systemPromptAppend"
+		| "systemPromptHash"
+		| "toolsHash"
+		| "fingerprint"
+		| "conversationId"
+		| "exited"
+		| "workspace"
+		| "bridgeUrl"
+		| "token"
+	> &
+		ControlStateSession & { readonly client: Pick<AcpClient, "closeSession" | "resumeSession"> },
 	prepared: PreparedSessionWorkspace,
 	tools: readonly BridgeTool[],
 	signal?: AbortSignal,
@@ -511,7 +557,8 @@ export async function refreshSessionConfig(
 }
 
 export async function configureSessionModel(
-	session: AgySession,
+	session: Pick<AgySession, "conversationId" | "modelId"> &
+		ControlStateSession & { readonly client: Pick<AcpClient, "setConfigOption"> },
 	modelId: string,
 	reasoning: Parameters<typeof resolveAgyModelTarget>[1],
 	signal?: AbortSignal,
@@ -519,39 +566,74 @@ export async function configureSessionModel(
 	if (session.conversationId === undefined) {
 		throw new Error("Antigravity ACP session has no conversationId.");
 	}
-	const target = resolveAgyModelTarget(modelId, reasoning, {
-		advertisedConfigModels: session.advertisedConfigModels,
-		advertisedThoughtLevels: session.advertisedThoughtLevels,
-	});
+	const resolveTarget = () =>
+		resolveAgyModelTarget(modelId, reasoning, {
+			advertisedConfigModels: session.advertisedConfigModels,
+			advertisedThoughtLevels: session.advertisedThoughtLevels,
+		});
+	let target = resolveTarget();
 
 	if (session.activeConfigModel !== target.configModelId) {
 		const res = await session.client.setConfigOption(session.conversationId, "model", target.configModelId, {
 			timeoutMs: 15_000,
 			signal,
 		});
-		const modelOpt = extractConfigOptionValues(res.configOptions, "model");
-		const thoughtOpt = extractConfigOptionValues(res.configOptions, "thought_level");
-		if (modelOpt.values.length > 0) session.advertisedConfigModels = modelOpt.values;
-		session.activeConfigModel = modelOpt.currentValue ?? target.configModelId;
-		if (thoughtOpt.values.length > 0) session.advertisedThoughtLevels = thoughtOpt.values;
-		if (thoughtOpt.currentValue !== undefined) session.activeThoughtLevel = thoughtOpt.currentValue;
+		const { modelOpt } = applyConfigOptions(session, res.configOptions);
+		if (modelOpt.currentValue !== target.configModelId) {
+			throw new Error(
+				`Antigravity ACP model mismatch: requested "${target.configModelId}", server reported "${modelOpt.currentValue ?? "missing"}".`,
+			);
+		}
+		target = resolveTarget();
 	}
 
+	const requestedTarget = resolveAgyModelTarget(modelId, reasoning, {
+		advertisedConfigModels: session.advertisedConfigModels,
+	});
+	const hasThoughtControl =
+		session.thoughtControlPresent === true ||
+		session.activeThoughtLevel !== undefined ||
+		(session.advertisedThoughtLevels !== undefined && session.advertisedThoughtLevels.length > 0);
 	const desiredThought =
-		target.thoughtLevel !== undefined &&
-		(session.advertisedThoughtLevels === undefined ||
-			session.advertisedThoughtLevels.length === 0 ||
-			session.advertisedThoughtLevels.includes(target.thoughtLevel))
-			? target.thoughtLevel
-			: undefined;
+		requestedTarget.thoughtLevel ?? (hasThoughtControl ? preferredAgyThinkingTier(reasoning) : undefined);
+	if (desiredThought !== undefined) {
+		if (session.advertisedThoughtLevels !== undefined && !session.advertisedThoughtLevels.includes(desiredThought)) {
+			throw new Error(
+				`Antigravity ACP thought_level unsupported for "${target.configModelId}": requested "${desiredThought}", server advertises ${session.advertisedThoughtLevels.join(", ")}.`,
+			);
+		}
+		if (session.activeThoughtLevel !== desiredThought) {
+			const res = await session.client.setConfigOption(session.conversationId, "thought_level", desiredThought, {
+				timeoutMs: 15_000,
+				signal,
+			});
+			const { modelOpt, thoughtOpt } = applyConfigOptions(session, res.configOptions);
+			if (modelOpt.currentValue !== target.configModelId) {
+				throw new Error(
+					`Antigravity ACP model mismatch after setting thought_level: requested "${target.configModelId}", server reported "${modelOpt.currentValue ?? "missing"}".`,
+				);
+			}
+			if (thoughtOpt.currentValue !== desiredThought) {
+				throw new Error(
+					`Antigravity ACP thought_level mismatch: requested "${desiredThought}", server reported "${thoughtOpt.currentValue ?? "missing"}".`,
+				);
+			}
+		}
+		target =
+			requestedTarget.thoughtLevel === desiredThought
+				? requestedTarget
+				: { ...requestedTarget, thinkingTier: desiredThought, thoughtLevel: desiredThought };
+	}
 
+	if (session.activeConfigModel !== target.configModelId) {
+		throw new Error(
+			`Antigravity ACP model mismatch: requested "${target.configModelId}", server reported "${session.activeConfigModel ?? "missing"}".`,
+		);
+	}
 	if (desiredThought !== undefined && session.activeThoughtLevel !== desiredThought) {
-		const res = await session.client.setConfigOption(session.conversationId, "thought_level", desiredThought, {
-			timeoutMs: 15_000,
-			signal,
-		});
-		const thoughtOpt = extractConfigOptionValues(res.configOptions, "thought_level");
-		session.activeThoughtLevel = thoughtOpt.currentValue ?? desiredThought;
+		throw new Error(
+			`Antigravity ACP thought_level mismatch: requested "${desiredThought}", server reported "${session.activeThoughtLevel ?? "missing"}".`,
+		);
 	}
 
 	session.modelId = target.agyModelId;
@@ -677,13 +759,35 @@ export function closeSession(key: string, reason: string, options: { readonly ke
 	}
 }
 
+export function activeSessionCount(): number {
+	return sessions.size;
+}
+
+export async function closeOwnedSessions(keys: ReadonlySet<string>): Promise<void> {
+	const owned: AgySession[] = [];
+	for (const key of keys) {
+		const session = sessions.get(key);
+		if (session !== undefined) owned.push(session);
+		closeSession(key, "session_shutdown", { keepConversation: true });
+	}
+	if (sessions.size === 0 && reaper !== undefined) {
+		clearInterval(reaper);
+		reaper = undefined;
+	}
+	await waitForTermination(owned);
+}
+
 export async function closeAllSessions(): Promise<void> {
 	if (reaper !== undefined) clearInterval(reaper);
 	reaper = undefined;
 	for (const key of [...sessions.keys()]) closeSession(key, "session_shutdown", { keepConversation: true });
-	const pending = [...terminating].filter((session) => !session.exited);
+	await waitForTermination([...terminating]);
+}
+
+async function waitForTermination(targets: readonly AgySession[]): Promise<void> {
+	const pending = targets.filter((session) => !session.exited);
 	if (pending.length === 0) {
-		for (const session of [...terminating]) {
+		for (const session of targets) {
 			clearKillTimer(session);
 			terminating.delete(session);
 		}

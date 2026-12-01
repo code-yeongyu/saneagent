@@ -23,7 +23,7 @@ export function loadSubscriptionSettings(
 		if (!(error instanceof Error)) throw error;
 		// Missing or invalid global settings cannot opt in.
 	}
-	const enabled = environment.SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED;
+	const enabled = environment.SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED?.trim().toLowerCase();
 	return {
 		...settings,
 		...(enabled !== undefined ? { enabled: enabled === "true" || enabled === "1" } : {}),

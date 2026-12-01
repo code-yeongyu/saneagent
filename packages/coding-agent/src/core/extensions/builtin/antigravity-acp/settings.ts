@@ -11,6 +11,7 @@ export interface AntigravityAcpSettings {
 	readonly executablePath?: string;
 	readonly resumeMode?: AntigravityResumeMode;
 	readonly authMethod?: AntigravityAuthMethod;
+	readonly invalidAuthMethod?: string;
 }
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -23,8 +24,10 @@ function parseResumeMode(value: unknown): AntigravityResumeMode | undefined {
 	return value === "auto" || value === "off" ? value : undefined;
 }
 
-function parseAuthMethod(value: unknown): AntigravityAuthMethod | undefined {
-	return value === "gemini-api-key" || value === "agent-platform" ? value : undefined;
+function parseAuthMethodField(value: unknown): Pick<AntigravityAcpSettings, "authMethod" | "invalidAuthMethod"> {
+	if (value === undefined) return {};
+	if (value === "gemini-api-key" || value === "agent-platform") return { authMethod: value };
+	return { invalidAuthMethod: typeof value === "string" ? value : JSON.stringify(value) };
 }
 
 function parseBoolean(value: unknown): boolean | undefined {
@@ -54,12 +57,12 @@ export function parseAntigravityAcpSettings(value: unknown): AntigravityAcpSetti
 	const enabled = parseBoolean(value.enabled);
 	const executablePath = parseNonEmptyString(value.executablePath);
 	const resumeMode = parseResumeMode(value.resumeMode);
-	const authMethod = parseAuthMethod(value.authMethod);
+	const auth = parseAuthMethodField(value.authMethod);
 	return {
 		...(enabled !== undefined ? { enabled } : {}),
 		...(executablePath !== undefined ? { executablePath } : {}),
 		...(resumeMode !== undefined ? { resumeMode } : {}),
-		...(authMethod !== undefined ? { authMethod } : {}),
+		...auth,
 	};
 }
 
@@ -67,12 +70,12 @@ function parseEnvironmentSettings(environment: Environment): AntigravityAcpSetti
 	const enabled = parseEnvironmentBoolean(environment.SENPI_ANTIGRAVITY_ACP_ENABLED);
 	const executablePath = parseNonEmptyString(environment.SENPI_ANTIGRAVITY_ACP_EXECUTABLE);
 	const resumeMode = parseResumeMode(environment.SENPI_ANTIGRAVITY_ACP_RESUME);
-	const authMethod = parseAuthMethod(environment.SENPI_ANTIGRAVITY_ACP_AUTH_METHOD);
+	const auth = parseAuthMethodField(environment.SENPI_ANTIGRAVITY_ACP_AUTH_METHOD);
 	return {
 		...(enabled !== undefined ? { enabled } : {}),
 		...(executablePath !== undefined ? { executablePath } : {}),
 		...(resumeMode !== undefined ? { resumeMode } : {}),
-		...(authMethod !== undefined ? { authMethod } : {}),
+		...auth,
 	};
 }
 
@@ -98,8 +101,21 @@ export function loadAntigravityAcpSettingsFromDisk(
 	environment: Environment = process.env,
 ): AntigravityAcpSettings {
 	const globalSettings = readSettingsFile(join(agentDir, "settings.json"));
-	return {
+	const envSettings = parseEnvironmentSettings(environment);
+	const hasEnvAuth = envSettings.authMethod !== undefined || envSettings.invalidAuthMethod !== undefined;
+	const merged: {
+		enabled?: boolean;
+		executablePath?: string;
+		resumeMode?: AntigravityResumeMode;
+		authMethod?: AntigravityAuthMethod;
+		invalidAuthMethod?: string;
+	} = {
 		...globalSettings,
-		...parseEnvironmentSettings(environment),
+		...envSettings,
 	};
+	if (hasEnvAuth) {
+		if (envSettings.authMethod !== undefined) delete merged.invalidAuthMethod;
+		if (envSettings.invalidAuthMethod !== undefined) delete merged.authMethod;
+	}
+	return merged;
 }

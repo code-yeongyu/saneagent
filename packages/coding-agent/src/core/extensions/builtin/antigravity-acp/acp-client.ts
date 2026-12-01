@@ -404,6 +404,14 @@ export class AcpClient {
 	}
 
 	#wire(): void {
+		this.#child.stdin.on("error", (error) => {
+			this.#stderrTail = boundedTail(this.#stderrTail, Buffer.from(error.message, "utf8"));
+			const stdinErr = new Error(`ACP stdin error: ${error.message}`);
+			for (const entry of [...this.#pending.values()]) {
+				entry.reject(stdinErr);
+			}
+			this.#pending.clear();
+		});
 		this.#child.stdout.on("data", (chunk: Buffer | string) => {
 			const text = typeof chunk === "string" ? chunk : this.#decoder.decode(chunk, { stream: true });
 			this.#pushText(text);

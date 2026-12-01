@@ -73,6 +73,11 @@ export async function startBridgeServer(): Promise<{ url: string }> {
 	}
 }
 
+export async function stopBridgeServerIfIdle(): Promise<void> {
+	if (sessions.size > 0 || startPromise !== undefined) return;
+	await stopBridgeServer();
+}
+
 export async function stopBridgeServer(): Promise<void> {
 	if (startPromise !== undefined) await startPromise;
 	const current = server;

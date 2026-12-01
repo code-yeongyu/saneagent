@@ -19,7 +19,7 @@ const taskParameters = Type.Object(
 			Type.String({
 				minLength: 1,
 				description:
-					"Optional exact thought_level returned by antigravity_acp_models. Omit when no thought control is available.",
+					"Optional exact thought_level supported by the selected model. Available levels vary by model; omit to keep AGY's default or when no thought control is exposed.",
 			}),
 		),
 	},
@@ -38,7 +38,7 @@ export function registerSubscriptionTools(pi: Pick<ExtensionAPI, "registerTool">
 		name: "antigravity_acp_models",
 		label: "Antigravity account models",
 		description:
-			"List the existing AGY account's eligible models and official ACP controls. Requires global subscription opt-in; never logs in.",
+			"List the existing AGY account's eligible models and the default model's official ACP controls (thought_level options vary by model). Requires global subscription opt-in; never logs in.",
 		parameters: Type.Object({}, { additionalProperties: false }),
 		async execute(_id, _params, signal, _update, ctx) {
 			const details = await runSubscriptionSession(sessionInput(ctx.cwd, signal));
@@ -54,7 +54,7 @@ export function registerSubscriptionTools(pi: Pick<ExtensionAPI, "registerTool">
 		async execute(_id, task, signal, _update, ctx) {
 			const details = await runSubscriptionSession({ ...sessionInput(ctx.cwd, signal), task });
 			return {
-				content: [{ type: "text", text: "text" in details ? details.text : JSON.stringify(details) }],
+				content: [{ type: "text", text: details.text }],
 				details,
 			};
 		},

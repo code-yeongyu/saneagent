@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import {
 	chmodSync,
 	existsSync,
@@ -11,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import type {
 	Api,
 	AssistantMessage,
@@ -21,7 +23,7 @@ import type {
 	ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { decidePermissionOutcome } from "../../src/core/extensions/builtin/antigravity-acp/acp-client.ts";
+import { AcpClient, decidePermissionOutcome } from "../../src/core/extensions/builtin/antigravity-acp/acp-client.ts";
 import { createAntigravityAuthConfig } from "../../src/core/extensions/builtin/antigravity-acp/auth.ts";
 import {
 	AVAILABILITY_CACHE_TTL_MS,
@@ -35,9 +37,12 @@ import {
 	SENTINEL_API_KEY,
 } from "../../src/core/extensions/builtin/antigravity-acp/constants.ts";
 import { agyChildEnvironment } from "../../src/core/extensions/builtin/antigravity-acp/environment.ts";
-import { collectToolSearchMatchesForAntigravity } from "../../src/core/extensions/builtin/antigravity-acp/index.ts";
+import antigravityAcpExtension, {
+	collectToolSearchMatchesForAntigravity,
+} from "../../src/core/extensions/builtin/antigravity-acp/index.ts";
 import {
 	parseAgyAcpModels,
+	rememberCatalogEntries,
 	resolveAgyModelTarget,
 	STATIC_AGY_MODELS,
 	toProviderModels,
@@ -49,9 +54,15 @@ import {
 	renderUserTurnBlocks,
 } from "../../src/core/extensions/builtin/antigravity-acp/prompt.ts";
 import {
+	activeSessionCount,
+	assistantMessageDigest,
 	closeAllSessions,
+	configureSessionModel,
+	detachParkedTools,
+	findContinuationDeltaStart,
 	getSession,
 	messagePrefixDigest,
+	refreshSessionConfig,
 } from "../../src/core/extensions/builtin/antigravity-acp/session.ts";
 import {
 	loadAntigravityAcpSettingsFromDisk,
@@ -897,15 +908,17 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 	});
 
 	function makeStream(
-		opts: Pick<
-			Parameters<typeof createAntigravityStream>[0],
-			"holdLimitMs" | "cancelTimeoutMs" | "toolBatchCoalesceMs" | "discoveredTools"
+		opts: Partial<
+			Pick<
+				Parameters<typeof createAntigravityStream>[0],
+				"holdLimitMs" | "cancelTimeoutMs" | "toolBatchCoalesceMs" | "discoveredTools" | "loadSettings"
+			>
 		> = {},
 	) {
 		return createAntigravityStream({
 			getCwd: () => projectDir,
 			resolveExecutable: () => binPath,
-			loadSettings: () => ({ enabled: true, resumeMode: "auto" }),
+			loadSettings: opts.loadSettings ?? (() => ({ enabled: true, resumeMode: "auto" })),
 			agentDir,
 			acpArgs: ["acp", "--agent", "senpi-host"],
 			holdLimitMs: opts.holdLimitMs,
@@ -1646,6 +1659,700 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		expect(existsSync(staleDir)).toBe(false);
 		expect(existsSync(activeStaleDir)).toBe(true);
 		expect(existsSync(freshDir)).toBe(true);
+	});
+
+	test.each([
+		{
+			label: "silent model substitution",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-carbon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			thoughtReply: { configOptions: [] },
+			expected: /model mismatch.*gemini-4-neon.*gemini-4-carbon/,
+		},
+		{
+			label: "missing model readback",
+			modelReply: { configOptions: [] },
+			thoughtReply: { configOptions: [] },
+			expected: /model mismatch.*gemini-4-neon.*missing/,
+		},
+		{
+			label: "silent thought_level substitution",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-neon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			thoughtReply: {
+				configOptions: [
+					{ id: "model", currentValue: "gemini-4-neon" },
+					{ id: "thought_level", currentValue: "high" },
+				],
+			},
+			expected: /thought_level mismatch.*low.*high/,
+		},
+		{
+			label: "missing thought_level readback",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-neon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			thoughtReply: {
+				configOptions: [{ id: "model", currentValue: "gemini-4-neon" }],
+			},
+			expected: /thought_level mismatch.*low.*missing/,
+		},
+		{
+			label: "missing thought_level currentValue after model switch when previous model was already low (R1)",
+			initialThought: "low",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-neon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			thoughtReply: {
+				configOptions: [
+					{ id: "model", currentValue: "gemini-4-neon" },
+					{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			expected: /thought_level mismatch.*low.*missing/,
+		},
+		{
+			label: "new model options excluding requested thought_level (R2)",
+			initialThought: "high",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-neon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", currentValue: "high", options: [{ value: "high" }] },
+				],
+			},
+			thoughtReply: { configOptions: [] },
+			expected: /thought_level unsupported.*gemini-4-neon.*low.*high/,
+		},
+		{
+			label: "model drift while setting thought_level",
+			initialThought: "high",
+			modelReply: {
+				configOptions: [
+					{
+						id: "model",
+						currentValue: "gemini-4-neon",
+						options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+					},
+					{ id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "high" }] },
+				],
+			},
+			thoughtReply: {
+				configOptions: [
+					{ id: "model", currentValue: "gemini-4-carbon" },
+					{ id: "thought_level", currentValue: "low" },
+				],
+			},
+			expected: /model mismatch after setting thought_level.*gemini-4-neon.*gemini-4-carbon/,
+		},
+	])(
+		"configureSessionModel rejects $label on readback",
+		async ({ initialThought, modelReply, thoughtReply, expected }) => {
+			rememberCatalogEntries(STATIC_AGY_MODELS);
+			const session = {
+				conversationId: "s-readback",
+				advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon"],
+				advertisedThoughtLevels: ["low", "high"],
+				activeConfigModel: "gemini-4-carbon",
+				activeThoughtLevel: initialThought ?? "high",
+				modelId: `gemini-4-carbon-${initialThought ?? "high"}`,
+				client: {
+					setConfigOption: async (_sid: string, configId: string) =>
+						configId === "model" ? modelReply : thoughtReply,
+				},
+			};
+			await expect(configureSessionModel(session, "gemini-4-neon", "low")).rejects.toThrow(expected);
+		},
+	);
+
+	test("configureSessionModel re-verifies thought_level after model switch and clears stale controls for orchestrator", async () => {
+		rememberCatalogEntries(STATIC_AGY_MODELS);
+		const calls: Array<{ configId: string; value: string }> = [];
+		const session = {
+			conversationId: "s-reverify",
+			advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon", "gemini-pro-orchestrator"],
+			advertisedThoughtLevels: ["low", "high"],
+			activeConfigModel: "gemini-4-carbon",
+			activeThoughtLevel: "low" as string | undefined,
+			modelId: "gemini-4-carbon-low",
+			client: {
+				setConfigOption: async (_sid: string, configId: string, value: string) => {
+					calls.push({ configId, value });
+					if (configId === "model" && value === "gemini-4-neon") {
+						return {
+							configOptions: [
+								{
+									id: "model",
+									currentValue: "gemini-4-neon",
+									options: [
+										{ value: "gemini-4-neon" },
+										{ value: "gemini-4-carbon" },
+										{ value: "gemini-pro-orchestrator" },
+									],
+								},
+								{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] },
+							],
+						};
+					}
+					if (configId === "thought_level") {
+						return {
+							configOptions: [
+								{ id: "model", currentValue: "gemini-4-neon" },
+								{ id: "thought_level", currentValue: value, options: [{ value: "low" }, { value: "high" }] },
+							],
+						};
+					}
+					return {
+						configOptions: [
+							{
+								id: "model",
+								currentValue: "gemini-pro-orchestrator",
+								options: [
+									{ value: "gemini-4-neon" },
+									{ value: "gemini-4-carbon" },
+									{ value: "gemini-pro-orchestrator" },
+								],
+							},
+						],
+					};
+				},
+			},
+		};
+		const neonTarget = await configureSessionModel(session, "gemini-4-neon", "low");
+		expect(neonTarget.thoughtLevel).toBe("low");
+		expect(calls).toEqual([
+			{ configId: "model", value: "gemini-4-neon" },
+			{ configId: "thought_level", value: "low" },
+		]);
+		expect(session.activeThoughtLevel).toBe("low");
+
+		const orchTarget = await configureSessionModel(session, "gemini-pro-orchestrator", "high");
+		expect(orchTarget).toEqual({
+			agyModelId: "gemini-pro-orchestrator",
+			configModelId: "gemini-pro-orchestrator",
+		});
+		expect(session.activeThoughtLevel).toBeUndefined();
+		expect(session.advertisedThoughtLevels).toBeUndefined();
+	});
+
+	test("refreshSessionConfig invalidates stale thought controls across resumed model switches (G1 and G2)", async () => {
+		rememberCatalogEntries(STATIC_AGY_MODELS);
+		const prepared = {
+			dir: projectDir,
+			systemPromptAppend: "Updated prompt",
+			systemPromptHash: "new-prompt-hash",
+			toolsHash: "same-tools-hash",
+			fingerprint: "new-fp",
+		};
+
+		// G1: resumed session reports new model gemini-4-neon with thought_level omitting currentValue;
+		// configureSessionModel must NOT accept stale "low" from gemini-4-carbon without verified readback.
+		const g1Calls: Array<{ configId: string; value: string }> = [];
+		const g1Session = {
+			tools: [],
+			systemPromptAppend: "Old prompt",
+			systemPromptHash: "old-prompt-hash",
+			toolsHash: "same-tools-hash",
+			fingerprint: "old-fp",
+			conversationId: "conv-g1",
+			exited: false,
+			workspace: {
+				...prepared,
+				systemPromptAppend: "Old prompt",
+				systemPromptHash: "old-prompt-hash",
+				fingerprint: "old-fp",
+			},
+			bridgeUrl: "http://127.0.0.1:0/mcp",
+			token: "tok",
+			advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon"] as string[] | undefined,
+			activeConfigModel: "gemini-4-carbon" as string | undefined,
+			advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+			activeThoughtLevel: "low" as string | undefined,
+			modelId: "gemini-4-carbon-low",
+			client: {
+				closeSession: async () => ({}),
+				resumeSession: async () => ({
+					sessionId: "conv-g1",
+					configOptions: [
+						{
+							id: "model",
+							currentValue: "gemini-4-neon",
+							options: [{ value: "gemini-4-neon" }, { value: "gemini-4-carbon" }],
+						},
+						{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] },
+					],
+				}),
+				setConfigOption: async (_sid: string, configId: string, value: string) => {
+					g1Calls.push({ configId, value });
+					return {
+						configOptions: [
+							{ id: "model", currentValue: "gemini-4-neon" },
+							{ id: "thought_level", options: [{ value: "low" }, { value: "high" }] },
+						],
+					};
+				},
+			},
+		};
+		expect(await refreshSessionConfig(g1Session, prepared, [])).toBe(true);
+		expect(g1Session.activeConfigModel).toBe("gemini-4-neon");
+		expect(g1Session.activeThoughtLevel).toBeUndefined();
+		await expect(configureSessionModel(g1Session, "gemini-4-neon", "low")).rejects.toThrow(
+			/thought_level mismatch.*low.*missing/,
+		);
+		expect(g1Calls).toEqual([{ configId: "thought_level", value: "low" }]);
+
+		// G2: resumed session switches to gemini-pro-orchestrator with no thought_level option;
+		// stale activeThoughtLevel and advertisedThoughtLevels must be cleared.
+		const g2Session = {
+			...g1Session,
+			systemPromptHash: "old-prompt-hash",
+			activeConfigModel: "gemini-4-carbon" as string | undefined,
+			advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+			activeThoughtLevel: "low" as string | undefined,
+			modelId: "gemini-4-carbon-low",
+			client: {
+				closeSession: async () => ({}),
+				resumeSession: async () => ({
+					sessionId: "conv-g2",
+					configOptions: [
+						{
+							id: "model",
+							currentValue: "gemini-pro-orchestrator",
+							options: [{ value: "gemini-4-neon" }, { value: "gemini-pro-orchestrator" }],
+						},
+					],
+				}),
+				setConfigOption: async () => ({ configOptions: [] }),
+			},
+		};
+		expect(await refreshSessionConfig(g2Session, prepared, [])).toBe(true);
+		const orch = await configureSessionModel(g2Session, "gemini-pro-orchestrator", "low");
+		expect(orch).toEqual({
+			agyModelId: "gemini-pro-orchestrator",
+			configModelId: "gemini-pro-orchestrator",
+		});
+		expect(g2Session.activeThoughtLevel).toBeUndefined();
+		expect(g2Session.advertisedThoughtLevels).toBeUndefined();
+
+		// B3-CONFIG-ONLY: resumed config-only catalog with thought_level omitting options (both mismatched and missing currentValue)
+		// must preserve requested "low" reasoning and reject unconfirmed readback.
+		for (const resumedThought of [{ id: "thought_level", currentValue: "high" }, { id: "thought_level" }]) {
+			const b3Calls: Array<{ configId: string; value: string }> = [];
+			const b3Session = {
+				...g1Session,
+				systemPromptHash: "old-prompt-hash",
+				activeConfigModel: "gemini-4-carbon" as string | undefined,
+				advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+				activeThoughtLevel: "low" as string | undefined,
+				thoughtControlPresent: true as boolean | undefined,
+				client: {
+					closeSession: async () => ({}),
+					resumeSession: async () => ({
+						sessionId: "conv-b3",
+						configOptions: [
+							{
+								id: "model",
+								currentValue: "future-config-model",
+								options: [{ value: "future-config-model" }],
+							},
+							resumedThought,
+						],
+					}),
+					setConfigOption: async (_sid: string, configId: string, value: string) => {
+						b3Calls.push({ configId, value });
+						return {
+							configOptions: [{ id: "model", currentValue: "future-config-model" }, resumedThought],
+						};
+					},
+				},
+			};
+			expect(await refreshSessionConfig(b3Session, prepared, [])).toBe(true);
+			expect(b3Session.advertisedThoughtLevels).toBeUndefined();
+			await expect(configureSessionModel(b3Session, "future-config-model", "low")).rejects.toThrow(
+				resumedThought.currentValue ? /thought_level mismatch.*low.*high/ : /thought_level mismatch.*low.*missing/,
+			);
+			expect(b3Calls).toEqual([{ configId: "thought_level", value: "low" }]);
+		}
+
+		// B2-CACHE: direct model switches and failed config replies replace all four cached control fields (undefined when omitted).
+		const b2Success = {
+			conversationId: "conv-b2-ok",
+			advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon"] as string[] | undefined,
+			activeConfigModel: "gemini-4-carbon" as string | undefined,
+			advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+			activeThoughtLevel: "high" as string | undefined,
+			thoughtControlPresent: true as boolean | undefined,
+			modelId: "gemini-4-carbon-high",
+			client: {
+				setConfigOption: async () => ({
+					configOptions: [
+						{ id: "model", currentValue: "gemini-4-neon" },
+						{ id: "thought_level", currentValue: "low" },
+					],
+				}),
+			},
+		};
+		await configureSessionModel(b2Success, "gemini-4-neon", "low");
+		expect(b2Success.advertisedConfigModels).toBeUndefined();
+		expect(b2Success.activeConfigModel).toBe("gemini-4-neon");
+		expect(b2Success.advertisedThoughtLevels).toBeUndefined();
+		expect(b2Success.activeThoughtLevel).toBe("low");
+
+		const b2FailedModel = {
+			conversationId: "conv-b2-fail-model",
+			advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon"] as string[] | undefined,
+			activeConfigModel: "gemini-4-carbon" as string | undefined,
+			advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+			activeThoughtLevel: "high" as string | undefined,
+			thoughtControlPresent: true as boolean | undefined,
+			modelId: "gemini-4-carbon-high",
+			client: {
+				setConfigOption: async () => ({ configOptions: [] }),
+			},
+		};
+		await expect(configureSessionModel(b2FailedModel, "gemini-4-neon", "low")).rejects.toThrow(
+			/model mismatch.*gemini-4-neon.*missing/,
+		);
+		expect(b2FailedModel.advertisedConfigModels).toBeUndefined();
+		expect(b2FailedModel.activeConfigModel).toBeUndefined();
+		expect(b2FailedModel.advertisedThoughtLevels).toBeUndefined();
+		expect(b2FailedModel.activeThoughtLevel).toBeUndefined();
+
+		const b2FailedThought = {
+			conversationId: "conv-b2-fail-thought",
+			advertisedConfigModels: ["gemini-4-neon", "gemini-4-carbon"] as string[] | undefined,
+			activeConfigModel: "gemini-4-neon" as string | undefined,
+			advertisedThoughtLevels: ["low", "high"] as string[] | undefined,
+			activeThoughtLevel: "high" as string | undefined,
+			thoughtControlPresent: true as boolean | undefined,
+			modelId: "gemini-4-neon-high",
+			client: {
+				setConfigOption: async () => ({
+					configOptions: [
+						{ id: "model", currentValue: "gemini-4-neon" },
+						{ id: "thought_level", currentValue: "high", options: [{ value: "high" }] },
+					],
+				}),
+			},
+		};
+		await expect(configureSessionModel(b2FailedThought, "gemini-4-neon", "low")).rejects.toThrow(
+			/thought_level mismatch.*low.*high/,
+		);
+		expect(b2FailedThought.advertisedConfigModels).toBeUndefined();
+		expect(b2FailedThought.activeConfigModel).toBe("gemini-4-neon");
+		expect(b2FailedThought.advertisedThoughtLevels).toEqual(["high"]);
+		expect(b2FailedThought.activeThoughtLevel).toBe("high");
+	});
+
+	test("AcpClient handles async stdin error events without crashing and rejects pending requests", async () => {
+		const fakeChild = Object.assign(new EventEmitter(), {
+			stdin: new PassThrough(),
+			stdout: new PassThrough(),
+			stderr: new PassThrough(),
+		});
+		const client = new AcpClient(fakeChild as never);
+		const pending = client.initialize({ timeoutMs: 5_000 });
+		fakeChild.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+		await expect(pending).rejects.toThrow("ACP stdin error: write EPIPE");
+	});
+
+	test("findContinuationDeltaStart forces replay when the last assistant message was edited", () => {
+		const user1: Message = { role: "user", content: "First question", timestamp: 1 };
+		const originalAssistant: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "text", text: "Original answer" }],
+			api: "antigravity-acp",
+			provider: "antigravity-acp",
+			model: "gemini-4-neon",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: 2,
+		};
+		const editedAssistant: AssistantMessage = {
+			...originalAssistant,
+			content: [{ type: "text", text: "Edited answer" }],
+		};
+		const user2: Message = { role: "user", content: "Follow up", timestamp: 3 };
+		const binding = {
+			conversationId: "conv-edit",
+			syncedCount: 2,
+			prefixDigest: messagePrefixDigest([user1]),
+			modelId: "gemini-4-neon",
+			lastAssistantDigest: assistantMessageDigest(originalAssistant),
+		};
+		expect(findContinuationDeltaStart([user1, originalAssistant, user2], binding)).toBe(2);
+		expect(findContinuationDeltaStart([user1, editedAssistant, user2], binding)).toBeUndefined();
+	});
+
+	test("default omitted authMethod forwards GEMINI_API_KEY to spawned agy session", async () => {
+		vi.stubEnv("GEMINI_API_KEY", "test-default-gemini-key");
+		try {
+			const streamFn = makeStream({ loadSettings: () => ({ enabled: true }) });
+			const res = await collectStream(
+				streamFn(
+					testModel,
+					{
+						systemPrompt: "",
+						messages: [{ role: "user", content: "Hello default auth", timestamp: 1 }],
+						tools: [],
+					} as never,
+					{ sessionId: "s-default-auth", streamKind: "main" },
+				),
+			);
+			expect(res.final.stopReason).toBe("stop");
+			const rows = readWorkspaceLogs(agentDir);
+			const startup = rows.find((r) => Array.isArray(r.envKeys));
+			expect(startup?.envKeys).toContain("GEMINI_API_KEY");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("invalid explicit authMethod fails closed across settings, availability, auth and stream", async () => {
+		const root = makeTmpDir("agy-invalid-auth-");
+		const cfgDir = join(root, "agent");
+		mkdirSync(cfgDir, { recursive: true });
+		writeFileSync(
+			join(cfgDir, "settings.json"),
+			JSON.stringify({ antigravityAcpProvider: { enabled: true, authMethod: "oauth-personal" } }),
+		);
+		const fileSettings = loadAntigravityAcpSettingsFromDisk(root, cfgDir, {});
+		expect(fileSettings.authMethod).toBeUndefined();
+		expect(fileSettings.invalidAuthMethod).toBe("oauth-personal");
+
+		writeFileSync(
+			join(cfgDir, "settings.json"),
+			JSON.stringify({ antigravityAcpProvider: { enabled: true, authMethod: "agent-platform" } }),
+		);
+		const envOverrideSettings = loadAntigravityAcpSettingsFromDisk(root, cfgDir, {
+			SENPI_ANTIGRAVITY_ACP_AUTH_METHOD: "oauth-personal",
+		});
+		expect(envOverrideSettings.authMethod).toBeUndefined();
+		expect(envOverrideSettings.invalidAuthMethod).toBe("oauth-personal");
+
+		writeFileSync(
+			join(cfgDir, "settings.json"),
+			JSON.stringify({ antigravityAcpProvider: { enabled: true, authMethod: "oauth-personal" } }),
+		);
+		const validEnvOverride = loadAntigravityAcpSettingsFromDisk(root, cfgDir, {
+			SENPI_ANTIGRAVITY_ACP_AUTH_METHOD: "gemini-api-key",
+		});
+		expect(validEnvOverride.authMethod).toBe("gemini-api-key");
+		expect(validEnvOverride.invalidAuthMethod).toBeUndefined();
+
+		expect(
+			await probeAgyAuthStatus({
+				resolveExecutable: () => binPath,
+				settings: fileSettings,
+				parentEnv: { HOME: root, PATH: process.env.PATH, GEMINI_API_KEY: "present-key" },
+			}),
+		).toBe(false);
+
+		const auth = createAntigravityAuthConfig({
+			readSettings: () => fileSettings,
+			readAuthStatus: async () => true,
+			resolveExecutable: () => binPath,
+			readStoredCredential: async () => undefined,
+		});
+		expect(await auth.check({})).toBeUndefined();
+		await expect(auth.login({} as never)).rejects.toThrow(/Unsupported antigravity-acp authMethod "oauth-personal"/);
+
+		const streamFn = makeStream({ loadSettings: () => fileSettings });
+		const failed = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [{ role: "user", content: "should fail", timestamp: 1 }],
+					tools: [],
+				} as never,
+				{ sessionId: "s-invalid-auth", streamKind: "main" },
+			),
+		);
+		expect(failed.final.stopReason).toBe("error");
+		expect(failed.final.errorMessage).toContain('Unsupported antigravity-acp authMethod "oauth-personal"');
+	});
+
+	test("config-refresh replacement falling back to session/new bootstraps full history instead of late tool results only", async () => {
+		const streamFn = makeStream();
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const userMsg: Message = { role: "user", content: 'CALL_MCP:read:{"path":"secret-anchor.txt"}', timestamp: 1 };
+		const turn1 = await collectStream(
+			streamFn(testModel, { systemPrompt: "Prompt v1", messages: [userMsg], tools: [readTool] } as never, {
+				sessionId: "s-refresh-fallback",
+				streamKind: "main",
+			}),
+		);
+		expect(turn1.final.stopReason).toBe("toolUse");
+		const call = turn1.final.content.find((b) => b.type === "toolCall");
+		if (call?.type !== "toolCall") throw new Error("missing toolCall");
+
+		const live = getSession("s-refresh-fallback");
+		if (live === undefined || live.conversationId === undefined) throw new Error("missing live session");
+		await detachParkedTools(live);
+		rmSync(join(live.workspace.dir, `.conv-${live.conversationId}.json`), { force: true });
+
+		const toolResult: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "LATE-RESULT-TOKEN" }],
+			timestamp: 2,
+		};
+		const turn2 = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "Prompt v2 changed",
+					messages: [userMsg, turn1.final, toolResult],
+					tools: [readTool],
+				} as never,
+				{ sessionId: "s-refresh-fallback", streamKind: "main" },
+			),
+		);
+		expect(["stop", "toolUse"]).toContain(turn2.final.stopReason);
+		const rows = readWorkspaceLogs(agentDir);
+		const newSessions = rows.filter((r) => r.method === "session/new");
+		expect(newSessions.length).toBeGreaterThanOrEqual(2);
+		const promptRows = rows.filter((r) => r.method === "session/prompt");
+		const lastPromptText = JSON.stringify(promptRows.at(-1)?.params ?? {});
+		expect(lastPromptText).toContain("secret-anchor.txt");
+		expect(lastPromptText).toContain("LATE-RESULT-TOKEN");
+		expect(lastPromptText).toContain('tool_call name=\\"read\\"');
+	});
+
+	test("refreshModels skips spawning agy when offline or not opted in, and session_shutdown only closes owned sessions", async () => {
+		const probeRoot = makeTmpDir("agy-ext-lifecycle-");
+		const probeLog = join(probeRoot, "probe-called");
+		const probeBin = join(probeRoot, "probe-agy");
+		writeFileSync(probeBin, `#!/bin/sh\necho "$@" >> ${JSON.stringify(probeLog)}\nexit 0\n`, { mode: 0o700 });
+		const isolatedAgentDir = join(probeRoot, "agent");
+		mkdirSync(isolatedAgentDir, { recursive: true });
+		vi.stubEnv("SENPI_CODING_AGENT_DIR", isolatedAgentDir);
+		vi.stubEnv("SENPI_ANTIGRAVITY_ACP_EXECUTABLE", probeBin);
+		vi.stubEnv("SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED", "false");
+		try {
+			const createHost = () => {
+				let registered: { refreshModels?: (ctx: unknown) => Promise<unknown[]> } | undefined;
+				const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+				const host = {
+					registerProvider(_id: string, config: { refreshModels?: (ctx: unknown) => Promise<unknown[]> }) {
+						registered = config;
+					},
+					registerTool() {},
+					getAllTools: () => [],
+					appendEntry() {},
+					on(event: string, fn: (...args: unknown[]) => unknown) {
+						const list = handlers.get(event) ?? [];
+						list.push(fn);
+						handlers.set(event, list);
+					},
+				};
+				antigravityAcpExtension(host as never);
+				if (registered?.refreshModels === undefined) throw new Error("missing refreshModels");
+				return { refreshModels: registered.refreshModels, handlers };
+			};
+
+			const extA = createHost();
+			const extB = createHost();
+			const signal = new AbortController().signal;
+
+			writeFileSync(
+				join(isolatedAgentDir, "settings.json"),
+				JSON.stringify({ antigravityAcpProvider: { enabled: true } }),
+			);
+			await extA.refreshModels({ allowNetwork: false, signal });
+			expect(existsSync(probeLog)).toBe(false);
+
+			writeFileSync(join(isolatedAgentDir, "settings.json"), JSON.stringify({}));
+			await extA.refreshModels({ allowNetwork: true, signal });
+			expect(existsSync(probeLog)).toBe(false);
+
+			const streamFn = makeStream();
+			const turn = await collectStream(
+				streamFn(
+					testModel,
+					{
+						systemPrompt: "",
+						messages: [{ role: "user", content: "Keep alive", timestamp: 1 }],
+						tools: [],
+					} as never,
+					{ sessionId: "s-owned-by-A", streamKind: "main" },
+				),
+			);
+			expect(turn.final.stopReason).toBe("stop");
+			expect(activeSessionCount()).toBe(1);
+			for (const fn of extA.handlers.get("session_start") ?? []) {
+				fn(
+					{ reason: "new" },
+					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-A", getBranch: () => [] } },
+				);
+			}
+			for (const fn of extB.handlers.get("session_start") ?? []) {
+				fn(
+					{ reason: "new" },
+					{ cwd: projectDir, sessionManager: { getSessionId: () => "s-owned-by-B", getBranch: () => [] } },
+				);
+			}
+			for (const fn of extB.handlers.get("session_shutdown") ?? []) {
+				await fn({}, {});
+			}
+			expect(getSession("s-owned-by-A")?.exited).toBe(false);
+			expect(activeSessionCount()).toBe(1);
+
+			for (const fn of extA.handlers.get("session_shutdown") ?? []) {
+				await fn({}, {});
+			}
+			expect(getSession("s-owned-by-A")).toBeUndefined();
+			expect(activeSessionCount()).toBe(0);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });
 
