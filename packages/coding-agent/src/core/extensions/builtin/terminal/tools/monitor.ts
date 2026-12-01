@@ -37,18 +37,8 @@ import {
 import { renderMonitorCall } from "./render.ts";
 import { spawnCommandSession } from "./spawn.ts";
 
-export {
-	bindTerminalManifestWriter,
-	MAX_PENDING_MONITOR_SPECS,
-	pendingDurableSpecCount,
-	unbindTerminalManifestWriter,
-} from "./monitor-manifest-binding.ts";
-export {
-	DEFAULT_MONITOR_TIMEOUT_MS,
-	MAX_MONITOR_TIMEOUT_MS,
-	type MonitorInput,
-	monitorSchema,
-} from "./monitor-schema.ts";
+export { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./monitor-manifest-binding.ts";
+export { type MonitorInput, monitorSchema } from "./monitor-schema.ts";
 
 async function createMonitor(
 	ctx: TerminalToolContext,

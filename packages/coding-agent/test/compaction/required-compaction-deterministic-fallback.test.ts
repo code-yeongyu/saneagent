@@ -57,9 +57,9 @@ function createGeminiAssistantMessage(
 }
 
 describe("required compaction deterministic fallback", () => {
-	it("gates proactive fallback at the effective hard cap", () => {
+	it("gates proactive fallback at the effective hard cap", async () => {
 		const harness = createBlockingContext({ usageTokens: 0 });
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 		const event = {
@@ -93,7 +93,7 @@ describe("required compaction deterministic fallback", () => {
 				errorMessage: "upstream_stream_truncated: Responses stream ended before a terminal event",
 			}),
 		]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -131,13 +131,13 @@ describe("required compaction deterministic fallback", () => {
 			compaction.details,
 			true,
 		);
-		const retainedContext = JSON.stringify(harness.sessionManager.buildSessionContext().messages);
+		const retainedContext = JSON.stringify((await harness.sessionManager.buildSessionContext()).messages);
 		expect(retainedContext.match(/Keep latest request/g)).toHaveLength(1);
 		expect(retainedContext).not.toContain("Old assistant context");
 		expect(harness.registration.getCallLog()).toHaveLength(1);
 	});
 
-	it("keeps a skill-bearing prepared suffix when only retained provider usage is stale", () => {
+	it("keeps a skill-bearing prepared suffix when only retained provider usage is stale", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const preparedBoundaryId = harness.sessionManager.appendMessage({
 			...fauxAssistantMessage("", { timestamp: 4, stopReason: "toolUse" }),
@@ -164,7 +164,7 @@ describe("required compaction deterministic fallback", () => {
 			content: `<skill name="ulw-mutation-test">${"mutation contract ".repeat(300)}</skill>`,
 			timestamp: 6,
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -200,7 +200,7 @@ describe("required compaction deterministic fallback", () => {
 					...(testCase.refusal ? { stopDetails: { type: "refusal" as const } } : {}),
 				}),
 			]);
-			const branchEntries = harness.ctx.sessionManager.getBranch();
+			const branchEntries = await harness.ctx.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 			const controller = new AbortController();
 			if (testCase.aborted) controller.abort();
@@ -239,7 +239,7 @@ describe("required compaction deterministic fallback", () => {
 					errorMessage: "upstream_stream_truncated: Responses stream ended before a terminal event",
 				}),
 			]);
-			const branchEntries = harness.ctx.sessionManager.getBranch();
+			const branchEntries = await harness.ctx.sessionManager.getBranch();
 			const preparation = {
 				...prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!,
 				firstKeptEntryId: branchEntries.at(-1)?.id ?? "",
@@ -280,7 +280,7 @@ describe("required compaction deterministic fallback", () => {
 				errorMessage: "upstream_stream_truncated: Responses stream ended before a terminal event",
 			}),
 		]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = {
 			...prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!,
 			firstKeptEntryId: branchEntries.at(-1)?.id ?? "",
@@ -318,7 +318,7 @@ describe("required compaction deterministic fallback", () => {
 				errorMessage: "upstream_stream_truncated: Responses stream ended before a terminal event",
 			}),
 		]);
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = {
 			...prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!,
 			firstKeptEntryId: branchEntries.at(-1)?.id ?? "",
@@ -339,7 +339,7 @@ describe("required compaction deterministic fallback", () => {
 
 		expect(result).toMatchObject({ cancel: true });
 		expect(result).not.toHaveProperty("compaction");
-		expect(harness.ctx.sessionManager.getBranch()).toEqual(branchEntries);
+		expect(await harness.ctx.sessionManager.getBranch()).toEqual(branchEntries);
 		expect(harness.registration.getCallLog()).toHaveLength(1);
 	});
 
@@ -349,7 +349,7 @@ describe("required compaction deterministic fallback", () => {
 		);
 	});
 
-	it("omits unsafe split-turn payloads without sacrificing the prepared request or safe tail", () => {
+	it("omits unsafe split-turn payloads without sacrificing the prepared request or safe tail", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const preparedBoundaryId = harness.sessionManager.appendMessage({
 			role: "user",
@@ -374,7 +374,7 @@ describe("required compaction deterministic fallback", () => {
 		const safeTailId = harness.sessionManager.appendMessage(
 			fauxAssistantMessage("Work continued safely.", { timestamp: 7 }),
 		);
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = {
 			...prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!,
 			firstKeptEntryId: preparedBoundaryId,
@@ -412,9 +412,9 @@ describe("required compaction deterministic fallback", () => {
 		).toBe("upstream-stream-truncated");
 	});
 
-	it("requires a real suffix and preserves bounded task intent and prior checkpoint text", () => {
+	it("requires a real suffix and preserves bounded task intent and prior checkpoint text", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 		expect(
@@ -466,10 +466,12 @@ describe("required compaction deterministic fallback", () => {
 			result!.details,
 			true,
 		);
-		expect(JSON.stringify(harness.sessionManager.buildSessionContext().messages)).toContain("Keep latest request");
+		expect(JSON.stringify((await harness.sessionManager.buildSessionContext()).messages)).toContain(
+			"Keep latest request",
+		);
 	});
 
-	it("retains a prepared tool result with a well-formed image block", () => {
+	it("retains a prepared tool result with a well-formed image block", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		harness.sessionManager.appendMessage({
 			role: "user",
@@ -497,7 +499,7 @@ describe("required compaction deterministic fallback", () => {
 			isError: false,
 			timestamp: 6,
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS, true);
 		expect(preparation).toBeDefined();
 		const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -522,7 +524,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(diagnostics).toEqual({ candidatesChecked: 1 });
 	});
 
-	it("replaces malformed image results while preserving their tool pairing", () => {
+	it("replaces malformed image results while preserving their tool pairing", async () => {
 		for (const image of [
 			{ type: "image", mimeType: "image/png" },
 			{ type: "image", mimeType: "text/plain", data: "not-an-image" },
@@ -547,7 +549,7 @@ describe("required compaction deterministic fallback", () => {
 				isError: false,
 				timestamp: 6,
 			});
-			const branchEntries = harness.sessionManager.getBranch();
+			const branchEntries = await harness.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS, true);
 			expect(preparation).toBeDefined();
 			const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -573,7 +575,7 @@ describe("required compaction deterministic fallback", () => {
 		}
 	});
 
-	it("omits malformed retained content without replaying it or inventing tool pairs", () => {
+	it("omits malformed retained content without replaying it or inventing tool pairs", async () => {
 		for (const malformedMessage of [
 			{ role: "user", content: [null], timestamp: 4 },
 			{ role: "user", content: [{ type: "text" }], timestamp: 4 },
@@ -607,11 +609,11 @@ describe("required compaction deterministic fallback", () => {
 			{ ...fauxAssistantMessage("", { timestamp: 4 }), content: [{ type: "toolCall" }] },
 		]) {
 			const harness = createBlockingContext({ usageTokens: 9_900 });
-			const validBranch = harness.sessionManager.getBranch();
+			const validBranch = await harness.sessionManager.getBranch();
 			const preparation = prepareCompaction(validBranch, harness.ctx.getCompactionSettings(), true);
 			expect(preparation).toBeDefined();
 			const malformedId = harness.sessionManager.appendMessage(malformedMessage as never);
-			const branchEntries = harness.sessionManager.getBranch();
+			const branchEntries = await harness.sessionManager.getBranch();
 			let result: ReturnType<typeof createRequiredCompactionFallback>;
 
 			expect(() => {
@@ -634,9 +636,9 @@ describe("required compaction deterministic fallback", () => {
 		}
 	});
 
-	it("fails closed on malformed retained message envelopes", () => {
+	it("fails closed on malformed retained message envelopes", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const malformedBoundary = branchEntries.at(-1)!;
 		const malformedBranch = branchEntries.map((entry) =>
@@ -656,7 +658,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(result!).toBeUndefined();
 	});
 
-	it("projects only the prepared and latest meaningful user fallback candidates", () => {
+	it("projects only the prepared and latest meaningful user fallback candidates", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		for (let index = 0; index < 4; index++) {
 			harness.sessionManager.appendMessage({
@@ -665,7 +667,7 @@ describe("required compaction deterministic fallback", () => {
 				timestamp: 4 + index,
 			});
 		}
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		let projectionCount = 0;
 		const observedBranch = new Proxy(branchEntries, {
@@ -692,7 +694,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(projectionCount).toBe(1);
 	});
 
-	it("rejects retained context that clears the configured reserve but not the scaled hard-limit reserve", () => {
+	it("rejects retained context that clears the configured reserve but not the scaled hard-limit reserve", async () => {
 		// given a 1M window where the configured 16384 reserve scales to 40000 for the hard-limit valve
 		const contextWindow = 1_000_000;
 		const harness = createBlockingContext({ usageTokens: 9_900 });
@@ -701,7 +703,7 @@ describe("required compaction deterministic fallback", () => {
 			content: `bulk retained context ${"filler ".repeat(556_000)}`,
 			timestamp: 4,
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const basePreparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const settings = { ...basePreparation.settings, reserveTokens: 16_384 };
 		const preparation = { ...basePreparation, settings, firstKeptEntryId: branchEntries.at(-1)?.id ?? "" };
@@ -733,9 +735,9 @@ describe("required compaction deterministic fallback", () => {
 		expect(result).toBeUndefined();
 	});
 
-	it("accepts the reconstructed retained context exactly at the effective reserve cap and rejects one token below", () => {
+	it("accepts the reconstructed retained context exactly at the effective reserve cap and rejects one token below", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
-		const branchEntries = harness.ctx.sessionManager.getBranch();
+		const branchEntries = await harness.ctx.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const retainedPreparation = { ...preparation, firstKeptEntryId: branchEntries.at(-1)?.id ?? "" };
 		const roomy = createRequiredCompactionFallback(
@@ -774,7 +776,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(below).toBeUndefined();
 	});
 
-	it("retains non-Gemini opaque provider signatures through required fallback", () => {
+	it("retains non-Gemini opaque provider signatures through required fallback", async () => {
 		for (const provider of ["openai", "anthropic"] as const) {
 			const harness = createBlockingContext({ usageTokens: 9_900 });
 			const assistantId = harness.sessionManager.appendMessage({
@@ -789,7 +791,7 @@ describe("required compaction deterministic fallback", () => {
 					},
 				],
 			});
-			const branchEntries = harness.sessionManager.getBranch();
+			const branchEntries = await harness.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 			const result = createRequiredCompactionFallback(
 				{ ...preparation, firstKeptEntryId: assistantId },
@@ -802,7 +804,7 @@ describe("required compaction deterministic fallback", () => {
 		}
 	});
 
-	it("omits malformed non-Google thinking instead of replaying unsigned state", () => {
+	it("omits malformed non-Google thinking instead of replaying unsigned state", async () => {
 		for (const content of [
 			[{ type: "thinking" as const, thinking: "hidden", thinkingSignature: 123 }],
 			[{ type: "thinking" as const, thinking: "hidden", redacted: true }],
@@ -814,7 +816,7 @@ describe("required compaction deterministic fallback", () => {
 				model: "claude-sonnet-4",
 				content: content as never,
 			});
-			const branchEntries = harness.sessionManager.getBranch();
+			const branchEntries = await harness.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 
 			const result = createRequiredCompactionFallback(
@@ -830,7 +832,7 @@ describe("required compaction deterministic fallback", () => {
 		}
 	});
 
-	it("finds a declaring assistant beyond five entries for a long tool chain", () => {
+	it("finds a declaring assistant beyond five entries for a long tool chain", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const assistantId = harness.sessionManager.appendMessage({
 			...fauxAssistantMessage("", { timestamp: 4, stopReason: "toolUse" }),
@@ -854,7 +856,7 @@ describe("required compaction deterministic fallback", () => {
 				timestamp: 5 + index,
 			});
 		}
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const sixthResultId = branchEntries[branchEntries.length - 1].id;
 		const result = createRequiredCompactionFallback(
@@ -868,7 +870,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(result?.details).toMatchObject({ retainedSuffix: "earlier-safe-boundary" });
 	});
 
-	it("rejects incomplete tool calls even when a matching result is retained", () => {
+	it("rejects incomplete tool calls even when a matching result is retained", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const assistantId = harness.sessionManager.appendMessage({
 			...fauxAssistantMessage("", { timestamp: 4, stopReason: "toolUse" }),
@@ -893,7 +895,7 @@ describe("required compaction deterministic fallback", () => {
 			isError: false,
 			timestamp: 5,
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 
 		expect(
@@ -907,7 +909,7 @@ describe("required compaction deterministic fallback", () => {
 		).toBeUndefined();
 	});
 
-	it("keeps fallback candidate scanning linear for a 10,000-entry malformed history", () => {
+	it("keeps fallback candidate scanning linear for a 10,000-entry malformed history", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		for (let index = 0; index < 10_000; index++) {
 			harness.sessionManager.appendMessage({ role: "user", content: `history-${index}`, timestamp: index + 4 });
@@ -918,7 +920,7 @@ describe("required compaction deterministic fallback", () => {
 				stopReason: "stop",
 			}),
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const startedAt = performance.now();
 		const result = createRequiredCompactionFallback(
@@ -935,7 +937,7 @@ describe("required compaction deterministic fallback", () => {
 		expect(elapsedMs).toBeLessThan(10_000);
 	});
 
-	it("rejects a tool call whose only result precedes it", () => {
+	it("rejects a tool call whose only result precedes it", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		harness.sessionManager.appendMessage({
 			role: "toolResult",
@@ -950,7 +952,7 @@ describe("required compaction deterministic fallback", () => {
 				{ type: "toolCall", id: "reversed", name: "read", arguments: {}, thoughtSignature: validSig },
 			]),
 		);
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 
 		expect(
@@ -964,7 +966,7 @@ describe("required compaction deterministic fallback", () => {
 		).toBeUndefined();
 	});
 
-	it("rejects reversed-order incomplete tool calls instead of retaining them", () => {
+	it("rejects reversed-order incomplete tool calls instead of retaining them", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		harness.sessionManager.appendMessage({
 			role: "toolResult",
@@ -986,7 +988,7 @@ describe("required compaction deterministic fallback", () => {
 				},
 			]),
 		);
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 
 		expect(
@@ -1000,7 +1002,7 @@ describe("required compaction deterministic fallback", () => {
 		).toBeUndefined();
 	});
 
-	it("rejects duplicate tool results instead of replaying them", () => {
+	it("rejects duplicate tool results instead of replaying them", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const assistantId = harness.sessionManager.appendMessage({
 			...fauxAssistantMessage("", { timestamp: 4, stopReason: "toolUse" }),
@@ -1018,7 +1020,7 @@ describe("required compaction deterministic fallback", () => {
 				timestamp: 5 + index,
 			});
 		}
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		expect(
 			createRequiredCompactionFallback(
@@ -1031,9 +1033,9 @@ describe("required compaction deterministic fallback", () => {
 		).toBeUndefined();
 	});
 
-	it("normalizes accessor-bearing arguments like persistence but still rejects a missing result", () => {
+	it("normalizes accessor-bearing arguments like persistence but still rejects a missing result", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true)!;
 		const boundary = branchEntries.at(-1)!;
 
@@ -1094,7 +1096,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 5,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -1126,7 +1128,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			true,
 		);
 
-		const messages = harness.sessionManager.buildSessionContext().messages;
+		const messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const googleModel: Model<"google-generative-ai"> = {
 			id: "gemini-3-flash",
 			name: "Gemini 3 Flash",
@@ -1155,7 +1157,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 		}
 	});
 
-	it("Case B: preserves empty signed text and thinking parts without discarding them", () => {
+	it("Case B: preserves empty signed text and thinking parts without discarding them", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const preparedBoundaryId = harness.sessionManager.appendMessage(
 			createGeminiAssistantMessage([
@@ -1187,7 +1189,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 5,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -1203,7 +1205,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 		expect(result?.firstKeptEntryId).toBe(preparedBoundaryId);
 	});
 
-	it("Case C: handles sequential function calling chain without invalid cut", () => {
+	it("Case C: handles sequential function calling chain without invalid cut", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const startId = harness.sessionManager.appendMessage(
 			createGeminiAssistantMessage([
@@ -1247,7 +1249,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 7,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 		expect(preparation).toBeDefined();
 
@@ -1263,7 +1265,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 		expect(result?.firstKeptEntryId).toBe(startId);
 	});
 
-	it("Case D: attempts earlier safe boundary when boundary would cut through tool call chain", () => {
+	it("Case D: attempts earlier safe boundary when boundary would cut through tool call chain", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const assistantId = harness.sessionManager.appendMessage(
 			createGeminiAssistantMessage([
@@ -1290,7 +1292,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 6,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 
 		// If initial boundary was positioned at resultId (cutting tool call),
@@ -1309,7 +1311,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 		expect(result.details.retainedSuffix).toBe("earlier-safe-boundary");
 	});
 
-	it("Case E: omits malformed signed calls and their results together", () => {
+	it("Case E: omits malformed signed calls and their results together", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const badSigId = harness.sessionManager.appendMessage(
 			createGeminiAssistantMessage([
@@ -1331,7 +1333,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 5,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 
 		const result = createRequiredCompactionFallback(
@@ -1348,7 +1350,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 		expect(JSON.stringify(replay)).not.toContain("not!base64!valid!sig");
 	});
 
-	it("Case F: budget exhaustion cleanly rejects without unbounded boundary search", () => {
+	it("Case F: budget exhaustion cleanly rejects without unbounded boundary search", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const preparedBoundaryId = harness.sessionManager.appendMessage(
 			createGeminiAssistantMessage([
@@ -1370,7 +1372,7 @@ describe("deterministic compaction fallback Gemini signed state and recovery cas
 			timestamp: 5,
 		});
 
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 
 		const diagnostics: { rejectionReason?: string; budgetExceeded?: boolean } = {};
@@ -1465,10 +1467,10 @@ describe("deterministic fallback failed-turn normalization", () => {
 		return boundaryId;
 	}
 
-	it("accepts a retained suffix whose only defect is failed and aborted tool-call fragments", () => {
+	it("accepts a retained suffix whose only defect is failed and aborted tool-call fragments", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		const boundaryId = appendFailedFragments(harness);
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const rawHistoryBefore = JSON.stringify(branchEntries);
 		const preparation = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS, true);
 		expect(preparation).toBeDefined();
@@ -1504,7 +1506,7 @@ describe("deterministic fallback failed-turn normalization", () => {
 			result!.details,
 			true,
 		);
-		const projected = convertToLlm(harness.sessionManager.buildSessionContext().messages);
+		const projected = convertToLlm((await harness.sessionManager.buildSessionContext()).messages);
 		const projectedToolCallIds = projected.flatMap((message) =>
 			message.role === "assistant"
 				? message.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))
@@ -1513,17 +1515,19 @@ describe("deterministic fallback failed-turn normalization", () => {
 		expect(projectedToolCallIds).toEqual([]);
 		expect(JSON.stringify(projected)).toContain("please continue");
 		// Raw session history is untouched by the fallback projection.
-		expect(JSON.stringify(harness.sessionManager.getBranch().slice(0, branchEntries.length))).toBe(rawHistoryBefore);
+		expect(JSON.stringify((await harness.sessionManager.getBranch()).slice(0, branchEntries.length))).toBe(
+			rawHistoryBefore,
+		);
 	});
 
-	it("still rejects a genuinely incomplete active tool call", () => {
+	it("still rejects a genuinely incomplete active tool call", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		appendFailedFragments(harness);
 		const activeBoundaryId = harness.sessionManager.appendMessage({
 			...fauxAssistantMessage("", { timestamp: 8, stopReason: "toolUse" }),
 			content: [{ type: "toolCall", id: "active-call", name: "read", arguments: { path: "c.ts" } }],
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS, true);
 		const diagnostics: DeterministicFallbackDiagnostic = {};
 
@@ -1548,7 +1552,7 @@ describe("deterministic fallback failed-turn normalization", () => {
 		});
 	});
 
-	it("replaces a malformed image result retained beside failed fragments", () => {
+	it("replaces a malformed image result retained beside failed fragments", async () => {
 		const harness = createBlockingContext({ usageTokens: 9_900 });
 		appendFailedFragments(harness);
 		const imageBoundaryId = harness.sessionManager.appendMessage({
@@ -1566,7 +1570,7 @@ describe("deterministic fallback failed-turn normalization", () => {
 			isError: false,
 			timestamp: 9,
 		});
-		const branchEntries = harness.sessionManager.getBranch();
+		const branchEntries = await harness.sessionManager.getBranch();
 		const preparation = prepareCompaction(branchEntries, DEFAULT_COMPACTION_SETTINGS, true);
 		const diagnostics: DeterministicFallbackDiagnostic = {};
 

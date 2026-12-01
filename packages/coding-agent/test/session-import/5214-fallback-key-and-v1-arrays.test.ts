@@ -37,7 +37,7 @@ async function fixture() {
 	const loadWithSessionManager = async (path: string) => {
 		const copy = join(root, `sm-${Math.random()}.jsonl`);
 		await copyFile(path, copy);
-		return SessionManager.open(copy, root).getEntries() as unknown as StoreValue[];
+		return (await SessionManager.open(copy, root).getEntries()) as unknown as StoreValue[];
 	};
 	return { importer, put, loadWithSessionManager };
 }

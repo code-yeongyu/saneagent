@@ -14,14 +14,17 @@ import { ConnectError } from "./errors.ts";
 import { legacyMcpFormEligible } from "./elicitation.ts";
 import { isModernMcpClient, legacyMcpFormsAdvertised } from "./modern/request.ts";
 import type { McpLogger } from "./log.ts";
-import { subscribeMcpServerLogging } from "./logging.ts";
+import { McpEraMemory } from "./modern/era-memory.ts";
+import { requestMcpServerLogLevel, subscribeMcpServerLogging } from "./logging.ts";
 import { isMcpNeedsAuthError } from "./needs-auth.ts";
 import { subscribeMcpListChanged } from "./notifications.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
-import { subscribeMcpResourceUpdated } from "./resources.ts";
+import { trackMcpResourceInterest } from "./resources.ts";
+import { isMcpSdkReconnectExhausted } from "./sdk.lazy.ts";
 import {
 	connectMcpTransport,
 	createMcpTransport,
+	type McpShutdownMode,
 	type McpTransportConnection,
 	shutdownMcpTransport,
 } from "./transport.ts";
@@ -58,6 +61,9 @@ export class ServerConnection {
 	#renegotiatingForms: Promise<Client> | undefined;
 	#stopFormReadiness: (() => void) | undefined;
 	#lastError: Error | undefined;
+	/** Outlives renew(): later connects skip the era probe while it holds (D-36). */
+	readonly #era = new McpEraMemory();
+	#skippedTools: ReadonlyMap<string, string> = new Map();
 	readonly #stateListeners = new Set<ServerConnectionListener<ServerConnectionStateChangedEvent>>();
 	readonly #toolsListeners = new Set<ServerConnectionListener<ServerConnectionToolsChangedEvent>>();
 	readonly #shutdownConnections = new Map<McpTransportConnection, Promise<void>>();
@@ -90,6 +96,33 @@ export class ServerConnection {
 	}
 	get lastError(): Error | undefined {
 		return this.#lastError;
+	}
+	/** Tools left out of the latest catalog because their schema cannot be offered, by name, with the error code. */
+	get skippedTools(): ReadonlyMap<string, string> {
+		return this.#skippedTools;
+	}
+
+	/** Replace the skipped-tool record; each newly skipped tool is reported once through the server log. */
+	reportSkippedTools(skipped: ReadonlyMap<string, { code: string; message: string }>): void {
+		const previous = this.#skippedTools;
+		this.#skippedTools = new Map();
+		for (const [name, problem] of skipped) this.#recordSkippedTool(name, problem, previous);
+	}
+
+	/** Add one tool whose schema failed when first used (a cached catalog compiles lazily); reported once. */
+	reportSkippedTool(name: string, problem: { code: string; message: string }): void {
+		this.#recordSkippedTool(name, problem, this.#skippedTools);
+	}
+
+	#recordSkippedTool(
+		name: string,
+		problem: { code: string; message: string },
+		known: ReadonlyMap<string, string>,
+	): void {
+		if (known.get(name) !== problem.code) {
+			this.#logger.warn(`tool ${JSON.stringify(name)} skipped: ${problem.code}: ${problem.message}`);
+		}
+		this.#skippedTools = new Map([...this.#skippedTools, [name, problem.code]]);
 	}
 	get generation(): number {
 		return this.#generation;
@@ -243,7 +276,7 @@ export class ServerConnection {
 		return this.#disposeOwnedConnections();
 	}
 
-	async dispose(): Promise<void> {
+	async dispose(mode: McpShutdownMode = "graceful"): Promise<void> {
 		this.#stopFormReadiness?.();
 		this.#stopFormReadiness = undefined;
 		this.#requestLifetime.abort();
@@ -251,7 +284,7 @@ export class ServerConnection {
 		this.#generation++;
 		this.#pendingConnect = undefined;
 		this.#setState("disabled");
-		await this.#disposeOwnedConnections();
+		await this.#disposeOwnedConnections(mode);
 	}
 
 	markDegraded(error: Error): void {
@@ -319,6 +352,7 @@ export class ServerConnection {
 						},
 			elicitationUiProvider: this.#elicitationUiProvider,
 			elicitationEnabled: this.#elicitationEnabled,
+			eraMemory: this.#era,
 			logger: this.#logger,
 			resolveConfig: this.#resolveConfig,
 			serverName: this.serverName,
@@ -391,12 +425,21 @@ export class ServerConnection {
 		// Subscribe to list_changed on the fresh client (even if the server never
 		// declared the capability) so dynamic catalog updates reach the service.
 		subscribeMcpListChanged(connection.client, () => this.markToolsChanged());
-		// Resource updates ride the same refresh path: the service re-collects the
-		// catalog (tools AND resources) on tools-changed.
-		subscribeMcpResourceUpdated(connection.client, () => this.markToolsChanged());
+		// Resource updates mark a read resource changed; they are not list changes (D-46).
+		trackMcpResourceInterest(this, connection.client, this.#logger);
 		// Server logging notifications (todo 42): RFC-5424 → the per-server
 		// logger, filtered by config.logLevel, burst-capped.
 		subscribeMcpServerLogging(connection.client, { logLevel: this.#config.logLevel, logger: this.#logger });
+		await requestMcpServerLogLevel(connection.client, {
+			logLevel: this.#config.logLevel,
+			logger: this.#logger,
+			timeoutMs: this.#config.requestTimeoutMs,
+		});
+		// A dispose or renew during the level request supersedes this attempt; its own shutdown owns the transport.
+		if (generation !== this.#generation || this.state === "disabled") {
+			throw this.#connectError(`MCP server ${this.serverName} connect was superseded`, "connect", true);
+		}
+		this.#watchStreamExhaustion(connection, generation);
 		// Readiness can change while initialize is in flight; never publish that stale negotiation as connected.
 		if (this.#legacyFormsChanged(connection.client)) return this.renew();
 		this.#setState("connected");
@@ -404,7 +447,27 @@ export class ServerConnection {
 		return connection.client;
 	}
 
-	async #disposeOwnedConnections(): Promise<void> {
+	// Once the SDK stops reopening the server-to-client stream, notifications stop arriving while requests still
+	// work; degrading hands the connection to the reconnect path, whose fresh transport reopens the stream.
+	#watchStreamExhaustion(connection: McpTransportConnection, generation: number): void {
+		const client = connection.client;
+		const previous = client.onerror;
+		client.onerror = (error) => {
+			previous?.(error);
+			if (!isMcpSdkReconnectExhausted(error)) return;
+			if (connection !== this.#connection || generation !== this.#generation || this.#state !== "connected") return;
+			this.markDegraded(
+				this.#connectError(
+					`MCP server ${this.serverName} stopped reopening its notification stream; reconnecting`,
+					"stream",
+					true,
+					error,
+				),
+			);
+		};
+	}
+
+	async #disposeOwnedConnections(mode: McpShutdownMode = "graceful"): Promise<void> {
 		const connections = new Set<McpTransportConnection>();
 		const connection = this.#connection;
 		this.#connection = undefined;
@@ -412,17 +475,17 @@ export class ServerConnection {
 		const pendingConnection = this.#pendingConnection;
 		this.#pendingConnection = undefined;
 		if (pendingConnection !== undefined) connections.add(pendingConnection);
-		await Promise.all([...connections].map((item) => this.#shutdown(item)));
+		await Promise.all([...connections].map((item) => this.#shutdown(item, mode)));
 	}
 
-	async #shutdown(connection: McpTransportConnection): Promise<void> {
+	async #shutdown(connection: McpTransportConnection, mode: McpShutdownMode = "graceful"): Promise<void> {
 		const pending = this.#shutdownConnections.get(connection);
 		if (pending !== undefined) {
 			await pending;
 			return;
 		}
 		const shutdown = (async () => {
-			await shutdownMcpTransport(connection);
+			await shutdownMcpTransport(connection, { mode });
 		})();
 		this.#shutdownConnections.set(connection, shutdown);
 		try {

@@ -24,7 +24,11 @@ import {
 import { GOAL_CONTINUATION_SCHEDULED_EVENT, MonitorAwareGoalContinuation } from "./monitor-continuation.ts";
 import { reengageGoalAfterReload } from "./reload-reengagement.ts";
 import { registerGoalFireNowRequest } from "./rpc-wait-surface.ts";
-import { queueGoalContinuation, readTrailingGoalContinuations } from "./session-start-continuation.ts";
+import {
+	queueGoalContinuation,
+	readTrailingGoalContinuations,
+	readTrailingProviderFailure,
+} from "./session-start-continuation.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 import { interruptedRunHeld, markStopPaused, markStopResumed, pausedByStop, stopHoldLive } from "./stop-pause.ts";
 import { accountGoalUsage, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
@@ -172,10 +176,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					...(lastTodoOutcome === undefined ? {} : { todoOutcome: lastTodoOutcome }),
 					...(end
 						? {
-								input: collectTurnEndLivenessInput(ctx, end, {
+								input: await collectTurnEndLivenessInput(ctx, end, {
 									goal,
 									todoOutcome: lastTodoOutcome,
-									deadlineStop: deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined,
+									deadlineStop:
+										deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined,
 									continuationPending,
 									monitor: monitorContinuation,
 								}),
@@ -216,7 +221,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		if (await pauseGoalWithHeldSession(ctx)) return;
 		// A goal a live Stop paused (a crashed run included) resumes with the session once the Stop is released, so the
 		// resume prompt would only restart its counter under the hold.
-		if (goal?.status === "paused" && stopHoldLive(ctx) && pausedByStop(ctx, goal.id)) return;
+		if (goal?.status === "paused" && stopHoldLive(ctx) && (await pausedByStop(ctx, goal.id))) return;
 		// Opening the session earns one reminder; renders and extension reloads do not.
 		// Stale stops retain active status, unlike user-paused or blocking stops.
 		if (
@@ -238,14 +243,14 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				ctx,
 				goal,
 				monitor: monitorContinuation,
-				readTrailingContinuations: () => readTrailingGoalContinuations(ctx.sessionManager.getBranch()),
+				readTrailingContinuations: async () => readTrailingGoalContinuations(await ctx.sessionManager.getBranch()),
 				queueContinuation: (limitWait) => queueGoalContinuationForCurrentSession(pi, ctx, goal, limitWait),
 			});
 		} else if (goal) {
 			// Migration-lite admission: a resumed session carrying a trailing flood of
 			// historical continuations must not reignite on load. Skip the auto-queue,
 			// leave the goal active (no status rewrite), and tell the user how to resume.
-			const trailing = readTrailingGoalContinuations(ctx.sessionManager.getBranch());
+			const trailing = readTrailingGoalContinuations(await ctx.sessionManager.getBranch());
 			// A session a host restart interrupted is not a cold resume (senpi#7020): its streak goes on.
 			if (trailing.counted >= GOAL_CONTINUATION_CAP && event.continued !== true) {
 				// The load-time flood suppression parks the goal without rewriting its
@@ -259,7 +264,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					"info",
 				);
 			} else {
-				await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
+				// A run that ended on a provider error was waiting out its retry backoff, not cut by the restart: resume that
+				// wait, so the restart neither asks the provider again at once nor wakes every such session together (senpi#7449).
+				// Held engine turns ask nothing anyway; they keep the held wake the queue path records (senpi#3853).
+				const providerFailure =
+					(event.reason === "startup" || event.reason === "resume") && ctx.engineTurnsHeld?.() !== true
+						? readTrailingProviderFailure(await ctx.sessionManager.getBranch())
+						: undefined;
+				if (providerFailure !== undefined) {
+					monitorContinuation.resumeProviderRetryAfterRestart(ctx, goal, providerFailure);
+				} else {
+					await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
+				}
 			}
 		}
 	});
@@ -356,7 +372,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		agentTurnInProgress = false;
 		blockedThisTurnGoalId = null;
 		completedThisTurnGoalId = null;
-		if (goal?.status === "paused" && !stopHoldLive(ctx) && pausedByStop(ctx, goal.id)) {
+		if (goal?.status === "paused" && !stopHoldLive(ctx) && (await pausedByStop(ctx, goal.id))) {
 			markStopResumed(pi, goal.id);
 			goal = await updateGoal(goalStoreRef(ctx), { status: "active" }, "user");
 		}
@@ -378,10 +394,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			goal = continuationGoal;
 			syncContinuationGoal(ctx, goal);
 		}
-		const deadlineStop = deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined;
+		const deadlineStop = deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined;
 		const todoOutcome = deadlineStop
 			? undefined
-			: todoOwedBackstop.afterAgentEnd({
+			: await todoOwedBackstop.afterAgentEnd({
 					ctx,
 					event,
 					goal,
@@ -391,7 +407,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				});
 		lastAgentEnd = event;
 		lastTodoOutcome = todoOutcome;
-		reportTurnEndLiveness(pi, ctx, event, {
+		await reportTurnEndLiveness(pi, ctx, event, {
 			goal,
 			todoOutcome,
 			deadlineStop,
@@ -505,7 +521,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	async function resumeGoalWithReleasedSession(ctx: ExtensionContext): Promise<void> {
 		if (stopHoldLive(ctx)) return;
 		const goal = await readGoal(goalStoreRef(ctx));
-		if (goal?.status !== "paused" || !pausedByStop(ctx, goal.id)) return;
+		if (goal?.status !== "paused" || !(await pausedByStop(ctx, goal.id))) return;
 		markStopResumed(pi, goal.id);
 		const resumed = await updateGoal(goalStoreRef(ctx), { status: "active" }, "user");
 		beginAgentGoalAccounting(resumed);

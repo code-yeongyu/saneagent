@@ -116,7 +116,6 @@ function bindNotifiers(pi: ExtensionAPI, state: TerminalExtensionState): void {
 		getMode: () => state.settings.notify,
 		loopRemote,
 		getSettings: () => state.settings.monitor,
-		pauseMonitors: (ids) => state.bundle?.monitors.pause(ids) ?? [],
 		wakesPerHour: (id) => {
 			const pacing = state.bundle?.monitors.wakePacing(id);
 			return pacing === undefined ? undefined : (pacing.wakesPerHour ?? state.settings.monitor.wakesPerHour);

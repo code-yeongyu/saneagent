@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { reservationFile } from "../../src/modes/rpc/host-reservations.ts";
 import { canonicalSessionPath } from "../../src/modes/rpc/session-path-key.ts";
+import { outsideThisMachine } from "../../src/modes/rpc/session-path-on-this-machine.ts";
 import { startFakeModelServer } from "../helpers/rpc-fake-model.ts";
 import { MOCK_MODEL, MOCK_PROVIDER, writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
 import type { RecordValue } from "../helpers/rpc-jsonl-peer.ts";
@@ -46,7 +47,7 @@ describe("RPC Unix-socket multi-connection host", () => {
 			// connection held, otherwise the path stays reserved by a runtime whose
 			// client is gone and every later resume of it is wrong.
 			const paths = createHostDaemonPaths({ socket: qa.socketPath, agentDir: qa.agentDir });
-			const claim = reservationFile(paths.reservationsDir, canonicalSessionPath(sessionPath));
+			const claim = reservationFile(paths.reservationsDir, canonicalSessionPath(sessionPath, outsideThisMachine));
 			expect(existsSync(claim)).toBe(true);
 			const released = (async () => {
 				for await (const event of watch(dirname(claim), { signal: AbortSignal.timeout(15_000) })) {

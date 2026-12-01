@@ -186,7 +186,7 @@ async function readOnlyWriteTurn(
 				const original = SessionManager.open(reopenFrom);
 				const leafId = original.getLeafId();
 				if (!leafId) throw new Error("first session has no entries to fork");
-				reopenFrom = original.createBranchedSession(leafId);
+				reopenFrom = await original.createBranchedSession(leafId);
 				fork = { parent: refusalsIn(first.sessionFile).headerId, file: reopenFrom };
 			}
 		}

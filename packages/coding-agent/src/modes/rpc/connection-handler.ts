@@ -1,4 +1,5 @@
 import { projectCwdMismatch } from "./project-expected-cwd.ts";
+import { AnswererPresence } from "./answerer-presence.ts";
 import {
 	isHostOwnedToolRuntimeCapability,
 	type ToolRuntimeKind,
@@ -6,6 +7,7 @@ import {
 } from "../../cli/tool-runtime.ts";
 import { messagePathProjectRoot, resolveMessagePath } from "../../core/message-path-resolution.ts";
 import { startOpenTimer } from "../../core/open-timing.ts";
+import { SessionDisposedError } from "../../core/session-read-errors.ts";
 import { admitExternalMessage } from "./admit-external-message-command.ts";
 import { apiKeyLoginCredential } from "./api-key-login-credential.ts";
 import { verifyApiKeyRegionBaseUrl } from "./verify-api-key-region.ts";
@@ -43,6 +45,9 @@ import { ContinueFromLeafError } from "../../core/continue-from-leaf.ts";
 import { listCredentialAccounts, orderCredentialAccounts } from "../../core/credential-account-order.ts";
 import { CredentialAccountNotFoundError, resetCredentialAccount } from "../../core/credential-account-reset.ts";
 import { pinCredentialAccount, removeCredentialAccount, selectedOAuthAccount } from "../../core/credential-accounts.ts";
+import { CredentialAccountRemoveError } from "../../core/credential-account-remove-error.ts";
+import { LinkedSignInError } from "../../core/linked-sign-in.ts";
+import { nextAccountAfterRemoval } from "./account-remove-next.ts";
 import { AssistantEditError, SessionStreamingError } from "../../core/edited-assistant-message.ts";
 import { UserEditError } from "../../core/edited-user-message.ts";
 import {
@@ -72,7 +77,7 @@ import type {
 	ExtensionWidgetOptions,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
-import { ExtensionRpcRequestNotFoundError } from "../../core/extensions/runner.ts";
+import { ExtensionRpcRequestNotFoundError, ObservableReadError } from "../../core/extensions/runner.ts";
 import { attachMcpGrantPresentation } from "../../core/mcp-grant-presentations.ts";
 import { describeUsageLimitEntry, describeUsageLimitMessage } from "../../core/retry-fallback/usage-limit.ts";
 import { setSessionArchived } from "../../core/session-archived.ts";
@@ -81,7 +86,13 @@ import { carryRecovery } from "../../core/session-recovery-identity.ts";
 import { subscriptionLimits } from "../../core/subscription-limits/limit-store.ts";
 import { storedKeyHint, verifyApiKey } from "../../core/verify-api-key.ts";
 import { type Theme, theme } from "../interactive/theme/theme.ts";
-import { automaticInputWouldBeHeld, holdAutomaticInput } from "./automatic-input-gate.ts";
+import {
+	automaticInputWouldBeHeld,
+	holdAutomaticInput,
+	ORIGIN_NOT_PERMITTED,
+	ORIGIN_NOT_PERMITTED_CODE,
+	personInput,
+} from "./automatic-input-gate.ts";
 import { DURABLE_CLIENT_MESSAGE_ID_CAPABILITY } from "./client-admission-record.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { admitInputChain } from "./chain-admission.ts";
@@ -96,6 +107,7 @@ import { runInRecordScope } from "../../core/turn-origin.ts";
 import { recordTurnOrigin } from "./delegated-drive-origin.ts";
 import { ConnectionRoles, DELEGATION_INCARNATION_STALE, roleConnection } from "./connection-roles.ts";
 import {
+	ABORT_KEEP_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
 	AUTO_TITLE_SESSIONS_CAPABILITY,
@@ -107,12 +119,14 @@ import {
 	ENTRIES_TAIL_CAPABILITY,
 	INTERACTIVE_USER_CAPABILITY,
 	MEDIA_PLACEHOLDERS_CAPABILITY,
+	PERSON_INPUTS_CAPABILITY,
 	PROVIDER_ACCOUNT_TEST_CAPABILITY,
 	QUESTION_CAPABILITY,
 	QUEUED_MESSAGE_REVISION_CAPABILITY,
 	RESUME_SESSION_CAPABILITY,
 	RETRY_FALLBACK_COMMAND_CAPABILITY,
 	SESSION_HELD_CAPABILITY,
+	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	TASK_PARENT_CAPABILITY,
 } from "./custom-capability.ts";
@@ -149,6 +163,7 @@ import { getProjectMcpServers, setProjectMcpServers } from "./project-mcp-comman
 import { readProjectSkillFile, writeProjectSkillFile } from "./project-skill-commands.ts";
 import { readUserSkillFile, writeUserSkillFile } from "./user-skill-commands.ts";
 import { protocolIdentity } from "./protocol-identity.ts";
+import { loadedSurfacesFingerprint } from "./loaded-surfaces-fingerprint.ts";
 import { buildRpcCommandsForSession, createCommandsChangedEvent, rpcCommandListDigest } from "./rpc-command-surface.ts";
 import {
 	rpcCommandPayloadError,
@@ -188,6 +203,7 @@ import { runPauseForRun, runResumeForRun } from "./run-hold-commands.ts";
 import { interruptRunningTurn } from "./session-control-actions-data.ts";
 import { SessionExtensionUiRequests, sessionDialogRequests } from "./session-extension-ui-requests.ts";
 import { subscribeSessionRecords } from "./session-record-stream.ts";
+import { RPC_ERROR_TOOLS_DISABLED, sessionToolsDisabled } from "./session-tools-disabled.ts";
 import { subscribeStructuredSessionRecords } from "./structured-session-records.ts";
 import { RpcSessionRelocation } from "./session-relocation.ts";
 import {
@@ -280,6 +296,13 @@ export interface RpcConnectionHandler {
 	readonly ready: Promise<void>;
 	/** Complete a prebuilt binding with the capabilities its opener supplied. */
 	setClientCapabilities(capabilities: readonly string[]): void;
+	/** senpi#7572: whether one of the run's designated answerers is attached (`answerer-presence.ts`). */
+	setAnswererPresence(present: boolean): void;
+	/**
+	 * The bound session became durable without a rebind (a parked session's claim gives it its file): record its
+	 * identity now, as the outgoing one a later replacement announces.
+	 */
+	sessionPersisted(): void;
 	/** Feed one inbound JSONL line (command or extension_ui_response). */
 	handleInputLine(line: string): Promise<void>;
 	/**
@@ -362,23 +385,6 @@ function loadedMcpServers(snapshot: McpWireStatusSnapshot): RpcLoadedMcpServer[]
  */
 const MCP_STARTUP_PENDING_DIGEST = "mcp-startup-pending";
 
-function loadedSurfacesFingerprint(
-	session: AgentSession,
-	extensions: readonly RpcLoadedExtension[],
-	mcpServers: readonly RpcLoadedMcpServer[],
-): string {
-	return JSON.stringify({
-		skills: session.resourceLoader.getSkills().skills.map((skill) => ({
-			name: skill.name,
-			path: skill.filePath,
-			sourceInfo: skill.sourceInfo,
-			enabled: !skill.disableModelInvocation,
-		})),
-		extensions,
-		mcpServers,
-	});
-}
-
 /**
  * Locate one media block inside a tool result by `(toolCallId, contentIndex)`.
  *
@@ -388,11 +394,11 @@ function loadedSurfacesFingerprint(
  * lands on an actual image block, so a text block or an out-of-range index is
  * reported as `media_not_found` rather than as a differently-shaped success.
  */
-function findToolResultMedia(
+async function findToolResultMedia(
 	session: AgentSession,
 	toolCallId: string,
 	contentIndex: number,
-): ImageContent | undefined {
+): Promise<ImageContent | undefined> {
 	const fromContent = (content: unknown): ImageContent | undefined => {
 		if (!Array.isArray(content)) return undefined;
 		const block = content[contentIndex] as ImageContent | undefined;
@@ -403,7 +409,7 @@ function findToolResultMedia(
 		return candidate?.role === "toolResult" && candidate.toolCallId === toolCallId;
 	};
 
-	for (const entry of session.sessionManager.getEntries()) {
+	for await (const entry of session.sessionManager.entries()) {
 		if (entry.type !== "message") continue;
 		if (!matches(entry.message)) continue;
 		const found = fromContent(entry.message.content);
@@ -448,6 +454,8 @@ export function createRpcConnectionHandler(
 	// already learns the new identity from its command response.
 	let replacementIssuedHere = false;
 	let session = runtimeHost.session;
+	/** The bound session's identity, recorded when it was bound: what a replacement announces as the outgoing one. */
+	let boundIdentity: { readonly sessionId: string; readonly sessionFile: string | undefined } | undefined;
 	const rpcOwners = new ExtensionOwnerLifetime(
 		options.sessionId === undefined,
 		options.rpcOwner,
@@ -605,6 +613,20 @@ export function createRpcConnectionHandler(
 		};
 	};
 
+	// `keepQueued` keeps the queue for the next turn: a Stop holds that turn and `clearQueue` empties the queue.
+	const keepQueuedConflict = (
+		id: string | undefined,
+		command: "abort" | "interrupt",
+		reason: "intent_stop" | "clear_queue",
+	): RpcResponse =>
+		error(
+			id,
+			command,
+			`keep_queued_conflict: keepQueued cannot be combined with ${reason === "intent_stop" ? 'intent "stop"' : "clearQueue"}`,
+			"keep_queued_conflict",
+			{ reason },
+		);
+
 	// Pending extension UI requests waiting for response
 	const uiRequestChanged = (change?: UiRequestChange): void => {
 		session.refreshLifecycle();
@@ -620,6 +642,10 @@ export function createRpcConnectionHandler(
 		() => options.clientInfo?.connectionId(),
 		raiserOrigin,
 	);
+	const answererPresence = new AnswererPresence(() => {
+		questions.cancelAll();
+		pendingExtensionRequests.cancelAll();
+	});
 	let secretHandshake = false;
 	const secretOwners = new Map<string, { connection: string | undefined; cancel?: () => void }>();
 	const secretCapable = (connection: string | undefined): boolean =>
@@ -730,7 +756,10 @@ export function createRpcConnectionHandler(
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
 	const createExtensionUIContext = (): ExtensionUIContext => ({
-		capabilities: { secretInput: true },
+		get capabilities() {
+			const answerer = answererPresence.answerer();
+			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
 				? questions.ask(request, opts)
@@ -1046,8 +1075,12 @@ export function createRpcConnectionHandler(
 		unsubscribeSecurityNotices?.();
 		unsubscribeLoadedSurfaces?.();
 		unsubscribeExtensionEvents?.();
-		const replacedSession = session !== runtimeHost.session;
+		// The outgoing identity is the one recorded at its bind, not read now: an in-memory fork reuses the outgoing
+		// session's manager and starts the new session in it before this rebind, so the outgoing AgentSession
+		// already reads the replacement's id and file here.
+		const replaced = session !== runtimeHost.session ? boundIdentity : undefined;
 		session = runtimeHost.session;
+		boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };
 		const hostedSecurity = options.bindSecurityPresentation?.(session, {
 			...createExtensionUIContext(),
 			select: selectGrantDialog,
@@ -1092,7 +1125,7 @@ export function createRpcConnectionHandler(
 						}),
 					});
 		session.setRelocationHost?.(relocation);
-		if (replacedSession) {
+		if (replaced) {
 			lastAbortSource = undefined;
 			if (routingSessionId !== undefined || !replacementIssuedHere) {
 				// A replacement can be driven by ANY attached client, so every connection must be
@@ -1101,6 +1134,8 @@ export function createRpcConnectionHandler(
 				// the window the refresh takes.
 				outputEvent({
 					type: "session_replaced",
+					replacedSessionId: replaced.sessionId,
+					replacedSessionFile: replaced.sessionFile,
 					durableSessionId: session.sessionId,
 					sessionFile: session.sessionFile,
 					cwd: session.sessionManager.getCwd(),
@@ -1208,9 +1243,14 @@ export function createRpcConnectionHandler(
 				await waitForRpcBackpressure();
 			});
 		}
-		// Seals what a previous load left nonterminal before any command can read or replay it.
-		EffectLedger.forSession(session);
+		// Seals what a previous load left nonterminal; every command that reads or replays a receipt awaits its `ready`.
+		const ledger = EffectLedger.forSession(session);
 		if (deferRefresh) {
+			// A replacement completes in this step, as before its seal read became async (senpi#3968): awaiting the read
+			// here let the new session's startup records reach the client before the replacement's own answer.
+			void ledger.ready.catch((cause: unknown) => {
+				if (!(cause instanceof SessionDisposedError)) outputEvent({ type: "rpc_error", error: String(cause) });
+			});
 			// The subscription is already installed on the replaced session above, so
 			// the deferred refresh only needs its failure reported. Re-installing here
 			// would replay the settings-source selection a second time.
@@ -1222,6 +1262,7 @@ export function createRpcConnectionHandler(
 			);
 			return;
 		}
+		await ledger.ready;
 		const timer = startOpenTimer("rebind");
 		await refresh;
 		timer.mark("bind_extensions");
@@ -1398,6 +1439,7 @@ export function createRpcConnectionHandler(
 								EFFECT_LEDGER_CAPABILITY,
 								STEER_WHEN_IDLE_CAPABILITY,
 								CONTINUE_FROM_LEAF_CAPABILITY,
+								ABORT_KEEP_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
 								PROVIDER_ACCOUNT_TEST_CAPABILITY,
@@ -1407,6 +1449,8 @@ export function createRpcConnectionHandler(
 								USER_ACTIVITY_CAPABILITY,
 								SESSION_MODEL_SCOPE_CAPABILITY,
 								RESUME_SESSION_CAPABILITY,
+								STREAM_START_TIMEOUT_STATE_CAPABILITY,
+								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
 								...(options.retryFallbackCommand ? [RETRY_FALLBACK_COMMAND_CAPABILITY] : []),
@@ -1434,24 +1478,26 @@ export function createRpcConnectionHandler(
 			// =================================================================
 
 			case "prompt": {
+				const person = personInput(command.origin, hasRole);
+				if (person === undefined) return error(id, "prompt", ORIGIN_NOT_PERMITTED, ORIGIN_NOT_PERMITTED_CODE);
 				// senpi#6922: a prompt decided at one leaf never runs from another; nothing is appended or sent.
-				const leafRefusal = refusePromptAtMovedLeaf(
-					session,
-					command,
-					automaticInputWouldBeHeld(session, hasRole(INTERACTIVE_USER_CAPABILITY)),
-				);
+				// Without a named leaf there is nothing to read, and the prompt is admitted with no turn of the loop between.
+				const leafRefusal =
+					command.expectedLeafId === undefined
+						? undefined
+						: await refusePromptAtMovedLeaf(session, command, automaticInputWouldBeHeld(session, person));
 				if (leafRefusal !== undefined) return error(id, "prompt", leafRefusal.message, leafRefusal.errorCode);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")
 					return error(id, "prompt", chain.refusal.message, chain.refusal.errorCode, chain.refusal.errorData);
-				if (holdAutomaticInput(session, command, hasRole(INTERACTIVE_USER_CAPABILITY)))
+				if (holdAutomaticInput(session, command, person))
 					return success(id, "prompt", { disposition: "handled", heldAsNotice: true });
 				turnRequested = true;
 				const admission = handleClientInput(
 					session,
 					command,
 					{ output, promptCalls },
-					{ interactiveUser: hasRole(INTERACTIVE_USER_CAPABILITY), connectionOrigin: turnOrigin() },
+					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				promptCalls.add(admission);
 				void admission.finally(() => promptCalls.delete(admission));
@@ -1465,12 +1511,12 @@ export function createRpcConnectionHandler(
 						? { role: "user" as const, content, timestamp: Date.now() }
 						: { role: "user" as const, content, timestamp: Date.now() };
 				session.sessionManager.appendMessage(message);
-				session.agent.state.messages = session.sessionManager.buildSessionContext().messages;
+				session.agent.state.messages = (await session.sessionManager.buildSessionContext()).messages;
 				return success(id, "append_user_message");
 			}
 
 			case "append_session_entry": {
-				session.appendSessionEntry(command.entry);
+				await session.appendSessionEntry(command.entry);
 				return success(id, "append_session_entry");
 			}
 
@@ -1527,22 +1573,26 @@ export function createRpcConnectionHandler(
 
 			case "steer":
 			case "follow_up": {
+				const person = personInput(command.origin, hasRole);
+				if (person === undefined) return error(id, command.type, ORIGIN_NOT_PERMITTED, ORIGIN_NOT_PERMITTED_CODE);
 				const chain = admitInputChain(command.chainCount, session.settingsManager);
 				if (chain.kind === "refused")
 					return error(id, command.type, chain.refusal.message, chain.refusal.errorCode, chain.refusal.errorData);
-				if (holdAutomaticInput(session, command, hasRole(INTERACTIVE_USER_CAPABILITY)))
+				if (holdAutomaticInput(session, command, person))
 					return success(id, command.type, { disposition: "handled", heldAsNotice: true });
 				turnRequested = true;
 				await handleClientInput(
 					session,
 					command,
 					{ output, promptCalls },
-					{ interactiveUser: hasRole(INTERACTIVE_USER_CAPABILITY), connectionOrigin: turnOrigin() },
+					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				return undefined;
 			}
 
 			case "abort":
+				if (command.keepQueued === true && (command.intent === "stop" || command.clearQueue === true))
+					return keepQueuedConflict(id, "abort", command.intent === "stop" ? "intent_stop" : "clear_queue");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1551,13 +1601,18 @@ export function createRpcConnectionHandler(
 					);
 				secretInputs.cancelAll();
 				return runAbort(effectContext(), command, () =>
-					(command.intent === "stop" ? session.stop() : session.abort()).catch((cause: unknown) => {
+					(command.intent === "stop"
+						? session.stop()
+						: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
+					).catch((cause: unknown) => {
 						// Report quiesce failures out of band; the answer never waits on them.
 						outputEvent({ type: "rpc_error", error: String(cause) });
 					}),
 				);
 
 			case "interrupt":
+				if (command.keepQueued === true && command.intent === "stop")
+					return keepQueuedConflict(id, "interrupt", "intent_stop");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1586,7 +1641,7 @@ export function createRpcConnectionHandler(
 						command.turnId,
 						() => {
 							ClientAdmissions.forSession(session).noteAbort(effectContext().by);
-							return session.abort();
+							return session.abort(command.keepQueued === true ? { keepQueued: true } : undefined);
 						},
 						command.background,
 					),
@@ -1681,7 +1736,7 @@ export function createRpcConnectionHandler(
 					connectionOrigin: connectionOrigin(),
 					turnOrigin: turnOrigin(),
 				};
-				const answer = admitExternalMessage(session, command, peer);
+				const answer = await admitExternalMessage(session, command, peer);
 				if (!answer.ok) {
 					const { refusal } = answer;
 					return error(
@@ -1740,7 +1795,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_snapshot": {
-				const snapshot = getSnapshot(session, command, {
+				const snapshot = await getSnapshot(session, command, {
 					lastAbortSource,
 					enqueue: (markerId) => {
 						if (routingSessionId !== undefined) output({ type: "snapshot_marker", markerId });
@@ -1997,6 +2052,13 @@ export function createRpcConnectionHandler(
 				return success(id, "set_label");
 
 			case "bash": {
+				if (sessionToolsDisabled(runtimeHost.launchProfile))
+					return error(
+						id,
+						"bash",
+						`${RPC_ERROR_TOOLS_DISABLED}: this session was opened with no tools`,
+						RPC_ERROR_TOOLS_DISABLED,
+					);
 				if (routingSessionId !== undefined) outputEvent({ type: "bash_start" });
 				try {
 					const eventResult = await session.extensionRunner.emitUserBash({
@@ -2038,7 +2100,7 @@ export function createRpcConnectionHandler(
 			// =================================================================
 
 			case "get_session_stats": {
-				const stats = session.getSessionStats();
+				const stats = await session.getSessionStats();
 				return success(id, "get_session_stats", stats);
 			}
 
@@ -2064,7 +2126,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "export_jsonl": {
-				return success(id, "export_jsonl", { path: session.exportToJsonl(command.outputPath) });
+				return success(id, "export_jsonl", { path: await session.exportToJsonl(command.outputPath) });
 			}
 
 			case "switch_session": {
@@ -2106,7 +2168,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited assistant entry was not persisted");
 					}
@@ -2149,7 +2211,7 @@ export function createRpcConnectionHandler(
 							...(result.aborted ? { aborted: true } : {}),
 						});
 					}
-					const entry = result.entryId ? session.sessionManager.getEntry(result.entryId) : undefined;
+					const entry = result.entryId ? await session.sessionManager.getEntry(result.entryId) : undefined;
 					if (entry?.type !== "message" || leafId === null) {
 						return error(id, command.type, "Edited user entry was not persisted");
 					}
@@ -2183,7 +2245,7 @@ export function createRpcConnectionHandler(
 			}
 
 			case "get_fork_messages": {
-				const messages = session.getUserMessagesForForking();
+				const messages = await session.getUserMessagesForForking();
 				return success(id, "get_fork_messages", { messages });
 			}
 
@@ -2192,7 +2254,7 @@ export function createRpcConnectionHandler(
 
 			case "get_tree": {
 				const sessionManager = session.sessionManager;
-				const tree = sessionManager.getTree();
+				const tree = await sessionManager.getTree();
 				// getTree returns defensive nodes; keep the persisted entries diagnostic-bearing.
 				const nodes = [...tree];
 				for (const node of nodes) {
@@ -2277,7 +2339,7 @@ export function createRpcConnectionHandler(
 			// that has not been persisted yet.
 			case "get_media": {
 				const { toolCallId, contentIndex } = command;
-				const content = findToolResultMedia(session, toolCallId, contentIndex);
+				const content = await findToolResultMedia(session, toolCallId, contentIndex);
 				if (!content) {
 					return error(id, "get_media", RPC_ERROR_MEDIA_NOT_FOUND, RPC_ERROR_MEDIA_NOT_FOUND);
 				}
@@ -2375,6 +2437,22 @@ export function createRpcConnectionHandler(
 				return result.ok
 					? success(id, "write_user_skill_file", result.data)
 					: error(id, "write_user_skill_file", result.message, result.errorCode, result.errorData);
+			}
+
+			case "read_extension_state": {
+				if (command.name.trim().length === 0)
+					return error(id, command.type, "Extension RPC request name cannot be empty");
+				try {
+					const data = await session.extensionRunner.readObservableState({
+						name: command.name,
+						data: command.data,
+						sessionNamed: command.sessionId !== undefined,
+					});
+					return success(id, "read_extension_state", data);
+				} catch (cause) {
+					if (cause instanceof ObservableReadError) return error(id, command.type, cause.message, cause.code);
+					throw cause;
+				}
 			}
 
 			case "extension_request":
@@ -2513,8 +2591,8 @@ export function createRpcConnectionHandler(
 					});
 				} catch (cause) {
 					// The shown sign-in was replaced or removed; nothing changed, so the client re-reads and asks again (senpi#7406).
-					if (cause instanceof ModelsError && cause.code === "stale_login")
-						return error(id, "logout", cause.message, "stale_login");
+					if (cause instanceof ModelsError && (cause.code === "stale_login" || cause.code === "linked_signin"))
+						return error(id, "logout", cause.message, cause.code);
 					throw cause;
 				}
 				const { notices, revocation } = signedOut;
@@ -2549,12 +2627,31 @@ export function createRpcConnectionHandler(
 			}
 
 			case "account_remove": {
-				const { notice } = await removeCredentialAccount(
-					session.modelRegistry.authStorage,
-					command.provider,
-					command.name,
-				);
-				return success(id, "account_remove", notice === undefined ? undefined : { notice });
+				let removed: Awaited<ReturnType<typeof removeCredentialAccount>>;
+				try {
+					removed = await removeCredentialAccount(
+						session.modelRegistry.authStorage,
+						command.provider,
+						command.name,
+					);
+				} catch (cause) {
+					// Refused before anything was removed; the code lets a client tell why without reading the message.
+					if (cause instanceof CredentialAccountRemoveError)
+						return error(id, "account_remove", cause.message, cause.code);
+					if (cause instanceof LinkedSignInError)
+						return error(
+							id,
+							"account_remove",
+							`Cannot remove ${command.name}: this sign-in is shared from another account`,
+							cause.code,
+						);
+					throw cause;
+				}
+				const data = {
+					...(removed.notice === undefined ? {} : { notice: removed.notice }),
+					...(await nextAccountAfterRemoval(session, command.provider)),
+				};
+				return success(id, "account_remove", Object.keys(data).length === 0 ? undefined : data);
 			}
 
 			case "test_provider_account": {
@@ -2767,6 +2864,12 @@ export function createRpcConnectionHandler(
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);
 			refreshGrantPresentation();
+		},
+		setAnswererPresence(present) {
+			answererPresence.set(present);
+		},
+		sessionPersisted() {
+			boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };
 		},
 		isShutdownRequested() {
 			return shutdownRequested;

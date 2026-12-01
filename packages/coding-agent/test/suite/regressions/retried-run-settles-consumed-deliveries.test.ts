@@ -79,7 +79,7 @@ it("an AgentSession whose queued goal continuations replace each run leaves no c
 	await harness.session.prompt("set a goal");
 
 	const lastStateByDelivery = new Map<string, unknown>();
-	for (const entry of harness.sessionManager.getEntries()) {
+	for (const entry of await harness.sessionManager.getEntries()) {
 		if (entry.type !== "custom" || entry.customType !== "work-custody") continue;
 		const record = entry.data as { readonly key: string; readonly state: unknown };
 		lastStateByDelivery.set(record.key, record.state);

@@ -33,20 +33,20 @@ export async function reengageGoalAfterReload(options: {
 	readonly ctx: ExtensionContext;
 	readonly goal: Goal;
 	readonly monitor: MonitorAwareGoalContinuation;
-	readonly readTrailingContinuations: () => TrailingGoalContinuations;
+	readonly readTrailingContinuations: () => Promise<TrailingGoalContinuations>;
 	readonly queueContinuation: (limitWait: boolean) => Promise<void>;
 }): Promise<ReloadReengagementOutcome> {
 	const { ctx, goal, monitor } = options;
 	if (goal.status !== "active") return "skipped-inactive";
 	// A deadline stop stays held across reload: re-engagement resumes only on admitted input.
-	if (deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined) {
+	if (deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined) {
 		return "skipped-inactive";
 	}
 	if (monitor.hasActiveWakeSources()) {
-		monitor.rearmMonitorBackstop(goal);
+		await monitor.rearmMonitorBackstop(goal);
 		return "backstop-rearmed";
 	}
-	const trailing = options.readTrailingContinuations();
+	const trailing = await options.readTrailingContinuations();
 	if (trailing.counted >= GOAL_CONTINUATION_CAP) {
 		ctx.ui.notify(
 			`Goal auto-continuation suppressed for this resumed session (${trailing.counted} historical continuations). Send a message to resume.`,

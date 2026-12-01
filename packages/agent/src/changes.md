@@ -1,3 +1,35 @@
+## 2026-11-22 - Expose transport activity to Agent callers (#5018)
+
+### What changed
+- `packages/agent/src/agent.ts` adds `Agent.onTransportActivity(listener)` and forwards the loop's `onTransportActivity` (SSE pings, keep-alive comments of the active request) to its subscribers.
+
+### Why
+- `packages/agent/src/agent.ts` kept transport bytes inside the loop, so the session retry watchdog could not tell a provider that was alive but not yet streaming from a wedged one.
+
+### Why an extension could not handle it
+- Transport bytes are reported only through the loop config `packages/agent/src/agent.ts` builds; no event or extension hook carries them.
+
+### Expected merge conflict zones
+- `packages/agent/src/agent.ts`: the public fields block, the method next to `subscribe`, and the loop config object (`streamKeepAliveTimeoutMs` neighbourhood).
+
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7729, part of senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` next to `detectSupportedImageMimeType` is removed; `harness/tools/read.ts` imports the exported `encodeBase64` from `execution/device-files.ts` instead. Both emit standard padded base64, so the read tool's image output is byte-for-byte unchanged.
+
+### Why
+
+- Two base64 encoders with the same contract in one package; the read tool now shares the one the device file transfer already uses.
+
+### Why an extension could not handle it
+
+- This is an internal helper of a built-in tool, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the import block of `harness/tools/read.ts` and the tail of `harness/tools/image.ts`.
+
 ## 2026-11-04 - Thinking-off is never sent to a thinking-only model (senpi#5720)
 
 ### What changed
