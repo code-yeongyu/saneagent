@@ -30,6 +30,7 @@ export const ATTACH_GATE_EXEMPT: ReadonlySet<RpcCommand["type"]> = new Set<RpcCo
 	"get_snapshot",
 	"get_messages",
 	"get_entries",
+	"read_extension_state",
 	"get_tree",
 	"get_fork_messages",
 	"get_last_assistant_text",

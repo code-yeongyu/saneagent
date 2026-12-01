@@ -18,12 +18,13 @@ const SUBCOMMANDS = [
 	"logs",
 	"reconnect",
 	"auth",
+	"login",
 	"auth-start",
 	"auth-complete",
 	"logout",
 ] as const;
 
-const AUTH_SUBCOMMANDS = new Set(["auth", "auth-start", "auth-complete", "logout"]);
+const AUTH_SUBCOMMANDS = new Set(["auth", "login", "auth-start", "auth-complete", "logout"]);
 type Notify = ExtensionCommandContext["ui"]["notify"];
 
 export function registerMcpCommands(
