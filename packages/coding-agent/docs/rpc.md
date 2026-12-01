@@ -3484,6 +3484,11 @@ session may carry several grants. Tools stay governed by `tools` / `excludeTools
 | `prompt_templates` | No prompt template is listed, whatever supplied it. |
 | `extensions.prompt` | Extension system-prompt text is discarded: every `before_agent_start` and `model_select` handler still runs, but only a handler registered `{ policySafe: true }` changes the system prompt or adds a `before_agent_start` message (the builtins whose text is the engine's own copy, such as the model preset, terminal and web-search sections and compaction restoration, declare it). |
 
+The grants also reach every provider request as `sessionGrants`: on the Claude subscription lane a session loads no
+Claude Code setting source (its CLAUDE.md files, skills, agents and plugins, from the project, the home directory or the
+account's config directory) unless it holds `context.files`, `skills` and `extensions.prompt`, and the preset-append
+prompt appends no AGENTS.md without `context.files`.
+
 Every other grant means nothing to the engine and reaches the session's extensions verbatim as
 `ctx.session.grants` (a `ReadonlySet<string>`, `undefined` for an unrestricted session), on every event of that
 session including `session_start`. An extension enforces its own names with

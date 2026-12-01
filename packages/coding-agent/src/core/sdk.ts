@@ -475,6 +475,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const sessionGrants = options.grants;
 	// The session (and its tool registry) is constructed after the Agent, so the Cursor exec
 	// bridge and the request-tier resolver below reach it through this late-bound ref.
 	const sessionRef: { current?: AgentSession } = {};
@@ -550,6 +551,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				...options,
 				...sessionAffinityStreamOptions(model, options, settingsManager.getPromptCacheSessionAffinity(), agentDir),
 				cwd,
+				// The session's own policy reaches subprocess-backed providers (the Claude lane, senpi#7944).
+				...(sessionGrants === undefined ? {} : { sessionGrants }),
 				serviceTier,
 				timeoutMs,
 				websocketConnectTimeoutMs,

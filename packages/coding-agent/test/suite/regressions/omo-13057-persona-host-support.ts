@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/pi-ai";
 import {
+	type FauxCallLogEntry,
 	type FauxResponseStep,
 	fauxAssistantMessage,
 	fauxProvider,
@@ -87,7 +88,10 @@ export async function personaHost(disposers: Array<() => Promise<void>>, options
 		await router.dispose();
 		await rm(scratch, { recursive: true, force: true });
 	});
-	const requestsOfTurn = async (sessionId: string, responses: FauxResponseStep[]): Promise<readonly Context[]> => {
+	const requestsOfTurn = async (
+		sessionId: string,
+		responses: FauxResponseStep[],
+	): Promise<readonly FauxCallLogEntry[]> => {
 		const firstCall = faux.getCallLog().length;
 		faux.setResponses(responses);
 		const idle = new Promise<void>((resolve, reject) => {
@@ -101,10 +105,7 @@ export async function personaHost(disposers: Array<() => Promise<void>>, options
 		if (prompted?.success === false) throw new Error(`prompt failed: ${String(prompted.error)}`);
 		await idle;
 		idleWaiters.delete(sessionId);
-		const requests = faux
-			.getCallLog()
-			.slice(firstCall)
-			.map((call) => call.context);
+		const requests = faux.getCallLog().slice(firstCall);
 		if (requests.length === 0) throw new Error("the turn sent no request");
 		return requests;
 	};
@@ -126,11 +127,12 @@ export async function personaHost(disposers: Array<() => Promise<void>>, options
 			return session;
 		},
 		/** One turn whose model calls `tool` with `args`; resolves with every request the turn sent. */
-		toolTurn(sessionId: string, tool: string, args: Record<string, string>): Promise<readonly Context[]> {
-			return requestsOfTurn(sessionId, [
+		async toolTurn(sessionId: string, tool: string, args: Record<string, string>): Promise<readonly Context[]> {
+			const requests = await requestsOfTurn(sessionId, [
 				fauxAssistantMessage([fauxToolCall(tool, args, { id: "call-1" })], { stopReason: "toolUse" }),
 				fauxAssistantMessage("done"),
 			]);
+			return requests.map((request) => request.context);
 		},
 		/** One turn whose model calls `tool` with `args`; resolves with the tool names its first request offered. */
 		async turn(sessionId: string, tool: string, args: Record<string, string>): Promise<readonly string[]> {
@@ -140,7 +142,12 @@ export async function personaHost(disposers: Array<() => Promise<void>>, options
 		/** One text-only turn; resolves with the system prompt its request sent. */
 		async systemPromptSent(sessionId: string): Promise<string> {
 			const [request] = await requestsOfTurn(sessionId, [fauxAssistantMessage("done")]);
-			return request?.systemPrompt ?? "";
+			return request?.context.systemPrompt ?? "";
+		},
+		/** One text-only turn; resolves with the stream options its request reached the provider with. */
+		async optionsSent(sessionId: string): Promise<FauxCallLogEntry["options"]> {
+			const [request] = await requestsOfTurn(sessionId, [fauxAssistantMessage("done")]);
+			return request?.options;
 		},
 	};
 }

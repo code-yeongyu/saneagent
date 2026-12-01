@@ -123,6 +123,15 @@ describe("persona.grants (senpi#7944)", () => {
 		expect(gatewayPrompt).not.toContain("CWD-MARKER");
 	});
 
+	it("the session's grants reach the provider with every request; an unrestricted session sends none", async () => {
+		const host = await contextHost();
+		const control = await host.open();
+		const governed = await host.open({ persona: { grants: [GATEWAY_GRANT, "context.files"] } });
+
+		expect((await host.optionsSent(control))?.sessionGrants).toBeUndefined();
+		expect((await host.optionsSent(governed))?.sessionGrants).toEqual([GATEWAY_GRANT, "context.files"]);
+	});
+
 	it("the nested AGENTS.md a read would inject stays out without context.files", async () => {
 		const toolResults: ToolResultSeen[] = [];
 		const host = await contextHost([], toolResults);
