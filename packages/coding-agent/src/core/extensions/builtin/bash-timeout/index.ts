@@ -55,6 +55,6 @@ export default function bashTimeoutExtension(pi: ExtensionAPI): void {
 			});
 			return { systemPrompt: `${event.systemPrompt}${prompt}` };
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 }

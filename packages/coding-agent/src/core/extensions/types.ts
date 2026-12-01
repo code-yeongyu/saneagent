@@ -635,6 +635,14 @@ export interface ExtensionContext {
 	/** Caller env the opener gave THIS session (`open_session.env`, senpi#4381); absent when it gave none. */
 	readonly sessionEnv?: Readonly<Record<string, string>>;
 	/**
+	 * Facts about the session this context belongs to. `grants` is the session's policy (`open_session.persona.grants`,
+	 * senpi#7944): `undefined` is unrestricted; a set holds exactly the grants the opener gave, verbatim. The engine
+	 * enforces `context.files`, `skills`, `prompt_templates` and `extensions.prompt`; an extension enforces its own
+	 * (`grants === undefined || grants.has("memory.read")`). Optional for contexts built outside a runner; every
+	 * runner-built context has it.
+	 */
+	readonly session?: ExtensionSessionFacts;
+	/**
 	 * Whether telemetry attributed to THIS session may be collected or delivered now (senpi#7446): the host permits it
 	 * AND every caller of the session granted it. It changes while the session runs, so read it when an event is
 	 * collected and again before a buffered event is delivered. Optional for contexts built outside a runner, and
@@ -1954,8 +1962,19 @@ export interface ProviderHookOptions extends HandlerRegistrationOptions {
 	providers?: readonly ProviderId[];
 }
 
+/** Registration options of the handlers that may change a session's system prompt (`before_agent_start`, `model_select`). */
+export interface SystemPromptHandlerOptions extends HandlerRegistrationOptions {
+	/**
+	 * Declares that the text this handler returns (`systemPrompt`, and a `before_agent_start` `message`) comes from the
+	 * engine and the handler's own fixed copy, never from files, memory, user configuration or other per-user context.
+	 * In a session whose grants omit `extensions.prompt` (senpi#7944) only such handlers change the prompt: every other
+	 * handler still runs, and its returned text is discarded.
+	 */
+	policySafe?: boolean;
+}
+
 /** Registration options for `pi.on("before_agent_start", handler, options)`. */
-export interface BeforeAgentStartHandlerOptions extends HandlerRegistrationOptions {
+export interface BeforeAgentStartHandlerOptions extends SystemPromptHandlerOptions {
 	/**
 	 * Declares that the handler has no side effects when `event.preview` is `true`: it only
 	 * computes the system prompt a real turn would get, and consumes no one-shot state,
@@ -2803,6 +2822,12 @@ export type SessionContext = Readonly<Record<string, string>>;
 /** What a session opened without `context` sees - shared so no caller invents its own. */
 export const EMPTY_SESSION_CONTEXT: SessionContext = Object.freeze({});
 
+/** What `ExtensionContext.session` reports about the session a handler runs for. */
+export interface ExtensionSessionFacts {
+	/** The session's grants verbatim; `undefined` is unrestricted. A fresh copy per read. */
+	readonly grants: ReadonlySet<string> | undefined;
+}
+
 /** The per-session facts an extension factory may branch on at registration time. */
 export interface ExtensionSessionProfile {
 	readonly sessionKind: SessionKind;
@@ -3081,7 +3106,7 @@ export interface ExtensionAPI {
 	on(
 		event: "model_select",
 		handler: ExtensionHandler<ModelSelectEvent, ModelSelectEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: SystemPromptHandlerOptions,
 	): () => void;
 	on(
 		event: "provider_login_start",
@@ -4134,6 +4159,7 @@ export interface ExtensionContextActions {
 	getBrowserEngine?: () => BrowserEngine | undefined;
 	getTelemetryPermitted?: () => boolean;
 	getSessionEnv?: () => Readonly<Record<string, string>> | undefined;
+	getSessionGrants?: () => ReadonlySet<string> | undefined;
 	getDeviceFiles?: () => DeviceFiles;
 	getImageSettings: () => { autoResize: boolean; blockImages: boolean };
 	sessionSettings: ExtensionSessionSettings;
@@ -4232,6 +4258,8 @@ export interface Extension {
 	handlers: Map<string, HandlerFn[]>;
 	/** `before_agent_start` handlers registered with `{ previewSafe: true }`. */
 	previewSafeHandlers?: WeakSet<HandlerFn>;
+	/** `before_agent_start` and `model_select` handlers registered with `{ policySafe: true }`. */
+	policySafeHandlers?: WeakSet<HandlerFn>;
 	/** `before_agent_start` handlers registered with `{ runLast: true }`. */
 	runLastHandlers?: WeakSet<HandlerFn>;
 	/** `context`/`context_with_system` handlers registered with `{ mutatesMessages: false }`. */

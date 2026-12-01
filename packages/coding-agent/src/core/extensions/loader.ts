@@ -546,6 +546,10 @@ function createExtensionAPI(
 				extension.previewSafeHandlers ??= new WeakSet();
 				extension.previewSafeHandlers.add(registeredHandler);
 			}
+			if ((event === "before_agent_start" || event === "model_select") && options?.policySafe === true) {
+				extension.policySafeHandlers ??= new WeakSet();
+				extension.policySafeHandlers.add(registeredHandler);
+			}
 			if (event === "before_agent_start" && options?.runLast === true) {
 				extension.runLastHandlers ??= new WeakSet();
 				extension.runLastHandlers.add(registeredHandler);

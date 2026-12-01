@@ -162,7 +162,7 @@ export default function todotoolsExtension(pi: ExtensionAPI): void {
 				message: { customType: FIRST_TURN_CUSTOM_TYPE, content: FIRST_TURN_REMINDER, display: false },
 			};
 		},
-		{ previewSafe: true, ...LOOP },
+		{ previewSafe: true, policySafe: true, ...LOOP },
 	);
 
 	pi.on(

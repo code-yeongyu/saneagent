@@ -102,6 +102,7 @@ export const SessionPersona = Type.Object(
 		appendSystemPrompt: OptStr,
 		tools: Opt(Type.Immutable(Strings)),
 		excludeTools: Opt(Type.Immutable(Strings)),
+		grants: Opt(Type.Immutable(Strings)),
 	},
 	{ additionalProperties: false },
 );
