@@ -34,11 +34,15 @@ import { renderMessagesAsText } from "./prompt.ts";
 import { type AntigravityAuthMethod, DEFAULT_ANTIGRAVITY_AUTH_METHOD } from "./settings.ts";
 import { ToolCallQueue } from "./tool-bridge.ts";
 import {
+	acquireWorkspaceOwnership,
+	hasLiveWorkspaceOwner,
 	type PreparedSessionWorkspace,
 	prepareSessionWorkspace,
 	pruneStaleSessionWorkspaces,
+	releaseWorkspaceOwnership,
 	removeSessionWorkspace,
 	sessionWorkspaceRoot,
+	touchSessionWorkspace,
 } from "./workspace.ts";
 
 const IDLE_TIMEOUT_MS = 30 * 60_000;
@@ -71,6 +75,7 @@ export type PreparedAgySession = {
 	readonly bridgeUrl: string;
 	readonly token: string;
 	readonly workspace: PreparedSessionWorkspace;
+	readonly workspaceGeneration: number;
 };
 
 export type StartAgySessionInput = {
@@ -163,6 +168,7 @@ export type AgySession = {
 	readonly token: string;
 	readonly queue: ToolCallQueue;
 	readonly workspace: PreparedSessionWorkspace;
+	readonly workspaceGeneration: number;
 	readonly bridgeUrl: string;
 	readonly authMethod: AntigravityAuthMethod | undefined;
 	readonly holdLimitMs: number;
@@ -188,6 +194,7 @@ export type AgySession = {
 	turnActive: boolean;
 	promptSeq: number;
 	activePrompt: Promise<AcpPromptResult> | undefined;
+	detaching: Promise<boolean> | undefined;
 	holdTimer: ReturnType<typeof setTimeout> | undefined;
 	exited: boolean;
 	exitCode: number | null;
@@ -197,6 +204,7 @@ export type AgySession = {
 const sessions = new Map<string, AgySession>();
 const terminating = new Set<AgySession>();
 const bindings = new Map<string, AgySessionBinding>();
+const workspaceGenerations = new Map<string, number>();
 let reaper: ReturnType<typeof setInterval> | undefined;
 const WORKSPACE_PRUNE_INTERVAL_MS = 60 * 60 * 1_000;
 let lastWorkspaceRoot: string | undefined;
@@ -277,8 +285,9 @@ export function findContinuationDeltaStart(
 			if (candidate?.role !== "assistant") continue;
 			if (assistantMessageDigest(candidate) !== binding.lastAssistantDigest) continue;
 			if (
-				binding.lastInputDigest === undefined ||
-				(index > 0 && messageAnchorDigest(messages[index - 1]) === binding.lastInputDigest)
+				(binding.lastInputDigest === undefined ||
+					(index > 0 && messageAnchorDigest(messages[index - 1]) === binding.lastInputDigest)) &&
+				messagePrefixDigest(messages.slice(0, index)) === binding.prefixDigest
 			) {
 				return index + 1;
 			}
@@ -320,7 +329,9 @@ export async function prepareAgySession(input: PrepareAgySessionInput): Promise<
 		projectCwd: input.projectCwd,
 		tools: input.tools,
 	});
-	return { key: input.key, bridgeUrl: bridge.url, token, workspace };
+	const workspaceGeneration = (workspaceGenerations.get(workspace.dir) ?? 0) + 1;
+	workspaceGenerations.set(workspace.dir, workspaceGeneration);
+	return { key: input.key, bridgeUrl: bridge.url, token, workspace, workspaceGeneration };
 }
 
 function mcpServersFor(bridgeUrl: string, token: string): AcpMcpServerConfig[] {
@@ -342,6 +353,85 @@ type ControlStateSession = Pick<
 	| "activeThoughtLevel"
 	| "thoughtControlPresent"
 >;
+
+export function invalidateSessionControls(session: ControlStateSession): void {
+	session.advertisedConfigModels = undefined;
+	session.activeConfigModel = undefined;
+	session.advertisedThoughtLevels = undefined;
+	session.activeThoughtLevel = undefined;
+	session.thoughtControlPresent = undefined;
+}
+
+export function applyConfigOptionUpdate(
+	session: ControlStateSession,
+	configOptions: readonly AcpConfigOption[],
+): {
+	readonly hasModelOption: boolean;
+	readonly hasThoughtOption: boolean;
+	readonly hasFullModelSnapshot: boolean;
+	readonly modelOpt: ReturnType<typeof extractConfigOptionValues>;
+	readonly thoughtOpt: ReturnType<typeof extractConfigOptionValues>;
+} {
+	const hasModelOption = configOptions.some((opt) => opt.id === "model" || opt.category === "model");
+	const hasThoughtOption = configOptions.some((opt) => opt.id === "thought_level" || opt.category === "thought_level");
+	const hasFullModelSnapshot = configOptions.some(
+		(opt) => (opt.id === "model" || opt.category === "model") && opt.options !== undefined,
+	);
+	const modelOpt = extractConfigOptionValues(configOptions, "model");
+	const thoughtOpt = extractConfigOptionValues(configOptions, "thought_level");
+
+	if (configOptions.length === 0) {
+		invalidateSessionControls(session);
+	} else {
+		if (hasModelOption) {
+			const modelChanged =
+				session.activeConfigModel !== undefined &&
+				modelOpt.currentValue !== undefined &&
+				session.activeConfigModel !== modelOpt.currentValue;
+			session.advertisedConfigModels = modelOpt.values.length > 0 ? modelOpt.values : undefined;
+			session.activeConfigModel = modelOpt.currentValue;
+			if (modelChanged && !hasThoughtOption) {
+				session.advertisedThoughtLevels = undefined;
+				session.activeThoughtLevel = undefined;
+				session.thoughtControlPresent = false;
+			}
+		}
+		if (hasThoughtOption) {
+			session.advertisedThoughtLevels = thoughtOpt.values.length > 0 ? thoughtOpt.values : undefined;
+			session.activeThoughtLevel = thoughtOpt.currentValue;
+			session.thoughtControlPresent = true;
+		} else if (hasFullModelSnapshot) {
+			session.advertisedThoughtLevels = undefined;
+			session.activeThoughtLevel = undefined;
+			session.thoughtControlPresent = false;
+		}
+	}
+	return { hasModelOption, hasThoughtOption, hasFullModelSnapshot, modelOpt, thoughtOpt };
+}
+
+export function sessionNeedsControlReconfiguration(
+	session: Pick<AgySession, "conversationId"> & ControlStateSession,
+	modelId: string,
+	reasoning: Parameters<typeof resolveAgyModelTarget>[1],
+): boolean {
+	if (session.conversationId === undefined || session.activeConfigModel === undefined) return true;
+	const target = resolveAgyModelTarget(modelId, reasoning, {
+		advertisedConfigModels: session.advertisedConfigModels,
+		advertisedThoughtLevels: session.advertisedThoughtLevels,
+	});
+	if (session.activeConfigModel !== target.configModelId) return true;
+	const requestedTarget = resolveAgyModelTarget(modelId, reasoning, {
+		advertisedConfigModels: session.advertisedConfigModels,
+	});
+	const hasThoughtControl =
+		session.thoughtControlPresent === true ||
+		session.activeThoughtLevel !== undefined ||
+		(session.advertisedThoughtLevels !== undefined && session.advertisedThoughtLevels.length > 0);
+	const desiredThought =
+		requestedTarget.thoughtLevel ?? (hasThoughtControl ? preferredAgyThinkingTier(reasoning) : undefined);
+	if (desiredThought !== undefined && session.activeThoughtLevel !== desiredThought) return true;
+	return false;
+}
 
 function applyConfigOptions(
 	session: ControlStateSession,
@@ -401,6 +491,14 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 			) {
 				return;
 			}
+			const update = notification.update;
+			if (!session.turnActive && update !== undefined) {
+				if (Array.isArray(update.configOptions)) {
+					applyConfigOptionUpdate(session, update.configOptions);
+				} else if (update.sessionUpdate === "config_option_update" || update.configOptions !== undefined) {
+					invalidateSessionControls(session);
+				}
+			}
 			events.push({ type: "update", promptSeq: session.promptSeq, notification });
 		},
 		onServerRequest: (method, params) => {
@@ -412,6 +510,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		onExit: (code) => {
 			session.exited = true;
 			session.exitCode = code;
+			releaseWorkspaceOwnership(session.workspace.dir, session.token);
 			clearHoldTimer(session);
 			clearKillTimer(session);
 			terminating.delete(session);
@@ -427,6 +526,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		token: input.prepared.token,
 		queue,
 		workspace: input.prepared.workspace,
+		workspaceGeneration: input.prepared.workspaceGeneration,
 		bridgeUrl: input.prepared.bridgeUrl,
 		authMethod,
 		holdLimitMs: input.holdLimitMs ?? DEFAULT_HOLD_LIMIT_MS,
@@ -452,12 +552,14 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		turnActive: false,
 		promptSeq: 0,
 		activePrompt: undefined,
+		detaching: undefined,
 		holdTimer: undefined,
 		exited: false,
 		exitCode: null,
 		killTimer: undefined,
 	};
 
+	acquireWorkspaceOwnership(session.workspace.dir, session.token);
 	sessions.set(session.key, session);
 	registerBridgeSession(session.token, {
 		listTools: () => session.tools,
@@ -465,6 +567,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 	});
 	startReaper();
 
+	let resumeRejectedByServer = false;
 	try {
 		await client.initialize({ timeoutMs: STARTUP_TIMEOUT_MS, signal: input.signal });
 		await client.authenticate(authMethod, { timeoutMs: STARTUP_TIMEOUT_MS, signal: input.signal });
@@ -486,6 +589,7 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 			} catch (err) {
 				if (input.signal?.aborted || session.exited) throw err;
 				if (err instanceof AcpRpcError && err.code === -32000) throw err;
+				resumeRejectedByServer = true;
 				session.resumedFromConversation = false;
 			}
 		}
@@ -504,7 +608,11 @@ export async function startAgySession(input: StartAgySessionInput): Promise<AgyS
 		applySessionMetadata(session, sessionRes);
 		return session;
 	} catch (error) {
-		closeSession(session.key, "startup_failed", { keepConversation: false });
+		const preserveBinding = input.conversationId !== undefined && !resumeRejectedByServer;
+		closeSession(session.key, "startup_failed", { keepConversation: preserveBinding });
+		if (preserveBinding && stored !== undefined) {
+			bindings.set(session.key, stored);
+		}
 		throw error;
 	}
 }
@@ -528,6 +636,7 @@ export async function refreshSessionConfig(
 	tools: readonly BridgeTool[],
 	signal?: AbortSignal,
 ): Promise<boolean> {
+	touchSessionWorkspace(session.workspace.dir);
 	if (session.systemPromptHash === prepared.systemPromptHash && session.toolsHash === prepared.toolsHash) {
 		return true;
 	}
@@ -640,12 +749,17 @@ export async function configureSessionModel(
 	return target;
 }
 
-export function sendPrompt(session: AgySession, blocks: readonly AcpContentBlock[]): number {
-	if (session.conversationId === undefined) {
+export function sendPrompt(
+	session: AgySession,
+	blocks: readonly AcpContentBlock[],
+	sessionIdOverride?: string,
+): number {
+	const conversationId = sessionIdOverride ?? session.conversationId;
+	if (conversationId === undefined) {
 		throw new Error("Antigravity ACP session has no conversationId.");
 	}
 	const seq = (session.promptSeq += 1);
-	const promptPromise = session.client.prompt(session.conversationId, blocks);
+	const promptPromise = session.client.prompt(conversationId, blocks);
 	session.activePrompt = promptPromise;
 	void promptPromise.then(
 		(result) => {
@@ -704,14 +818,26 @@ export function clearHoldTimer(session: AgySession): void {
 	}
 }
 
-export async function detachParkedTools(
+export function detachParkedTools(
 	session: AgySession,
 	noticeText = "Tool execution exceeded the ACP bridge wait window; senpi is still running the tool and will deliver its result in a follow-up prompt.",
-): Promise<void> {
-	if (session.queue.size === 0 || session.exited) return;
-	session.queue.beginDetach();
-	await cancelTurn(session);
-	session.queue.detachAll(noticeText);
+): Promise<boolean> {
+	if (session.detaching !== undefined) return session.detaching;
+	if (session.queue.size === 0 || session.exited) return Promise.resolve(!session.exited);
+	const snapshotIds = new Set(session.queue.beginDetach());
+	const transition = (async (): Promise<boolean> => {
+		const cancelled = await cancelTurn(session);
+		session.queue.detachIds(snapshotIds, noticeText);
+		if (!cancelled || session.exited) {
+			closeSession(session.key, "cancel_timeout", { keepConversation: true });
+			return false;
+		}
+		return true;
+	})().finally(() => {
+		if (session.detaching === transition) session.detaching = undefined;
+	});
+	session.detaching = transition;
+	return transition;
 }
 
 export function rememberSessionBinding(session: AgySession): AgySessionBinding | undefined {
@@ -752,10 +878,20 @@ export function closeSession(key: string, reason: string, options: { readonly ke
 	else bindings.delete(key);
 	unregisterBridgeSession(session.token);
 	session.queue.rejectAll(reason);
+	releaseWorkspaceOwnership(session.workspace.dir, session.token);
 	terminate(session);
 	if (!options.keepConversation) {
-		if (session.exited) removeSessionWorkspace(session.workspace.dir);
-		else session.process.once("close", () => removeSessionWorkspace(session.workspace.dir));
+		const tryRemoveWorkspace = () => {
+			if (workspaceGenerations.get(session.workspace.dir) !== session.workspaceGeneration) return;
+			for (const live of sessions.values()) {
+				if (live !== session && live.workspace.dir === session.workspace.dir) return;
+			}
+			if (hasLiveWorkspaceOwner(session.workspace.dir)) return;
+			removeSessionWorkspace(session.workspace.dir);
+			workspaceGenerations.delete(session.workspace.dir);
+		};
+		if (session.exited) tryRemoveWorkspace();
+		else session.process.once("close", tryRemoveWorkspace);
 	}
 }
 

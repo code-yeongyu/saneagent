@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
 import { SETTINGS_KEY } from "./constants.ts";
+import { readGlobalSettingsRecord } from "./settings.ts";
 
 const subscriptionSchema = z.object({
 	enabled: z.boolean().optional(),
@@ -16,9 +15,13 @@ export function loadSubscriptionSettings(
 ): SubscriptionSettings {
 	let settings: SubscriptionSettings = {};
 	try {
-		const raw: unknown = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
-		const file = z.object({ [SETTINGS_KEY]: z.object({ subscription: subscriptionSchema.optional() }).optional() });
-		settings = file.parse(raw)[SETTINGS_KEY]?.subscription ?? {};
+		const raw = readGlobalSettingsRecord(agentDir);
+		if (raw !== undefined) {
+			const file = z.object({
+				[SETTINGS_KEY]: z.object({ subscription: subscriptionSchema.optional() }).optional(),
+			});
+			settings = file.parse(raw)[SETTINGS_KEY]?.subscription ?? {};
+		}
 	} catch (error) {
 		if (!(error instanceof Error)) throw error;
 		// Missing or invalid global settings cannot opt in.

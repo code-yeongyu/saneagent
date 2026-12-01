@@ -144,22 +144,38 @@ export type AcpRequestOptions = {
 	readonly signal?: AbortSignal;
 };
 
+const CANONICAL_TOOL_IDENTIFIER = /^[A-Za-z0-9_.:-]+$/;
+
+export function isCanonicalToolIdentifier(value: string): boolean {
+	return value.length > 0 && CANONICAL_TOOL_IDENTIFIER.test(value);
+}
+
+export function isCanonicalBridgeToolName(value: string, bridgePrefix = BRIDGE_TOOL_PREFIX): boolean {
+	return value.startsWith(bridgePrefix) && value.length > bridgePrefix.length && isCanonicalToolIdentifier(value);
+}
+
 export function extractPermissionToolName(params: AcpPermissionRequest): string {
 	const name = params.toolCall?.name?.trim();
 	if (name) return name;
 	const title = params.toolCall?.title?.trim() ?? "";
-	const mcpMatch = /\b(mcp_[^\s]+)/.exec(title);
-	if (mcpMatch?.[1]) return mcpMatch[1];
 	return title || "unknown";
 }
 
 export function decidePermissionOutcome(
 	params: AcpPermissionRequest,
 	bridgePrefix = BRIDGE_TOOL_PREFIX,
+	allowedBridgeTools?: ReadonlySet<string>,
 ): AcpPermissionDecision {
-	const toolName = extractPermissionToolName(params);
+	const explicitName = params.toolCall?.name?.trim();
+	const title = params.toolCall?.title?.trim() ?? "";
+	const toolName = explicitName || title || "unknown";
 	const options = params.options ?? [];
-	const isBridgeTool = toolName.startsWith(bridgePrefix);
+	const hasExplicitName = explicitName !== undefined && explicitName.length > 0;
+	const candidate = hasExplicitName ? explicitName : title;
+	const isBridgeTool =
+		isCanonicalBridgeToolName(candidate, bridgePrefix) &&
+		(hasExplicitName || params.toolCall?.kind !== "execute") &&
+		(allowedBridgeTools === undefined || allowedBridgeTools.has(candidate));
 
 	if (isBridgeTool) {
 		const allowOpt =

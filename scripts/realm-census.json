@@ -3895,6 +3895,10 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/session.ts#workspaceGenerations": {
+			"class": "per-copy-safe",
+			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/antigravity-acp/stream.ts#AGY_TOOLS_WITHOUT_HOST_EFFECT": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"

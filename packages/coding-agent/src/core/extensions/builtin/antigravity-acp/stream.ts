@@ -6,23 +6,32 @@ import type {
 	AssistantMessage,
 	AssistantMessageEventStream,
 	Context,
+	ImageContent,
 	JsonObject,
 	Message,
 	Model,
 	SimpleStreamOptions,
+	TextContent,
 	Tool,
 	ToolCall,
 	ToolResultMessage,
 	TranscriptContext,
 } from "@earendil-works/pi-ai";
-import { AcpRpcError, type AcpPromptUsage } from "./acp-client.ts";
+import { type AcpContentBlock, type AcpPromptUsage, AcpRpcError, isCanonicalBridgeToolName } from "./acp-client.ts";
 import type { BridgeCallResult, BridgeTool } from "./bridge-server.ts";
 import { BRIDGE_TOOL_PREFIX } from "./constants.ts";
 import { resolveAgyModelTarget } from "./models.ts";
-import { renderBootstrapBlocks, renderLateToolResultBlocks, renderUserTurn, renderUserTurnBlocks } from "./prompt.ts";
+import {
+	type PromptRenderOptions,
+	renderBootstrapBlocks,
+	renderLateToolResultBlocks,
+	renderUserTurnBlocks,
+} from "./prompt.ts";
 import {
 	type AgySession,
 	type AgySessionBinding,
+	type AgySessionEvent,
+	applyConfigOptionUpdate,
 	armHoldTimer,
 	assistantMessageDigest,
 	cancelTurn,
@@ -34,12 +43,14 @@ import {
 	findContinuationDeltaStart,
 	getBinding,
 	getSession,
+	invalidateSessionControls,
 	messageAnchorDigest,
 	messagePrefixDigest,
 	prepareAgySession,
 	refreshSessionConfig,
 	rememberSessionBinding,
 	sendPrompt,
+	sessionNeedsControlReconfiguration,
 	startAgySession,
 } from "./session.ts";
 import { type AntigravityAcpSettings, DEFAULT_ANTIGRAVITY_AUTH_METHOD } from "./settings.ts";
@@ -93,8 +104,24 @@ export type AntigravityStreamDeps = {
 	readonly cancelTimeoutMs?: number;
 	readonly toolBatchCoalesceMs?: number;
 	readonly discoveredTools?: (key: string) => readonly Tool[];
+	readonly formatToolResultContent?: (
+		key: string,
+		message: ToolResultMessage,
+	) => readonly (TextContent | ImageContent)[];
 	readonly onSessionKey?: (key: string) => void;
 	readonly onBinding?: (key: string, binding: AntigravityBinding) => void;
+};
+
+export type AcpPromptPayload = {
+	readonly sessionId: string;
+	readonly prompt: readonly AcpContentBlock[];
+};
+
+type ExpectedTurnControls = {
+	readonly configModelId: string;
+	readonly thoughtLevel: string | undefined;
+	readonly activeThoughtLevel: string | undefined;
+	readonly thoughtControlPresent: boolean;
 };
 
 type ExtractedContext = {
@@ -193,6 +220,13 @@ async function runStream(
 		const key = ephemeral ? `aux-${randomUUID()}` : requestedSessionId;
 		if (key === undefined) throw new Error("Antigravity main streams require a session id.");
 		deps.onSessionKey?.(key);
+		const formatToolResult = deps.formatToolResultContent;
+		const promptOptions: PromptRenderOptions | undefined =
+			formatToolResult === undefined
+				? undefined
+				: {
+						formatToolResultContent: (message) => formatToolResult(key, message),
+					};
 		const tools = ephemeral ? [] : bridgeTools(extracted.tools, deps.discoveredTools?.(key) ?? []);
 		const prepared = await prepareAgySession({
 			key,
@@ -201,6 +235,12 @@ async function runStream(
 			projectCwd,
 			tools,
 		});
+
+		const inFlightDetach = getSession(key)?.detaching;
+		if (inFlightDetach !== undefined) {
+			await inFlightDetach;
+			if (options?.signal?.aborted) throw abortError(options.signal);
+		}
 
 		const existing = getSession(key);
 		const binding = getBinding(key);
@@ -233,6 +273,7 @@ async function runStream(
 				});
 
 		let expectedPromptSeq: number;
+		let expectedControls: ExpectedTurnControls;
 
 		if (decision === "resolve-tools") {
 			session = live;
@@ -240,34 +281,75 @@ async function runStream(
 			clearHoldTimer(session);
 			const toolsChanged = session.toolsHash !== prepared.workspace.toolsHash;
 			const systemPromptChanged = session.systemPromptHash !== prepared.workspace.systemPromptHash;
-			if (toolsChanged && session.queue.size > 0) {
-				await detachParkedTools(
-					session,
-					"Host tool list changed; refreshing session config and delivering tool results in the follow-up prompt.",
-				);
-			}
-			session.tools = tools;
-			session.lastUsedAt = Date.now();
-			session.turnActive = true;
-
+			const controlsChanged = sessionNeedsControlReconfiguration(session, model.id, options?.reasoning);
 			if (pendingToolResultStart === undefined) {
 				throw new Error("Antigravity continuity selected parked resolution without a pending tool result.");
 			}
-			const resolution = resolvePendingTools(session, extracted.messages.slice(pendingToolResultStart));
+			const pendingSlice = extracted.messages.slice(pendingToolResultStart);
+			let detachedDuringTransition = false;
+			let snapshotResolution:
+				| { readonly results: readonly ToolResultMessage[]; readonly steering: readonly Message[] }
+				| undefined;
+
+			if ((toolsChanged || controlsChanged) && session.queue.size > 0) {
+				snapshotResolution = collectPendingToolMessages(session, pendingSlice);
+				const detachedCleanly = await detachParkedTools(
+					session,
+					toolsChanged
+						? "Host tool list changed; refreshing session config and delivering tool results in the follow-up prompt."
+						: "Model or reasoning settings changed; cancelling active turn to reconfigure controls and deliver tool results in the follow-up prompt.",
+				);
+				if (!detachedCleanly) {
+					detachedDuringTransition = true;
+				}
+			}
+
+			let resolution: ToolResolution;
+			if (detachedDuringTransition) {
+				if (snapshotResolution === undefined) {
+					throw new Error("Antigravity lost pending tool results after cancel timeout.");
+				}
+				resolution = {
+					mode: "detached",
+					results: snapshotResolution.results,
+					steering: snapshotResolution.steering,
+				};
+			} else {
+				session.tools = tools;
+				session.lastUsedAt = Date.now();
+				session.turnActive = true;
+				resolution = resolvePendingTools(session, pendingSlice, promptOptions);
+			}
+
 			if (resolution.mode === "parked") {
+				output.responseModel = session.modelId;
+				if (session.activeThoughtLevel !== undefined) output.providerThinkingLevel = session.activeThoughtLevel;
+				else delete output.providerThinkingLevel;
 				expectedPromptSeq = session.promptSeq;
+				expectedControls = {
+					configModelId: session.activeConfigModel ?? initialTarget.configModelId,
+					thoughtLevel: initialTarget.thoughtLevel,
+					activeThoughtLevel: session.activeThoughtLevel,
+					thoughtControlPresent: session.thoughtControlPresent === true,
+				};
 				stream.push({ type: "start", partial: output });
 			} else {
 				let fellBackToFreshSession = false;
-				const refreshed = await refreshSessionConfig(session, prepared.workspace, tools, options?.signal);
+				const refreshed = detachedDuringTransition
+					? false
+					: await refreshSessionConfig(session, prepared.workspace, tools, options?.signal);
 				if (!refreshed) {
-					closeSession(key, "config_refresh_failed", { keepConversation: true });
+					if (!detachedDuringTransition) {
+						closeSession(key, "config_refresh_failed", { keepConversation: true });
+					}
+					const resumeConversationId =
+						(settings.resumeMode ?? "auto") === "auto" ? currentBinding?.conversationId : undefined;
 					session = await startAgySession({
 						prepared,
 						executable,
 						acpArgs: deps.acpArgs,
 						modelId: initialTarget.agyModelId,
-						conversationId: currentBinding?.conversationId,
+						...(resumeConversationId === undefined ? {} : { conversationId: resumeConversationId }),
 						tools,
 						authMethod: settings.authMethod ?? DEFAULT_ANTIGRAVITY_AUTH_METHOD,
 						holdLimitMs: deps.holdLimitMs,
@@ -287,15 +369,20 @@ async function runStream(
 				output.responseModel = target.agyModelId;
 				if (target.thinkingTier !== undefined) output.providerThinkingLevel = target.thinkingTier;
 				else delete output.providerThinkingLevel;
+				expectedControls = {
+					configModelId: target.configModelId,
+					thoughtLevel: target.thoughtLevel,
+					activeThoughtLevel: session.activeThoughtLevel,
+					thoughtControlPresent: session.thoughtControlPresent === true,
+				};
+				const blocks = fellBackToFreshSession
+					? renderBootstrapBlocks(...splitBootstrapMessages(extracted.messages), promptOptions)
+					: renderLateToolResultBlocks(resolution.results, resolution.steering, {
+							reason: toolsChanged || systemPromptChanged ? "config-refresh" : "timeout",
+							...promptOptions,
+						});
+				expectedPromptSeq = await dispatchPrompt(session, blocks, model, options);
 				stream.push({ type: "start", partial: output });
-				expectedPromptSeq = sendPrompt(
-					session,
-					fellBackToFreshSession
-						? renderBootstrapBlocks(...splitBootstrapMessages(extracted.messages))
-						: renderLateToolResultBlocks(resolution.results, resolution.steering, {
-								reason: toolsChanged || systemPromptChanged ? "config-refresh" : "timeout",
-							}),
-				);
 			}
 		} else {
 			if (decision === "delta" && live !== undefined) {
@@ -342,19 +429,26 @@ async function runStream(
 			output.responseModel = target.agyModelId;
 			if (target.thinkingTier !== undefined) output.providerThinkingLevel = target.thinkingTier;
 			else delete output.providerThinkingLevel;
+			expectedControls = {
+				configModelId: target.configModelId,
+				thoughtLevel: target.thoughtLevel,
+				activeThoughtLevel: session.activeThoughtLevel,
+				thoughtControlPresent: session.thoughtControlPresent === true,
+			};
 
-			stream.push({ type: "start", partial: output });
 			const blocks =
 				decision === "bootstrap" || deltaStart === undefined
-					? renderBootstrapBlocks(...splitBootstrapMessages(extracted.messages))
-					: renderUserTurnBlocks(extracted.messages.slice(deltaStart));
-			expectedPromptSeq = sendPrompt(session, blocks);
+					? renderBootstrapBlocks(...splitBootstrapMessages(extracted.messages), promptOptions)
+					: renderUserTurnBlocks(extracted.messages.slice(deltaStart), promptOptions);
+			expectedPromptSeq = await dispatchPrompt(session, blocks, model, options);
+			stream.push({ type: "start", partial: output });
 		}
 
 		await pumpTurn(
 			state,
 			session,
 			expectedPromptSeq,
+			expectedControls,
 			options?.signal,
 			deps.toolBatchCoalesceMs ?? DEFAULT_TOOL_BATCH_COALESCE_MS,
 		);
@@ -440,26 +534,41 @@ function compactToolSchema(
 	const collapsedConst = tryCollapseConstUnion(schema, pass, isRoot);
 	if (collapsedConst !== undefined) return collapsedConst;
 
-	const stripRootUnion =
-		isRoot &&
-		schema.type === "object" &&
-		isPlainRecord(schema.properties) &&
-		Object.keys(schema.properties).length > 0;
-
 	const out: Record<string, unknown> = {};
+	let compactedRootProperties: Record<string, unknown> | undefined;
+	if (isRoot && schema.type === "object" && isPlainRecord(schema.properties)) {
+		const props: Record<string, unknown> = {};
+		for (const [propName, propSchema] of Object.entries(schema.properties)) {
+			props[propName] = compactSchemaValue(propSchema, pass);
+		}
+		compactedRootProperties = props;
+	}
+
 	for (const [key, value] of Object.entries(schema)) {
-		if (stripRootUnion && (key === "anyOf" || key === "oneOf")) continue;
 		if (key === "description" && typeof value === "string") {
 			if (!isRoot && pass.dropNestedDescriptions) continue;
 			out[key] = truncateDescription(value, isRoot ? pass.topDescriptionMax : pass.nestedDescriptionMax);
 			continue;
 		}
 		if (key === "properties" && isPlainRecord(value)) {
-			const props: Record<string, unknown> = {};
-			for (const [propName, propSchema] of Object.entries(value)) {
-				props[propName] = compactSchemaValue(propSchema, pass);
+			if (compactedRootProperties !== undefined) {
+				out[key] = compactedRootProperties;
+			} else {
+				const props: Record<string, unknown> = {};
+				for (const [propName, propSchema] of Object.entries(value)) {
+					props[propName] = compactSchemaValue(propSchema, pass);
+				}
+				out[key] = props;
 			}
-			out[key] = props;
+			continue;
+		}
+		if (
+			isRoot &&
+			compactedRootProperties !== undefined &&
+			(key === "anyOf" || key === "oneOf") &&
+			Array.isArray(value)
+		) {
+			out[key] = value.map((branch) => compactRootUnionBranch(branch, compactedRootProperties, pass));
 			continue;
 		}
 		if ((key === "$defs" || key === "definitions") && isPlainRecord(value)) {
@@ -471,6 +580,44 @@ function compactToolSchema(
 			continue;
 		}
 		out[key] = compactSchemaValue(value, pass);
+	}
+	return out;
+}
+
+function compactRootUnionBranch(
+	branch: unknown,
+	rootProperties: Record<string, unknown>,
+	pass: CompactionPass,
+): unknown {
+	const compacted = compactSchemaValue(branch, pass);
+	if (!isPlainRecord(compacted) || !isPlainRecord(compacted.properties)) return compacted;
+	if (compacted.additionalProperties === false) return compacted;
+
+	const narrowedProps: Record<string, unknown> = {};
+	for (const [propName, propSchema] of Object.entries(compacted.properties)) {
+		const rootProp = rootProperties[propName];
+		if (rootProp !== undefined && schemasHaveSameConstraint(propSchema, rootProp)) {
+			continue;
+		}
+		narrowedProps[propName] = propSchema;
+	}
+	const out: Record<string, unknown> = { ...compacted };
+	if (Object.keys(narrowedProps).length > 0) out.properties = narrowedProps;
+	else delete out.properties;
+	return out;
+}
+
+function schemasHaveSameConstraint(left: unknown, right: unknown): boolean {
+	return JSON.stringify(stripDescriptions(left)) === JSON.stringify(stripDescriptions(right));
+}
+
+function stripDescriptions(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(stripDescriptions);
+	if (!isPlainRecord(value)) return value;
+	const out: Record<string, unknown> = {};
+	for (const key of Object.keys(value).sort()) {
+		if (key === "description" || key === "title") continue;
+		out[key] = stripDescriptions(value[key]);
 	}
 	return out;
 }
@@ -601,7 +748,10 @@ type ToolResolution =
 			readonly steering: readonly Message[];
 	  };
 
-function resolvePendingTools(session: AgySession, newMessages: readonly Message[]): ToolResolution {
+function collectPendingToolMessages(
+	session: AgySession,
+	newMessages: readonly Message[],
+): { readonly results: readonly ToolResultMessage[]; readonly steering: readonly Message[] } {
 	const results: ToolResultMessage[] = [];
 	let index = 0;
 	while (index < newMessages.length) {
@@ -611,7 +761,15 @@ function resolvePendingTools(session: AgySession, newMessages: readonly Message[
 		index += 1;
 	}
 	if (results.length === 0) throw new Error("Antigravity has no matching held tool calls to resolve.");
-	const steering = newMessages.slice(index);
+	return { results, steering: newMessages.slice(index) };
+}
+
+function resolvePendingTools(
+	session: AgySession,
+	newMessages: readonly Message[],
+	promptOptions?: PromptRenderOptions,
+): ToolResolution {
+	const { results, steering } = collectPendingToolMessages(session, newMessages);
 
 	const allDetached = results.every((r) => session.queue.isDetached(r.toolCallId));
 	if (allDetached) {
@@ -625,7 +783,7 @@ function resolvePendingTools(session: AgySession, newMessages: readonly Message[
 			if (session.queue.isDetached(result.toolCallId)) {
 				session.queue.consumeDetached(result.toolCallId);
 			} else {
-				session.queue.resolve(result.toolCallId, bridgeResult(result));
+				session.queue.resolve(result.toolCallId, bridgeResult(result, promptOptions));
 			}
 		}
 		return { mode: "detached", results, steering };
@@ -634,12 +792,27 @@ function resolvePendingTools(session: AgySession, newMessages: readonly Message[
 	for (let resultIndex = 0; resultIndex < results.length; resultIndex += 1) {
 		const message = results[resultIndex];
 		if (message === undefined) continue;
-		const result = bridgeResult(message);
+		const result = bridgeResult(message, promptOptions);
 		if (resultIndex === results.length - 1 && steering.length > 0) {
-			result.content.push({
-				type: "text",
-				text: `[message from the user while the tool ran]\n${renderUserTurn(steering)}`,
-			});
+			const steeringBlocks = renderUserTurnBlocks(steering, promptOptions);
+			const first = steeringBlocks[0];
+			if (first?.type === "text") {
+				result.content.push({
+					type: "text",
+					text: `[message from the user while the tool ran]\n${first.text}`,
+				});
+				for (const block of steeringBlocks.slice(1)) {
+					result.content.push(block);
+				}
+			} else {
+				result.content.push({
+					type: "text",
+					text: "[message from the user while the tool ran]",
+				});
+				for (const block of steeringBlocks) {
+					result.content.push(block);
+				}
+			}
 		}
 		if (!session.queue.resolve(message.toolCallId, result)) {
 			throw new Error(`Antigravity tool call ${message.toolCallId} is no longer pending.`);
@@ -648,9 +821,12 @@ function resolvePendingTools(session: AgySession, newMessages: readonly Message[
 	return { mode: "parked" };
 }
 
-function bridgeResult(message: ToolResultMessage): BridgeCallResult {
+function bridgeResult(message: ToolResultMessage, promptOptions?: PromptRenderOptions): BridgeCallResult {
 	const content: BridgeCallResult["content"] = [];
-	for (const block of message.content) {
+	const blocks = promptOptions?.formatToolResultContent
+		? promptOptions.formatToolResultContent(message)
+		: message.content;
+	for (const block of blocks) {
 		if (block.type === "text") {
 			content.push({ type: "text", text: block.text });
 		} else if (block.type === "image") {
@@ -660,92 +836,202 @@ function bridgeResult(message: ToolResultMessage): BridgeCallResult {
 	return { content, isError: message.isError };
 }
 
+async function dispatchPrompt(
+	session: AgySession,
+	blocks: readonly AcpContentBlock[],
+	model: Model<Api>,
+	options: SimpleStreamOptions | undefined,
+): Promise<number> {
+	if (session.conversationId === undefined) {
+		throw new Error("Antigravity ACP session has no conversationId.");
+	}
+	const payload: { sessionId: string; prompt: AcpContentBlock[] } = {
+		sessionId: session.conversationId,
+		prompt: blocks.map((block) => ({ ...block })),
+	};
+	const replaced = await options?.onPayload?.(payload, model);
+	if (options?.signal?.aborted) throw abortError(options.signal);
+	const effective = replaced === undefined ? payload : normalizePromptPayload(replaced, payload.sessionId);
+	return sendPrompt(session, effective.prompt, effective.sessionId);
+}
+
+function normalizePromptPayload(value: unknown, defaultSessionId: string): AcpPromptPayload {
+	if (!isPlainRecord(value) || !Array.isArray(value.prompt)) {
+		throw new Error("onPayload returned an invalid Antigravity ACP prompt payload.");
+	}
+	const sessionId =
+		value.sessionId === undefined
+			? defaultSessionId
+			: typeof value.sessionId === "string" && value.sessionId.length > 0
+				? value.sessionId
+				: undefined;
+	if (sessionId === undefined) {
+		throw new Error("onPayload returned an invalid Antigravity ACP sessionId.");
+	}
+	const prompt: AcpContentBlock[] = [];
+	for (const item of value.prompt) {
+		if (!isPlainRecord(item) || typeof item.type !== "string") {
+			throw new Error("onPayload returned an invalid Antigravity ACP content block.");
+		}
+		if (item.type === "text" && typeof item.text === "string") {
+			prompt.push({ type: "text", text: item.text });
+			continue;
+		}
+		if (item.type === "image" && typeof item.data === "string" && typeof item.mimeType === "string") {
+			prompt.push({ type: "image", data: item.data, mimeType: item.mimeType });
+			continue;
+		}
+		throw new Error("onPayload returned an unsupported Antigravity ACP content block.");
+	}
+	return { sessionId, prompt };
+}
+
 async function pumpTurn(
 	state: StreamState,
 	session: AgySession,
 	expectedPromptSeq: number,
+	expectedControls: ExpectedTurnControls,
 	signal: AbortSignal | undefined,
 	coalesceMs: number,
 ): Promise<void> {
 	while (true) {
 		if (signal?.aborted) throw abortError(signal);
+		const event = session.events.shift();
+		if (event !== undefined) {
+			if (processSessionEvent(state, session, event, expectedPromptSeq, expectedControls) === "done") return;
+			continue;
+		}
 		if (session.queue.hasUnclaimed()) {
 			if (coalesceMs > 0) {
 				await waitCoalesceWindow(coalesceMs, signal);
 			}
-			emitToolCalls(state, session);
-			return;
-		}
-		const event = session.events.shift();
-		if (event === undefined) {
-			const readinessController = new AbortController();
-			const readinessSignal = combinedSignal(signal, readinessController.signal);
-			try {
-				await Promise.race([
-					session.queue.whenUnclaimed(readinessSignal),
-					session.events.whenAvailable(readinessSignal),
-				]);
-			} finally {
-				readinessController.abort();
+			while (true) {
+				const queued = session.events.shift();
+				if (queued === undefined) break;
+				if (processSessionEvent(state, session, queued, expectedPromptSeq, expectedControls) === "done") return;
+			}
+			if (session.queue.hasUnclaimed()) {
+				emitToolCalls(state, session);
+				return;
 			}
 			continue;
 		}
+		const readinessController = new AbortController();
+		const readinessSignal = combinedSignal(signal, readinessController.signal);
+		try {
+			await Promise.race([
+				session.queue.whenUnclaimed(readinessSignal),
+				session.events.whenAvailable(readinessSignal),
+			]);
+		} finally {
+			readinessController.abort();
+		}
+	}
+}
 
-		if (event.type === "exit") {
-			throw new Error(`agy acp exited unexpectedly (code ${event.code ?? "null"}): ${session.client.stderrTail}`);
-		}
-		if (event.promptSeq !== expectedPromptSeq) {
-			continue;
-		}
-		if (event.type === "promptError") {
-			throw event.error;
-		}
-		if (event.type === "promptDone") {
-			flushHeldNotice(state);
-			closeOpenBlocks(state);
-			const stopReason = event.result.stopReason;
-			if (stopReason === "cancelled") {
-				throw new Error("Antigravity ACP cancelled the request");
-			}
-			applyUsage(state, event.result.usage);
-			const mappedReason = stopReason === "max_tokens" ? "length" : "stop";
-			state.output.stopReason = mappedReason;
-			state.stream.push({ type: "done", reason: mappedReason, message: state.output });
-			return;
-		}
+function processSessionEvent(
+	state: StreamState,
+	session: AgySession,
+	event: AgySessionEvent,
+	expectedPromptSeq: number,
+	expectedControls: ExpectedTurnControls,
+): "continue" | "done" {
+	if (event.type === "exit") {
+		throw new Error(`agy acp exited unexpectedly (code ${event.code ?? "null"}): ${session.client.stderrTail}`);
+	}
+	if (event.promptSeq !== expectedPromptSeq) {
 		if (event.type === "update") {
-			const update = event.notification.update;
-			if (!update) continue;
-			const kind = update.sessionUpdate;
-			if (
-				kind === "agent_message_chunk" &&
-				update.content?.type === "text" &&
-				typeof update.content.text === "string"
-			) {
-				streamNoticeAware(state, "text", update.content.text);
-			} else if (
-				kind === "agent_thought_chunk" &&
-				update.content?.type === "text" &&
-				typeof update.content.text === "string"
-			) {
-				streamNoticeAware(state, "thinking", update.content.text);
-			} else if (kind === "tool_call") {
-				const toolName = typeof update.name === "string" ? update.name : undefined;
-				const status = typeof update.status === "string" ? update.status : undefined;
-				if (
-					toolName !== undefined &&
-					status !== "failed" &&
-					status !== "error" &&
-					status !== "cancelled" &&
-					!toolName.startsWith(BRIDGE_TOOL_PREFIX) &&
-					!AGY_TOOLS_WITHOUT_HOST_EFFECT.has(toolName)
+			const staleUpdate = event.notification.update;
+			if (staleUpdate !== undefined) {
+				if (Array.isArray(staleUpdate.configOptions)) {
+					applyConfigOptionUpdate(session, staleUpdate.configOptions);
+				} else if (
+					staleUpdate.sessionUpdate === "config_option_update" ||
+					staleUpdate.configOptions !== undefined
 				) {
+					invalidateSessionControls(session);
+				}
+			}
+		}
+		return "continue";
+	}
+	if (event.type === "promptError") {
+		throw event.error;
+	}
+	if (event.type === "promptDone") {
+		flushHeldNotice(state);
+		closeOpenBlocks(state);
+		const stopReason = event.result.stopReason;
+		if (stopReason === "cancelled") {
+			throw new Error("Antigravity ACP cancelled the request");
+		}
+		applyUsage(state, event.result.usage);
+		const mappedReason = stopReason === "max_tokens" ? "length" : "stop";
+		state.output.stopReason = mappedReason;
+		state.stream.push({ type: "done", reason: mappedReason, message: state.output });
+		return "done";
+	}
+	if (event.type === "update") {
+		const update = event.notification.update;
+		if (!update) return "continue";
+		const kind = update.sessionUpdate;
+		if (kind === "config_option_update" || update.configOptions !== undefined) {
+			if (!Array.isArray(update.configOptions)) {
+				invalidateSessionControls(session);
+				throw new Error("Antigravity ACP received malformed config_option_update during turn.");
+			}
+			const { hasModelOption, hasThoughtOption, hasFullModelSnapshot, modelOpt, thoughtOpt } =
+				applyConfigOptionUpdate(session, update.configOptions);
+			const expectedThought = expectedControls.thoughtLevel ?? expectedControls.activeThoughtLevel;
+			const modelDrifted = hasModelOption && modelOpt.currentValue !== expectedControls.configModelId;
+			const thoughtDrifted =
+				(hasThoughtOption &&
+					(expectedThought !== undefined
+						? thoughtOpt.currentValue !== expectedThought
+						: thoughtOpt.currentValue !== undefined)) ||
+				(hasFullModelSnapshot && !hasThoughtOption && expectedThought !== undefined) ||
+				update.configOptions.length === 0;
+			if (modelDrifted || thoughtDrifted) {
+				invalidateSessionControls(session);
+				throw new Error(
+					`Antigravity ACP control drift during turn: expected model "${expectedControls.configModelId}"${expectedThought !== undefined ? ` / thought_level "${expectedThought}"` : ""}, server reported model "${modelOpt.currentValue ?? "missing"}"${hasThoughtOption ? ` / thought_level "${thoughtOpt.currentValue ?? "missing"}"` : ""}.`,
+				);
+			}
+			return "continue";
+		}
+		if (
+			kind === "agent_message_chunk" &&
+			update.content?.type === "text" &&
+			typeof update.content.text === "string"
+		) {
+			streamNoticeAware(state, "text", update.content.text);
+		} else if (
+			kind === "agent_thought_chunk" &&
+			update.content?.type === "text" &&
+			typeof update.content.text === "string"
+		) {
+			streamNoticeAware(state, "thinking", update.content.text);
+		} else if (kind === "tool_call") {
+			const status = typeof update.status === "string" ? update.status : undefined;
+			if (status !== "failed" && status !== "error" && status !== "cancelled") {
+				const explicitName = typeof update.name === "string" ? update.name.trim() : "";
+				const title = typeof update.title === "string" ? update.title.trim() : "";
+				const allowed =
+					explicitName.length > 0
+						? isCanonicalBridgeToolName(explicitName, BRIDGE_TOOL_PREFIX) ||
+							AGY_TOOLS_WITHOUT_HOST_EFFECT.has(explicitName)
+						: title.length > 0 &&
+							update.kind !== "execute" &&
+							(isCanonicalBridgeToolName(title, BRIDGE_TOOL_PREFIX) || AGY_TOOLS_WITHOUT_HOST_EFFECT.has(title));
+				if (!allowed) {
+					const label = explicitName || title || "unknown";
 					closeSession(session.key, "builtin_tool_refused", { keepConversation: false });
-					throw new Error(`agy ran its builtin tool ${toolName}; the antigravity-acp lane refuses builtin tools.`);
+					throw new Error(`agy ran its builtin tool ${label}; the antigravity-acp lane refuses builtin tools.`);
 				}
 			}
 		}
 	}
+	return "continue";
 }
 
 function streamNoticeAware(state: StreamState, kind: "text" | "thinking", chunk: string): void {
@@ -955,15 +1241,19 @@ function emptyOutput(
 	};
 }
 
-function classifyError(error: unknown): string {
+export function classifyError(error: unknown): string {
 	if (error instanceof AcpRpcError && error.code === -32000) {
 		return AUTH_GUIDANCE;
 	}
 	const detail = error instanceof Error ? error.message : String(error);
-	if (/not logged in|unauthenticated|authentication required|sign.?in/i.test(detail)) {
+	if (/\b(?:not logged in|unauthenticated|authentication required|sign[\s-]?in)\b/i.test(detail)) {
 		return AUTH_GUIDANCE;
 	}
-	if (/RESOURCE_EXHAUSTED|quota|429|rate.?limit/i.test(detail)) {
+	if (
+		/\bRESOURCE_EXHAUSTED\b|\bquota\b|\brate[\s-]?limit(?:ed|ing|s)?\b|(?:(?:http(?:\/[\d.]+)?|status|code|error)[\s:=/-]*429\b|\b429\s+(?:too\s+many\s+requests|rate[\s-]?limit|resource[\s_-]?exhausted)\b|\(429\s+rate\s+limit\))/i.test(
+			detail,
+		)
+	) {
 		return detail.includes("(429 rate limit)") ? detail : `${detail} (429 rate limit)`;
 	}
 	return detail;

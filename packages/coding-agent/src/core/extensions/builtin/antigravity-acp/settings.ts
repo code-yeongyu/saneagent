@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { parseSettingsJson } from "../../../settings-json.ts";
+import { resolveSettingsSource } from "../../../settings-manager.ts";
 import { SETTINGS_KEY } from "./constants.ts";
 
 export type AntigravityResumeMode = "auto" | "off";
@@ -79,14 +80,17 @@ function parseEnvironmentSettings(environment: Environment): AntigravityAcpSetti
 	};
 }
 
-function readSettingsFile(filePath: string): AntigravityAcpSettings {
-	if (!existsSync(filePath)) return {};
+/**
+ * Read the active global settings file strictly from `agentDir`, honoring Senpi's
+ * `settings.jsonc` over `settings.json` precedence without reading project settings.
+ */
+export function readGlobalSettingsRecord(agentDir: string): Record<string, unknown> | undefined {
+	const source = resolveSettingsSource(agentDir, agentDir, "global");
+	if (source === undefined) return undefined;
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-		if (!isRecord(parsed)) return {};
-		return parseAntigravityAcpSettings(parsed[SETTINGS_KEY]);
+		return parseSettingsJson(readFileSync(source.path, "utf8"));
 	} catch {
-		return {};
+		return undefined;
 	}
 }
 
@@ -100,7 +104,8 @@ export function loadAntigravityAcpSettingsFromDisk(
 	agentDir: string,
 	environment: Environment = process.env,
 ): AntigravityAcpSettings {
-	const globalSettings = readSettingsFile(join(agentDir, "settings.json"));
+	const globalRecord = readGlobalSettingsRecord(agentDir);
+	const globalSettings = globalRecord !== undefined ? parseAntigravityAcpSettings(globalRecord[SETTINGS_KEY]) : {};
 	const envSettings = parseEnvironmentSettings(environment);
 	const hasEnvAuth = envSettings.authMethod !== undefined || envSettings.invalidAuthMethod !== undefined;
 	const merged: {

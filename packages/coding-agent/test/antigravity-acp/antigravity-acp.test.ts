@@ -13,14 +13,15 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import type {
-	Api,
-	AssistantMessage,
-	AssistantMessageEvent,
-	Message,
-	Model,
-	Tool,
-	ToolResultMessage,
+import {
+	calculateCost,
+	type Api,
+	type AssistantMessage,
+	type AssistantMessageEvent,
+	type Message,
+	type Model,
+	type Tool,
+	type ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AcpClient, decidePermissionOutcome } from "../../src/core/extensions/builtin/antigravity-acp/acp-client.ts";
@@ -39,6 +40,7 @@ import {
 import { agyChildEnvironment } from "../../src/core/extensions/builtin/antigravity-acp/environment.ts";
 import antigravityAcpExtension, {
 	collectToolSearchMatchesForAntigravity,
+	formatToolSearchContentForBridge,
 } from "../../src/core/extensions/builtin/antigravity-acp/index.ts";
 import {
 	parseAgyAcpModels,
@@ -48,6 +50,7 @@ import {
 	toProviderModels,
 } from "../../src/core/extensions/builtin/antigravity-acp/models.ts";
 import {
+	renderBootstrap,
 	renderBootstrapBlocks,
 	renderLateToolResultBlocks,
 	renderMessagesAsText,
@@ -57,12 +60,18 @@ import {
 	activeSessionCount,
 	assistantMessageDigest,
 	closeAllSessions,
+	closeSession,
 	configureSessionModel,
 	detachParkedTools,
 	findContinuationDeltaStart,
+	getBinding,
 	getSession,
+	messageAnchorDigest,
 	messagePrefixDigest,
+	prepareAgySession,
 	refreshSessionConfig,
+	seedBinding,
+	startAgySession,
 } from "../../src/core/extensions/builtin/antigravity-acp/session.ts";
 import {
 	loadAntigravityAcpSettingsFromDisk,
@@ -70,10 +79,17 @@ import {
 } from "../../src/core/extensions/builtin/antigravity-acp/settings.ts";
 import {
 	bridgeTools,
+	classifyError,
 	createAntigravityStream,
 	MAX_BRIDGE_TOOLS_BYTES,
 } from "../../src/core/extensions/builtin/antigravity-acp/stream.ts";
-import { hashTools, pruneStaleSessionWorkspaces } from "../../src/core/extensions/builtin/antigravity-acp/workspace.ts";
+import {
+	acquireWorkspaceOwnership,
+	hashTools,
+	prepareSessionWorkspace,
+	pruneStaleSessionWorkspaces,
+	releaseWorkspaceOwnership,
+} from "../../src/core/extensions/builtin/antigravity-acp/workspace.ts";
 
 const FAKE_ACP_SOURCE = `#!/usr/bin/env node
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -273,6 +289,47 @@ async function handle(msg) {
     conv.history.push(textJoined);
     writeFileSync(convFile, JSON.stringify(conv));
 
+    if (textJoined.includes("EMIT_NAMELESS_BUILTIN_CALL")) {
+      sendUpdate(sid, { sessionUpdate: "tool_call", toolCallId: "tc-ambig", title: "Run command: echo mcp_senpi-host_read", status: "in_progress" });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+      return;
+    }
+
+    if (textJoined.includes("EMIT_CONFIG_DRIFT")) {
+      sendUpdate(sid, {
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          { id: "model", category: "model", currentValue: "claude-opus-5-5", options: [{ value: "gemini-4-neon" }, { value: "claude-opus-5-5" }] },
+          { id: "thought_level", category: "thought_level", currentValue: "low", options: [{ value: "low" }, { value: "high" }] },
+        ],
+      });
+      sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "DRIFTED_REPLY" } });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+      return;
+    }
+
+    if (textJoined.includes("COALESCE_TEXT_AND_TOOL")) {
+      const callPromise = mcpPost("tools/call", { name: "read", arguments: { path: "co.txt" } });
+      setTimeout(() => {
+        sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "BEFORE_TOOL_TEXT" } });
+      }, 5);
+      const mcpResult = await callPromise;
+      const toolText = (mcpResult.result?.content || []).filter(c => c.type === "text").map(c => c.text).join("");
+      sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "AFTER_TOOL=" + toolText } });
+      send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } } });
+      return;
+    }
+
+    if (textJoined.includes("CALL_MCP_HANG_CANCEL:")) {
+      const m = /CALL_MCP_HANG_CANCEL:([^:\\s]+):(\\{[^\\n]*\\})/.exec(textJoined);
+      const toolName = m[1];
+      const toolArgs = JSON.parse(m[2]);
+      const callPromise = mcpPost("tools/call", { name: toolName, arguments: toolArgs });
+      // Deliberately ignore session/cancel so cancelTurn times out and tests replacement recovery.
+      await callPromise;
+      return;
+    }
+
     if (textJoined.includes("TRIGGER_QUOTA_NOTICE")) {
       sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ API error (attempt 1): RESOURCE_EXHAUSTED (code 429): quota exceeded\\n" } });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
@@ -331,10 +388,12 @@ async function handle(msg) {
       const mcpResult = await callPromise;
       clearInterval(checkCancel);
       if (cancelledPrompts.has(sid)) return;
-      const toolText = (mcpResult.result?.content || []).map(c => c.text).join("");
+      const toolText = (mcpResult.result?.content || []).filter(c => c.type === "text").map(c => c.text).join("");
+      const toolImages = (mcpResult.result?.content || []).filter(c => c.type === "image").map(c => c.mimeType + ":" + c.data);
+      const imgTag = toolImages.length > 0 ? "|TOOL_IMAGES=" + toolImages.join(",") : "";
       sendUpdate(sid, {
         sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "TOOLS=" + listRes.result.tools.length + "|TOOL_OUT=" + toolText },
+        content: { type: "text", text: "TOOLS=" + listRes.result.tools.length + "|TOOL_OUT=" + toolText + imgTag },
       });
       send({
         jsonrpc: "2.0",
@@ -352,7 +411,7 @@ async function handle(msg) {
         ? await mcpPost("tools/call", { name: discoveredName, arguments: {} })
         : undefined;
       const receipt = called?.result?.content?.map(c => c.text).join("") ?? "";
-      sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "LATE_RECEIVED:" + toolNames + ":" + receipt + ":" + textJoined.slice(-120) } });
+      sendUpdate(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "LATE_RECEIVED:" + toolNames + ":" + receipt + ":" + activeModel + ":" + activeThought + ":" + textJoined.slice(-120) } });
       send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn", usage: { inputTokens: 15, outputTokens: 8 } } });
       return;
     }
@@ -911,7 +970,12 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		opts: Partial<
 			Pick<
 				Parameters<typeof createAntigravityStream>[0],
-				"holdLimitMs" | "cancelTimeoutMs" | "toolBatchCoalesceMs" | "discoveredTools" | "loadSettings"
+				| "holdLimitMs"
+				| "cancelTimeoutMs"
+				| "toolBatchCoalesceMs"
+				| "discoveredTools"
+				| "formatToolResultContent"
+				| "loadSettings"
 			>
 		> = {},
 	) {
@@ -925,6 +989,7 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			cancelTimeoutMs: opts.cancelTimeoutMs,
 			toolBatchCoalesceMs: opts.toolBatchCoalesceMs,
 			discoveredTools: opts.discoveredTools,
+			formatToolResultContent: opts.formatToolResultContent,
 			onBinding: (key, binding) => bindings.push({ key, conversationId: binding.conversationId }),
 		});
 	}
@@ -1210,7 +1275,7 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			),
 		).toBeUndefined();
 
-		const rewritten = collectToolSearchMatchesForAntigravity(
+		const overlay = collectToolSearchMatchesForAntigravity(
 			pi,
 			baseEvent,
 			{
@@ -1219,10 +1284,15 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			offered,
 		);
 		expect([...offered]).toEqual([tool.name]);
-		const text = rewritten?.content?.[0]?.type === "text" ? rewritten.content[0].text : "";
+		if (overlay === undefined) throw new Error("expected overlay");
+		const rewrittenContent = formatToolSearchContentForBridge(baseEvent.content, overlay);
+		const text = rewrittenContent[0]?.type === "text" ? rewrittenContent[0].text : "";
 		expect(text).toContain(`- ${BRIDGE_TOOL_PREFIX}${tool.name}`);
 		expect(text).not.toContain(`- ${tool.name}`);
 		for (const name of ["hidden_tool", "eval_only", "no_lazy"]) expect(text).not.toContain(`- ${name}`);
+		// Shared transcript content stays unmodified for non-ACP providers.
+		expect(baseEvent.content[0].text).toContain(`- ${tool.name}`);
+		expect(baseEvent.content[0].text).not.toContain(BRIDGE_TOOL_PREFIX);
 	});
 
 	test("refreshes agy's MCP inventory with discovered tools that remain inactive on Senpi", async () => {
@@ -1350,7 +1420,18 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		expect(compactedEval).toBeDefined();
 		if (!compactedEval) throw new Error("expected eval tool");
 		expect(compactedEval.description.length).toBeLessThanOrEqual(240);
-		expect(compactedEval.inputSchema.anyOf).toBeUndefined();
+		expect(compactedEval.inputSchema.anyOf).toEqual([
+			{
+				type: "object",
+				properties: { action: { const: "run" } },
+				required: ["code"],
+			},
+			{
+				type: "object",
+				properties: { action: { const: "list" } },
+				required: ["action"],
+			},
+		]);
 		const props = compactedEval.inputSchema.properties as Record<string, Record<string, unknown>>;
 		expect(props.action).toEqual({
 			type: "string",
@@ -1612,7 +1693,7 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 				},
 			],
 		};
-		const rewritten = collectToolSearchMatchesForAntigravity(
+		const overlay = collectToolSearchMatchesForAntigravity(
 			pi,
 			event,
 			{ model: { provider: "antigravity-acp" } as never },
@@ -1623,7 +1704,9 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 			"mcp_superhuman_get_thread",
 			"mcp_superhuman_list_threads",
 		]);
-		const text = rewritten?.content?.[0]?.type === "text" ? rewritten.content[0].text : "";
+		if (overlay === undefined) throw new Error("expected overlay");
+		const rewrittenContent = formatToolSearchContentForBridge(event.content, overlay);
+		const text = rewrittenContent[0]?.type === "text" ? rewrittenContent[0].text : "";
 		expect(text).toContain(
 			"Also ready on the senpi-host MCP bridge from the same group (no extra tool_search needed):",
 		);
@@ -2353,6 +2436,787 @@ describe("antigravity-acp ACP end-to-end stream", () => {
 		} finally {
 			vi.unstubAllEnvs();
 		}
+	});
+
+	test("rejects ambiguous nameless bridge permission titles and nameless builtin tool_call updates (H1)", async () => {
+		const options = [
+			{ optionId: "allow", kind: "allow_once" },
+			{ optionId: "deny", kind: "reject_once" },
+		];
+		expect(
+			decidePermissionOutcome({
+				toolCall: { title: "Run command: echo mcp_senpi-host_read" },
+				options,
+			}).allowed,
+		).toBe(false);
+		expect(
+			decidePermissionOutcome({
+				toolCall: { title: "mcp_senpi-host_read", kind: "execute" },
+				options,
+			}).allowed,
+		).toBe(false);
+		expect(
+			decidePermissionOutcome({
+				toolCall: { title: "mcp_senpi-host_read && whoami" },
+				options,
+			}).allowed,
+		).toBe(false);
+		expect(
+			decidePermissionOutcome({
+				toolCall: { title: "mcp_senpi-host_read" },
+				options,
+			}).allowed,
+		).toBe(true);
+
+		const streamFn = makeStream();
+		const refused = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [{ role: "user", content: "EMIT_NAMELESS_BUILTIN_CALL", timestamp: 1 }],
+					tools: [],
+				} as never,
+				{ sessionId: "s-nameless-builtin", streamKind: "main" },
+			),
+		);
+		expect(refused.final.stopReason).toBe("error");
+		expect(refused.final.errorMessage).toContain("Run command: echo mcp_senpi-host_read");
+	});
+
+	test("replays full history while within budget, compacts only over budget, and preserves historical images (H2, M2)", () => {
+		const bigToolBody = `START-${"X".repeat(3_500)}-END`;
+		const bigAssistantText = `HEAD-${"Y".repeat(7_500)}-TAIL`;
+		const history: Message[] = [
+			{
+				role: "user",
+				content: [
+					{ type: "text", text: "Inspect this screenshot" },
+					{ type: "image", data: "HIST_IMG_1", mimeType: "image/png" },
+				],
+				timestamp: 1,
+			},
+			{
+				role: "assistant",
+				content: [{ type: "text", text: bigAssistantText }],
+				api: "antigravity-acp",
+				provider: "antigravity-acp",
+				model: "gemini-4-neon",
+				usage: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					totalTokens: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				},
+				stopReason: "stop",
+				timestamp: 2,
+			},
+			{
+				role: "toolResult",
+				toolCallId: "t-1",
+				toolName: "read",
+				isError: false,
+				content: [
+					{ type: "text", text: bigToolBody },
+					{ type: "image", data: "HIST_IMG_2", mimeType: "image/jpeg" },
+				],
+				timestamp: 3,
+			},
+		];
+		const followUp: Message[] = [{ role: "user", content: "Describe the image above", timestamp: 4 }];
+
+		const blocks = renderBootstrapBlocks(history, followUp);
+		const joinedText = blocks
+			.filter((b): b is { type: "text"; text: string } => b.type === "text")
+			.map((b) => b.text)
+			.join("\n");
+		expect(joinedText).toContain(bigToolBody);
+		expect(joinedText).toContain(bigAssistantText);
+		expect(joinedText).not.toContain("chars omitted");
+		const images = blocks.filter((b) => b.type === "image");
+		expect(images).toEqual([
+			{ type: "image", data: "HIST_IMG_1", mimeType: "image/png" },
+			{ type: "image", data: "HIST_IMG_2", mimeType: "image/jpeg" },
+		]);
+
+		const textBoot = renderBootstrap(history, followUp);
+		expect(textBoot).toContain(bigToolBody);
+		expect(textBoot).toContain(bigAssistantText);
+
+		// Exceeding MAX_BOOTSTRAP_CHARS activates compaction.
+		const hugeHistory: Message[] = Array.from({ length: 15 }, (_, idx) => ({
+			role: "toolResult" as const,
+			toolCallId: `huge-${idx}`,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text" as const, text: `M${idx}-` + "Z".repeat(12_000) }],
+			timestamp: idx + 1,
+		}));
+		const compactedBlocks = renderBootstrapBlocks(hugeHistory, followUp);
+		const compactedText = compactedBlocks
+			.filter((b): b is { type: "text"; text: string } => b.type === "text")
+			.map((b) => b.text)
+			.join("\n");
+		expect(compactedText).toContain("chars omitted");
+		expect(compactedText.length).toBeLessThanOrEqual(120_000);
+	});
+
+	test("prevents continuity fallback after compaction or history rewrites while keeping pure index shifts (H3)", () => {
+		const user1: Message = { role: "user", content: "Early question", timestamp: 1 };
+		const user2: Message = { role: "user", content: "Second question", timestamp: 2 };
+		const assistant2: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "text", text: "Second answer" }],
+			api: "antigravity-acp",
+			provider: "antigravity-acp",
+			model: "gemini-4-neon",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "stop",
+			timestamp: 3,
+		};
+		const user3: Message = { role: "user", content: "Third question", timestamp: 4 };
+		const binding = {
+			conversationId: "conv-rewrite",
+			syncedCount: 3,
+			prefixDigest: messagePrefixDigest([user1, user2]),
+			modelId: "gemini-4-neon",
+			lastAssistantDigest: assistantMessageDigest(assistant2),
+			lastInputDigest: messageAnchorDigest(user2),
+		};
+
+		// Compaction replaces user1 with a summary, keeping (user2, assistant2) intact: must reject continuity!
+		const summary: Message = { role: "user", content: "[Compaction summary of earlier chat]", timestamp: 1 };
+		expect(findContinuationDeltaStart([summary, user2, assistant2, user3], binding)).toBeUndefined();
+
+		// Pure index shift caused by non-conversational system message keeps prefix equivalence intact.
+		const sys: Message = { role: "system", content: "system notice", timestamp: 0 } as never;
+		expect(findContinuationDeltaStart([sys, user1, user2, assistant2, user3], binding)).toBe(4);
+	});
+
+	test("invalidates resident sessions and bindings on session_compact and session_tree (H3)", async () => {
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+		const host = {
+			registerProvider() {},
+			registerTool() {},
+			getAllTools: () => [],
+			appendEntry() {},
+			on(event: string, fn: (...args: unknown[]) => unknown) {
+				const list = handlers.get(event) ?? [];
+				list.push(fn);
+				handlers.set(event, list);
+			},
+		};
+		vi.stubEnv("SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED", "false");
+		try {
+			antigravityAcpExtension(host as never);
+			const streamFn = makeStream();
+			const turn = await collectStream(
+				streamFn(
+					testModel,
+					{
+						systemPrompt: "",
+						messages: [{ role: "user", content: "Before compact", timestamp: 1 }],
+						tools: [],
+					} as never,
+					{ sessionId: "s-compact-hook", streamKind: "main" },
+				),
+			);
+			expect(turn.final.stopReason).toBe("stop");
+			expect(getSession("s-compact-hook")).toBeDefined();
+			expect(getBinding("s-compact-hook")).toBeDefined();
+
+			for (const fn of handlers.get("session_compact") ?? []) {
+				fn({}, { sessionManager: { getSessionId: () => "s-compact-hook", getBranch: () => [] } });
+			}
+			expect(getSession("s-compact-hook")).toBeUndefined();
+			expect(getBinding("s-compact-hook")).toBeUndefined();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	test("awaits shared detachment transition and replaces session when cancellation times out (H4)", async () => {
+		const streamFn = makeStream({ cancelTimeoutMs: 120 });
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const userMsg: Message = { role: "user", content: 'CALL_MCP_HANG_CANCEL:read:{"path":"slow.txt"}', timestamp: 1 };
+		const turn1 = await collectStream(
+			streamFn(testModel, { systemPrompt: "", messages: [userMsg], tools: [readTool] } as never, {
+				sessionId: "s-detach-race",
+				streamKind: "main",
+			}),
+		);
+		expect(turn1.final.stopReason).toBe("toolUse");
+		const call = turn1.final.content.find((b) => b.type === "toolCall");
+		if (call?.type !== "toolCall") throw new Error("missing toolCall");
+		const sessBefore = getSession("s-detach-race");
+		if (sessBefore === undefined) throw new Error("expected active session");
+
+		// Start detachment without awaiting yet; next turn must await the shared transition and replace on cancel timeout.
+		const detachPromise = detachParkedTools(sessBefore, "timed out");
+		const toolResult: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "AFTER_TIMEOUT_BODY" }],
+			timestamp: 2,
+		};
+		const turn2 = await collectStream(
+			streamFn(
+				testModel,
+				{ systemPrompt: "", messages: [userMsg, turn1.final, toolResult], tools: [readTool] } as never,
+				{ sessionId: "s-detach-race", streamKind: "main" },
+			),
+		);
+		expect(await detachPromise).toBe(false);
+		expect(turn2.final.stopReason).toBe("stop");
+		const sessAfter = getSession("s-detach-race");
+		expect(sessAfter).toBeDefined();
+		expect(sessAfter).not.toBe(sessBefore);
+	});
+
+	test("protects replacement workspace from retired child close cleanup and tracks mtime + cross-process ownership (H5, H10)", async () => {
+		const prepared1 = await prepareAgySession({
+			key: "s-ws-protect",
+			agentDir,
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		const session1 = await startAgySession({
+			prepared: prepared1,
+			executable: binPath,
+			modelId: "gemini-4-neon",
+			tools: [],
+			authMethod: "gemini-api-key",
+		});
+		const dir = session1.workspace.dir;
+		const closePromise = new Promise<void>((resolve) => session1.process.once("close", () => resolve()));
+
+		// Close retired session with keepConversation: false, then immediately prepare & start a replacement for the same key.
+		closeSession("s-ws-protect", "turn_error", { keepConversation: false });
+		const prepared2 = await prepareAgySession({
+			key: "s-ws-protect",
+			agentDir,
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		const session2 = await startAgySession({
+			prepared: prepared2,
+			executable: binPath,
+			modelId: "gemini-4-neon",
+			tools: [],
+			authMethod: "gemini-api-key",
+		});
+		await closePromise;
+		expect(existsSync(dir)).toBe(true);
+		expect(existsSync(join(dir, ".agents", "agents", "senpi-host", "agent.md"))).toBe(true);
+		closeSession("s-ws-protect", "test_done", { keepConversation: false });
+		expect(session2.workspace.dir).toBe(dir);
+
+		// H10: prepareSessionWorkspace refreshes mtime on reuse; cross-process owner prevents pruning while alive.
+		const wsRoot = makeTmpDir("agy-ws-h10-");
+		const reused = prepareSessionWorkspace({
+			rootDir: wsRoot,
+			sessionKey: "reused-key",
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		const nowMs = Date.now();
+		const oldDate = new Date(nowMs - 10 * 24 * 60 * 60 * 1_000);
+		utimesSync(reused.dir, oldDate, oldDate);
+		prepareSessionWorkspace({
+			rootDir: wsRoot,
+			sessionKey: "reused-key",
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		expect(pruneStaleSessionWorkspaces(wsRoot, { maxAgeMs: 7 * 24 * 60 * 60 * 1_000, now: nowMs })).toBe(0);
+		expect(existsSync(reused.dir)).toBe(true);
+
+		const owned = prepareSessionWorkspace({
+			rootDir: wsRoot,
+			sessionKey: "other-proc-key",
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		acquireWorkspaceOwnership(owned.dir, "other-proc-token", 999_999, nowMs - 10 * 24 * 60 * 60 * 1_000);
+		utimesSync(owned.dir, oldDate, oldDate);
+		expect(
+			pruneStaleSessionWorkspaces(wsRoot, {
+				maxAgeMs: 7 * 24 * 60 * 60 * 1_000,
+				now: nowMs,
+				isPidAlive: (pid) => pid === 999_999,
+			}),
+		).toBe(0);
+		expect(existsSync(owned.dir)).toBe(true);
+		expect(
+			pruneStaleSessionWorkspaces(wsRoot, {
+				maxAgeMs: 7 * 24 * 60 * 60 * 1_000,
+				now: nowMs,
+				isPidAlive: () => false,
+			}),
+		).toBe(1);
+		expect(existsSync(owned.dir)).toBe(false);
+		releaseWorkspaceOwnership(owned.dir, "other-proc-token");
+	});
+
+	test("reconfigures changed model or reasoning before releasing parked tool results (H6)", async () => {
+		const streamFn = makeStream();
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const userMsg: Message = { role: "user", content: 'CALL_MCP:read:{"path":"switch.txt"}', timestamp: 1 };
+		const turn1 = await collectStream(
+			streamFn(testModel, { systemPrompt: "", messages: [userMsg], tools: [readTool] } as never, {
+				sessionId: "s-parked-reconfig",
+				streamKind: "main",
+				reasoning: "high",
+			}),
+		);
+		expect(turn1.final.stopReason).toBe("toolUse");
+		const call = turn1.final.content.find((b) => b.type === "toolCall");
+		if (call?.type !== "toolCall") throw new Error("missing toolCall");
+
+		const toolResult: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "SWITCHED_BODY" }],
+			timestamp: 2,
+		};
+		const claudeModel: Model<Api> = { ...testModel, id: "claude-opus-5-5" };
+		const turn2 = await collectStream(
+			streamFn(
+				claudeModel,
+				{ systemPrompt: "", messages: [userMsg, turn1.final, toolResult], tools: [readTool] } as never,
+				{ sessionId: "s-parked-reconfig", streamKind: "main", reasoning: "medium" },
+			),
+		);
+		expect(turn2.final.stopReason).toBe("stop");
+		expect(turn2.final.responseModel).toBe("claude-opus-5-5-medium");
+		expect(turn2.final.providerThinkingLevel).toBe("medium");
+		const text = turn2.final.content.find((b) => b.type === "text");
+		expect(text?.type === "text" ? text.text : "").toContain("LATE_RECEIVED:");
+		expect(text?.type === "text" ? text.text : "").toContain(":claude-opus-5-5:medium:");
+	});
+
+	test("drains queued ACP updates before emitting host tool calls during coalesce window (H7)", async () => {
+		const streamFn = makeStream({ toolBatchCoalesceMs: 40 });
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const turn1 = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [{ role: "user", content: "COALESCE_TEXT_AND_TOOL", timestamp: 1 }],
+					tools: [readTool],
+				} as never,
+				{ sessionId: "s-drain-order", streamKind: "main" },
+			),
+		);
+		expect(turn1.final.stopReason).toBe("toolUse");
+		const textIndex = turn1.final.content.findIndex((b) => b.type === "text" && b.text.includes("BEFORE_TOOL_TEXT"));
+		const toolIndex = turn1.final.content.findIndex((b) => b.type === "toolCall");
+		expect(textIndex).toBeGreaterThanOrEqual(0);
+		expect(toolIndex).toBeGreaterThan(textIndex);
+	});
+
+	test("tracks config_option_update notifications and rejects mid-turn control drift (H8)", async () => {
+		const streamFn = makeStream();
+		const res = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [{ role: "user", content: "EMIT_CONFIG_DRIFT", timestamp: 1 }],
+					tools: [],
+				} as never,
+				{ sessionId: "s-config-drift", streamKind: "main", reasoning: "high" },
+			),
+		);
+		expect(res.final.stopReason).toBe("error");
+		expect(res.final.errorMessage).toContain("control drift");
+	});
+
+	test("marks placeholder model costs as unknown so calculateCost sets costUnknown (M1)", () => {
+		const models = toProviderModels(STATIC_AGY_MODELS);
+		expect(models.length).toBeGreaterThan(0);
+		for (const m of models) {
+			expect(m.cost.unknown).toBe(true);
+		}
+		const firstModel = models[0];
+		if (firstModel === undefined) throw new Error("expected provider model");
+		const sample = {
+			...firstModel,
+			api: "antigravity-acp",
+			provider: "antigravity-acp",
+			baseUrl: "antigravity-acp",
+		} as unknown as Model<Api>;
+		const usage = {
+			input: 1_000,
+			output: 500,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 1_500,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		};
+		calculateCost(sample, usage);
+		expect((usage as { costUnknown?: true }).costUnknown).toBe(true);
+	});
+
+	test("preserves conversation binding when resume startup fails due to abort (M3)", async () => {
+		const prepared = await prepareAgySession({
+			key: "s-resume-preserve",
+			agentDir,
+			systemPrompt: "sys",
+			projectCwd: projectDir,
+			tools: [],
+		});
+		const initialBinding = {
+			conversationId: "conv-existing-1",
+			syncedCount: 2,
+			prefixDigest: messagePrefixDigest([{ role: "user", content: "hi", timestamp: 1 }]),
+			modelId: "gemini-4-neon",
+		};
+		seedBinding("s-resume-preserve", initialBinding);
+
+		const aborted = new AbortController();
+		aborted.abort(new Error("user cancelled startup"));
+		await expect(
+			startAgySession({
+				prepared,
+				executable: binPath,
+				modelId: "gemini-4-neon",
+				conversationId: "conv-existing-1",
+				tools: [],
+				authMethod: "gemini-api-key",
+				signal: aborted.signal,
+			}),
+		).rejects.toThrow("user cancelled startup");
+
+		expect(getBinding("s-resume-preserve")).toEqual(initialBinding);
+	});
+
+	test("prefers global settings.jsonc over stale settings.json for provider settings (M4)", () => {
+		const tmp = makeTmpDir("agy-jsonc-");
+		writeFileSync(
+			join(tmp, "settings.json"),
+			JSON.stringify({ antigravityAcpProvider: { enabled: true, executablePath: "/stale/agy" } }),
+		);
+		writeFileSync(
+			join(tmp, "settings.jsonc"),
+			`// active global jsonc\n{\n  "antigravityAcpProvider": {\n    "enabled": false,\n    "executablePath": "/active/agy",\n  },\n}\n`,
+		);
+		expect(loadAntigravityAcpSettingsFromDisk(projectDir, tmp, {})).toEqual({
+			enabled: false,
+			executablePath: "/active/agy",
+		});
+	});
+
+	test("invokes options.onPayload and honors replacements on bootstrap, delta and late tool results (M5)", async () => {
+		const streamFn = makeStream({ holdLimitMs: 30 });
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const seenPayloads: unknown[] = [];
+
+		// 1. Bootstrap replacement
+		const turn1 = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [{ role: "user", content: "ORIGINAL_1", timestamp: 1 }],
+					tools: [readTool],
+				} as never,
+				{
+					sessionId: "s-onpayload",
+					streamKind: "main",
+					onPayload: (payload) => {
+						seenPayloads.push(payload);
+						return {
+							sessionId: (payload as { sessionId: string }).sessionId,
+							prompt: [{ type: "text", text: "REPLACED_BOOTSTRAP" }],
+						};
+					},
+				},
+			),
+		);
+		expect(turn1.final.stopReason).toBe("stop");
+		const t1 = turn1.final.content.find((b) => b.type === "text");
+		expect(t1?.type === "text" ? t1.text : "").toContain("REPLACED_BOOTSTRAP");
+
+		// 2. Delta replacement
+		const user1: Message = { role: "user", content: "ORIGINAL_1", timestamp: 1 };
+		const user2: Message = { role: "user", content: "ORIGINAL_2", timestamp: 2 };
+		const turn2 = await collectStream(
+			streamFn(testModel, { systemPrompt: "", messages: [user1, turn1.final, user2], tools: [readTool] } as never, {
+				sessionId: "s-onpayload",
+				streamKind: "main",
+				onPayload: (payload) => {
+					seenPayloads.push(payload);
+					return {
+						sessionId: (payload as { sessionId: string }).sessionId,
+						prompt: [{ type: "text", text: 'CALL_MCP:read:{"path":"p.txt"}' }],
+					};
+				},
+			}),
+		);
+		expect(turn2.final.stopReason).toBe("toolUse");
+		const call = turn2.final.content.find((b) => b.type === "toolCall");
+		if (call?.type !== "toolCall") throw new Error("missing toolCall");
+
+		// Wait for hold timer detach, then verify onPayload fires on late-tool-result prompt too.
+		const sess = getSession("s-onpayload");
+		if (sess === undefined) throw new Error("expected active session");
+		await detachParkedTools(sess, "detached for onPayload test");
+		const toolRes: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "raw-tool" }],
+			timestamp: 3,
+		};
+		const turn3 = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [user1, turn1.final, user2, turn2.final, toolRes],
+					tools: [readTool],
+				} as never,
+				{
+					sessionId: "s-onpayload",
+					streamKind: "main",
+					onPayload: (payload) => {
+						seenPayloads.push(payload);
+						const p = payload as { sessionId: string; prompt: Array<{ type: string; text?: string }> };
+						return {
+							sessionId: p.sessionId,
+							prompt: [{ type: "text", text: `${p.prompt[0]?.text ?? ""}\nONPAYLOAD_LATE_MARKER` }],
+						};
+					},
+				},
+			),
+		);
+		expect(turn3.final.stopReason).toBe("stop");
+		const t3 = turn3.final.content.find((b) => b.type === "text");
+		expect(t3?.type === "text" ? t3.text : "").toContain("ONPAYLOAD_LATE_MARKER");
+		expect(seenPayloads).toHaveLength(3);
+	});
+
+	test("preserves native image blocks in steering messages on the parked-tool path (M7)", async () => {
+		const streamFn = makeStream();
+		const readTool: Tool = {
+			name: "read",
+			description: "Read file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } as never,
+		};
+		const userMsg: Message = { role: "user", content: 'CALL_MCP:read:{"path":"img.txt"}', timestamp: 1 };
+		const turn1 = await collectStream(
+			streamFn(testModel, { systemPrompt: "", messages: [userMsg], tools: [readTool] } as never, {
+				sessionId: "s-parked-steer-img",
+				streamKind: "main",
+			}),
+		);
+		expect(turn1.final.stopReason).toBe("toolUse");
+		const call = turn1.final.content.find((b) => b.type === "toolCall");
+		if (call?.type !== "toolCall") throw new Error("missing toolCall");
+
+		const toolRes: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.id,
+			toolName: "read",
+			isError: false,
+			content: [{ type: "text", text: "ok" }],
+			timestamp: 2,
+		};
+		const steeringWithImg: Message = {
+			role: "user",
+			content: [
+				{ type: "text", text: "See attached" },
+				{ type: "image", data: "STEER_PNG_DATA", mimeType: "image/png" },
+			],
+			timestamp: 3,
+		};
+		const turn2 = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [userMsg, turn1.final, toolRes, steeringWithImg],
+					tools: [readTool],
+				} as never,
+				{ sessionId: "s-parked-steer-img", streamKind: "main" },
+			),
+		);
+		expect(turn2.final.stopReason).toBe("stop");
+		const text = turn2.final.content.find((b) => b.type === "text");
+		expect(text?.type === "text" ? text.text : "").toContain("TOOL_IMAGES=image/png:STEER_PNG_DATA");
+	});
+
+	test("classifyError avoids false auth/429 matches on signing, timestamps and ports while matching real failures (M8)", () => {
+		expect(classifyError(new Error("TLS signing certificate failed"))).toBe("TLS signing certificate failed");
+		expect(classifyError(new Error("re-assigning worker on 127.0.0.1:42900 at 2026-12-01T14:29:42.429Z"))).toBe(
+			"re-assigning worker on 127.0.0.1:42900 at 2026-12-01T14:29:42.429Z",
+		);
+		expect(classifyError(new Error("pid 429 crashed"))).toBe("pid 429 crashed");
+
+		expect(classifyError(new Error("Please sign in to continue"))).toContain("Antigravity CLI authentication failed");
+		expect(classifyError(new Error("sign-in required"))).toContain("Antigravity CLI authentication failed");
+		expect(classifyError(new Error("HTTP 429 Too Many Requests"))).toContain("(429 rate limit)");
+		expect(classifyError(new Error("status: 429"))).toContain("(429 rate limit)");
+		expect(classifyError(new Error("RESOURCE_EXHAUSTED"))).toContain("(429 rate limit)");
+		expect(classifyError(new Error("Request rate-limited"))).toContain("(429 rate limit)");
+	});
+
+	test("uses catalog server/group identity instead of splitting underscored MCP names and leaves transcript untouched (M11, M12)", async () => {
+		const offered = new Set<string>();
+		const pi = {
+			getAllTools: () => [
+				{ name: "mcp_team_a_read", exposure: "search" as const, allowLazyActivation: true },
+				{ name: "mcp_team_a_write", exposure: "search" as const, allowLazyActivation: true },
+				{ name: "mcp_team_b_write", exposure: "search" as const, allowLazyActivation: true },
+			],
+			getToolSearchCatalog: () => [
+				{ name: "mcp_team_a_read", source: "mcp", group: "team_a" },
+				{ name: "mcp_team_a_write", source: "mcp", group: "team_a" },
+				{ name: "mcp_team_b_write", source: "mcp", group: "team_b" },
+			],
+		};
+		const event = {
+			toolName: "tool_search",
+			isError: false,
+			details: { matched: ["mcp_team_a_read"] },
+			content: [
+				{
+					type: "text" as const,
+					text: "Found 1 tool(s). Nothing was activated; call one by name and it activates on that first call:\n\n- mcp_team_a_read - Read team A",
+				},
+			],
+		};
+		const overlay = collectToolSearchMatchesForAntigravity(
+			pi,
+			event,
+			{ model: { provider: "antigravity-acp" } as never },
+			offered,
+		);
+		expect([...offered].sort()).toEqual(["mcp_team_a_read", "mcp_team_a_write"]);
+		expect(offered.has("mcp_team_b_write")).toBe(false);
+		if (overlay === undefined) throw new Error("expected overlay");
+		const formatted = formatToolSearchContentForBridge(event.content, overlay);
+		const text = formatted[0]?.type === "text" ? formatted[0].text : "";
+		expect(text).toContain(`${BRIDGE_TOOL_PREFIX}mcp_team_a_write`);
+		expect(text).not.toContain("mcp_team_b_write");
+
+		// End-to-end: extension tool_result leaves shared transcript untouched, while ACP stream renders bridge names.
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+		let registeredProvider: { streamSimple?: ReturnType<typeof createAntigravityStream> } | undefined;
+		const extHost = {
+			registerProvider(_id: string, cfg: { streamSimple?: ReturnType<typeof createAntigravityStream> }) {
+				registeredProvider = cfg;
+			},
+			registerTool() {},
+			getAllTools: () => pi.getAllTools(),
+			appendEntry() {},
+			on(name: string, fn: (...args: unknown[]) => unknown) {
+				const list = handlers.get(name) ?? [];
+				list.push(fn);
+				handlers.set(name, list);
+			},
+		};
+		vi.stubEnv("SENPI_ANTIGRAVITY_ACP_SUBSCRIPTION_ENABLED", "false");
+		try {
+			antigravityAcpExtension(extHost as never);
+			expect(registeredProvider?.streamSimple).toBeDefined();
+			for (const fn of handlers.get("tool_result") ?? []) {
+				const ret = fn(
+					{ ...event, toolCallId: "tc-search-1" },
+					{
+						model: { provider: "antigravity-acp" },
+						sessionManager: { getSessionId: () => "s-ts-clean", getBranch: () => [] },
+					},
+				);
+				expect(ret).toBeUndefined();
+			}
+			expect(event.content[0].text).toContain("- mcp_team_a_read - Read team A");
+			expect(event.content[0].text).not.toContain(BRIDGE_TOOL_PREFIX);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+
+		// Also verify stream.ts formatToolResultContent applies ACP-only bridge wording in outgoing prompt.
+		const overlays = new Map([["tc-search-1", overlay]]);
+		const streamFn = makeStream({
+			formatToolResultContent: (_key, msg) => {
+				const found = overlays.get(msg.toolCallId);
+				return found ? formatToolSearchContentForBridge(msg.content, found) : msg.content;
+			},
+		});
+		const seenPrompts: string[] = [];
+		const rawToolResult: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: "tc-search-1",
+			toolName: "tool_search",
+			isError: false,
+			content: [...event.content],
+			timestamp: 2,
+		};
+		const res = await collectStream(
+			streamFn(
+				testModel,
+				{
+					systemPrompt: "",
+					messages: [
+						{ role: "user", content: "find tools", timestamp: 1 },
+						rawToolResult,
+						{ role: "user", content: "continue", timestamp: 3 },
+					],
+					tools: [],
+				} as never,
+				{
+					sessionId: "s-ts-acp-only",
+					streamKind: "main",
+					onPayload: (payload) => {
+						seenPrompts.push(JSON.stringify(payload));
+						return undefined;
+					},
+				},
+			),
+		);
+		expect(res.final.stopReason).toBe("stop");
+		expect(seenPrompts.join("\n")).toContain(`${BRIDGE_TOOL_PREFIX}mcp_team_a_read`);
+		expect(rawToolResult.content[0]?.type === "text" ? rawToolResult.content[0].text : "").not.toContain(
+			BRIDGE_TOOL_PREFIX,
+		);
 	});
 });
 

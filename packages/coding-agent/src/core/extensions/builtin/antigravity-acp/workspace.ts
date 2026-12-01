@@ -8,6 +8,7 @@ import {
 	readFileSync,
 	rmSync,
 	statSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { AGENT_NAME, BRIDGE_SERVER_NAME, BRIDGE_TOOL_PREFIX } from "./constants.
 
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
+const OWNERS_DIR_NAME = ".owners";
 
 const AGENT_DESCRIPTION = `Senpi host agent: every tool runs on the user's machine through the ${BRIDGE_SERVER_NAME} MCP server.`;
 
@@ -80,6 +82,7 @@ export function prepareSessionWorkspace(input: PrepareSessionWorkspaceInput): Pr
 
 	writeIfBytesChanged(join(agentDir, "agent.md"), renderAgentMarkdown());
 	rmSync(join(agentsDir, "mcp_config.json"), { force: true });
+	touchSessionWorkspace(dir);
 
 	const systemPromptAppend = composeSystemPromptAppend(input.projectCwd, input.systemPrompt);
 	const systemPromptHash = hashSystemPrompt(systemPromptAppend);
@@ -105,7 +108,82 @@ export type PruneSessionWorkspacesOptions = {
 	readonly maxAgeMs?: number;
 	readonly activeDirs?: ReadonlySet<string>;
 	readonly now?: number;
+	readonly isPidAlive?: (pid: number) => boolean;
 };
+
+export function touchSessionWorkspace(dir: string, now = Date.now()): void {
+	try {
+		const at = new Date(now);
+		utimesSync(dir, at, at);
+	} catch {
+		// Best-effort mtime refresh; directory may not exist yet or was removed concurrently.
+	}
+}
+
+export function acquireWorkspaceOwnership(
+	dir: string,
+	ownerId: string,
+	pid = process.pid,
+	now = Date.now(),
+): () => void {
+	const ownersDir = join(dir, OWNERS_DIR_NAME);
+	ensurePrivateDir(ownersDir);
+	const ownerFile = join(ownersDir, `${sanitizeOwnerId(ownerId)}.json`);
+	writeFileSync(ownerFile, JSON.stringify({ pid, ownerId, acquiredAt: now }), { mode: FILE_MODE });
+	chmodSync(ownerFile, FILE_MODE);
+	touchSessionWorkspace(dir, now);
+	return () => releaseWorkspaceOwnership(dir, ownerId);
+}
+
+export function releaseWorkspaceOwnership(dir: string, ownerId: string): void {
+	try {
+		rmSync(join(dir, OWNERS_DIR_NAME, `${sanitizeOwnerId(ownerId)}.json`), { force: true });
+	} catch {
+		// Best-effort owner-file cleanup.
+	}
+}
+
+export function hasLiveWorkspaceOwner(
+	dir: string,
+	options: { readonly isPidAlive?: (pid: number) => boolean; readonly now?: number; readonly maxAgeMs?: number } = {},
+): boolean {
+	const ownersDir = join(dir, OWNERS_DIR_NAME);
+	if (!existsSync(ownersDir)) return false;
+	const checkPid = options.isPidAlive ?? defaultIsPidAlive;
+	const now = options.now ?? Date.now();
+	const maxAgeMs = options.maxAgeMs ?? DEFAULT_WORKSPACE_MAX_AGE_MS;
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(ownersDir, { withFileTypes: true });
+	} catch {
+		return false;
+	}
+	for (const entry of entries) {
+		if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+		const ownerPath = join(ownersDir, entry.name);
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(ownerPath, "utf8"));
+			const pid =
+				typeof parsed === "object" && parsed !== null && "pid" in parsed && typeof parsed.pid === "number"
+					? parsed.pid
+					: undefined;
+			if (pid !== undefined && Number.isInteger(pid) && pid > 0) {
+				if (checkPid(pid)) return true;
+				continue;
+			}
+			const mtimeMs = statSync(ownerPath).mtimeMs;
+			if (Number.isFinite(mtimeMs) && now - mtimeMs < maxAgeMs) return true;
+		} catch {
+			try {
+				const mtimeMs = statSync(ownerPath).mtimeMs;
+				if (Number.isFinite(mtimeMs) && now - mtimeMs < maxAgeMs) return true;
+			} catch {
+				// Ignore owner files removed concurrently.
+			}
+		}
+	}
+	return false;
+}
 
 export function pruneStaleSessionWorkspaces(rootDir: string, options: PruneSessionWorkspacesOptions = {}): number {
 	if (!existsSync(rootDir)) return 0;
@@ -123,6 +201,7 @@ export function pruneStaleSessionWorkspaces(rootDir: string, options: PruneSessi
 		if (!entry.isDirectory()) continue;
 		const fullPath = join(rootDir, entry.name);
 		if (activeDirs?.has(fullPath)) continue;
+		if (hasLiveWorkspaceOwner(fullPath, { isPidAlive: options.isPidAlive, now, maxAgeMs })) continue;
 		try {
 			const mtimeMs = statSync(fullPath).mtimeMs;
 			if (!Number.isFinite(mtimeMs) || now - mtimeMs < maxAgeMs) continue;
@@ -137,6 +216,19 @@ export function pruneStaleSessionWorkspaces(rootDir: string, options: PruneSessi
 
 export function removeSessionWorkspace(dir: string): void {
 	rmSync(dir, { recursive: true, force: true });
+}
+
+function defaultIsPidAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return !(typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH");
+	}
+}
+
+function sanitizeOwnerId(ownerId: string): string {
+	return ownerId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64) || "owner";
 }
 
 function sessionDirectoryName(sessionKey: string): string {

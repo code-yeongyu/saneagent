@@ -156,7 +156,7 @@ export function toProviderModels(entries: readonly AgyModelEntry[]): ProviderMod
 				max: null,
 			},
 			input: ["text", "image"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unknown: true },
 			contextWindow: contextWindowFor(baseId),
 			maxTokens: maxTokensFor(baseId),
 		});
@@ -169,7 +169,7 @@ export function toProviderModels(entries: readonly AgyModelEntry[]): ProviderMod
 			name: `${label} via Antigravity`,
 			reasoning: false,
 			input: ["text", "image"],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, unknown: true },
 			contextWindow: contextWindowFor(id),
 			maxTokens: maxTokensFor(id),
 		});

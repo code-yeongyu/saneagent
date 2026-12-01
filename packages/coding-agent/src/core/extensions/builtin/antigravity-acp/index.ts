@@ -32,9 +32,14 @@ import {
 } from "./settings.ts";
 import { createAntigravityStream } from "./stream.ts";
 import { registerSubscriptionTools } from "./subscription-tools.ts";
-import { collectToolSearchMatchesForAntigravity, isBridgeDiscoverable } from "./tool-search.ts";
+import {
+	collectToolSearchMatchesForAntigravity,
+	formatToolSearchContentForBridge,
+	isBridgeDiscoverable,
+	type ToolSearchBridgeOverlay,
+} from "./tool-search.ts";
 
-export { collectToolSearchMatchesForAntigravity } from "./tool-search.ts";
+export { collectToolSearchMatchesForAntigravity, formatToolSearchContentForBridge } from "./tool-search.ts";
 
 const BINDING_ENTRY_TYPE = "antigravity-acp-binding";
 type StoredBindingEntry = SeedBindingInput & {
@@ -57,6 +62,7 @@ function readStoredCredential(agentDir: string): OAuthCredential | undefined {
 export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 	let currentCwd = process.cwd();
 	const discoveredBySession = new Map<string, Set<string>>();
+	const toolSearchOverlaysBySession = new Map<string, Map<string, ToolSearchBridgeOverlay>>();
 	const ownedSessionKeys = new Set<string>();
 	const agentDir = getAgentDir();
 	registerSubscriptionTools(pi, agentDir);
@@ -86,6 +92,11 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 			return names === undefined
 				? []
 				: pi.getAllTools().filter((tool) => names.has(tool.name) && isBridgeDiscoverable(tool));
+		},
+		formatToolResultContent: (key, message) => {
+			if (message.toolName !== "tool_search" || message.isError) return message.content;
+			const overlay = toolSearchOverlaysBySession.get(key)?.get(message.toolCallId);
+			return overlay === undefined ? message.content : formatToolSearchContentForBridge(message.content, overlay);
 		},
 		onSessionKey: (key) => {
 			ownedSessionKeys.add(key);
@@ -173,11 +184,27 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 		ownedSessionKeys.add(sessionId);
 		if (event.reason === "new" || event.reason === "fork") {
 			discoveredBySession.delete(sessionId);
+			toolSearchOverlaysBySession.delete(sessionId);
 			return;
 		}
 		const binding = newestBinding(ctx.sessionManager.getBranch());
 		if (binding !== undefined) seedBinding(sessionId, binding);
-		else discoveredBySession.delete(sessionId);
+		else {
+			discoveredBySession.delete(sessionId);
+			toolSearchOverlaysBySession.delete(sessionId);
+		}
+	});
+	pi.on("session_compact", (_event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		toolSearchOverlaysBySession.delete(sessionId);
+		closeSession(sessionId, "session_compact", { keepConversation: false });
+	});
+	pi.on("session_tree", (_event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		toolSearchOverlaysBySession.delete(sessionId);
+		closeSession(sessionId, "session_tree", { keepConversation: false });
+		const binding = newestBinding(ctx.sessionManager.getBranch());
+		if (binding !== undefined) seedBinding(sessionId, binding);
 	});
 	pi.on("model_select", (event, ctx) => {
 		if (event.model.provider === ANTIGRAVITY_ACP_PROVIDER_ID) return;
@@ -192,10 +219,19 @@ export default function antigravityAcpExtension(pi: ExtensionAPI): void {
 			discovered = new Set<string>();
 			discoveredBySession.set(key, discovered);
 		}
-		return collectToolSearchMatchesForAntigravity(pi, event, ctx, discovered);
+		const overlay = collectToolSearchMatchesForAntigravity(pi, event, ctx, discovered);
+		if (overlay !== undefined) {
+			let overlays = toolSearchOverlaysBySession.get(key);
+			if (overlays === undefined) {
+				overlays = new Map<string, ToolSearchBridgeOverlay>();
+				toolSearchOverlaysBySession.set(key, overlays);
+			}
+			overlays.set(event.toolCallId, overlay);
+		}
 	});
 	pi.on("session_shutdown", async () => {
 		discoveredBySession.clear();
+		toolSearchOverlaysBySession.clear();
 		const keys = new Set(ownedSessionKeys);
 		ownedSessionKeys.clear();
 		await closeOwnedSessions(keys);

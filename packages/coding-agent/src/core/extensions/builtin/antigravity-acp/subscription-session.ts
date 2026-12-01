@@ -30,6 +30,7 @@ const sessionSchema = z.object({
 });
 const readbackSchema = z.object({ configOptions: configSchema });
 const TASK_INSTRUCTIONS = "Complete the supplied task using only the supplied context. No tools are available.";
+const DEFAULT_CLEANUP_TIMEOUT_MS = 2_000;
 
 export class SubscriptionDelegationError extends Error {
 	readonly reason: string;
@@ -52,6 +53,7 @@ export type SubscriptionSessionInput = {
 	readonly settings: SubscriptionSettings;
 	readonly signal?: AbortSignal;
 	readonly task?: SubscriptionTask;
+	readonly cleanupTimeoutMs?: number;
 };
 
 export type SubscriptionCatalogResult = {
@@ -103,9 +105,11 @@ export async function runSubscriptionSession(
 	signal.throwIfAborted();
 	const root = await mkdtemp(join(tmpdir(), "senpi-agy-delegation-"));
 	let child: ChildProcessWithoutNullStreams | undefined;
+	let closed = false;
 	let exited: Promise<void> | undefined;
 	let client: AcpClient | undefined;
 	let sessionId: string | undefined;
+	let activeThought: string | undefined;
 	try {
 		const workspace = prepareSessionWorkspace({
 			rootDir: root,
@@ -127,7 +131,10 @@ export async function runSubscriptionSession(
 		);
 		child = spawned;
 		exited = new Promise<void>((resolve) => {
-			spawned.once("close", () => resolve());
+			spawned.once("close", () => {
+				closed = true;
+				resolve();
+			});
 		});
 		let text = "";
 		let drift = false;
@@ -142,15 +149,23 @@ export async function runSubscriptionSession(
 						drift = true;
 						return;
 					}
+					const hasModel = config.data.some((opt) => opt.id === "model" || opt.category === "model");
+					const hasThought = config.data.some(
+						(opt) => opt.id === "thought_level" || opt.category === "thought_level",
+					);
+					const hasFullModelSnapshot = config.data.some(
+						(opt) => (opt.id === "model" || opt.category === "model") && opt.options !== undefined,
+					);
 					const model = extractConfigOptionValues(config.data, "model").currentValue;
 					const thought = extractConfigOptionValues(config.data, "thought_level").currentValue;
 					if (
-						(model !== undefined && model !== input.task.model) ||
-						(input.task.thought_level !== undefined &&
-							thought !== undefined &&
-							thought !== input.task.thought_level)
-					)
+						(hasModel && model !== input.task.model) ||
+						(hasThought && thought !== activeThought) ||
+						(hasFullModelSnapshot && !hasThought && activeThought !== undefined) ||
+						config.data.length === 0
+					) {
 						drift = true;
+					}
 				}
 				if (update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
 					text += update.content.text ?? "";
@@ -209,7 +224,7 @@ export async function runSubscriptionSession(
 		if (extractConfigOptionValues(modelReadback.configOptions, "model").currentValue !== task.model) {
 			throw new SubscriptionDelegationError("model readback mismatch");
 		}
-		let activeThought = extractConfigOptionValues(modelReadback.configOptions, "thought_level").currentValue;
+		activeThought = extractConfigOptionValues(modelReadback.configOptions, "thought_level").currentValue;
 		if (task.thought_level !== undefined) {
 			if (
 				!extractConfigOptionValues(modelReadback.configOptions, "thought_level").values.includes(task.thought_level)
@@ -243,15 +258,46 @@ export async function runSubscriptionSession(
 		};
 	} finally {
 		if (sessionId !== undefined && client !== undefined && !client.closed) client.cancel(sessionId);
-		if (child !== undefined) {
+		if (child !== undefined && !closed) {
 			const running = child;
-			signalChildGroup(running, "SIGTERM");
-			const killTimer = setTimeout(() => signalChildGroup(running, "SIGKILL"), 1_000);
-			killTimer.unref?.();
+			const cleanupTimeoutMs = Math.max(100, input.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS);
+			const sigkillDelayMs = Math.max(50, Math.min(1_000, Math.floor(cleanupTimeoutMs / 2)));
 			try {
-				await exited;
+				running.stdin.end();
+			} catch {
+				// Best-effort EOF before signalling child process group.
+			}
+			signalChildGroup(running, "SIGTERM");
+			const killTimer = setTimeout(() => {
+				if (running.exitCode === null && running.signalCode === null) {
+					signalChildGroup(running, "SIGKILL");
+				}
+			}, sigkillDelayMs);
+			killTimer.unref?.();
+			let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+			const deadline = new Promise<void>((resolve) => {
+				deadlineTimer = setTimeout(() => {
+					if (running.exitCode === null && running.signalCode === null) {
+						signalChildGroup(running, "SIGKILL");
+						try {
+							running.kill("SIGKILL");
+						} catch {
+							// Process already exited.
+						}
+					}
+					running.stdin.destroy();
+					running.stdout.destroy();
+					running.stderr.destroy();
+					running.unref();
+					resolve();
+				}, cleanupTimeoutMs);
+				deadlineTimer.unref?.();
+			});
+			try {
+				await Promise.race([exited, deadline]);
 			} finally {
 				clearTimeout(killTimer);
+				if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
 			}
 		}
 		await rm(root, { recursive: true, force: true });

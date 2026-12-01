@@ -54,7 +54,7 @@ export function registerSubscriptionTools(pi: Pick<ExtensionAPI, "registerTool">
 		async execute(_id, task, signal, _update, ctx) {
 			const details = await runSubscriptionSession({ ...sessionInput(ctx.cwd, signal), task });
 			return {
-				content: [{ type: "text", text: details.text }],
+				content: [{ type: "text", text: JSON.stringify(details) }],
 				details,
 			};
 		},

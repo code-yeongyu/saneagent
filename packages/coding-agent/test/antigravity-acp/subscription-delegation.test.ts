@@ -5,7 +5,15 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { runSubscriptionSession } from "../../src/core/extensions/builtin/antigravity-acp/subscription-session.ts";
 
 const roots: string[] = [];
+const spawnedHelperPids: number[] = [];
 afterEach(() => {
+	for (const pid of spawnedHelperPids.splice(0)) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// Helper already exited.
+		}
+	}
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 	vi.unstubAllEnvs();
 });
@@ -74,7 +82,17 @@ readline.createInterface({input:process.stdin}).on("line", (line) => {
    return send({id:"permission",method:"session/request_permission",params:{toolCall:{name:"shell"},options:[{optionId:"allow",kind:"allow_once"}]}});
   }
   if (mode === "abort") return;
+  if (mode === "leaked-pipe-helper") {
+   const helper = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
+    detached: true,
+    stdio: ["ignore", process.stdout, process.stderr],
+   });
+   fs.writeFileSync(${JSON.stringify(join(root, "helper.pid"))}, String(helper.pid));
+   helper.unref();
+   return;
+  }
   if (mode === "turn-drift") send({method:"session/update",params:{sessionId:"s",update:{sessionUpdate:"config_option_update",configOptions:[{id:"model",currentValue:"other"}]}}});
+  if (mode === "omitted-thought-drift") send({method:"session/update",params:{sessionId:"s",update:{sessionUpdate:"config_option_update",configOptions:[{id:"model",currentValue:model},{id:"thought_level",currentValue:"low"}]}}});
   send({method:"session/update",params:{sessionId:"s",update:{sessionUpdate:"agent_message_chunk",content:{type:"text",text:"finished"}}}});
   return reply({stopReason:mode === "cancelled" ? "cancelled" : "end_turn"});
  }
@@ -199,6 +217,49 @@ describe("official ACP delegation wire contract", () => {
 				task: { task: "task", model: "eligible", thought_level: "xhigh" },
 			}),
 		).rejects.toThrow(mode === "turn-drift" ? "controls changed" : "did not complete");
+	});
+
+	test("rejects mid-turn thought_level drift even when thought_level was omitted", async () => {
+		await expect(
+			runSubscriptionSession({
+				executable: executable("omitted-thought-drift"),
+				settings: { enabled: true },
+				task: { task: "task", model: "carbon" },
+			}),
+		).rejects.toThrow("controls changed");
+	});
+
+	test("bounds child cleanup and releases local pipes when a detached helper keeps stdio open", async () => {
+		const path = executable("leaked-pipe-helper");
+		const pidFile = join(path, "..", "helper.pid");
+		const controller = new AbortController();
+		const watcher = watch(join(path, ".."), (_event, filename) => {
+			if (filename === "helper.pid") {
+				controller.abort(new Error("abort with leaked pipe"));
+			}
+		});
+		const startedAt = Date.now();
+		try {
+			await expect(
+				runSubscriptionSession({
+					executable: path,
+					settings: { enabled: true },
+					signal: controller.signal,
+					cleanupTimeoutMs: 250,
+					task: { task: "task", model: "eligible", thought_level: "xhigh" },
+				}),
+			).rejects.toThrow("abort with leaked pipe");
+			const elapsedMs = Date.now() - startedAt;
+			expect(elapsedMs).toBeLessThan(5_000);
+		} finally {
+			watcher.close();
+			try {
+				const helperPid = Number(readFileSync(pidFile, "utf8").trim());
+				if (Number.isInteger(helperPid) && helperPid > 0) spawnedHelperPids.push(helperPid);
+			} catch {
+				// Helper file not written.
+			}
+		}
 	});
 
 	test("reports unavailable account with RPC detail and local sign-in hint without authenticating", async () => {

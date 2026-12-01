@@ -3,11 +3,11 @@
 Senpi / OmO provider extension that drives the official `agy acp` (Antigravity CLI Agent Client Protocol) binary over JSON-RPC 2.0 stdio and bridges Senpi host tools over a loopback HTTP MCP server (`senpi-host`).
 
 - **No credential storage or token proxying:** `agy` manages its own authentication using `GEMINI_API_KEY` (`gemini-api-key`) or Vertex AI / Gemini Enterprise (`agent-platform`).
-- **Explicit opt-in:** Disabled until opted in via `antigravityAcpProvider.enabled: true` in global `settings.json` (`~/.senpi/agent/settings.json` or `~/.omo/agent/settings.json`), `SENPI_ANTIGRAVITY_ACP_ENABLED=true`, or `/login antigravity-acp`. Project-level settings cannot enable the provider or set `executablePath`.
+- **Explicit opt-in:** Disabled until opted in via `antigravityAcpProvider.enabled: true` in your active global settings file (`settings.jsonc` when present, else `settings.json` under `~/.senpi/agent/` or `~/.omo/agent/`), `SENPI_ANTIGRAVITY_ACP_ENABLED=true`, or `/login antigravity-acp`. Project-level settings cannot enable the provider or set `executablePath`.
 
 ## Configuration
 
-In your global agent `settings.json` (e.g. `~/.senpi/agent/settings.json` or `~/.omo/agent/settings.json`):
+In your active global agent settings file (`settings.jsonc` or `settings.json` under `~/.senpi/agent/` or `~/.omo/agent/`):
 
 ```json
 {
@@ -31,7 +31,7 @@ In your global agent `settings.json` (e.g. `~/.senpi/agent/settings.json` or `~/
 
 ## Use an existing Antigravity subscription for a task
 
-Sign in with the official Antigravity CLI first. In global `settings.json`, opt in to delegation separately from the API-key or Agent Platform model provider:
+Sign in with the official Antigravity CLI first. In your active global settings file (`settings.jsonc` or `settings.json`), opt in to delegation separately from the API-key or Agent Platform model provider:
 
 ```json
 {

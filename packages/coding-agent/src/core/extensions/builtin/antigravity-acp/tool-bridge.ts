@@ -124,26 +124,32 @@ export class ToolCallQueue {
 		const ids: string[] = [];
 		for (const entry of this.#pending) {
 			entry.detaching = true;
-			this.#detached.add(entry.toolCallId);
 			ids.push(entry.toolCallId);
 		}
 		return ids;
 	}
 
-	detachAll(noticeText: string): string[] {
+	detachIds(targetIds: ReadonlySet<string>, noticeText: string): string[] {
 		const result: BridgeCallResult = {
 			content: [{ type: "text", text: noticeText }],
 			isError: true,
 		};
 		const ids: string[] = [];
-		const entries = this.#pending.splice(0);
-		for (const entry of entries) {
+		for (let index = this.#pending.length - 1; index >= 0; index -= 1) {
+			const entry = this.#pending[index];
+			if (entry === undefined || !targetIds.has(entry.toolCallId)) continue;
+			this.#pending.splice(index, 1);
 			entry.signal.removeEventListener("abort", entry.onAbort);
 			this.#detached.add(entry.toolCallId);
 			ids.push(entry.toolCallId);
 			entry.resolve(result);
 		}
+		ids.reverse();
 		return ids;
+	}
+
+	detachAll(noticeText: string): string[] {
+		return this.detachIds(new Set(this.#pending.map((entry) => entry.toolCallId)), noticeText);
 	}
 
 	resolve(toolCallId: string, result: BridgeCallResult): boolean {
