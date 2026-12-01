@@ -17,7 +17,7 @@ import {
 	supervisorLaunch,
 } from "../helpers/rpc-generation-support.ts";
 import { hermeticProviderEnv, MOCK_MODEL, MOCK_PROVIDER, writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
-import { hostChildOf, settledAt, unixSockets } from "../helpers/rpc-host-socket-count.ts";
+import { hostChildOf, openedSince, unixSockets } from "../helpers/rpc-host-socket-count.ts";
 import { hostSpawnEnv } from "../helpers/rpc-host-spawn-env.ts";
 import { waitForStderr } from "../helpers/rpc-socket-host-support.ts";
 import { reapSpawnedHosts } from "../helpers/spawned-host-reaper.ts";
@@ -37,8 +37,8 @@ interface Host {
 	readonly socket: string;
 	readonly sessionDir: string;
 	readonly cwd: string;
-	/** Every process that holds a socket per public connection, with its count when no test connection is open. */
-	readonly processes: ReadonlyArray<{ readonly pid: number; readonly baseline: number }>;
+	/** Every process that holds a socket per public connection, with the sockets it held before any test connection. */
+	readonly processes: ReadonlyArray<{ readonly pid: number; readonly baseline: ReadonlySet<string> }>;
 }
 
 async function bareHost(root: string): Promise<Host> {
@@ -87,17 +87,15 @@ async function supervisedHost(qa: ReturnType<typeof generationScratch>): Promise
 	});
 	const supervisor = ensured.pid;
 	const child = hostChildOf(supervisor);
-	// The ensure's readiness connection is still open: one accepted socket and one hop in the supervisor, one accepted
-	// socket in the child. The baseline is taken once it has closed in both.
-	const holding = { supervisor: unixSockets(supervisor), child: unixSockets(child) };
 	ensured.release();
+	// The ensure's readiness connection may still be open here; it is in the baseline and closes on its own.
 	return {
 		socket: qa.socket,
 		sessionDir: qa.sessionDir,
 		cwd: qa.cwd,
 		processes: [
-			{ pid: supervisor, baseline: await settledAt(supervisor, holding.supervisor - 2) },
-			{ pid: child, baseline: await settledAt(child, holding.child - 1) },
+			{ pid: supervisor, baseline: unixSockets(supervisor) },
+			{ pid: child, baseline: unixSockets(child) },
 		],
 	};
 }
@@ -144,9 +142,9 @@ async function finPeer(path: string, input: string, peers: Socket[]): Promise<Wi
 const response = (records: Wire[], id: string) =>
 	records.find((record) => record.type === "response" && record.id === id);
 
-/** Each process's socket count once it settled; peers still hold their ends while it is read. */
-const released = (host: Host) => Promise.all(host.processes.map(({ pid, baseline }) => settledAt(pid, baseline)));
-const baselines = (host: Host) => host.processes.map(({ baseline }) => baseline);
+/** Each process's sockets opened since its baseline that are still held; peers still hold their ends while it is read. */
+const released = (host: Host) => Promise.all(host.processes.map(({ pid, baseline }) => openedSince(pid, baseline)));
+const nothingLeft = (host: Host) => host.processes.map(() => []);
 
 function cases(path: Path) {
 	it("answers a request sent right before the FIN, then ends", () =>
@@ -157,7 +155,7 @@ function cases(path: Path) {
 				),
 			);
 			for (const records of all) expect(response(records, "p")).toMatchObject({ success: true });
-			expect(await released(host)).toEqual(baselines(host));
+			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 
 	it("answers a slow request (a session open) sent right before the FIN, then ends", () =>
@@ -168,7 +166,7 @@ function cases(path: Path) {
 				peers,
 			);
 			expect(response(records, "o")).toMatchObject({ success: true });
-			expect(await released(host)).toEqual(baselines(host));
+			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 
 	it("answers a partial last line as a record of its own, then ends", () =>
@@ -177,13 +175,13 @@ function cases(path: Path) {
 			expect(records).toContainEqual(
 				expect.objectContaining({ type: "response", command: "parse", success: false }),
 			);
-			expect(await released(host)).toEqual(baselines(host));
+			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 
 	it("ends a connection whose peer sends its FIN without any request", () =>
 		withHost(path, async (host, peers) => {
 			await Promise.all(Array.from({ length: PEERS }, () => finPeer(host.socket, "", peers)));
-			expect(await released(host)).toEqual(baselines(host));
+			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 
 	it("releases a connection whose peer destroys it", () =>
@@ -195,7 +193,7 @@ function cases(path: Path) {
 				await once(socket, "connect");
 				socket.destroy();
 			}
-			expect(await released(host)).toEqual(baselines(host));
+			expect(await released(host)).toEqual(nothingLeft(host));
 		}));
 }
 

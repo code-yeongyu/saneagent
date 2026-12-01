@@ -13,7 +13,7 @@ import {
 	supervisorLaunch,
 } from "../helpers/rpc-generation-support.ts";
 import { writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
-import { hostChildOf, settledAt, unixSockets } from "../helpers/rpc-host-socket-count.ts";
+import { hostChildOf, openedSince, unixSockets } from "../helpers/rpc-host-socket-count.ts";
 
 /**
  * oh-my-openagent#14725 at the real boundary: a supervisor and its host child, 50 public peers of each shape that
@@ -66,14 +66,9 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 			});
 			const supervisor = host.pid;
 			const child = hostChildOf(supervisor);
-			// The ensure's readiness connection is still open: one accepted socket and one hop in the supervisor, one
-			// accepted socket in the child. The baseline is taken once it has closed in both.
-			const holding = { supervisor: unixSockets(supervisor), child: unixSockets(child) };
 			host.release();
-			const baseline = {
-				supervisor: await settledAt(supervisor, holding.supervisor - 2),
-				child: await settledAt(child, holding.child - 1),
-			};
+			// The ensure's readiness connection may still be open here; it is in the baseline and closes on its own.
+			const baseline = { supervisor: unixSockets(supervisor), child: unixSockets(child) };
 			process.kill(child, "SIGSTOP");
 			try {
 				for (const [, halfOpen, leave] of shapes)
@@ -88,9 +83,9 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 				process.kill(child, "SIGCONT");
 			}
 			expect({
-				supervisor: await settledAt(supervisor, baseline.supervisor),
-				child: await settledAt(child, baseline.child),
-			}).toEqual(baseline);
+				supervisor: await openedSince(supervisor, baseline.supervisor),
+				child: await openedSince(child, baseline.child),
+			}).toEqual({ supervisor: [], child: [] });
 		} finally {
 			for (const socket of peers) socket.destroy();
 			await reapProcessesUnder(qa.root);
