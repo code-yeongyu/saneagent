@@ -20,6 +20,7 @@ import {
 	messageDigest,
 	noteDeliveryAdmitted,
 	writtenDeliveriesOf,
+	writtenPromptsOf,
 } from "./admission-id-book.ts";
 import type { ConnectionOrigin, InputTurnMark } from "../../core/turn-origin.ts";
 import type {
@@ -110,9 +111,10 @@ export async function admitExternalMessage(
 		};
 	const id = ledgerId(command.deliveryId, origin);
 	// Read before the admission checks below, so they and the admit stay one synchronous step.
-	const [writtenIds, writtenBook] = await Promise.all([
+	const [writtenIds, writtenBook, writtenPrompts] = await Promise.all([
 		session.sessionManager.reduceHistory(writtenDeliveryIds),
 		writtenDeliveriesOf(session),
+		writtenPromptsOf(session),
 	]);
 	const written = writtenIds.has(id);
 	const admission = session.externalAdmission;
@@ -128,6 +130,7 @@ export async function admitExternalMessage(
 	const digest = messageDigest(command.text);
 	const prior =
 		ClientAdmissions.admittedUnder(session, command.deliveryId) ??
+		writtenPrompts.get(command.deliveryId) ??
 		deliveryUnder(session, command.deliveryId, writtenBook);
 	if (prior !== undefined) {
 		const priorDigest = "digest" in prior ? prior.digest : prior.messageDigest;

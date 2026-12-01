@@ -21,7 +21,9 @@ import {
 	isSessionControlDeliveryDetails,
 	SESSION_CONTROL_DELIVERY_TYPE,
 } from "../../core/extensions/session-control-types.ts";
+import { heldNoticePeerDeliveries } from "../../core/engine-turn-hold-notices.ts";
 import type { HistoryReducer } from "../../core/session-history-reduce.ts";
+import { CLIENT_ADMISSION_ENTRY, clientAdmissionRecordSchema } from "./client-admission-record.ts";
 
 type DigestImage = { readonly type: string; readonly data: string; readonly mimeType: string };
 
@@ -48,28 +50,78 @@ function rawDeliveryId(ledgerId: string): string {
 	return device === null ? ledgerId : ledgerId.slice(device[0].length);
 }
 
-/** Every delivery the transcript holds, by raw id: what answers for the in-process book after a restart. */
+/** The admission a written delivery's message answers with, when it carries the delivery's text. */
+function writtenAdmission(
+	ledgerId: string,
+	message: unknown,
+	disposition: DeliveryAdmission["disposition"],
+): DeliveryAdmission | undefined {
+	if (typeof message !== "object" || message === null || !("content" in message)) return undefined;
+	if (typeof message.content !== "string") return undefined;
+	return { digest: messageDigest(message.content), disposition, ledgerId, written: true };
+}
+
+/**
+ * Every delivery the transcript holds, by raw id: what answers for the in-process book after a restart. A delivery held
+ * while paused is written only as its held notice (senpi#7588) and stays queued until a turn writes its own entry.
+ */
 const writtenDeliveries: HistoryReducer<Map<string, DeliveryAdmission>> = {
 	initial: () => new Map(),
 	add: (book, entry) => {
-		if (
+		if (entry.type === "custom" && entry.customType === "session-notice") {
+			for (const { deliveryId, message } of heldNoticePeerDeliveries(entry.data)) {
+				const id = rawDeliveryId(deliveryId);
+				const admission = book.has(id) ? undefined : writtenAdmission(deliveryId, message, "queued");
+				if (admission !== undefined) book.set(id, admission);
+			}
+		} else if (
 			entry.type === "custom_message" &&
 			entry.customType === SESSION_CONTROL_DELIVERY_TYPE &&
-			isSessionControlDeliveryDetails(entry.details) &&
-			typeof entry.content === "string"
+			isSessionControlDeliveryDetails(entry.details)
 		) {
 			const id = rawDeliveryId(entry.details.delivery_id);
-			if (!book.has(id))
-				book.set(id, {
-					digest: messageDigest(entry.content),
-					disposition: "started",
-					ledgerId: entry.details.delivery_id,
-					written: true,
-				});
+			if (book.get(id)?.disposition !== "started") {
+				const admission = writtenAdmission(entry.details.delivery_id, entry, "started");
+				if (admission !== undefined) book.set(id, admission);
+			}
 		}
 		return book;
 	},
 };
+
+/** A prompt the transcript records under a client's id: what it is compared by, and the turn it ran in. */
+export interface WrittenPrompt {
+	readonly messageDigest?: string;
+	readonly turnId?: string;
+}
+
+/**
+ * The prompts the transcript records, by client id, newest record first: what answers for a prompt when no ledger of
+ * this process holds it (a session no RPC connection bound, or one whose ledger is still loading).
+ */
+function writtenPromptsFor(durableSessionId: string): HistoryReducer<Map<string, WrittenPrompt>> {
+	return {
+		initial: () => new Map(),
+		add: (book, entry) => {
+			if (entry.type !== "custom" || entry.customType !== CLIENT_ADMISSION_ENTRY) return book;
+			const parsed = clientAdmissionRecordSchema.safeParse(entry.data);
+			if (!parsed.success || parsed.data.durableSessionId !== durableSessionId || parsed.data.hostMinted === true)
+				return book;
+			const { clientMessageId, messageDigest, turnId } = parsed.data;
+			book.set(clientMessageId, {
+				...(messageDigest === undefined ? {} : { messageDigest }),
+				...(turnId === undefined ? {} : { turnId }),
+			});
+			return book;
+		},
+	};
+}
+
+export function writtenPromptsOf(
+	session: Pick<AgentSession, "sessionManager">,
+): Promise<ReadonlyMap<string, WrittenPrompt>> {
+	return session.sessionManager.reduceHistory(writtenPromptsFor(session.sessionManager.getSessionId()));
+}
 
 type BookSession = Pick<AgentSession, "sessionManager" | "externalAdmission">;
 
