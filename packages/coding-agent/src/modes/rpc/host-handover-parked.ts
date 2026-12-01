@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
 import { isTelemetryConsent, type TelemetryConsent } from "../../core/telemetry-consent.ts";
+import type { ThreadSettledBy } from "../../core/session-settled.ts";
 import { existsSync, renameSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -88,6 +89,19 @@ export interface HandoverParkedEntry {
 	 * the restart caused; an entry without it (an idle-sweep park, an unload, an older host) reopens dormant.
 	 */
 	readonly live?: true;
+	/**
+	 * What the session file said for its `list_sessions` row when the entry was written (senpi#7609): the row of a parked
+	 * session shows it, since no runtime is loaded to read the file. Read leniently; a malformed one is ignored.
+	 */
+	readonly listing?: ParkedListing;
+}
+
+/** The row fields only the session file knows: its name, archived flag and Done flag. */
+export interface ParkedListing {
+	readonly name?: string;
+	readonly archived: boolean;
+	readonly settled: boolean;
+	readonly settledBy?: ThreadSettledBy;
 }
 
 const recordDir = (daemonDir: string): string => join(daemonDir, "handover-parked");
@@ -202,6 +216,24 @@ export function clearInheritedParkedSession(
 		}
 		await rm(file, { force: true });
 	});
+}
+
+/**
+ * senpi#7609: rewrites the inherited live park `read` as a plain park (no `live`, no `residentWriter`), the state an
+ * idle sweep leaves, so no later generation reopens it by itself. Resolves false, writing nothing, when the entry on
+ * disk is no longer exactly `read`: a client's open or close in between wins.
+ */
+export function parkWithoutWork(daemonDir: string, read: HandoverParkedEntry): Promise<boolean> {
+	let rewritten = false;
+	return enqueueMutation(async () => {
+		const recorded: unknown = await readFile(entryFile(daemonDir, read.sessionPath), "utf8")
+			.then((text): unknown => JSON.parse(text))
+			.catch(() => undefined);
+		if (JSON.stringify(recorded) !== JSON.stringify(read)) return;
+		const { live: _live, residentWriter: _writer, ...plain } = read;
+		await writeEntryFile(daemonDir, plain);
+		rewritten = true;
+	}).then(() => rewritten);
 }
 
 export function dropHandoverParkedSessionIfFileGone(daemonDir: string, sessionPath: string): Promise<void> {
