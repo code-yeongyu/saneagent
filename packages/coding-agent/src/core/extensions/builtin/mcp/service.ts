@@ -1027,6 +1027,7 @@ export class McpService {
 			if (
 				shouldRaceMcpStartup(server.config.lifecycle) ||
 				cachedCatalog === undefined ||
+				cachedCatalog.tools.length === 0 ||
 				cachedCatalogNeedsRefresh(cachedCatalog)
 			) {
 				connects.push(
