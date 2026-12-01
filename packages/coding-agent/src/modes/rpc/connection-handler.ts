@@ -39,6 +39,7 @@ import type { OAuthProviderId } from "@earendil-works/pi-ai/compat";
 import { APP_NAME, VERSION } from "../../config.ts";
 import type { AgentAbortSource } from "../../core/agent-abort-provenance.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
+import type { KeptPersonInput } from "../../core/stop-kept-person-input.ts";
 import type { AgentSessionRuntime } from "../../core/agent-session-runtime.ts";
 import { authMethodStatus, buildLoginProviderInfos } from "../../core/auth-providers.ts";
 import { ContinueFromLeafError } from "../../core/continue-from-leaf.ts";
@@ -108,6 +109,7 @@ import { recordTurnOrigin } from "./delegated-drive-origin.ts";
 import { ConnectionRoles, DELEGATION_INCARNATION_STALE, roleConnection } from "./connection-roles.ts";
 import {
 	ABORT_KEEP_QUEUED_CAPABILITY,
+	STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 	ACCOUNT_RESET_CAPABILITY,
 	AUTH_KEY_VERIFY_CAPABILITY,
 	AUTO_TITLE_SESSIONS_CAPABILITY,
@@ -619,18 +621,14 @@ export function createRpcConnectionHandler(
 		};
 	};
 
-	// `keepQueued` keeps the queue for the next turn: a Stop holds that turn and `clearQueue` empties the queue.
-	const keepQueuedConflict = (
-		id: string | undefined,
-		command: "abort" | "interrupt",
-		reason: "intent_stop" | "clear_queue",
-	): RpcResponse =>
+	// `keepQueued` keeps the queue for the next turn, which `clearQueue` empties.
+	const keepQueuedConflict = (id: string | undefined): RpcResponse =>
 		error(
 			id,
-			command,
-			`keep_queued_conflict: keepQueued cannot be combined with ${reason === "intent_stop" ? 'intent "stop"' : "clearQueue"}`,
+			"abort",
+			"keep_queued_conflict: keepQueued cannot be combined with clearQueue",
 			"keep_queued_conflict",
-			{ reason },
+			{ reason: "clear_queue" },
 		);
 
 	// Pending extension UI requests waiting for response
@@ -1458,6 +1456,7 @@ export function createRpcConnectionHandler(
 								STEER_WHEN_IDLE_CAPABILITY,
 								CONTINUE_FROM_LEAF_CAPABILITY,
 								ABORT_KEEP_QUEUED_CAPABILITY,
+								STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 								EVAL_CELLS_CAPABILITY,
 								BACKGROUND_SET_CAPABILITY,
 								AUTH_KEY_VERIFY_CAPABILITY,
@@ -1609,9 +1608,8 @@ export function createRpcConnectionHandler(
 				return undefined;
 			}
 
-			case "abort":
-				if (command.keepQueued === true && (command.intent === "stop" || command.clearQueue === true))
-					return keepQueuedConflict(id, "abort", command.intent === "stop" ? "intent_stop" : "clear_queue");
+			case "abort": {
+				if (command.keepQueued === true && command.clearQueue === true) return keepQueuedConflict(id);
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1619,19 +1617,27 @@ export function createRpcConnectionHandler(
 						"stop_requires_interactive_client: declare interactive_user with set_client_info first",
 					);
 				secretInputs.cancelAll();
-				return runAbort(effectContext(), command, () =>
-					(command.intent === "stop"
-						? session.stop()
-						: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
-					).catch((cause: unknown) => {
-						// Report quiesce failures out of band; the answer never waits on them.
-						outputEvent({ type: "rpc_error", error: String(cause) });
-					}),
+				const keepsPersonInput = command.intent === "stop" && command.keepQueued === true;
+				let kept: KeptPersonInput | undefined;
+				return runAbort(
+					effectContext(),
+					command,
+					() => {
+						if (keepsPersonInput) kept = session.keepPersonQueuedThroughStop();
+						return (
+							command.intent === "stop"
+								? session.stop().finally(() => kept?.release())
+								: session.abort(command.keepQueued === true ? { keepQueued: true } : undefined)
+						).catch((cause: unknown) => {
+							// Report quiesce failures out of band; the answer never waits on them.
+							outputEvent({ type: "rpc_error", error: String(cause) });
+						});
+					},
+					keepsPersonInput ? () => ({ keptClientMessageIds: kept?.clientMessageIds ?? [] }) : undefined,
 				);
+			}
 
 			case "interrupt":
-				if (command.keepQueued === true && command.intent === "stop")
-					return keepQueuedConflict(id, "interrupt", "intent_stop");
 				if (command.intent === "stop" && !hasRole(INTERACTIVE_USER_CAPABILITY))
 					return error(
 						id,
@@ -1639,18 +1645,31 @@ export function createRpcConnectionHandler(
 						"stop_requires_interactive_client: declare interactive_user with set_client_info first",
 					);
 				if (command.intent === "stop") {
-					// A Stop names the user's intent, not one turn: an automatic turn that started after the named one stops too.
-					const stopped = await interruptRunningTurn(
-						session,
-						undefined,
-						() => {
-							ClientAdmissions.forSession(session).noteAbort(effectContext().by);
-							return session.stop();
-						},
-						command.background,
-					);
-					if (!stopped.interrupted) await session.stop();
-					return success(id, "interrupt", stopped);
+					let kept: KeptPersonInput | undefined;
+					try {
+						// A Stop names the user's intent, not one turn: an automatic turn that started after the named one stops too.
+						const stopped = await interruptRunningTurn(
+							session,
+							undefined,
+							() => {
+								ClientAdmissions.forSession(session).noteAbort(effectContext().by);
+								if (command.keepQueued === true) kept = session.keepPersonQueuedThroughStop();
+								return session.stop();
+							},
+							command.background,
+						);
+						if (!stopped.interrupted) await session.stop();
+						return success(
+							id,
+							"interrupt",
+							command.keepQueued === true
+								? { ...stopped, keptClientMessageIds: kept?.clientMessageIds ?? [] }
+								: stopped,
+						);
+					} finally {
+						// After the turn and the background stop: the kept input starts before the answer is written.
+						kept?.release();
+					}
 				}
 				return success(
 					id,

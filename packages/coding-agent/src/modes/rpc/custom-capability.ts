@@ -34,6 +34,8 @@ export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
 export const CONTINUE_FROM_LEAF_CAPABILITY = "continue_from_leaf";
 /** Host capability: `abort` / `interrupt` take `keepQueued: true`, so the input queued behind the ended run runs next. */
 export const ABORT_KEEP_QUEUED_CAPABILITY = "abort_keep_queued";
+/** Host capability: a person's Stop takes `keepQueued: true`, so the person's queued input runs next (senpi#7983). */
+export const STOP_KEEP_PERSON_QUEUED_CAPABILITY = "stop_keep_person_queued";
 /** HOST capability: the shared router guards foreign holders at every writing RPC admission. */
 export const SESSION_HELD_CAPABILITY = "session_held";
 /** Host supports explicit held-wake release; its command reply acknowledges admission. */

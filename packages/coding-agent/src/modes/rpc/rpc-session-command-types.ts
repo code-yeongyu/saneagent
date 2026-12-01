@@ -119,7 +119,11 @@ export type RpcSessionCommand =
 			graceMs?: number;
 			/** `stop` is a user Stop: the session is paused until human input or resume_session (senpi#3811). */
 			intent?: "stop" | "abort";
-			/** Input queued behind the ended run and not yet delivered to it starts the next turn (capability `abort_keep_queued`). */
+			/**
+			 * Input queued behind the ended run and not yet delivered to it starts the next turn (capability
+			 * `abort_keep_queued`). With `intent: "stop"` only the person's queued input does, and the answer names it in
+			 * `keptClientMessageIds` (capability `stop_keep_person_queued`, senpi#7983).
+			 */
 			keepQueued?: boolean;
 	  }
 	| {
@@ -128,7 +132,7 @@ export type RpcSessionCommand =
 			turnId?: string;
 			intent?: "stop" | "abort";
 			background?: "stop";
-			/** As on `abort`; refused with `intent: "stop"`. */
+			/** As on `abort`; with `intent: "stop"` the person's queued input runs next (`stop_keep_person_queued`). */
 			keepQueued?: boolean;
 	  }
 	/** Human input held for a paused session, delivered when it resumes; idempotent by inputId (senpi#3811). */
