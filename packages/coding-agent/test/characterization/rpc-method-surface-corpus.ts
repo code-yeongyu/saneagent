@@ -29,7 +29,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	reset_stream: "no:feature_disabled:feature_disabled",
 	get_protocol_info:
 		"ok{agentDir,capabilities,connectionId,engineOrdinal,engineVersion,generation,instanceId,launch_profile,memory_pressure,method_classes,mode,path_identity_resolver,protocolVersion,serverVersion}",
-	open_session: "ok{permissionPreset,permissionPresetSource,permissionPresetStatus,sessionId,state}",
+	open_session: "ok{durableSessionId,permissionPreset,permissionPresetSource,permissionPresetStatus,sessionId,state}",
 	close_session: '{"sessionId":"$SID"} => ok{}',
 	release_session: '{"sessionId":"$SID","reason":"takeover"} => ok{attachments,dropped,released,session_path}',
 	unload_session: '{"sessionId":"$SID"} => ok{outcome,sessionPath}',
