@@ -29,15 +29,27 @@ export function laneEnv(env, budget, lanes) {
 /**
  * The runner arguments with the runner's own worker cap added. Vitest takes
  * `--maxWorkers`; `node --test` takes `--test-concurrency` before its file list.
- * Every other runner here (`bun test` without `--parallel`) runs its files in one
- * process already and is left unchanged.
+ * A worker flag the caller already passed is lowered to the budget, never
+ * duplicated (Vitest refuses a repeated `--maxWorkers`). Every other runner here
+ * (`bun test` without `--parallel`) runs its files in one process already and is
+ * left unchanged.
  */
 export function cappedRunnerArguments(runner, args, budget) {
 	if (budget === undefined) return args;
-	if (runner === "vitest") return [...args, `--maxWorkers=${budget}`];
+	if (runner === "vitest") return withCap(args, "--maxWorkers", budget, args.length);
 	const testFlag = args.indexOf("--test");
 	if (basename(runner, ".exe") === "node" && testFlag >= 0) {
-		return [...args.slice(0, testFlag + 1), `--test-concurrency=${budget}`, ...args.slice(testFlag + 1)];
+		return withCap(args, "--test-concurrency", budget, testFlag + 1);
 	}
 	return args;
+}
+
+/** Lowers an existing `<flag>=N` / `<flag> N` to the budget, or inserts `<flag>=budget` at `at`. */
+function withCap(args, flag, budget, at) {
+	const index = args.findIndex((arg) => arg === flag || arg.startsWith(`${flag}=`));
+	if (index < 0) return [...args.slice(0, at), `${flag}=${budget}`, ...args.slice(at)];
+	const inline = args[index] !== flag;
+	const value = Number(inline ? args[index].slice(flag.length + 1) : args[index + 1]);
+	const capped = `${flag}=${Number.isInteger(value) && value > 0 ? Math.min(value, budget) : budget}`;
+	return [...args.slice(0, index), capped, ...args.slice(index + (inline ? 1 : 2))];
 }

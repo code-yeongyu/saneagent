@@ -57,6 +57,14 @@ describe("heavy-run worker budget", () => {
 			"a.test.ts",
 		]);
 		assert.deepEqual(cappedRunnerArguments("bun", ["test", "--isolate"], 2), ["test", "--isolate"]);
+		// A worker flag the caller passed is lowered to the budget, never repeated (Vitest refuses a second one).
+		assert.deepEqual(cappedRunnerArguments("vitest", ["--run", "--maxWorkers=1", "x"], 4), ["--run", "--maxWorkers=1", "x"]);
+		assert.deepEqual(cappedRunnerArguments("vitest", ["--maxWorkers", "8", "--run"], 4), ["--maxWorkers=4", "--run"]);
+		assert.deepEqual(cappedRunnerArguments("node", ["--test", "--test-concurrency=9", "a.mjs"], 3), [
+			"--test",
+			"--test-concurrency=3",
+			"a.mjs",
+		]);
 		assert.deepEqual(cappedRunnerArguments("vitest", ["--run"], undefined), ["--run"]);
 		assert.deepEqual(cappedRunnerArguments("node", ["--test", "a.test.mjs"], undefined), ["--test", "a.test.mjs"]);
 	});
