@@ -1,3 +1,24 @@
+## 2026-12-01 - session_persona_durable: a persona session's file holds its persona (senpi#7979)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-entry-persona.ts` (new): `adoptRuntimePersona` puts the persona a runtime runs under on its registry entry's profile; `personaRefusal` maps a `SessionPersonaRefusedError` to the registry error (`session_path_in_use` / `persona_mismatch`, else `open_failed` with `reason`, `action` and `recordedCwd`).
+- `packages/coding-agent/src/modes/rpc/session-registry-open.ts`, `session-registry-switch.ts`: the entry adopts the runtime's persona after an open and a switch; a persona refusal reaches the wire typed.
+- `packages/coding-agent/src/modes/rpc/session-worker-protocol.ts`, `session-worker-snapshot.ts`, `worker-session-open.ts`: a worker snapshot carries the isolate session's persona and the host entry adopts it, so the attach check, a hand selection and a park record see it in the worker runtime too.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `host-capabilities.ts`: the host capability `session_persona_durable`.
+
+### Why
+
+- A reopen by path, an idle park's or handoff's restore, a delivery's resume and a fresh host opened a persona session with every tool when the opener named no persona (senpi#7979).
+
+### Why an extension could not handle it
+
+- The registry entry and the capability list are host state no extension reaches.
+
+### Expected merge conflict zones
+
+- LOW: the runtime lines of `openRegistrySession` and its error mapping; the commit lines of `openWorkerSession`; the persona capabilities in `host-capabilities.ts`.
+
 ## 2026-12-01 - open_session's reply names the session's durable id (senpi#7974)
 
 ### What changed

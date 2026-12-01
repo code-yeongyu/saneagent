@@ -1,3 +1,21 @@
+## 2026-12-01 - The CLI runtime factory restores a session's recorded persona (senpi#7979)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `createRuntime` takes the session's persona from `durableSessionPersona` (the file's record, else the opener's, recorded now) before it builds services, so `--session`, a switch and every host open build the runtime under it, and returns it as the result's `persona`.
+
+### Why
+
+- Every runtime is built here; a persona applied only from the opener's launch profile was lost by an open that named none (senpi#7979).
+
+### Why an extension could not handle it
+
+- The runtime's tool flags are fixed here before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the parameter list and first lines of `createRuntime`, and its return object.
+
 ## 2026-12-01 - A session's grants narrow its own runtime (senpi#7944)
 
 ### What changed

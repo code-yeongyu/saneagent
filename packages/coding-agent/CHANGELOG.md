@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-4] - 2026-12-01
 
 ### Breaking Changes
 
@@ -9,6 +9,9 @@
 ### Changed
 
 ### Fixed
+
+- An MCP server with no tool catalog yet (for example one that needs `/mcp auth`) no longer logs `MCP server <unknown> has 0 exposed tools after includeTools/excludeTools filters.` on every registration pass; when filters do remove every tool, the warning names the server ([#7981](https://github.com/code-yeongyu/senpi/pull/7981))
+- A session opened with `open_session.persona` keeps its persona and folder across every reopen of its file (an unload, an idle park, a handoff, a fresh host, a delivery's resume, `--session`): both are recorded in the session file, an open naming another persona or folder is refused, and an extension can never activate a tool outside the persona; hosts advertise `session_persona_durable` ([#7982](https://github.com/code-yeongyu/senpi/pull/7982))
 
 ### Removed
 
