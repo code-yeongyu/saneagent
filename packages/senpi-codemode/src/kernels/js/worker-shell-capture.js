@@ -1,4 +1,5 @@
 import { assertCellLive } from "./cell-run-context.js";
+import { isEngineSpawn } from "./engine-spawn.js";
 import { groupSignalNotice, noticeChildProcessGroupSignals, shellCommandText, signalsProcessGroup } from "./group-signal-notice.js";
 import { createKillGuard, installKillGuardWrappers, renderShellTemplate } from "./worker-kill-guard.js";
 
@@ -194,12 +195,16 @@ function judgeSpawn(guard, first) {
 
 function capturedSpawn(originalSpawn, options, pinEnv, guard) {
 	return (...args) => {
-		assertCellLive();
-		judgeSpawn(guard, args[0]);
+		// The engine's own process-table reads (senpi#2881) are not the cell's: never refused, judged, or tracked.
+		const engine = isEngineSpawn();
+		if (!engine) {
+			assertCellLive();
+			judgeSpawn(guard, args[0]);
+		}
 		const [first, second] = args;
 		// The pinned environment applies whether or not a cell is running: a spawn from a timer or callback after its cell
 		// settled would otherwise inherit the OS environ, which still holds withheld credentials (senpi#6820).
-		if (!options.isActive()) {
+		if (engine || !options.isActive()) {
 			if (!pinEnv) return originalSpawn(...args);
 			if (Array.isArray(first)) {
 				const spawnOptions = second ?? {};
