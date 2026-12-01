@@ -314,6 +314,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		(owner) => owner === undefined,
 	);
 	yield* runFailover({
+		...(activeBoundary.sleep === undefined ? {} : { sleep: activeBoundary.sleep }),
 		accounts: pool.accounts,
 		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
 		accountFallback: input.providerSettings.accountFallback,

@@ -280,12 +280,15 @@ describe("workflows with macOS/Windows legs", () => {
 			}
 		});
 
-		it("cancels a superseded PR run but gives every main commit its own uncancelled group", () => {
+		// ci.yml shares one main group, so a newer push replaces a main run still queued (senpi#7910); the others keep a
+		// group per commit. No workflow ever cancels a started main run.
+		it("cancels a superseded PR run but never a started main run", () => {
 			for (const file of files) {
 				const { group, "cancel-in-progress": cancel } = workflow(file).concurrency;
 				assert.equal(evaluate(group, pr("W", "a")), evaluate(group, pr("W", "b")), file);
 				assert.equal(evaluate(cancel, pr("W")), "true", file);
-				assert.notEqual(evaluate(group, push("W", "c1")), evaluate(group, push("W", "c2")), file);
+				const sameMainGroup = evaluate(group, push("W", "c1")) === evaluate(group, push("W", "c2"));
+				assert.equal(sameMainGroup, file === "ci.yml", file);
 				assert.equal(evaluate(cancel, push("W", "c1")), "false", file);
 			}
 		});

@@ -69,6 +69,9 @@ export interface McpStoredAuth {
 	// Scopes a 403 insufficient_scope challenge asked for (space-separated); the next sign-in requests them with the
 	// granted scope, and a successful authorization clears them.
 	stepUpScope?: string;
+	// `oauth.authServerMetadataUrl` this record's discovery and grant were made under (D-13); absent when none was set.
+	// A config with another setting (or none) never presents or refreshes this grant.
+	authServerMetadataUrl?: string;
 }
 
 export interface TokenStoreLockOptions {

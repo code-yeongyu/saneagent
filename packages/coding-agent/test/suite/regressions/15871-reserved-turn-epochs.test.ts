@@ -12,7 +12,8 @@ afterEach(() => {
 });
 
 async function idleHarness(runs: number): Promise<Harness> {
-	const harness = await createHarness({ settings: { retry: { enabled: false } } });
+	// A peer delivery is admitted only into custody the session can persist (senpi#7513).
+	const harness = await createHarness({ persistSession: true, settings: { retry: { enabled: false } } });
 	harnesses.push(harness);
 	harness.setResponses(Array.from({ length: runs }, (_, index) => fauxAssistantMessage(`ran ${index + 1}`)));
 	return harness;

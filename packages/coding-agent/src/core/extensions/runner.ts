@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { openTimingEnabled, startOpenTimer } from "../open-timing.ts";
 import { SecretInputUnavailableError } from "./secret-input.ts";
 import type { ExtensionRpcRequestContext } from "./rpc-context.ts";
-import { requestExtensionRpc } from "./rpc-request.ts";
+import { readObservableExtensionState, requestExtensionRpc } from "./rpc-request.ts";
 import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { localDeviceFiles } from "@earendil-works/pi-agent-core/node";
 import type { Api, ImageContent, Model, Provider, ProviderHeaders } from "@earendil-works/pi-ai";
@@ -63,6 +63,7 @@ import { drainPendingProviderRegistrations } from "./loader.ts";
 import { emitReportedToolResult, type ReportedToolResult } from "./reported-tool-result.ts";
 import { startShutdownHandlersOnRetirement } from "./retirement-shutdown.ts";
 import { runSessionMoveHandlers, type SessionMoveEmission, type SessionMoveFailure } from "./session-move-emit.ts";
+import { runSessionStopHandlers } from "./session-stop-emit.ts";
 import type { RuntimeUiBroker } from "../runtime/ui-broker.ts";
 import { isPresentationOnly } from "./ui-presentation.ts";
 import { SessionStartTurnGate } from "./session-start-turn-gate.ts";
@@ -136,6 +137,8 @@ import type {
 	SessionBeforeTreeResult,
 	SessionBoundaryDraft,
 	SessionShutdownEvent,
+	SessionStopEvent,
+	SessionStopReport,
 	ToolCallEvent,
 	ToolCallEventResult,
 	ToolResultEvent,
@@ -168,6 +171,7 @@ const RUNTIME_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<keyof ExtensionRunt
 	"isProjectTrusted",
 	"kernelTools",
 	"evalHandleHost",
+	"resolveSecretForFill",
 	"shutdown",
 	"getLookAtSettings",
 	"getAskUserSettings",
@@ -244,7 +248,7 @@ function withoutSession(context: ExtensionContext, boundMembers: ReadonlySet<str
 	}
 }
 
-export { ExtensionRpcRequestNotFoundError } from "./rpc-request.ts";
+export { ExtensionRpcRequestNotFoundError, ObservableReadError } from "./rpc-request.ts";
 
 // Extension shortcuts compete with canonical keybinding ids from keybindings.json.
 // Only editor-global shortcuts are reserved here. Picker-specific bindings are not.
@@ -356,6 +360,7 @@ type RunnerEmitEvent = Exclude<
 	| InputEvent
 	| TurnEndEvent
 	| AgentBeforeSettleEvent
+	| SessionStopEvent
 >;
 
 export { EXTENSION_EVENT_PLACEMENT, type ExtensionEventPlacement } from "./event-placement.ts";
@@ -886,6 +891,7 @@ export class ExtensionRunner {
 	): void {
 		// Copy actions into the shared runtime (all extension APIs reference this)
 		if (actions.lifecycle) this.runtime.lifecycle = actions.lifecycle;
+		if (actions.secretScrub) this.runtime.secretScrub = actions.secretScrub;
 		this.runtime.sendMessage = (message, options) => {
 			if (options?.triggerTurn === true) this.sessionStartTurns.admit(() => actions.sendMessage(message, options));
 			else actions.sendMessage(message, options);
@@ -1162,6 +1168,10 @@ export class ExtensionRunner {
 		const questionFn = ui.question;
 		return inheritMcpMrtrPresentation(ui, {
 			...ui,
+			// Read through, not copied: an RPC UI's capabilities change while the session runs (senpi#7572 `answerer`).
+			get capabilities() {
+				return ui.capabilities;
+			},
 			select: (title, options, opts) => this.withUIPrompt("select", title, () => ui.select(title, options, opts)),
 			confirm: (title, message, opts) => this.withUIPrompt("confirm", title, () => ui.confirm(title, message, opts)),
 			input: (title, placeholder, opts) =>
@@ -1795,6 +1805,11 @@ export class ExtensionRunner {
 		return requestExtensionRpc(this.extensions, name, data, context, () => this.assertActive());
 	}
 
+	/** `read_extension_state` (senpi#7107): an observable handler, called with no request context. */
+	async readObservableState(request: { name: string; data: unknown; sessionNamed: boolean }): Promise<unknown> {
+		return readObservableExtensionState(this.extensions, request, () => this.assertActive());
+	}
+
 	/**
 	 * Request a graceful shutdown. Called by extension tools and event handlers.
 	 * The actual shutdown behavior is provided by the mode via bindExtensions().
@@ -1937,6 +1952,10 @@ export class ExtensionRunner {
 				runner.assertActive();
 				return runner.registerRunBackgroundJobFn?.(job) ?? (() => {});
 			},
+			stopSession: (requestedBy) => {
+				runner.assertActive();
+				return runner.emitSessionStop(requestedBy);
+			},
 			isProjectTrusted: () => {
 				runner.assertActive();
 				return runner.isProjectTrustedFn();
@@ -1966,6 +1985,10 @@ export class ExtensionRunner {
 			get evalHandleHost() {
 				runner.assertActive();
 				return runner.runtime.evalHandleHost;
+			},
+			resolveSecretForFill: (request, signal) => {
+				runner.assertActive();
+				return runner.runtime.secretResolvers.resolve(request, runner.runtime.secretScrub, signal);
 			},
 			abort: (source) => {
 				runner.assertActive();
@@ -2449,6 +2472,24 @@ export class ExtensionRunner {
 		const failures = await runSessionMoveHandlers(event.type, calls, this.resolveSessionShutdownBudget().handler);
 		for (const failure of failures) this.emitError({ ...failure, event: event.type });
 		return failures;
+	}
+
+	/**
+	 * A full stop of the session (oh-my-openagent#14390): every `session_stop` handler runs under the `session_shutdown`
+	 * handler budget, and one that fails or runs past it is reported under `failed` instead of holding the stop.
+	 */
+	async emitSessionStop(requestedBy: SessionStopEvent["requestedBy"]): Promise<SessionStopReport> {
+		const calls = flattenHandlers(this.extensions, "session_stop").map(({ path, handler }) => ({
+			extensionPath: path,
+			call: (signal: AbortSignal) =>
+				handler({ type: "session_stop", requestedBy, signal } satisfies SessionStopEvent, this.createContext(path)),
+		}));
+		const report = await runSessionStopHandlers(calls, this.resolveSessionShutdownBudget().handler);
+		for (const owner of report.owners)
+			for (const failure of owner.failed)
+				if (failure.kind === "extension")
+					this.emitError({ extensionPath: owner.extensionPath, event: "session_stop", error: failure.reason });
+		return report;
 	}
 
 	private async dispatchEmit<TEvent extends RunnerEmitEvent>(event: TEvent): Promise<RunnerEmitResult<TEvent>> {

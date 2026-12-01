@@ -51,6 +51,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"get_steering_messages",
 			"get_subscription_limits",
 			"get_tree",
+			// senpi#7862: the live background set, an observing read like eval_cells.list.
+			"list_background",
 			// senpi#5938: lists the engine's hands and a session's recorded hand; an observing read like list_sessions.
 			// select_hand, which changes where the session's tools run, stays gated.
 			"list_hands",
@@ -59,6 +61,8 @@ it("exempts exactly the reviewed commands from the attach gate", () => {
 			"open_session",
 			"park_session",
 			"claim_session",
+			// senpi#7107: an observing read of an observable extension handler, with no request context.
+			"read_extension_state",
 			// senpi#6307: reads one allowlisted instruction file, without effect like get_project_settings;
 			// write_project_file stays gated.
 			"read_project_file",

@@ -82,7 +82,8 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
 
   ensure      [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
-  stop        [--drain [--instance <id>] [--wait-ms <n>]] [--force] [--expected-generation <json>] [--socket <path>]
+  stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
+              (--if-idle requires --drain and --instance; busy or attached generations refuse)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -104,7 +105,7 @@ exports[`engine-forwarded command output (senpi#7450 parity baseline) > host > s
 {
   "status": 3,
   "stderr": "",
-  "stdout": "{"reachable":false,"refusal":null,"lifecycle":null,"unresponsive":null,"socket":"<TMP>/agent/rpc/rpc.sock","pid":null,"pid_source":"none","processStartTime":null,"instanceId":null,"generation":null,"engineVersion":null,"capabilities":[],"launchProfile":null,"runtimeBuildId":null,"handover":null,"sessions":{"total":0,"interactive":0,"worker":0,"retained":0,"foreign_attached":0,"foreign_retained":0},"zombies":null,"rss_mb":null,"host_rss_mb":null,"host_footprint_mb":null,"open_fds":null,"memory_pressure":null,"path_identity_resolver":null,"env_keys":[],"generations":[],"pointer":{"state":"missing","instanceId":null,"candidates":[]},"crashes":0,"shard":null,"session_rows":[],"claims_live":0,"claims":[]}
+  "stdout": "{"reachable":false,"refusal":null,"lifecycle":null,"unresponsive":null,"socket":"<TMP>/agent/rpc/rpc.sock","pid":null,"pid_source":"none","processStartTime":null,"instanceId":null,"generation":null,"engineVersion":null,"capabilities":[],"launchProfile":null,"runtimeBuildId":null,"binaryPath":null,"installPresent":null,"handover":null,"sessions":{"total":0,"interactive":0,"worker":0,"retained":0,"foreign_attached":0,"foreign_retained":0},"zombies":null,"rss_mb":null,"host_rss_mb":null,"host_footprint_mb":null,"open_fds":null,"memory_pressure":null,"path_identity_resolver":null,"env_keys":[],"generations":[],"pointer":{"state":"missing","instanceId":null,"candidates":[]},"crashes":0,"shard":null,"session_rows":[],"claims_live":0,"claims":[]}
 ",
 }
 `;
@@ -117,7 +118,8 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
 
   ensure      [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
-  stop        [--drain [--instance <id>] [--wait-ms <n>]] [--force] [--expected-generation <json>] [--socket <path>]
+  stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
+              (--if-idle requires --drain and --instance; busy or attached generations refuse)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)
@@ -143,7 +145,8 @@ usage: senpi host <ensure|status|stop|handoff|shard-path|gc> [options]
 
   ensure      [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
-  stop        [--drain [--instance <id>] [--wait-ms <n>]] [--force] [--expected-generation <json>] [--socket <path>]
+  stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
+              (--if-idle requires --drain and --instance; busy or attached generations refuse)
   handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
               [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
               (--when idle: the running host hands over to THIS runtime at its next safe idle point)

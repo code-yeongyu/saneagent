@@ -22,6 +22,11 @@ export const CUSTOM_UNSUPPORTED_CAPABILITY = "custom_unsupported";
 export const EXTENSION_EVENTS_CAPABILITY = "extension_events";
 /** Host protocol support; a session without codemode returns `eval_cells_unavailable`. */
 export const EVAL_CELLS_CAPABILITY = "eval_cells";
+/**
+ * The live background set (senpi#7862): a host advertising it answers `list_background` and stops the whole set on
+ * `interrupt { background: "stop" }`; a client that declares it receives the `background_set` event.
+ */
+export const BACKGROUND_SET_CAPABILITY = "background_set";
 export const AUTO_TITLE_SESSIONS_CAPABILITY = "auto_title_sessions";
 /** `unload_session { graceful, waitMs }` on a host and on a terminal's control endpoint (oh-my-openagent#14313). */
 export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
@@ -64,6 +69,9 @@ export const RETAIN_ON_DISCONNECT_CAPABILITY = "retain_on_disconnect";
 
 /** An `open_session` that names a session file and no `cwd` works where that file's header says (senpi#6427). */
 export const OPEN_SESSION_HEADER_CWD_CAPABILITY = "open_session_header_cwd";
+
+/** `open_session { forkFrom }` forks a session file of this host instead of starting a blank session (omo#13031). */
+export const OPEN_SESSION_FORK_CAPABILITY = "open_session_fork";
 
 /**
  * HOST capability: a connection that proved the launch key can `declare_delegation`, and the host then enforces its own
@@ -108,6 +116,8 @@ export const PERSON_INPUTS_CAPABILITY = "person_inputs";
 export const OBSERVE_READS_CAPABILITY = "observe_reads";
 /** `get_entries` accepts `before` and `tail` and answers `next_before` (senpi#4267). */
 export const ENTRIES_TAIL_CAPABILITY = "entries_tail";
+/** Session state (`get_state`, `open_session.state`) carries the effective `streamStartTimeoutMs`; 0 means the guard is off. */
+export const STREAM_START_TIMEOUT_STATE_CAPABILITY = "stream_start_timeout_state";
 /** A terminal control endpoint serves the host's observe-and-drive command set (senpi#4267). */
 export const TUI_OBSERVER_CAPABILITY = "tui_observer";
 /** The connection owns this session as a task child; only it may pause or resume the session for its run (senpi#3811). */

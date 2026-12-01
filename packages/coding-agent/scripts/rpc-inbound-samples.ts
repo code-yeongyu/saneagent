@@ -38,6 +38,7 @@ const ACCOUNT = "rpc-sample-account";
 type RpcInboundSampleTable = { readonly [K in RpcMethodType]: RpcInboundRecordOf<K> };
 
 export const RPC_INBOUND_SAMPLES = {
+	drain_if_idle: { type: "drain_if_idle", instanceId: SAMPLE_ID },
 	get_protocol_info: { type: "get_protocol_info" },
 	open_session: { type: "open_session" },
 	park_session: { type: "park_session", cwd: `${SAMPLE_PATH_ROOT}/cwd` },
@@ -220,7 +221,9 @@ export const RPC_INBOUND_SAMPLES = {
 		ifEtag: null,
 	},
 	extension_request: { type: "extension_request", name: "rpc-inbound-sample" },
+	read_extension_state: { type: "read_extension_state", name: "rpc-inbound-sample", observe: true },
 	"eval_cells.list": { type: "eval_cells.list" },
+	list_background: { type: "list_background" },
 	"eval_cells.peek": { type: "eval_cells.peek", cellId: SAMPLE_ID },
 	"eval_cells.stop": { type: "eval_cells.stop", cellId: SAMPLE_ID },
 	get_auth_providers: { type: "get_auth_providers" },

@@ -14,7 +14,7 @@ import type { InputOrigin } from "../input-origin.ts";
 import type { LifecycleApi } from "../session-lifecycle-types.ts";
 import type { UploadRedaction, UploadRedactionOptions } from "../share/upload-redaction.ts";
 import type { ContextEvent } from "./context-event.ts";
-import type { ExtensionRpcRequestHandler } from "./rpc-context.ts";
+import type { ExtensionRpcHandleOptions, ExtensionRpcObserveScope, ExtensionRpcRequestHandler } from "./rpc-context.ts";
 
 export type { ContextEvent } from "./context-event.ts";
 
@@ -141,6 +141,22 @@ import type {
 import type { SessionDialogApi } from "./session-dialog-api.ts";
 import type { UserActivityKind } from "./user-activity.ts";
 import type { RunBackgroundJob } from "../run-background-jobs.ts";
+import type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
+import type { FilledSecretScrub } from "../secret-fill/scrub.ts";
+export type {
+	SecretFillRequest,
+	SecretFillResolution,
+	SecretResolutionCode,
+	SecretResolverAnswer,
+	SecretResolverCode,
+	SecretResolverRegistration,
+	SecretResolverRequest,
+} from "../secret-fill/resolvers.ts";
 import type { InstructionScope } from "../instruction-scope.ts";
 
 export type { ExecOptions, ExecResult } from "../exec.ts";
@@ -269,7 +285,14 @@ export interface QuestionResponse {
  */
 export interface ExtensionUIContext {
 	/** Implements private collection and typed refusal; a presenter is checked at call time. */
-	readonly capabilities?: { readonly secretInput?: true };
+	readonly capabilities?: {
+		readonly secretInput?: true;
+		/**
+		 * senpi#7572: `"absent"` while the run asked for a designated answerer and none is connected, so a prompt raised
+		 * now would wait for nobody; read it at ask time. Absent or `"present"` otherwise.
+		 */
+		readonly answerer?: "present" | "absent";
+	};
 	/** Show a selector and return the user's choice. */
 	select(title: string, options: string[], opts?: ExtensionUIDialogOptions): Promise<string | undefined>;
 
@@ -658,6 +681,11 @@ export interface ExtensionContext {
 	 * Outside a turn nothing is recorded. The returned release drops the job once it ended on its own.
 	 */
 	registerRunBackgroundJob?(job: RunBackgroundJob): () => void;
+	/**
+	 * Stop everything the session owns for good (oh-my-openagent#14390): emits `session_stop` to every extension and
+	 * returns each owner's report. Safe to call with nothing armed.
+	 */
+	stopSession?(requestedBy: SessionStopEvent["requestedBy"]): Promise<SessionStopReport>;
 	/** Whether project-local trust is active for this context. */
 	isProjectTrusted(): boolean;
 	/** The current abort signal, or undefined when the agent is not streaming. */
@@ -678,6 +706,12 @@ export interface ExtensionContext {
 	 * Provided by the task owner through `pi.provideEvalHandleHost`; absent on runtimes without a provider.
 	 */
 	readonly evalHandleHost?: EvalHandleHost;
+	/**
+	 * Resolve a secret reference for a browser fill through the session's registered resolvers (senpi#7945). The
+	 * value is added to the session scrub before this returns. Meant for the eval kernel's fill bridge only: the value
+	 * must go to the browser field, never into a tool result.
+	 */
+	readonly resolveSecretForFill?: (request: SecretFillRequest, signal?: AbortSignal) => Promise<SecretFillResolution>;
 	/** Abort the current agent operation */
 	abort(source?: "user" | "system"): void;
 	/** Whether there are queued messages waiting */
@@ -828,6 +862,7 @@ export type ExtensionRuntimeContext = Pick<
 	| "isProjectTrusted"
 	| "kernelTools"
 	| "evalHandleHost"
+	| "resolveSecretForFill"
 	| "shutdown"
 	| "getLookAtSettings"
 	| "getAskUserSettings"
@@ -1707,6 +1742,53 @@ export interface SessionMoveImportEvent {
 	signal: AbortSignal;
 }
 
+/**
+ * Fired by a full stop of the session (`/stop all` or the `stop_session` tool, oh-my-openagent#14390). Stop every piece
+ * of work this extension owns for the session for good, so none of it continues, wakes the session, or comes back on
+ * the next open, and return what was stopped and what could not be. Each handler runs under the `session_shutdown`
+ * handler budget; one that throws or is still running at its hard cap is reported as failed and the stop moves on.
+ * A stop with nothing armed must succeed and report nothing.
+ */
+export interface SessionStopEvent {
+	type: "session_stop";
+	/** Who asked for the stop: a person (`/stop all`) or the model (`stop_session`). */
+	requestedBy: "user" | "agent";
+	/** Aborted when the host stops waiting on this handler (the `session_shutdown` handler budget's hard cap). */
+	signal: AbortSignal;
+}
+
+/**
+ * One piece of work a `session_stop` handler ended; `kind` names its class (`goal`, `monitor`, `child`, ...). The kind
+ * `extension` is reserved for the failure the host records when a handler throws, answers something that is not a
+ * report, or runs past its cap; a handler must not report that kind itself, because the runner treats it as a host error.
+ */
+export interface SessionStopItem {
+	kind: string;
+	id: string;
+	/** A short human name for the stop's report (a goal objective, a monitor description). */
+	label?: string;
+}
+
+export interface SessionStopFailedItem extends SessionStopItem {
+	reason: string;
+}
+
+/** A `session_stop` handler's answer; return undefined when the extension owns nothing a stop ends. */
+export interface SessionStopResult {
+	stopped: readonly SessionStopItem[];
+	failed: readonly SessionStopFailedItem[];
+}
+
+/** One extension's part of a stop: its answer, or the failure the host recorded when it threw or ran past its cap. */
+export interface SessionStopOwnerReport extends SessionStopResult {
+	extensionPath: string;
+}
+
+/** Everything a stop ended, per owning extension, in handler order. */
+export interface SessionStopReport {
+	owners: readonly SessionStopOwnerReport[];
+}
+
 /** Fired on the old extension runner when a reload or session replacement rebuilds the runner and one or more extensions are absent from it. */
 export interface SessionExtensionsRemovedEvent {
 	type: "session_extensions_removed";
@@ -1763,6 +1845,7 @@ export type SessionEvent =
 	| SessionExtensionsRemovedEvent
 	| SessionMoveExportEvent
 	| SessionMoveImportEvent
+	| SessionStopEvent
 	| SessionBeforeTreeEvent
 	| SessionTreeEvent;
 
@@ -2874,6 +2957,11 @@ export interface ExtensionAPI {
 		options?: HandlerRegistrationOptions,
 	): () => void;
 	on(
+		event: "session_stop",
+		handler: ExtensionHandler<SessionStopEvent, SessionStopResult | undefined>,
+		options?: HandlerRegistrationOptions,
+	): () => void;
+	on(
 		event: "session_before_tree",
 		handler: ExtensionHandler<SessionBeforeTreeEvent, SessionBeforeTreeResult>,
 		options?: HandlerRegistrationOptions,
@@ -3125,6 +3213,17 @@ export interface ExtensionAPI {
 	 * cannot silently fight over where commands run.
 	 */
 	registerDeviceMachine(machine: ToolMachine): void;
+
+	/**
+	 * Register the resolver for one secret reference prefix (`typevault://mail-otp/`), so a browser library in the
+	 * eval kernel can fill a field by reference without the value reaching the model (senpi#7945). `resolve` gets the
+	 * reference and the origin the browser reports for the field; it answers the value or a refusal code. The longest
+	 * matching prefix wins; a prefix registered twice in the session throws `SecretResolverConflictError`. A resolver
+	 * that throws, answers another shape or takes longer than 10 s is answered `unavailable`. A returned value is masked
+	 * as `[secret]` in every later tool result, message, transcript entry and display of the session, except values
+	 * shorter than 4 characters and the pixels of an image.
+	 */
+	registerSecretResolver(registration: SecretResolverRegistration): void;
 
 	/** Register a CLI flag. */
 	registerFlag(
@@ -3427,11 +3526,12 @@ export interface ExtensionAPI {
 	 * Exchange structured extension-owned data with RPC clients.
 	 *
 	 * `emit` is fire-and-forget server -> client delivery. `handle` registers a
-	 * client -> extension request handler owned by this extension generation.
+	 * client -> extension request handler owned by this extension generation; `options.observe` also lets
+	 * `read_extension_state` reach it as a side-effect-free read (senpi#7107).
 	 */
 	rpc: {
 		emit(name: string, data: unknown): void;
-		handle(name: string, handler: ExtensionRpcRequestHandler): void;
+		handle(name: string, handler: ExtensionRpcRequestHandler, options?: ExtensionRpcHandleOptions): void;
 	};
 
 	/**
@@ -3455,7 +3555,12 @@ export interface ExtensionAPI {
 	readonly session: SessionControlActions;
 }
 
-export type { ExtensionRpcRequestContext, ExtensionRpcRequestHandler } from "./rpc-context.ts";
+export type {
+	ExtensionRpcHandleOptions,
+	ExtensionRpcObserveScope,
+	ExtensionRpcRequestContext,
+	ExtensionRpcRequestHandler,
+} from "./rpc-context.ts";
 
 // ============================================================================
 // Provider Registration Types
@@ -3892,6 +3997,8 @@ export type PendingProviderRegistration =
  */
 export interface ExtensionRuntimeState {
 	flagValues: Map<string, boolean | string>;
+	/** `pi.registerSecretResolver` registrations, resolved through `ctx.resolveSecretForFill` (senpi#7945). */
+	readonly secretResolvers: SecretResolvers;
 	/** Backs `pi.isLoopRemote()`; a hand's runner with a wake route sets it (H3). */
 	isLoopRemote: () => boolean;
 	/** The device the session's tools run on, and the extension that registered it (registerDeviceMachine). */
@@ -3939,6 +4046,11 @@ export interface ExtensionRuntimeState {
  */
 export interface ExtensionActions {
 	lifecycle?: LifecycleApi;
+	/**
+	 * The session's resolved-secret scrub (senpi#7945): `ctx.resolveSecretForFill` adds every value to it, and the
+	 * session scrubs every agent event with it. A host without one resolves nothing (`unavailable`).
+	 */
+	secretScrub?: FilledSecretScrub;
 	sendMessage: SendMessageHandler;
 	/** Hosts without itemized custody omit it: an itemized send is then delivered plainly and answers no receipts. */
 	sendItemizedMessage?: SendItemizedMessageHandler;
@@ -4145,6 +4257,8 @@ export interface Extension {
 	commands: Map<string, RegisteredCommand>;
 	/** Optional for compatibility with extension records created before RPC requests. */
 	rpcHandlers?: Map<string, ExtensionRpcRequestHandler>;
+	/** The handlers registered as observable reads, by name, with their scope (senpi#7107). */
+	rpcObserveScopes?: Map<string, ExtensionRpcObserveScope>;
 	flags: Map<string, ExtensionFlag>;
 	shortcuts: Map<KeyId, ExtensionShortcut>;
 	mcpServers: Map<string, RegisteredMcpServerDeclaration>;

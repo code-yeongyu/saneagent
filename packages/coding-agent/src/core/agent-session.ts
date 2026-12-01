@@ -254,7 +254,7 @@ import {
 	type PendingModelSwitch,
 	pendingSwitchKeepRecentTokens,
 } from "./extensions/builtin/compaction/switch-admission.ts";
-import { WAKE_SOURCE_STATE_EVENT } from "./extensions/builtin/monitor-state-event.ts";
+import { isWakeSourceStateEvent, WAKE_SOURCE_STATE_EVENT } from "./extensions/builtin/monitor-state-event.ts";
 import { CODEX_RESPONSES_API, type ServiceTier } from "./extensions/builtin/service-tier.ts";
 import { deriveExtensionRegistrationId } from "./extensions/builtin/tool-search/engine/marker.ts";
 import { adoptToolSearchServiceForSession, type ToolSearchService } from "./extensions/builtin/tool-search/service.ts";
@@ -311,7 +311,7 @@ import type {
 } from "./extensions/types.ts";
 import { normalizeToolExposure, RUNTIME_EXTENSION_PATH, SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/types.ts";
 import { createUserActivitySource, emitUserActivity, type UserActivityKind } from "./extensions/user-activity.ts";
-import { deliveryIdOf } from "./delivery-ids.ts";
+import { deliveryIdOf, writtenDeliveryIds } from "./delivery-ids.ts";
 import { ExternalAdmission, type InputHold } from "./external-admission.ts";
 import { holdsKeepingPeerDelivery } from "./peer-delivery-hold.ts";
 import { HELD_INPUT_ENTRY, type HeldInput, HeldInputs, type HoldInputResult, heldInputHistory } from "./held-inputs.ts";
@@ -420,6 +420,7 @@ import {
 } from "./retry-fallback/hint-policy.ts";
 import { createFallbackLogger, type FallbackLogger } from "./retry-fallback/log.ts";
 import { redactAssistantErrorText } from "./assistant-error-redaction.ts";
+import { FilledSecretScrub } from "./secret-fill/scrub.ts";
 import {
 	createModelConfigErrorReporter,
 	isModelConfigFailure,
@@ -454,6 +455,7 @@ import { HOST_DRAIN_HOLD_KEY, restartHoldData, restartRelease } from "./host-res
 import { startRunResumeTurn } from "./run-resume-turn.ts";
 import { SecurityNoticeSnapshot } from "./security-notices.ts";
 import { isSessionBusySnapshot, type SessionActivitySnapshot, WakeSourceTracker } from "./session-activity.ts";
+import { type BackgroundSet, isBackgroundSource, projectBackgroundSet } from "./background-set.ts";
 import {
 	type ControlEndpointHost,
 	createSessionControlActions,
@@ -1273,6 +1275,7 @@ const AGENT_SESSION_FOLDS = [
 	lastRunEnd,
 	lifecycleHistory,
 	lifecycleDeliveryEntries,
+	writtenDeliveryIds,
 	lifecycleNotices,
 	holdsPendingInputTransition,
 	recordedClientPreset,
@@ -1708,16 +1711,43 @@ export class AgentSession {
 	readonly externalAdmission = new ExternalAdmission({
 		isBusy: () => this._isAgentRunActive || this._promptStartPending,
 		heldBy: () => this._peerDeliveryHolds(),
+		owns: (ticket) =>
+			this.workObligations.externalTicket(ticket) !== undefined || this._heldExternalDelivery(ticket) !== undefined,
+		retain: (message, lane, queueOnly, turnMark) => {
+			if (this._disposed || this._sizesOnlyStartup) throw new Error("Session cannot take delivery custody");
+			if (!this.sessionManager.getSessionFile()) throw new Error("The session has no persistent file");
+			return this.workObligations.admitExternal(
+				`${ENGINE_DELIVERY_KEY_PREFIX}${message.customType}:${message.details.delivery_id}`,
+				{ message, ...(lane === "start" ? {} : { deliverAs: lane }) },
+				{ queueOnly, turnMark: turnMark ?? (recordIsDelegated() ? "delegated" : "engine") },
+			);
+		},
 		projectedHold: (depth) => sessionRowHold(this.holds, () => depth),
 		cappedBy: () => this._peerDeliveryCap(),
 		heldPeerDeliveries: () => this.heldPeerDeliveryIds,
 		enqueue: (message, lane) => (lane === "steer" ? this.agent.steer(message) : this.agent.followUp(message)),
-		start: (message) =>
-			this.sendCustomMessage(message, { triggerTurn: true }).catch((error: unknown) => {
-				this._sessionLogger.warn("external_delivery_start_failed", {
-					error: error instanceof Error ? error.message : String(error),
+		start: async (message, ticket) => {
+			const generation = this._userAbortGeneration;
+			for (let launch = 0; ; launch++) {
+				await this.sendCustomMessage(message, { triggerTurn: true, ticket }).catch((error: unknown) => {
+					this._sessionLogger.warn("external_delivery_start_failed", {
+						error: error instanceof Error ? error.message : String(error),
+					});
 				});
-			}),
+				const record = this.workObligations.externalTicket(ticket);
+				if (
+					this._disposed || this.isStreaming || record?.state !== "queued" ||
+					this._queuedTicketCarrier(ticket) || this._heldExternalDelivery(ticket) ||
+					!this.externalAdmission.list().pending.includes(message.details.delivery_id)
+				) return;
+				// No turn or queue took this launch. Re-arm it once without waiting for another sender.
+				// Never spin on a failure or undo a person's abort; the next input or reload takes the ticket.
+				if (launch > 0 || record.delivery === "failed" || generation !== this._userAbortGeneration) {
+					this.agent.followUp(message);
+					return;
+				}
+			}
+		},
 	});
 	private _controlEndpointHost: ControlEndpointHost | undefined;
 	/** The current extension generation's `pi.session`; a reload retires it with its runner. */
@@ -1761,6 +1791,8 @@ export class AgentSession {
 	 */
 	private readonly _wakeSources = new WakeSourceTracker();
 	private _unsubscribeWakeSources: (() => void) | undefined;
+	private readonly _backgroundSetListeners = new Set<(set: BackgroundSet) => void>();
+	private _backgroundSetSignature = JSON.stringify(projectBackgroundSet(() => undefined));
 	private _overflowRecoveryRungs = 0;
 	private _autoCompactionSessionOverride: boolean | undefined;
 	private _compactionSkippedTooSmall = false;
@@ -1967,6 +1999,8 @@ export class AgentSession {
 	/** Calls a provider's exec channel (the Cursor bridge) runs for the model, from their preflight to their result. */
 	private readonly _execBridgeToolCalls = new Set<string>();
 	private readonly _toolBarrier = new ToolBarrier((spec) => this._emit({ type: "tool_barrier_expired", ...spec }));
+	/** Secrets this session filled by reference (senpi#7945); outlives extension reloads, which rebind the runner. */
+	private readonly _secretScrub = new FilledSecretScrub();
 	private _toolDefinitions: Map<string, ToolDefinitionEntry> = new Map();
 	private _toolPromptSnippets: Map<string, string> = new Map();
 	private _toolPromptGuidelines: Map<string, string[]> = new Map();
@@ -2696,13 +2730,16 @@ export class AgentSession {
 		parentToolCallId?: string,
 	) {
 		const runner = this._extensionRunner;
+		// tool_result handlers (memory capture among them) read the input and result before any agent event carries them.
+		// The input is the caller's own object, so hooks get a scrubbed copy of it.
+		this._secretScrub.inPlace(result);
 		const hookResult = runner.hasHandlers("tool_result")
 			? await runner.emitToolResult({
 					type: "tool_result",
 					toolName: toolCall.name,
 					toolCallId: toolCall.id,
 					...(parentToolCallId ? { parentToolCallId } : {}),
-					input: args as Record<string, unknown>,
+					input: this._secretScrub.masked(args) as Record<string, unknown>,
 					content: result.content,
 					details: result.details,
 					...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
@@ -2787,8 +2824,15 @@ export class AgentSession {
 				});
 			},
 			emit: async (event) => {
-				await this._extensionRunner.emit(event);
-				this._emit(event);
+				// Nested calls bypass _handleAgentEvent, so their events are scrubbed here. Start and update events carry the
+				// calling tool's own args object, which the nested tool still uses, so only a copy is masked.
+				const recorded =
+					event.type === "tool_execution_start" || event.type === "tool_execution_update"
+						? { ...event, args: this._secretScrub.masked(event.args) }
+						: event;
+				this._secretScrub.inPlace(recorded);
+				await this._extensionRunner.emit(recorded);
+				this._emit(recorded);
 			},
 		});
 		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);
@@ -3232,12 +3276,16 @@ export class AgentSession {
 		});
 	}
 
-	/** Emit an event to all listeners */
+	/** RPC publication is best effort: the entry is already committed. */
 	private _emitEntryAppended(entryId: string): void {
 		if (this._extensionMode !== "rpc") return;
-		// The entry was just appended, so it is held in memory and publishes synchronously (senpi#3968).
-		const entry = this.sessionManager.peekEntry(entryId);
-		if (entry) this._emit({ type: "entry_appended", entry });
+		try {
+			// The entry was just appended, so it is held in memory and publishes synchronously (senpi#3968).
+			const entry = this.sessionManager.peekEntry(entryId);
+			if (entry) this._emit({ type: "entry_appended", entry });
+		} catch (error) {
+			this._sessionLogger.warn("entry_appended_notification_failed", { entryId, error: String(error) });
+		}
 	}
 
 	/** Append a transport-provided entry and publish it on the RPC event stream. */
@@ -3863,6 +3911,8 @@ export class AgentSession {
 	/** Internal handler for agent events - shared by subscribe and reconnect */
 	private _handleAgentEvent = (event: AgentEvent, signal: AbortSignal): void => {
 		redactAssistantErrorText(event);
+		// Before any listener, the transcript or agent state reads it: the event's message is the state's own object.
+		this._secretScrub.inPlace(event);
 		let queuedEvent: AgentEvent = event;
 		let pendingMessage: AgentMessage | undefined;
 		// Lifecycle events this event raises are delivered just before it, in the same queue (LifecycleEventSequencer).
@@ -5288,6 +5338,11 @@ export class AgentSession {
 		return isSessionBusySnapshot(this.activitySnapshot);
 	}
 
+	/** A fresh occupancy snapshot for clients that may have missed extension wake events. */
+	get ownedActivity(): { readonly busy: boolean; readonly wakeSources: Readonly<Record<string, number>> } {
+		return { busy: this.isSessionBusy, wakeSources: this._wakeSources.sourceCounts };
+	}
+
 	// =========================================================================
 	// Read-only State Access
 	// =========================================================================
@@ -5451,15 +5506,38 @@ export class AgentSession {
 		return this._isAgentRunActive ? String(this.externalAdmission.turnEpoch) : undefined;
 	}
 
-	/** Record a background job under the running turn; outside a turn nothing is recorded. */
+	/** Record a background job under the running turn, or under no turn when none runs. */
 	registerRunBackgroundJob(job: RunBackgroundJob): () => void {
-		const turnId = this.currentTurnId;
-		return turnId === undefined ? () => {} : this._runBackgroundJobs.register(turnId, job);
+		return this._runBackgroundJobs.register(this.currentTurnId, job);
 	}
 
 	/** Stop the background jobs `turnId` started (`interrupt { background: "stop" }`). */
 	stopRunBackgroundJobs(turnId: string): Promise<RunBackgroundStopOutcome> {
 		return this._runBackgroundJobs.stop(turnId);
+	}
+
+	/** Stop every recorded background job, whichever turn (or none) started it (senpi#7862). */
+	stopAllRunBackgroundJobs(): Promise<RunBackgroundStopOutcome> {
+		return this._runBackgroundJobs.stopAll();
+	}
+
+	/** The live background set: detached eval cells and background bash sessions (senpi#7862). */
+	get backgroundSet(): BackgroundSet {
+		return projectBackgroundSet((source) => this._wakeSources.itemsOf(source));
+	}
+
+	/** `listener` hears the set each time it changes; the returned call unsubscribes. */
+	onBackgroundSetChange(listener: (set: BackgroundSet) => void): () => void {
+		this._backgroundSetListeners.add(listener);
+		return () => this._backgroundSetListeners.delete(listener);
+	}
+
+	private _publishBackgroundSet(): void {
+		const set = this.backgroundSet;
+		const signature = JSON.stringify(set);
+		if (signature === this._backgroundSetSignature) return;
+		this._backgroundSetSignature = signature;
+		for (const listener of [...this._backgroundSetListeners]) listener(set);
 	}
 
 	/** True while a provider retry is in flight; the deadline lease treats it as turn progress. */
@@ -6892,7 +6970,7 @@ export class AgentSession {
 			// Flush any pending bash messages before the new prompt
 			this._flushPendingBashMessages();
 
-			if (this._extensionBindingPromptReadiness === undefined && !this._lifecycleBinding.isRestored)
+			if (this._extensionBindingPromptReadiness === undefined && this._lifecycleBinding.needsRestore)
 				await this._lifecycleBinding.restore();
 			await this._assertModelReadyForTurn();
 
@@ -7818,7 +7896,8 @@ export class AgentSession {
 				if (startsTurn) this._pendingCustomTurnHeaders--;
 			}
 			if (generation !== this._userAbortGeneration) {
-				if (ticket) this._retireLifecycleDelivery(ticket, !this._isEngineDelivery(ticket));
+				if (ticket && !obligations.externalTicket(ticket))
+					this._retireLifecycleDelivery(ticket, !this._isEngineDelivery(ticket));
 				deferredTurnClaim?.resolve("finished-without-start");
 				readmit = itemized !== undefined;
 				return;
@@ -7835,7 +7914,8 @@ export class AgentSession {
 					...this.agent.peekQueuedMessages({ all: true }),
 					...this._pendingNextTurnMessages,
 				].some((queued) => queued.role === "custom" && messageTicket(queued) === ticket);
-				if (!retainedForLater) this._retireLifecycleDelivery(ticket, !this._isEngineDelivery(ticket));
+				if (!retainedForLater && !obligations.externalTicket(ticket))
+					this._retireLifecycleDelivery(ticket, !this._isEngineDelivery(ticket));
 			}
 		} catch (error) {
 			if (ticket) obligations.failed(ticket);
@@ -7882,7 +7962,9 @@ export class AgentSession {
 			if (cause === "cleared") {
 				if (engineOwned) this.workObligations.cancel(ticket);
 				else this.workObligations.retire(ticket);
-			} else if (engineOwned) this.workObligations.passive(ticket);
+			} else if (engineOwned && !this.workObligations.externalTicket(ticket)) {
+				this.workObligations.passive(ticket);
+			}
 		}
 	}
 
@@ -8446,19 +8528,24 @@ export class AgentSession {
 		onQueued?: () => void,
 		resumeCause: ResumeCause = "stop",
 	): ReturnType<typeof startRunResumeTurn> {
+		const heldWakes = this._engineTurnHold.messages();
 		return startRunResumeTurn({
 			resumeCause,
 			heldInputs: () => heldInputs,
 			continueInputs: () => [...continues],
-			heldWakes: () => this._engineTurnHold.messages(),
+			heldWakes: () => heldWakes,
 			send: (message) =>
 				this.sendCustomMessage(message, { triggerTurn: true }, undefined, () => true, undefined, onQueued),
 			turnStarted: (until) => this._nextTurnStart(until),
 			idle: () => this.waitForIdle(),
 			current: () => generation === this._userAbortGeneration,
-			consume: (inputIds, sources) => {
+			consume: (inputIds) => {
 				this._heldInputs.consume(inputIds);
-				for (const source of sources) this._engineTurnHold.consume(source);
+				// Stop Resume writes the notices together in one transcript entry rather than one per delivery.
+				for (const { source, noticeIds, message } of heldWakes) {
+					this._engineTurnHold.consume(source, noticeIds);
+					if (deliveryIdOf(message)) this.externalAdmission.observePersisted(message);
+				}
 			},
 			sendFailed: (error) => this._sessionLogger.warn("resume_turn_send_failed", { error: String(error) }),
 		});
@@ -8743,6 +8830,7 @@ export class AgentSession {
 
 	private _createLifecycleBinding(): LifecycleSessionBinding {
 		return new LifecycleSessionBinding(this, {
+			heldDelivery: (ticket) => this._heldExternalDelivery(ticket),
 			append: (type, data) => {
 				const startupBookkeeping =
 					type === "session-lifecycle" &&
@@ -8772,6 +8860,7 @@ export class AgentSession {
 				this._holdForInterruptedRun({ triggerTurn: true });
 			},
 			factsFailed: (error) => this._sessionLogger.warn("lifecycle_goal_read_failed", { error: String(error) }),
+			replayFailed: (ticket, error) => this._sessionLogger.warn("lifecycle_delivery_replay_failed", { ticket, error: String(error) }),
 		});
 	}
 
@@ -8845,7 +8934,20 @@ export class AgentSession {
 		return true;
 	}
 
+	private _heldExternalDelivery(ticket: string) {
+		return this._engineTurnHold.messages().find(({ message }) => messageTicket(message) === ticket);
+	}
+
 	private _noteHeldWake(appMessage: CustomMessage, ticket: string | undefined): void {
+		const deliveryId = deliveryIdOf(appMessage);
+		if (deliveryId !== undefined && ticket && this.workObligations.externalTicket(ticket)) {
+			// Plain notices coalesce by source. Each admitted brief needs its own carrier until consumed.
+			const [notice] = this._engineTurnHold.noteItems([
+				{ source: appMessage.customType, message: appMessage, item: { itemId: deliveryId } },
+			]);
+			if (notice) this.workObligations.held(ticket, notice.noticeId);
+			return;
+		}
 		this._engineTurnHold.note(engineWakeSource(appMessage.customType), appMessage);
 		if (!ticket) return;
 		const noticeId = heldLifecycleNotice(this, ticket, appMessage.customType);
@@ -12884,7 +12986,7 @@ export class AgentSession {
 		}
 		await Promise.all(bindingPromptReadiness);
 		if (this._lifecycleBinding.isRestored) await this._lifecycleBinding.refreshFacts();
-		else await this._lifecycleBinding.restore();
+		if (this._lifecycleBinding.needsRestore) await this._lifecycleBinding.restore();
 		this._continueAfterHostRestart();
 	}
 
@@ -12981,9 +13083,10 @@ export class AgentSession {
 		// per runner; counts survive the swap so a reload cannot make live work
 		// look idle to an occupancy sweep.
 		this._unsubscribeWakeSources?.();
-		this._unsubscribeWakeSources = runner.onBusEvent(WAKE_SOURCE_STATE_EVENT, (data) =>
-			this._wakeSources.observe(data),
-		);
+		this._unsubscribeWakeSources = runner.onBusEvent(WAKE_SOURCE_STATE_EVENT, (data) => {
+			this._wakeSources.observe(data);
+			if (isWakeSourceStateEvent(data) && isBackgroundSource(data.source)) this._publishBackgroundSet();
+		});
 		this._lifecycleBinding.bindFactEvents(runner);
 		const getCommands = (): SlashCommandInfo[] => {
 			const extensionCommands: SlashCommandInfo[] = runner.getRegisteredCommands().map((command) => ({
@@ -13020,6 +13123,7 @@ export class AgentSession {
 		this._sessionControl = sessionControl;
 		runner.bindCore(
 			{
+				secretScrub: this._secretScrub,
 				sendMessage: (message, options) => {
 					const reportError = (err: unknown) => {
 						if (err instanceof ModelNotReadyError) {

@@ -9,6 +9,11 @@ on:
   # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
   # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).
   workflow_call:
+  # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
+  # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
 
 # A pull request has one run group (its ref is refs/pull/<n>/merge): a push or restack cancels the run it
 # supersedes. A main push gets its own group per commit, so its run never waits behind another main run and is
@@ -17,7 +22,10 @@ on:
 # the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
 # prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
+  # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
+  # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'main-checkpoint' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

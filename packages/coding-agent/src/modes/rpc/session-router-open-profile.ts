@@ -137,6 +137,7 @@ export function validatedOpenProfile(
 		...(command.retryFallback !== undefined ? { retryFallback: command.retryFallback } : {}),
 		...(command.persona !== undefined ? { persona: command.persona } : {}),
 		...(command.persistence === "none" ? { persistence: "none" as const } : {}),
+		...(command.designatedAnswerer === true ? { designatedAnswerer: true } : {}),
 		...(sessionEnv !== undefined ? { sessionEnv } : {}),
 		// Every wire open has a caller, so its silence is an answer: an older peer never grants (senpi#7446).
 		telemetryConsent: command.telemetry?.consent ?? "unanswered",

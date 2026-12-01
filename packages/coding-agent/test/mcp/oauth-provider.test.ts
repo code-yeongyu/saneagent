@@ -91,7 +91,8 @@ describe("McpOAuthProvider + flows", () => {
 		const fixture = await idp(["--cimd"]);
 		const agentDir = await makeAgentDir();
 		const { provider } = makeProvider(agentDir, fixture.mcpUrl, {
-			clientMetadataUrl: `${fixture.baseUrl}/cimd`,
+			// A client ID metadata document URL must be https (SEP-991); the fixture never fetches it.
+			clientMetadataUrl: "https://client.example/doc.json",
 		});
 		const begin = await beginAuthorization(provider);
 		const redirect = await followAuthorize(begin.authorizationUrl as URL);

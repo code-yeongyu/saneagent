@@ -12,6 +12,7 @@ import { createRetireOffer } from "./retire-offer.js";
 import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
+import { installSecretResolverHook } from "./worker-secret-fill.js";
 
 // Mirrors INTERRUPT_ACK_OP, CHILD_LIFECYCLE_OP, and MEMORY_COLLECTED_OP in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const INTERRUPT_ACK_OP = "interrupt-ack";
@@ -198,6 +199,7 @@ export function createWorkerCore(transport, options) {
 			applySessionEnvironment(message.sessionEnv, message.removedEnv, message.inheritedSet);
 			installSessionCwd(options.cwd, options.cwdInstallOptions);
 			installKernelWebView(requestWebViewPort);
+			installSecretResolverHook(callTool);
 			installPackageResolver();
 			runtime = new JsWorkerRuntime({
 				cwd: options.cwd,
