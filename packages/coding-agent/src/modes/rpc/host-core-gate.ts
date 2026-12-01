@@ -15,12 +15,21 @@ import {
 	withHostIdentity,
 } from "./host-handover-wire.ts";
 import { HostIdleHandover, type HostIdleHandoverOptions } from "./host-idle-handover.ts";
+import { type HostInstall, readHostInstall } from "./host-install.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import type { RpcSessionRegistry } from "./session-registry.ts";
+import type { ConditionalDrainDecision } from "./host-conditional-drain.ts";
+import { hostInstanceId } from "./protocol-identity.ts";
 
 export interface HostCoreHooks {
+	/** Synchronous child transaction; installed by createHostCore, never a client-side census. */
+	readonly conditionalDrain?: (instanceId: string) => ConditionalDrainDecision;
+	/** Socket host closes its accept guard and starts its ordinary announcement in this same step. */
+	readonly onConditionalDrain?: () => void;
 	/** The runtime this host loaded at startup, reported by `get_protocol_info`. */
 	readonly runtimeBuildId?: string;
+	/** The runtime root this host runs: `get_protocol_info` reports it and whether it is still on disk (senpi#7086). */
+	readonly installPath?: string;
 	/** Present on a host that can hand over at its next idle point (a POSIX socket host). */
 	readonly handover?: Omit<HostIdleHandoverOptions, "isIdle">;
 	/** This host's agent dir and public socket: a `begin_handover` naming another agent dir is refused (#3560). */
@@ -49,10 +58,14 @@ export interface MachineWorkGate {
 export class HostCoreGate {
 	readonly handover: HostIdleHandover | undefined;
 	private readonly runtimeBuildId: string | undefined;
+	private readonly installPath: string | undefined;
+	/** Read again before every `begin_handover` is judged, so the idle handover sees the install as it is now. */
+	private installPresent: boolean | undefined;
 	private readonly endpoint: HostCoreHooks["endpoint"];
 	private readonly inFlight = new Map<string | undefined, number>();
 	private readonly answering = new Set<Promise<void>>();
 	private readonly route: (command: RpcCommand) => Promise<RpcResponse | undefined>;
+	private readonly hooks: HostCoreHooks;
 
 	constructor(
 		registry: Pick<RpcSessionRegistry, "list" | "peek">,
@@ -60,13 +73,17 @@ export class HostCoreGate {
 		hooks: HostCoreHooks,
 	) {
 		this.route = route;
+		this.hooks = hooks;
 		this.runtimeBuildId = hooks.runtimeBuildId;
+		this.installPath = hooks.installPath;
 		this.endpoint = hooks.endpoint;
+		const handover = hooks.handover;
 		this.handover =
-			hooks.handover === undefined
+			handover === undefined
 				? undefined
 				: new HostIdleHandover({
-						...hooks.handover,
+						...handover,
+						identity: () => ({ ...handover.identity(), installPresent: this.installPresent }),
 						isIdle: () => !(hooks.machineWork?.busy() ?? false) && isHostIdle(registry, this.inFlight),
 						holdNewWork: () => hooks.machineWork?.hold(),
 						releaseNewWork: () => hooks.machineWork?.release(),
@@ -75,6 +92,30 @@ export class HostCoreGate {
 
 	/** Answers a `begin_handover` record through `deliver` and returns true, or returns false for anything else. */
 	async intercept(parsed: unknown, deliver: (answer: object) => Promise<void>): Promise<boolean> {
+		if (isRecord(parsed) && parsed.type === "drain_if_idle") {
+			// Register the answer before the transaction can start an empty-host shutdown.
+			const answering = Promise.resolve().then(() => {
+				const id = typeof parsed.id === "string" ? parsed.id : undefined;
+				let data: ConditionalDrainDecision;
+				if (typeof parsed.instanceId !== "string" || parsed.instanceId !== hostInstanceId())
+					data = { action: "refuse", reason: "unknown_owner" };
+				else if (this.inFlight.size > 0 || this.hooks.machineWork?.busy() || this.handover?.view() !== undefined)
+					data = { action: "refuse", reason: "host_busy" };
+				else
+					data = this.hooks.conditionalDrain?.(parsed.instanceId) ?? {
+						action: "refuse",
+						reason: "drain_unsupported",
+					};
+				return deliver({ id, type: "response", command: "drain_if_idle", success: true, data });
+			});
+			this.answering.add(answering);
+			try {
+				await answering;
+			} finally {
+				this.answering.delete(answering);
+			}
+			return true;
+		}
 		if (!isRecord(parsed) || parsed.type !== BEGIN_HANDOVER_COMMAND) return false;
 		const answering = this.answerBegin(parsed).then(deliver);
 		this.answering.add(answering);
@@ -92,6 +133,7 @@ export class HostCoreGate {
 		}
 		const request = parseBeginHandover(parsed);
 		if (typeof request === "string") return beginHandoverResponse(parsed.id, request);
+		this.installPresent = (await this.currentInstall())?.present;
 		// Settled before `begin` so its claim on the operation stays free of awaits.
 		const detail =
 			request.agentDir === undefined || this.endpoint === undefined
@@ -130,9 +172,13 @@ export class HostCoreGate {
 			else this.inFlight.delete(key);
 			this.handover?.observe();
 		}
-		return response === undefined
-			? undefined
-			: withHostIdentity(response, this.runtimeBuildId, this.handover?.view());
+		if (response === undefined) return undefined;
+		const install = response.command === "get_protocol_info" ? await this.currentInstall() : undefined;
+		return withHostIdentity(response, this.runtimeBuildId, this.handover?.view(), install);
+	}
+
+	private currentInstall(): Promise<HostInstall | undefined> {
+		return this.installPath === undefined ? Promise.resolve(undefined) : readHostInstall(this.installPath);
 	}
 }
 

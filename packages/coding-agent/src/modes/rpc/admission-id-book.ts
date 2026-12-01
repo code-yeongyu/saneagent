@@ -35,6 +35,8 @@ export interface DeliveryAdmission {
 	readonly digest: string;
 	readonly disposition: "started" | "queued";
 	readonly turnId?: string;
+	/** The engine's own id for the delivery (its ledger key), which its queue place is read under. */
+	readonly ledgerId: string;
 	/** Known only from the transcript (a reopened session): the turn it ran in is not recorded there. */
 	readonly written?: true;
 }
@@ -58,7 +60,12 @@ const writtenDeliveries: HistoryReducer<Map<string, DeliveryAdmission>> = {
 		) {
 			const id = rawDeliveryId(entry.details.delivery_id);
 			if (!book.has(id))
-				book.set(id, { digest: messageDigest(entry.content), disposition: "started", written: true });
+				book.set(id, {
+					digest: messageDigest(entry.content),
+					disposition: "started",
+					ledgerId: entry.details.delivery_id,
+					written: true,
+				});
 		}
 		return book;
 	},
@@ -66,37 +73,42 @@ const writtenDeliveries: HistoryReducer<Map<string, DeliveryAdmission>> = {
 
 type BookSession = Pick<AgentSession, "sessionManager" | "externalAdmission">;
 
-/** A delivery admitted in this process, with the engine's own id for it (its ledger key). */
-type AdmittedHere = { readonly admission: DeliveryAdmission; readonly ledgerId: string };
-
 /** Deliveries admitted in this process and not necessarily written yet, per session object and durable session id. */
-const admittedHere = new WeakMap<object, { durableSessionId: string; deliveries: Map<string, AdmittedHere> }>();
+const admittedHere = new WeakMap<object, { durableSessionId: string; deliveries: Map<string, DeliveryAdmission> }>();
 
-function hereFor(session: BookSession): Map<string, AdmittedHere> {
+function hereFor(session: BookSession): Map<string, DeliveryAdmission> {
 	const durableSessionId = session.sessionManager.getSessionId();
 	const current = admittedHere.get(session);
 	if (current?.durableSessionId === durableSessionId) return current.deliveries;
-	const deliveries = new Map<string, AdmittedHere>();
+	const deliveries = new Map<string, DeliveryAdmission>();
 	admittedHere.set(session, { durableSessionId, deliveries });
 	return deliveries;
 }
 
-export function deliveryUnder(session: BookSession, id: string): DeliveryAdmission | undefined {
+/**
+ * The deliveries the transcript holds, by raw id. Read it before the checks it feeds, so they and the admission that
+ * follows them stay one synchronous step.
+ */
+export function writtenDeliveriesOf(session: BookSession): Promise<ReadonlyMap<string, DeliveryAdmission>> {
+	return session.sessionManager.reduceHistory(writtenDeliveries);
+}
+
+/** The delivery admitted under `id`: noted in this process while the engine holds it, else from the transcript. */
+export function deliveryUnder(
+	session: BookSession,
+	id: string,
+	written: ReadonlyMap<string, DeliveryAdmission>,
+): DeliveryAdmission | undefined {
 	const here = hereFor(session);
 	const noted = here.get(id);
 	if (noted !== undefined) {
-		if (session.externalAdmission.holdsDelivery(noted.ledgerId)) return noted.admission;
+		if (session.externalAdmission.holdsDelivery(noted.ledgerId)) return noted;
 		here.delete(id);
 	}
-	return session.sessionManager.reduceHistory(writtenDeliveries).get(id);
+	return written.get(id);
 }
 
-export function noteDeliveryAdmitted(
-	session: BookSession,
-	id: string,
-	ledgerId: string,
-	admission: DeliveryAdmission,
-): void {
+export function noteDeliveryAdmitted(session: BookSession, id: string, admission: DeliveryAdmission): void {
 	const here = hereFor(session);
-	if (!here.has(id)) here.set(id, { admission, ledgerId });
+	if (!here.has(id)) here.set(id, admission);
 }

@@ -4,7 +4,7 @@ import type { EvalToolCallSummary } from "./types.ts";
 export const MAX_ENRICHED_TOOL_CALLS = 30;
 export const MAX_AGGREGATED_TOOL_NAMES = 64;
 export const MAX_CAPTURED_IDENTIFIER_CODE_POINTS = 128;
-export const MAX_CAPTURED_TOOL_NAME_CODE_POINTS = 128;
+const MAX_CAPTURED_TOOL_NAME_CODE_POINTS = 128;
 export const MAX_RPC_EVENT_BYTES = 32 * 1024;
 
 const MAX_ARGUMENT_STRING_CODE_POINTS = 512;
@@ -115,7 +115,7 @@ export function createToolCallMetric(name: string, startedAt: number): EvalToolC
 	};
 }
 
-export function settleToolCallMetric(metric: EvalToolCallMetric, ok: boolean, completedAt: number): void {
+function settleToolCallMetric(metric: EvalToolCallMetric, ok: boolean, completedAt: number): void {
 	metric.ok = ok;
 	metric.durationMs = Math.max(0, completedAt - metric.startedAt);
 }

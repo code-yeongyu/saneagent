@@ -220,10 +220,9 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	): Promise<EvalKernel> {
 		await assertSessionCwdAvailable(this.#options.cwd);
 		const started = await this.#startLanguageKernel(language, onMessage);
-		const idleParkMinutes = this.#options.settings.memory?.idleParkMinutes ?? 0;
 		const resolvedKernel = parkWhenIdle(
 			language,
-			idleParkMinutes,
+			this.#options.settings.memory?.idleParkMinutes,
 			started.kernel,
 			async () => {
 				const restarted = await this.#startLanguageKernel(language, onMessage);

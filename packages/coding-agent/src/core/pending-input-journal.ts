@@ -99,13 +99,11 @@ export class SessionPendingInputJournal implements PendingInputJournal {
 		const file =
 			this.session.isPersisted() && this.session.isTranscriptFlushed() ? this.session.getSessionFile() : undefined;
 		if (file === undefined)
-			return this.session
-				.getEntries()
-				.flatMap((entry) =>
-					entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION
-						? [{ data: entry.data, id: entry.id }]
-						: [],
-				);
+			return (await this.session.getEntries()).flatMap((entry) =>
+				entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION
+					? [{ data: entry.data, id: entry.id }]
+					: [],
+			);
 		return scanTransitions(file).catch((error: unknown) => {
 			if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
 			throw error;

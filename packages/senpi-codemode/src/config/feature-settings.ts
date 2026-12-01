@@ -1,11 +1,12 @@
 import type { Static } from "typebox";
 import { Type } from "typebox";
+import { engineOnlyEnvActive } from "@code-yeongyu/senpi";
 import { runtimeNameOf } from "../kernels/js/runtime-name.ts";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-export const JS_ISOLATION_ENVIRONMENT_FLAG = "SENPI_CODEMODE_JS_ISOLATION";
-export const SANDBOX_MEMORY_ENVIRONMENT_FLAG = "SENPI_CODEMODE_SANDBOX_MEMORY_MB";
+const JS_ISOLATION_ENVIRONMENT_FLAG = "SENPI_CODEMODE_JS_ISOLATION";
+const SANDBOX_MEMORY_ENVIRONMENT_FLAG = "SENPI_CODEMODE_SANDBOX_MEMORY_MB";
 
 export const featureSettingsProperties = {
 	environments: Type.Optional(
@@ -63,13 +64,15 @@ export interface JsIsolationHost {
 	/** "bun" or "node" when the host's executable is that runtime; undefined for a compiled binary. */
 	readonly executable: "bun" | "node" | undefined;
 	readonly platform: NodeJS.Platform;
+	/** The engine withholds launch-listed names (`<BRAND>_ENGINE_ONLY_ENV`) from the children it starts. */
+	readonly engineOnlyEnv?: boolean;
 }
 
 export function currentJsIsolationHost(
 	execPath: string = process.execPath,
 	platform: NodeJS.Platform = process.platform,
 ): JsIsolationHost {
-	return { executable: runtimeNameOf(execPath), platform };
+	return { executable: runtimeNameOf(execPath), platform, engineOnlyEnv: engineOnlyEnvActive() };
 }
 
 /**
@@ -109,12 +112,17 @@ export function pickFeatureSettings(input: CodemodeFeatureSettings): CodemodeFea
 	};
 }
 
-/** The environment wins over the file, the file over the host default; an unknown value is ignored. */
+/**
+ * The environment wins over the file, the file over the host default; an unknown value is ignored. An engine that
+ * withholds engine-only names always runs the kernel in its own process: a worker or inline kernel shares the engine's
+ * process, whose launch environment (`/proc/self/environ`) still holds those names whatever its `process.env` view says.
+ */
 export function resolveJsIsolation(
 	settings: CodemodeFeatureSettings,
 	env: Environment = process.env,
 	host: JsIsolationHost = currentJsIsolationHost(),
 ): JsIsolation {
+	if (host.engineOnlyEnv === true) return "process";
 	const fromEnv = env[JS_ISOLATION_ENVIRONMENT_FLAG];
 	if (fromEnv === "worker" || fromEnv === "process") return fromEnv;
 	return settings.isolation?.js ?? defaultJsIsolation(host);

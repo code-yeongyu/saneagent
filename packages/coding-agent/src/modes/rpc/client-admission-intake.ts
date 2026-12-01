@@ -14,7 +14,7 @@ import {
 	HOST_MINTED_ID_PREFIX,
 	type RpcClientInput,
 } from "./client-admission-record.ts";
-import { deliveryUnder, messageDigest } from "./admission-id-book.ts";
+import { deliveryUnder, messageDigest, writtenDeliveriesOf } from "./admission-id-book.ts";
 
 export type AdmissionHooks = {
 	/** The identity to stamp on the input: the client's, or the one the host minted for an id-less queued input. */
@@ -56,6 +56,8 @@ export async function admitClientInput(
 		`${HOST_MINTED_ID_PREFIX}${this.session.sessionManager.getSessionId()}:${randomUUID()}`;
 	const fingerprint = clientInputFingerprint(command);
 	const digest = messageDigest(command.message, command.images);
+	// Read before the checks below, so they and the pending entry they guard stay one synchronous step.
+	const writtenBook = hostMinted ? undefined : await writtenDeliveriesOf(this.session);
 	const pending = this.pending.get(clientMessageId);
 	const existing = this.records.get(clientMessageId);
 	if ((pending ?? existing)?.fingerprint !== undefined && (pending ?? existing)?.fingerprint !== fingerprint) {
@@ -65,7 +67,7 @@ export async function admitClientInput(
 	if (existing) return admissionSnapshot(existing);
 	// A delivery already admitted under this id (senpi#7479): the same message is that admission, answered in the
 	// prompt's words with nothing of the delivery itself; a different message is the conflict. Nothing runs.
-	const delivered = hostMinted ? undefined : deliveryUnder(this.session, clientMessageId);
+	const delivered = writtenBook === undefined ? undefined : deliveryUnder(this.session, clientMessageId, writtenBook);
 	if (delivered !== undefined) {
 		if (delivered.digest !== digest) throw new ClientMessageIdConflict(clientMessageId);
 		return {

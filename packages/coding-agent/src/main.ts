@@ -107,6 +107,7 @@ import {
 	type SessionCwdIssue,
 } from "./core/session-cwd.ts";
 import { sessionExtensionFlagValues } from "./core/session-extension-flags.ts";
+import { personaToolsUnsupported, withSessionPersona } from "./core/session-persona.ts";
 import { assertValidSessionId, SessionManager, sessionFileNameId } from "./core/session-manager.ts";
 import { classifySessionRepository, readSessionCwd, rebindSessionFile } from "./core/session-rebind.ts";
 import { collectSettingsDiagnosticsWithContext } from "./core/settings-diagnostics.ts";
@@ -114,7 +115,8 @@ import { SettingsManager } from "./core/settings-manager.ts";
 import { startSubscriptionUsagePolling } from "./core/subscription-limits/usage-poller.ts";
 import { type ClampedThinkingSelection, formatThinkingClampWarning } from "./core/thinking-levels.ts";
 import { startOpenTimer } from "./core/open-timing.ts";
-import { printTimings, recordTiming, resetTimings, time } from "./core/timings.ts";
+import { armStartupStallNotice, isStdioRpcLaunch, RPC_STARTUP_STALL_DEADLINE_MS } from "./core/startup-stall-notice.ts";
+import { lastTimedPhase, printTimings, recordTiming, resetTimings, time } from "./core/timings.ts";
 import {
 	getSavedProjectTrustState,
 	hasTrustRequiringProjectResources,
@@ -125,6 +127,7 @@ import { getFromSourceRealConfigWarning } from "./from-source-config-guard.ts";
 import { legacyPiEditStartupNotice } from "./legacy-pi-edits.ts";
 import { runMigrations, showDeprecationWarnings } from "./migrations.ts";
 import { takePresenterAccountAuthority } from "./presenter-authority-slot.ts";
+import { takeProgramResumeToken } from "./core/program-resume-token.ts";
 import { initTheme, stopThemeWatcher } from "./modes/interactive/theme/theme.ts";
 import { runPrintMode } from "./modes/print-mode.ts";
 import { startHostChildReaper } from "./modes/rpc/child-reaper.ts";
@@ -1095,6 +1098,7 @@ export function createCliRuntimeFactory(
 				noContextFiles: parsed.noContextFiles,
 				systemPrompt: parsed.systemPrompt,
 				appendSystemPrompt: parsed.appendSystemPrompt,
+				appendSystemPromptText: launchProfile?.persona?.appendSystemPrompt,
 				extensionFactories,
 			},
 		});
@@ -1146,11 +1150,20 @@ export function createCliRuntimeFactory(
 		// Multi-session opens carry their per-session startup choices here rather
 		// than through process argv. This deliberately feeds the same resolver as
 		// --provider/--model/--thinking, preserving classic flag semantics.
+		if (
+			personaToolsUnsupported(launchProfile?.persona, {
+				...parsed,
+				defaultTools: settingsManager.getDefaultTools(),
+			})
+		)
+			throw new Error(
+				"persona_tools_unsupported: this host restricts its built-in tools by default (--no-builtin-tools or settings defaultTools) without --tools, so open_session.persona.tools cannot be applied without risking a wider tool set",
+			);
 		const runtimeParsed: Args =
 			launchProfile === undefined
 				? parsed
 				: {
-						...parsed,
+						...withSessionPersona(parsed, launchProfile.persona),
 						...(launchProfile.creationModel === undefined
 							? {}
 							: {
@@ -1243,10 +1256,21 @@ export function createCliRuntimeFactory(
 export async function main(args: string[], options?: MainOptions) {
 	// First statement: seals the slot before any extension or resource path can load code (D11, senpi#4249).
 	const presenterAccountAuthority = takePresenterAccountAuthority();
+	// Before anything can start a child that would inherit the OSC 7577 token (senpi#7493).
+	const programResumeToken = await takeProgramResumeToken();
 	resetTimings();
 	// The pre-main phase - runtime boot, cli.js, and this module's static import graph - is already
 	// over when the first statement runs, so it is read from the process clock rather than measured.
 	recordTiming("processStart->main", Math.round(process.uptime() * 1000));
+	// A stdio RPC client sees nothing until startup ends, so a stall names its last phase on stderr (senpi#7556).
+	const rpcStartupStall = isStdioRpcLaunch(args)
+		? armStartupStallNotice({
+				deadlineMs: RPC_STARTUP_STALL_DEADLINE_MS,
+				label: `${APP_NAME} rpc`,
+				lastPhase: lastTimedPhase,
+				write: (line) => void process.stderr.write(line),
+			})
+		: undefined;
 	const extensionFactories = [...builtInExtensions, ...(options?.extensionFactories ?? [])];
 	const offlineMode =
 		args.includes("--print-prompt-sizes") || args.includes("--offline") || isTruthyEnvFlag(envValue("OFFLINE"));
@@ -1313,6 +1337,12 @@ export async function main(args: string[], options?: MainOptions) {
 	const scheduleExitCode = await dispatchScheduleCommand(args);
 	if (scheduleExitCode !== undefined) {
 		await exitAfterOutput("", scheduleExitCode);
+	}
+
+	// `senpi mcp add|remove|list|login|logout` works without a session; loaded on demand like the deferred commands.
+	if (args[0] === "mcp") {
+		const { runMcpCliProcess } = await import("./core/extensions/builtin/mcp/cli.ts");
+		await exitAfterOutput("", await runMcpCliProcess(args.slice(1), cwd, agentDir));
 	}
 
 	const parsed = parseArgs(args);
@@ -1454,7 +1484,7 @@ export async function main(args: string[], options?: MainOptions) {
 			...(await collectAuthDiagnostics(services.authStorage, "model listing", { persistSeen: true })),
 		]);
 		const searchPattern = typeof parsed.listModels === "string" ? parsed.listModels : undefined;
-		await printThenExit(() => listModels(services.modelRuntime, searchPattern), 0);
+		await printThenExit(() => listModels(services.modelRegistry, searchPattern), 0);
 	}
 
 	// Experimental first-time setup: theme choice and analytics opt-in.
@@ -1758,6 +1788,7 @@ export async function main(args: string[], options?: MainOptions) {
 	if (appMode === "rpc") {
 		const { runRpcMode } = await import("./modes/rpc/rpc-mode.ts");
 		printTimings();
+		rpcStartupStall?.ready();
 		await runRpcMode(runtime, toolRuntime);
 	} else if (appMode === "interactive") {
 		// Keep the TUI graph out of headless RPC children. This is intentionally at the
@@ -1778,6 +1809,7 @@ export async function main(args: string[], options?: MainOptions) {
 			chrome: parsed.grokNeo ? "grok" : undefined,
 			tuiMode: parsed.tuiMode,
 			initialThemeSetting: parsed.useTheme,
+			programResumeToken,
 		});
 		if (startupBenchmark) {
 			await interactiveMode.init();

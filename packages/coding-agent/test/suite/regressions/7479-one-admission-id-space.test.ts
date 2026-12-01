@@ -32,9 +32,10 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 			fauxAssistantMessage("three"),
 		]);
 		const entries = () => fixture.session.sessionManager.getEntries();
-		const userMessages = () => entries().filter((entry) => entry.type === "message" && entry.message.role === "user");
-		const deliveries = () =>
-			entries().filter(
+		const userMessages = async () =>
+			(await entries()).filter((entry) => entry.type === "message" && entry.message.role === "user");
+		const deliveries = async () =>
+			(await entries()).filter(
 				(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
 			);
 		return { fixture, userMessages, deliveries };
@@ -58,8 +59,8 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		const reply = await rpc.send(delivery("x-1", CANARY_A));
 
 		expect(reply).toMatchObject({ success: true, data: { kind: "already_admitted" } });
-		expect(userMessages()).toHaveLength(1);
-		expect(deliveries()).toHaveLength(0);
+		expect(await userMessages()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(0);
 	});
 
 	it("answers a prompt that repeats a delivery's id and text as its first admission, running nothing", async () => {
@@ -71,12 +72,12 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		await Promise.all(rpc.handler.pendingPrompts());
 
 		expect(reply).toMatchObject({ success: true });
-		expect(userMessages()).toHaveLength(0);
+		expect(await userMessages()).toHaveLength(0);
 		expect(JSON.stringify(reply)).not.toContain(SENDER.name);
 		await rpc.send({ type: "prompt", message: "flush", clientMessageId: "x-flush" });
 		await Promise.all(rpc.handler.pendingPrompts());
-		expect(deliveries()).toHaveLength(1);
-		expect(userMessages()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(1);
+		expect(await userMessages()).toHaveLength(1);
 	});
 
 	it("refuses a different message under the same id on both commands, and names neither message", async () => {
@@ -97,8 +98,8 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 			const text = JSON.stringify(answer);
 			for (const canary of [CANARY_A, CANARY_B, SENDER.name, SENDER.session_id]) expect(text).not.toContain(canary);
 		}
-		expect(userMessages()).toHaveLength(1);
-		expect(deliveries()).toHaveLength(0);
+		expect(await userMessages()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(0);
 	});
 
 	it("keeps the shared book across a reopen of the session file", async () => {
@@ -146,7 +147,7 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		await Promise.all(rpc.handler.pendingPrompts());
 
 		expect(redelivered).toMatchObject({ success: true, data: { kind: "queued" } });
-		expect(deliveries()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(1);
 	});
 
 	it("never admits a written delivery again, on the same session object or after a reopen", async () => {
@@ -155,7 +156,7 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		expect(await rpc.send(delivery("x-7", CANARY_A))).toMatchObject({ data: { kind: "queued" } });
 		await rpc.send({ type: "prompt", message: "flush", clientMessageId: "x-flush-7" });
 		await Promise.all(rpc.handler.pendingPrompts());
-		expect(deliveries()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(1);
 		expect(await rpc.send({ type: "clear_queue" })).toMatchObject({ success: true });
 
 		const inProcess = await rpc.send(delivery("x-7", CANARY_A));
@@ -165,7 +166,7 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		expect(inProcess).toMatchObject({ success: true, data: { kind: "already_admitted" } });
 		expect(afterReopen).toMatchObject({ success: true, data: { kind: "already_admitted" } });
 		expect(
-			fixture.session.sessionManager.getEntries().filter((entry) => entry.type === "custom_message"),
+			(await fixture.session.sessionManager.getEntries()).filter((entry) => entry.type === "custom_message"),
 		).toHaveLength(1);
 	});
 
@@ -181,7 +182,8 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		const afterReopen = (await reopened.send(delivery("x-8", CANARY_A))) as { data: Record<string, unknown> };
 
 		expect(inProcess.data).toMatchObject({ kind: "already_admitted", turnId: expect.any(String) });
-		expect(afterReopen.data).toEqual({ kind: "already_admitted" });
+		// No turn after a reopen; the place a resend answers (senpi#7590) is null once the delivery no longer waits.
+		expect(afterReopen.data).toEqual({ kind: "already_admitted", queuePosition: null });
 	});
 
 	it("admits ids that differ only by the class the sender derived them for, each once", async () => {
@@ -193,6 +195,6 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		await rpc.send({ type: "prompt", message: "flush", clientMessageId: "x-flush-2" });
 		await Promise.all(rpc.handler.pendingPrompts());
 
-		expect(deliveries()).toHaveLength(2);
+		expect(await deliveries()).toHaveLength(2);
 	});
 });

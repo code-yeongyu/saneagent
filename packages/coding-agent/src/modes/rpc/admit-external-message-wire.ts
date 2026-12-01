@@ -6,11 +6,13 @@
  * both paths refuse the same records.
  */
 import type { HoldKind } from "../../core/engine-turn-hold.ts";
+import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
 import type {
 	ExternalAdmissionKind,
 	ExternalDeliverAs,
 	SessionControlSender,
 } from "../../core/extensions/session-control-types.ts";
+import type { SessionRowHold } from "./session-row-hold.ts";
 
 export interface RpcAdmitExternalMessageCommand {
 	id?: string;
@@ -36,11 +38,15 @@ export interface RpcAdmitExternalMessageCommand {
 }
 
 export interface RpcAdmitExternalMessageAdmission {
+	readonly queuePosition?: number | null;
+	readonly hold?: SessionRowHold;
 	kind: Exclude<ExternalAdmissionKind, "already_admitted">;
 	/** The session's turn when the delivery was admitted, in `get_state.currentTurnId`'s form. */
 	turnId: string;
 	/** `held` only: the kinds of the holds that keep the delivery until a person releases them (senpi#6490). */
 	holds?: HoldKind[];
+	/** `held` only: the engine-turn cap that stopped the delivery's turn (senpi#7138). */
+	engineTurnCap?: EngineTurnCap;
 }
 
 /**
@@ -59,6 +65,9 @@ export interface RpcAdmitExternalMessageIdConflict {
 export interface RpcAdmitExternalMessageAlreadyAdmitted {
 	kind: "already_admitted";
 	turnId?: string;
+	/** A delivery's place while it waits (senpi#7590): `null` once it is no longer waiting; absent for a prompt's id. */
+	readonly queuePosition?: number | null;
+	readonly hold?: SessionRowHold;
 }
 
 export type RpcAdmitExternalMessageReply =

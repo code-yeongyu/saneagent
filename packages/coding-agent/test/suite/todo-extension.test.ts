@@ -146,8 +146,8 @@ describe("todo extension", () => {
 			{ name: "Verification", tasks: [{ content: "Run focused tests", status: "pending" }] },
 		]);
 		expect(getAssistantTexts(harness)).toContain("done");
-		const stateEntry = harness.sessionManager
-			.getBranch()
+		const stateEntry = (await harness.sessionManager
+			.getBranch())
 			.find((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE);
 		expect(stateEntry?.type === "custom" ? stateEntry.data : undefined).toEqual({
 			schema: "v2",
@@ -301,8 +301,8 @@ describe("todo extension", () => {
 
 		// When the list is viewed
 		await harness.session.prompt("init");
-		const entriesBeforeView = harness.sessionManager
-			.getBranch()
+		const entriesBeforeView = (await harness.sessionManager
+			.getBranch())
 			.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE).length;
 		await harness.session.prompt("view");
 
@@ -313,8 +313,8 @@ describe("todo extension", () => {
 			{ name: "Tasks", tasks: [{ content: "Inspect state", status: "in_progress" }] },
 		]);
 		expect(
-			harness.sessionManager
-				.getBranch()
+			(await harness.sessionManager
+				.getBranch())
 				.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE),
 		).toHaveLength(entriesBeforeView);
 	});
@@ -330,20 +330,20 @@ describe("todo extension", () => {
 
 		// When the invalid operation runs
 		await harness.session.prompt("init");
-		const stateEntriesBeforeFailure = harness.sessionManager
-			.getBranch()
+		const stateEntriesBeforeFailure = (await harness.sessionManager
+			.getBranch())
 			.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE).length;
 		await harness.session.prompt("invalid update");
 
 		// Then the result is an error and both memory and session state stay unchanged
 		const result = getLatestTodoResult(harness);
 		expect(result.content.some((content) => content.type === "text" && content.text.includes("Errors:"))).toBe(true);
-		expect(getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch())).toEqual([
+		expect(getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch())).toEqual([
 			{ name: "Tasks", tasks: [{ content: "Stable task", status: "in_progress" }] },
 		]);
 		expect(
-			harness.sessionManager
-				.getBranch()
+			(await harness.sessionManager
+				.getBranch())
 				.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE),
 		).toHaveLength(stateEntriesBeforeFailure);
 	});
@@ -366,8 +366,8 @@ describe("todo extension", () => {
 
 		// When an init carrying an empty nested phase is applied
 		await harness.session.prompt("init");
-		const stateEntriesBefore = harness.sessionManager
-			.getBranch()
+		const stateEntriesBefore = (await harness.sessionManager
+			.getBranch())
 			.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE).length;
 		await harness.session.prompt("corrected init");
 		const correctedResult = getLatestTodoResult(harness);
@@ -379,8 +379,8 @@ describe("todo extension", () => {
 			{ name: "Filled", tasks: [{ content: "New task", status: "in_progress" }] },
 		]);
 		expect(
-			harness.sessionManager
-				.getBranch()
+			(await harness.sessionManager
+				.getBranch())
 				.filter((entry) => entry.type === "custom" && entry.customType === TODO_STATE_ENTRY_TYPE),
 		).toHaveLength(stateEntriesBefore + 1);
 
@@ -481,13 +481,13 @@ describe("todo extension", () => {
 		await harness.session.prompt("persist");
 
 		// Then the branch scanner reconstructs the same phases
-		expect(getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch())).toEqual([
+		expect(getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch())).toEqual([
 			{ name: "Persisted", tasks: [{ content: "Reload me", status: "in_progress" }] },
 		]);
 		expect(harness.sessionManager.getSessionFile()).toBeDefined();
 	});
 
-	it("preserves legacy todos with non-canonical statuses as pending", () => {
+	it("preserves legacy todos with non-canonical statuses as pending", async () => {
 		// Given a legacy flat entry carrying a status outside the v2 allowlist
 		const sessionManager = SessionManager.inMemory();
 		sessionManager.appendMessage(userMsg("legacy"));
@@ -499,7 +499,7 @@ describe("todo extension", () => {
 		});
 
 		// When the branch state is read
-		const phases = getLatestPhasesFromBranchEntries(sessionManager.getBranch());
+		const phases = getLatestPhasesFromBranchEntries(await sessionManager.getBranch());
 
 		// Then the unknown status survives migration as open (pending) work
 		expect(phases).toEqual([
@@ -513,7 +513,7 @@ describe("todo extension", () => {
 		]);
 	});
 
-	it("migrates legacy flat todos and cancelled status", () => {
+	it("migrates legacy flat todos and cancelled status", async () => {
 		// Given a legacy flat state entry
 		const sessionManager = SessionManager.inMemory();
 		sessionManager.appendMessage(userMsg("legacy"));
@@ -525,7 +525,7 @@ describe("todo extension", () => {
 		});
 
 		// When the branch state is read
-		const phases = getLatestPhasesFromBranchEntries(sessionManager.getBranch());
+		const phases = getLatestPhasesFromBranchEntries(await sessionManager.getBranch());
 
 		// Then the old list is represented as one v2-compatible phase
 		expect(phases).toEqual([

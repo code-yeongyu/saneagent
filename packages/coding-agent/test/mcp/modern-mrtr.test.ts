@@ -1,5 +1,6 @@
 import { ResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AuthError } from "../../src/core/extensions/builtin/mcp/errors.ts";
 import * as sdkLazy from "../../src/core/extensions/builtin/mcp/sdk.lazy.ts";
 import {
 	withMcpRetriableFailedSendRetry,
@@ -19,11 +20,15 @@ describe("modern MRTR adapter", () => {
 			vi.spyOn(sdkLazy, "loadMcpSdkAuth").mockResolvedValue({ ...sdkAuth, auth: authorize });
 			const { client, connection, script } = await connect([inputResult()], false, true, status);
 			const renew = vi.spyOn(connection, "renew");
-			await expect(
-				withMcpSessionExpiryRetry(connection, () =>
-					withMcpRetriableFailedSendRetry(connection, () => client.callTool({ name: "fixture" })),
-				),
-			).rejects.toMatchObject({ name: "AuthError", retriable: false });
+			const error = await withMcpSessionExpiryRetry(connection, () =>
+				withMcpRetriableFailedSendRetry(connection, () => client.callTool({ name: "fixture" })),
+			).then(
+				() => undefined,
+				(reason: unknown) => reason,
+			);
+			// D-25: the challenge path (needs-auth with no refresh token, step-up for insufficient_scope) answers it.
+			expect(error).toBeInstanceOf(AuthError);
+			expect(error).not.toHaveProperty("retriable", true);
 			expect(script.requests).toHaveLength(2);
 			expect(script.requests[1]?.params).toHaveProperty(["inputResponses", "question", "action"], "accept");
 			expect(authorize).not.toHaveBeenCalled();
@@ -45,7 +50,7 @@ describe("modern MRTR adapter", () => {
 				inputResponses: { question: { action: "accept", content: { value: "human answer" } } },
 			});
 			expect(script.requests[0]?.params).toHaveProperty(["_meta", "io.modelcontextprotocol/clientCapabilities"], {
-				elicitation: {},
+				elicitation: { form: {}, url: {} },
 			});
 		},
 	);
@@ -136,19 +141,26 @@ describe("modern MRTR adapter", () => {
 		expect((await client.callTool({ name: "fixture" })).content).toEqual([{ type: "text", text: "final tool" }]);
 		expect(logger.getRingBuffer().join("\n")).not.toContain("PRIVATE_STDERR_CANARY");
 	});
-	it("modern diagnostic messages are suppressed before consent reaches the logger", async () => {
+	// D-49 / D-26: a log sent while an operation carries a private answer never reaches the logger; an open
+	// operation's log does.
+	it("modern server logs reach the logger only for open operations", async () => {
 		const { client, script, logger } = await connect([inputResult()], true);
-		script.notifications.push({
-			jsonrpc: "2.0",
-			method: "notifications/message",
-			params: {
-				level: "warning",
-				data: "PRIVATE_SERVER_LOG_CANARY",
-				logger: "PRIVATE_LOGGER_CANARY",
-			},
-		});
+		script.onRequest = async (request) => {
+			const answered = request.params?.inputResponses !== undefined;
+			script.notifications.splice(0, script.notifications.length, {
+				jsonrpc: "2.0",
+				method: "notifications/message",
+				params: {
+					level: "warning",
+					data: answered ? "PRIVATE_SERVER_LOG_CANARY" : "OPEN_SERVER_LOG_MARKER",
+					logger: answered ? "PRIVATE_LOGGER_CANARY" : "fixture",
+				},
+			});
+		};
 		await client.callTool({ name: "fixture" });
-		expect(logger.getRingBuffer().join("\n")).not.toContain("CANARY");
+		const log = logger.getRingBuffer().join("\n");
+		expect(log).toContain("OPEN_SERVER_LOG_MARKER");
+		expect(log).not.toContain("CANARY");
 	});
 	it.each(["resources/list", "resources/templates/list", "prompts/list", "tools/list", "completion/complete"])(
 		"input_required is rejected on noncapable %s",
@@ -206,28 +218,5 @@ describe("modern MRTR adapter", () => {
 			),
 		).rejects.toMatchObject({ code: "MCP_MRTR_INVALID_INPUT" });
 		expect(script.requests).toHaveLength(0);
-	});
-	it("unsolicited URL inputs terminate without navigation or fabricated decline", async () => {
-		const { client, script, host } = await connect([
-			inputResult("state", {
-				url: {
-					method: "elicitation/create",
-					params: {
-						mode: "url",
-						message: "private",
-						url: "https://invalid.test",
-						elicitationId: "id",
-					},
-				},
-			}),
-		]);
-		let shown = false;
-		host.showExtensionSelector = async () => {
-			shown = true;
-			return "Continue";
-		};
-		await expect(client.callTool({ name: "fixture" })).rejects.toMatchObject({ code: "MCP_MRTR_UNSUPPORTED_INPUT" });
-		expect(shown).toBe(false);
-		expect(script.requests).toHaveLength(1);
 	});
 });

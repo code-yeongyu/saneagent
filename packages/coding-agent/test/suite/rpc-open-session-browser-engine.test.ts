@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { z } from "zod";
-import { contextHost, responseData } from "./rpc-session-context-support.ts";
+import { contextHost } from "./rpc-session-context-support.ts";
 
 const PRINT_ENGINE = `printf "engine=%s bsk=%s" "\${OMO_BROWSER_ENGINE-unset}" "\${BSK_HOME-unset}"`;
 
@@ -57,12 +56,4 @@ it("refuses a browserEngine that is not connected, builtin or none instead of ru
 
 	expect(error).toContain("browserEngine");
 	expect(await host.list("conn-a")).toEqual([]);
-}, 120_000);
-
-it("advertises browser_engine, the capability a client waits for before sending the field", async () => {
-	await using host = await contextHost();
-
-	const info = responseData(await host.send("conn-a", { type: "get_protocol_info" }));
-
-	expect(z.array(z.string()).parse(info.capabilities)).toContain("browser_engine");
 }, 120_000);

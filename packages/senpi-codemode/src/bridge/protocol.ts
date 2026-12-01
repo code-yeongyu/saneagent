@@ -93,6 +93,13 @@ const hostToKernelMessageSchema = Type.Union([
 	Type.Object({
 		type: Type.Literal("close"),
 	}),
+	/**
+	 * JS only, sent only with no cell running or queued: the kernel stops holding its event loop open for the host. With
+	 * nothing else alive in it the runtime ends the kernel; otherwise the kernel answers `retire-declined` and stays.
+	 */
+	Type.Object({
+		type: Type.Literal("retire-offer"),
+	}),
 	/** JS only: the kernel's private port to the main-thread Bun.WebView service, sent in the transfer list. */
 	Type.Object({
 		type: Type.Literal("webview-port"),
@@ -168,6 +175,8 @@ const kernelToHostMessageSchema = Type.Union([
 		kernelState: Type.Optional(kernelStateSchema),
 	}),
 	Type.Object({ type: Type.Literal("closed") }),
+	/** JS only: the answer to `retire-offer` when something is still alive in the kernel; it stays, state intact. */
+	Type.Object({ type: Type.Literal("retire-declined") }),
 	Type.Object({ type: Type.Literal("webview-connect"), requestId: Type.String({ minLength: 1 }) }),
 	...kernelToolKernelToHostSchemas,
 	...kernelMemoryQueryKernelToHostSchemas,

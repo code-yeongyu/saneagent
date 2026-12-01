@@ -84,6 +84,7 @@ export {
 	runHostRequest,
 } from "./rpc/host-runner.ts";
 export {
+	type HostChildRow,
 	type HostGenerationRow,
 	type HostSessionCounts,
 	type HostStatusOptions,

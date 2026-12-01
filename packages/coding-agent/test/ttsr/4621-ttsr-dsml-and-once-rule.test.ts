@@ -46,7 +46,7 @@ it("resamples instead of nudging when a DeepSeek thinking stream repeats DSML", 
 
 	await promptToIdle("read the file");
 
-	const entries = harness.sessionManager.getEntries();
+	const entries = await harness.sessionManager.getEntries();
 	expectTtsrActivation(entries, {
 		owner: "control-token-leak",
 		rules: ["control-token-leak"],
@@ -73,22 +73,22 @@ it("leaves a quoted DSML example alone", async () => {
 // senpi#4621: a repeat stops the current run, but it must not spend later user-directed turns' budgets.
 it("allows one collapse correction per user turn, including consecutive manual continues", async () => {
 	const collapse = fauxAssistantMessage([fauxThinking(`Checking the result ${"!".repeat(600)}`)]);
-	const stops = () =>
-		harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped");
+	const stops = async () =>
+		(await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped",
+		);
 
 	harness.setResponses([collapse, collapse]);
 	await promptToIdle("start work");
 	expect(harness.faux.getCallLog()).toHaveLength(2);
-	expect(stops()).toHaveLength(1);
+	expect(await stops()).toHaveLength(1);
 
 	for (const [index, input] of [".", ".", "continue the work"].entries()) {
 		harness.setResponses([collapse, fauxAssistantMessage(`recovered turn ${index + 1}`)]);
 		await promptToIdle(input);
 
 		expect(harness.faux.getCallLog()).toHaveLength(4 + index * 2);
-		expect(stops()).toHaveLength(1);
+		expect(await stops()).toHaveLength(1);
 		expect(getMessageText(harness.session.messages.at(-1))).toBe(`recovered turn ${index + 1}`);
 	}
 });
