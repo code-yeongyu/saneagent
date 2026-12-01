@@ -420,6 +420,7 @@ import {
 } from "./retry-fallback/hint-policy.ts";
 import { createFallbackLogger, type FallbackLogger } from "./retry-fallback/log.ts";
 import { redactAssistantErrorText } from "./assistant-error-redaction.ts";
+import { FilledSecretScrub } from "./secret-fill/scrub.ts";
 import {
 	createModelConfigErrorReporter,
 	isModelConfigFailure,
@@ -1998,6 +1999,8 @@ export class AgentSession {
 	/** Calls a provider's exec channel (the Cursor bridge) runs for the model, from their preflight to their result. */
 	private readonly _execBridgeToolCalls = new Set<string>();
 	private readonly _toolBarrier = new ToolBarrier((spec) => this._emit({ type: "tool_barrier_expired", ...spec }));
+	/** Secrets this session filled by reference (senpi#7945); outlives extension reloads, which rebind the runner. */
+	private readonly _secretScrub = new FilledSecretScrub();
 	private _toolDefinitions: Map<string, ToolDefinitionEntry> = new Map();
 	private _toolPromptSnippets: Map<string, string> = new Map();
 	private _toolPromptGuidelines: Map<string, string[]> = new Map();
@@ -2727,13 +2730,16 @@ export class AgentSession {
 		parentToolCallId?: string,
 	) {
 		const runner = this._extensionRunner;
+		// tool_result handlers (memory capture among them) read the input and result before any agent event carries them.
+		// The input is the caller's own object, so hooks get a scrubbed copy of it.
+		this._secretScrub.inPlace(result);
 		const hookResult = runner.hasHandlers("tool_result")
 			? await runner.emitToolResult({
 					type: "tool_result",
 					toolName: toolCall.name,
 					toolCallId: toolCall.id,
 					...(parentToolCallId ? { parentToolCallId } : {}),
-					input: args as Record<string, unknown>,
+					input: this._secretScrub.masked(args) as Record<string, unknown>,
 					content: result.content,
 					details: result.details,
 					...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
@@ -2818,8 +2824,15 @@ export class AgentSession {
 				});
 			},
 			emit: async (event) => {
-				await this._extensionRunner.emit(event);
-				this._emit(event);
+				// Nested calls bypass _handleAgentEvent, so their events are scrubbed here. Start and update events carry the
+				// calling tool's own args object, which the nested tool still uses, so only a copy is masked.
+				const recorded =
+					event.type === "tool_execution_start" || event.type === "tool_execution_update"
+						? { ...event, args: this._secretScrub.masked(event.args) }
+						: event;
+				this._secretScrub.inPlace(recorded);
+				await this._extensionRunner.emit(recorded);
+				this._emit(recorded);
 			},
 		});
 		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);
@@ -3898,6 +3911,8 @@ export class AgentSession {
 	/** Internal handler for agent events - shared by subscribe and reconnect */
 	private _handleAgentEvent = (event: AgentEvent, signal: AbortSignal): void => {
 		redactAssistantErrorText(event);
+		// Before any listener, the transcript or agent state reads it: the event's message is the state's own object.
+		this._secretScrub.inPlace(event);
 		let queuedEvent: AgentEvent = event;
 		let pendingMessage: AgentMessage | undefined;
 		// Lifecycle events this event raises are delivered just before it, in the same queue (LifecycleEventSequencer).
@@ -13108,6 +13123,7 @@ export class AgentSession {
 		this._sessionControl = sessionControl;
 		runner.bindCore(
 			{
+				secretScrub: this._secretScrub,
 				sendMessage: (message, options) => {
 					const reportError = (err: unknown) => {
 						if (err instanceof ModelNotReadyError) {

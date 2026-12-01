@@ -1,6 +1,18 @@
 {
 	"version": 1,
 	"nodes": {
+		"senpi#7950": {
+			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/worker-secret-fill.js",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) hands the reference, the origin and the cell's signal to the session resolver and returns its answer",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) answers unavailable on a route without a resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses {\"origin\":\"https://a.example\"} without asking the resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses {\"ref\":\"test://code/1\",\"origin\":7} without asking the resolver",
+				"legacyContracts/test/secret-fill-dispatch.test.ts/__secret_fill__ dispatch (senpi#7945) refuses null without asking the resolver"
+			],
+			"reason": "senpi#7950 (fixes #7945): the JS worker installs the omowright/secret-resolver/v1 hook at init, so the first kernel imports worker-secret-fill.js, a 10-line module that defines one non-enumerable global backed by the reserved __secret_fill__ bridge call. The five contract titles are the __secret_fill__ dispatch tests: the request and the cell's signal reach the session resolver, a route without one answers unavailable, and a malformed request is refused before the resolver is asked. No prompt cell, schema or existing measurement moves.",
+			"changes": []
+		},
 		"senpi#7084": {
 			"additions": [
 				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) stops every detached cell, reports it, and does not wake the stopped session",
