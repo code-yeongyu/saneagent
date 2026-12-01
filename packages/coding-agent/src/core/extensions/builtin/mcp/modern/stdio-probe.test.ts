@@ -365,6 +365,8 @@ describe("stdio servers forced to 2026-07-28", () => {
 	it("connects a modern server whose discovery answers after the probe window", async () => {
 		vi.useFakeTimers();
 		const sent: string[] = [];
+		// The discovery reply is held here and delivered by the test once the clock is past the probe window.
+		let discovery: JSONRPCMessage | undefined;
 		const child: Transport = {
 			start: async () => {},
 			close: async () => child.onclose?.(),
@@ -380,8 +382,9 @@ describe("stdio servers forced to 2026-07-28", () => {
 								_meta: { "io.modelcontextprotocol/serverInfo": { name: "slow-forced", version: "1" } },
 							}
 						: { tools: [], nextCursor: undefined };
-				const delay = message.method === "server/discover" ? 3_000 : 0;
-				setTimeout(() => child.onmessage?.({ jsonrpc: "2.0", id: message.id, result }), delay);
+				const reply: JSONRPCMessage = { jsonrpc: "2.0", id: message.id, result };
+				if (message.method === "server/discover") discovery = reply;
+				else queueMicrotask(() => child.onmessage?.(reply));
 			},
 		};
 		const requireModern = vi.fn((reason: string) => new Error(`forced modern: ${reason}`));
@@ -390,6 +393,7 @@ describe("stdio servers forced to 2026-07-28", () => {
 		try {
 			const connected = client.connect(child);
 			await vi.advanceTimersByTimeAsync(3_000);
+			child.onmessage?.(discovery as JSONRPCMessage);
 			await connected;
 			const listed = client.listTools();
 			await vi.advanceTimersByTimeAsync(0);
