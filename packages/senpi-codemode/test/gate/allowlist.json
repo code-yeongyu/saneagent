@@ -6,6 +6,14 @@
 			"reason": "senpi#7950 (fixes #7945): the JS worker installs the omowright/secret-resolver/v1 hook at init, so the first kernel imports worker-secret-fill.js, a 10-line module that defines one non-enumerable global backed by the reserved __secret_fill__ bridge call. No prompt cell, schema or existing measurement moves.",
 			"changes": []
 		},
+		"senpi#7084": {
+			"additions": [
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) stops every detached cell, reports it, and does not wake the stopped session",
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) reports a detached cell whose kernel refuses the interrupt under failed, with the reason",
+				"legacyContracts/test/session-stop.test.ts/codemode session stop (oh-my-openagent#14390) answers nothing when no detached cell is running"
+			],
+			"reason": "senpi#7084 (oh-my-openagent#14390): codemode answers the new session_stop event by stopping every detached eval cell without queuing a completion notice. The three contract titles are the new tests that a stop ends and reports a detached cell without waking the session, that a cell whose kernel refuses the interrupt is reported under failed with the reason, and that a stop with nothing detached answers nothing."
+		},
 		"senpi#7536": {
 			"additions": [
 				"legacyContracts/test/config.test.ts/codemode settings uses statusTicker default true and reads false from the settings file",
