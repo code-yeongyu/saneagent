@@ -2,6 +2,8 @@
 export const FILLED_SECRET_MASK = "[secret]";
 /** A shorter value would blank unrelated text; the browser library masks its own reads of the filled field instead. */
 const FILLED_SECRET_MIN_LENGTH = 4;
+/** What the record carries in place of arguments the scrub could not copy. */
+export const UNCLONEABLE_ARGS_PLACEHOLDER = "[secret-scrub: uncloneable args]";
 
 /** Thrown when a graph holding a filled secret cannot be rewritten (a frozen or non-writable node): the output must not leave. */
 export class FilledSecretScrubError extends Error {
@@ -80,10 +82,19 @@ export class FilledSecretScrub {
 		return this.#pattern ? text.replace(this.#pattern, FILLED_SECRET_MASK) : text;
 	}
 
-	/** A scrubbed copy, for values the session records but does not own (a tool call's arguments): the original is untouched. */
-	masked<T>(value: T): T {
+	/**
+	 * A scrubbed copy, for values the session records but does not own (a tool call's arguments): the original is
+	 * untouched. A value that cannot be copied (it holds a function, a signal or a private-field class) is withheld
+	 * from the record as {@link UNCLONEABLE_ARGS_PLACEHOLDER}, never passed on raw.
+	 */
+	masked(value: unknown): unknown {
 		if (!this.active || typeof value !== "object" || value === null) return value;
-		const copy = structuredClone(value);
+		let copy: unknown;
+		try {
+			copy = structuredClone(value);
+		} catch {
+			return UNCLONEABLE_ARGS_PLACEHOLDER;
+		}
 		this.inPlace(copy);
 		return copy;
 	}

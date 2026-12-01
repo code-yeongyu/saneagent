@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { FILLED_SECRET_MASK, FilledSecretScrub, FilledSecretScrubError } from "../../src/core/secret-fill/scrub.ts";
+import {
+	FILLED_SECRET_MASK,
+	FilledSecretScrub,
+	FilledSecretScrubError,
+	UNCLONEABLE_ARGS_PLACEHOLDER,
+} from "../../src/core/secret-fill/scrub.ts";
 
 // senpi#7945 security contract: once a filled value joins the session scrub, no string in an output graph carries it
 // in any encoding the scrub knows, and a graph it cannot rewrite is refused rather than passed through.
@@ -79,6 +84,34 @@ describe("FilledSecretScrub (senpi#7945)", () => {
 		scrubOf(VALUE).inPlace({ content: [image, lookAlike] });
 		expect(image).toEqual({ type: "image", mimeType: "image/png", data: FORMS.base64, alt: FILLED_SECRET_MASK });
 		expect(lookAlike).toEqual({ type: "image", data: FILLED_SECRET_MASK });
+	});
+
+	it("masks a copy of arguments and leaves the caller's object untouched", () => {
+		const args = { text: VALUE };
+		expect(scrubOf(VALUE).masked(args)).toEqual({ text: FILLED_SECRET_MASK });
+		expect(args).toEqual({ text: VALUE });
+	});
+
+	it.each([
+		["a function", { text: VALUE, onDone: () => {} }],
+		[
+			"a class with private fields",
+			{
+				text: VALUE,
+				holder: new (class {
+					#held = VALUE;
+					read = () => this.#held;
+				})(),
+			},
+		],
+	])("withholds arguments holding %s as a fixed placeholder, never the raw object", (_name, args) => {
+		expect(scrubOf(VALUE).masked(args)).toBe(UNCLONEABLE_ARGS_PLACEHOLDER);
+		expect(args.text).toBe(VALUE);
+	});
+
+	it("copies an AbortSignal argument as an empty object (structuredClone does not throw on it), still masked", () => {
+		const args = { text: VALUE, signal: new AbortController().signal };
+		expect(scrubOf(VALUE).masked(args)).toEqual({ text: FILLED_SECRET_MASK, signal: {} });
 	});
 
 	it("leaves byte buffers untouched", () => {

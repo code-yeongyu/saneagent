@@ -2796,10 +2796,12 @@ export class AgentSession {
 				});
 			},
 			emit: async (event) => {
-				// Nested calls bypass _handleAgentEvent, so their events are scrubbed here. A start event's args are the
-				// calling tool's own object, which the nested tool still has to receive, so only a copy is masked.
+				// Nested calls bypass _handleAgentEvent, so their events are scrubbed here. Start and update events carry the
+				// calling tool's own args object, which the nested tool still uses, so only a copy is masked.
 				const recorded =
-					event.type === "tool_execution_start" ? { ...event, args: this._secretScrub.masked(event.args) } : event;
+					event.type === "tool_execution_start" || event.type === "tool_execution_update"
+						? { ...event, args: this._secretScrub.masked(event.args) }
+						: event;
 				this._secretScrub.inPlace(recorded);
 				await this._extensionRunner.emit(recorded);
 				this._emit(recorded);
