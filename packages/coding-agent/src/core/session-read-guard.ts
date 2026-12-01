@@ -8,14 +8,14 @@
 
 import { SessionReadNotAwaitedError } from "./session-read-errors.ts";
 
-const RECORD_FIELDS = ["type", "id", "parentId", "timestamp", "message", "messages", "thinkingLevel", "model"];
-
 const RESULT_MEMBERS: readonly PropertyKey[] = [
 	Symbol.iterator,
 	...new Set(
-		[...Object.getOwnPropertyNames(Array.prototype), ...Object.getOwnPropertyNames(Map.prototype), ...RECORD_FIELDS].filter(
-			(name) => !(name in Promise.prototype),
-		),
+		[
+			...Object.getOwnPropertyNames(Array.prototype),
+			...Object.getOwnPropertyNames(Map.prototype),
+			...["type", "id", "parentId", "timestamp", "message", "messages", "thinkingLevel", "model"],
+		].filter((name) => !(name in Promise.prototype)),
 	),
 ];
 

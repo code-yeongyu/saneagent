@@ -62,12 +62,20 @@ describe("regression #7941: a synchronous caller of an async session read gets a
 	// Public error contract: the class is exported and carries a stable code plus the read's name.
 	it.each([
 		["getBranch", "spread", () => [...(sessionManager.getBranch() as unknown as Iterable<unknown>)]],
-		["getEntries", "for-of", () => {
-			for (const entry of sessionManager.getEntries() as unknown as Iterable<unknown>) void entry;
-		}],
+		[
+			"getEntries",
+			"for-of",
+			() => {
+				for (const entry of sessionManager.getEntries() as unknown as Iterable<unknown>) void entry;
+			},
+		],
 		["getBranch", "an array method", () => (sessionManager.getBranch() as unknown as unknown[]).filter(Boolean)],
 		["getBranch", "length", () => (sessionManager.getBranch() as unknown as unknown[]).length],
-		["buildSessionContext", "a field", () => (sessionManager.buildSessionContext() as unknown as { messages: unknown }).messages],
+		[
+			"buildSessionContext",
+			"a field",
+			() => (sessionManager.buildSessionContext() as unknown as { messages: unknown }).messages,
+		],
 		["getLeafEntry", "a field", () => (sessionManager.getLeafEntry() as unknown as { type: unknown }).type],
 	])("%s read with %s throws SessionReadNotAwaitedError", (method, _shape, misuse) => {
 		let thrown: unknown;
