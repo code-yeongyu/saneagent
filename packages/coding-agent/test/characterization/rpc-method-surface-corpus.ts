@@ -85,7 +85,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	admit_external_message:
 		'{"deliveryId":"$NO","text":"X14 delivery.","deliverAs":"followUp","whenIdle":"queue"} => ok{kind,queuePosition,turnId}',
 	get_state:
-		"ok{answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,streamStartTimeoutMs,thinkingLevel,thinkingLevelSource,usageTotals}",
+		"ok{activity,answeredUiRequests,autoCompactionEnabled,contextUsage,cwd,effectivePermissionPreset,entries,fastMode,favoriteModels,followUp,followUpMode,holds,isBashRunning,isCompacting,isStreaming,lifecycle,messageCount,model,ordered,pause,paused,pausedHeldInputCount,pausedNoticeCount,pendingDialogs,pendingMessageCount,pendingModelSwitch,pendingQuestions,permissionPreset,permissionPresetSource,permissionPresetStatus,projectTrusted,retryAttempt,runPaused,scopedModels,sessionFile,sessionId,sessionModelThinkingLevels,steering,steeringMode,streamStartTimeoutMs,thinkingLevel,thinkingLevelSource,usageTotals}",
 	get_snapshot: '{"tail":0} => ok{entries,history_truncated,markerId,next_before,state}',
 	request_self_settle: "ok{epoch,humanInputRevision,reason,recorded}",
 	get_effect_status: '{"effectId":"$NO"} => ok{found,searched}',
@@ -166,6 +166,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	read_extension_state:
 		'{"name":"x14-none"} => no:unknown_observable_request:No extension answers x14-none as an observable read',
 	"eval_cells.list": "ok:object",
+	list_background: "ok{items}",
 	"eval_cells.peek": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	"eval_cells.stop": '{"cellId":"$NO"} => no:eval_cell_not_found:Unknown detached eval cell "<uuid>"',
 	get_auth_providers: "ok{providers}",

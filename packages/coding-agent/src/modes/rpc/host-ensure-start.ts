@@ -113,6 +113,7 @@ export async function startHost(
 			attempt: nonce,
 			coordinated: "reportsStartup" in launch && launch.reportsStartup === true,
 			...(testOptions?.readinessTimeoutMs ? { decisionBudgetMs: testOptions.readinessTimeoutMs } : {}),
+			...(options.onStartupMark === undefined ? {} : { onMark: options.onStartupMark }),
 		});
 		// The fillers are decided by the stdio, and the hand-off in the environment names them: stdio first.
 		const base: ("ignore" | "pipe" | number)[] = options.presenterBootstrap
