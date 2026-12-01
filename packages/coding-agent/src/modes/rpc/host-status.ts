@@ -53,7 +53,7 @@ export interface HostSessionCounts {
 	readonly foreign_retained: number;
 }
 
-export type { HostGenerationRow } from "./host-generations.ts";
+export type { HostChildRow, HostGenerationRow } from "./host-generations.ts";
 
 /** A generation row as `host status` reports it: plus the cgroup and unit its supervisor runs in (senpi#7099). */
 export interface HostGenerationStatusRow extends HostGenerationRow {

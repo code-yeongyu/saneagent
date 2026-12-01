@@ -183,6 +183,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			"current",
 			"engineVersion",
 			"generation",
+			"host",
 			"host_footprint_mb",
 			"host_rss_mb",
 			"instanceId",

@@ -2102,7 +2102,9 @@ Three guards decide whether a handoff is attempted at all, and all of them fail 
   successor's engine (this process's build, or the requester's `target_engine` in an idle handover) with the
   host's advertised `engineOrdinal` by `compareEngineOrdinal` (`[y, m, d, n]`, then the build epoch when both
   sides carry one; equal builds and builds uncomparable only for a missing epoch are not older; version strings
-  are never compared) and refuses `{ action: "refuse", reason: "older_engine", upgradeable: false }` before
+  are never compared). An omo dev build, whose version has the prerelease part `omob` (`0.0.0-omob.<omo>.<senpi>`),
+  names no release position: a pair with one is ordered by the build epoch alone when both sides carry one
+  (senpi#7428). It refuses `{ action: "refuse", reason: "older_engine", upgradeable: false }` before
   spawning anything when the successor is strictly older, or when either ordinal is not senpi CalVer and the
   successor therefore cannot be proven not older (senpi#7040); `detail` names both engines. An `ensure` with the
   upgrade policy keeps such a host and writes one `engine order uncomparable` line to stderr. `allowDowngrade` (`host handoff --allow-downgrade`)
@@ -2252,8 +2254,11 @@ owns the operation:
    `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
    `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
 3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
-   judgement a drain parks by. A retained session with no work is idle. The wait has no deadline; a long turn
-   delays the handover and is never aborted for it;
+   judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
+   never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
+   then abandons the operation as `handover_blocked` with a `reason` starting `idle_wait_expired:`, keeps
+   serving and admits work again, so work that never stops cannot keep it refusing everything. A new
+   `host handoff --when idle` may then be asked for;
 4. it hands the socket over through the generation handoff above, launched from the CLI's runtime with the
    CLI's daemon environment, and drains. The successor is told the target id and exits before it listens when
    its own runtime digests to another one (its files changed since the request). A successor that never
@@ -2291,6 +2296,8 @@ directory can never read each other's state:
       host.pid                                 { pid, processStartTime, instance_id, generation,
                                                  engineVersion, engineOrdinal, launchProfileId,
                                                  socket, writer }
+      host-child.pid                           { pid, processStartTime, osStart } - the host CHILD the
+                                                 supervisor spawned, from its own spawn handle
       settings.json  scratch/
     reservations/                              cross-generation session-path claims
 ```
@@ -2346,7 +2353,7 @@ for an interactive terminal's control endpoint; the first writer's kind stands l
 record written before `registry_version`/`endpoint_kind` existed (`{ layout, socket, created_at }`) reads as
 `rpc_host` and is never rewritten to add them. Under the lock the ensure does replace a file that does not name a
 socket hashing to this directory (torn by a crash of an older build, or foreign): left alone, such a file would
-leave the endpoint listed as `socket: null` and kept by `gc` as `unknown_identity` forever. It is the one file a generation's release
+leave the endpoint listed as `socket: null` and kept by `gc` as `unknown_identity` until the horizon below. It is the one file a generation's release
 leaves behind: a supervisor that exits (idle, drained, or after its host child crashed) removes the pointer,
 `settings.json` and its generation directory, and without `endpoint.json` such an endpoint could not even be
 enumerated. A generation that exits because another entry TOOK its public socket removes only its own
@@ -2480,13 +2487,36 @@ which prints the bare socket path).
   `RssAnon` on Linux): unlike RSS it keeps counting compressed and swapped pages, so a host whose RSS reads
   1.3 GB can hold 14 GB, and it is the number to watch when a host grows. All are `null` where the platform does not publish them
   (`open_fds` is `/proc`-only). `generations` lists every ALIVE generation of
-  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit }`, newest
-  ordinal last: `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
+  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit, host? }`, newest
+  ordinal last: `pid` is the generation's SUPERVISOR; `host` is its engine host child (see "Generation host child"
+  below); `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
   and kernel memory footprint of its supervisor and host processes. An unavailable measurement is `null`. `unit` names
   the cgroup and unit its supervisor runs in (`{ cgroup, name, own }`, `null` off Linux or for an ended generation), and `sessions` counts the session files it
   still claims in `reservations/` - the one occupancy number that is observable for a generation which no
   longer answers on the socket. Records of generations that ended are pruned by the read itself, so a status
   never lists a dead pid.
+
+  **Generation host child (`host`).** A generation row carries `host: { pid, osStart }` naming the engine host
+  child its supervisor spawned: the process sessions and extensions run in, and the one that connects out. `pid` is
+  a number and `osStart` a string, the process's start on the OS's own clock: on Linux field 22 of
+  `/proc/<pid>/stat` (start time in clock ticks since boot) as a decimal string; on macOS the output of
+  `ps -o lstart= -p <pid>` under `LC_ALL=C LANG=C TZ=UTC` with runs of whitespace collapsed to one space (for
+  example `"Tue Dec 1 09:30:12 2026"`). The supervisor records it in its own generation directory
+  (`generations/<instanceId>/host-child.pid`, written by rename) from its OWN spawn handle, right after the spawn,
+  while the pid can only name that child; no process is ever matched by its argv or name. The status read re-reads
+  the OS and reports `host` only while that pid is alive, not an exited (zombie) process, still the child of the
+  row's supervisor `pid`, and its current `osStart` equals the recorded one. A reused pid, a child that exited or
+  was reparented, a record without `osStart`, and Windows (no comparable start clock) all omit the field; a
+  generation never respawns its child, so a replaced child is a new generation with its own row. Only that one
+  process is ever listed: the tools, kernels, terminals, servers and any other process the host child spawns never
+  appear as any row's `host`, whatever their argv looks like. The field is additive and its presence is the version
+  signal: no capability advertises it, and an engine that predates it simply never sets it. `status --all` rows
+  carry the same field.
+
+  Consumer rule: a caller that must decide which process is the engine (to give it authority at a gateway, for
+  example) records a `(pid, osStart)` only when it equals the `host` of a generation whose supervisor (`pid`) the
+  caller itself spawned, and it compares a peer it later sees against that pair on the same OS clock. Anything that
+  merely looks like an engine by argv is not one. An engine whose rows carry no `host` field needs another proof.
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
@@ -2603,8 +2633,17 @@ which prints the bare socket path).
   its directory is collected by a later gc. The stop itself re-reads the host with 2 s budgets and is refused
   unless both reads answer and report no session, so a host that went silent after it was judged is not stopped.
   `senpi host status --all` marks such a host `stale_old_engine: true`.
-  An `unknown_identity` directory is never removed by gc; remove it by hand only after checking that no pid in
-  its `generations/*/host.pid` or `reservations/*.json` is running and that no process holds files under it.
+  An `unknown_identity` directory is never removed for being unknown (senpi#7564). It is removed, and listed under
+  `removed` as `{ socket: null, dir, reason: "identity_unknown_expired" }`, only when ALL of these hold: nothing in it
+  names a socket (an `endpoint.json` or `settings.json` anywhere makes it no husk); every entry in its tree, the
+  directory included, is older than 14 days, the crash-report window; and every process record in it (each `*.pid`,
+  `owner.json`, and every `reservations/*.json` claim) names a process that is not running, where a record that
+  cannot be read counts as running. Otherwise it stays `unknown_identity`. With no lock to take, gc renames the
+  directory to `.reap-<name>-<pid>`, which no reader lists, reads the evidence again there, and deletes it only
+  then; a tree that no longer qualifies is renamed back. A `.reap-*` tree whose reaper died is deleted on the same
+  evidence, or renamed back. The budgeted pass applies the same rule. No writer but the identity writer creates an
+  endpoint directory: a session-path claim, a generation directory or its scratch against a collected endpoint
+  fails and is reported instead of leaving such a directory behind.
   An ensure that raced a gc simply re-creates `endpoint.json` under the lock after gc released it.
   The library call `gcHostEndpoints(agentDir, { kinds: ["tui"] })` narrows a run to endpoints of those
   `endpoint_kind`s (a terminal reaping dead `tui` endpoints at its own startup): every other endpoint, and
@@ -3592,6 +3631,8 @@ The answer is always `success: true` with `data.outcome`: `unloaded` (with `sess
 | `children_live` | child tasks still working, or worker sessions here whose `context` names this session as parent or root | `children: "detach"` leaves them running |
 | `attached` | other clients hold the session (none of the caller's own holds count) | `force: true`; they receive the park |
 | `host_draining`, `session_closing`, `unsupported` | the host is draining, the session is already closing, or it has no file / a worker isolate owns it | none |
+
+An `unloaded` answer to `children: "detach"` also carries `detached`: the ids of the child session rows on this host (in any lifecycle state) that name this session as parent or root, read in the step that claims the close, so it names exactly the children the unload left running; `[]` when there were none. Without `children: "detach"` the answer has no `detached` key, so "asked, none" and "not asked" stay distinct. With `effectId` the effect receipt and a same-id replay carry the same `detached`.
 
 With `effectId` the unload is a ledger effect (`kind: "unload"`): `done` with `disposition: "unloaded"`, or `failed` with `outcome.kind: "refused"` and the same reason; a same-id retry replays (a refusal with its `pending.deliveries`). Capability: `unload_session`; `deliveries` and `pending.deliveries`: `unload_refuse_deliveries`. CLI: `senpi host session unload <ref> [--interrupt] [--force] [--clear-queue] [--children detach]` (exit 3 on a refusal).
 
@@ -6824,7 +6865,7 @@ Response:
 - With capability `external_admission_position`, a `held`, `queued` or `already_admitted` receipt includes `queuePosition`: the one-based index of **this ID** among the receiver's distinct pending admissions at reply time. Held deliveries count first, in admission order, and keep their place across a host restart; then come the queued ones. A replay of an ID no longer pending reports `null`. A receipt for a pending delivery behind a session hold also carries the same bounded `hold` projection as `session_row_hold`. Its `queueDepth` is a total, not a position. Without the capability the position is unknown: consumers must not substitute 1 or the length of another queue.
 - `expectedTurnId` is `get_state.currentTurnId` (a string). A steer whose `expectedTurnId` is not the current turn, or a mid-turn steer that names none, answers `kind: "turn_conflict"` and admits nothing. The reply's `turnId` is the session's turn at admission, in the same form.
 - `chainCount` is a thread call's hop count, checked against `threads.chainCountLimit` before anything is admitted (refused with `chain_count_limit` / `invalid_chain_count`, as on `prompt`/`steer`/`follow_up`); the admitted hop is written as `details.chain_count`.
-- `kind` is the same outcome `wake` reports (`held_draft`: retry; nothing was queued). `held` (senpi#6490): the session is idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run hold); the delivery is kept as a held notice and starts once that hold is released, and `holds` lists the hold kinds, for example `{ "kind": "held", "turnId": "0", "holds": ["session_hold"] }`. An `unattended` hold alone is released by the delivery, which answers `started`. `held` with `engineTurnCap` instead of `holds` (senpi#7138): the engine-turn cap stops the turn the delivery would start, for example `{ "kind": "held", "turnId": "8", "engineTurnCap": { "reason": "cap-per-resume-window", "count": 8 } }`; the delivery is recorded without a turn and is answered by the turn a person's message or `resume_session` starts (`get_state.engineTurnCap` shows the cap until then). A caller that predates `held` must treat it as neither success nor a refusal to retry: the delivery is admitted and waits on that device for its person. The ledger keys a local connection's `deliveryId` as `rpc:local/<deliveryId>` and a remote device's as `device:<deviceId>/<deliveryId>`, so RPC ids never collide with in-process deliveries or with another device's. An id the runtime already holds, or that the transcript already holds an entry for (after a restart too), answers `already_admitted`. A delivery held while paused counts as such an entry, so its resend after a restart answers `already_admitted` and is not held twice (senpi#7588). A paused session holds at most 64 distinct peer deliveries (`MAX_HELD_PEER_DELIVERIES`); past that a new `deliveryId` is refused with `held_deliveries_full`, nothing is written and the delivery stays with its sender until the session is resumed. When an unattended session resumes, consecutive held deliveries from one sender under one origin reach the model as one turn, in admission order. A delivery from another sender, or admitted under another turn origin (for example a remote device's delegated connection beside a local one), keeps its own turn: one turn carries one origin, and folding a delegated delivery into another turn would run it under that turn's approval-mode rule instead of its own.
+- `kind` is the same outcome `wake` reports (`held_draft`: retry; nothing was queued). `held` (senpi#6490): the session is idle under a hold a peer cannot release (a person's Stop, an interrupted run, a parent's run hold); the delivery is kept as a held notice and starts once that hold is released, and `holds` lists the hold kinds, for example `{ "kind": "held", "turnId": "0", "holds": ["session_hold"] }`. An `unattended` hold alone is released by the delivery, which answers `started`. `held` with `engineTurnCap` instead of `holds` (senpi#7138): the engine-turn cap stops the turn the delivery would start, for example `{ "kind": "held", "turnId": "8", "engineTurnCap": { "reason": "cap-per-resume-window", "count": 8 } }`; the delivery is recorded without a turn and is answered by the turn a person's message or `resume_session` starts (`get_state.engineTurnCap` shows the cap until then). A caller that predates `held` must treat it as neither success nor a refusal to retry: the delivery is admitted and waits on that device for its person. The ledger keys a local connection's `deliveryId` as `rpc:local/<deliveryId>` and a remote device's as `device:<deviceId>/<deliveryId>`, so RPC ids never collide with in-process deliveries or with another device's. An id the runtime already holds, or that the transcript already holds an entry for (after a restart too), answers `already_admitted`. A delivery held while paused counts as such an entry, so its resend after a restart answers `already_admitted` and is not held twice (senpi#7588). That id space is shared with a prompt's `clientMessageId` across every connection (senpi#7479): the same message under an admitted id answers `already_admitted`, a different one `{ "kind": "id_conflict", "deliveryId" }`. In the process that admitted the id, `already_admitted` carries the turn id; after a reopen, a duplicate of a written delivery is known from the transcript only and answers without `turnId`. A delivery the engine took out unwritten (a `clear_queue`, an interrupt) is no longer held, and its redelivery is admitted fresh. A paused session holds at most 64 distinct peer deliveries (`MAX_HELD_PEER_DELIVERIES`); past that a new `deliveryId` is refused with `held_deliveries_full`, nothing is written and the delivery stays with its sender until the session is resumed. When an unattended session resumes, consecutive held deliveries from one sender under one origin reach the model as one turn, in admission order. A delivery from another sender, or admitted under another turn origin (for example a remote device's delegated connection beside a local one), keeps its own turn: one turn carries one origin, and folding a delegated delivery into another turn would run it under that turn's approval-mode rule instead of its own.
 - On a connection that speaks for a remote device (a delegated connection, or one whose `set_client_info` declared `remoteOrigin`), the engine stamps that device as `details.remote_origin` and writes `text` unchanged, so the model reads exactly what a delivery on a local connection carries and no device (senpi#6250). It keeps `text` as `details.display_text` when no `displayText` is given, and refuses a `command_line` sender (`sender_not_allowed`). A delegated connection that names no remote device is refused (`delegated_origin_unknown`), never admitted as a local delivery. A record that names `remote_origin` is refused on every connection. The turn that consumes the delivery takes the connection's origin, so a remote device's follow-up runs under the delegated approval-mode rule even inside a local turn.
 - A session that already holds 64 peer deliveries while paused refuses a new one with `errorCode: "held_deliveries_full"` and writes nothing: the delivery stays with its sender. An id the session already holds still answers `already_admitted`.
 - Once `release_session` has closed the session's admission, the record answers `success: false` with the release's message: the delivery stays with its sender.
@@ -6874,7 +6915,7 @@ Every other command that takes a durable id works on a session the host still ha
 {"unknown":true}
 ```
 
-`open` says an engine of this host holds that session now, so a client knows whether its next step is an `open_session` or an attach. `ambiguous` is the answer when two session files carry one durable id (a caller-minted id reused while the first was parked); it names neither, and the client picks by another means. `unknown` is the answer when no session file of this host carries it.
+`open` says an engine of this host holds that session now, so a client knows whether its next step is an `open_session` or an attach. `ambiguous` is the answer when two session files carry one durable id (a caller-minted id reused while the first was parked); it names neither, and the client picks by another means. `unknown` is the answer when no session file in the folders below carries it: a session `move_session` landed in a caller-chosen `sessionDir` outside `<agentDir>/sessions/` is not searched, so its id can answer `unknown` although its file is on this host (senpi#6973). `senpi host session <ref>` resolves a durable id with this same lookup, so the CLI and `find_session` find the same files.
 
 The command is a read: it opens, claims, unloads, seals and rewrites nothing, and touches no move record. It reads only this host's own session folder (`<agentDir>/sessions/<folder>/` and files directly in `<agentDir>/sessions/`), never a path from the request, which carries the durable id alone. Of each session file only the first line, its header, is read.
 

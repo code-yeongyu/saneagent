@@ -17,7 +17,9 @@
 // wall); below MIN_PARALLELISM_FOR_SECOND_LANE the oversubscription turns into
 // test timeouts, so the run stays fully sequential there, exactly as without the
 // flag. RUN_WORKSPACES_PARALLELISM overrides the detected count, for containers
-// whose CPU quota `availableParallelism()` does not see.
+// whose CPU quota `availableParallelism()` does not see. Under a heavy-run worker
+// budget (heavy-run-workers.mjs) the two lanes split the budget, so a budget
+// below two leaves no room for a second lane.
 
 import { availableParallelism } from "node:os";
 import { basename } from "node:path";
@@ -38,8 +40,38 @@ export function detectParallelism(env = process.env, detect = availableParalleli
 	return detect();
 }
 
-export function secondLaneFits(parallelism) {
-	return parallelism >= MIN_PARALLELISM_FOR_SECOND_LANE;
+export function secondLaneFits(parallelism, budget) {
+	return parallelism >= MIN_PARALLELISM_FOR_SECOND_LANE && (budget === undefined || budget >= 2);
+}
+
+/**
+ * Runs `<pm> run <script>` in every selected workspace at once. Each line of
+ * output carries the workspace's directory name (`[ai]`, `[coding-agent]`) so
+ * interleaved lanes stay attributable, one shared handler set forwards
+ * termination signals to every lane, and the signal is re-raised only after
+ * every lane has closed. Results keep the selection order.
+ */
+export async function runInParallel(pm, pmArgs, workspaces, { env, label }) {
+	const fanout = createSignalFanout();
+	try {
+		for (const workspace of workspaces) {
+			console.log(`[${label}] > ${workspace.relativePath} (${workspace.name}): ${pm.cmd} ${pmArgs.join(" ")}`);
+		}
+		return await Promise.all(
+			workspaces.map((workspace) =>
+				spawnPackageManager(pm, pmArgs, {
+					cwd: workspace.directory,
+					env,
+					label,
+					prefix: basename(workspace.directory),
+					fanout,
+				}),
+			),
+		);
+	} finally {
+		const forwarded = await fanout.release();
+		if (forwarded) process.kill(process.pid, forwarded);
+	}
 }
 
 /**

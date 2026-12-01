@@ -111,10 +111,20 @@ async function readChildStartTime(pid: number, timeoutMs: number): Promise<strin
  * record is (`host-ensure-start.ts`): a bounded wait of 1 s probes, then one unhurried read. A single
  * 1 s CIM probe fired right after spawn came back empty on every Windows generation (#3658). An identity
  * read after the child exited is never recorded: its pid may already name an unrelated process.
+ *
+ * `osStart` is the child's start on the OS's own clock (`observeProcess` in host-child-identity.ts), read from the
+ * supervisor's own spawn handle while the pid is proven to be this child, `null` when that cannot be proven; it is what
+ * `host status` reports as the generation's `host` after re-reading it live.
  */
-export async function recordChildPid(file: string, pid: number, running: () => boolean): Promise<void> {
+export async function recordChildPid(
+	file: string,
+	pid: number,
+	running: () => boolean,
+	readOsStart: () => Promise<string | undefined>,
+): Promise<void> {
 	try {
-		await writeJsonAtomic(file, { pid, processStartTime: null });
+		const osStart = (await readOsStart().catch(() => undefined)) ?? null;
+		await writeJsonAtomic(file, { pid, processStartTime: null, osStart });
 		const processStartTime =
 			(await waitForStartTime(pid, CHILD_START_TIME_WAIT_MS, (p) => readChildStartTime(p, 1_000)).catch(
 				() => undefined,
@@ -124,7 +134,7 @@ export async function recordChildPid(file: string, pid: number, running: () => b
 			return;
 		}
 		if (!running()) return;
-		await writeJsonAtomic(file, { pid, processStartTime });
+		await writeJsonAtomic(file, { pid, processStartTime, osStart });
 	} catch (cause) {
 		supervisorLog(`could not record the host child pid: ${errorMessage(cause)}`);
 	}
