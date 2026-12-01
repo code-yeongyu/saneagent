@@ -8,7 +8,7 @@ import { CompactAdmissionError } from "./compact-admission-error.ts";
 import { runAdmissionProducer } from "./compact-admission-producer.ts";
 
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
-import { parkedOpenCommand } from "./host-handover-parked-open.ts";
+import { takeDormantHandle } from "./session-dormant-handles.ts";
 
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 
@@ -70,29 +70,6 @@ function openPhysicalWithBarrier(
 	// abandonment), so the late response itself owns nothing to release here.
 	const opened = signal === undefined ? start() : runAdmissionProducer(signal, start, async () => {});
 	return opened.finally(releaseBarrier);
-}
-
-/**
- * The successor's reopen of a handoff-parked session: the same open as an `open_session`, with no
- * requesting connection and nothing to reply to (senpi#3368). Resolves `undefined` on success and
- * the failure response otherwise, exactly as an open does. A session that was live when its host ended
- * continues as that host left it (senpi#7020); any other park reopens unattended, holding automatic turns. A `wake`
- * is a client asking for the session (senpi#7609): it opens attended and never as a continuation.
- */
-export function reopenParked(
-	host: RouterContext,
-	entry: HandoverParkedEntry,
-	wake = false,
-): Promise<RpcResponse | undefined> {
-	const command = parkedOpenCommand(entry);
-	const continued = entry.live === true && !wake;
-	return open(host, continued || wake ? command : { ...command, attended: false }, undefined, {
-		reply: false,
-		defaults: false,
-		contextOverlay: entry.contextOverlay,
-		unattached: true,
-		...(continued ? { continued: true } : {}),
-	});
 }
 
 export async function open(
@@ -163,7 +140,7 @@ export async function open(
 			ancestry ? { ...profile, spawnedBy: ancestry } : profile,
 			// Host lifecycle policy, deliberately outside the immutable launch profile.
 			{
-				routedHandle: host.routes.handleFor(command.sessionPath),
+				routedHandle: host.routes.handleFor(command.sessionPath) ?? takeDormantHandle(host, command.sessionPath),
 				retainOnDisconnect: command.retain_on_disconnect === true,
 				attachOnly: command.expectedHostInstance !== undefined,
 				...(options?.park ? { speculative: true } : {}),

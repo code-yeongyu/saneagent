@@ -180,6 +180,9 @@ function askAgain(socket: Socket, id: string, timeoutMs: number): Promise<number
 	});
 }
 
+/** A dormant row (senpi#7609) is a parked session the host does not hold: it never keeps a host from stopping. */
 function sessionCountOf(reply: unknown): number | undefined {
-	return isRecord(reply) && Array.isArray(reply.sessions) ? reply.sessions.length : undefined;
+	return isRecord(reply) && Array.isArray(reply.sessions)
+		? reply.sessions.filter((row: unknown) => !isRecord(row) || row.dormant !== true).length
+		: undefined;
 }
