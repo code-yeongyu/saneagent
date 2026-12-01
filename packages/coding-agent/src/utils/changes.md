@@ -1,5 +1,23 @@
 # changes
 
+## 2026-11-30 - The agent shell env withholds engine-only names (senpi#7901)
+
+### What changed
+
+- `packages/coding-agent/src/utils/shell.ts`: `getUserShellEnv()` (the base of `getShellEnv()`) spreads `agentChildEnvironmentOf(process.env)` instead of `childEnvironmentOf(process.env)`, so the bash tool, the PTY bash tool and its monitors, and user `!` commands never carry an engine-only name or the list variable.
+
+### Why
+
+- Model-run commands could read variables meant for the engine's extensions only.
+
+### Why an extension could not handle it
+
+- The shell environment is built here, in core, for every shell child.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/utils/shell.ts` (the import block and the `getUserShellEnv` spread).
+
 ## 2026-11-30 - bundled bun shims are owner-only inside the agent dir
 
 ### What changed

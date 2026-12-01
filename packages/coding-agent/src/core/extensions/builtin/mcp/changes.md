@@ -1,3 +1,105 @@
+## 2026-11-30 - MCP config and command parity with pi: per-entry validation, pi keys, project overrides, shell CLI, resource templates (senpi#7858)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-entries.ts` (new): one file is parsed entry by entry. Unknown keys and settings are ignored with a diagnostic; a wrongly typed known field, a missing endpoint, a whole `!` value in `env`/`headers`, `type: "sse"`, a non-loopback `oauth.callbackUrl` and a literal project `oauth.clientSecret` make only that entry `invalid` (X-7); only a non-object file, `settings` or `mcpServers` throws. A project or Claude-import entry without `command`, `url` and `type` is an override of `enabled`, `exposure`, `directTools`, `includeTools`, `excludeTools`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config.ts`: loads through `parseMcpConfigFile`; applies override entries onto the server defined above them (source and credentials stay the base entry's, `overridePath` records the override file); an override with other fields or no base is ignored with a diagnostic.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts`: `description` and `oauth.clientName` fields; `overridePath` on `ResolvedMcpServer`; exported key sets, `MCP_OVERRIDE_KEYS`, `validateServer` and `getSettingValidationError`; the whole-file `validateConfig` is removed.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-normalize.ts`: `applyPiServerAliases` maps pi's `timeout` (seconds), `type: "streamable-http"`, `oauth.scope`, `exposure: "deferred"`, and drops `exposure: "codemode" | "hidden"`, `toolExposure` and `auth: { provider }` with a diagnostic.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-interpolation.ts`: refuses only a whole `env.*`/`headers.*` value starting with `!`; `$(` and `!` elsewhere are literal text. Nothing is executed.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-edit.ts`: one write path for `/mcp add` and `senpi mcp add`: the entry is checked with the single-server validator, an existing name is refused, unknown keys are kept, the write is atomic.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/cli.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/cli-args.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/cli-list.ts` (new): `senpi mcp add|remove|list|login|logout` with pi's flags and exit codes; `--oauth-client-secret` is refused in favour of `--oauth-client-secret-env`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/commands.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/auth/commands-auth-dispatch.ts`: `/mcp login` runs the `/mcp auth` flow.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/context.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/auth/oauth-provider.ts`: `oauth.clientName` is sent as `client_name` on dynamic registration.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/resources.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/resource-templates.ts` (new), `packages/coding-agent/src/core/extensions/builtin/mcp/expose/session.ts`: `mcp_list_resource_templates` is registered when a connected server lists templates; `mcp_list_resources` only when one lists resources.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/pagination.ts`: list pages read `resourceTemplates`; the catalog's template list was always empty.
+- Amends the CONFIG rule in this directory's `AGENTS.md`: values starting with `!` or containing `$(` no longer throw for the whole file.
+
+### Why
+
+- A config copied from pi, Claude Code or Cursor with one foreign key disabled every server in the file; pi validates entry by entry.
+- pi's documented keys, project overrides, `/mcp login` and the `pi mcp` shell commands did not work in senpi.
+- A literal `$(` argument was refused although nothing is ever executed; a pi `!command` header would have been sent as text.
+- The model could not discover templated resources.
+
+### Why an extension could not handle it
+
+- Config loading, the `/mcp` command, the OAuth client and the resource tools are internals of this builtin.
+
+### Expected merge conflict zones
+
+- MEDIUM: `config.ts` (`loadMcpConfig`, `addTrustedServers`) and `config-schema.ts` (`ServerSchema`, `OAuthSchema`, `ResolvedMcpServer`).
+- LOW: `resources.ts` `createMcpResourceTools`, `expose/pagination.ts` `getPageItems`, `commands.ts` subcommand list.
+
+## 2026-11-30 - MCP era selection, remembered era, real client identity and invalid config entries (senpi#7857)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-schema.ts`: servers accept `protocol: "auto" | "legacy" | "2026-07-28"` and `type: "sse"`; `ResolvedMcpServer.state` gains `"invalid"` with a `problem` (X-7); `MCP_SSE_UNSUPPORTED_PROBLEM`; extension declarations of type `sse` are refused.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config.ts`: an entry that can never connect is kept as `invalid`, never spawned, and adds one diagnostic line; the rest of the file loads. Invalid: `type: "sse"`, an `oauth.callbackUrl` that is not an `http` URI on `localhost`, `127.0.0.1` or `[::1]`, an `oauth.authServerMetadataUrl` that is neither `https` nor `http` on a loopback host, and a literal `oauth.clientSecret` in a project or imported Claude config (checked on the entry before `${VAR}` interpolation).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-normalize.ts`: never yields `type: "sse"` for a normalized server.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/auth-start-listener.ts`: `isLoopbackHost` and `isLoopbackCallbackUrl` are the one loopback check shared by the loader, the listener and discovery.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/auth/discovery.ts`: `trustedMetadataUrl` is exported for the loader and uses the shared loopback host check instead of its own copy.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/service-types.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/service-snapshot.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/status.ts`: the server snapshot carries `problem`, and `/mcp` status prints it.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/manager.ts`, `packages/coding-agent/src/core/extensions/builtin/mcp/commands.ts`: an invalid entry offers no enable action, and `/mcp enable` on it reports the problem.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/era-memory.ts` (new): `McpEraMemory`, the era remembered by one connection owner, `selectEraMode`, and `trackLegacyInitialize` (remember legacy on a successful `initialize`, forget it when `initialize` is refused with method-not-found, an error naming supported versions, or HTTP 404/405).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/connection.ts`: `ServerConnection` owns the era memory across `renew()`; it is never persisted.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/transport.ts`: passes the protocol setting and the owner's era memory to the dispatcher.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/dispatch.ts`: `legacy` sends no `server/discover`; `2026-07-28` and a remembered modern era fail the connect instead of falling back to `initialize`; a remembered legacy era skips the probe; `clientInfo` comes from the application.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/stdio-probe.ts`: a child that was silent on the probe and does not answer `initialize` within min(5 s, half the remaining connect budget) is restarted once and initialized without a probe; probe timers go through `safeTimer`; modern-only connects refuse a legacy reply.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/client.ts`: `mcpClientInfo()` (application name, title and package version); `createMcpRequestClient` takes one options object.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/transport-sdk.ts`: the legacy client uses the same `clientInfo`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/wire.ts`: `ModernClientInfo` gains an optional `title`.
+- Amends the 2026-10-14 senpi#3304 record: its "No era cache" line no longer holds. The connection owner (`ServerConnection`, scoped to one config and credential identity) now remembers the era across reconnects and re-probes when the server stops matching it; nothing is written to disk.
+
+### Why
+
+- The 2026-07-28 spec asks clients to cache the era and re-probe only when it fails (`basic/versioning.mdx`); every reconnect paid a probe, and a stdio server that went silent for good after an unknown request hung the connect until its timeout.
+- Users had no way to pin a revision; pi offers the same setting.
+- Servers saw every senpi as `senpi-mcp-client` `0.0.0`.
+- One `type: "sse"` entry, or one bad OAuth setting, failed the whole config file or failed only when sign-in started; a project file must not carry a client secret.
+
+### Why an extension could not handle it
+
+- Era negotiation, config loading and the `/mcp` status are internals of this builtin.
+
+### Expected merge conflict zones
+
+- MEDIUM: `modern/dispatch.ts` and `modern/stdio-probe.ts` (other MCP conformance batches edit the same functions).
+- LOW: `config-schema.ts` server schema and `ResolvedMcpServer`; `config.ts` `addTrustedServers`.
+
+## 2026-11-30 - MCP transport robustness: timeouts, stdio shutdown, stream reconnect, busy probes, HTTP retries (senpi#7856)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/config-normalize.ts`: the default `requestTimeoutMs` is 60,000 (was 30,000).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/call.ts`: tool calls reset their timeout on each progress notification and end after at most ten times `requestTimeoutMs`; the call runs inside `trackMcpRequest`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/tool-client.ts`: a legacy tool call enforces its total timeout on its own clock (the SDK checks it only when progress arrives).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/transport.ts`: `shutdownMcpTransport(connection, { mode })` collects the process tree, closes stdin, waits up to 2 s for the server to exit, then SIGTERM and 2 s, then SIGKILL and 0.5 s, signalling only what survives; `mode: "exit"` keeps the old 0.1 / 0.4 / 0.5 s stages.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/process-tree.ts`: `reapProcessTree` takes injectable `ProcessTreeDeps`, ends the tree with `taskkill /pid <pid> /T /F` on Windows (falling back to the root, logged), accepts `knownPids` collected before the root exited, and refuses pid 1 and non-positive pids before any discovery on every platform.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/connection.ts`, `host-registry.ts`, `service-connection.ts`, `service.ts`: `dispose(mode)` carries the shutdown mode; `service.dispose("quit")` selects `exit`. An HTTP connection whose SDK transport gives up reopening the notification stream is marked degraded with a retriable `ConnectError(phase: "stream")`.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/transport-sdk.ts`: the legacy HTTP transport gets `reconnectionOptions` (5 retries, 1 s to 30 s backoff) and the retrying fetch, wrapped around the challenge-aware fetch so a resent attempt is authorized again.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/sdk.lazy.ts`: `isMcpSdkReconnectExhausted` recognizes the SDK's exhausted-reconnect error.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/http-retry.ts` (new): `retryingMcpFetch` retries an MCP POST at most twice (about 0.25 s and 1 s, or a `Retry-After` of at most 10 s) only where the request provably did not run: connect-level errors and 408/429/503 for every method except continuations; 500/502/504 and resets only for read-only methods.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/http-fetch.ts`: the raw modern POST goes through the same retrying fetch, inside the 401/403 challenge handling, so a challenge is never retried as a transient failure.
+- `packages/coding-agent/src/core/extensions/builtin/mcp/health.ts`: the legacy pre-call probe is skipped while a request is on the wire, a successful request refreshes the staleness clock, and a probe that times out on an open transport is inconclusive (no degrade, no renew).
+- `packages/coding-agent/src/core/extensions/builtin/mcp/errors.ts`: `isMcpRequestTimeout` tells the SDK's local timeout (-32001 with a deadline in `data`) from a server's "Session not found" (-32001); a timeout is neither a session expiry nor a failed send, and 502 is no longer a retriable failed send.
+
+### Why
+
+- MCP conformance audit batch E (D-29..D-34) and its SPEC rulings: long tools that report progress failed after 30 s; stdio servers were signalled 100 ms after stdin closed and descendants of wrappers survived on Windows; the notification stream was abandoned after two failed reconnects; a busy or slow server lost its running call to a 2 s ping; transient gateway failures were not retried.
+- A legacy tool call that timed out was classified as an expired session, so senpi reconnected and sent the non-idempotent `tools/call` a second time.
+- `reapProcessTree` on pid 1 walked init's process tree and signalled it.
+
+### Why an extension could not handle it
+
+- These are the builtin MCP client's own transport, health and shutdown paths.
+
+### Expected merge conflict zones
+
+- MEDIUM: `health.ts` (`ensureMcpToolCallConnection`, `pingOrRenew`) beside batch D's liveness probe; `transport-sdk.ts` `materializeHttp` beside batch C's auth wiring; `tool-client.ts` beside batch H's legacy -32042 handling.
+- LOW: `shutdownMcpTransport` in `transport.ts`; `reapProcessTree` in `process-tree.ts`; the call options in `expose/call.ts`; `modernHttpFetch` in `modern/http-fetch.ts`.
+
 ## 2026-11-30 - modern MCP requests carry the configured log level and open-operation server logs keep their text (MCP conformance D-49 modern half, senpi#7883)
 
 ### What changed

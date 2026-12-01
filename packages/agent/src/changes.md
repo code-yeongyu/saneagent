@@ -1,3 +1,21 @@
+## 2026-11-29 - The read tool uses the package's one base64 encoder (senpi#7703)
+
+### What changed
+
+- `packages/agent/src/harness/tools/image.ts`: the hand-rolled `encodeBase64` is removed; the read tool uses the exported `encodeBase64` of `execution/device-files.ts` (btoa over 32 KiB chunks). Both emit standard padded base64. (Landed in 4d521a6714 without its tracker entry; recorded here so the whole-tree audit passes.)
+
+### Why
+
+- Two encoders for the same output is duplicate code with two places to fix.
+
+### Why an extension could not handle it
+
+- The read tool's image encoding is part of the agent harness, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: `image.ts` lost one function; an upstream change to that encoder would conflict there.
+
 ## 2026-11-22 - Expose transport activity to Agent callers (#5018)
 
 ### What changed

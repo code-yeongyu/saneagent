@@ -34,6 +34,7 @@ export const REVIEWED_FIELDS = {
 	get_media: { fields: ["admissionId", "contentIndex", "id", "sessionId", "toolCallId", "type"] },
 	memory_report: { fields: ["admissionId", "id", "sessionId", "type"] },
 	"eval_cells.list": { fields: ["admissionId", "id", "sessionId", "type"] },
+	list_background: { fields: ["admissionId", "id", "sessionId", "type"] },
 	"eval_cells.peek": { fields: ["admissionId", "cellId", "id", "sessionId", "tailBytes", "type"] },
 	prompt: {
 		version: 1,

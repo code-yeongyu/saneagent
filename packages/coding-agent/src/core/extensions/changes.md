@@ -1,3 +1,44 @@
+## 2026-11-30 - an extension can register a handler as an observable read (senpi#7107)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/rpc-context.ts`: `ExtensionRpcObserveScope` (`"device" | "session"`) and `ExtensionRpcHandleOptions` with `observe`.
+- `packages/coding-agent/src/core/extensions/types.ts`: `pi.rpc.handle(name, handler, options?)` takes those options; the `Extension` record gains `rpcObserveScopes`; the two new types are re-exported.
+- `packages/coding-agent/src/core/extensions/loader.ts`: `handle` records the handler's observe scope beside the handler when `options.observe` is set.
+- `packages/coding-agent/src/core/extensions/rpc-request.ts`: `readObservableExtensionState` reaches only a handler registered with `observe` and calls it with no request context; `ObservableReadError` carries `unknown_observable_request` (also for a handler that is not observable) or `ambiguous_observable_request` (a `"session"`-scoped handler read without a named session).
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.readObservableState` and the `ObservableReadError` re-export.
+
+### Why
+
+- senpi#7107: a status client could read an extension's state only by attaching to a session, which resumes it and lets the host park it again. The read needs a handler the extension itself declares side-effect free.
+
+### Why an extension could not handle it
+
+- Which handlers a host-level read may reach, and that it never receives a request context, is decided by the extension runner, not by any one extension.
+
+### Expected merge conflict zones
+
+- LOW: the `rpc.handle` signature in `types.ts`; the `rpc.handle` body in `loader.ts`; `requestRpc` in `runner.ts`.
+
+## 2026-11-27 - `ExtensionUIContext.capabilities.answerer` (senpi#7593, senpi#7572)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: optional read-only `capabilities.answerer?: "present" | "absent"`; an RPC session reports `"absent"` while its run asked for a designated answerer and none is attached. Read it at ask time. Absent for every other UI, so an extension that never reads it behaves as before.
+- `packages/coding-agent/src/core/extensions/runner.ts`: the prompt-wrapped UI context reads `capabilities` through instead of copying it once, so a change while the session runs reaches every extension.
+
+### Why
+
+- A prompt raised in a run nobody may answer would wait forever; the permission system needs to know at ask time that nobody can answer.
+
+### Why an extension could not handle it
+
+- Which connections are attached to a run is known only to the RPC host; the UI context is the one channel from host to extensions.
+
+### Expected merge conflict zones
+
+- LOW: the `capabilities` field of `ExtensionUIContext` (one optional member beside `secretInput`); `wrapUIPromptContext` in `runner.ts` (one getter after the spread).
+
 ## 2026-11-30 - `pi.session` reserves and restores turn numbers (senpi#7890)
 
 ### What changed

@@ -254,7 +254,7 @@ import {
 	type PendingModelSwitch,
 	pendingSwitchKeepRecentTokens,
 } from "./extensions/builtin/compaction/switch-admission.ts";
-import { WAKE_SOURCE_STATE_EVENT } from "./extensions/builtin/monitor-state-event.ts";
+import { isWakeSourceStateEvent, WAKE_SOURCE_STATE_EVENT } from "./extensions/builtin/monitor-state-event.ts";
 import { CODEX_RESPONSES_API, type ServiceTier } from "./extensions/builtin/service-tier.ts";
 import { deriveExtensionRegistrationId } from "./extensions/builtin/tool-search/engine/marker.ts";
 import { adoptToolSearchServiceForSession, type ToolSearchService } from "./extensions/builtin/tool-search/service.ts";
@@ -454,6 +454,7 @@ import { HOST_DRAIN_HOLD_KEY, restartHoldData, restartRelease } from "./host-res
 import { startRunResumeTurn } from "./run-resume-turn.ts";
 import { SecurityNoticeSnapshot } from "./security-notices.ts";
 import { isSessionBusySnapshot, type SessionActivitySnapshot, WakeSourceTracker } from "./session-activity.ts";
+import { type BackgroundSet, isBackgroundSource, projectBackgroundSet } from "./background-set.ts";
 import {
 	type ControlEndpointHost,
 	createSessionControlActions,
@@ -1761,6 +1762,8 @@ export class AgentSession {
 	 */
 	private readonly _wakeSources = new WakeSourceTracker();
 	private _unsubscribeWakeSources: (() => void) | undefined;
+	private readonly _backgroundSetListeners = new Set<(set: BackgroundSet) => void>();
+	private _backgroundSetSignature = JSON.stringify(projectBackgroundSet(() => undefined));
 	private _overflowRecoveryRungs = 0;
 	private _autoCompactionSessionOverride: boolean | undefined;
 	private _compactionSkippedTooSmall = false;
@@ -5288,6 +5291,11 @@ export class AgentSession {
 		return isSessionBusySnapshot(this.activitySnapshot);
 	}
 
+	/** A fresh occupancy snapshot for clients that may have missed extension wake events. */
+	get ownedActivity(): { readonly busy: boolean; readonly wakeSources: Readonly<Record<string, number>> } {
+		return { busy: this.isSessionBusy, wakeSources: this._wakeSources.sourceCounts };
+	}
+
 	// =========================================================================
 	// Read-only State Access
 	// =========================================================================
@@ -5451,15 +5459,38 @@ export class AgentSession {
 		return this._isAgentRunActive ? String(this.externalAdmission.turnEpoch) : undefined;
 	}
 
-	/** Record a background job under the running turn; outside a turn nothing is recorded. */
+	/** Record a background job under the running turn, or under no turn when none runs. */
 	registerRunBackgroundJob(job: RunBackgroundJob): () => void {
-		const turnId = this.currentTurnId;
-		return turnId === undefined ? () => {} : this._runBackgroundJobs.register(turnId, job);
+		return this._runBackgroundJobs.register(this.currentTurnId, job);
 	}
 
 	/** Stop the background jobs `turnId` started (`interrupt { background: "stop" }`). */
 	stopRunBackgroundJobs(turnId: string): Promise<RunBackgroundStopOutcome> {
 		return this._runBackgroundJobs.stop(turnId);
+	}
+
+	/** Stop every recorded background job, whichever turn (or none) started it (senpi#7862). */
+	stopAllRunBackgroundJobs(): Promise<RunBackgroundStopOutcome> {
+		return this._runBackgroundJobs.stopAll();
+	}
+
+	/** The live background set: detached eval cells and background bash sessions (senpi#7862). */
+	get backgroundSet(): BackgroundSet {
+		return projectBackgroundSet((source) => this._wakeSources.itemsOf(source));
+	}
+
+	/** `listener` hears the set each time it changes; the returned call unsubscribes. */
+	onBackgroundSetChange(listener: (set: BackgroundSet) => void): () => void {
+		this._backgroundSetListeners.add(listener);
+		return () => this._backgroundSetListeners.delete(listener);
+	}
+
+	private _publishBackgroundSet(): void {
+		const set = this.backgroundSet;
+		const signature = JSON.stringify(set);
+		if (signature === this._backgroundSetSignature) return;
+		this._backgroundSetSignature = signature;
+		for (const listener of [...this._backgroundSetListeners]) listener(set);
 	}
 
 	/** True while a provider retry is in flight; the deadline lease treats it as turn progress. */
@@ -12981,9 +13012,10 @@ export class AgentSession {
 		// per runner; counts survive the swap so a reload cannot make live work
 		// look idle to an occupancy sweep.
 		this._unsubscribeWakeSources?.();
-		this._unsubscribeWakeSources = runner.onBusEvent(WAKE_SOURCE_STATE_EVENT, (data) =>
-			this._wakeSources.observe(data),
-		);
+		this._unsubscribeWakeSources = runner.onBusEvent(WAKE_SOURCE_STATE_EVENT, (data) => {
+			this._wakeSources.observe(data);
+			if (isWakeSourceStateEvent(data) && isBackgroundSource(data.source)) this._publishBackgroundSet();
+		});
 		this._lifecycleBinding.bindFactEvents(runner);
 		const getCommands = (): SlashCommandInfo[] => {
 			const extensionCommands: SlashCommandInfo[] = runner.getRegisteredCommands().map((command) => ({
