@@ -113,12 +113,14 @@ export default function promptPresetExtension(pi: ExtensionAPI): void {
 			],
 		};
 	};
-	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
+	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true, policySafe: true });
 
 	pi.on("session_start", async (_event, ctx) => {
 		setStartupHeader(ctx);
 	});
 
+	// Policy-safe: the preset is built from the session's own prompt options, which a session's grants already
+	// empty of context files and skills (senpi#7944).
 	pi.on("model_select", async (event, ctx) => {
 		// Returning null resets to the base prompt, which already carries the
 		// user's custom prompt and appends.
@@ -130,5 +132,5 @@ export default function promptPresetExtension(pi: ExtensionAPI): void {
 			systemPrompt: preset ? withUserAppends(preset.prompt, event.systemPromptOptions) : null,
 			systemPromptName: preset?.name,
 		};
-	});
+	}, { policySafe: true });
 }

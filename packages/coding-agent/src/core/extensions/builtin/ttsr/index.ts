@@ -136,9 +136,13 @@ export default function ttsrExtension(pi: ExtensionAPI): void {
 		for (const rule of BUILTIN_TTSR_RULES) {
 			manager.addRule(rule);
 		}
-		const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
-		for (const rule of discovered.rules) {
-			manager.addRule(rule);
+		// A session whose grants omit "context.files" keeps the built-in rules and reads no rule file (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (grants === undefined || grants.has("context.files")) {
+			const discovered = discoverTtsrRulesSync(ctx.cwd, ctx.instructionScope?.homeDir, ctx.instructionScope);
+			for (const rule of discovered.rules) {
+				manager.addRule(rule);
+			}
 		}
 		watcher = new StreamWatcher(manager, disabledRules);
 		repetitiveTurns.restoreFromHistory(assistantTexts);

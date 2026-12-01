@@ -3471,6 +3471,30 @@ extension's handler (`extension_request`) or write a file the client supplies (`
 file writes) run nothing and are not refused. Only the session's own choice counts: a host started with `--no-tools`
 keeps today's `bash`. Probe `session_tools_none_enforced` before relying on the refusal.
 
+#### A session policy (`session_grants`)
+
+`open_session.persona.grants?: string[]` makes THIS session policy-governed, IAM style (senpi#7944). Absent, the
+session is unrestricted, as before. Present, only the listed grants hold: `grants: []` grants nothing (a guest), and a
+session may carry several grants. Tools stay governed by `tools` / `excludeTools`. The engine enforces four names:
+
+| Grant | Without it |
+|---|---|
+| `context.files` | No AGENTS.md / CLAUDE.md reaches the session: not from the agent dir, the global context path, the home directory or the cwd's ancestors, and the builtin nested AGENTS.md, `rules` and `ttsr` extensions read no instruction file for it. |
+| `skills` | No skill is listed, whatever supplied it (settings, the host's `--skill`, an extension's `resources_discover`). |
+| `prompt_templates` | No prompt template is listed, whatever supplied it. |
+| `extensions.prompt` | Extension system-prompt text is discarded: every `before_agent_start` and `model_select` handler still runs, but only a handler registered `{ policySafe: true }` changes the system prompt or adds a `before_agent_start` message (the builtins whose text is the engine's own copy, such as the model preset, terminal and web-search sections and compaction restoration, declare it). |
+
+Every other grant means nothing to the engine and reaches the session's extensions verbatim as
+`ctx.session.grants` (a `ReadonlySet<string>`, `undefined` for an unrestricted session), on every event of that
+session including `session_start`. An extension enforces its own names with
+`grants === undefined || grants.has("<name>")`; the omo memory component honours `memory.read` and `memory.write`
+that way, and a gateway may send its own forms such as `chat.respond:room:<64 hex>`. A grant is any non-empty string
+of at most 256 characters with no surrounding whitespace and no control character; at most 256 grants. A malformed
+list is refused with `invalid_launch_profile`. The grants are part of the persona: a session replace keeps them, a
+successor generation reopens a parked session with them, and an attach naming other grants (in any order, or none
+with `persona: {}`) is refused with `persona_mismatch`. Probe `session_grants` in `get_protocol_info` and fail closed
+without it: a host that does not name it may ignore the field and give the session everything.
+
 #### A session that is never written (`session_persistence_none`)
 
 `open_session.persistence: "none"` is THIS session's `--no-session`: the session lives in memory only, for a
@@ -4912,7 +4936,7 @@ codes or code prefixes in `error`:
 - `invalid_session_context: <reason>` from `set_session_context` (a reserved host or lineage key, a bad key or value, or a patched context over 4096 bytes; `errorData { reason, action }`)
 - `invalid_session_kind: <detail>` (`open_session.kind` other than `interactive` or `worker`)
 - `invalid_session_env: <detail>` (`open_session.env` malformed, or naming a variable outside the host's caller-passable set; see "Caller env per session")
-- `invalid_launch_profile: <detail>` (`open_session.auto_title` present but not a boolean, `open_session.promptSurface` other than `terminal`, `app` or `chat`, `open_session.browserEngine` other than `connected`, `builtin` or `none`, a malformed `open_session.retryFallback`, a malformed `open_session.persona`, an `open_session.persistence` other than `file` or `none`, `persistence: "none"` with a `sessionPath` or `retain_on_disconnect: true`, an empty or non-string `open_session.expectedHostInstance`, or `open_session.provider` without `modelId` or the reverse)
+- `invalid_launch_profile: <detail>` (`open_session.auto_title` present but not a boolean, `open_session.promptSurface` other than `terminal`, `app` or `chat`, `open_session.browserEngine` other than `connected`, `builtin` or `none`, a malformed `open_session.retryFallback`, a malformed `open_session.persona` (including its `grants`), an `open_session.persistence` other than `file` or `none`, `persistence: "none"` with a `sessionPath` or `retain_on_disconnect: true`, an empty or non-string `open_session.expectedHostInstance`, or `open_session.provider` without `modelId` or the reverse)
 - `host_memory_pressure` (sent only by hosts released before #2207, which declined to CREATE a `kind: "worker"` session above `SENPI_RPC_HOST_RSS_REFUSE_MB`; `errorData { rssMb, retry_after_ms }` says when to ask again. Current hosts never refuse an open for memory; a client talking to an older generation waits and retries, it never starts a second host or a per-child process)
 - `warm_failed: <detail>` (`warm` could not load its profile, for example a `cwd` that does not exist; not remembered, so a retry loads again)
 - `media_not_found` (`get_media` for an unknown `toolCallId`, or a `contentIndex` that does not point at an image block)
