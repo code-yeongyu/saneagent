@@ -6,11 +6,12 @@
  */
 
 /**
- * A job the turn started; `stop` ends it without waking the session and rejects with the reason it could not. `turnId`
- * names the interrupted turn; a background stop of the whole set (senpi#7862) passes none.
+ * A job the turn started: a background bash session, or an eval cell it detached (senpi#7984). `stop` ends it without
+ * waking the session and rejects with the reason it could not. `turnId` names the interrupted turn; a background stop of
+ * the whole set (senpi#7862) passes none.
  */
 export interface RunBackgroundJob {
-	readonly kind: "bash";
+	readonly kind: "bash" | "eval_cell";
 	readonly id: string;
 	readonly description?: string;
 	stop(turnId?: string): Promise<void>;
