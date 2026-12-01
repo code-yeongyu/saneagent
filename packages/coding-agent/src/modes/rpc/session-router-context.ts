@@ -8,6 +8,7 @@ import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
 
+import { PromptAnswerers } from "./prompt-answerer.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -93,6 +94,8 @@ export class RouterContext {
 	readonly connectionRoles = new ConnectionRoles();
 	/** senpi#6245: read once at host start; true only under the dated migration opt-out. */
 	readonly allowUnattached = readUnattachedOptOut(process.env);
+	/** Who may answer each run's prompts (senpi#7572); memory only. */
+	readonly answerers = new PromptAnswerers();
 
 	readonly finalizations = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 

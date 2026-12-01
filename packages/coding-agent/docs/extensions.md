@@ -2024,7 +2024,7 @@ Use this for extension-to-client state such as progress snapshots. It is separat
 extension-local event-bus communication and must not carry secrets, prompts, transcripts, or other
 data the client did not explicitly opt into receiving.
 
-### pi.rpc.handle(name, handler)
+### pi.rpc.handle(name, handler, options?)
 
 Register one structured request handler that an RPC client can invoke without turning the request
 into a model prompt:
@@ -2046,6 +2046,18 @@ Use this for trusted RPC-client controls over extension-owned state. Do not use 
 prompts as a control transport: `pi.rpc.handle` executes directly without invoking the model. An
 older Senpi host that does not expose `handle` can be supported by feature-detecting the method
 before registration.
+
+`options.observe` also lets a status client read the handler through `read_extension_state`
+(senpi#7107) without attaching to the session. Only mark a side-effect-free read: such a call
+always gets no request context. Use `"device"` when every session of the host gives the same
+answer (a read that names no session may then ask it), and `"session"` when the answer depends on
+the session, so the client must name one:
+
+```typescript
+pi.rpc.handle("acme.status", () => ({ queued: queue.length }), { observe: "device" });
+```
+
+An older host ignores the option, and the handler stays reachable through `extension_request` only.
 
 ### pi.registerTool(definition)
 
