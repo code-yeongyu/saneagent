@@ -1,3 +1,23 @@
+## 2026-12-01 - A person's Stop with keepQueued runs the person's queued input next (senpi#7983)
+
+### What changed
+
+- `packages/coding-agent/src/core/stop-kept-person-input.ts`: new `StopKeptPersonInput`. `keep()` (just before the Stop's abort) names the person's queued inputs when a run is ending; `runEnded()` (the stopped run's idle point) holds admission; the caller's `release()` (after its background stop) starts the kept run.
+- `packages/coding-agent/src/core/agent-session.ts`: `keepPersonQueuedThroughStop()`; the abort's idle release calls `runEnded()`. The kept run is a human run (`humanInput` on the lifecycle) started from the native queue (`_runKeptQueue`); queued input that is not a person's is parked out of the native queue for it and put back at its original place afterwards (and run then if a person released the Stop meanwhile); a person's undelivered steer is re-queued among the follow-ups in arrival order. Between the run's end and the kept run a start claim and the session-work barrier make later input queue behind the kept input.
+- `packages/coding-agent/src/core/turn-origin.ts`: `inputPersonStarted(message)` reads the person mark `markInputTurnOrigin` recorded at admission.
+
+### Why
+
+- A person's Stop held the person's own messages sent during the turn until their next input, and a later message could be answered before them (senpi#7983).
+
+### Why an extension could not handle it
+
+- The Stop hold, the native queue and the run start are session internals; no extension API can run a queued input under a live Stop.
+
+### Expected merge conflict zones
+
+- LOW: `_abortWithProvenance`'s `releaseStranded` and the private helpers beside `_canRunKeptQueue` in `agent-session.ts`; the input-mark helpers in `turn-origin.ts`.
+
 ## 2026-12-01 - A session's persona is recorded in its file and restored by every open (senpi#7979)
 
 ### What changed

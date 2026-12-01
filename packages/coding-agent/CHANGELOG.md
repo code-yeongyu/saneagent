@@ -1,14 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-5] - 2026-12-01
 
 ### Breaking Changes
 
 ### Added
 
+- RPC `abort` / `interrupt` with `intent: "stop"` take `keepQueued: true` (capability `stop_keep_person_queued`): the Stop pauses automatic work as before, while the person's own queued input runs next in arrival order, and the answer lists it in `keptClientMessageIds` ([#7985](https://github.com/code-yeongyu/senpi/pull/7985))
+
 ### Changed
 
 ### Fixed
+
+- Re-lands [#7776](https://github.com/code-yeongyu/senpi/pull/7776) (reverted by [#7973](https://github.com/code-yeongyu/senpi/pull/7973)) without breaking the senpi#6190 contracts: a restarted host lists every retained session from its first `list_sessions` on, including one the restore has not classified yet (a dormant row whose handle the restore's reopen keeps), a client that loads such a session first continues it as the restore would have, and `senpi host session <ref>` resumes a dormant row like any parked session, retained, so a read by path or durable id loads a parked session as before ([#7976](https://github.com/code-yeongyu/senpi/pull/7976), [#7609](https://github.com/code-yeongyu/senpi/issues/7609))
 
 ### Removed
 
