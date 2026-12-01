@@ -32,7 +32,7 @@ export async function runFallbackMenu(
 		setChain(target: string, entries: string[]): Promise<boolean>;
 		removeChain(target: string): Promise<void>;
 		toggle(): Promise<void>;
-		setRevertPolicy(policy: "cooldown-expiry" | "never"): Promise<void>;
+		setRevertPolicy(policy: "turn" | "cooldown-expiry" | "never"): Promise<void>;
 	},
 ): Promise<void> {
 	if (!ctx.hasUI) {
@@ -58,8 +58,8 @@ export async function runFallbackMenu(
 		await actions.toggle();
 		return;
 	}
-	const policy = await ctx.ui.select("Fallback revert policy", ["cooldown-expiry", "never"]);
-	if (policy === "cooldown-expiry" || policy === "never") await actions.setRevertPolicy(policy);
+	const policy = await ctx.ui.select("Fallback revert policy", ["turn", "cooldown-expiry", "never"]);
+	if (policy === "turn" || policy === "cooldown-expiry" || policy === "never") await actions.setRevertPolicy(policy);
 }
 
 async function editChain(

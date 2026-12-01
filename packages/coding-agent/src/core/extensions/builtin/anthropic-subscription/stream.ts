@@ -22,7 +22,7 @@ import { buildAnthropicSubscriptionQueryOptions } from "./options.ts";
 import { buildDeferredPromptStream, buildPromptBlocks } from "./prompt-bridge.ts";
 import { type PromptCacheTtl, pinOneShotPromptCacheTtl } from "./prompt-cache-ttl.ts";
 import { dedupeUltraworkBlocks } from "./prompt-directive-dedupe.ts";
-import { refusalError } from "./refusal.ts";
+import { refusalError, sdkRefusalOf } from "./refusal.ts";
 import { getSdkBoundary, loadClaudeAgentSdk, type SdkQueryHandle } from "./sdk-boundary.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
 import { forgetBinding } from "./session-reattach.ts";
@@ -341,6 +341,9 @@ export function streamAnthropicSubscription(
 			const billed = sdkResultFailureUsage(error);
 			if (billed) updateUsage(model, output, billed, "query");
 			output.errorMessage = withAuthGuidance(error, errorMessage(error), claudeCodeRun);
+			// A policy refusal keeps its type, so the session ends the turn instead of walking the fallback chain (senpi#7989).
+			const refusal = output.stopReason === "error" ? sdkRefusalOf(error) : undefined;
+			if (refusal) output.stopDetails = { type: "refusal", explanation: refusal.message };
 			if (output.stopReason === "error" && error instanceof ClaudeSignInRequiredError) {
 				output.errorCause = { type: "sign_in_required", accountNames: error.accountNames.map(accountLabel) };
 			}
