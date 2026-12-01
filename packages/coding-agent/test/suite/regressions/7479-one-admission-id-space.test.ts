@@ -2,6 +2,9 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { readFileSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { SESSION_CONTROL_DELIVERY_TYPE } from "../../../src/core/extensions/session-control-types.ts";
+import { SessionManager } from "../../../src/core/session-manager.ts";
+import { admitExternalMessage } from "../../../src/modes/rpc/admit-external-message-command.ts";
+import { startHost } from "../rpc-delegated-host-support.ts";
 import { createIdentityHarness } from "../rpc-client-identity-harness.ts";
 
 // senpi#7479: a prompt's clientMessageId and a delivery's deliveryId are one admission id space per session. The second
@@ -186,6 +189,31 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		expect(afterReopen.data).toEqual({ kind: "already_admitted", queuePosition: null });
 	});
 
+	// A session no RPC connection is bound to (an interactive terminal's peer delivery) has no prompt ledger in this
+	// process: the prompts its transcript records still own their ids.
+	it("refuses a different message under a recorded prompt's id on a session with no prompt ledger", async () => {
+		const { fixture } = await setup();
+		const rpc = fixture.bind();
+		await rpc.send({ type: "prompt", message: CANARY_A, clientMessageId: "x-9" });
+		await Promise.all(rpc.handler.pendingPrompts());
+
+		const unbound = await fixture.openSettled();
+		const peer = { origin: undefined, connectionOrigin: "local" } as const;
+		const conflict = await admitExternalMessage(
+			unbound,
+			{ ...delivery("x-9", CANARY_B), type: "admit_external_message", deliverAs: "followUp", whenIdle: "queue" },
+			peer,
+		);
+		const same = await admitExternalMessage(
+			unbound,
+			{ ...delivery("x-9", CANARY_A), type: "admit_external_message", deliverAs: "followUp", whenIdle: "queue" },
+			peer,
+		);
+
+		expect(conflict).toEqual({ ok: true, data: { kind: "id_conflict", deliveryId: "x-9" } });
+		expect(same).toMatchObject({ ok: true, data: { kind: "already_admitted" } });
+	});
+
 	it("admits ids that differ only by the class the sender derived them for, each once", async () => {
 		const { fixture, deliveries } = await setup();
 		const rpc = fixture.bind();
@@ -198,3 +226,61 @@ describe("one admission id space for prompts and deliveries (senpi#7479)", () =>
 		expect(await deliveries()).toHaveLength(2);
 	});
 });
+
+// A delivery held while paused is written only as its held notice (senpi#7588). After a reopen the notice is what
+// answers for it, so a different message under its id is still the conflict, on both commands (senpi#7479).
+it("refuses a different message under a held delivery's id after a reopen, as a delivery and as a prompt", async () => {
+	const host = await startHost();
+	try {
+		const manager = SessionManager.create(host.cwd, host.scratch);
+		manager.appendMessage({ role: "user", content: "seed", timestamp: 1 });
+		manager.appendMessage(fauxAssistantMessage("seeded"));
+		manager.appendCustomEntry("session-hold", {
+			op: "add",
+			kind: "session_hold",
+			key: "interrupted-run",
+			pauseSeq: 1,
+			at: "2026-12-01T00:00:00.000Z",
+		});
+		const peer = await host.proven();
+		const open = async () => {
+			const opened = await peer.send({
+				type: "open_session",
+				sessionPath: manager.getSessionFile(),
+				attended: false,
+			});
+			expect(opened.success).toBe(true);
+			return (opened.data as { sessionId: string }).sessionId;
+		};
+		const held = (sessionId: string, text: string) => peer.send({ ...delivery_("x-held", text), sessionId });
+		const first = await open();
+		expect(await held(first, CANARY_A)).toMatchObject({ success: true, data: { kind: "held" } });
+		expect((await peer.send({ type: "close_session", sessionId: first })).success).toBe(true);
+
+		const reopened = await open();
+
+		expect(await held(reopened, CANARY_A)).toMatchObject({ success: true, data: { kind: "already_admitted" } });
+		const conflict = await held(reopened, CANARY_B);
+		expect(conflict).toMatchObject({ success: true, data: { kind: "id_conflict", deliveryId: "x-held" } });
+		const asPrompt = await peer.send({
+			type: "prompt",
+			sessionId: reopened,
+			message: CANARY_B,
+			clientMessageId: "x-held",
+		});
+		expect(asPrompt).toMatchObject({ success: false, errorCode: "client_message_id_conflict" });
+		for (const answer of [conflict, asPrompt]) expect(JSON.stringify(answer)).not.toContain(CANARY_A);
+	} finally {
+		await host.dispose();
+	}
+});
+
+function delivery_(deliveryId: string, text: string) {
+	return {
+		type: "admit_external_message",
+		deliveryId,
+		text,
+		sender: SENDER,
+		deliverAs: "followUp",
+	} as const;
+}
