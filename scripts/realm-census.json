@@ -12217,6 +12217,10 @@
 		"packages/coding-agent/src/modes/rpc/receipt-history.ts#admissionReceiptHistory": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/ai/src/utils/stop-details.ts#POLICY_REFUSAL_PATTERNS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
 		}
 	}
 }

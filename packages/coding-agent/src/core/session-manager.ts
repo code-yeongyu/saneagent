@@ -30,6 +30,7 @@ import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { EventLoopSlicer, mapInSlices } from "./event-loop-slicer.ts";
+import { refusedTurnIndexes } from "./policy-refusal-exchange.ts";
 import { projectRetainedMessages } from "./extensions/builtin/compaction/retained-message-projection.ts";
 import { resolveMovedPath } from "./extensions/builtin/moved-path-guard/resolve.ts";
 import type { InputSource } from "./extensions/types.ts";
@@ -988,6 +989,16 @@ function projectSession(
 		let index = 0;
 		for (const entry of retained) {
 			entry.messages = entry.messages.map(() => withContextEntryId(entry.sourceEntry.id, repaired[index++]));
+		}
+	}
+	// A policy-refused turn never reaches the model again, also in sessions recorded before it was marked (senpi#7989).
+	const refused = refusedTurnIndexes(projectedEntries.flatMap((entry) => entry.messages));
+	if (refused.size > 0) {
+		let messageIndex = 0;
+		for (const entry of projectedEntries) {
+			const firstIndex = messageIndex;
+			messageIndex += entry.messages.length;
+			entry.messages = entry.messages.filter((_, offset) => !refused.has(firstIndex + offset));
 		}
 	}
 	return {

@@ -479,7 +479,8 @@ export interface ExtensionUIContext {
 export interface RetryFallbackSettings {
 	modelFallback: boolean;
 	chains: Readonly<Record<string, readonly string[]>>;
-	revertPolicy: "cooldown-expiry" | "never";
+	/** `turn` (default): a fallback ends with its turn. `cooldown-expiry` / `never` opt into staying (senpi#7989). */
+	revertPolicy: "turn" | "cooldown-expiry" | "never";
 }
 
 export interface RetryFallbackStatus {
@@ -495,7 +496,7 @@ export interface ExtensionSessionSettings {
 	setFallbackChain(key: string, entries: readonly string[]): Promise<void>;
 	removeFallbackChain(key: string): Promise<void>;
 	setModelFallbackEnabled(enabled: boolean): Promise<void>;
-	setFallbackRevertPolicy(policy: "cooldown-expiry" | "never"): Promise<void>;
+	setFallbackRevertPolicy(policy: "turn" | "cooldown-expiry" | "never"): Promise<void>;
 	reload(): Promise<void>;
 	getFallbackStatus(): RetryFallbackStatus | undefined;
 }
