@@ -73,7 +73,7 @@ function storeLockedFromStart(stored: Record<string, unknown>) {
 	return { storage, lock };
 }
 
-function seedHistory(harness: Harness, totalTokens: number): void {
+async function seedHistory(harness: Harness, totalTokens: number): Promise<void> {
 	const model = harness.getModel();
 	for (const label of ["one", "two", "three", "recent"]) {
 		harness.sessionManager.appendMessage({
@@ -90,7 +90,7 @@ function seedHistory(harness: Harness, totalTokens: number): void {
 			usage: { ...assistant.usage, input: totalTokens, totalTokens },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 async function runPath(
@@ -109,7 +109,7 @@ async function runPath(
 	});
 	prepare?.(harness);
 	if (scenario.mode) await harness.session.bindExtensions({ mode: scenario.mode, shutdownHandler: () => {} });
-	seedHistory(harness, scenario.seedTokens);
+	await seedHistory(harness, scenario.seedTokens);
 
 	const calls: RecordedCall[] = [];
 	let signalSummary: () => void = () => {};

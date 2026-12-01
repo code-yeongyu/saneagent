@@ -10,18 +10,13 @@ function textBlocks(...texts: readonly string[]): ContentBlockParam[] {
 }
 
 describe("serialized payload byte accounting", () => {
-	it("counts multibyte Korean text as UTF-8 bytes, not UTF-16 code units", () => {
-		const blocks = textBlocks(KOREAN);
-
-		expect(serializedPayloadBytes(blocks)).toBe(Buffer.byteLength(KOREAN, "utf8"));
-		expect(serializedPayloadBytes(blocks)).toBeGreaterThan(KOREAN.length);
-	});
-
-	it("counts surrogate-pair emoji as UTF-8 bytes", () => {
-		const blocks = textBlocks(EMOJI);
-
-		expect(serializedPayloadBytes(blocks)).toBe(Buffer.byteLength(EMOJI, "utf8"));
-		expect(serializedPayloadBytes(blocks)).toBe(12);
+	// Bytes are pinned literals, not Buffer.byteLength, so the expectation is never computed by the code under test.
+	it.each([
+		["multibyte Korean text, not UTF-16 code units", KOREAN, 47],
+		["surrogate-pair emoji", EMOJI, 12],
+		["ASCII, where UTF-8 bytes and code units coincide", "plain ascii payload", 19],
+	])("counts %s as UTF-8 bytes", (_label, text, bytes) => {
+		expect(serializedPayloadBytes(textBlocks(text))).toBe(bytes);
 	});
 
 	it("sums every text block and ignores non-text blocks", () => {
@@ -35,11 +30,5 @@ describe("serialized payload byte accounting", () => {
 
 	it("returns zero for an empty block list", () => {
 		expect(serializedPayloadBytes([])).toBe(0);
-	});
-
-	it("matches ASCII length exactly, where UTF-8 bytes and code units coincide", () => {
-		const ascii = "plain ascii payload";
-
-		expect(serializedPayloadBytes(textBlocks(ascii))).toBe(ascii.length);
 	});
 });

@@ -154,11 +154,10 @@ function lastAssistant(harness: Harness): AssistantMessage | undefined {
 		| undefined;
 }
 
-function mirroredNativeCompactions(harness: Harness): number {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom" && entry.customType === ANTHROPIC_SUBSCRIPTION_COMPACT_ENTRY_TYPE)
-		.length;
+async function mirroredNativeCompactions(harness: Harness): Promise<number> {
+	return (await harness.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom" && entry.customType === ANTHROPIC_SUBSCRIPTION_COMPACT_ENTRY_TYPE,
+	).length;
 }
 
 describe("senpi#2746 one compaction owner per anthropic-subscription turn", () => {
@@ -231,7 +230,7 @@ describe("senpi#2746 one compaction owner per anthropic-subscription turn", () =
 		// The failed turn is not handed to Claude Code again, and nothing compacted it natively.
 		expect(lane.calls()).toBe(2);
 		for (const query of lane.queries) expectSingleOwner(query, true);
-		expect(mirroredNativeCompactions(lane.harness)).toBe(0);
+		expect(await mirroredNativeCompactions(lane.harness)).toBe(0);
 	}, 30_000);
 
 	it("stops the turn instead of mirroring a native compaction while senpi owns the lane", async () => {
@@ -245,7 +244,7 @@ describe("senpi#2746 one compaction owner per anthropic-subscription turn", () =
 		const stopped = lastAssistant(lane.harness);
 		expect(stopped).toMatchObject({ stopReason: "error" });
 		expect(stopped?.errorMessage).toContain(NATIVE_COMPACTION_WHILE_SENPI_OWNS);
-		expect(mirroredNativeCompactions(lane.harness)).toBe(0);
+		expect(await mirroredNativeCompactions(lane.harness)).toBe(0);
 		const compacted = servingQuery(lane.queries);
 
 		// The next turn must not resume the Claude Code session that just compacted natively:

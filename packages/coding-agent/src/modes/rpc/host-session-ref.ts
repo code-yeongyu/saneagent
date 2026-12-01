@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { automountTriggerPathSync } from "@code-yeongyu/senpi-machine-ops";
+import { dirname } from "node:path";
 import { assertValidSessionId, SessionManager } from "../../core/session-manager.ts";
+import { sessionFilesCarrying } from "./find-session.ts";
 import type { RpcClient } from "./rpc-client.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 
 /** Routing handles last one host epoch; keep a durable id or path across parking and handoff. */
 export type SessionRef = string;
@@ -53,10 +55,13 @@ async function resolveDurableId(
 	agentDir: string,
 ): Promise<ResolvedSessionRef | undefined> {
 	const liveRows = rows.filter((row) => row.durableSessionId === id);
-	const transcripts = (await transcriptsUnder(agentDir)).filter((session) => session.id === id);
+	// find_session's own lookup (senpi#6973): the same folders, the sessions root included, and the same file bound.
+	const transcripts = (await sessionFilesCarrying(agentDir, id)).map(({ file, cwd }) => ({ path: file, cwd, id }));
 	const files = new Set([
-		...liveRows.map((row) => (row.sessionPath === undefined ? row.sessionId : canonicalSessionPath(row.sessionPath))),
-		...transcripts.map((session) => canonicalSessionPath(session.path)),
+		...liveRows.map((row) =>
+			row.sessionPath === undefined ? row.sessionId : canonicalSessionPath(row.sessionPath, outsideThisMachine),
+		),
+		...transcripts.map((session) => canonicalSessionPath(session.path, outsideThisMachine)),
 	]);
 	if (files.size > 1) return { kind: "ambiguous", candidates: [...files] };
 	if (liveRows[0]) return { kind: "live", row: liveRows[0] };
@@ -77,18 +82,10 @@ function looksLikePath(ref: string): boolean {
 }
 
 async function parkedByPath(ref: string): Promise<ResolvedSessionRef> {
-	const path = canonicalSessionPath(ref);
-	if (!existsSync(path)) return { kind: "unknown" };
+	const path = canonicalSessionPath(ref, outsideThisMachine);
+	if (automountTriggerPathSync(path) !== undefined || !existsSync(path)) return { kind: "unknown" };
 	const info = (await SessionManager.listAll(dirname(path))).find((session) => samePath(session.path, path));
 	return info ? parked(info) : { kind: "unknown" };
-}
-
-/** The host keeps every transcript under `<agentDir>/sessions/<cwd-dir>/`. */
-async function transcriptsUnder(agentDir: string): Promise<readonly Transcript[]> {
-	const root = join(agentDir, "sessions");
-	if (!existsSync(root)) return [];
-	const dirs = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory());
-	return (await Promise.all(dirs.map((entry) => SessionManager.listAll(join(root, entry.name))))).flat();
 }
 
 function parked(info: Transcript): ResolvedSessionRef {
@@ -96,5 +93,5 @@ function parked(info: Transcript): ResolvedSessionRef {
 }
 
 function samePath(left: string, right: string): boolean {
-	return canonicalSessionPath(left) === canonicalSessionPath(right);
+	return canonicalSessionPath(left, outsideThisMachine) === canonicalSessionPath(right, outsideThisMachine);
 }

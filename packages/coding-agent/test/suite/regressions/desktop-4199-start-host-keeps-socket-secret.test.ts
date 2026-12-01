@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
+import { createDaemonDirectories, createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
 import { startHost } from "../../../src/modes/rpc/host-ensure-start.ts";
 import { createSocketSecret, readSocketSecret, socketSecretPath } from "../../../src/modes/rpc/socket-transport.ts";
 
@@ -32,6 +32,8 @@ describe("startHost and an existing valid public socket secret", () => {
 		const secretPath = socketSecretPath(socket);
 		const original = await createSocketSecret(secretPath);
 		const paths = await createHostDaemonPaths({ agentDir, socket });
+		// An endpoint is registered before its generations, as every production start does (senpi#7564).
+		await createDaemonDirectories(paths);
 		const reachedSpawn = new Error("start reached the supervisor spawn");
 		vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
 

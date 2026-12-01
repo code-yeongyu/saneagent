@@ -9,7 +9,7 @@ const DEFAULT_DEADLINE_MS = 10_000;
 const DEFAULT_BACKOFF_MS = 25;
 const MAX_BACKOFF_MS = 250;
 
-export { TRANSIENT_CODES };
+;
 
 export class RenameSyncRetryError extends Error {
 	/**

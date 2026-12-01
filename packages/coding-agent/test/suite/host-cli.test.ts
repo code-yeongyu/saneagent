@@ -16,6 +16,7 @@ import {
 } from "./host-cli-support.ts";
 
 const STATUS_FIELDS = [
+	"binaryPath",
 	"capabilities",
 	"claims",
 	"claims_live",
@@ -27,6 +28,7 @@ const STATUS_FIELDS = [
 	"handover",
 	"host_footprint_mb",
 	"host_rss_mb",
+	"installPresent",
 	"instanceId",
 	"launchProfile",
 	"lifecycle",
@@ -34,15 +36,18 @@ const STATUS_FIELDS = [
 	"open_fds",
 	"path_identity_resolver",
 	"pid",
+	"pid_source",
 	"pointer",
 	"processStartTime",
 	"reachable",
+	"refusal",
 	"rss_mb",
 	"runtimeBuildId",
 	"session_rows",
 	"sessions",
 	"shard",
 	"socket",
+	"unresponsive",
 	"zombies",
 ];
 
@@ -67,6 +72,13 @@ describe.skipIf(process.platform === "win32")("senpi host ensure", () => {
 		expect(typeof payload.instanceId).toBe("string");
 		expect(payload.capabilities).toContain("multi_session");
 		expect(typeof payload.launchProfileId).toBe("string");
+		// senpi#7818: the start says where its time went, ending with the public verification.
+		expect(payload).toMatchObject({
+			startup: {
+				steps_ms: { probe_before: expect.any(Number), ensure: expect.any(Number), probe_after: expect.any(Number) },
+				phases: expect.arrayContaining([expect.objectContaining({ phase: "public_verified" })]),
+			},
+		});
 	}, 120_000);
 
 	it("reuses the running daemon when a second ensure finds it", async () => {
@@ -145,6 +157,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			lifecycle: "ready",
 			socket: qa.socket,
 			pid: ensured.pid,
+			pid_source: "answered",
 			instanceId: ensured.instanceId,
 			generation: 0,
 		});
@@ -170,6 +183,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			"current",
 			"engineVersion",
 			"generation",
+			"host",
 			"host_footprint_mb",
 			"host_rss_mb",
 			"instanceId",
@@ -207,6 +221,7 @@ describe.skipIf(process.platform === "win32")("senpi host status", () => {
 			lifecycle: null,
 			socket: qa.socket,
 			pid: null,
+			pid_source: "none",
 			generations: [],
 		});
 	}, 60_000);

@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TerminalManager } from "../../src/core/extensions/builtin/terminal/manager.ts";
-import { MonitorNotifier } from "../../src/core/extensions/builtin/terminal/monitor-notify.ts";
 import { type MonitorEvent, MonitorRegistry } from "../../src/core/extensions/builtin/terminal/monitor-registry.ts";
 import {
 	type RestoreHandlers,
@@ -24,7 +23,6 @@ import {
 } from "../../src/core/extensions/builtin/terminal/tools/monitor.ts";
 import { spawnCommandSession } from "../../src/core/extensions/builtin/terminal/tools/spawn.ts";
 import type { ExtensionContext } from "../../src/core/extensions/types.ts";
-import { FakeScheduler, line } from "./terminal-monitor-notify-harness.ts";
 
 interface Harness {
 	readonly writer: TerminalManifestWriter;
@@ -309,32 +307,14 @@ describe("durable monitor admission control", () => {
 		expect(seen).toEqual([]);
 	});
 
-	it("keeps a wake-budget mute across a restart: the restored monitor is paused in the snapshot and counted as muted", async () => {
+	it("keeps a delivery pause across a restart: the restored monitor is paused in the snapshot and counted as muted", async () => {
 		const first = await makeHarness();
 		const created = await createPersistent(first, "noisy durable");
 		expect(created.isError, firstText(created)).toBeFalsy();
 		const monitorId = created.details?.monitor_id as string;
 		const runtimeId = created.details?.bash_id as string;
 
-		const scheduler = new FakeScheduler();
-		const notifier = new MonitorNotifier({
-			sendMessage: () => {},
-			getContext: () => ({ mode: "tui", model: { id: "mock", api: "openai-completions" } }) as never,
-			getMode: () => "wake",
-			getSettings: () => ({
-				coalesceWindowMs: 10,
-				rateLimitMs: 1,
-				maxLinesPerInjection: 50,
-				maxCharsPerInjection: 4096,
-				wakeBudget: 1,
-				wakesPerHour: 12,
-			}),
-			pauseMonitors: (ids) => first.registry.pause(ids),
-			scheduler,
-		});
-		notifier.notifyEvent(line(runtimeId, "noisy durable", "chatter"));
-		scheduler.advanceBy(10);
-		notifier.dispose();
+		first.registry.pause([runtimeId]);
 
 		expect(first.registry.snapshot().find((entry) => entry.id === runtimeId)?.paused).toBe(true);
 		await first.writer.flush();

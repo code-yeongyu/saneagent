@@ -25,7 +25,7 @@ export const TOOL_CHILD_INTERNAL_ENV = [
 ] as const;
 
 /** Every internal variable: the server's, and the ones the tool child sets for its own launch shim. */
-export const INTERNAL_ENV = [...TOOL_CHILD_INTERNAL_ENV, LAUNCH_SHIM_COMMAND_LINE_ENV] as const;
+const INTERNAL_ENV = [...TOOL_CHILD_INTERNAL_ENV, LAUNCH_SHIM_COMMAND_LINE_ENV] as const;
 
 /**
  * The one sanitizer for the environment of a command a user (or user code) asked for: none of the internal variables,

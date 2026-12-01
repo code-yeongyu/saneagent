@@ -290,10 +290,10 @@ async function createTuiHarness(): Promise<Harness> {
 	return harness;
 }
 
-function firstTurnEntries(harness: Harness): SessionEntry[] {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE);
+async function firstTurnEntries(harness: Harness): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE,
+	);
 }
 
 describe("first-turn reminder through the real AgentSession", () => {
@@ -307,7 +307,7 @@ describe("first-turn reminder through the real AgentSession", () => {
 		await harness.session.prompt("also cover the timeout path");
 
 		// then
-		const entries = firstTurnEntries(harness);
+		const entries = await firstTurnEntries(harness);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]?.type === "custom_message" ? entries[0].display : undefined).toBe(false);
 	}, 20_000);
@@ -329,13 +329,13 @@ describe("first-turn reminder through the real AgentSession", () => {
 			{ customType: "test:bootstrap", content: "Greet the user.", display: false },
 			{ triggerTurn: true },
 		);
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// when
 		await harness.session.prompt("add retries to fetchUser");
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 	}, 20_000);
 
 	it("does not arm for a question", async () => {
@@ -347,6 +347,6 @@ describe("first-turn reminder through the real AgentSession", () => {
 		await harness.session.prompt("how does fetchUser retry?");
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 	}, 20_000);
 });

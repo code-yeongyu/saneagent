@@ -1,13 +1,13 @@
 import { isRecord, validateMrtrForm } from "./form-schema.ts";
 import { McpMrtrError } from "./errors.ts";
+import { parseElicitationUrl } from "./url-elicitation.ts";
 
 const own = (value: object, key: string) => Object.hasOwn(value, key);
 const byteSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
-type Input = {
-	method: "elicitation/create";
-	params: { mode?: "form" | "url"; message: string; requestedSchema?: unknown };
-};
+type Input =
+	| { method: "elicitation/create"; params: { mode?: "form"; message: string; requestedSchema: unknown } }
+	| { method: "elicitation/create"; params: { mode: "url"; message: string; url: URL } };
 export function parseInputs(result: Record<string, unknown>): Map<string, Input> | undefined {
 	if (!own(result, "requestState") && !own(result, "inputRequests")) throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
 	if (own(result, "requestState") && typeof result.requestState !== "string")
@@ -46,11 +46,13 @@ export function parseInputs(result: Record<string, unknown>): Map<string, Input>
 		)
 			throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
 		const params = input.params;
+		const message = input.params.message;
 		checkStrings(params);
 		if (params.mode === "url") {
-			if (typeof params.url !== "string" || typeof params.elicitationId !== "string")
-				throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
-			throw new McpMrtrError("MCP_MRTR_UNSUPPORTED_INPUT");
+			// 2026-07-28 removed elicitationId; an older server's id is accepted and ignored.
+			const url = parseElicitationUrl(params.url);
+			if (!url) throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
+			inputs.set(key, { method: "elicitation/create", params: { mode: "url", message, url } });
 		} else {
 			if (params.mode !== undefined && params.mode !== "form") throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
 			if (
@@ -60,8 +62,11 @@ export function parseInputs(result: Record<string, unknown>): Map<string, Input>
 			)
 				throw new McpMrtrError("MCP_MRTR_INPUT_LIMIT");
 			if (!validateMrtrForm(params.requestedSchema)) throw new McpMrtrError("MCP_MRTR_INVALID_INPUT");
+			inputs.set(key, {
+				method: "elicitation/create",
+				params: { mode: "form", message, requestedSchema: params.requestedSchema },
+			});
 		}
-		inputs.set(key, input as unknown as Input);
 	}
 	return inputs;
 }

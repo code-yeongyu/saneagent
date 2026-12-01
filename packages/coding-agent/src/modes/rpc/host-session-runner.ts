@@ -8,9 +8,17 @@ import { STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { ResolvedHostLaunchSpec } from "./host-launch-spec.ts";
 import { HOST_EXIT_OK, HOST_EXIT_REFUSED, type HostOutcome, refusal } from "./host-outcome.ts";
 import type { HostTarget } from "./host-runner.ts";
+import {
+	type HostSessionLogout,
+	type HostSessionRemoveAccount,
+	hostSessionAccounts,
+	hostSessionLogout,
+	hostSessionRemoveAccount,
+} from "./host-session-accounts.ts";
 import { detachBeforeClose } from "./host-session-detach.ts";
 import { mapError } from "./host-session-errors.ts";
 import { type HostSessionOpen, openHostSession } from "./host-session-open.ts";
+import { type HostSessionRead, readHostSession } from "./host-session-read.ts";
 import { resolveSessionRef, type SessionRef } from "./host-session-ref.ts";
 import { type HostSessionWait, waitForHostSession } from "./host-session-wait.ts";
 import {
@@ -20,6 +28,7 @@ import {
 	RpcCommandError,
 	type RpcTransportGoneError,
 } from "./rpc-client.ts";
+import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import { RpcRequestTimeoutError } from "./rpc-request-deadline.ts";
 import type { RpcSessionClosedEvent } from "./rpc-types.ts";
 
@@ -39,13 +48,24 @@ export type HostSessionRequest = { target: HostTarget } & (
 	| { action: "prompt"; ref: SessionRef; text: string }
 	| { action: "steer"; ref: SessionRef; text: string }
 	| { action: "abort"; ref: SessionRef }
-	| { action: "read"; ref: SessionRef; tail?: number; since?: string; messages: boolean }
+	| ({ action: "read"; ref: SessionRef } & HostSessionRead)
 	| { action: "state"; ref: SessionRef }
+	| { action: "accounts"; ref: SessionRef }
+	| ({ action: "logout"; ref: SessionRef } & HostSessionLogout)
+	| ({ action: "remove-account"; ref: SessionRef } & HostSessionRemoveAccount)
 	| { action: "list" }
 	| ({ action: "wait"; ref: SessionRef } & HostSessionWait)
 );
 
-export async function runHostSessionRequest(request: HostSessionRequest): Promise<HostOutcome> {
+/**
+ * Every dial of this request (its ensure, probes and client) proves the target's host from the root that host publishes
+ * under: an enclosing key root or SENPI_RPC_KEY_ROOT when one is set, else the target's agent dir (omo#15197).
+ */
+export function runHostSessionRequest(request: HostSessionRequest): Promise<HostOutcome> {
+	return withRpcKeyRoot(rpcKeyRoot({}, request.target.agentDir), () => runHostSessionRequestInKeyRoot(request));
+}
+
+async function runHostSessionRequestInKeyRoot(request: HostSessionRequest): Promise<HostOutcome> {
 	const deadline = Date.now() + STOP_WAIT_BUDGET_MS;
 	for (;;) {
 		try {
@@ -174,31 +194,14 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 					exitCode: HOST_EXIT_OK,
 					payload: { action: "state", sessionId, durableSessionId, state: await client.getState() },
 				};
-			case "read": {
-				if (request.messages) {
-					const all = await client.getMessages();
-					const messages = request.tail === undefined ? all : all.slice(-request.tail);
-					return {
-						exitCode: HOST_EXIT_OK,
-						payload: { action: "read", sessionId, messages, count: messages.length },
-					};
-				}
-				const { entries, leafId } = await client.getEntries(request.since);
-				const slice = request.tail === undefined ? entries : entries.slice(-request.tail);
-				return {
-					exitCode: HOST_EXIT_OK,
-					payload: {
-						action: "read",
-						sessionId,
-						entries: slice,
-						count: slice.length,
-						total: entries.length,
-						leafId,
-						nextSince: slice.at(-1)?.id ?? request.since ?? null,
-						...(request.since !== undefined && { since: request.since }),
-					},
-				};
-			}
+			case "read":
+				return await readHostSession(client, sessionId, request);
+			case "accounts":
+				return await hostSessionAccounts(client, sessionId);
+			case "logout":
+				return await hostSessionLogout(client, sessionId, request);
+			case "remove-account":
+				return await hostSessionRemoveAccount(client, sessionId, request);
 			case "wait":
 				return await waitForHostSession(client, sessionId, request, (handler) => {
 					disconnected = handler;

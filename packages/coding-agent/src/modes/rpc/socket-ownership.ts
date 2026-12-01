@@ -14,7 +14,7 @@ import { execFile } from "node:child_process";
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { dirname } from "node:path";
-import { socketHoldersByIdentity } from "./socket-holders-by-identity.ts";
+import { holdersNamingEntry, socketHoldersByIdentity } from "./socket-holders-by-identity.ts";
 import { resolveSocketTransportAddress } from "./socket-transport.ts";
 
 /** Filesystem identity of one bound socket path entry. */
@@ -35,7 +35,7 @@ export const PUBLIC_SOCKET_IDENTITY_FILE = "public-socket.owner";
 export type EndpointOwnership = "held" | "replaced" | "absent" | "unknown";
 
 /** Default bound on waiting for a supervisor to publish its ownership token. */
-export const SOCKET_IDENTITY_WAIT_MS = 30_000;
+const SOCKET_IDENTITY_WAIT_MS = 30_000;
 
 /**
  * `sun_path` is 104 bytes INCLUDING its terminator on macOS, so a bindable path fits in 103.
@@ -89,35 +89,34 @@ export function classifyConnectError(code: string | undefined, platform: NodeJS.
 	return "live";
 }
 
-/** Whether any process holds the entry open: pids from `lsof -t`, none, or unknown. */
+/** Whether any process holds the entry open: the proven holders' pids, none, or unknown. */
 export type SocketHolders = (socketPath: string) => Promise<readonly number[] | undefined>;
 
 const HOLDER_PROBE_TIMEOUT_MS = 5_000;
 
 /**
  * `lsof -- <path>` matches a unix socket by the name it was bound at. An entry published with `link(2)` (nlink > 1)
- * is bound elsewhere (#5319), so a path lookup that finds nobody falls back to matching by inode.
+ * is bound elsewhere (#5319), so a path lookup that finds nobody falls back to matching by inode. Either way a pid
+ * counts only when a socket name lsof lists for it resolves to the entry now (senpi#7927).
  */
 export const lsofSocketHolders: SocketHolders = async (socketPath) => {
-	const byPath = await lsofHoldersByPath(socketPath);
-	if (byPath === undefined || byPath.length > 0) return byPath;
 	const entry = await lstat(socketPath).catch(() => undefined);
-	return entry !== undefined && entry.nlink > 1 ? socketHoldersByIdentity(entry) : byPath;
+	if (entry === undefined) return [];
+	const byPath = await lsofHoldersByPath(socketPath, entry);
+	if (byPath === undefined || byPath.length > 0) return byPath;
+	return entry.nlink > 1 ? socketHoldersByIdentity(entry) : byPath;
 };
 
-const lsofHoldersByPath: SocketHolders = (socketPath) =>
-	new Promise((resolve) => {
-		execFile("lsof", ["-t", "--", socketPath], { timeout: HOLDER_PROBE_TIMEOUT_MS }, (error, stdout) => {
-			const pids = String(stdout)
-				.split(/\s+/)
-				.filter((part) => /^\d+$/.test(part))
-				.map(Number);
-			if (pids.length > 0) return resolve(pids);
+function lsofHoldersByPath(socketPath: string, entry: SocketFileIdentity): Promise<readonly number[] | undefined> {
+	return new Promise((resolve) => {
+		execFile("lsof", ["-F", "pn", "--", socketPath], { timeout: HOLDER_PROBE_TIMEOUT_MS }, (error, stdout) => {
 			// lsof exits 1 with no output when nothing holds the file; anything else proves nothing.
 			const exitCode: unknown = error === null ? undefined : Reflect.get(error, "code");
-			resolve(error === null || exitCode === 1 ? [] : undefined);
+			if (error !== null && exitCode !== 1) return resolve(undefined);
+			resolve(holdersNamingEntry(String(stdout), entry));
 		});
 	});
+}
 
 const CONNECT_PROBE_TIMEOUT_MS = 2_000;
 

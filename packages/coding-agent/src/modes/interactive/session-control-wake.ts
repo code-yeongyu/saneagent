@@ -104,7 +104,12 @@ const INBOX_ARM_ATTEMPT_MS = 200;
 /** A live inbox watch. `armed` settles once arming did: the watch confirmed, the bounded retry ran out, or it was stopped. */
 export interface InboxWatch {
 	readonly armed: Promise<void>;
-	stop(): void;
+	/**
+	 * Stops the watch at once; the promise settles when nothing it started still writes into the inbox
+	 * directory (the arming sentinel's last write and its removal) and the watch itself is torn down, so a
+	 * caller that removes the directory afterwards cannot race them (senpi#7892).
+	 */
+	stop(): Promise<void>;
 }
 
 /**
@@ -148,10 +153,10 @@ export async function watchInbox(
 	const armed = Promise.race([confirmation.promise.then((confirmed) => (confirmed ? undefined : arming)), arming]);
 	return {
 		armed,
-		stop: () => {
+		stop: async () => {
 			stopped = true;
 			confirmation.resolve(false);
-			void Promise.resolve(unsubscribe()).catch(onError);
+			await Promise.all([arming, Promise.resolve(unsubscribe()).catch(onError)]);
 		},
 	};
 }

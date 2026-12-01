@@ -17,9 +17,11 @@ import { RPC_ERROR_MISSING_SESSION_ID } from "./rpc-types.ts";
 import { answerListHands, answerSelectHand } from "./hand-selection-commands.ts";
 import { attachSession, reclaimSession, releaseAttachment } from "./session-attachment-commands.ts";
 import { attachmentGate } from "./session-attachment-gate.ts";
+import { answererGate, withoutAnswerKey } from "./prompt-answerer-gate.ts";
 import { runWithSessionAttribution } from "./session-attribution.ts";
 import { dispatchSessionBinding } from "./session-held.ts";
 import { findSession } from "./find-session.ts";
+import { retireSessionById } from "./retire-session.ts";
 import { routeMoveSession } from "./session-move-router.ts";
 import { releaseSession } from "./session-release.ts";
 import { releaseConnection } from "./session-router-attachments.ts";
@@ -39,6 +41,8 @@ import {
 	notAttachedRefusal,
 } from "./session-status-commands.ts";
 import { unloadSession } from "./session-unload.ts";
+import { setTelemetryConsent } from "./session-router-telemetry.ts";
+import { readExtensionState } from "./session-router-extension-read.ts";
 
 /**
  * Every routed command runs inside its session's attribution scope, so a stall the
@@ -54,13 +58,15 @@ export function handle(host: RouterContext, command: RpcCommand): Promise<RpcRes
 }
 
 function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse | undefined> {
+	if (host.conditionalDrain) return Promise.resolve(error(command.id, command.type, "host_draining"));
 	const routed = host.routes.command(command, () => admitted(host, command));
 	if (routed) return routed;
 	if ("sessionId" in command && command.sessionId !== undefined && host.registry.peek(command.sessionId)?.speculative)
 		return Promise.resolve(error(command.id, command.type, "unknown_session"));
 	if (command.type === "park_session") return parkSession(host, command);
-	const refusal = attachmentGate(host, command) ?? compactAdmissionGate(host, command);
+	const refusal = attachmentGate(host, command) ?? answererGate(host, command) ?? compactAdmissionGate(host, command);
 	if (refusal) return Promise.resolve(refusal);
+	command = withoutAnswerKey(command);
 	// RULING-111 (LEAK-B/C): the host-side pre-declaration belongs to the compact negotiation; with the flag off a
 	// session-scoped declaration reaches its session exactly as on main.
 	if (command.type === "set_client_info" && compactUpdatesEnabled()) {
@@ -101,7 +107,7 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 			else host.activeRequests.delete(sessionId);
 			if (sessionId !== undefined)
 				for (const listener of host.requestSettledListeners.get(sessionId) ?? []) listener();
-			if (host.draining) sweepDrain(host);
+			if (host.draining) void sweepDrain(host);
 		}),
 	);
 }
@@ -112,7 +118,7 @@ function otherAttachments(host: RouterContext, caller: string | undefined, sessi
 	return Math.max(0, (host.registry.peek(sessionId)?.attachments ?? 0) - own);
 }
 
-export async function dispatch(
+async function dispatch(
 	host: RouterContext,
 	command: Exclude<RpcCommand, { type: "warm" | "park_session" }>,
 ): Promise<RpcResponse | undefined> {
@@ -163,6 +169,11 @@ export async function dispatch(
 		return findSession(
 			// The host's own directory when the registry carries none: a worker-runtime host runs its sessions in workers and
 			// still keeps the session files. Only this lookup reads it; `move_session` reads the registry's and stays refused.
+			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
+			command,
+		);
+	if (command.type === "retire_session")
+		return retireSessionById(
 			{ agentDir: host.registry.agentDir ?? host.defaults.agentDir, hosted: () => host.registry.list() },
 			command,
 		);
@@ -260,6 +271,7 @@ export async function dispatch(
 		return answerReleaseRecovery(host.writer.recoveryEvents, host.writer, command);
 	if (command.type === "get_recovery_page" || command.type === "release_recovery")
 		return compactTransportDisabled(command);
+	if (command.type === "read_extension_state") return readExtensionState(host, command);
 	if (!command.sessionId) return error(command.id, command.type, RPC_ERROR_MISSING_SESSION_ID);
 	const sessionId = command.sessionId;
 	if (host.writer.isSessionSealed(sessionId) && host.registry.peek(sessionId)?.state === "open")
@@ -268,6 +280,7 @@ export async function dispatch(
 			action: "unload_and_reopen",
 		});
 	if (command.type === "set_session_context") return setSessionContext(host, command);
+	if (command.type === "set_telemetry_consent") return setTelemetryConsent(host, command);
 	try {
 		const entry = host.registry.getForCommand(sessionId, command.type);
 		await dispatchSessionBinding(
@@ -284,7 +297,7 @@ export async function dispatch(
 }
 
 /** Any attached connection may patch; a host with no per-connection identity (stdio) owns every session. */
-export function setSessionContext(
+function setSessionContext(
 	host: RouterContext,
 	command: Extract<RpcCommand, { type: "set_session_context" }>,
 ): RpcResponse {
