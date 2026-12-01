@@ -53,9 +53,6 @@ export function grantHolds(grants: ReadonlySet<string> | undefined, grant: strin
 	return grants === undefined || grants.has(grant);
 }
 
-const NO_SKILLS = { skills: [], diagnostics: [] };
-const NO_PROMPTS = { prompts: [], diagnostics: [] };
-
 /**
  * The resource-loader options a policy-governed session is built with: without `context.files` no context file is
  * read; without `skills` / `prompt_templates` none is listed, whatever path supplied it (settings, the host's own
@@ -70,9 +67,11 @@ export function grantedResourceLoaderOptions(
 	const held = sessionGrantSet(grants);
 	return {
 		...(grantHolds(held, SESSION_GRANT.contextFiles) ? {} : { noContextFiles: true }),
-		...(grantHolds(held, SESSION_GRANT.skills) ? {} : { noSkills: true, skillsOverride: () => NO_SKILLS }),
+		...(grantHolds(held, SESSION_GRANT.skills)
+			? {}
+			: { noSkills: true, skillsOverride: () => ({ skills: [], diagnostics: [] }) }),
 		...(grantHolds(held, SESSION_GRANT.promptTemplates)
 			? {}
-			: { noPromptTemplates: true, promptsOverride: () => NO_PROMPTS }),
+			: { noPromptTemplates: true, promptsOverride: () => ({ prompts: [], diagnostics: [] }) }),
 	};
 }

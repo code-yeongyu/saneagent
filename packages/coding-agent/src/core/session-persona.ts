@@ -20,8 +20,6 @@ export interface SessionPersona {
 	readonly grants?: readonly string[];
 }
 
-const PERSONA_KEYS: ReadonlySet<string> = new Set(["appendSystemPrompt", "tools", "excludeTools", "grants"]);
-
 /** The bytes one argv entry holds on POSIX with headroom: what a per-process child could have been given. */
 const MAX_SESSION_PERSONA_PROMPT_BYTES = 100_000;
 const MAX_SESSION_PERSONA_TOOLS = 256;
@@ -37,7 +35,7 @@ export function sessionPersonaError(value: unknown): string | undefined {
 		"persona must be { appendSystemPrompt?: string, tools?: string[], excludeTools?: string[], grants?: string[] }.";
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return shape;
 	const record = value as Record<string, unknown>;
-	if (Object.keys(record).some((key) => !PERSONA_KEYS.has(key))) return shape;
+	if (Object.keys(record).some((key) => !isPersonaKey(key))) return shape;
 	const prompt = record.appendSystemPrompt;
 	if (prompt !== undefined) {
 		if (typeof prompt !== "string" || prompt.length === 0) return shape;
@@ -52,6 +50,10 @@ export function sessionPersonaError(value: unknown): string | undefined {
 			return `persona.${key} allows at most ${MAX_SESSION_PERSONA_TOOLS} tool names.`;
 	}
 	return sessionGrantsError(record.grants);
+}
+
+function isPersonaKey(key: string): boolean {
+	return key === "appendSystemPrompt" || key === "tools" || key === "excludeTools" || key === "grants";
 }
 
 // A padded name would match no tool, so a deny entry like " write" would deny nothing: refused, never trimmed.

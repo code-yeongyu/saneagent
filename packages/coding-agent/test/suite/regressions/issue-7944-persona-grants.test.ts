@@ -158,7 +158,8 @@ describe("persona.grants (senpi#7944)", () => {
 		).toMatchObject({ success: true });
 		const afterSwitch = await host.systemPromptSent(sessionId);
 
-		for (const prompt of [afterNew, afterSwitch]) for (const marker of ALL_MARKERS) expect(prompt).not.toContain(marker);
+		for (const prompt of [afterNew, afterSwitch])
+			for (const marker of ALL_MARKERS) expect(prompt).not.toContain(marker);
 		expect(starts.map((start) => start.grants)).toEqual([[GATEWAY_GRANT], [GATEWAY_GRANT], [GATEWAY_GRANT]]);
 	});
 
