@@ -14,6 +14,7 @@ export const REVIEWED_FIELDS = {
 	get_state: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_snapshot: { fields: ["admissionId", "id", "maxBytes", "observe", "sessionId", "tail", "type"] },
 	get_entries: { fields: ["admissionId", "before", "id", "limit", "maxBytes", "sessionId", "since", "tail", "type"] },
+	read_extension_state: { fields: ["admissionId", "data", "id", "name", "observe", "sessionId", "type"] },
 	get_messages: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_tree: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_fork_messages: { fields: ["admissionId", "id", "sessionId", "type"] },

@@ -25,6 +25,7 @@ const READ_ONLY_OR_CONTROL = new Set<RpcInboundRecord["type"]>([
 	"resolve_path",
 	"get_fork_messages",
 	"get_entries",
+	"read_extension_state",
 	"get_tree",
 	"get_last_assistant_text",
 	"get_messages",

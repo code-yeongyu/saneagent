@@ -42,6 +42,7 @@ import {
 } from "./session-status-commands.ts";
 import { unloadSession } from "./session-unload.ts";
 import { setTelemetryConsent } from "./session-router-telemetry.ts";
+import { readExtensionState } from "./session-router-extension-read.ts";
 
 /**
  * Every routed command runs inside its session's attribution scope, so a stall the
@@ -269,6 +270,7 @@ async function dispatch(
 		return answerReleaseRecovery(host.writer.recoveryEvents, host.writer, command);
 	if (command.type === "get_recovery_page" || command.type === "release_recovery")
 		return compactTransportDisabled(command);
+	if (command.type === "read_extension_state") return readExtensionState(host, command);
 	if (!command.sessionId) return error(command.id, command.type, RPC_ERROR_MISSING_SESSION_ID);
 	const sessionId = command.sessionId;
 	if (host.writer.isSessionSealed(sessionId) && host.registry.peek(sessionId)?.state === "open")

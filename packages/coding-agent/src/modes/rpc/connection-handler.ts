@@ -77,7 +77,7 @@ import type {
 	ExtensionWidgetOptions,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
-import { ExtensionRpcRequestNotFoundError } from "../../core/extensions/runner.ts";
+import { ExtensionRpcRequestNotFoundError, ObservableReadError } from "../../core/extensions/runner.ts";
 import { attachMcpGrantPresentation } from "../../core/mcp-grant-presentations.ts";
 import { describeUsageLimitEntry, describeUsageLimitMessage } from "../../core/retry-fallback/usage-limit.ts";
 import { setSessionArchived } from "../../core/session-archived.ts";
@@ -2437,6 +2437,22 @@ export function createRpcConnectionHandler(
 				return result.ok
 					? success(id, "write_user_skill_file", result.data)
 					: error(id, "write_user_skill_file", result.message, result.errorCode, result.errorData);
+			}
+
+			case "read_extension_state": {
+				if (command.name.trim().length === 0)
+					return error(id, command.type, "Extension RPC request name cannot be empty");
+				try {
+					const data = await session.extensionRunner.readObservableState({
+						name: command.name,
+						data: command.data,
+						sessionNamed: command.sessionId !== undefined,
+					});
+					return success(id, "read_extension_state", data);
+				} catch (cause) {
+					if (cause instanceof ObservableReadError) return error(id, command.type, cause.message, cause.code);
+					throw cause;
+				}
 			}
 
 			case "extension_request":
