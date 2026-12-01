@@ -25,9 +25,8 @@ describe("issue #2537: a persisted message is held once", () => {
 		while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	});
 
-	function mirrorMessages(harness: Harness): unknown[] {
-		return harness.sessionManager
-			.getEntries()
+	async function mirrorMessages(harness: Harness): Promise<unknown[]> {
+		return (await harness.sessionManager.getEntries())
 			.filter((entry): entry is SessionMessageEntry => entry.type === "message")
 			.map((entry) => entry.message);
 	}
@@ -42,7 +41,7 @@ describe("issue #2537: a persisted message is held once", () => {
 		const live = harness.session.messages.filter(
 			(message) => message.role === "user" || message.role === "assistant",
 		);
-		const mirrored = mirrorMessages(harness) as { content: unknown }[];
+		const mirrored = (await mirrorMessages(harness)) as { content: unknown }[];
 		expect(live).toHaveLength(2);
 		// The message's content, its bulk, is one array shared by the agent and the mirror.
 		for (const message of live) {
@@ -61,9 +60,8 @@ describe("issue #2537: a persisted message is held once", () => {
 		const file = harness.sessionManager.getSessionFile();
 		if (file === undefined) throw new Error("the harness session is not persisted to a file");
 		const reloaded = SessionManager.open(file);
-		expect(JSON.parse(JSON.stringify(mirrorMessages(harness)))).toEqual(
-			reloaded
-				.getEntries()
+		expect(JSON.parse(JSON.stringify(await mirrorMessages(harness)))).toEqual(
+			(await reloaded.getEntries())
 				.filter((entry): entry is SessionMessageEntry => entry.type === "message")
 				.map((entry) => entry.message),
 		);
@@ -84,11 +82,10 @@ describe("issue #2537: a persisted message is held once", () => {
 		expect(live?.role === "assistant" && live.errorMessage).toContain("is left out of later requests");
 		const file = harness.sessionManager.getSessionFile();
 		if (file === undefined) throw new Error("the harness session is not persisted to a file");
-		const reloaded = SessionManager.open(file)
-			.getEntries()
+		const reloaded = (await SessionManager.open(file).getEntries())
 			.filter((entry): entry is SessionMessageEntry => entry.type === "message")
 			.map((entry) => entry.message);
-		expect(JSON.parse(JSON.stringify(mirrorMessages(harness)))).toEqual(reloaded);
+		expect(JSON.parse(JSON.stringify(await mirrorMessages(harness)))).toEqual(reloaded);
 	});
 
 	it.each([
@@ -97,7 +94,7 @@ describe("issue #2537: a persisted message is held once", () => {
 		["Infinity", { ratio: Number.POSITIVE_INFINITY }, { ratio: null }],
 		["a class instance", { set: new Set([1]) }, { set: {} }],
 		["a sparse array", { list: sparse(1, 3) }, { list: [1, null, 3] }],
-	] as const)("keeps the JSON copy for a message holding %s", (_name, details, reloaded) => {
+	] as const)("keeps the JSON copy for a message holding %s", async (_name, details, reloaded) => {
 		const manager = SessionManager.inMemory();
 		const message = {
 			role: "toolResult" as const,
@@ -109,7 +106,7 @@ describe("issue #2537: a persisted message is held once", () => {
 			timestamp: 1,
 		};
 		const id = manager.appendOwnedMessage(message as unknown as OwnedMessage);
-		const stored = (manager.getEntry(id) as SessionMessageEntry).message as unknown as {
+		const stored = ((await manager.getEntry(id)) as SessionMessageEntry).message as unknown as {
 			content: unknown;
 			details: unknown;
 		};
@@ -118,7 +115,7 @@ describe("issue #2537: a persisted message is held once", () => {
 		expect(stored.content).not.toBe(message.content);
 	});
 
-	it("keeps the JSON copy for a message with a resident string, so the idle release cannot leak a token", () => {
+	it("keeps the JSON copy for a message with a resident string, so the idle release cannot leak a token", async () => {
 		const manager = SessionManager.inMemory();
 		const big = "x".repeat(40 * 1024);
 		const message = {
@@ -132,9 +129,9 @@ describe("issue #2537: a persisted message is held once", () => {
 		const id = manager.appendOwnedMessage(message);
 		// The idle release tokenizes the agent's live messages in place.
 		manager.getResidentStore().externalizeInPlace([message]);
-		const stored = (manager.getEntry(id) as SessionMessageEntry).message as { content: { text: string }[] };
+		const stored = ((await manager.getEntry(id)) as SessionMessageEntry).message as { content: { text: string }[] };
 		expect(stored.content[0]?.text).toBe(big);
-		const projected = manager.buildSessionContext().messages.at(-1) as { content: { text: string }[] };
+		const projected = (await manager.buildSessionContext()).messages.at(-1) as { content: { text: string }[] };
 		expect(projected.content[0]?.text).toBe(big);
 	});
 });

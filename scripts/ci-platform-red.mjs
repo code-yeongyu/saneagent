@@ -53,14 +53,15 @@ function runJobs(gh, path) {
 }
 
 /**
- * The latest settled push run on main of every platform workflow, with its failed macOS/Windows jobs.
+ * The latest settled run on main of every platform workflow (a push or a ci.yml checkpoint run, senpi#7914), with its
+ * failed macOS/Windows jobs.
  * @param {(args: string[]) => string} gh
  */
 export function latestPlatformResults(gh) {
 	return Object.keys(PLATFORM_WORKFLOWS).map((file) => {
 		try {
 			const listed = JSON.parse(
-				gh(["api", `repos/{owner}/{repo}/actions/workflows/${file}/runs?branch=main&event=push&status=completed&per_page=20`]),
+				gh(["api", `repos/{owner}/{repo}/actions/workflows/${file}/runs?branch=main&status=completed&per_page=20`]),
 			);
 			const run = (listed.workflow_runs ?? []).find((candidate) => !NOT_RUN.has(candidate.conclusion ?? ""));
 			if (!run) return { file, run: null };

@@ -28,7 +28,7 @@ export async function* readLines(path) {
 
 let builtTransform;
 /** The real transform from `dist`; the builder never re-implements it. */
-export async function loadUsageLimitTransform() {
+async function loadUsageLimitTransform() {
 	if (builtTransform !== undefined) return builtTransform;
 	if (!existsSync(BUILT_USAGE_LIMIT)) {
 		throw new QaFailure("built_package_missing", `${BUILT_USAGE_LIMIT} not found; run npm run build in packages/coding-agent`);

@@ -16,7 +16,7 @@ export interface BodyResult {
 }
 
 /** Full collections before a window keep earlier garbage (module graphs, prior reps) out of its CPU time. */
-export function collectGarbage(): void {
+function collectGarbage(): void {
 	const bun: unknown = Reflect.get(globalThis, "Bun");
 	const bunGc = typeof bun === "object" && bun !== null ? Reflect.get(bun, "gc") : undefined;
 	if (typeof bunGc === "function") {

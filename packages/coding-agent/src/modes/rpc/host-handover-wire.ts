@@ -7,6 +7,7 @@
  * `data` shape: `{ state, operation_id, ... }` for an operation, `{ refused, detail }` for a refusal.
  */
 
+import type { HostInstall } from "./host-install.ts";
 import { type EngineBuildIdentity, engineIdentityOf } from "../../core/engine-build-identity.ts";
 import { writeDaemonEnvKeys } from "./host-daemon-env.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
@@ -95,7 +96,7 @@ export function beginHandoverResponse(id: unknown, answer: HandoverAnswer | stri
 	};
 }
 
-export function handoverWire(view: HandoverView): Record<string, unknown> {
+function handoverWire(view: HandoverView): Record<string, unknown> {
 	return {
 		operation_id: view.operationId,
 		state: view.state,
@@ -120,6 +121,7 @@ export function withHostIdentity(
 	response: RpcResponse,
 	runtimeBuildId: string | undefined,
 	handover: HandoverView | undefined,
+	install?: HostInstall,
 ): object {
 	if (response.command !== "get_protocol_info" || !response.success) return response;
 	return {
@@ -127,6 +129,7 @@ export function withHostIdentity(
 		data: {
 			...response.data,
 			...(runtimeBuildId !== undefined && { runtimeBuildId }),
+			...(install !== undefined && { installPath: install.path, installPresent: install.present }),
 			...(handover !== undefined && { handover: handoverWire(handover) }),
 		},
 	};
@@ -143,10 +146,12 @@ export function isHostIdle(
 ): boolean {
 	if ((inFlight.get(undefined) ?? 0) > 0) return false;
 	const sessions = registry.list();
+	// Idle counts park and gone alike, so whether a transcript directory is gone never changes the answer.
 	const verdicts = selectDrainVerdicts(
 		registry,
 		(sessionId) => (inFlight.get(sessionId) ?? 0) > 0,
 		() => {},
+		() => false,
 	);
 	return verdicts.park.length + verdicts.gone.length === sessions.length;
 }

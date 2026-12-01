@@ -11,7 +11,7 @@ const MENU = [
 	"Revert policy",
 ] as const;
 
-export function formatModel(model: Model<Api>): string {
+function formatModel(model: Model<Api>): string {
 	return `${model.provider}/${model.id}`;
 }
 

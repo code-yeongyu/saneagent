@@ -14,6 +14,7 @@ export const REVIEWED_FIELDS = {
 	get_state: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_snapshot: { fields: ["admissionId", "id", "maxBytes", "observe", "sessionId", "tail", "type"] },
 	get_entries: { fields: ["admissionId", "before", "id", "limit", "maxBytes", "sessionId", "since", "tail", "type"] },
+	read_extension_state: { fields: ["admissionId", "data", "id", "name", "observe", "sessionId", "type"] },
 	get_messages: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_tree: { fields: ["admissionId", "id", "sessionId", "type"] },
 	get_fork_messages: { fields: ["admissionId", "id", "sessionId", "type"] },
@@ -47,6 +48,7 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"sessionTitlePrompt",
 			"streamingBehavior",
@@ -68,6 +70,7 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"type",
 			"whenIdle",
@@ -85,15 +88,27 @@ export const REVIEWED_FIELDS = {
 			"id",
 			"images",
 			"message",
+			"origin",
 			"sessionId",
 			"type",
 			"whenIdle",
 		],
 	},
 	abort: {
-		fields: ["admissionId", "awaitIdle", "clearQueue", "effectId", "graceMs", "id", "intent", "sessionId", "type"],
+		fields: [
+			"admissionId",
+			"awaitIdle",
+			"clearQueue",
+			"effectId",
+			"graceMs",
+			"id",
+			"intent",
+			"keepQueued",
+			"sessionId",
+			"type",
+		],
 	},
-	interrupt: { fields: ["admissionId", "background", "id", "intent", "sessionId", "turnId", "type"] },
+	interrupt: { fields: ["admissionId", "background", "id", "intent", "keepQueued", "sessionId", "turnId", "type"] },
 	abort_retry: { fields: ["admissionId", "id", "sessionId", "type"] },
 	abort_compaction: { fields: ["admissionId", "id", "sessionId", "type"] },
 	abort_branch_summary: { fields: ["admissionId", "id", "sessionId", "type"] },
@@ -186,6 +201,9 @@ export const REVIEWED_FIELDS = {
 	extension_ui_response: {
 		fields: [
 			"answerId",
+			// `answerKey` (senpi#7572) is the run's answer key: the router checks it and strips it before dispatch, so it only
+			// narrows who may answer; no path or process, class unchanged.
+			"answerKey",
 			"answers",
 			"cancelled",
 			"comment",
@@ -197,10 +215,11 @@ export const REVIEWED_FIELDS = {
 			"value",
 		],
 	},
-	extension_ui_progress: { fields: ["answers", "comment", "id", "sessionId", "type"] },
+	extension_ui_progress: { fields: ["answerKey", "answers", "comment", "id", "sessionId", "type"] },
 	new_session: { version: 1, fields: ["admissionId", "id", "parentSession", "sessionId", "type"] },
 	open_session: {
-		version: 2,
+		// `forkFrom` (omo#13031) reads another session's file on this host: rule version 3 moves it to device_admin.
+		version: 3,
 		fields: [
 			"admissionId",
 			"attended",
@@ -208,20 +227,32 @@ export const REVIEWED_FIELDS = {
 			"browserEngine",
 			"context",
 			"cwd",
+			// `designatedAnswerer` (senpi#7572) only chooses whether the run this open creates takes answers from its opener alone:
+			// no path, credential or process, class unchanged.
+			"designatedAnswerer",
 			"durableSessionId",
 			"env",
 			"expectedHostInstance",
+			"forkFrom",
 			"id",
 			"kind",
 			"modelId",
 			"permissionPreset",
+			// `persona` (omo#13057) is prompt text and tool names that only narrow the session this open creates (the caller
+			// could open it with every tool): no path, credential or process, class unchanged. Its text is never read as a file.
+			"persona",
+			// `persistence` (senpi#7567) only narrows what the open writes: `none` writes nothing. No path or credential, class unchanged.
+			"persistence",
 			"promptSurface",
 			"provider",
+			"reopenRetired",
 			"retain_on_disconnect",
 			"retry",
 			"retryFallback",
 			"sessionPath",
 			"spawnedBy",
+			// `telemetry` (senpi#7446) is the caller's own consent answer: no path, credential or process, class unchanged.
+			"telemetry",
 			"thinkingLevel",
 			"type",
 		],
@@ -231,7 +262,10 @@ export const REVIEWED_FIELDS = {
 	},
 	fork: { fields: ["admissionId", "entryId", "id", "position", "sessionId", "type"] },
 	clone: { fields: ["admissionId", "id", "sessionId", "type"] },
-	close_session: { fields: ["admissionId", "id", "sessionId", "type"] },
+	// `retire` (senpi#7577) only narrows what may reopen the session the caller is already closing: class unchanged.
+	close_session: { fields: ["admissionId", "id", "retire", "sessionId", "type"] },
+	// oh-my-openagent#15268: the durable id alone; no host path is named or answered, so the class stays `thread`.
+	retire_session: { fields: ["admissionId", "durableSessionId", "id", "type"] },
 	unload_session: {
 		// `deliveries` (senpi#7004) only chooses whether a busy session's unwritten deliveries refuse the unload: no path,
 		// credential or process, so the class stays `thread`. `graceful` and `waitMs` (oh-my-openagent#14313) only choose to
@@ -252,9 +286,12 @@ export const REVIEWED_FIELDS = {
 		],
 	},
 	set_session_context: { fields: ["admissionId", "id", "patch", "sessionId", "type"] },
+	set_telemetry_consent: { fields: ["admissionId", "consent", "id", "sessionId", "type"] },
 	attach_session: {
 		fields: [
 			"admissionId",
+			// `answerKey` (senpi#7572): presenting the run's key makes the caller its answerer; class unchanged.
+			"answerKey",
 			"durableSessionId",
 			"expectedHostInstance",
 			"holder",
@@ -262,6 +299,7 @@ export const REVIEWED_FIELDS = {
 			"retry",
 			"sessionId",
 			"takeover",
+			"telemetry",
 			"type",
 		],
 	},

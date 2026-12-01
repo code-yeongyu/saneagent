@@ -10,9 +10,7 @@ import {
 } from "./gate.ts";
 import { applyImageGenerationTools, type ImageGenMode } from "./inject.ts";
 
-export { isOpenAiImageGenEnabled, supportsNativeOpenAiImageGeneration } from "./gate.ts";
-export { applyImageGenerationTools, NATIVE_IMAGE_GEN_TOOL_TYPE } from "./inject.ts";
-
+export { supportsNativeOpenAiImageGeneration } from "./gate.ts";
 /** Arbitration decision for one model. `source`/`reason` are diagnostics only. */
 export interface ImageGenArbitrationState {
 	kind: ImageGenMode;

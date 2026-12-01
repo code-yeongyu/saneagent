@@ -22,7 +22,7 @@ import { SqliteStorage, type SqliteStorageSnapshot } from "./storage.ts";
 import type { SqliteDatabase, SqliteDatabaseFactory } from "./types.ts";
 
 export const SQLITE_STORAGE_VERSION = 1;
-export const SQLITE_SESSION_EXTENSION = ".sqlite";
+const SQLITE_SESSION_EXTENSION = ".sqlite";
 
 const FIRST_AVAILABLE_COMMIT_SEQ = 1;
 const SAFE_SESSION_FILE_ID = /^[A-Za-z0-9_-]+$/;

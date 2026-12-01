@@ -60,7 +60,7 @@ describe("issue #8566: configurationUpdate in the retained suffix", () => {
 		expect(hasUnsafeRetainedContent([message as unknown as AgentMessage])).toBe(true);
 	});
 
-	it("accepts a projected configuration_update entry in the live session context", () => {
+	it("accepts a projected configuration_update entry in the live session context", async () => {
 		// Given: a session with a reasoning-effort change persisted as a
 		// `configuration_update` entry, plus a complete tool-call/result pair.
 		const manager = SessionManager.inMemory();
@@ -91,7 +91,7 @@ describe("issue #8566: configurationUpdate in the retained suffix", () => {
 		void callId;
 
 		// When: the live context is projected and converted for the provider.
-		const messages = convertToLlm(manager.buildSessionContext().messages);
+		const messages = convertToLlm((await manager.buildSessionContext()).messages);
 
 		// Then: the projected configurationUpdate keeps the producer shape, and the
 		// whole context is replay-safe.
@@ -101,7 +101,7 @@ describe("issue #8566: configurationUpdate in the retained suffix", () => {
 		expect(hasUnsafeRetainedContent(messages)).toBe(false);
 	});
 
-	it("keeps the latest reasoning configuration in the retained suffix after a deterministic fallback", () => {
+	it("keeps the latest reasoning configuration in the retained suffix after a deterministic fallback", async () => {
 		// Given: a long session whose newest entry is a reasoning-effort change,
 		// preceded by a complete tool-call/result pair.
 		const manager = SessionManager.inMemory();
@@ -134,7 +134,7 @@ describe("issue #8566: configurationUpdate in the retained suffix", () => {
 
 		// When: summarization fails, the deterministic fallback applies, and the
 		// session continues from the retained suffix.
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const preparation = prepareCompaction(branch, settings, true);
 		if (!preparation) throw new Error("Expected a compactable transcript");
 		const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -156,7 +156,7 @@ describe("issue #8566: configurationUpdate in the retained suffix", () => {
 			fallback.details,
 			true,
 		);
-		const messages = convertToLlm(manager.buildSessionContext().messages);
+		const messages = convertToLlm((await manager.buildSessionContext()).messages);
 
 		// Then: the retained suffix still carries the latest reasoning
 		// configuration instead of omitting it as not replay-safe, and the

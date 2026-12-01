@@ -76,12 +76,18 @@ function abortOnExit(host: ChildProcessWithoutNullStreams, stop: AbortController
 	stop.signal.addEventListener("abort", () => host.off("exit", onExit), { once: true });
 }
 
-/** A retained session whose engine-started run (a peer's delivery) the model holds open on a live host. */
+/** Who sent a delivery, in the wire's shape; absent for a peer delivery that names no sender. */
+type Sender =
+	| { readonly kind: "command_line"; readonly user: string }
+	| { readonly kind: "external"; readonly platform: string };
+
+/** A retained session whose run a delivery started (a peer's, unless `sender` names a person) the model holds open. */
 async function cutEngineRun(
 	qa: Qa,
 	fake: FakeModel,
 	text: string,
 	left: Left,
+	sender?: Sender,
 ): Promise<{ host: ChildProcessWithoutNullStreams; session: OpenedSession }> {
 	const host = await startHost(qa);
 	const opener = await connectPeer(qa.socketPath);
@@ -102,6 +108,7 @@ async function cutEngineRun(
 						deliveryId: "lead-1",
 						text,
 						deliverAs: "followUp",
+						...(sender === undefined ? {} : { sender }),
 					},
 					left(),
 				);
@@ -111,6 +118,30 @@ async function cutEngineRun(
 		return { host, session };
 	} finally {
 		opener.socket.destroy();
+	}
+}
+
+/** The holds a session carries once the host that was restarted under it reopens it for a fresh client. */
+async function holdsAfterRestart(
+	qa: Qa,
+	session: OpenedSession,
+	left: Left,
+): Promise<{ key: string; data?: unknown }[]> {
+	const viewer = await connectPeer(qa.socketPath);
+	try {
+		await waitListed(viewer.peer, [session.durableId], left());
+		const attached = await viewer.peer.request(
+			{ id: "attach", type: "open_session", sessionPath: session.sessionFile, retain_on_disconnect: true },
+			left(),
+		);
+		const state = await viewer.peer.request(
+			{ id: "state", type: "get_state", sessionId: openedSessionId(attached) },
+			left(),
+		);
+		const holds = (state.data as { holds: { key: string; data?: unknown }[] }).holds;
+		return holds.map(({ key, data }) => ({ key, data }));
+	} finally {
+		viewer.socket.destroy();
 	}
 }
 
@@ -171,18 +202,34 @@ describe.skipIf(process.platform === "win32")("an engine run cut by a host resta
 		caseTimeout(1),
 	);
 
-	it.each(["SIGKILL", "SIGTERM"] as const)(
-		"resumes on the next host with no client input after %s",
-		async (signal) => {
+	// A peer's delivery starts an engine run, which resumes by itself on the next host. senpi#7768: a person's delivery (a
+	// terminal command, or a client or connector sending for them) starts a person's run, which waits for that person
+	// under the interrupted-run hold instead.
+	it.each([
+		{ starter: "a peer", signal: "SIGKILL", sender: undefined },
+		{ starter: "a peer", signal: "SIGTERM", sender: undefined },
+		{ starter: "a person (command_line)", signal: "SIGKILL", sender: { kind: "command_line", user: "owner" } },
+		{ starter: "a person (external)", signal: "SIGKILL", sender: { kind: "external", platform: "chat" } },
+	] as const)(
+		"a run $starter started, cut by $signal: resumes on the next host only when the engine started it",
+		async ({ signal, sender }) => {
 			const left = (): number => budget(caseTimeout(2));
-			const qa = scratch(`resume-${signal.toLowerCase()}`);
+			const qa = scratch(`restart-${sender?.kind ?? "peer"}-${signal.toLowerCase()}`);
 			const fake = await startFakeModelServer({ holdOnLastMessage: HOLD_MARKER });
 			writeRpcModelsJson(qa.agentDir, fake.origin);
 			try {
-				const { host } = await cutEngineRun(qa, fake, `[from lead] ${HOLD_MARKER}`, left);
-				// The restarted host gets no connection and no input: whatever reaches the model now, the session sent.
-				const { request } = await restartAndAwaitRequest(qa, fake, host, signal, left);
-				expect(request.latest).not.toContain(HOLD_MARKER);
+				const { host, session } = await cutEngineRun(qa, fake, `[from lead] ${HOLD_MARKER}`, left, sender);
+				if (sender === undefined) {
+					// The restarted host gets no connection and no input: whatever reaches the model now, the session sent.
+					const { request } = await restartAndAwaitRequest(qa, fake, host, signal, left);
+					expect(request.latest).not.toContain(HOLD_MARKER);
+				} else {
+					await stopHost(host, signal);
+					await startHost(qa);
+					expect(await holdsAfterRestart(qa, session, left)).toEqual([
+						{ key: "interrupted-run", data: undefined },
+					]);
+				}
 			} finally {
 				await fake.close();
 			}
@@ -233,24 +280,9 @@ describe.skipIf(process.platform === "win32")("an engine run cut by a host resta
 				const resumed = await restartAndAwaitRequest(qa, fake, host, "SIGKILL", left);
 				await stopHost(resumed.host, "SIGKILL");
 				await startHost(qa);
-				const viewer = await connectPeer(qa.socketPath);
-				try {
-					await waitListed(viewer.peer, [session.durableId], left());
-					const attached = await viewer.peer.request(
-						{ id: "attach", type: "open_session", sessionPath: session.sessionFile, retain_on_disconnect: true },
-						left(),
-					);
-					const state = await viewer.peer.request(
-						{ id: "state", type: "get_state", sessionId: openedSessionId(attached) },
-						left(),
-					);
-					const holds = (state.data as { holds: { key: string; data?: unknown }[] }).holds;
-					expect(holds.map(({ key, data }) => ({ key, data }))).toEqual([
-						{ key: "interrupted-run", data: { reason: "repeated_restart_no_progress" } },
-					]);
-				} finally {
-					viewer.socket.destroy();
-				}
+				expect(await holdsAfterRestart(qa, session, left)).toEqual([
+					{ key: "interrupted-run", data: { reason: "repeated_restart_no_progress" } },
+				]);
 			} finally {
 				await fake.close();
 			}

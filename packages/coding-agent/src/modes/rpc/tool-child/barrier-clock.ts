@@ -16,7 +16,7 @@ const INVOKE = 1;
 const INVOCATIONS = 2;
 const IN_USE = 3;
 
-export const DEFAULT_LAUNCH_SLOTS = 256;
+const DEFAULT_LAUNCH_SLOTS = 256;
 
 export interface SlotState {
 	readonly ackTick: number | null;

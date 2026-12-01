@@ -39,7 +39,7 @@ export type HostCallTarget = (request: {
 	readonly signal: AbortSignal;
 }) => Promise<unknown>;
 
-export class HostCallError extends Error {
+class HostCallError extends Error {
 	readonly code: string;
 	constructor(code: string, message: string) {
 		super(`${code}: ${message}`);
