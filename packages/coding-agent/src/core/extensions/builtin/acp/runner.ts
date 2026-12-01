@@ -59,6 +59,7 @@ export async function runAcpTask(
 	signal: AbortSignal | undefined,
 	configProblems?: readonly string[],
 ): Promise<AcpTaskResult> {
+	if (signal?.aborted) throw new AcpError("ACP task aborted", undefined);
 	const server = resolveServer(servers, params.server, configProblems);
 	const client = new AcpClient({
 		command: server.command,
@@ -72,8 +73,7 @@ export async function runAcpTask(
 	// for the handshake timeouts while the agent process keeps running.
 	const abortPromise = new Promise<never>((_resolve, reject) => {
 		onAbort = () => reject(new AcpError("ACP task aborted", undefined));
-		if (signal?.aborted) onAbort();
-		else signal?.addEventListener("abort", onAbort, { once: true });
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 	try {
 		await Promise.race([client.start(), abortPromise]);
@@ -94,7 +94,6 @@ export async function runAcpTask(
 		};
 	} finally {
 		if (signal !== undefined && onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-		if (sessionId !== undefined) client.cancel(sessionId, "client finished");
 		await client.stop(sessionId);
 	}
 }

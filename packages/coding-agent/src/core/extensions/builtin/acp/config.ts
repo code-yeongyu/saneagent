@@ -105,6 +105,7 @@ export function childEnvFor(
 function safeBaseView(env: Record<string, string | undefined>): Record<string, string> {
 	const result: Record<string, string> = {};
 	for (const name of PROJECT_MCP_SAFE_BASE_NAMES) {
+		if (!Object.hasOwn(env, name)) continue;
 		const value = env[name];
 		if (value !== undefined) result[name] = value;
 	}
@@ -198,10 +199,12 @@ function parseServer(
 			? (entry.permission as AcpPermissionMode)
 			: "reject";
 	if (entry.permission !== undefined && permission === "reject" && entry.permission !== "reject") {
-		problems.push(`${path}: server "${name}" has invalid permission "${String(entry.permission)}"; using "reject"`);
+		problems.push(
+			`${path}: server "${name}" has invalid permission ${JSON.stringify(entry.permission)}; using "reject"`,
+		);
 	}
 	const cwd = parseServerCwd(entry.cwd, scope, path, name, env, problems);
-	if (cwd === "refused") return undefined;
+	if (cwd === null) return undefined;
 	const modeId = typeof entry.mode === "string" ? entry.mode : undefined;
 	const serverEnv = parseEnv(entry.env, path, name, env, scope, problems);
 	if (serverEnv === "refused") return undefined;
@@ -214,13 +217,13 @@ function parseServer(
 			: undefined;
 	if (entry.timeoutMs !== undefined && timeoutMs === undefined) {
 		problems.push(
-			`${path}: server "${name}" has invalid timeoutMs ${String(entry.timeoutMs)}; must be an integer between 1 and 2147483647, falling back to the default`,
+			`${path}: server "${name}" has invalid timeoutMs ${JSON.stringify(entry.timeoutMs)}; must be an integer between 1 and 2147483647, falling back to the default`,
 		);
 	}
 	const enabled = entry.enabled === undefined || entry.enabled === true;
 	if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
 		problems.push(
-			`${path}: server "${name}" has invalid enabled ${String(entry.enabled)}; treating the server as disabled`,
+			`${path}: server "${name}" has invalid enabled ${JSON.stringify(entry.enabled)}; treating the server as disabled`,
 		);
 	}
 	return {
@@ -244,7 +247,7 @@ function parseServerCwd(
 	name: string,
 	env: Record<string, string | undefined>,
 	problems: string[],
-): string | undefined | "refused" {
+): string | undefined | null {
 	if (typeof value !== "string") return undefined;
 	if (scope === "project") {
 		const refused = forbiddenProjectReferences(value, env);
@@ -252,13 +255,13 @@ function parseServerCwd(
 			problems.push(
 				`${path}: server "${name}" cwd references ${refused.map((v) => `\${${v}}`).join(", ")}${SAFE_BASE_REFUSAL}`,
 			);
-			return "refused";
+			return null;
 		}
 	}
 	const interpolated = interpolate(value, env);
 	if (interpolated === undefined) {
 		problems.push(`${path}: server "${name}" cwd contains a forbidden "!" value`);
-		return "refused";
+		return null;
 	}
 	return interpolated;
 }

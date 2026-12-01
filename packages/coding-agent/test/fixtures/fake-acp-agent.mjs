@@ -16,7 +16,7 @@
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
-import { closeSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, writeFileSync } from "node:fs";
 
 const SESSION_ID = "fake-acp-session-1";
 
@@ -27,6 +27,7 @@ function argValue(flag) {
 
 const MODE = process.env.FAKE_ACP_MODE ?? argValue("--mode") ?? "happy";
 const PID_FILE = process.env.FAKE_ACP_PID_FILE ?? argValue("--pid-file");
+const PERMISSION_LOG = process.env.FAKE_ACP_PERMISSION_LOG;
 
 if (PID_FILE !== undefined && PID_FILE !== "") {
 	writeFileSync(PID_FILE, `${process.pid}\n${Object.keys(process.env).sort().join(",")}\n`);
@@ -92,9 +93,9 @@ function handleRequest(request) {
 	if (request.method === "session/prompt") {
 		if (MODE === "dead-stdin") {
 			// Close the read end's fd for real: stream destroy() leaves the kernel pipe open, so the
-			// client's next stdin write (session/close in stop()) hits a live EPIPE asynchronously
-			// while this agent stays alive.
+			// client's response to this unsupported request hits EPIPE while a prompt is pending.
 			closeSync(0);
+			send({ jsonrpc: "2.0", id: 901, method: "unsupported" });
 			return;
 		}
 		if (MODE === "die") process.exit(3);
@@ -131,6 +132,9 @@ function handleRequest(request) {
 let pendingPermission = undefined;
 
 function handleClientResponse(response) {
+	if (response.id === 900 && PERMISSION_LOG !== undefined) {
+		appendFileSync(PERMISSION_LOG, `${JSON.stringify(response)}\n`);
+	}
 	if (response.id === 900 && pendingPermission !== undefined) {
 		const sessionId = pendingPermission.params.sessionId;
 		let outcome = "none";

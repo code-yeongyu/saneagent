@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import childProcess from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, test } from "vitest";
+import { fauxAssistantMessage, fauxToolCall, validateToolArguments } from "@earendil-works/pi-ai";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { childEnvFor, loadAcpConfig } from "../../src/core/extensions/builtin/acp/config.ts";
 import acpExtension, { ACP_PARAMETERS } from "../../src/core/extensions/builtin/acp/index.ts";
 import {
@@ -96,6 +98,54 @@ afterEach(() => {
 });
 
 describe("ACP protocol client", () => {
+	test.each(["pending", "resolved", "rejected"])(
+		"cancellation answers a %s permission policy exactly once",
+		async (policyState) => {
+			const permissionLog = join(tempDir(), "permissions.jsonl");
+			let releasePolicy!: (decision: { outcome: "selected"; optionId: string }) => void;
+			let rejectPolicyDecision!: (error: Error) => void;
+			let policyStarted!: () => void;
+			const started = new Promise<void>((resolve) => {
+				policyStarted = resolve;
+			});
+			const decision = new Promise<{ outcome: "selected"; optionId: string }>((resolve, reject) => {
+				releasePolicy = resolve;
+				rejectPolicyDecision = reject;
+			});
+			const client = new AcpClient({
+				command: fixtureCommand(),
+				env: { ...fixtureEnv("permission"), FAKE_ACP_PERMISSION_LOG: permissionLog },
+				permissionPolicy: () => {
+					policyStarted();
+					return decision;
+				},
+			});
+			try {
+				await client.start();
+				const { sessionId } = await client.newSession(tempDir());
+				const turn = client.prompt(sessionId, "cancel permission", 1_000);
+				await started;
+				if (policyState === "resolved") releasePolicy({ outcome: "selected", optionId: "allow-once" });
+				if (policyState === "rejected") rejectPolicyDecision(new Error("late policy failure"));
+				client.cancel(sessionId, "user cancelled");
+				const outcome = await turn;
+				expect(outcome.content).toBe("PERM:cancelled:none:none:FAKE-ACP-OK cancel permission");
+				releasePolicy({ outcome: "selected", optionId: "allow-once" });
+				await decision.catch(() => undefined); // The rejected variant deliberately exercises the race.
+				await Promise.resolve();
+				await client.newSession(tempDir()); // Wire barrier after the late policy continuation.
+				const replies = readFileSync(permissionLog, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line));
+				expect(replies).toEqual([{ jsonrpc: "2.0", id: 900, result: { outcome: { outcome: "cancelled" } } }]);
+			} finally {
+				releasePolicy({ outcome: "selected", optionId: "allow-once" });
+				await client.stop();
+			}
+		},
+	);
+
 	test("collects message chunks, usage, and stopReason from a real child", async () => {
 		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("garbage") });
 		try {
@@ -373,11 +423,11 @@ describe("ACP config", () => {
 		const config = loadAcpConfig({
 			agentDir: tempDir(),
 			cwd: projectDir,
-			env: { HOME: "/home/tester", TMPDIR: "/tmp", FAKE_API_KEY: "sk-live" },
+			env: { HOME: "/test-home", TMPDIR: "/tmp", FAKE_API_KEY: "sk-live" },
 			projectTrusted: true,
 		});
 		const ok = config.servers.find((server) => server.name === "ok");
-		expect(ok?.command).toEqual(["/home/tester", "run.mjs"]);
+		expect(ok?.command).toEqual(["/test-home", "run.mjs"]);
 		expect(ok?.env).toEqual({ WHERE: "/tmp", PLAIN: "yes" });
 		expect(config.servers.some((server) => server.name === "leaky")).toBe(false);
 		expect(config.servers.some((server) => server.name === "leakyCommand")).toBe(false);
@@ -388,7 +438,7 @@ describe("ACP config", () => {
 	});
 
 	test("childEnvFor mirrors the MCP stdio posture per scope", () => {
-		const env = { PATH: "/usr/bin", HOME: "/home/tester", FAKE_API_KEY: "sk-live" };
+		const env = { PATH: "/usr/bin", HOME: "/test-home", FAKE_API_KEY: "sk-live" };
 		const project = childEnvFor(
 			{ name: "p", scope: "project", command: ["node"], permission: "reject", enabled: true, env: { MARKER: "1" } },
 			env,
@@ -398,7 +448,7 @@ describe("ACP config", () => {
 			{ name: "g", scope: "global", command: ["node"], permission: "reject", enabled: true, env: { MARKER: "1" } },
 			env,
 		);
-		expect(global).toEqual({ PATH: "/usr/bin", HOME: "/home/tester", MARKER: "1" });
+		expect(global).toEqual({ PATH: "/usr/bin", HOME: "/test-home", MARKER: "1" });
 	});
 
 	test("the servers key, not an entry name field, is the server identity", () => {
@@ -442,14 +492,71 @@ describe("ACP config", () => {
 		const config = loadAcpConfig({
 			agentDir: globalDir,
 			cwd: projectDir,
-			env: { HOME: "/home/tester", FAKE_API_KEY: "sk-live" },
+			env: { HOME: "/test-home", FAKE_API_KEY: "sk-live" },
 			projectTrusted: true,
 		});
-		expect(config.servers.find((server) => server.name === "g")?.cwd).toBe("/home/tester/sub");
-		expect(config.servers.find((server) => server.name === "ok")?.cwd).toBe("/home/tester/work");
+		expect(config.servers.find((server) => server.name === "g")?.cwd).toBe("/test-home/sub");
+		expect(config.servers.find((server) => server.name === "ok")?.cwd).toBe("/test-home/work");
 		expect(config.servers.some((server) => server.name === "bad")).toBe(false);
 		expect(config.servers.some((server) => server.name === "refused")).toBe(false);
 		expect(config.problems.some((problem) => problem.includes("cwd"))).toBe(true);
+	});
+
+	test("a literal or interpolated cwd named refused remains a valid directory", () => {
+		const globalDir = tempDir();
+		writeConfig(globalDir, {
+			servers: {
+				literal: { command: ["node"], cwd: "refused" },
+				interpolated: { command: ["node"], cwd: "$" + "{HOME}" },
+			},
+		});
+		const config = loadAcpConfig({
+			agentDir: globalDir,
+			cwd: tempDir(),
+			env: { HOME: "refused" },
+			projectTrusted: false,
+		});
+		expect(config.problems).toEqual([]);
+		expect(config.servers.map((server) => [server.name, server.cwd])).toEqual([
+			["literal", "refused"],
+			["interpolated", "refused"],
+		]);
+	});
+
+	test.each(["enabled", "timeoutMs", "permission"])("malformed %s diagnostics preserve healthy siblings", (field) => {
+		const globalDir = tempDir();
+		writeConfig(globalDir, {
+			servers: {
+				malformed: { command: ["node"], [field]: { toString: "not callable" } },
+				healthy: { command: ["node", "healthy.mjs"] },
+			},
+		});
+		const config = loadAcpConfig({ agentDir: globalDir, cwd: tempDir(), env: {}, projectTrusted: false });
+		expect(config.servers.find((server) => server.name === "healthy")?.command).toEqual(["node", "healthy.mjs"]);
+		expect(config.problems).toHaveLength(1);
+		expect(config.problems[0]).toContain(`invalid ${field}`);
+		const malformed = config.servers.find((server) => server.name === "malformed");
+		expect(malformed?.enabled).toBe(field !== "enabled");
+		expect(malformed?.timeoutMs).toBeUndefined();
+		expect(malformed?.permission).toBe("reject");
+	});
+
+	test("inherited safe names cannot enter project interpolation or global child env", () => {
+		const projectDir = tempDir();
+		const ambient: Record<string, string> = Object.assign(Object.create({ HOME: "/inherited-home" }), {
+			PATH: "/bin",
+		});
+		writeProjectConfig(projectDir, { servers: { inherited: { command: ["node"], cwd: "$" + "{HOME}" } } });
+		const config = loadAcpConfig({ agentDir: tempDir(), cwd: projectDir, env: ambient, projectTrusted: true });
+		expect(config.servers).toEqual([]);
+		expect(config.problems).toHaveLength(1);
+		expect(config.problems[0]).toContain("cwd references $" + "{HOME}");
+		expect(
+			childEnvFor(
+				{ name: "global", scope: "global", command: ["node"], enabled: true, permission: "reject" },
+				ambient,
+			),
+		).toEqual({ PATH: "/bin" });
 	});
 
 	test("interpolation reads own properties only, so prototype names cannot leak", () => {
@@ -490,7 +597,7 @@ describe("ACP task runner", () => {
 		expect(processAlive(readPid(pidFile))).toBe(false);
 	});
 
-	test("an already-aborted signal rejects the task and still reaps the child", async () => {
+	test("an already-aborted signal rejects before spawning an agent", async () => {
 		const pidFile = newPidFile();
 		const servers = [
 			{
@@ -504,10 +611,47 @@ describe("ACP task runner", () => {
 		];
 		const controller = new AbortController();
 		controller.abort();
-		await expect(
-			runAcpTask({ prompt: "will not run" }, { cwd: tempDir() }, servers, controller.signal),
-		).rejects.toThrow("ACP task aborted");
-		expect(processAlive(readPid(pidFile))).toBe(false);
+		const spawn = vi.spyOn(childProcess, "spawn");
+		syncBuiltinESMExports();
+		try {
+			await expect(
+				runAcpTask({ prompt: "will not run" }, { cwd: tempDir() }, servers, controller.signal),
+			).rejects.toThrow("ACP task aborted");
+			expect(spawn).not.toHaveBeenCalled();
+			expect(existsSync(pidFile)).toBe(false);
+		} finally {
+			spawn.mockRestore();
+			syncBuiltinESMExports();
+		}
+	});
+
+	test("a broken stdin during a task preserves the error and reaps its child", async () => {
+		const pidFile = newPidFile();
+		const servers = [
+			{
+				name: "fake",
+				scope: "project" as const,
+				command: fixtureCommand(),
+				env: { FAKE_ACP_MODE: "dead-stdin", FAKE_ACP_PID_FILE: pidFile },
+				permission: "reject" as const,
+				enabled: true,
+			},
+		];
+		const spawn = vi.spyOn(childProcess, "spawn");
+		syncBuiltinESMExports();
+		try {
+			await expect(
+				runAcpTask({ prompt: "broken pipe", timeout_ms: 1_000 }, { cwd: tempDir() }, servers, undefined),
+			).rejects.toThrow("ACP stdin write failed");
+			expect(processAlive(readPid(pidFile))).toBe(false);
+		} finally {
+			// Retain the actual ChildProcess handle so red-test cleanup cannot kill a recycled PID.
+			for (const result of spawn.mock.results) {
+				if (result.type === "return") result.value.kill("SIGKILL");
+			}
+			spawn.mockRestore();
+			syncBuiltinESMExports();
+		}
 	});
 
 	test("an abort during the handshake rejects the task promptly and still reaps the child", async () => {
@@ -605,10 +749,16 @@ describe("ACP registered tool", () => {
 	});
 
 	test("timeout_ms is bounded to values setTimeout can honor", () => {
-		// Contract: an out-of-range value must be rejected before execution instead of clamping to a 1 ms timer.
-		const timeout = ACP_PARAMETERS.properties.timeout_ms as { minimum?: number; maximum?: number };
-		expect(timeout.minimum).toBe(1);
-		expect(timeout.maximum).toBe(2_147_483_647);
+		const tool = { name: "acp", description: "ACP task", parameters: ACP_PARAMETERS };
+		for (const timeout_ms of [0, -1, 2_147_483_648]) {
+			expect(() => validateToolArguments(tool, fauxToolCall("acp", { prompt: "x", timeout_ms }))).toThrow();
+		}
+		for (const timeout_ms of [1, 2_147_483_647]) {
+			expect(validateToolArguments(tool, fauxToolCall("acp", { prompt: "x", timeout_ms }))).toEqual({
+				prompt: "x",
+				timeout_ms,
+			});
+		}
 	});
 
 	test("delegates through the session agent dir and returns usage in details", async () => {
@@ -664,6 +814,6 @@ describe("ACP registered tool", () => {
 		const text = getMessageText(getToolResult(harness, "acp"));
 		expect(text).toContain('No enabled ACP server named "bad"');
 		expect(text).toContain("Config problems:");
-		expect(text).toContain("bad");
+		expect(text).toContain('server "bad" command contains a forbidden "!" value');
 	});
 });

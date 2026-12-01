@@ -107,6 +107,8 @@ export class AcpError extends Error {
 export class AcpClient {
 	readonly #options: AcpClientOptions;
 	readonly #pending = new Map<number, PendingRequest>();
+	readonly #pendingPermissions = new Set<{ readonly sessionId: string; readonly cancel: () => void }>();
+	readonly #cancelledSessions = new Set<string>();
 	#child: ChildProcess | undefined;
 	#nextId = 1;
 	#stopped = false;
@@ -184,6 +186,7 @@ export class AcpClient {
 	}
 
 	async prompt(sessionId: string, text: string, timeoutMs?: number): Promise<AcpPromptOutcome> {
+		this.#cancelledSessions.delete(sessionId);
 		const chunks: string[] = [];
 		const usage: {
 			used?: number;
@@ -228,6 +231,10 @@ export class AcpClient {
 	}
 
 	cancel(sessionId: string, reason: string): void {
+		this.#cancelledSessions.add(sessionId);
+		for (const pending of this.#pendingPermissions) {
+			if (pending.sessionId === sessionId) pending.cancel();
+		}
 		this.#send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId, reason } });
 	}
 
@@ -239,15 +246,17 @@ export class AcpClient {
 	async stop(sessionId?: string): Promise<void> {
 		if (this.#stopped) return;
 		this.#stopped = true;
+		for (const pending of this.#pendingPermissions) pending.cancel();
 		this.#failAllPending(new AcpError("ACP client stopped", undefined));
 		const child = this.#child;
 		if (child === undefined || child.pid === undefined) return;
 		if (child.exitCode !== null || child.signalCode !== null) return;
 		if (sessionId !== undefined && child.stdin !== undefined) {
 			try {
+				this.cancel(sessionId, "client finished");
 				this.#send({ jsonrpc: "2.0", method: "session/close", params: { sessionId } });
 			} catch {
-				// The child died mid-write; the exit race below still resolves stop().
+				// A failed transport must never prevent reaping or mask the task's original error.
 			}
 		}
 		const termTimer = setTimeout(() => {
@@ -340,11 +349,31 @@ export class AcpClient {
 		try {
 			if (message.method === "session/request_permission") {
 				const params = message.params as { sessionId?: string; options?: AcpPermissionOption[] } | undefined;
-				const decision = await (this.#options.permissionPolicy ?? rejectPolicy)(
-					params?.sessionId ?? "",
-					params?.options ?? [],
-				);
-				this.#send({ jsonrpc: "2.0", id: message.id, result: { outcome: decision } });
+				const sessionId = params?.sessionId ?? "";
+				let cancel!: () => void;
+				const cancellation = new Promise<AcpPermissionDecision>((resolve) => {
+					cancel = () => resolve({ outcome: "cancelled" });
+				});
+				const pending = { sessionId, cancel };
+				this.#pendingPermissions.add(pending);
+				try {
+					const decision: AcpPermissionDecision =
+						this.#stopped || this.#cancelledSessions.has(sessionId)
+							? { outcome: "cancelled" }
+							: await Promise.race([
+									(this.#options.permissionPolicy ?? rejectPolicy)(sessionId, params?.options ?? []),
+									cancellation,
+								]).catch((error: unknown): AcpPermissionDecision => {
+									if (this.#stopped || this.#cancelledSessions.has(sessionId)) return { outcome: "cancelled" };
+									throw error;
+								});
+					// Cancellation can arrive after a policy settles but before its continuation runs.
+					const outcome: AcpPermissionDecision =
+						this.#stopped || this.#cancelledSessions.has(sessionId) ? { outcome: "cancelled" } : decision;
+					this.#send({ jsonrpc: "2.0", id: message.id, result: { outcome } });
+				} finally {
+					this.#pendingPermissions.delete(pending);
+				}
 				return;
 			}
 			this.#send({
