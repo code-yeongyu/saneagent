@@ -195,12 +195,11 @@ function judgeSpawn(guard, first) {
 
 function capturedSpawn(originalSpawn, options, pinEnv, guard) {
 	return (...args) => {
-		// The engine's own process-table reads (senpi#2881) are not the cell's: never refused, judged, or tracked.
+		// The engine's own process-table reads (senpi#2881) are not the cell's: a released cell does not refuse them and
+		// they are never tracked as its children. The kill guard still judges them.
 		const engine = isEngineSpawn();
-		if (!engine) {
-			assertCellLive();
-			judgeSpawn(guard, args[0]);
-		}
+		if (!engine) assertCellLive();
+		judgeSpawn(guard, args[0]);
 		const [first, second] = args;
 		// The pinned environment applies whether or not a cell is running: a spawn from a timer or callback after its cell
 		// settled would otherwise inherit the OS environ, which still holds withheld credentials (senpi#6820).
