@@ -8,6 +8,8 @@ import type { IdpOptions } from "./oauth-idp-options.ts";
 export interface ClientRegistration {
 	clientId: string;
 	redirectUris: string[];
+	/** `client_name` from the registration request, when sent. */
+	clientName?: string;
 }
 
 export interface HttpReply {
@@ -166,7 +168,11 @@ export class IdpState {
 		const redirectUris = Array.isArray(body.redirect_uris)
 			? body.redirect_uris.filter((uri): uri is string => typeof uri === "string")
 			: [];
-		this.registrations.push({ clientId, redirectUris });
+		this.registrations.push({
+			clientId,
+			redirectUris,
+			...(typeof body.client_name === "string" ? { clientName: body.client_name } : {}),
+		});
 		return {
 			status: 201,
 			body: {

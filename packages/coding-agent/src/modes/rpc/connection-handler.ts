@@ -1,4 +1,5 @@
 import { projectCwdMismatch } from "./project-expected-cwd.ts";
+import { AnswererPresence } from "./answerer-presence.ts";
 import {
 	isHostOwnedToolRuntimeCapability,
 	type ToolRuntimeKind,
@@ -76,7 +77,7 @@ import type {
 	ExtensionWidgetOptions,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
-import { ExtensionRpcRequestNotFoundError } from "../../core/extensions/runner.ts";
+import { ExtensionRpcRequestNotFoundError, ObservableReadError } from "../../core/extensions/runner.ts";
 import { attachMcpGrantPresentation } from "../../core/mcp-grant-presentations.ts";
 import { describeUsageLimitEntry, describeUsageLimitMessage } from "../../core/retry-fallback/usage-limit.ts";
 import { setSessionArchived } from "../../core/session-archived.ts";
@@ -295,6 +296,8 @@ export interface RpcConnectionHandler {
 	readonly ready: Promise<void>;
 	/** Complete a prebuilt binding with the capabilities its opener supplied. */
 	setClientCapabilities(capabilities: readonly string[]): void;
+	/** senpi#7572: whether one of the run's designated answerers is attached (`answerer-presence.ts`). */
+	setAnswererPresence(present: boolean): void;
 	/**
 	 * The bound session became durable without a rebind (a parked session's claim gives it its file): record its
 	 * identity now, as the outgoing one a later replacement announces.
@@ -639,6 +642,10 @@ export function createRpcConnectionHandler(
 		() => options.clientInfo?.connectionId(),
 		raiserOrigin,
 	);
+	const answererPresence = new AnswererPresence(() => {
+		questions.cancelAll();
+		pendingExtensionRequests.cancelAll();
+	});
 	let secretHandshake = false;
 	const secretOwners = new Map<string, { connection: string | undefined; cancel?: () => void }>();
 	const secretCapable = (connection: string | undefined): boolean =>
@@ -749,7 +756,10 @@ export function createRpcConnectionHandler(
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
 	const createExtensionUIContext = (): ExtensionUIContext => ({
-		capabilities: { secretInput: true },
+		get capabilities() {
+			const answerer = answererPresence.answerer();
+			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
+		},
 		question: (request, opts) =>
 			clientCapabilities?.includes(QUESTION_CAPABILITY)
 				? questions.ask(request, opts)
@@ -2429,6 +2439,22 @@ export function createRpcConnectionHandler(
 					: error(id, "write_user_skill_file", result.message, result.errorCode, result.errorData);
 			}
 
+			case "read_extension_state": {
+				if (command.name.trim().length === 0)
+					return error(id, command.type, "Extension RPC request name cannot be empty");
+				try {
+					const data = await session.extensionRunner.readObservableState({
+						name: command.name,
+						data: command.data,
+						sessionNamed: command.sessionId !== undefined,
+					});
+					return success(id, "read_extension_state", data);
+				} catch (cause) {
+					if (cause instanceof ObservableReadError) return error(id, command.type, cause.message, cause.code);
+					throw cause;
+				}
+			}
+
 			case "extension_request":
 			case "eval_cells.list":
 			case "eval_cells.peek":
@@ -2838,6 +2864,9 @@ export function createRpcConnectionHandler(
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);
 			refreshGrantPresentation();
+		},
+		setAnswererPresence(present) {
+			answererPresence.set(present);
 		},
 		sessionPersisted() {
 			boundIdentity = { sessionId: session.sessionId, sessionFile: session.sessionFile };

@@ -272,6 +272,7 @@ const SURFACE_AND_ACCOUNT_SCHEMAS = {
 		ifEtag: Type.Union([Id, Type.Null()]),
 	}),
 	extension_request: session("extension_request", { name: Id, data: Opt(Type.Unknown()) }),
+	read_extension_state: session("read_extension_state", { name: Id, data: Opt(Type.Unknown()), observe: OptBool }),
 	"eval_cells.list": session("eval_cells.list", {}),
 	"eval_cells.peek": session("eval_cells.peek", { cellId: Id, tailBytes: OptNum }),
 	"eval_cells.stop": session("eval_cells.stop", { cellId: Id }),
