@@ -1,3 +1,39 @@
+## 2026-11-30 - Export `agentChildEnvironmentOf` (senpi#7901)
+
+### What changed
+
+- `packages/coding-agent/src/index.ts`: exports `agentChildEnvironmentOf` and `engineOnlyEnvActive` (from `core/engine-only-env.ts`) so `senpi-codemode` builds its kernel environments with the same filter, and forces process isolation while a list is set, through the public package API. `childEnvironmentOf` stays exported.
+
+### Why
+
+- One helper owns which names an agent-reachable child may inherit; the eval extension must not copy it.
+
+### Why an extension could not handle it
+
+- The public package API is the only way the eval extension reaches the helper.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/index.ts` (one export line beside `childEnvironmentOf`).
+
+## 2026-11-30 - `senpi mcp` shell subcommand (senpi#7858)
+
+### What changed
+
+- `packages/coding-agent/src/main.ts`: `senpi mcp ...` is routed to the MCP builtin's `runMcpCliProcess` after the schedule dispatch and exits with its code; the module is imported on demand.
+
+### Why
+
+- pi documents `pi mcp add|remove|list|login|logout`; agents and scripts need to add, check and sign in to servers without an interactive session.
+
+### Why an extension could not handle it
+
+- Extensions register flags and slash commands, not top-level CLI subcommands that run before argument parsing.
+
+### Expected merge conflict zones
+
+- LOW: the subcommand dispatch block in `main()` next to `dispatchScheduleCommand`.
+
 ## 2026-11-30 - engine.models.list says which models a session can switch to (senpi#7891)
 
 ### What changed

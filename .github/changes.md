@@ -1,3 +1,41 @@
+## 2026-12-01 - A release commit cut before senpi#7902 packages the way it shipped (senpi#7920)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: the Build binaries step runs only when the checked-out source commit has `scripts/copy-native-pty-prebuilds.mjs`; otherwise a second step runs that commit's own `./scripts/build-binaries.sh` without `--native-prebuilds` and says so in the run summary.
+- `.github/workflows/publish-npm.yml`: the same split for the "Stage PTY prebuilds into the pty package" step; without the script it runs the pre-senpi#7902 copy loop and writes one summary line.
+
+### Why
+
+- A publish-only release dispatched on main checks out the release commit; one cut before senpi#7902 has neither the staging script nor the flag, so the 2026.11.30-5 publish could not run.
+
+### Why an extension could not handle it
+
+- Release packaging runs in CI before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the Build binaries step of `.github/workflows/build-binaries.yml` and the PTY staging step of `.github/workflows/publish-npm.yml`.
+
+## 2026-11-30 - Build Binaries ships the CI-built native PTY prebuilds (senpi#7902)
+
+### What changed
+
+- `.github/workflows/build-binaries.yml`: a new `native-prebuilds` job calls `native-prebuilds.yml` for the source ref; `build` waits for its `ready` output (as `publish-npm.yml` does), downloads the merged `native-prebuild-*` artifacts into the runner temp, and passes them to `./scripts/build-binaries.sh --native-prebuilds`.
+- `.github/workflows/publish-npm.yml`: the "Stage PTY prebuilds into the pty package" step runs `scripts/copy-native-pty-prebuilds.mjs` instead of its inline copy loop, so a missing required target fails at staging.
+
+### Why
+
+- The standalone archives copied the checked-in darwin-arm64 PTY addon while npm shipped the CI-built one, so an archive could carry an addon older than its Rust source.
+
+### Why an extension could not handle it
+
+- Release packaging runs in CI before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: `.github/workflows/build-binaries.yml` (head of `jobs`, the `build` job header and its Build binaries step).
+
 ## 2026-11-30 - Emergency hotfix route on the Release workflow (senpi#7839)
 
 ### What changed

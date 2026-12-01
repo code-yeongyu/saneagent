@@ -22,6 +22,11 @@ export const CUSTOM_UNSUPPORTED_CAPABILITY = "custom_unsupported";
 export const EXTENSION_EVENTS_CAPABILITY = "extension_events";
 /** Host protocol support; a session without codemode returns `eval_cells_unavailable`. */
 export const EVAL_CELLS_CAPABILITY = "eval_cells";
+/**
+ * The live background set (senpi#7862): a host advertising it answers `list_background` and stops the whole set on
+ * `interrupt { background: "stop" }`; a client that declares it receives the `background_set` event.
+ */
+export const BACKGROUND_SET_CAPABILITY = "background_set";
 export const AUTO_TITLE_SESSIONS_CAPABILITY = "auto_title_sessions";
 /** `unload_session { graceful, waitMs }` on a host and on a terminal's control endpoint (oh-my-openagent#14313). */
 export const UNLOAD_GRACEFUL_CAPABILITY = "unload_graceful";
