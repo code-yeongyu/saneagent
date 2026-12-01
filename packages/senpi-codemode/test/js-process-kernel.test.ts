@@ -697,8 +697,20 @@ return "done";`,
 	const WEBVIEW_CELL_TIMEOUT_MS = 60_000;
 	// Bun.WebView exists only when the child runs under bun (the child runs on the host's own runtime); Windows has no
 	// process-mode WebView.
+	const chromeAvailable = (() => {
+		if (process.platform === "darwin") return true;
+		if (process.env.BUN_CHROME_PATH) return true;
+		for (const bin of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+			try {
+				execFileSync("which", [bin], { stdio: "ignore" });
+				return true;
+			} catch {}
+		}
+		return false;
+	})();
+	const itProcessWebView = chromeAvailable ? itProcessMode : it.skip;
 	if (process.platform !== "win32" && bunChild !== undefined)
-		itProcessMode(
+		itProcessWebView(
 			"drives a WebView natively on the child's main thread in process mode",
 			async () => {
 				const kernel = processKernel({ processExecPath: bunChild ?? "" });
