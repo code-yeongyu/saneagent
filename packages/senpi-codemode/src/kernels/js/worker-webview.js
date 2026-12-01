@@ -101,7 +101,16 @@ function createKernelWebView(NativeWebView, requestPort) {
 				const view = new NativeWebView(options);
 				const ref = new WeakRef(view);
 				natives.add(ref);
-				onCellRelease(() => ref.deref()?.close());
+				const close = view.close.bind(view);
+				view.close = () => {
+					natives.delete(ref);
+					close();
+				};
+				// A process kernel's Chrome is its own child: once its stopped cell's views were the last open, it ends (senpi#7984).
+				onCellRelease(() => {
+					ref.deref()?.close();
+					if (![...natives].some((each) => each.deref() !== undefined)) NativeWebView.closeAll();
+				});
 				// oxlint-disable-next-line eslint/no-constructor-return -- Worker-safe calls must return the native view instead of the main-thread proxy.
 				return view;
 			}
