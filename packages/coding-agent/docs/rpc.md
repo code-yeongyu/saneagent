@@ -2102,7 +2102,9 @@ Three guards decide whether a handoff is attempted at all, and all of them fail 
   successor's engine (this process's build, or the requester's `target_engine` in an idle handover) with the
   host's advertised `engineOrdinal` by `compareEngineOrdinal` (`[y, m, d, n]`, then the build epoch when both
   sides carry one; equal builds and builds uncomparable only for a missing epoch are not older; version strings
-  are never compared) and refuses `{ action: "refuse", reason: "older_engine", upgradeable: false }` before
+  are never compared). An omo dev build, whose version has the prerelease part `omob` (`0.0.0-omob.<omo>.<senpi>`),
+  names no release position: a pair with one is ordered by the build epoch alone when both sides carry one
+  (senpi#7428). It refuses `{ action: "refuse", reason: "older_engine", upgradeable: false }` before
   spawning anything when the successor is strictly older, or when either ordinal is not senpi CalVer and the
   successor therefore cannot be proven not older (senpi#7040); `detail` names both engines. An `ensure` with the
   upgrade policy keeps such a host and writes one `engine order uncomparable` line to stderr. `allowDowngrade` (`host handoff --allow-downgrade`)
@@ -2252,8 +2254,11 @@ owns the operation:
    `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
    `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
 3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
-   judgement a drain parks by. A retained session with no work is idle. The wait has no deadline; a long turn
-   delays the handover and is never aborted for it;
+   judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
+   never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
+   then abandons the operation as `handover_blocked` with a `reason` starting `idle_wait_expired:`, keeps
+   serving and admits work again, so work that never stops cannot keep it refusing everything. A new
+   `host handoff --when idle` may then be asked for;
 4. it hands the socket over through the generation handoff above, launched from the CLI's runtime with the
    CLI's daemon environment, and drains. The successor is told the target id and exits before it listens when
    its own runtime digests to another one (its files changed since the request). A successor that never
@@ -2291,6 +2296,8 @@ directory can never read each other's state:
       host.pid                                 { pid, processStartTime, instance_id, generation,
                                                  engineVersion, engineOrdinal, launchProfileId,
                                                  socket, writer }
+      host-child.pid                           { pid, processStartTime, osStart } - the host CHILD the
+                                                 supervisor spawned, from its own spawn handle
       settings.json  scratch/
     reservations/                              cross-generation session-path claims
 ```
@@ -2480,13 +2487,36 @@ which prints the bare socket path).
   `RssAnon` on Linux): unlike RSS it keeps counting compressed and swapped pages, so a host whose RSS reads
   1.3 GB can hold 14 GB, and it is the number to watch when a host grows. All are `null` where the platform does not publish them
   (`open_fds` is `/proc`-only). `generations` lists every ALIVE generation of
-  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit }`, newest
-  ordinal last: `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
+  this daemon as `{ instanceId, generation, pid, engineVersion, rss_mb, host_rss_mb, host_footprint_mb, sessions, current, alive, unit, host? }`, newest
+  ordinal last: `pid` is the generation's SUPERVISOR; `host` is its engine host child (see "Generation host child"
+  below); `rss_mb` is the RSS of that generation's process tree; `host_rss_mb` and `host_footprint_mb` are the RSS
   and kernel memory footprint of its supervisor and host processes. An unavailable measurement is `null`. `unit` names
   the cgroup and unit its supervisor runs in (`{ cgroup, name, own }`, `null` off Linux or for an ended generation), and `sessions` counts the session files it
   still claims in `reservations/` - the one occupancy number that is observable for a generation which no
   longer answers on the socket. Records of generations that ended are pruned by the read itself, so a status
   never lists a dead pid.
+
+  **Generation host child (`host`).** A generation row carries `host: { pid, osStart }` naming the engine host
+  child its supervisor spawned: the process sessions and extensions run in, and the one that connects out. `pid` is
+  a number and `osStart` a string, the process's start on the OS's own clock: on Linux field 22 of
+  `/proc/<pid>/stat` (start time in clock ticks since boot) as a decimal string; on macOS the output of
+  `ps -o lstart= -p <pid>` under `LC_ALL=C LANG=C TZ=UTC` with runs of whitespace collapsed to one space (for
+  example `"Tue Dec 1 09:30:12 2026"`). The supervisor records it in its own generation directory
+  (`generations/<instanceId>/host-child.pid`, written by rename) from its OWN spawn handle, right after the spawn,
+  while the pid can only name that child; no process is ever matched by its argv or name. The status read re-reads
+  the OS and reports `host` only while that pid is alive, not an exited (zombie) process, still the child of the
+  row's supervisor `pid`, and its current `osStart` equals the recorded one. A reused pid, a child that exited or
+  was reparented, a record without `osStart`, and Windows (no comparable start clock) all omit the field; a
+  generation never respawns its child, so a replaced child is a new generation with its own row. Only that one
+  process is ever listed: the tools, kernels, terminals, servers and any other process the host child spawns never
+  appear as any row's `host`, whatever their argv looks like. The field is additive and its presence is the version
+  signal: no capability advertises it, and an engine that predates it simply never sets it. `status --all` rows
+  carry the same field.
+
+  Consumer rule: a caller that must decide which process is the engine (to give it authority at a gateway, for
+  example) records a `(pid, osStart)` only when it equals the `host` of a generation whose supervisor (`pid`) the
+  caller itself spawned, and it compares a peer it later sees against that pair on the same OS clock. Anything that
+  merely looks like an engine by argv is not one. An engine whose rows carry no `host` field needs another proof.
 
   `pointer` (additive) says which generation the daemon directory names as the one serving the socket:
   `{ state: "current", instanceId, candidates: [] }` normally. When the pruned pointer named a dead generation
@@ -6882,7 +6912,7 @@ Every other command that takes a durable id works on a session the host still ha
 {"unknown":true}
 ```
 
-`open` says an engine of this host holds that session now, so a client knows whether its next step is an `open_session` or an attach. `ambiguous` is the answer when two session files carry one durable id (a caller-minted id reused while the first was parked); it names neither, and the client picks by another means. `unknown` is the answer when no session file of this host carries it.
+`open` says an engine of this host holds that session now, so a client knows whether its next step is an `open_session` or an attach. `ambiguous` is the answer when two session files carry one durable id (a caller-minted id reused while the first was parked); it names neither, and the client picks by another means. `unknown` is the answer when no session file in the folders below carries it: a session `move_session` landed in a caller-chosen `sessionDir` outside `<agentDir>/sessions/` is not searched, so its id can answer `unknown` although its file is on this host (senpi#6973). `senpi host session <ref>` resolves a durable id with this same lookup, so the CLI and `find_session` find the same files.
 
 The command is a read: it opens, claims, unloads, seals and rewrites nothing, and touches no move record. It reads only this host's own session folder (`<agentDir>/sessions/<folder>/` and files directly in `<agentDir>/sessions/`), never a path from the request, which carries the durable id alone. Of each session file only the first line, its header, is read.
 

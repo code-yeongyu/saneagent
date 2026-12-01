@@ -601,6 +601,7 @@ export {
 	HOST_EXIT_USAGE,
 	HOST_PROTOCOL_VERSION,
 	type HostAction,
+	type HostChildRow,
 	type HostDaemonPaths,
 	type HostDecision,
 	type HostDecisionClient,
