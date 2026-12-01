@@ -150,7 +150,7 @@ function parseEnvelope(raw: unknown, path: string, problems: string[]): readonly
 		return [];
 	}
 	return Object.entries(servers).map(([name, value]) =>
-		typeof value === "object" && value !== null ? { name, ...value } : { name },
+		typeof value === "object" && value !== null ? { ...value, name } : { name },
 	);
 }
 
@@ -200,12 +200,29 @@ function parseServer(
 	if (entry.permission !== undefined && permission === "reject" && entry.permission !== "reject") {
 		problems.push(`${path}: server "${name}" has invalid permission "${String(entry.permission)}"; using "reject"`);
 	}
-	const cwd = typeof entry.cwd === "string" ? entry.cwd : undefined;
+	const cwd = parseServerCwd(entry.cwd, scope, path, name, env, problems);
+	if (cwd === "refused") return undefined;
 	const modeId = typeof entry.mode === "string" ? entry.mode : undefined;
 	const serverEnv = parseEnv(entry.env, path, name, env, scope, problems);
 	if (serverEnv === "refused") return undefined;
-	const timeoutMs = typeof entry.timeoutMs === "number" && entry.timeoutMs > 0 ? entry.timeoutMs : undefined;
-	const enabled = entry.enabled !== false;
+	const timeoutMs =
+		typeof entry.timeoutMs === "number" &&
+		Number.isSafeInteger(entry.timeoutMs) &&
+		entry.timeoutMs > 0 &&
+		entry.timeoutMs <= 2_147_483_647
+			? entry.timeoutMs
+			: undefined;
+	if (entry.timeoutMs !== undefined && timeoutMs === undefined) {
+		problems.push(
+			`${path}: server "${name}" has invalid timeoutMs ${String(entry.timeoutMs)}; must be an integer between 1 and 2147483647, falling back to the default`,
+		);
+	}
+	const enabled = entry.enabled === undefined || entry.enabled === true;
+	if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") {
+		problems.push(
+			`${path}: server "${name}" has invalid enabled ${String(entry.enabled)}; treating the server as disabled`,
+		);
+	}
 	return {
 		name,
 		scope,
@@ -217,6 +234,33 @@ function parseServer(
 		permission,
 		enabled,
 	};
+}
+
+/** `cwd` gets the same scoped interpolation and project-reference policy as `command`. */
+function parseServerCwd(
+	value: unknown,
+	scope: AcpServerScope,
+	path: string,
+	name: string,
+	env: Record<string, string | undefined>,
+	problems: string[],
+): string | undefined | "refused" {
+	if (typeof value !== "string") return undefined;
+	if (scope === "project") {
+		const refused = forbiddenProjectReferences(value, env);
+		if (refused.length > 0) {
+			problems.push(
+				`${path}: server "${name}" cwd references ${refused.map((v) => `\${${v}}`).join(", ")}${SAFE_BASE_REFUSAL}`,
+			);
+			return "refused";
+		}
+	}
+	const interpolated = interpolate(value, env);
+	if (interpolated === undefined) {
+		problems.push(`${path}: server "${name}" cwd contains a forbidden "!" value`);
+		return "refused";
+	}
+	return interpolated;
 }
 
 function parseEnv(
@@ -262,18 +306,22 @@ function forbiddenProjectReferences(value: string, safeEnv: Record<string, strin
 	const names: string[] = [];
 	for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
 		const name = match[1];
-		if (!(name in safeEnv) || safeEnv[name] === undefined) names.push(name);
+		// Own properties only: inherited members such as "toString" are not variables.
+		if (!Object.hasOwn(safeEnv, name) || safeEnv[name] === undefined) names.push(name);
 	}
 	return names;
 }
 
 /**
- * `${VAR}` interpolation only; a whole value starting with `!` marks a
- * never-executed entry and is refused, matching the MCP config posture.
+ * `${VAR}` interpolation of own env properties only; a whole value starting with `!` marks a
+ * never-executed entry and is refused, matching the MCP config posture. A name the env object
+ * does not own (e.g. an inherited `toString`) interpolates to the empty string, never its value.
  */
 function interpolate(value: string, env: Record<string, string | undefined>): string | undefined {
 	if (value.startsWith("!")) return undefined;
-	return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => env[name] ?? "");
+	return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) =>
+		Object.hasOwn(env, name) ? (env[name] ?? "") : "",
+	);
 }
 
 function errorMessage(error: unknown): string {

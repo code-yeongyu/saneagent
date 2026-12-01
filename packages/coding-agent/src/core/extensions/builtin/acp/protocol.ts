@@ -8,13 +8,18 @@ export interface AcpPermissionOption {
 	readonly kind?: string;
 }
 
-/** What the client answers a `session/request_permission` request with. */
+/** What the client answers a `session/request_permission` request with: a selected option, or no selection at all. */
 export type AcpPermissionDecision =
 	| { readonly outcome: "selected"; readonly optionId: string }
-	| { readonly outcome: "rejected" };
+	| { readonly outcome: "cancelled" };
 
-/** Token usage reported by a `usage_update` session update. */
+/**
+ * Usage reported by a `usage_update` session update. `used` and `size` are the ACP v1 standard
+ * fields; the token counts are a `_meta` vendor extension some agents send alongside them.
+ */
 export interface AcpUsage {
+	readonly used?: number;
+	readonly size?: number;
 	readonly promptTokens?: number;
 	readonly completionTokens?: number;
 	readonly totalTokens?: number;
@@ -33,14 +38,21 @@ export type AcpPermissionPolicy = (
 	options: readonly AcpPermissionOption[],
 ) => Promise<AcpPermissionDecision>;
 
-/** Chooses the first option whose kind starts with "allow"; rejects when none qualifies. */
+/** Chooses the first option whose kind starts with "allow"; answers "cancelled" when none qualifies. */
 export const allowFirstPolicy: AcpPermissionPolicy = async (_sessionId, options) => {
 	const allowed = options.find((option) => (option.kind ?? "").startsWith("allow"));
-	return allowed === undefined ? { outcome: "rejected" } : { outcome: "selected", optionId: allowed.optionId };
+	return allowed === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: allowed.optionId };
 };
 
-/** Rejects every permission request; use for read-only agents or untrusted servers. */
-export const rejectPolicy: AcpPermissionPolicy = async () => ({ outcome: "rejected" });
+/**
+ * Declines every permission request by selecting the agent's reject-kind option
+ * (reject_once / reject_always); answers "cancelled" when the agent offers none.
+ * Use for read-only agents or untrusted servers.
+ */
+export const rejectPolicy: AcpPermissionPolicy = async (_sessionId, options) => {
+	const rejected = options.find((option) => (option.kind ?? "").startsWith("reject"));
+	return rejected === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: rejected.optionId };
+};
 
 /** Upper bound on agent message text collected during one `session/prompt` turn. */
 export const MAX_AGENT_MESSAGE_CHARS = 1_000_000;
@@ -49,6 +61,9 @@ const TRUNCATION_MARKER = "\n[ACP agent message truncated at 1,000,000 character
 interface AcpSessionUpdate {
 	readonly sessionUpdate?: string;
 	readonly content?: { text?: string };
+	/** ACP v1 `usage_update` fields. */
+	readonly used?: number;
+	readonly size?: number;
 	readonly _meta?: {
 		promptTokens?: number;
 		completionTokens?: number;
@@ -104,26 +119,54 @@ export class AcpClient {
 		if (this.#child !== undefined) throw new AcpError("ACP client already started", undefined);
 		const [command, ...args] = this.#options.command;
 		if (command === undefined || command.length === 0) throw new AcpError("ACP command is empty", undefined);
-		this.#child = spawn(command, args, {
-			cwd: this.#options.cwd,
-			env: this.#options.env,
-			stdio: ["pipe", "pipe", "ignore"],
-		});
-		this.#child.once("error", (error) => {
+		let child: ChildProcess;
+		try {
+			child = spawn(command, args, {
+				cwd: this.#options.cwd,
+				env: this.#options.env ?? {},
+				stdio: ["pipe", "pipe", "ignore"],
+			});
+		} catch (error) {
+			// Synchronous spawn failures (e.g. a NUL byte in the command) fail closed as AcpError
+			// too, never as a raw TypeError escaping to the caller.
+			this.#failure = `ACP child failed to start: ${errorMessage(error)}`;
+			throw new AcpError(this.#failure, undefined);
+		}
+		this.#child = child;
+		child.once("error", (error) => {
 			this.#failure = `ACP child failed to start: ${errorMessage(error)}`;
 			this.#failAllPending(new AcpError(this.#failure, undefined));
 		});
-		this.#child.stdout?.setEncoding("utf8");
-		const stdout = this.#child.stdout;
+		child.once("exit", (code, signal) => {
+			// A crash mid-turn must fail pending requests instead of leaving them to time out.
+			this.#failure = `ACP agent exited${code !== null ? ` with code ${code}` : ` on ${signal ?? "unknown signal"}`}`;
+			this.#failAllPending(new AcpError(this.#failure, undefined));
+		});
+		child.stdin?.on("error", (error) => {
+			// Broken-pipe failures surface asynchronously on the stdin stream, outside every
+			// try/catch around the write that caused them.
+			this.#failure = `ACP stdin write failed: ${errorMessage(error)}`;
+			this.#failAllPending(new AcpError(this.#failure, undefined));
+		});
+		child.stdout?.setEncoding("utf8");
+		const stdout = child.stdout;
 		if (stdout === null) throw new AcpError("ACP child has no stdout pipe", undefined);
 		const lines = createInterface({ input: stdout });
 		lines.on("line", (line) => this.#handleLine(line));
 		const result = (await this.#request(
 			"initialize",
-			{ protocolVersion: 1, clientCapabilities: { fs: { read: false, write: false } } },
+			// We support no fs capability, so we advertise none: ACP names them readTextFile /
+			// writeTextFile, and claiming capabilities we do not implement can fail strict agents.
+			{ protocolVersion: 1, clientCapabilities: {} },
 			this.#options.initializeTimeoutMs ?? 10_000,
 		)) as { protocolVersion?: number };
-		return { protocolVersion: result.protocolVersion ?? 1 };
+		if (result.protocolVersion !== 1) {
+			throw new AcpError(
+				`ACP agent negotiated protocol version ${String(result.protocolVersion)}; this client implements version 1 only`,
+				undefined,
+			);
+		}
+		return { protocolVersion: 1 };
 	}
 
 	async newSession(cwd: string): Promise<{ readonly sessionId: string }> {
@@ -142,7 +185,13 @@ export class AcpClient {
 
 	async prompt(sessionId: string, text: string, timeoutMs?: number): Promise<AcpPromptOutcome> {
 		const chunks: string[] = [];
-		const usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } = {};
+		const usage: {
+			used?: number;
+			size?: number;
+			promptTokens?: number;
+			completionTokens?: number;
+			totalTokens?: number;
+		} = {};
 		let collected = 0;
 		let truncated = false;
 		const collect = (update: AcpSessionUpdate): void => {
@@ -157,6 +206,8 @@ export class AcpClient {
 				}
 				chunks.push(piece);
 			} else if (update.sessionUpdate === "usage_update") {
+				if (update.used !== undefined) usage.used = update.used;
+				if (update.size !== undefined) usage.size = update.size;
 				const meta = update._meta;
 				if (meta?.promptTokens !== undefined) usage.promptTokens = meta.promptTokens;
 				if (meta?.completionTokens !== undefined) usage.completionTokens = meta.completionTokens;
@@ -250,12 +301,15 @@ export class AcpClient {
 
 	#handleLine(line: string): void {
 		if (line.trim().length === 0) return;
-		let message: Record<string, unknown>;
+		let parsed: unknown;
 		try {
-			message = JSON.parse(line) as Record<string, unknown>;
+			parsed = JSON.parse(line);
 		} catch {
 			return;
 		}
+		// A JSON line that is not an object (null, a number, a string) is not a message.
+		if (typeof parsed !== "object" || parsed === null) return;
+		const message = parsed as Record<string, unknown>;
 		if ("method" in message && "id" in message) {
 			void this.#handleServerRequest(message);
 			return;
@@ -283,20 +337,34 @@ export class AcpClient {
 	}
 
 	async #handleServerRequest(message: Record<string, unknown>): Promise<void> {
-		if (message.method === "session/request_permission") {
-			const params = message.params as { sessionId?: string; options?: AcpPermissionOption[] } | undefined;
-			const decision = await (this.#options.permissionPolicy ?? rejectPolicy)(
-				params?.sessionId ?? "",
-				params?.options ?? [],
-			);
-			this.#send({ jsonrpc: "2.0", id: message.id, result: { outcome: decision } });
-			return;
+		try {
+			if (message.method === "session/request_permission") {
+				const params = message.params as { sessionId?: string; options?: AcpPermissionOption[] } | undefined;
+				const decision = await (this.#options.permissionPolicy ?? rejectPolicy)(
+					params?.sessionId ?? "",
+					params?.options ?? [],
+				);
+				this.#send({ jsonrpc: "2.0", id: message.id, result: { outcome: decision } });
+				return;
+			}
+			this.#send({
+				jsonrpc: "2.0",
+				id: message.id,
+				error: { code: -32601, message: "ACP client does not handle this request" },
+			});
+		} catch (error) {
+			// A throwing policy or a failed send must not become an unhandled rejection; answer
+			// the request with a JSON-RPC error so the agent can settle it.
+			try {
+				this.#send({
+					jsonrpc: "2.0",
+					id: message.id,
+					error: { code: -32603, message: `ACP client failed to answer: ${errorMessage(error)}` },
+				});
+			} catch {
+				// The child is already gone; its pending requests failed through #failure.
+			}
 		}
-		this.#send({
-			jsonrpc: "2.0",
-			id: message.id,
-			error: { code: -32601, message: "ACP client does not handle this request" },
-		});
 	}
 }
 

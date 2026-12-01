@@ -2,7 +2,7 @@
 
 // Channel-3-style QA for the builtin `acp` tool (Agent Client Protocol delegation).
 // --self-test: fake ACP agent fixture over real stdio JSON-RPC, zero tokens.
-// --live: the real external agent declared in --server-command; opt-in via SENPI_ACP_LIVE=1
+// --live: the real external agent at $HOME/.local/bin/vibe-acp; opt-in via SENPI_ACP_LIVE=1
 //         because it spends that agent's own model subscription (that is the point of the lane).
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -19,9 +19,13 @@ import {
 import { checkRealAuthUnchanged, hermeticEnv, writeMockModelsJson } from "../lib/mock-loop-support.mjs";
 import { startFakeModelServer } from "../lib/fake-model-server.mjs";
 
-const FIXTURE_MARKER = "ACP-TOOL-LOOP-OK-4e21";
 const FIXTURE_PROMPT = "ACP-QA-FIXTURE-PROBE";
 const FINAL_MARKER = "Done: the agent answered";
+// A per-run nonce the live agent must echo, so an `acp` error string can never count as live success.
+const LIVE_NONCE = `ACP-LIVE-${process.pid.toString(36)}-${Date.now().toString(36)}`;
+const ACP_LIVE_TIMEOUT_MS = 600_000;
+// Room for initialize, session setup, and the model loop around the tool's own timeout.
+const CLI_SETUP_SLACK_MS = 120_000;
 
 function writeProjectAcpConfig(cwd, server) {
 	const configDir = join(cwd, ".senpi");
@@ -94,6 +98,12 @@ async function driveAcpToolTurn({ acpServer, prompt, timeoutMs, evidenceSlug, li
 				results.length >= 1 && results[0].includes("FAKE-ACP-OK") && results[0].includes(FIXTURE_PROMPT),
 				results[0]?.slice(0, 120) ?? "none",
 			);
+		} else {
+			checks.ok(
+				"live agent echoed the run nonce",
+				results.length >= 1 && results[0].includes(LIVE_NONCE),
+				results[0]?.slice(0, 120) ?? "none",
+			);
 		}
 		checks.ok("final assistant text returned", (result.stdout + result.stderr).includes(FINAL_MARKER), FINAL_MARKER);
 		checkRealAuthUnchanged(checks, guard);
@@ -157,10 +167,11 @@ if (argv[0] === "--self-test") {
 				LANG: process.env.LANG ?? "C.UTF-8",
 			},
 			permission: "auto-approve",
-			timeoutMs: 600000,
+			timeoutMs: ACP_LIVE_TIMEOUT_MS,
 		},
-		prompt: "Reply with a single short sentence confirming you received this task.",
-		timeoutMs: 600000,
+		prompt: `Reply with a single short sentence confirming you received this task, and include the marker ${LIVE_NONCE} verbatim.`,
+		// The runCli budget exceeds the ACP timeout so the tool's own timeout fires and reports first.
+		timeoutMs: ACP_LIVE_TIMEOUT_MS + CLI_SETUP_SLACK_MS,
 		evidenceSlug: flagValue(argv, "--evidence") ?? "acp-tool-live",
 		live: true,
 	}).then((pass) => process.exit(pass ? 0 : 1), (error) => {

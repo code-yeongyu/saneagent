@@ -1,6 +1,6 @@
 # packages/coding-agent/src/core/extensions/builtin
 
-42 in-tree extensions plus 4 global defaults. Each is the canonical answer to "can senpi do X without core changes?". Registration order matters.
+In-tree extensions plus 4 global defaults; `builtin/index.ts` is the only authority on how many there are and in what order. Each is the canonical answer to "can senpi do X without core changes?". Registration order matters.
 
 ## INVENTORY (registration order from `builtin/index.ts`)
 

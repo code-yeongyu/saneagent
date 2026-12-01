@@ -14,16 +14,32 @@ export const ACP_PARAMETERS = Type.Object({
 		Type.String({ description: "Name of the configured ACP server to use; defaults to the first enabled one." }),
 	),
 	timeout_ms: Type.Optional(
-		Type.Number({ description: "Per-call timeout in milliseconds; defaults to the server's timeoutMs." }),
+		Type.Number({
+			minimum: 1,
+			maximum: 2_147_483_647,
+			description: "Per-call timeout in milliseconds; defaults to the server's timeoutMs.",
+		}),
 	),
 });
 
+/** What the `acp` tool reports about one completed turn. */
 export interface AcpToolDetails {
 	readonly server: string;
 	readonly stopReason: string;
+	/** ACP v1 `usage_update` fields. */
+	readonly used?: number;
+	readonly size?: number;
+	/** `_meta` vendor token-count extension some agents send alongside the standard fields. */
+	readonly promptTokens?: number;
+	readonly completionTokens?: number;
 	readonly totalTokens?: number;
 }
 
+/**
+ * Registers the `acp` tool unconditionally, like the `mcp` builtin: extension factories must stay
+ * pure, so server availability is resolved per call from `ctx` (agent dir, cwd, project trust),
+ * and a call with no configured server fails with a readable error instead of a hidden tool.
+ */
 export default function acpExtension(pi: ExtensionAPI): void {
 	pi.registerTool<typeof ACP_PARAMETERS, AcpToolDetails>({
 		name: TOOL_NAME,
@@ -35,7 +51,15 @@ export default function acpExtension(pi: ExtensionAPI): void {
 			const result = await runAcpTaskWithConfig(params, ctx, signal);
 			return {
 				content: [{ type: "text", text: result.text }],
-				details: { server: result.server, stopReason: result.stopReason, totalTokens: result.totalTokens },
+				details: {
+					server: result.server,
+					stopReason: result.stopReason,
+					used: result.used,
+					size: result.size,
+					promptTokens: result.promptTokens,
+					completionTokens: result.completionTokens,
+					totalTokens: result.totalTokens,
+				},
 			};
 		},
 	});
@@ -46,10 +70,10 @@ async function runAcpTaskWithConfig(
 	ctx: ExtensionContext,
 	signal: AbortSignal | undefined,
 ) {
-	const config = loadAcpConfig({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
+	const config = loadAcpConfig({ agentDir: ctx.agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
 	if (config.servers.length === 0) {
 		const hint = config.problems.length > 0 ? ` Config problems: ${config.problems.join("; ")}` : "";
 		throw new Error(`No ACP servers configured. Add an "acp" tool server to acp.json.${hint}`);
 	}
-	return await runAcpTask(params, ctx, config.servers, signal);
+	return await runAcpTask(params, ctx, config.servers, signal, config.problems);
 }

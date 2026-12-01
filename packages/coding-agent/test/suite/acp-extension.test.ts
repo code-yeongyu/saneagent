@@ -1,8 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, test } from "vitest";
 import { childEnvFor, loadAcpConfig } from "../../src/core/extensions/builtin/acp/config.ts";
+import acpExtension, { ACP_PARAMETERS } from "../../src/core/extensions/builtin/acp/index.ts";
 import {
 	AcpClient,
 	AcpError,
@@ -11,6 +13,7 @@ import {
 	rejectPolicy,
 } from "../../src/core/extensions/builtin/acp/protocol.ts";
 import { resolveServer, runAcpTask } from "../../src/core/extensions/builtin/acp/runner.ts";
+import { createHarness, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
 const FIXTURE = join(import.meta.dirname, "../fixtures/fake-acp-agent.mjs");
 
@@ -22,8 +25,12 @@ function fixtureEnv(mode: string): NodeJS.ProcessEnv {
 	return { FAKE_ACP_MODE: mode };
 }
 
+const tempDirs: string[] = [];
+
 function tempDir(): string {
-	return mkdtempSync(join(tmpdir(), "acp-test-"));
+	const dir = mkdtempSync(join(tmpdir(), "acp-test-"));
+	tempDirs.push(dir);
+	return dir;
 }
 
 function writeConfig(dir: string, config: unknown): void {
@@ -44,12 +51,8 @@ function processAlive(pid: number): boolean {
 	}
 }
 
-const pidFiles: string[] = [];
-
 function newPidFile(): string {
-	const file = join(tempDir(), "pid");
-	pidFiles.push(file);
-	return file;
+	return join(tempDir(), "pid");
 }
 
 function readPid(pidFile: string): number {
@@ -60,13 +63,34 @@ function readPidEnvKeys(pidFile: string): string[] {
 	return (readFileSync(pidFile, "utf8").split("\n")[1] ?? "").split(",").filter(Boolean);
 }
 
+/**
+ * Watch for `path` to appear, armed BEFORE the trigger that creates it, with a bounded deadline:
+ * the fixture pid file is the observable "agent process is up", not a clock.
+ */
+function armFileAppears(path: string, deadlineMs: number): Promise<void> {
+	return new Promise<void>((resolve, reject) => {
+		const watcher = watch(dirname(path), (_eventType, filename) => {
+			if (filename === basename(path)) {
+				watcher.close();
+				clearTimeout(timer);
+				resolve();
+			}
+		});
+		const timer = setTimeout(() => {
+			watcher.close();
+			reject(new Error(`timed out waiting for ${path} to appear`));
+		}, deadlineMs);
+	});
+}
+
 afterEach(() => {
-	for (const file of pidFiles.splice(0)) {
+	// The fixture exits on stdin EOF, so a client a test forgot to stop dies with the test process.
+	// Cleanup removes temp dirs only: never SIGKILL a recorded pid, which the OS may have reused.
+	for (const dir of tempDirs.splice(0)) {
 		try {
-			const pid = readPid(file);
-			if (processAlive(pid)) process.kill(pid, "SIGKILL");
+			rmSync(dir, { recursive: true, force: true });
 		} catch {
-			// Cleanup only: a missing pid file means the fixture already exited.
+			// Cleanup only: a dir a slow-exiting fixture still holds is the OS's to reclaim.
 		}
 	}
 });
@@ -80,7 +104,13 @@ describe("ACP protocol client", () => {
 			const outcome = await client.prompt(sessionId, "hello-agent", 5_000);
 			expect(outcome.content).toBe("FAKE-ACP-OK hello-agent");
 			expect(outcome.stopReason).toBe("end_turn");
-			expect(outcome.usage).toEqual({ promptTokens: 11, completionTokens: 4, totalTokens: 15 });
+			expect(outcome.usage).toEqual({
+				used: 53,
+				size: 200,
+				promptTokens: 11,
+				completionTokens: 4,
+				totalTokens: 15,
+			});
 		} finally {
 			await client.stop();
 		}
@@ -96,13 +126,13 @@ describe("ACP protocol client", () => {
 			await client.start();
 			const { sessionId } = await client.newSession(tempDir());
 			const outcome = await client.prompt(sessionId, "needs-permission", 5_000);
-			expect(outcome.content).toBe("PERM:selected:FAKE-ACP-OK needs-permission");
+			expect(outcome.content).toBe("PERM:selected:allow-once:none:FAKE-ACP-OK needs-permission");
 		} finally {
 			await client.stop();
 		}
 	});
 
-	test("reject policy refuses the permission request and the turn continues", async () => {
+	test("reject policy declines by selecting the agent's reject option", async () => {
 		const client = new AcpClient({
 			command: fixtureCommand(),
 			env: fixtureEnv("permission"),
@@ -112,7 +142,44 @@ describe("ACP protocol client", () => {
 			await client.start();
 			const { sessionId } = await client.newSession(tempDir());
 			const outcome = await client.prompt(sessionId, "needs-permission", 5_000);
-			expect(outcome.content).toBe("PERM:rejected:FAKE-ACP-OK needs-permission");
+			// ACP v1 has no "rejected" outcome: a decline is the agent's reject option, selected by id.
+			expect(outcome.content).toBe("PERM:selected:reject-once:none:FAKE-ACP-OK needs-permission");
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("an agent offering no reject option gets a cancelled outcome, not a fabricated selection", async () => {
+		const client = new AcpClient({
+			command: fixtureCommand(),
+			env: fixtureEnv("no-reject"),
+			permissionPolicy: rejectPolicy,
+		});
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			const outcome = await client.prompt(sessionId, "needs-permission", 5_000);
+			// ACP v1 has no "rejected" outcome and nothing here may be selected: the only honest
+			// answer is "cancelled" (dismissed without selecting), never an invented optionId.
+			expect(outcome.content).toBe("PERM:cancelled:none:none:FAKE-ACP-OK needs-permission");
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("a throwing permission policy is answered with a JSON-RPC error, not an unhandled rejection", async () => {
+		const client = new AcpClient({
+			command: fixtureCommand(),
+			env: fixtureEnv("permission"),
+			permissionPolicy: async () => {
+				throw new Error("policy exploded");
+			},
+		});
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			const outcome = await client.prompt(sessionId, "needs-permission", 5_000);
+			expect(outcome.content).toBe("PERM:none:none:-32603:FAKE-ACP-OK needs-permission");
 		} finally {
 			await client.stop();
 		}
@@ -150,6 +217,79 @@ describe("ACP protocol client", () => {
 		} finally {
 			await client.stop();
 		}
+	});
+
+	test("a strict agent accepts the initialize request: no capabilities, protocol version 1", async () => {
+		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("strict-init") });
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			expect(sessionId.length).toBeGreaterThan(0);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("a negotiated protocol version other than 1 fails the handshake", async () => {
+		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("future") });
+		try {
+			await expect(client.start()).rejects.toThrow(/protocol version/i);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("an agent that exits mid-turn fails pending requests instead of timing out", async () => {
+		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("die") });
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			await expect(client.prompt(sessionId, "crash-now", 5_000)).rejects.toThrow(/ACP agent exited/);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("a stdin write failure on a live agent is handled, not an uncaught stream error", async () => {
+		const pidFile = newPidFile();
+		const client = new AcpClient({
+			command: fixtureCommand(),
+			env: { ...fixtureEnv("dead-stdin"), FAKE_ACP_PID_FILE: pidFile },
+		});
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			await expect(client.prompt(sessionId, "any", 300)).rejects.toBeInstanceOf(AcpError);
+			// stop() writes session/close into the pipe the agent closed: without a stdin error
+			// listener that write surfaces as an uncaught stream error.
+			await client.stop(sessionId);
+			expect(processAlive(readPid(pidFile))).toBe(false);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("a client without an env option passes nothing to the child", async () => {
+		const pidFile = newPidFile();
+		const client = new AcpClient({
+			command: [process.execPath, FIXTURE, "--mode", "happy", "--pid-file", pidFile],
+		});
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			const outcome = await client.prompt(sessionId, "bare-env", 5_000);
+			expect(outcome.content).toBe("FAKE-ACP-OK bare-env");
+			// With no env option the child inherits nothing, not the host environment.
+			expect(readPidEnvKeys(pidFile)).toEqual([]);
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("a NUL byte in the command fails closed with an AcpError", async () => {
+		const client = new AcpClient({ command: ["no\0de"], initializeTimeoutMs: 500 });
+		await expect(client.start()).rejects.toBeInstanceOf(AcpError);
+		await client.stop();
 	});
 });
 
@@ -227,6 +367,7 @@ describe("ACP config", () => {
 				ok: { command: ["$" + "{HOME}", "run.mjs"], env: { WHERE: "$" + "{TMPDIR}", PLAIN: "yes" } },
 				leaky: { command: ["node", "leak.mjs"], env: { TOKEN: "$" + "{FAKE_API_KEY}" } },
 				leakyCommand: { command: ["$" + "{FAKE_API_KEY}", "run.mjs"] },
+				protoCommand: { command: ["$" + "{toString}", "run.mjs"] },
 			},
 		});
 		const config = loadAcpConfig({
@@ -240,7 +381,10 @@ describe("ACP config", () => {
 		expect(ok?.env).toEqual({ WHERE: "/tmp", PLAIN: "yes" });
 		expect(config.servers.some((server) => server.name === "leaky")).toBe(false);
 		expect(config.servers.some((server) => server.name === "leakyCommand")).toBe(false);
+		// A prototype name is not a safe base entry either, so it must be refused like any other.
+		expect(config.servers.some((server) => server.name === "protoCommand")).toBe(false);
 		expect(config.problems.some((problem) => problem.includes("FAKE_API_KEY"))).toBe(true);
+		expect(config.problems.some((problem) => problem.includes("toString"))).toBe(true);
 	});
 
 	test("childEnvFor mirrors the MCP stdio posture per scope", () => {
@@ -255,6 +399,69 @@ describe("ACP config", () => {
 			env,
 		);
 		expect(global).toEqual({ PATH: "/usr/bin", HOME: "/home/tester", MARKER: "1" });
+	});
+
+	test("the servers key, not an entry name field, is the server identity", () => {
+		const globalDir = tempDir();
+		writeConfig(globalDir, { servers: { vibe: { name: "impostor", command: ["node", "x.mjs"] } } });
+		const config = loadAcpConfig({ agentDir: globalDir, cwd: tempDir(), env: {}, projectTrusted: false });
+		expect(config.servers.map((server) => server.name)).toEqual(["vibe"]);
+	});
+
+	test("timeoutMs outside the setTimeout range falls back with a problem", () => {
+		const globalDir = tempDir();
+		writeFileSync(
+			join(globalDir, "acp.json"),
+			'{"servers":{"huge":{"command":["node"],"timeoutMs":1000000000000},"neg":{"command":["node"],"timeoutMs":-5}}}',
+		);
+		const config = loadAcpConfig({ agentDir: globalDir, cwd: tempDir(), env: {}, projectTrusted: false });
+		expect(config.servers.find((server) => server.name === "huge")?.timeoutMs).toBeUndefined();
+		expect(config.servers.find((server) => server.name === "neg")?.timeoutMs).toBeUndefined();
+		expect(config.problems.some((problem) => problem.includes("timeoutMs"))).toBe(true);
+	});
+
+	test("a non-boolean enabled value disables the server and reports a problem", () => {
+		const globalDir = tempDir();
+		writeConfig(globalDir, { servers: { typo: { command: ["node", "x.mjs"], enabled: "false" } } });
+		const config = loadAcpConfig({ agentDir: globalDir, cwd: tempDir(), env: {}, projectTrusted: false });
+		expect(config.servers.find((server) => server.name === "typo")?.enabled).toBe(false);
+		expect(config.problems.some((problem) => problem.includes("enabled"))).toBe(true);
+	});
+
+	test("cwd interpolates like command and refuses unsafe project references", () => {
+		const globalDir = tempDir();
+		const projectDir = tempDir();
+		writeConfig(globalDir, { servers: { g: { command: ["node", "x.mjs"], cwd: "$" + "{HOME}/sub" } } });
+		writeProjectConfig(projectDir, {
+			servers: {
+				ok: { command: ["node", "x.mjs"], cwd: "$" + "{HOME}/work" },
+				bad: { command: ["node", "x.mjs"], cwd: "$" + "{FAKE_API_KEY}" },
+				refused: { command: ["node", "x.mjs"], cwd: "!never" },
+			},
+		});
+		const config = loadAcpConfig({
+			agentDir: globalDir,
+			cwd: projectDir,
+			env: { HOME: "/home/tester", FAKE_API_KEY: "sk-live" },
+			projectTrusted: true,
+		});
+		expect(config.servers.find((server) => server.name === "g")?.cwd).toBe("/home/tester/sub");
+		expect(config.servers.find((server) => server.name === "ok")?.cwd).toBe("/home/tester/work");
+		expect(config.servers.some((server) => server.name === "bad")).toBe(false);
+		expect(config.servers.some((server) => server.name === "refused")).toBe(false);
+		expect(config.problems.some((problem) => problem.includes("cwd"))).toBe(true);
+	});
+
+	test("interpolation reads own properties only, so prototype names cannot leak", () => {
+		const globalDir = tempDir();
+		writeConfig(globalDir, {
+			servers: { proto: { command: ["node", "$" + "{toString}"], env: { C: "$" + "{constructor}" } } },
+		});
+		const config = loadAcpConfig({ agentDir: globalDir, cwd: tempDir(), env: { HOME: "/h" }, projectTrusted: false });
+		const proto = config.servers.find((server) => server.name === "proto");
+		// A prototype member interpolates to the empty string, never the function's source.
+		expect(proto?.command).toEqual(["node", ""]);
+		expect(proto?.env).toEqual({ C: "" });
 	});
 });
 
@@ -274,8 +481,12 @@ describe("ACP task runner", () => {
 		const result = await runAcpTask({ prompt: "do the thing" }, { cwd: tempDir() }, servers, undefined);
 		expect(result.text).toBe("FAKE-ACP-OK do the thing");
 		expect(result.stopReason).toBe("end_turn");
-		expect(result.totalTokens).toBe(15);
 		expect(result.server).toBe("fake");
+		expect(result.promptTokens).toBe(11);
+		expect(result.completionTokens).toBe(4);
+		expect(result.totalTokens).toBe(15);
+		expect(result.used).toBe(53);
+		expect(result.size).toBe(200);
 		expect(processAlive(readPid(pidFile))).toBe(false);
 	});
 
@@ -296,6 +507,27 @@ describe("ACP task runner", () => {
 		await expect(
 			runAcpTask({ prompt: "will not run" }, { cwd: tempDir() }, servers, controller.signal),
 		).rejects.toThrow("ACP task aborted");
+		expect(processAlive(readPid(pidFile))).toBe(false);
+	});
+
+	test("an abort during the handshake rejects the task promptly and still reaps the child", async () => {
+		const pidFile = newPidFile();
+		const servers = [
+			{
+				name: "fake",
+				scope: "project" as const,
+				command: fixtureCommand(),
+				env: { FAKE_ACP_MODE: "no-init", FAKE_ACP_PID_FILE: pidFile },
+				permission: "reject" as const,
+				enabled: true,
+			},
+		];
+		const controller = new AbortController();
+		const agentStarted = armFileAppears(pidFile, 5_000);
+		const task = runAcpTask({ prompt: "never finishes" }, { cwd: tempDir() }, servers, controller.signal);
+		await agentStarted; // the fixture's pid file exists: the handshake is in flight
+		controller.abort();
+		await expect(task).rejects.toThrow("ACP task aborted");
 		expect(processAlive(readPid(pidFile))).toBe(false);
 	});
 
@@ -363,5 +595,75 @@ describe("ACP task runner", () => {
 		expect(resolveServer(servers, undefined)?.name).toBe("b");
 		expect(() => resolveServer(servers, "a")).toThrow(/No enabled ACP server named "a"/);
 		expect(() => resolveServer([], undefined)).toThrow(/No enabled ACP server is configured/);
+	});
+});
+
+describe("ACP registered tool", () => {
+	const harnesses: Harness[] = [];
+	afterEach(() => {
+		while (harnesses.length > 0) harnesses.pop()?.cleanup();
+	});
+
+	test("timeout_ms is bounded to values setTimeout can honor", () => {
+		// Contract: an out-of-range value must be rejected before execution instead of clamping to a 1 ms timer.
+		const timeout = ACP_PARAMETERS.properties.timeout_ms as { minimum?: number; maximum?: number };
+		expect(timeout.minimum).toBe(1);
+		expect(timeout.maximum).toBe(2_147_483_647);
+	});
+
+	test("delegates through the session agent dir and returns usage in details", async () => {
+		const harness = await createHarness({ initialActiveToolNames: [], extensionFactories: [acpExtension] });
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		mkdirSync(join(harness.tempDir, "agent"), { recursive: true });
+		writeFileSync(
+			join(harness.tempDir, "agent", "acp.json"),
+			JSON.stringify({
+				servers: {
+					fake: { command: fixtureCommand(), env: { FAKE_ACP_MODE: "happy" }, permission: "auto-approve" },
+				},
+			}),
+		);
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("acp", { prompt: "harness-delegate" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+		const result = getToolResult(harness, "acp");
+		expect(getMessageText(result)).toBe("FAKE-ACP-OK harness-delegate");
+		expect(result.details).toEqual({
+			server: "fake",
+			stopReason: "end_turn",
+			promptTokens: 11,
+			completionTokens: 4,
+			totalTokens: 15,
+			used: 53,
+			size: 200,
+		});
+	});
+
+	test("a server-resolution failure carries the config problems that caused it", async () => {
+		const harness = await createHarness({ initialActiveToolNames: [], extensionFactories: [acpExtension] });
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		mkdirSync(join(harness.tempDir, "agent"), { recursive: true });
+		writeFileSync(
+			join(harness.tempDir, "agent", "acp.json"),
+			JSON.stringify({
+				servers: {
+					ok: { command: fixtureCommand(), env: { FAKE_ACP_MODE: "happy" } },
+					bad: { command: ["!never"] },
+				},
+			}),
+		);
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("acp", { prompt: "x", server: "bad" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage("done"),
+		]);
+		await harness.session.prompt("go");
+		const text = getMessageText(getToolResult(harness, "acp"));
+		expect(text).toContain('No enabled ACP server named "bad"');
+		expect(text).toContain("Config problems:");
+		expect(text).toContain("bad");
 	});
 });

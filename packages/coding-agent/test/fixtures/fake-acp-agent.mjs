@@ -1,18 +1,32 @@
 #!/usr/bin/env node
 
 // A fake ACP agent for tests: speaks JSON-RPC over stdio exactly like the
-// protocol module expects. Behavior is selected with FAKE_ACP_MODE:
-//   happy      - answer everything, stream two message chunks and usage
-//   permission - request permission before finishing; echo the outcome
-//   hang       - initialize and create sessions, never answer prompts
-//   garbage    - emit a non-JSON line before the happy flow
-//   flood      - stream three 600k-char chunks to exercise the collection cap
+// protocol module expects. Behavior is selected with FAKE_ACP_MODE (or --mode):
+//   happy       - answer everything, stream two message chunks and usage
+//   permission  - request permission before finishing; echo the outcome
+//   no-reject   - request permission offering only an allow option
+//   hang        - initialize and create sessions, never answer prompts
+//   no-init     - never answer initialize
+//   die         - exit mid-turn on session/prompt
+//   dead-stdin  - close stdin on session/prompt and never answer
+//   future      - negotiate a protocol version the client must refuse
+//   strict-init - only accept an initialize that advertises no capabilities
+//   garbage     - emit junk lines (non-JSON and non-object) before the happy flow
+//   flood       - stream three 600k-char chunks to exercise the collection cap
+// The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
+// the child environment's key names, so tests can assert on both.
 
-import { writeFileSync } from "node:fs";
+import { closeSync, writeFileSync } from "node:fs";
 
 const SESSION_ID = "fake-acp-session-1";
-const MODE = process.env.FAKE_ACP_MODE ?? "happy";
-const PID_FILE = process.env.FAKE_ACP_PID_FILE;
+
+function argValue(flag) {
+	const index = process.argv.indexOf(flag);
+	return index === -1 ? undefined : process.argv[index + 1];
+}
+
+const MODE = process.env.FAKE_ACP_MODE ?? argValue("--mode") ?? "happy";
+const PID_FILE = process.env.FAKE_ACP_PID_FILE ?? argValue("--pid-file");
 
 if (PID_FILE !== undefined && PID_FILE !== "") {
 	writeFileSync(PID_FILE, `${process.pid}\n${Object.keys(process.env).sort().join(",")}\n`);
@@ -38,6 +52,9 @@ function finishPrompt(request) {
 	}
 	update(sessionId, {
 		sessionUpdate: "usage_update",
+		// Standard ACP v1 usage fields plus the _meta token-count vendor extension.
+		used: 53,
+		size: 200,
 		_meta: { promptTokens: 11, completionTokens: 4, totalTokens: 15 },
 	});
 	send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
@@ -45,10 +62,26 @@ function finishPrompt(request) {
 
 function handleRequest(request) {
 	if (request.method === "initialize") {
+		if (MODE === "no-init") return;
+		if (MODE === "strict-init") {
+			const capabilities = request.params.clientCapabilities ?? {};
+			if (Object.keys(capabilities).length > 0 || request.params.protocolVersion !== 1) {
+				send({
+					jsonrpc: "2.0",
+					id: request.id,
+					error: { code: -32602, message: "strict test agent accepts no client capabilities" },
+				});
+				return;
+			}
+		}
 		send({
 			jsonrpc: "2.0",
 			id: request.id,
-			result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+			result: {
+				protocolVersion: MODE === "future" ? 2 : 1,
+				agentCapabilities: {},
+				authMethods: [],
+			},
 		});
 		return;
 	}
@@ -57,20 +90,29 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/prompt") {
+		if (MODE === "dead-stdin") {
+			// Close the read end's fd for real: stream destroy() leaves the kernel pipe open, so the
+			// client's next stdin write (session/close in stop()) hits a live EPIPE asynchronously
+			// while this agent stays alive.
+			closeSync(0);
+			return;
+		}
+		if (MODE === "die") process.exit(3);
 		if (MODE === "hang") return;
-		if (MODE === "permission") {
+		if (MODE === "permission" || MODE === "no-reject") {
 			const sessionId = request.params.sessionId;
+			const options =
+				MODE === "no-reject"
+					? [{ optionId: "allow-once", name: "Allow", kind: "allow_once" }]
+					: [
+							{ optionId: "allow-once", name: "Allow", kind: "allow_once" },
+							{ optionId: "reject-once", name: "Deny", kind: "reject_once" },
+						];
 			send({
 				jsonrpc: "2.0",
 				id: 900,
 				method: "session/request_permission",
-				params: {
-					sessionId,
-					options: [
-						{ optionId: "allow-once", name: "Allow", kind: "allow_once" },
-						{ optionId: "reject-once", name: "Deny", kind: "reject_once" },
-					],
-				},
+				params: { sessionId, options },
 			});
 			pendingPermission = request;
 			return;
@@ -90,17 +132,35 @@ let pendingPermission = undefined;
 
 function handleClientResponse(response) {
 	if (response.id === 900 && pendingPermission !== undefined) {
-		const outcome = response.result?.outcome?.outcome ?? "none";
 		const sessionId = pendingPermission.params.sessionId;
-		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: `PERM:${outcome}:` } });
+		let outcome = "none";
+		let optionId = "none";
+		let error = "none";
+		if (response.result?.outcome?.outcome !== undefined) {
+			outcome = response.result.outcome.outcome;
+			optionId = response.result.outcome.optionId ?? "none";
+		} else if (response.error !== undefined) {
+			error = String(response.error.code);
+		}
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { text: `PERM:${outcome}:${optionId}:${error}:` } });
 		finishPrompt(pendingPermission);
 		pendingPermission = undefined;
 	}
 }
 
 if (MODE === "garbage") {
+	// Junk the client must tolerate without parsing: not JSON at all, then JSON
+	// values that are not objects.
 	process.stdout.write("this line is not json\n");
+	process.stdout.write("null\n");
+	process.stdout.write("42\n");
+	process.stdout.write('"a json string"\n');
 }
+
+// A fixture the test forgot to stop exits with the test process: when the
+// parent dies, stdin reaches EOF and the agent must not linger. Self-destroying
+// (dead-stdin) emits close, not end, so that mode is unaffected.
+process.stdin.on("end", () => process.exit(0));
 
 let buffer = "";
 process.stdin.setEncoding("utf8");
