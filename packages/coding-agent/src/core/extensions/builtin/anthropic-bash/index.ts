@@ -98,6 +98,6 @@ export default function anthropicBashExtension(pi: ExtensionAPI): void {
 				systemPrompt: `${event.systemPrompt}\n${ANTHROPIC_BASH_SECTION}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 }

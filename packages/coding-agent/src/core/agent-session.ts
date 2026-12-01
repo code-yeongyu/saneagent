@@ -462,6 +462,7 @@ import {
 	type GenerationSessionControlActions,
 } from "./session-control-actions.ts";
 import { computeSessionFailureReport, type SessionFailureReport } from "./session-failure-report.ts";
+import { sessionGrantSet } from "./session-grants.ts";
 import { foldAtLoad, type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { ChildLifecycleReport, LifecycleApi, SessionLifecycleEvent } from "./session-lifecycle-types.ts";
 import { createSessionLogger, type SessionLogger } from "./session-log.ts";
@@ -1034,6 +1035,8 @@ export interface AgentSessionConfig {
 	browserEngine?: BrowserEngine;
 	/** Caller env for this session's tool subprocesses (`open_session.env`, senpi#4381); omitted means none. */
 	sessionEnv?: Readonly<Record<string, string>>;
+	/** The session's grants (`open_session.persona.grants`, senpi#7944); absent is unrestricted. */
+	grants?: readonly string[];
 	/** Tool runtime for this session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 	/** Where the startup thinking level came from (senpi#3819); absent means `default`. */
@@ -2031,6 +2034,7 @@ export class AgentSession {
 	private _promptSurface: PromptSurface | undefined;
 	private _browserEngine: BrowserEngine | undefined;
 	private readonly _sessionEnv: Readonly<Record<string, string>> | undefined;
+	private readonly _grants: ReadonlySet<string> | undefined;
 	/** What this session's callers permit, per use (senpi#7446); a classic launch has no caller but the host. */
 	private _telemetryCallers: TelemetryCallersVerdict = HOST_ONLY_VERDICT;
 
@@ -2048,6 +2052,7 @@ export class AgentSession {
 		this._promptSurface = config.promptSurface;
 		this._browserEngine = config.browserEngine;
 		this._sessionEnv = config.sessionEnv;
+		this._grants = sessionGrantSet(config.grants);
 		this.agent = config.agent;
 		this._structuredLane = new StructuredSessionLane(
 			config.internalChannel,
@@ -13291,6 +13296,7 @@ export class AgentSession {
 				getBrowserEngine: () => this._browserEngine,
 				getTelemetryPermitted: () => this.telemetryPermitted(),
 				getSessionEnv: () => this._sessionEnv,
+				getSessionGrants: () => this._grants,
 				// A split session's tools run on its hand, so its device files are the hand's file channel (senpi#5839).
 				getDeviceFiles: () =>
 					this.agent.toolHost?.deviceFiles?.(this.agent.getExecutionScope?.() ?? this.agent.executionScope) ??

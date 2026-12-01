@@ -286,7 +286,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 				})}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	pi.on("session_shutdown", async (event, ctx) => {

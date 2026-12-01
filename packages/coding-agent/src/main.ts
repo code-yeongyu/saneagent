@@ -104,6 +104,7 @@ import {
 	type SessionCwdIssue,
 } from "./core/session-cwd.ts";
 import { sessionExtensionFlagValues } from "./core/session-extension-flags.ts";
+import { grantedResourceLoaderOptions } from "./core/session-grants.ts";
 import { SessionManager, sessionFileNameId } from "./core/session-manager.ts";
 import { personaToolsUnsupported, withSessionPersona } from "./core/session-persona.ts";
 import { classifySessionRepository, readSessionCwd, rebindSessionFile } from "./core/session-rebind.ts";
@@ -1019,6 +1020,9 @@ export function createCliRuntimeFactory(
 				appendSystemPrompt: parsed.appendSystemPrompt,
 				appendSystemPromptText: launchProfile?.persona?.appendSystemPrompt,
 				extensionFactories,
+				// Last: a session's grants (persona.grants, senpi#7944) withhold context files, skills and prompt
+				// templates whatever the host's own flags say.
+				...grantedResourceLoaderOptions(launchProfile?.persona?.grants),
 			},
 		});
 		timer.mark("services");
@@ -1149,6 +1153,7 @@ export function createCliRuntimeFactory(
 			promptSurface: launchProfile?.promptSurface,
 			browserEngine: launchProfile?.browserEngine,
 			sessionEnv: launchProfile?.sessionEnv,
+			...(launchProfile?.persona?.grants !== undefined ? { grants: launchProfile.persona.grants } : {}),
 			...(toolRuntime !== undefined ? { toolRuntime } : {}),
 		});
 		markSwitch("createSession");

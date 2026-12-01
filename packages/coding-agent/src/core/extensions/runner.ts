@@ -32,6 +32,7 @@ import type { NamedMemoryReporter } from "../memory-report/memory-report-registr
 import type { ModelRegistry } from "../model-registry.ts";
 import type { ScopedModel } from "../model-resolver.ts";
 import { bindQuestionInput } from "../question-input.ts";
+import { grantHolds, SESSION_GRANT } from "../session-grants.ts";
 import type { ReadonlySessionManager, SessionManager } from "../session-manager.ts";
 import {
 	DEFAULT_EXTENSION_EVENT_HANDLER_TIMEOUT_MS,
@@ -97,6 +98,7 @@ import type {
 	ExtensionMode,
 	ExtensionAPI,
 	ExtensionRuntime,
+	ExtensionSessionFacts,
 	ExtensionShortcut,
 	ExtensionToolContext,
 	ExtensionUIContext,
@@ -600,6 +602,11 @@ export async function emitProjectTrustEvent(
 	return { errors };
 }
 
+// A fresh copy per read, so no handler can change the policy another handler or the runner sees.
+function sessionFacts(grants: ReadonlySet<string> | undefined): ExtensionSessionFacts {
+	return Object.freeze({ grants: grants === undefined ? undefined : new Set(grants) });
+}
+
 function createNoOpSessionSettings(): ExtensionContextActions["sessionSettings"] {
 	const settings = SettingsManager.inMemory();
 	return {
@@ -723,6 +730,7 @@ export class ExtensionRunner {
 	});
 	private getBrowserEngineFn: NonNullable<ExtensionContextActions["getBrowserEngine"]> = () => undefined;
 	private getSessionEnvFn: NonNullable<ExtensionContextActions["getSessionEnv"]> = () => undefined;
+	private getSessionGrantsFn: NonNullable<ExtensionContextActions["getSessionGrants"]> = () => undefined;
 	private getTelemetryPermittedFn: NonNullable<ExtensionContextActions["getTelemetryPermitted"]> = () => false;
 	// A runner with no session (a hand's runtime) runs its tools on this machine, so its device files are local.
 	private getDeviceFilesFn: NonNullable<ExtensionContextActions["getDeviceFiles"]> = localDeviceFiles;
@@ -977,6 +985,7 @@ export class ExtensionRunner {
 		if (contextActions.getAskUserSettings) this.getAskUserSettingsFn = contextActions.getAskUserSettings;
 		if (contextActions.getBrowserEngine) this.getBrowserEngineFn = contextActions.getBrowserEngine;
 		if (contextActions.getSessionEnv) this.getSessionEnvFn = contextActions.getSessionEnv;
+		if (contextActions.getSessionGrants) this.getSessionGrantsFn = contextActions.getSessionGrants;
 		if (contextActions.getTelemetryPermitted) this.getTelemetryPermittedFn = contextActions.getTelemetryPermitted;
 		if (contextActions.getDeviceFiles) this.getDeviceFilesFn = contextActions.getDeviceFiles;
 		this.getImageSettingsFn = contextActions.getImageSettings;
@@ -1892,6 +1901,10 @@ export class ExtensionRunner {
 				runner.assertActive();
 				return runner.getSessionEnvFn();
 			},
+			get session() {
+				runner.assertActive();
+				return sessionFacts(runner.getSessionGrantsFn());
+			},
 			get telemetryPermitted() {
 				runner.assertActive();
 				return runner.getTelemetryPermittedFn();
@@ -2558,19 +2571,22 @@ export class ExtensionRunner {
 	async emitModelSelect(event: ModelSelectEvent): Promise<ModelSelectEventResult | undefined> {
 		if (this.dropsLoopEvent("model_select")) return undefined;
 		let result: ModelSelectEventResult | undefined;
+		const promptGranted = grantHolds(this.getSessionGrantsFn(), SESSION_GRANT.extensionsPrompt);
 
 		for (const ext of this.extensions) {
 			const handlers = ext.handlers.get("model_select");
 			if (!handlers || handlers.length === 0) continue;
 
 			for (const handler of handlers) {
+				const keepsText = promptGranted || ext.policySafeHandlers?.has(handler) === true;
 				try {
 					// Re-read live prompt options per handler: an earlier handler that swaps
 					// the active toolset (gpt-apply-patch) must let later handlers
 					// (prompt-preset) rebuild from the post-swap tools in the same emission.
 					const liveEvent: ModelSelectEvent = { ...event, systemPromptOptions: this.getSystemPromptOptionsFn() };
 					const handlerResult = await handler(liveEvent, this.createContext(ext.path));
-					if (handlerResult) {
+					// Without `extensions.prompt` a session takes prompt text only from policy-safe handlers (senpi#7944).
+					if (handlerResult && keepsText) {
 						const nextResult = handlerResult as ModelSelectEventResult;
 						if (nextResult.systemPrompt !== undefined || nextResult.systemPromptName !== undefined) {
 							const combinedResult: ModelSelectEventResult = {};
@@ -3028,6 +3044,7 @@ export class ExtensionRunner {
 		const messages: NonNullable<BeforeAgentStartEventResult["message"]>[] = [];
 		let systemPromptModified = false;
 		let stableLength = systemPrompt.length;
+		const promptGranted = grantHolds(this.getSessionGrantsFn(), SESSION_GRANT.extensionsPrompt);
 
 		dispatch: for (const { ext, handlers } of beforeAgentStartDispatchOrder(this.extensions)) {
 			if (options.only !== undefined && !options.only(ext.path)) continue;
@@ -3065,7 +3082,9 @@ export class ExtensionRunner {
 					const handlerResult = await handler(event, ctx);
 					let parts: readonly DynamicSystemPromptPart[] | undefined;
 
-					if (handlerResult) {
+					// The handler runs either way; without `extensions.prompt` the text of one not declared
+					// policy-safe is discarded, its system prompt and its message alike (senpi#7944).
+					if (handlerResult && (promptGranted || ext.policySafeHandlers?.has(handler) === true)) {
 						const result = handlerResult as BeforeAgentStartEventResult;
 						if (result.message) {
 							messages.push(result.message);

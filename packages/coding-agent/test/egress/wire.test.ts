@@ -45,6 +45,7 @@ const WIRE = [
 	"samplingParams",
 	"serviceTier",
 	"sessionAffinityKey",
+	"sessionGrants",
 	"sessionId",
 	"streamKind",
 	"temperature",
