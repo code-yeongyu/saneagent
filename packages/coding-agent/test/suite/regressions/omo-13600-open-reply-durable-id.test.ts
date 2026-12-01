@@ -64,4 +64,4 @@ it("open_session's reply names the session's durable id, the one its file name c
 		await router.dispose();
 		await rm(scratch, { recursive: true, force: true });
 	}
-}, 300_000);
+});
