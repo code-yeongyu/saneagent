@@ -50,10 +50,23 @@ function reserve(host: RouterContext, path: string): Bound | undefined {
 	return bound;
 }
 
+/**
+ * The path's binding while its handle names no registry entry. A failed open can leave an entry under the handle (a
+ * quarantined worker): that handle is taken, so the binding is dropped and never handed to another open.
+ */
+function freeBinding(host: RouterContext, path: string): Bound | undefined {
+	const handles = book(host);
+	const bound = handles.byPath.get(path);
+	if (bound === undefined || bound.opening || host.registry.peek(bound.handle) === undefined) return bound;
+	handles.byPath.delete(path);
+	handles.byHandle.delete(bound.handle);
+	return undefined;
+}
+
 /** The handle a dormant row of `sessionPath` is listed under, the one an open in flight loads it under included. */
 export function dormantHandle(host: RouterContext, sessionPath: string): string | undefined {
 	const path = key(sessionPath);
-	return (book(host).byPath.get(path) ?? reserve(host, path))?.handle;
+	return (freeBinding(host, path) ?? reserve(host, path))?.handle;
 }
 
 export function dormantPathOf(host: RouterContext, handle: string): string | undefined {
@@ -61,16 +74,17 @@ export function dormantPathOf(host: RouterContext, handle: string): string | und
 }
 
 /**
- * Binds the handle an open of `sessionPath` loads the session under: the listed one, else a new one when the path is
- * not loaded yet (a listing during the open must name it). Undefined when another open of the path holds it or the
- * path is loaded: that open attaches under the loaded session's own handle.
+ * Binds the handle an open of `sessionPath` loads the session under: the listed one, else a new one (a listing during
+ * the open must name it). Undefined when the path is loaded, the open attaching under the loaded session's own handle
+ * or refused by the registry, and when another open of the path holds the binding.
  */
 function claimDormantHandle(host: RouterContext, sessionPath: string | undefined): DormantHandleClaim {
 	if (sessionPath === undefined) return NO_CLAIM;
 	const path = key(sessionPath);
-	const loaded = host.registry.list().some((row) => row.sessionPath !== undefined && key(row.sessionPath) === path);
+	if (host.registry.list().some((row) => row.sessionPath !== undefined && key(row.sessionPath) === path))
+		return NO_CLAIM;
 	const handles = book(host);
-	const bound = handles.byPath.get(path) ?? (loaded ? undefined : reserve(host, path));
+	const bound = freeBinding(host, path) ?? reserve(host, path);
 	if (bound === undefined || bound.opening) return NO_CLAIM;
 	bound.opening = true;
 	return {
