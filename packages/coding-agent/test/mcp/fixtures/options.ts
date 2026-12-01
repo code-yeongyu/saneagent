@@ -33,6 +33,8 @@ export interface FixtureOptions {
 	authLog: string | undefined;
 	/** End tools/list with `nextCursor: null`, as some servers do instead of omitting it. */
 	nullNextCursor: boolean;
+	/** Serve this one URI template from resources/templates/list. */
+	resourceTemplate: string | undefined;
 	/** stdio only: write this file when stdin ends. */
 	eofMarker: string | undefined;
 	/** stdio only: after stdin ends, exit 0 only once this file exists (writing `--done-marker` first). */
@@ -106,6 +108,7 @@ export function parseFixtureOptions(argv: readonly string[]): FixtureOptions {
 		listToolsGate: readStringFlag(argv, "--list-tools-gate"),
 		authLog: readStringFlag(argv, "--auth-log"),
 		nullNextCursor: argv.includes("--null-next-cursor"),
+		resourceTemplate: readStringFlag(argv, "--resource-template"),
 		eofMarker: readStringFlag(argv, "--eof-marker"),
 		exitGate: readStringFlag(argv, "--exit-gate"),
 		doneMarker: readStringFlag(argv, "--done-marker"),
@@ -222,6 +225,7 @@ function validateArgs(argv: readonly string[], options: FixtureOptions): void {
 		"--bearer",
 		"--list-tools-gate",
 		"--auth-log",
+		"--resource-template",
 		"--eof-marker",
 		"--exit-gate",
 		"--done-marker",

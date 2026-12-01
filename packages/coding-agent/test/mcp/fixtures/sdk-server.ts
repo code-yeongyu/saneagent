@@ -7,6 +7,7 @@ import type {
 	GetPromptResult,
 	ListPromptsResult,
 	ListResourcesResult,
+	ListResourceTemplatesResult,
 	ReadResourceResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -15,6 +16,7 @@ import {
 	GetPromptRequestSchema,
 	ListPromptsRequestSchema,
 	ListResourcesRequestSchema,
+	ListResourceTemplatesRequestSchema,
 	PingRequestSchema,
 	ReadResourceRequestSchema,
 	SubscribeRequestSchema,
@@ -96,6 +98,15 @@ export function createFixtureServer(options: FixtureOptions): Server {
 			),
 		}),
 	);
+	const { resourceTemplate } = options;
+	if (resourceTemplate !== undefined) {
+		server.setRequestHandler(
+			ListResourceTemplatesRequestSchema,
+			(): ListResourceTemplatesResult => ({
+				resourceTemplates: [{ uriTemplate: resourceTemplate, name: "fixture-template", mimeType: "text/plain" }],
+			}),
+		);
+	}
 	server.setRequestHandler(SubscribeRequestSchema, (request) => {
 		subscribed.add(request.params.uri);
 		return {};
