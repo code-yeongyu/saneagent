@@ -12,7 +12,7 @@ export const SLOW_STARTUP_STEP_MS = 1_000;
 export const startupMarkLine = (mark: StartupMark): string =>
 	`senpi host ensure: startup phase ${mark.phase} done at ${Math.round(mark.atMs)} ms`;
 
-export const startupStepLine = (name: string, ms: number): string => `senpi host ensure: step ${name} took ${ms} ms`;
+const startupStepLine = (name: string, ms: number): string => `senpi host ensure: step ${name} took ${ms} ms`;
 
 export interface StartupPhaseSpan {
 	readonly phase: StartupPhase;
