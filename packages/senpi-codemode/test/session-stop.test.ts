@@ -148,7 +148,7 @@ describe("codemode session stop (oh-my-openagent#14390)", () => {
 					kind: "eval_cell",
 					id: "stuck",
 					label: "stuck fan-out",
-					reason: "Error: kernel did not answer the interrupt",
+					reason: "kernel did not answer the interrupt",
 				},
 			],
 		});
