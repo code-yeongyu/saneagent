@@ -199,8 +199,8 @@ async function waitForSuccessorReopen(qa: EndpointScratch, sessionPath: string):
 				include_workers: true,
 			})) as WireRecord;
 			const rows =
-				(listed.data as { sessions?: Array<{ sessionPath?: string; status?: string; dormant?: boolean }> })?.sessions ??
-				[];
+				(listed.data as { sessions?: Array<{ sessionPath?: string; status?: string; dormant?: boolean }> })
+					?.sessions ?? [];
 			if (
 				rows.some(
 					(row) =>
