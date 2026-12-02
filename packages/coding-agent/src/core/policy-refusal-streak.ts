@@ -5,7 +5,7 @@
  * the new input. When that request is refused too, on the same model, for a different input, with no answered turn in
  * between, the history is the likely cause: the session is blocked by its history. No time window applies.
  */
-export const BLOCKED_BY_HISTORY_REFUSALS = 2;
+const BLOCKED_BY_HISTORY_REFUSALS = 2;
 
 /** The `session_hold` key that holds automatic turns while the history is refused. */
 export const BLOCKED_BY_HISTORY_HOLD_KEY = "blocked-by-history";
