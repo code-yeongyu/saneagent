@@ -193,6 +193,8 @@ export interface RpcKeyGcProbes {
  * Unknown process identity keeps a record; only death or observed PID reuse permits collection. A start time that
  * drifted (a Linux `ps lstart` moves with the boot clock, senpi#8005) does not prove reuse while the pid is alive and
  * the record's endpoint still accepts connections: that host is serving, and deleting its record strands its clients.
+ * A reused pid that happens to accept connections at the record's endpoint keeps the record too. That is acceptable:
+ * the endpoint path is per host and per record, so a process holding exactly that path is the host the record names.
  */
 export async function gcRpcPublicKeys(
 	agentDir: string,
