@@ -5,6 +5,7 @@ export const SESSION_ROW_HOLD_KEYS = {
 	inherited_hold: ["inherited_hold"],
 	unattended: ["unattended", "closing", "host-drain"],
 	run_fence: [],
+	blocked_by_history: ["blocked-by-history"],
 } as const satisfies Record<SessionHold["kind"], readonly string[]>;
 
 type PublicKind = Exclude<keyof typeof SESSION_ROW_HOLD_KEYS, "run_fence">;
