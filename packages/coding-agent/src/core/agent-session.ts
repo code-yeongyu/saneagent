@@ -6901,8 +6901,9 @@ export class AgentSession {
 				}
 				noteJoined();
 				// The run this input was meant for settled while it was being admitted and no continuation holds the queue:
-				// nothing else would ever drain it, so it starts its own turn (senpi#8002).
-				if (!this._sessionWorkBarrier.hasActiveWork && this._canRunKeptQueue()) {
+				// nothing else would ever drain it, so it starts its own turn (senpi#8002). A pending prompt start takes the
+				// queue itself when it runs, so the guard leaves it alone rather than racing it into a second run.
+				if (!this._sessionWorkBarrier.hasActiveWork && !this._promptStartPending && this._canRunKeptQueue()) {
 					this._sessionLogger.warn("queued_input_on_idle_session", { mode: options?.streamingBehavior });
 					this._runKeptQueue();
 				}
