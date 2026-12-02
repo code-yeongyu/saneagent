@@ -1,3 +1,21 @@
+## 2026-12-01 - Revert policy `"turn"` on the extension settings surface (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `RetryFallbackSettings.revertPolicy` and `ExtensionSessionSettings.setFallbackRevertPolicy` accept `"turn"`, the new default; `builtin/model-fallback/ui.ts` offers it in the `/model-fallback` menu.
+
+### Why
+
+- A fallback now ends with its turn unless the settings opt into staying (senpi#7989); extensions that read or set the policy must see the default.
+
+### Why an extension could not handle it
+
+- The type is the public extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: `types.ts` `RetryFallbackSettings` and `ExtensionSessionSettings`.
+
 ## 2026-12-01 - ctx.session.grants and the policySafe declaration (senpi#7944)
 
 ### What changed

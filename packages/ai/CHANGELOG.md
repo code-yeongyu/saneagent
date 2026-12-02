@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-6] - 2026-12-02
 
 ### Breaking Changes
 
@@ -9,6 +9,8 @@
 ### Changed
 
 ### Fixed
+
+- `isClassifierRefusal` also recognizes a policy block delivered as error text: the "safeguards flagged this message/session" notice and OpenAI's cyber-flag wording, after typed stop details. It reads only provider stop/error fields (`stopDetails`, and `errorMessage` of a provider error, never a local failure); message content and tool output that quote the wording are never a refusal ([#7990](https://github.com/code-yeongyu/senpi/pull/7990))
 
 ### Removed
 

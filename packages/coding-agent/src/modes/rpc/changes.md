@@ -1,3 +1,21 @@
+## 2026-12-01 - interrupt { background: "stop" } takes the turn's jobs as the turn stops (senpi#7984)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-control-actions-data.ts`: with `background: "stop"`, the interrupted turn's run jobs are taken (and their stops started) before the turn's abort begins, then both run at once; before, the jobs were stopped after the turn stopped.
+
+### Why
+
+- The turn's abort also ends the eval cells it detached, so a cell it ended first was missing from `background.stopped`.
+
+### Why an extension could not handle it
+
+- The interrupt answer is built by the RPC command handler.
+
+### Expected merge conflict zones
+
+- LOW: the tail of `interruptRunningTurn`.
+
 ## 2026-12-01 - `intent: "stop"` takes `keepQueued` (senpi#7983)
 
 ### What changed

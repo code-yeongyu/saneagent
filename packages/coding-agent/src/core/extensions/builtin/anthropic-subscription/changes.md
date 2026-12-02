@@ -1,3 +1,22 @@
+## 2026-12-01 - A Claude policy refusal keeps its type (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/refusal.ts`: `sdkRefusalOf` finds the `ClaudeSdkRefusalError` a stream failed with, also behind the account pool's `ClassifiedSdkError` wrapper.
+- `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/stream.ts`: a failed turn whose error is such a refusal carries `stopDetails: { type: "refusal", explanation }`.
+
+### Why
+
+- The refusal reached the session as plain error text, so it was taken for a hard error and moved the session to a fallback model (senpi#7989). With its type kept, the session ends the turn as a policy refusal.
+
+### Why an extension could not handle it
+
+- This is the extension's own stream boundary.
+
+### Expected merge conflict zones
+
+- LOW: `stream.ts` catch block next to the sign-in cause.
+
 ## 2026-11-30 - a linked macOS Claude sign-in is told truly: missing, unreadable or stale (senpi#7887)
 
 ### What changed

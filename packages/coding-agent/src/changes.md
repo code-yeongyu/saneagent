@@ -1,3 +1,21 @@
+## 2026-12-01 - Print-mode fallback line names a turn-scoped fallback (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/modes/print-mode.ts`: the `Model fallback:` stderr line appends `this turn only` when `retry_fallback_applied.scope` is `"turn"`.
+
+### Why
+
+- Every fallback ends with its turn by default (senpi#7989); the one-shot output should not imply the session stays on the fallback model.
+
+### Why an extension could not handle it
+
+- Print mode's own event rendering.
+
+### Expected merge conflict zones
+
+- LOW: `print-mode.ts` `retry_fallback_applied` branch.
+
 ## 2026-12-01 - The CLI runtime factory restores a session's recorded persona (senpi#7979)
 
 ### What changed

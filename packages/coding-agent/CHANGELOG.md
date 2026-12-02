@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.1-6] - 2026-12-02
 
 ### Breaking Changes
 
@@ -8,9 +8,16 @@
 
 ### Changed
 
+- Behaviour change: a model fallback now ends with its turn. The new default `retry.fallbackRevertPolicy: "turn"` starts every turn on the chosen model; `"cooldown-expiry"` and `"never"` remain opt-ins that keep a fallback (and billing pins) across turns. `retry_fallback_applied` carries `scope: "turn" | "session"` ([#7990](https://github.com/code-yeongyu/senpi/pull/7990))
+
 ### Fixed
 
+- A provider policy refusal no longer switches the session to a fallback model: the turn ends as `agent_end.failure.category: "policy_refusal"`, and the refused exchange is left out of later requests (it stays in the session file), so the next message is answered normally on the same model; a session an earlier version left stuck on a refusal recovers on load (refused turns left out of requests, compaction and summaries; the model selected before the fallback restored) ([#7990](https://github.com/code-yeongyu/senpi/pull/7990))
+- `interrupt { background: "stop" }` stops and names the eval cells the interrupted turn detached, and the Chrome of a stopped cell's WebViews exits once no other view uses it ([#7986](https://github.com/code-yeongyu/senpi/pull/7986), [#7984](https://github.com/code-yeongyu/senpi/issues/7984))
+
 ### Removed
+
+- The refusal-pinned fallback and its release on compaction ([#7990](https://github.com/code-yeongyu/senpi/pull/7990))
 
 ## [2026.12.1-5] - 2026-12-01
 
