@@ -8794,7 +8794,9 @@ export class AgentSession {
 	automaticInputHoldLive(): boolean {
 		return this._engineTurnHold.holds.some(
 			(hold) =>
-				(hold.kind === "session_hold" && hold.key !== "interrupted-run") || hold.kind === "inherited_hold",
+				(hold.kind === "session_hold" && hold.key !== "interrupted-run") ||
+				hold.kind === "inherited_hold" ||
+				hold.kind === "blocked_by_history",
 		);
 	}
 
@@ -8968,7 +8970,7 @@ export class AgentSession {
 			at: new Date().toISOString(),
 		});
 		if (scope === "context")
-			this._engineTurnHold.addHold("session_hold", { key: BLOCKED_BY_HISTORY_HOLD_KEY, data: this._policyRefusals.blocked });
+			this._engineTurnHold.addHold("blocked_by_history", { key: BLOCKED_BY_HISTORY_HOLD_KEY, data: this._policyRefusals.blocked });
 	}
 
 	/** An answered turn or a model switch ends the streak and lifts its hold. */
