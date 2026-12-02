@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
-import { linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
+import { isLinkedSignInStore, linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
@@ -26,10 +26,10 @@ import {
 	ensureAccountDir,
 	readClaudeCliAccessToken,
 } from "./claude-cli-account-dir.ts";
-import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
+import { DORI_CLAUDE_SHARING_SOCKET, readDoriClaudeSharing } from "./dori-claude-sharing.ts";
 import {
 	asksLegacyLongContext,
 	CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW,
@@ -75,9 +75,14 @@ const LINKED_KEYCHAIN_ERRORS = {
 		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
 		"computer. Sign in to Claude for this Dori to keep going.",
 	stale:
-		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
-		"Open OmO here and send it one message to renew it, then try again.",
+		"authentication_failed: claude_linked_sign_in_stale: This computer's sign-in needs a refresh. " +
+		"Open Claude or OmO on this computer to refresh it, then try again.",
 } as const;
+
+const SHARING_CHANGED_ERROR =
+	"authentication_failed: claude_sharing_changed: This computer's sign-in sharing changed. Try again.";
+const SHARING_UNAVAILABLE_ERROR =
+	"authentication_failed: claude_sharing_unavailable: Could not check this computer's sign-in sharing.";
 
 const UNUSABLE_STORED_ACCOUNT_ERROR =
 	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
@@ -199,6 +204,7 @@ function laneFor(pool: ManagedPool, slot: AccountSlot): AnthropicSubscriptionAut
 async function prepareClaudeCliSlot(
 	pool: ManagedPool,
 	slot: ClaudeCliAccountSlot,
+	ownerDir: string | undefined,
 ): Promise<{ env: Record<string, string | undefined>; credentialDigest: string; linked: boolean }> {
 	const agentDir = activeBoundary.getAgentDir();
 	const accountDir = ensureAccountDir({
@@ -207,21 +213,24 @@ async function prepareClaudeCliSlot(
 		sharedRoot: claudeCliSharedRoot(pool.environment),
 	});
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
+	delete env[DORI_CLAUDE_SHARING_SOCKET];
 	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
 	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
-	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
 	if (ownerDir !== undefined) {
 		const ownerAccountDir = accountDirFor(ownerDir, slot.dirId);
-		// The file store on Linux and Windows; on macOS the CLI keeps the token in the Keychain (senpi#7837).
-		const fileToken = await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now());
-		const keychain =
-			fileToken === undefined ? await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()) : undefined;
+		// Do not redirect the CLI's secure store: that would let it rotate the owner's refresh token.
+		const mac = activeBoundary.platform() === "darwin";
+		const keychain = mac
+			? await activeBoundary.readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now())
+			: undefined;
 		if (keychain !== undefined && keychain.kind !== "token") throw new Error(LINKED_KEYCHAIN_ERRORS[keychain.kind]);
-		const access = fileToken ?? keychain?.accessToken;
+		const access = mac
+			? keychain?.accessToken
+			: await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now());
 		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
 		return {
 			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
-			credentialDigest: createHash("sha256").update(access).digest("hex"),
+			credentialDigest: createHash("sha256").update(`claude-cli-linked\0${access}`).digest("hex"),
 			linked: true,
 		};
 	}
@@ -284,6 +293,11 @@ function prepareEnvSlot(
 /** Resolves managed OAuth immediately before each subprocess spawn and retries only pre-delta failures. */
 export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncGenerator<SDKMessage> {
 	const signal = input.signal ?? new AbortController().signal;
+	const authPath = join(activeBoundary.getAgentDir(), "auth.json");
+	// Only the engine launch may supply the endpoint. The path identifies the service, not a sharing grant.
+	const launchEnv = activeBoundary.env();
+	const sharingSocket = activeBoundary.platform() === "darwin" ? launchEnv[DORI_CLAUDE_SHARING_SOCKET] : undefined;
+	const linkedAtLoad = await isLinkedSignInStore(authPath);
 	const pool = await managedPool(input.providerSettings, input.env);
 	let standardWindow = false;
 	let retryAccountName: string | undefined;
@@ -350,7 +364,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			throw new Error(`authentication_failed: no stored account named ${input.pinnedAccount}`);
 		const { blockedUntil: _until, blockReason: _reason, blockedAt: _at, modelBlocks: _model, ...unblocked } = probed;
 		pool.accounts = [unblocked as AccountSlot];
-	} else {
+	} else if (!linkedAtLoad) {
 		pool.accounts = await recoverAuthBlockedSlots({
 			store: pool.store,
 			providerId: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
@@ -374,9 +388,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
 	// A linked store is the owner's and never written: its account blocks live for this turn only.
-	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
-		(owner) => owner === undefined,
-	);
+	const ownStore = !linkedAtLoad;
 	yield* runFailover({
 		...(activeBoundary.sleep === undefined ? {} : { sleep: activeBoundary.sleep }),
 		accounts: pool.accounts,
@@ -399,6 +411,19 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 				...(input.model === undefined ? {} : { model: input.model }),
 			}),
 		runAttempt: async (slot) => {
+			let ownerDir: string | undefined;
+			if (sharingSocket !== undefined) {
+				const current = await readDoriClaudeSharing(sharingSocket, signal);
+				// Do not apply a grant to the wrong pool if sign-in switched after we loaded the accounts.
+				if ((current !== null) !== linkedAtLoad || (await isLinkedSignInStore(authPath)) !== linkedAtLoad)
+					throw new Error(SHARING_CHANGED_ERROR);
+				ownerDir = current ?? undefined;
+			} else if (linkedAtLoad) {
+				if (activeBoundary.platform() === "darwin" && launchEnv.OMO_DORI_GATEWAY_SOCKET !== undefined)
+					throw new Error(SHARING_UNAVAILABLE_ERROR);
+				ownerDir = await linkedSignInOwnerDir(authPath);
+				if (ownerDir === undefined) throw new Error(SHARING_CHANGED_ERROR);
+			}
 			if (retryAccountName !== slot.name) standardWindow = false;
 			retryAccountName = slot.name;
 			const authLane = laneFor(pool, slot);
@@ -407,7 +432,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			const accounts = pool.accounts.map((account) => ({ ...account }));
 			const prepared =
 				slot.store === "claude-cli"
-					? await prepareClaudeCliSlot(pool, slot)
+					? await prepareClaudeCliSlot(pool, slot, ownerDir)
 					: { ...prepareEnvSlot(pool, slot), linked: false };
 			options.env = { ...prepared.env, ...options.env };
 			return createAttemptMessages(input, {

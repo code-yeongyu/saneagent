@@ -34,7 +34,7 @@ const ACCOUNT_NAME = /^[a-zA-Z0-9._-]+$/;
 
 const runSecurity: SecurityRunner = (args, timeoutMs) =>
 	new Promise((resolve, reject) => {
-		execFile("security", [...args], { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
+		execFile("/usr/bin/security", [...args], { timeout: timeoutMs, windowsHide: true }, (error, stdout, stderr) => {
 			if (error) reject(Object.assign(error, { stderr }));
 			else resolve(stdout);
 		});
@@ -106,7 +106,13 @@ export async function readClaudeCliKeychainToken(
 		typeof parsed === "object" && parsed !== null ? (parsed as { claudeAiOauth?: unknown }).claudeAiOauth : undefined;
 	if (typeof oauth !== "object" || oauth === null) return { kind: "unreadable" };
 	const { accessToken, expiresAt } = oauth as { accessToken?: unknown; expiresAt?: unknown };
-	if (typeof accessToken !== "string" || accessToken === "") return { kind: "unreadable" };
-	if (typeof expiresAt === "number" && expiresAt <= now) return { kind: "stale" };
+	if (
+		typeof accessToken !== "string" ||
+		accessToken === "" ||
+		typeof expiresAt !== "number" ||
+		!Number.isFinite(expiresAt)
+	)
+		return { kind: "unreadable" };
+	if (expiresAt <= now) return { kind: "stale" };
 	return { kind: "token", accessToken };
 }

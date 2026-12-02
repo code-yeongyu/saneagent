@@ -115,6 +115,7 @@ describe("a sign-in store linked from another account's agent dir", () => {
 			createStore: () => AuthStorage.create(join(dori, "auth.json")),
 			env: () => cliLaneEnv(),
 			getAgentDir: () => dori,
+			platform: () => "linux",
 		});
 		const seen: Record<string, string | undefined>[] = [];
 		const query: SdkQuery = (input) => {
@@ -149,6 +150,7 @@ describe("a sign-in store linked from another account's agent dir", () => {
 			createStore: () => AuthStorage.create(join(dori, "auth.json")),
 			env: () => cliLaneEnv(),
 			getAgentDir: () => dori,
+			platform: () => "linux",
 		});
 		const query = vi.fn() as unknown as SdkQuery;
 
