@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionFactory } from "../../src/core/sdk.ts";
+import { getToolPath } from "../../src/utils/tools-manager.ts";
+
+const hasFd = getToolPath("fd") !== null;
 import { createHarness } from "./harness.ts";
 
 vi.mock("@code-yeongyu/senpi", async () => await import("../../src/index.ts"));
@@ -44,7 +47,7 @@ describe("glob is reachable only inside eval (#3330)", () => {
 		}
 	});
 
-	it("finds files by glob through tool.glob inside eval", async () => {
+	it.skipIf(!hasFd)("finds files by glob through tool.glob inside eval", async () => {
 		dir = mkdtempSync(join(tmpdir(), "senpi-glob-"));
 		mkdirSync(join(dir, "nested"));
 		writeFileSync(join(dir, "nested", "checkpoint-a.md"), "a");

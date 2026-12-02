@@ -8,6 +8,9 @@ import { composeFilesystemPolicies } from "../../../src/core/tools/filesystem-po
 import { createFindToolDefinition } from "../../../src/core/tools/find.ts";
 import { createGrepToolDefinition } from "../../../src/core/tools/grep/index.ts";
 import { createLsToolDefinition } from "../../../src/core/tools/ls.ts";
+import { getToolPath } from "../../../src/utils/tools-manager.ts";
+
+const hasFd = getToolPath("fd") !== null;
 
 // omo#12466: a filesystem policy prunes walked entries (the memory guard leaves out every memory identity but the
 // caller's). A pruned entry must leave no trace: each tool answers exactly what it answers on the same tree without
@@ -62,7 +65,7 @@ async function grep(root: string, policy: ReturnType<typeof pruning>["policy"], 
 }
 
 describe("a policy that prunes walked entries (omo#12466)", () => {
-	it("find answers as if the pruned identity did not exist, limit notice included", async () => {
+	it.skipIf(!hasFd)("find answers as if the pruned identity did not exist, limit notice included", async () => {
 		const late = memoryTree(true);
 		const clean = memoryTree(false);
 
@@ -154,7 +157,7 @@ describe("a policy that prunes walked entries (omo#12466)", () => {
 		expect(unanswered?.entryExclusionBelow?.("/synthetic/root", "grep")?.("/synthetic/root/a", "grep")).toBe(true);
 	});
 
-	it("find takes a single walk of the requested size when nothing below its root can be pruned", async () => {
+	it.skipIf(!hasFd)("find takes a single walk of the requested size when nothing below its root can be pruned", async () => {
 		const clean = memoryTree(false);
 		const asked: number[] = [];
 		const policy = composeFilesystemPolicies([
