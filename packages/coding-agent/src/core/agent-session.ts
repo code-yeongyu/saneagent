@@ -6900,6 +6900,12 @@ export class AgentSession {
 					await this._queueSteer(expandedText, currentImages, { ...options, inputId });
 				}
 				noteJoined();
+				// The run this input was meant for settled while it was being admitted and no continuation holds the queue:
+				// nothing else would ever drain it, so it starts its own turn (senpi#8002).
+				if (!this._sessionWorkBarrier.hasActiveWork && this._canRunKeptQueue()) {
+					this._sessionLogger.warn("queued_input_on_idle_session", { mode: options?.streamingBehavior });
+					this._runKeptQueue();
+				}
 				emitPendingCommandInvocation();
 				await this._queuedInputDispositions.queued(inputId);
 				promptDisposition?.("queued");
