@@ -39,7 +39,7 @@ export type ClaudeCliLogin = {
 
 const LOGIN_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 const KILL_GRACE_MS = 5_000;
-const MANUAL_URL_LINE = /If the browser didn't open, visit: (https:\/\/\S+)\r?\n/;
+const MANUAL_URL_LINE = /If the browser didn't open, visit:\s*(https:\/\/\S+)\r?\n/;
 const SUCCESS_LINE = /^(?:Paste code here if prompted > )?Login successful\.\r?$/m;
 // OSC sequences (an OSC 8 hyperlink is ESC]8;;<uri>ST<text>ESC]8;;ST, ST being BEL or ESC\) and CSI sequences (colors),
 // removed explicitly so the visible text is left. node:util's stripVTControlCharacters is not used: under Bun 1.4.4 it

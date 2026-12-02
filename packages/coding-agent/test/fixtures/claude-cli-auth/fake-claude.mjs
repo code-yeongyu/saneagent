@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A stand-in for the bundled Claude Code CLI (2.1.306) `auth` commands: it replays the stdout lines,
+// A stand-in for Claude Code CLI (2.1.306 and 2.1.334) `auth` commands: it replays the stdout lines,
 // exit codes and `$BROWSER` call that `claude auth login|status|logout` make, and records what it was
 // given (argv, the names of its environment, the configured dir, stdin) to FAKE_CLAUDE_RECORD.
 // FAKE_CLAUDE_MODE picks the scenario. No network, no credential store.
@@ -82,7 +82,10 @@ const successOutput = terminalOutput
 			? "Login successful.\n"
 			: "\nLogin successful.\n";
 process.stdout.write("Opening browser to sign in…\n");
-process.stdout.write(`If the browser didn't open, visit: ${manualUrl}\n`);
+const lineEnding = mode.endsWith("-crlf") ? "\r\n" : "\n";
+// 2.1.334 prints the fallback URL on the next line, including when stdout is a pipe.
+const manualUrlSeparator = mode.includes("-next-line") ? lineEnding : " ";
+process.stdout.write(`If the browser didn't open, visit:${manualUrlSeparator}${manualUrl}${lineEnding}`);
 if (process.env.BROWSER) spawnSync(process.env.BROWSER, [AUTOMATIC_URL], { stdio: "ignore" });
 process.stdout.write("Paste code here if prompted > ");
 

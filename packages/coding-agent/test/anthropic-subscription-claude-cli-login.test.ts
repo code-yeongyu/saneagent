@@ -1,19 +1,23 @@
+import { ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ClaudeCliLoginOptions,
 	normalizePastedCode,
 	startClaudeCliLogin,
 } from "../src/core/extensions/builtin/anthropic-subscription/claude-cli-auth.ts";
+import * as claudeCliProcess from "../src/core/extensions/builtin/anthropic-subscription/claude-cli-process.ts";
 
-// The fixture replays the 2.1.306 `claude auth login --claudeai` stdout lines, `$BROWSER` call and exit codes.
+// The fixture replays the 2.1.306/2.1.334 `claude auth login --claudeai` stdout, `$BROWSER` call and exit codes.
 const FIXTURE = join(import.meta.dirname, "fixtures", "claude-cli-auth", "fake-claude.mjs");
 const roots: string[] = [];
 
 afterEach(() => {
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -59,7 +63,7 @@ function isAlive(pid: number): boolean {
 	}
 }
 
-describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
+describe("claude auth login through the CLI (fixture 2.1.306/2.1.334 shapes)", () => {
 	it.each(["login-auto", "login-auto-inline", "login-auto-terminal", "login-auto-bel"])(
 		"captures both URLs and accepts successful browser login with %s output",
 		async (mode) => {
@@ -96,28 +100,54 @@ describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
 		expect(manual).toEqual([]);
 	});
 
-	it.each(["login-paste", "login-paste-terminal"])(
-		"completes %s through the fallback URL and writes the pasted code only to stdin",
-		async (mode) => {
-			const { options, records, configDir } = setup(mode);
-			const login = startClaudeCliLogin(
-				options({
-					onManualUrl: () => {
-						expect(
-							login.submitCode("https://platform.claude.com/oauth/code/callback?code=abc123&state=st456"),
-						).toBe(true);
-					},
-				}),
-			);
+	it.each([
+		"login-paste",
+		"login-paste-terminal",
+		"login-paste-next-line",
+		"login-paste-next-line-crlf",
+		"login-paste-next-line-terminal",
+	])("completes %s through the fallback URL and writes the pasted code only to stdin", async (mode) => {
+		const { options, records, configDir } = setup(mode);
+		const login = startClaudeCliLogin(
+			options({
+				onManualUrl: () => {
+					expect(login.submitCode("https://platform.claude.com/oauth/code/callback?code=abc123&state=st456")).toBe(
+						true,
+					);
+				},
+			}),
+		);
 
-			expect(await login.result).toEqual({ outcome: "success" });
-			const [start, pasted] = records();
-			expect(start?.argv).toEqual(["auth", "login", "--claudeai"]);
-			expect(start?.argv?.join(" ")).not.toContain("abc123");
-			expect(start?.configDir).toBe(configDir);
-			expect(pasted?.stdin).toBe("abc123#st456");
-		},
-	);
+		expect(await login.result).toEqual({ outcome: "success" });
+		const [start, pasted] = records();
+		expect(start?.argv).toEqual(["auth", "login", "--claudeai"]);
+		expect(start?.argv?.join(" ")).not.toContain("abc123");
+		expect(start?.configDir).toBe(configDir);
+		expect(pasted?.stdin).toBe("abc123#st456");
+	});
+
+	it("waits for the whole next-line URL across stdout chunks and reports it once", async () => {
+		const { options } = setup("login-paste");
+		const stdout = new PassThrough();
+		const child = Object.assign(new ChildProcess(), { stdin: new PassThrough(), stdout, stderr: new PassThrough() });
+		vi.spyOn(claudeCliProcess, "spawnClaudeCli").mockReturnValue(child);
+		const manual: string[] = [];
+		const url = "https://claude.com/cai/oauth/authorize?code=true&scope=user%3Aprofile+user%3Ainference";
+		const login = startClaudeCliLogin(options({ method: "copy-code", onManualUrl: (value) => manual.push(value) }));
+		try {
+			// Drive separate data events: OS pipe writes may otherwise coalesce and hide a framing regression.
+			for (const chunk of ["Opening browser to sign in…\nIf the browser didn't open, vis", "it:\r", "\n", url, "\r"])
+				stdout.emit("data", chunk);
+			expect(manual).toEqual([]);
+			stdout.emit("data", "\nPaste code here if prompted > ");
+			expect(manual).toEqual([url]);
+			stdout.emit("data", "Login successful.\r\n");
+			expect(manual).toEqual([url]);
+		} finally {
+			child.emit("close", 0, null);
+			await login.result;
+		}
+	});
 
 	it.each(["login-exit0-silent", "login-exit1-success", "login-auto-wrong-prefix"])(
 		"rejects incomplete or failed login %s",
