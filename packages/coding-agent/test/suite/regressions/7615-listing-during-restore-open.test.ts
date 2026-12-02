@@ -5,34 +5,42 @@
  * an incomplete listing (`rpc-host-restart-retained` failed intermittently on it). Every listing names each retained
  * session once: as its loaded row, or as its parked row.
  */
-import { writeFile } from "node:fs/promises";
+import fsPromises, { writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordHandoverParkedSession } from "../../../src/modes/rpc/host-handover-parked.ts";
 import type { RpcResponse } from "../../../src/modes/rpc/rpc-types.ts";
 import { cleanupParkHosts, parkedEntry, parkHost, parkScratch, within } from "./7020-live-park-support.ts";
 
-// The listing's stat of one parked session file holds until the test releases it, so the reopen lands inside the
-// listing deterministically, where a loaded host's timing put it only sometimes.
-const statGate = vi.hoisted(() => ({
-	path: undefined as string | undefined,
-	entered: () => {},
-	released: Promise.resolve(),
-}));
+/**
+ * Holds the listing's stat of `path` until `released` settles, so the reopen lands inside the listing
+ * deterministically, where a loaded host's timing put it only sometimes. Resolves once that stat has started.
+ */
+function holdStatOf(path: string, released: Promise<void>): Promise<void> {
+	const realStat = fsPromises.stat;
+	let held = false;
+	return new Promise((entered) => {
+		vi.spyOn(fsPromises, "stat").mockImplementation((async (...args: Parameters<typeof realStat>) => {
+			if (!held && args[0] === path) {
+				held = true;
+				entered();
+				await released;
+			}
+			return realStat(...args);
+		}) as typeof realStat);
+		// The router imports the named export; point it at the spy too.
+		syncBuiltinESMExports();
+	});
+}
 
-vi.mock("node:fs/promises", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("node:fs/promises")>();
-	const stat = async (...args: Parameters<typeof actual.stat>) => {
-		if (statGate.path !== undefined && args[0] === statGate.path) {
-			statGate.path = undefined;
-			statGate.entered();
-			await statGate.released;
-		}
-		return actual.stat(...args);
-	};
-	return { ...actual, default: { ...actual, stat }, stat };
+afterEach(async () => {
+	try {
+		await cleanupParkHosts();
+	} finally {
+		vi.restoreAllMocks();
+		syncBuiltinESMExports();
+	}
 });
-
-afterEach(cleanupParkHosts);
 
 const DURABLE_ID = "76150000-0000-4000-8000-000000000001";
 
@@ -55,13 +63,10 @@ describe("a listing while the restore opens a parked session (senpi#7615)", () =
 		const successor = await parkHost(dir, daemonDir);
 
 		let release = (): void => {};
-		const entered = new Promise<void>((resolve) => {
-			statGate.entered = resolve;
-		});
-		statGate.released = new Promise<void>((resolve) => {
+		const released = new Promise<void>((resolve) => {
 			release = resolve;
 		});
-		statGate.path = sessionPath;
+		const entered = holdStatOf(sessionPath, released);
 		const listing = successor.send({ id: "list", type: "list_sessions" }) as Promise<RpcResponse>;
 		await within(entered, 10_000, "the listing's read of the parked session file");
 
