@@ -29,7 +29,12 @@ import {
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
-import { DORI_CLAUDE_SHARING_SOCKET, readDoriClaudeSharing } from "./dori-claude-sharing.ts";
+import {
+	DORI_CLAUDE_OWNER_AGENT_DIR,
+	DORI_CLAUDE_SHARING_SOCKET,
+	DORI_CLAUDE_SHARING_UNAVAILABLE,
+	readDoriClaudeSharing,
+} from "./dori-claude-sharing.ts";
 import {
 	asksLegacyLongContext,
 	CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW,
@@ -81,8 +86,6 @@ const LINKED_KEYCHAIN_ERRORS = {
 
 const SHARING_CHANGED_ERROR =
 	"authentication_failed: claude_sharing_changed: This computer's sign-in sharing changed. Try again.";
-const SHARING_UNAVAILABLE_ERROR =
-	"authentication_failed: claude_sharing_unavailable: Could not check this computer's sign-in sharing.";
 
 const UNUSABLE_STORED_ACCOUNT_ERROR =
 	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
@@ -214,6 +217,7 @@ async function prepareClaudeCliSlot(
 	});
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
 	delete env[DORI_CLAUDE_SHARING_SOCKET];
+	delete env[DORI_CLAUDE_OWNER_AGENT_DIR];
 	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
 	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
 	if (ownerDir !== undefined) {
@@ -294,7 +298,7 @@ function prepareEnvSlot(
 export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncGenerator<SDKMessage> {
 	const signal = input.signal ?? new AbortController().signal;
 	const authPath = join(activeBoundary.getAgentDir(), "auth.json");
-	// Only the engine launch may supply the endpoint. The path identifies the service, not a sharing grant.
+	// Only the engine launch may supply the endpoint and owner path bound. Neither is a sharing grant.
 	const launchEnv = activeBoundary.env();
 	const sharingSocket = activeBoundary.platform() === "darwin" ? launchEnv[DORI_CLAUDE_SHARING_SOCKET] : undefined;
 	const linkedAtLoad = await isLinkedSignInStore(authPath);
@@ -413,14 +417,14 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		runAttempt: async (slot) => {
 			let ownerDir: string | undefined;
 			if (sharingSocket !== undefined) {
-				const current = await readDoriClaudeSharing(sharingSocket, signal);
+				const current = await readDoriClaudeSharing(sharingSocket, launchEnv[DORI_CLAUDE_OWNER_AGENT_DIR], signal);
 				// Do not apply a grant to the wrong pool if sign-in switched after we loaded the accounts.
 				if ((current !== null) !== linkedAtLoad || (await isLinkedSignInStore(authPath)) !== linkedAtLoad)
 					throw new Error(SHARING_CHANGED_ERROR);
 				ownerDir = current ?? undefined;
 			} else if (linkedAtLoad) {
 				if (activeBoundary.platform() === "darwin" && launchEnv.OMO_DORI_GATEWAY_SOCKET !== undefined)
-					throw new Error(SHARING_UNAVAILABLE_ERROR);
+					throw new Error(DORI_CLAUDE_SHARING_UNAVAILABLE);
 				ownerDir = await linkedSignInOwnerDir(authPath);
 				if (ownerDir === undefined) throw new Error(SHARING_CHANGED_ERROR);
 			}

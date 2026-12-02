@@ -35,13 +35,14 @@ it.skipIf(process.platform === "win32")(
 			.digest("hex")
 			.slice(0, 8)}`;
 		let shared = true;
+		let replyOwner = owner;
 		let requests = 0;
 		const keychainCalls: string[][] = [];
 		const queryEnvironments: NonNullable<Parameters<SdkQuery>[0]["options"]>["env"][] = [];
 		const server = createServer((request, response) => {
 			requests++;
 			const valid = request.method === "GET" && request.url === "/v1/claude-sharing";
-			response.writeHead(!valid ? 404 : shared ? 200 : 204).end(valid && shared ? owner : undefined);
+			response.writeHead(!valid ? 404 : shared ? 200 : 204).end(valid && shared ? replyOwner : undefined);
 		});
 		try {
 			await mkdir(join(root, "real-owner"));
@@ -55,7 +56,11 @@ it.skipIf(process.platform === "win32")(
 			overrideAuthLaneBoundary({
 				createStore: () => AuthStorage.create(authFile),
 				getAgentDir: () => dori,
-				env: () => ({ ...cliLaneEnv(), OMO_DORI_CLAUDE_SHARING_SOCKET: socket }),
+				env: () => ({
+					...cliLaneEnv(),
+					OMO_DORI_CLAUDE_SHARING_SOCKET: socket,
+					OMO_DORI_CLAUDE_OWNER_AGENT_DIR: owner,
+				}),
 				platform: () => "darwin",
 				now: () => now,
 				readClaudeCliKeychainToken: (configDir, time) =>
@@ -95,6 +100,13 @@ it.skipIf(process.platform === "win32")(
 			expect(queryEnvironments[0]?.CLAUDE_CONFIG_DIR).toBe(accountDirFor(dori, slot.dirId));
 			expect(queryEnvironments[0]?.CLAUDE_SECURESTORAGE_CONFIG_DIR).toBeUndefined();
 
+			for (const arbitraryPath of [join(root, "another-owner"), "relative/owner", `${root}/dori/../owner`]) {
+				replyOwner = arbitraryPath;
+				await expect(attempt()).rejects.toThrow("claude_sharing_unavailable");
+				expect(keychainCalls).toHaveLength(2);
+				expect(queryEnvironments).toHaveLength(1);
+			}
+			replyOwner = owner;
 			item = ownerItem(now - 1);
 			await expect(attempt()).rejects.toThrow("This computer's sign-in needs a refresh");
 			expect(queryEnvironments).toHaveLength(1);
@@ -108,7 +120,7 @@ it.skipIf(process.platform === "win32")(
 			expect(queryEnvironments).toHaveLength(2);
 			expect(queryEnvironments[1]?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
 			expect(keychainCalls).toHaveLength(4);
-			expect(requests).toBe(3);
+			expect(requests).toBe(6);
 
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			await expect(attempt()).rejects.toThrow("Could not check this computer's sign-in sharing");
