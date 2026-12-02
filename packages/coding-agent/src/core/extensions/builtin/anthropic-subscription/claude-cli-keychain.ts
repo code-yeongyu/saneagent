@@ -86,7 +86,7 @@ function parseItem(raw: string): unknown {
  */
 export async function readClaudeCliKeychainToken(
 	configDir: string,
-	now: number,
+	now: () => number,
 	deps: KeychainReaderDeps = defaultDeps,
 ): Promise<ClaudeCliKeychainRead | undefined> {
 	if (deps.platform !== "darwin") return undefined;
@@ -113,6 +113,6 @@ export async function readClaudeCliKeychainToken(
 		!Number.isFinite(expiresAt)
 	)
 		return { kind: "unreadable" };
-	if (expiresAt <= now) return { kind: "stale" };
+	if (expiresAt <= now()) return { kind: "stale" };
 	return { kind: "token", accessToken };
 }

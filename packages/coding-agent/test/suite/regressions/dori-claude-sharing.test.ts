@@ -109,6 +109,11 @@ it.skipIf(process.platform === "win32")(
 			expect(queryEnvironments[1]?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
 			expect(keychainCalls).toHaveLength(4);
 			expect(requests).toBe(3);
+
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			await expect(attempt()).rejects.toThrow("Could not check this computer's sign-in sharing");
+			expect(queryEnvironments).toHaveLength(2);
+			expect(keychainCalls).toHaveLength(4);
 		} finally {
 			resetAuthLaneBoundary();
 			if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -132,7 +137,7 @@ it.skipIf(process.platform !== "darwin")(
 			security(["unlock-keychain", "-p", "temporary-test-only", keychain]);
 			security(["add-generic-password", "-a", "qa", "-s", service, "-w", item, "-T", "/usr/bin/security", keychain]);
 			expect(
-				await readClaudeCliKeychainToken(configDir, now, {
+				await readClaudeCliKeychainToken(configDir, () => now, {
 					platform: "darwin",
 					user: () => "qa",
 					run: async (args) => security([...args, keychain]),

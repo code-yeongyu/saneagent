@@ -221,7 +221,7 @@ async function prepareClaudeCliSlot(
 		// Do not redirect the CLI's secure store: that would let it rotate the owner's refresh token.
 		const mac = activeBoundary.platform() === "darwin";
 		const keychain = mac
-			? await activeBoundary.readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now())
+			? await activeBoundary.readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now)
 			: undefined;
 		if (keychain !== undefined && keychain.kind !== "token") throw new Error(LINKED_KEYCHAIN_ERRORS[keychain.kind]);
 		const access = mac
