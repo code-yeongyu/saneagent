@@ -1,3 +1,57 @@
+## 2026-11-25 - auth check body shared with engine.auth.check (senpi#7451)
+
+### What changed
+
+- `packages/coding-agent/src/cli/auth-check.ts`: `runAuthCheck` holds the body of `auth check` (store choice by refresh, the readiness check, the optional credential for the CLI's own print, the account summary under `--json`), moved unchanged from `main.ts`.
+
+### Why
+
+- `engine.auth.check` and `auth check` must answer from one core (senpi#7451).
+
+### Why an extension could not handle it
+
+- `auth check` is a built-in command dispatched before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: one added function and its imports.
+
+## 2026-11-30 - list-models renders from the model registry (senpi#7891)
+
+### What changed
+
+- `packages/coding-agent/src/cli/list-models.ts`: `listModels` takes the `ModelRegistry` and hands it to the engine's `listModelsOf`; the printed table is unchanged.
+
+### Why
+
+- `listModelsOf` now reads model availability from the registry (senpi#7891), so the CLI renderer passes the registry instead of the bare runtime.
+
+### Why an extension could not handle it
+
+- The renderer is a thin view over the engine's shared listing core; its argument follows that core's signature.
+
+### Expected merge conflict zones
+
+- LOW: the `listModels` signature and its `listModelsOf` call in `cli/list-models.ts`.
+
+## 2026-11-16 - Parse the conditional named-drain flag (senpi#6819)
+
+### What changed
+
+- `host stop --drain --instance <id> --if-idle [--wait-ms <n>]` passes the conditional request to the host runner. Missing drain or instance arguments remain usage errors with exit 2.
+
+### Why
+
+- Updaters need a stable CLI contract that distinguishes a successful drain from a typed refusal and an older unsupported CLI.
+
+### Why an extension could not handle it
+
+- Host CLI argument parsing runs before extensions and is part of the process contract.
+
+### Expected merge conflict zones
+
+- LOW: host stop argument parsing, dispatch, and help text.
+
 ## 2026-11-30 - host stop --immediate (senpi#7811)
 
 ### What changed

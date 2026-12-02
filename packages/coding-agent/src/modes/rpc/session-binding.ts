@@ -27,6 +27,8 @@ import { structuredLaneEnabled } from "./structured-session-records.ts";
 export interface RpcSessionBinding {
 	handle(command: object): Promise<void>;
 	setClientCapabilities?(capabilities: readonly string[]): void;
+	/** senpi#7572: whether one of the run's designated answerers is attached; only a run that asked hears it. */
+	setAnswererPresence?(present: boolean): void;
 	/** The session acquired its durable file without a rebind; see `RpcConnectionHandler.sessionPersisted`. */
 	sessionPersisted?(): void;
 	cancelPendingExtensionUiRequests?(): void;
@@ -34,6 +36,8 @@ export interface RpcSessionBinding {
 	connectionDetached?(connectionId: string): void;
 	/** Sends the session's current extension state to one receiver (a connection that just attached). */
 	replayExtensionEvents?(receiver: (record: object) => void): void;
+	/** Sends the session's current background set to one receiver (senpi#7862). */
+	replayBackgroundSet?(receiver: (record: object) => void): void;
 	/** `prompt` calls this binding started that have not settled, preflight included. */
 	pendingPrompts?(): readonly Promise<unknown>[];
 	dispose(): Promise<void>;
@@ -203,6 +207,7 @@ export async function createRpcSessionBinding(
 	return {
 		setClientCapabilities: (capabilities) =>
 			runWithProviderScope(entry.scope, () => handler.setClientCapabilities(capabilities)),
+		setAnswererPresence: (present) => handler.setAnswererPresence(present),
 		sessionPersisted: () => handler.sessionPersisted(),
 		handle: (command) => {
 			if (writer.handleMcpForm(command)) return Promise.resolve();
@@ -222,6 +227,10 @@ export async function createRpcSessionBinding(
 		replayExtensionEvents: (receiver) => {
 			if (entry.scope.state !== "closed")
 				runWithProviderScope(entry.scope, () => handler.replayExtensionEvents(receiver));
+		},
+		replayBackgroundSet: (receiver) => {
+			if (entry.scope.state !== "closed")
+				runWithProviderScope(entry.scope, () => handler.replayBackgroundSet(receiver));
 		},
 		dispose: () => {
 			toolSpans.closeAll();

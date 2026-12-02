@@ -744,7 +744,9 @@ export class McpService {
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
-		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this)));
+		// Quitting is senpi's own exit: servers get the short shutdown stages, not the full stdin-close grace.
+		const mode = reason === "quit" ? "exit" : "graceful";
+		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this, mode)));
 		// Cancel transports first, then let their background continuations release any catalog locks.
 		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);

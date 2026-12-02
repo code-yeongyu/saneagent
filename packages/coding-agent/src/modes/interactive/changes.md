@@ -1,3 +1,57 @@
+## 2026-12-01 - Fallback notices say a fallback is turn-scoped; a server-fallback abort ends the turn (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: the model-fallback notice adds that the next turn starts on the chosen model again when `scope` is `"turn"`; the server-fallback-abort notice says the turn ends on the decline and the exchange is left out of later requests, instead of promising a chain retry.
+
+### Why
+
+- A policy refusal no longer walks the fallback chain, and every fallback is turn-scoped by default (senpi#7989).
+
+### Why an extension could not handle it
+
+- These notices are the interactive mode's own rendering of core session events.
+
+### Expected merge conflict zones
+
+- LOW: `interactive-mode.ts` `retry_fallback_applied` and `server_fallback_aborted` cases.
+
+## 2026-11-30 - Terminal control endpoint advertises stream_start_timeout_state (senpi#7889)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-commands.ts`: the terminal endpoint's `get_protocol_info` lists `stream_start_timeout_state`; its `get_state` already answers through `buildRpcSessionState`.
+
+### Why
+
+- The terminal is where `streamStartTimeoutMs` changes live (the HTTP idle timeout setting), so its clients need the same capability gate as host clients.
+
+### Why an extension could not handle it
+
+- The endpoint's capability list is built in core; extensions cannot extend it.
+
+### Expected merge conflict zones
+
+- LOW: the capability import and list in `session-control-commands.ts`.
+
+## 2026-11-30 - Control endpoint answers `busy` (senpi#7890)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/session-control-input-commands.ts`: the new admission kind `busy` is answered as a refusal (nothing delivered, send again once idle).
+
+### Why
+
+- oh-my-openagent#15871 adds `busy` to the admission kinds; every switch over them answers it.
+
+### Why an extension could not handle it
+
+- The endpoint's input commands are part of the TUI host.
+
+### Expected merge conflict zones
+
+- LOW: the admission-kind switch.
+
 ## 2026-11-30 - Terminal control endpoint refuses input origin (senpi#7850)
 
 ### What changed

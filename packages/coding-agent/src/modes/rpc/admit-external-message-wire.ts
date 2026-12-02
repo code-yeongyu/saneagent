@@ -12,11 +12,15 @@ import type {
 	ExternalDeliverAs,
 	SessionControlSender,
 } from "../../core/extensions/session-control-types.ts";
+import type { SessionRowHold } from "./session-row-hold.ts";
 
 export interface RpcAdmitExternalMessageCommand {
 	id?: string;
 	type: "admit_external_message";
-	/** The delivery's id: admitting an id this runtime already holds or wrote answers `already_admitted`. */
+	/**
+	 * The delivery's id, in the same id space as a prompt's `clientMessageId` (senpi#7479): the same message under an id
+	 * the session already admitted answers `already_admitted`, a different one `id_conflict`.
+	 */
 	deliveryId: string;
 	/** What the model reads, provenance included. */
 	text: string;
@@ -33,10 +37,10 @@ export interface RpcAdmitExternalMessageCommand {
 	chainCount?: number;
 }
 
-export interface RpcAdmitExternalMessageReply {
+export interface RpcAdmitExternalMessageAdmission {
 	readonly queuePosition?: number | null;
-	readonly hold?: import("./session-row-hold.ts").SessionRowHold;
-	kind: ExternalAdmissionKind;
+	readonly hold?: SessionRowHold;
+	kind: Exclude<ExternalAdmissionKind, "already_admitted">;
 	/** The session's turn when the delivery was admitted, in `get_state.currentTurnId`'s form. */
 	turnId: string;
 	/** `held` only: the kinds of the holds that keep the delivery until a person releases them (senpi#6490). */
@@ -44,6 +48,32 @@ export interface RpcAdmitExternalMessageReply {
 	/** `held` only: the engine-turn cap that stopped the delivery's turn (senpi#7138). */
 	engineTurnCap?: EngineTurnCap;
 }
+
+/**
+ * The session already admitted a different message under this id, as a prompt or as a delivery (senpi#7479). Nothing
+ * was admitted, and the answer names the id only: never the other message, its sender or its device.
+ */
+export interface RpcAdmitExternalMessageIdConflict {
+	kind: "id_conflict";
+	deliveryId: string;
+}
+
+/**
+ * The id was admitted before (senpi#7479). In the process that admitted it the answer carries the session's turn; after
+ * a reopen, a duplicate of a written delivery is known from the transcript only, which records no turn, so it has none.
+ */
+export interface RpcAdmitExternalMessageAlreadyAdmitted {
+	kind: "already_admitted";
+	turnId?: string;
+	/** A delivery's place while it waits (senpi#7590): `null` once it is no longer waiting; absent for a prompt's id. */
+	readonly queuePosition?: number | null;
+	readonly hold?: SessionRowHold;
+}
+
+export type RpcAdmitExternalMessageReply =
+	| RpcAdmitExternalMessageAdmission
+	| RpcAdmitExternalMessageAlreadyAdmitted
+	| RpcAdmitExternalMessageIdConflict;
 
 export interface RpcAdmitExternalMessageResponse {
 	id?: string;

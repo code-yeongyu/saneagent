@@ -9,6 +9,7 @@ const MODERN_ERROR_CODES = {
 
 export type ModernClientInfo = {
 	readonly name: string;
+	readonly title?: string;
 	readonly version: string;
 };
 

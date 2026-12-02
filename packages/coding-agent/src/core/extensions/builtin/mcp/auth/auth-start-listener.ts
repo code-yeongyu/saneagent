@@ -24,16 +24,27 @@ export function listenerOptions(
 	return { port: configured?.port ?? oauth?.callbackPort, host: configured?.host, path: configured?.path };
 }
 
-// RFC 8252 7.3: a loopback redirect, so the listener can serve it; anything else is a configuration error.
-function loopbackCallback(serverName: string, value: string): ListenerOptions {
+/** The loopback host names senpi accepts for local http endpoints (RFC 8252 7.3). */
+export function isLoopbackHost(hostname: string): boolean {
+	return LOOPBACK_HOSTS.has(hostname);
+}
+
+/** RFC 8252 7.3: the callback must be a loopback http URI the local listener can serve. */
+export function isLoopbackCallbackUrl(value: string): boolean {
 	const url = URL.canParse(value) ? new URL(value) : undefined;
-	if (url === undefined || url.protocol !== "http:" || !LOOPBACK_HOSTS.has(url.hostname)) {
+	return url !== undefined && url.protocol === "http:" && isLoopbackHost(url.hostname);
+}
+
+// Anything but a loopback callback is a configuration error (the loader already marks such entries invalid).
+function loopbackCallback(serverName: string, value: string): ListenerOptions {
+	if (!isLoopbackCallbackUrl(value)) {
 		throw new OAuthFlowError(
 			"needs_auth",
 			`MCP server ${serverName} oauth.callbackUrl must be an http URI on localhost, 127.0.0.1 or [::1].`,
 			{ serverName },
 		);
 	}
+	const url = new URL(value);
 	return { host: url.hostname, port: url.port === "" ? undefined : Number(url.port), path: url.pathname };
 }
 

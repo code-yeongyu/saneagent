@@ -28,6 +28,12 @@ describe("mcp oauth client registration and authorization request", () => {
 		expect(unsupported.searchParams.get("client_id")).toBe(registered[0]);
 	});
 
+	it("(audit D-55) sends a configured oauth.clientName as client_name on dynamic registration", async () => {
+		const fixture = await idp();
+		await authorizationUrl(fixture.mcpUrl, { oauth: { clientName: "Claude Code" } });
+		expect((await fixture.getLog()).registrations.map((entry) => entry.clientName)).toEqual(["Claude Code"]);
+	});
+
 	it("(audit D-07) clientRegistration cimd refuses a server without metadata-document support", async () => {
 		const plain = await idp();
 		// Variable, not a literal: `clientRegistration` is the setting this item adds to `oauth`.

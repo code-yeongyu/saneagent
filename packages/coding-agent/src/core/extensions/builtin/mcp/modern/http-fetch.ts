@@ -2,6 +2,7 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { fetchWithinOrigin } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { respondToAuthChallenge } from "../auth/challenge.ts";
+import { retryingMcpFetch } from "../http-retry.ts";
 import { clientCredentialsGrant } from "../auth/oauth.ts";
 import { refreshManagerFor } from "../auth/oauth-refresh.ts";
 import type { McpHttpTransportSpec } from "../transport-sdk.ts";
@@ -36,6 +37,9 @@ function requestShape(body: RequestInit["body"]): ModernRequestShape {
  */
 export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal): FetchLike {
 	const fetch = fetchWithinOrigin();
+	// Transient failures before the server ran the request are resent here; a 401/403 is never retried, so the
+	// challenge path below still sees it.
+	const request = retryingMcpFetch(fetch);
 	return async (url, init) => {
 		const requestSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
 		const guard = (init as RequestInit & { [modernDispatchGuard]?: ModernDispatchGuard })?.[modernDispatchGuard];
@@ -53,7 +57,7 @@ export function modernHttpFetch(spec: McpHttpTransportSpec, signal: AbortSignal)
 				headers.set(key, value);
 			});
 			headers.delete("Mcp-Session-Id");
-			return { tokens, response: fetch(url, { ...spec.requestInit, ...init, headers, signal: requestSignal }) };
+			return { tokens, response: request(url, { ...spec.requestInit, ...init, headers, signal: requestSignal }) };
 		};
 		const first = send();
 		const response = await first.response;

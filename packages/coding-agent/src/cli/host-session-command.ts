@@ -25,6 +25,8 @@ const USAGE = `usage: ${APP_NAME} host session <command> [--socket <path>] [--rp
   wait <ref> [--until idle|done] [--timeout <ms>]
 
 Every command prints one JSON line. wait defaults to idle and 600000 ms.
+remove-account's next is the account that takes over, or null for none; when it is absent, the account is
+decided by the provider when the next request is sent.
 @file is verbatim UTF-8 prompt text (BOM stripped), not an attachment wrapper.
 References accept a host session id, durable session id, path, or name.`;
 

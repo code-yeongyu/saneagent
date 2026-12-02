@@ -83,6 +83,7 @@ describe("Regression: compaction state during model fallback", () => {
 					enabled: true,
 					maxRetries: 0,
 					baseDelayMs: 1,
+					fallbackRevertPolicy: "cooldown-expiry",
 					fallbackChains: { "faux/faux-1": ["faux/faux-2"] },
 				},
 			},
@@ -164,7 +165,7 @@ describe("Regression: compaction state during model fallback", () => {
 						keepRecentTokens: 0,
 						speculativeEnabled: false,
 					},
-					retry: { fallbackChains: { "*": [] } },
+					retry: { fallbackRevertPolicy: "cooldown-expiry", fallbackChains: { "*": [] } },
 				},
 				extensionFactories: [
 					(pi) => {

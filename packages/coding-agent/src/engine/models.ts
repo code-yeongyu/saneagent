@@ -6,6 +6,7 @@ import { discoverProviderModels, type ModelsDiscoveryReport } from "../core/mode
 import type { ModelRegistry } from "../core/model-registry.ts";
 import { ModelRuntime } from "../core/model-runtime.ts";
 import { resolveHeadersOrThrow } from "../core/resolve-config-value.ts";
+import type { LaunchSetup } from "./launch-options.ts";
 import { type EngineOk, type EngineResult, engineError, engineOk, errorMessage } from "./result.ts";
 
 const CATALOG_REFRESH_TIMEOUT_MS = 15_000;
@@ -85,6 +86,8 @@ export interface ModelsListInput {
 	readonly pattern?: string;
 	/** `true` lists only the models a session can switch to: those whose provider has configured auth. */
 	readonly available?: boolean;
+	/** The launch setup the listing's runtime is built from, as `--list-models` reads it from the launch flags. */
+	readonly setup?: LaunchSetup;
 }
 
 /**

@@ -22,7 +22,7 @@
  * Where those files LIVE, and the modes they are written with, belong to `host-daemon-state.ts`;
  * this module reads and writes through its primitives and never builds a path of its own.
  */
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import type { EngineOrdinal } from "../../core/engine-build-identity.ts";
 import {
 	type DaemonPidFile,
@@ -38,6 +38,7 @@ import {
 	createGenerationDirectory,
 	generationPaths,
 	HOST_DAEMON_LAYOUT,
+	HostDaemonStateError,
 	type HostDaemonDirectory,
 	type HostDaemonPaths,
 	type HostGenerationPaths,
@@ -152,7 +153,18 @@ export async function writeGenerationRecord(
 	const generation = generationPaths(paths, registration.instanceId);
 	const writer: HostPidFileWriter = { pid: process.pid, startTime: await thisProcessStartTime() };
 	const { build } = registration;
+	// A registration runs under the endpoint's ensure lock and its identity record follows in the same locked step (the
+	// TUI registrant writes the generation before `endpoint.json` on purpose), so it may create the endpoint directory.
+	// Writers without that lock never do (senpi#7564): `createGenerationDirectory` itself only works inside an endpoint.
+	await mkdir(paths.dir, { recursive: true, mode: 0o700 }).catch((cause: unknown) => {
+		throw new HostDaemonStateError(paths.dir, cause);
+	});
 	await createGenerationDirectory(generation);
+	// A Windows generation-bound stop proves its pid by "started before this generation was registered" (#4071). Every
+	// write replaces the file by rename (#3305), so the file's own times move with each promotion: the first write's
+	// instant lives in the record and every later write of the same generation carries it forward.
+	const previous = parseJson(await readFileOrUndefined(generation.pidFile));
+	const registeredAt = typeof previous?.registered_at === "number" ? previous.registered_at : Date.now();
 	await writeStateFile(generation.pidFile, {
 		...registration.record,
 		instance_id: registration.instanceId,
@@ -160,6 +172,7 @@ export async function writeGenerationRecord(
 		...(build && { engineVersion: build.text, engineOrdinal: build.ordinal }),
 		launchProfileId: registration.launchProfileId,
 		socket: registration.socket,
+		registered_at: registeredAt,
 		writer,
 	});
 	return { generation, writer };

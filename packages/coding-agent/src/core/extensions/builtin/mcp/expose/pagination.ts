@@ -2,6 +2,7 @@ export interface McpListPage<TItem> {
 	items?: TItem[];
 	tools?: TItem[];
 	resources?: TItem[];
+	resourceTemplates?: TItem[];
 	prompts?: TItem[];
 	nextCursor?: string | null;
 }
@@ -46,5 +47,5 @@ export async function collectAllPages<TItem>(
 }
 
 function getPageItems<TItem>(page: McpListPage<TItem>): TItem[] {
-	return page.items ?? page.tools ?? page.resources ?? page.prompts ?? [];
+	return page.items ?? page.tools ?? page.resources ?? page.resourceTemplates ?? page.prompts ?? [];
 }

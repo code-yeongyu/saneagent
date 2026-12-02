@@ -6,12 +6,21 @@ import type { SessionKind } from "../../core/extensions/types.ts";
 
 import type { PendingInputUpdate } from "../../core/pending-input-session.ts";
 import type { ThreadSettledBy } from "../../core/session-settled.ts";
+import type { RpcBackgroundSet } from "./rpc-result-types.ts";
 
 export type RpcExtensionEvent = {
 	type: "extension_event";
 	name: string;
 	data: unknown;
 };
+
+/**
+ * The session's live background set changed (senpi#7862); sent only to a client that declared `background_set`, once
+ * when it subscribes (the snapshot) and on every change after. Each record is the whole set.
+ */
+export interface RpcBackgroundSetEvent extends RpcBackgroundSet {
+	type: "background_set";
+}
 
 /** Emitted when the effective session thinking level changes. */
 export interface RpcThinkingLevelChangedEvent {

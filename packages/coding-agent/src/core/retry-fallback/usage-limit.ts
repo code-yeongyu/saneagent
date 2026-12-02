@@ -16,6 +16,8 @@ export type UsageLimitScope = "model" | "account";
 
 export class AccountUsageLimitError extends Error {
 	readonly code = "account_usage_limit";
+	/** Epoch ms the provider said the limit resets; undefined when it stated none (a guessed hold never sets it). */
+	readonly resetsAt: number | undefined;
 
 	/**
 	 * `families`: a no-family weekly limit confirmed on these families before it held the provider (senpi#5596).
@@ -39,6 +41,7 @@ export class AccountUsageLimitError extends Error {
 				: `${message} The limit named no model family; it was confirmed on ${families.join(" and ")}.`;
 		super(accountsOut === undefined ? withFamilies : `${withFamilies} No account can serve: ${accountsOut}.`);
 		this.name = "AccountUsageLimitError";
+		this.resetsAt = resetsAt;
 	}
 }
 

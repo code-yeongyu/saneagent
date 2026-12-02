@@ -6134,7 +6134,7 @@ export class InteractiveMode {
 				this.showNoticeBox({
 					title: `⇄ Model fallback · ${event.from} → ${event.to}`,
 					tone: "warning",
-					why: `${usageLimitCause(event.from, event.limit) ?? `Retry switched models (${event.reason})`}; the turn continues on ${event.to}.`,
+					why: `${usageLimitCause(event.from, event.limit) ?? `Retry switched models (${event.reason})`}; the turn continues on ${event.to}${event.scope === "turn" ? `, and the next turn starts on ${event.from} again` : ""}.`,
 				});
 				this.setExtensionStatus(FALLBACK_STATUS_KEY, `fallback: ${event.to}`);
 				// Provider/model failover ends any external-owner delegation episode:
@@ -6197,9 +6197,7 @@ export class InteractiveMode {
 				this.showNoticeBox({
 					title: `⚠ Server fallback aborted · ${event.from} → ${event.to}`,
 					tone: "warning",
-					why: event.chainConfigured
-						? "Retrying on your configured fallback chain."
-						: "No fallback chain configured: set one with /fallback.",
+					why: "The model declined this request under its provider's policy, so the turn ends here; the declined exchange is left out of later requests.",
 				});
 				break;
 

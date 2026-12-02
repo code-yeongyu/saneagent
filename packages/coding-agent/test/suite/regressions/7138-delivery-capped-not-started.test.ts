@@ -93,7 +93,7 @@ it("a capped delivery starts no turn even when the cap no longer applies by the 
 	// into a turn (the stop was re-decided later before, after a session-work wait or a compaction).
 	vi.useFakeTimers({ toFake: ["Date"] });
 	try {
-		const h = await createHarness({ settings: { engineTurns: { maxToolFreePerMinute: 2 } } });
+		const h = await createHarness({ persistSession: true, settings: { engineTurns: { maxToolFreePerMinute: 2 } } });
 		harnesses.push(h);
 		h.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage([fauxText("done")])));
 		for (let i = 0; i < 2; i++) await h.session.sendCustomMessage(wake, { triggerTurn: true });

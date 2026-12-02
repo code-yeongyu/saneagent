@@ -62,6 +62,7 @@ const OBSERVING_COMMANDS: ReadonlySet<unknown> = new Set([
 	"get_subscription_limits",
 	"get_state",
 	"get_entries",
+	"read_extension_state",
 	WATCH_HOST_OCCUPANCY,
 ]);
 

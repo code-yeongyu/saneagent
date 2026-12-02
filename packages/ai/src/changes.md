@@ -1,3 +1,21 @@
+## 2026-12-01 - ProviderRequestOptions.sessionGrants (senpi#7944)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `ProviderRequestOptions.sessionGrants?: readonly string[]`, the originating session's policy (`open_session.persona.grants`; absent is unrestricted), so a subprocess-backed provider that loads instruction files, skills or prompt text of its own can load none the grants omit.
+
+### Why
+
+- The Claude subscription lane launches Claude Code, which reads CLAUDE.md files, skills, agents and plugins from its setting sources; a session whose policy withholds them must not get them through the provider.
+
+### Why an extension could not handle it
+
+- The stream options are the only per-request channel from the session to a provider, and their type is owned here.
+
+### Expected merge conflict zones
+
+- LOW: `ProviderRequestOptions` after `affinitySessionId`.
+
 ## 2026-11-22 - An out-of-credit refusal is worded as out of credit (senpi#5518)
 
 ### What changed

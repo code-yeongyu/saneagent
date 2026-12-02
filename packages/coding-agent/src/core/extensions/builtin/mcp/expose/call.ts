@@ -5,6 +5,7 @@ import { ToolExecError } from "../errors.ts";
 import {
 	ensureMcpToolCallConnection,
 	markMcpConnectionNeedsAuth,
+	trackMcpRequest,
 	withMcpRetriableFailedSendRetry,
 	withMcpSessionExpiryRetry,
 } from "../health.ts";
@@ -15,6 +16,8 @@ import { beginScopedMcpCall, mcpRequestOptions } from "../request-origin.ts";
 import { McpMrtrError } from "../modern/errors.ts";
 import { callMcpToolRequest } from "../tool-client.ts";
 import type { McpToolResult } from "../tool-contracts.ts";
+
+const MCP_TOOL_CALL_TOTAL_TIMEOUT_FACTOR = 10;
 
 export async function callMcpTool(
 	entry: McpToolCatalogEntry,
@@ -61,22 +64,27 @@ export async function callMcpTool(
 						const endScopedCall =
 							origin === undefined ? undefined : beginScopedMcpCall(current.connection.client, origin, signal);
 						try {
-							const result = await callMcpToolRequest(
-								current.connection.client,
-								{ name: current.tool, arguments: args },
-								current.outputSchema,
-								mcpRequestOptions(origin, {
-									onprogress: (progress) => {
-										onUpdate?.(
-											redactResolvedReferenceData({
-												content: [{ type: "text", text: formatProgress(label, progress) }],
-												details: { progress, server: entry.server, tool: entry.tool },
-											}),
-										);
-									},
-									signal,
-									timeout: current.requestTimeoutMs,
-								}),
+							const result = await trackMcpRequest(current.connection, () =>
+								callMcpToolRequest(
+									current.connection.client,
+									{ name: current.tool, arguments: args },
+									current.outputSchema,
+									mcpRequestOptions(origin, {
+										onprogress: (progress) => {
+											onUpdate?.(
+												redactResolvedReferenceData({
+													content: [{ type: "text", text: formatProgress(label, progress) }],
+													details: { progress, server: entry.server, tool: entry.tool },
+												}),
+											);
+										},
+										signal,
+										// Progress proves the tool is working; the total cap still ends a call that never answers.
+										timeout: current.requestTimeoutMs,
+										resetTimeoutOnProgress: true,
+										maxTotalTimeout: MCP_TOOL_CALL_TOTAL_TIMEOUT_FACTOR * current.requestTimeoutMs,
+									}),
+								),
 							);
 							return { kind: "called" as const, entry: current, result };
 						} finally {

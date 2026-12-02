@@ -5,7 +5,8 @@ import { releaseConnection } from "./session-router-attachments.ts";
 import { dispose, tearDownReleased } from "./session-router-close.ts";
 import { RouterContext } from "./session-router-context.ts";
 import { beginDrain, sweepIdleSessions } from "./session-router-occupancy.ts";
-import { reopenParked } from "./session-router-open.ts";
+import { wakeForCommand } from "./session-router-dormant.ts";
+import { reopenParked } from "./session-router-reopen.ts";
 import { handle } from "./session-router-routing.ts";
 import { closeIdleDrainAdmission, type ConditionalDrainDecision } from "./host-conditional-drain.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
@@ -27,8 +28,11 @@ export class SessionCommandRouter {
 	get sessionCount(): number {
 		return this.context.registry.size;
 	}
+	/** A command that brings work to a dormant session loads it first (senpi#7609). */
 	handle(command: RpcCommand): Promise<RpcResponse | undefined> {
-		return handle(this.context, command);
+		const waking = wakeForCommand(this.context, command);
+		if (waking === undefined) return handle(this.context, command);
+		return waking.then((refused) => refused ?? handle(this.context, command));
 	}
 	configureRoutes(connection: string, record: Readonly<Record<string, unknown>>): Promise<void> {
 		return this.context.routes.configure(connection, record);

@@ -1,3 +1,83 @@
+## 2026-12-01 - A stopped cell closes its WebViews and ends their Chrome; detached cells are turn jobs (senpi#7984)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-webview.js`: a cell's release closes its views with `ownerStopped`, so the main-thread service retires Chrome once idle; a view stopped before its launch was requested never launches, and one whose launch is in flight is closed when it lands. On a process-isolated kernel, a stopped cell's native views close and, when no view the kernel opened is still open, `WebView.closeAll()` ends that kernel's Chrome. Views of finished cells (kept on `globalThis`) stay session-scoped.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`, `packages/senpi-codemode/src/tool/detached-cell-contract.ts`, `packages/senpi-codemode/src/index.ts`: a cell that detaches is recorded as an `eval_cell` run job of the running turn (`registerRunJob` -> `ctx.registerRunBackgroundJob`); the job's stop cancels it with its notice held for the next turn, and the job is released when the cell ends.
+- `packages/senpi-codemode/src/tool/eval-cell-not-found.ts` (new): `EvalCellNotFoundError` and `closestCellId`, moved out of `detached-cell-manager.ts`.
+
+### Why
+
+- senpi#7984: a person's Stop must end everything the stopped turn started, the cell's Chrome included, and name the detached cell it stopped.
+
+### Why an extension could not handle it
+
+- senpi-codemode is the extension; this records its own behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the native and proxied constructors in `worker-webview.js`, `detach`/`#settle` in `detached-cell-manager.ts`.
+
+## 2026-12-01 - A stop's process-table reads are no longer killed as the cell's own children (senpi#2881)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-kill-guard.js`: new `spawnAsEngine(fn)` / `isEngineSpawn()`, a synchronous depth counter marking a subprocess the engine starts for itself.
+- `packages/senpi-codemode/src/kernels/js/process-tree.js`, `packages/senpi-codemode/src/kernels/js/windows-tree-kill.js`: the `ps` lookups (and the Windows listing and `taskkill`) that retire a cell's tree start as engine spawns.
+- `packages/senpi-codemode/src/kernels/js/worker-shell-capture.js`: `capturedSpawn` never refuses an engine spawn from a released cell or tracks it as a cell child; the kill guard still judges it and the pinned environment still applies.
+
+### Why
+
+- A stop's `ps` lookups ran through the cell-capturing `Bun.spawn` while the cell was active, so they were recorded as its children, and the stop's own release killed them mid-read. On a loaded host both kill legs then read empty output, signalled only the tracked shell, and the shell's forked grandchild escaped to init (the main-run flake in `js-kernel-interrupt-bun` "whole tree is gone").
+
+### Why an extension could not handle it
+
+- The defect is inside the eval kernel's own worker runtime; nothing outside the kernel sees its retirement subprocesses.
+
+### Expected merge conflict zones
+
+- LOW: `capturedSpawn` in `worker-shell-capture.js` and the `ps()` helper in `process-tree.js`; fork-only files.
+
+## 2026-11-30 - A session stop ends every detached eval cell (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/senpi-codemode/src/index.ts`: answers `session_stop` by stopping every detached eval cell and reporting each as an `eval_cell` item named by its summary.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`: `stopAllDetached(reason, { notice })` (the client background stop's method) takes `notice`: `next-turn` (the background stop, unchanged), `wake` (`dispose()`, unchanged) or `none` (the session stop: a stopped cell queues no completion notice). Queued cells are dequeued first; `dispose()` now uses it.
+
+### Why
+
+- A detached cell is where `agent()` fan-outs and workflow runs live. Left running after `/stop all` it kept spawning children, and its cancellation notice (`triggerTurn: true`) would wake the session the user had just stopped.
+
+### Why an extension could not handle it
+
+- Only codemode owns its detached cells and their notification queue.
+
+### Expected merge conflict zones
+
+- LOW: the `CodemodeEvent` union and the `session_shutdown` handler in `index.ts`; `stopAllDetached()` and `dispose()` in `detached-cell-manager.ts`.
+
+## 2026-11-30 - Eval kernels never inherit engine-only names (senpi#7901)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: the kernels' inherited environment is `agentChildEnvironmentOf(process.env)` (JS worker and process kernels, py/rb/jl interpreters, the pip installer, the written-files git runner, JS environments).
+- `packages/senpi-codemode/src/kernels/session-env.ts`: `inheritedEnvironmentDelta` removes a name whose inherited value is `undefined` (a withheld name), not only an absent one, so a worker-thread kernel drops it from its `process.env` copy.
+- `packages/senpi-codemode/src/config/feature-settings.ts`: `JsIsolationHost` gains `engineOnlyEnv` (from `engineOnlyEnvActive()`), and `resolveJsIsolation` returns `process` whenever it is set, over the `isolation.js` setting and `SENPI_CODEMODE_JS_ISOLATION`.
+
+### Why
+
+- Model code in an eval cell could read variables meant for the engine's extensions only.
+- A worker or inline JS kernel runs inside the engine's process: whatever its `process.env` view, its cells read the engine's launch environment through `/proc/self/environ` (measured under Bun and Node on Linux), so while an engine-only list is set the JS kernel must be its own process.
+
+### Why an extension could not handle it
+
+- This is the eval extension's own spawn path.
+
+### Expected merge conflict zones
+
+- LOW: `packages/senpi-codemode/src/extension/runtime-factory.ts` (import and `inheritedEnv`), `packages/senpi-codemode/src/kernels/session-env.ts` (`removedEnv`), `packages/senpi-codemode/src/config/feature-settings.ts` (`JsIsolationHost`, the first line of `resolveJsIsolation`).
+
 ## 2026-11-22 - An idle Python kernel reaps children whose Popen handle a cell dropped (senpi#7246)
 
 ### What changed

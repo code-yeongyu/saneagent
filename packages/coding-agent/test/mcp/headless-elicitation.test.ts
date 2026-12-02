@@ -14,7 +14,7 @@ import { ENV_AGENT_DIR } from "../../src/config.ts";
 import { createEventBus } from "../../src/core/event-bus.ts";
 import { configureMcpElicitation } from "../../src/core/extensions/builtin/mcp/elicitation.ts";
 import type { ServerConnection } from "../../src/core/extensions/builtin/mcp/connection.ts";
-import { createMcpRequestClient } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
+import { createMcpRequestClient, mcpClientInfo } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
 import { createMcpRequestOrigin, mcpRequestOptions } from "../../src/core/extensions/builtin/mcp/request-origin.ts";
 import { privateMcpForms } from "../../src/core/mcp-form-types.ts";
 import { createMcpExtension } from "../../src/core/extensions/builtin/mcp/index.ts";
@@ -43,7 +43,12 @@ afterEach(async () => {
 describe("headless MCP elicitation (senpi#4185)", () => {
 	// senpi#4210: no origin admission layer is added to ordinary legacy requests.
 	it("passes a stale-origin legacy request through unchanged with enforcement off", async () => {
-		const client = await createMcpRequestClient({ legacy: true }, undefined, undefined, undefined, "fixture");
+		const client = await createMcpRequestClient({
+			protocol: { legacy: true },
+			clientInfo: mcpClientInfo(),
+			uiProvider: undefined,
+			serverLabel: "fixture",
+		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		const handled = vi.fn(async () => ({ content: [] }));
@@ -72,7 +77,12 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 		const select = vi.fn(async () => "No");
 		const tui = mrtrTui(select, undefined, true);
 		const provider = Object.assign(() => tui.ui, { enforced: () => true });
-		const client = await createMcpRequestClient({ legacy: true }, provider, undefined, undefined, "fixture");
+		const client = await createMcpRequestClient({
+			protocol: { legacy: true },
+			clientInfo: mcpClientInfo(),
+			uiProvider: provider,
+			serverLabel: "fixture",
+		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		const entered = Promise.withResolvers<void>();
@@ -126,7 +136,12 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 				choices.includes("Continue") ? "Continue" : choices.includes("Submit") ? "Submit" : "No",
 			);
 			const provider = Object.assign(() => tui.ui, { enforced: () => privateMcpForms(tui.ui) !== undefined });
-			const client = await createMcpRequestClient({ legacy: true }, provider, undefined, undefined, "fixture");
+			const client = await createMcpRequestClient({
+				protocol: { legacy: true },
+				clientInfo: mcpClientInfo(),
+				uiProvider: provider,
+				serverLabel: "fixture",
+			});
 			const server = new Server(
 				{ name: "fixture", version: "1" },
 				{ capabilities: { tools: {}, prompts: {}, resources: {} } },

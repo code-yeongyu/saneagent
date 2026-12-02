@@ -2,6 +2,7 @@ import type { OAuthDiscoveryState, OAuthServerInfo } from "@modelcontextprotocol
 import type { OAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { loadMcpSdkAuth, loadMcpSdkResourceDiscovery, loadMcpSdkTypes } from "../sdk.lazy.ts";
+import { isLoopbackHost } from "./auth-start-listener.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 
 export interface McpAuthorizationInfo extends OAuthServerInfo {
@@ -119,13 +120,14 @@ function unreachable(url: string, reason: string, cause?: unknown): OAuthFlowErr
 	});
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-// https, or http on a loopback host: the document is trusted as configured, so it must not travel in the clear.
-function trustedMetadataUrl(value: string): boolean {
+/**
+ * https, or http on a loopback host: the document is trusted as configured, so it must not travel in the clear.
+ * The config loader uses the same check to mark an entry invalid before any flow starts.
+ */
+export function trustedMetadataUrl(value: string): boolean {
 	const url = URL.canParse(value) ? new URL(value) : undefined;
 	return (
-		url !== undefined && (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)))
+		url !== undefined && (url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname)))
 	);
 }
 

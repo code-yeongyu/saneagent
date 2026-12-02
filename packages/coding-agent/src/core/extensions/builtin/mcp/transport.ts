@@ -5,8 +5,9 @@ import type { McpServerConfig } from "./config-schema.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
 import { ConnectError, TimeoutError } from "./errors.ts";
 import type { McpLogger } from "./log.ts";
-import { delay, reapProcessTree } from "./process-tree.ts";
+import { collectProcessTree, delay, reapProcessTree } from "./process-tree.ts";
 import type { ProjectMcpMaterialization } from "./project-skill-policy.ts";
+import { McpEraMemory, type McpEraSelection } from "./modern/era-memory.ts";
 import type { McpMaterializedTransport, McpTransportSpec } from "./transport-sdk.ts";
 import { errorMessage, mcpTransportSpec } from "./transport-spec.ts";
 import { type McpAsyncErrorSink, safeInterval, safeTimer } from "./wrap.ts";
@@ -43,12 +44,19 @@ export type CreateMcpTransportOptions = {
 	readonly authProvider?: McpOAuthProvider;
 	/** Re-reads a declaring server's references for this transport (senpi#3858). */
 	readonly resolveConfig?: () => Promise<McpServerConfig>;
+	/** The owner's remembered era (D-36); a transport without an owner starts from nothing. */
+	readonly eraMemory?: McpEraMemory;
 };
 
-const SHUTDOWN_GRACE_MS = 100,
-	SHUTDOWN_TERM_WAIT_MS = 400,
-	SHUTDOWN_FINAL_WAIT_MS = 500,
-	SHUTDOWN_CLOSE_WAIT_MS = 400;
+/** `exit` is only for senpi's own process exit; every other shutdown lets the server finish first. */
+export type McpShutdownMode = "graceful" | "exit";
+
+// stdin closed -> wait for exit -> SIGTERM the tree -> wait -> SIGKILL the tree -> wait (spec stdio Shutdown).
+const SHUTDOWN_STAGES: Record<McpShutdownMode, { exitWaitMs: number; termWaitMs: number; killWaitMs: number }> = {
+	graceful: { exitWaitMs: 2_000, termWaitMs: 2_000, killWaitMs: 500 },
+	exit: { exitWaitMs: 100, termWaitMs: 400, killWaitMs: 500 },
+};
+const SHUTDOWN_CLOSE_WAIT_MS = 400;
 
 export function createMcpTransport(options: CreateMcpTransportOptions): McpTransportConnection {
 	const spec = mcpTransportSpec(options);
@@ -102,15 +110,23 @@ export async function connectMcpTransport(connection: McpTransportConnection): P
 	}
 }
 
-export async function shutdownMcpTransport(connection: McpTransportConnection): Promise<void> {
+export async function shutdownMcpTransport(
+	connection: McpTransportConnection,
+	{ mode = "graceful" }: { readonly mode?: McpShutdownMode } = {},
+): Promise<void> {
+	const stages = SHUTDOWN_STAGES[mode];
 	const rootPid = connection.getRootPid();
+	// Found while the root still parents them: a root that exits on its own orphans its descendants.
+	const knownPids = rootPid === null ? [] : await collectProcessTree(rootPid);
 	const closePromise = connection.closeTransport();
-	await delay(SHUTDOWN_GRACE_MS);
-
 	if (rootPid !== null) {
+		// Closing the transport ends the child's stdin; its close event ends this wait early.
+		await Promise.race([closePromise, delay(stages.exitWaitMs)]);
 		await reapProcessTree(rootPid, {
-			killWaitMs: SHUTDOWN_FINAL_WAIT_MS,
-			termWaitMs: SHUTDOWN_TERM_WAIT_MS,
+			knownPids,
+			killWaitMs: stages.killWaitMs,
+			logger: connection.asyncErrorSink.logger,
+			termWaitMs: stages.termWaitMs,
 		});
 	}
 	await Promise.race([closePromise, delay(SHUTDOWN_CLOSE_WAIT_MS)]);
@@ -125,6 +141,10 @@ function createConnection(
 	let materialized: McpMaterializedTransport | undefined;
 	let pending: Promise<McpMaterializedTransport> | undefined;
 	const abort = new AbortController();
+	const era: McpEraSelection = {
+		protocol: options.config.protocol ?? "auto",
+		memory: options.eraMemory ?? new McpEraMemory(),
+	};
 	let lastRootPid: number | null = null;
 	const captureRootPid = (): void => {
 		lastRootPid = materialized?.readPid() ?? lastRootPid;
@@ -170,6 +190,7 @@ function createConnection(
 						options.serverName,
 						connectTimeoutMs,
 						abort.signal,
+						era,
 					),
 				);
 			const { resolveConfig } = options;

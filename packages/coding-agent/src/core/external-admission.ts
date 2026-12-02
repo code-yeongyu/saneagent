@@ -32,7 +32,11 @@ import type { CustomMessage } from "./messages.ts";
 import { TurnEpochs, turnEpochArgument } from "./turn-epochs.ts";
 import { type InputTurnMark, markInputTurnOrigin } from "./turn-origin.ts";
 
-export type SessionControlDeliveryMessage = CustomMessage<SessionControlDeliveryDetails>;
+export type SessionControlDeliveryMessage = CustomMessage<SessionControlDeliveryDetails> & {
+	details: SessionControlDeliveryDetails;
+};
+
+export class ExternalCustodyRefused extends Error {}
 
 /** What `onAdmitted` reports: the delivery's id and its text, nothing else of the record. */
 export interface ExternalMessageAdmitted {
@@ -58,6 +62,13 @@ export interface ExternalAdmissionPort {
 	readonly isBusy: () => boolean;
 	/** The holds a delivery cannot release, so a start is kept as a held notice instead (senpi#6490); empty when none. */
 	readonly heldBy: () => readonly HoldKind[];
+	readonly retain: (
+		message: SessionControlDeliveryMessage,
+		lane: ExternalDeliverAs | "start",
+		queueOnly: boolean,
+		mark?: InputTurnMark,
+	) => string;
+	readonly owns: (ticket: string) => boolean;
 	/** The engine-turn cap that would stop a delivery's turn now, so a start is answered `held` (senpi#7138). */
 	readonly cappedBy: () => EngineTurnCap | undefined;
 	/**
@@ -68,7 +79,7 @@ export interface ExternalAdmissionPort {
 	/** Synchronously enqueues into the runtime's own queue for `lane`. */
 	readonly enqueue: (message: SessionControlDeliveryMessage, lane: ExternalDeliverAs) => void;
 	/** Starts a turn carrying `message`; settles when that run is over, whether or not it wrote the entry. */
-	readonly start: (message: SessionControlDeliveryMessage) => Promise<void>;
+	readonly start: (message: SessionControlDeliveryMessage, ticket: string) => Promise<void>;
 }
 
 export interface EditorHoldState {
@@ -250,6 +261,18 @@ export class ExternalAdmission {
 		// A number a run already took cannot be promised again: the gateway reserves a fresh one and retries.
 		if (reserved !== undefined && this.epochs.taken(reserved)) return { kind: "turn_conflict", turn_epoch };
 		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
+		const retain = (lane: ExternalDeliverAs | "start") => {
+			this.pending.set(id, lane);
+			try {
+				const ticketId = this.port.retain(message, lane, input.whenIdle === "queue", stamp.turnMark);
+				const carrier = { ...message, details: { ...message.details, ticketId } };
+				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
+				return carrier;
+			} catch (cause) {
+				this.pending.delete(id);
+				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
+			}
+		};
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
 			const cap = holds.length > 0 ? undefined : this.port.cappedBy();
@@ -257,13 +280,15 @@ export class ExternalAdmission {
 			if (reserved !== undefined && cap !== undefined) return { kind: "busy", engine_turn_cap: cap, turn_epoch };
 			if (reserved !== undefined) this.epochs.startAt(reserved);
 			const opens = this.epochs.next;
+			const carrier = retain("start");
+			const ticket = carrier.details.ticketId;
+			const owns = () => this.port.owns(ticket);
 			this.pending.set(id, holds.length > 0 ? "held" : cap === undefined ? "start" : "capped");
 			this.startIssuedAt = this.epochs.begun;
-			// A start that settles without writing the entry left it queued for later (the runtime's
-			// admission-retention path): from then on it is held like any queued delivery.
-			void this.port.start(message).finally(() => {
+			// Until consumed, the ticket replays after unload even if launch never took the carrier (senpi#7513).
+			void this.port.start(carrier, ticket).finally(() => {
 				const lane = this.pending.get(id);
-				if (lane === "start" || lane === "capped" || lane === "held") this.pending.set(id, "followUp");
+				if (lane === "start" || lane === "capped" || lane === "held") this.pending.set(id, owns);
 			});
 			// A held start is kept as a notice and starts once its hold is released: the sender is told it waits (senpi#6490).
 			if (holds.length > 0) return { kind: "held", holds: [...holds], turn_epoch, ...this.position(id) };
@@ -276,20 +301,17 @@ export class ExternalAdmission {
 		// joins a pending prompt start: the run takes the steering queue before its first provider request (omo#14972).
 		const startTurn = this.pendingStartTurn();
 		if (input.whenIdle !== "queue" && startTurn !== undefined) {
-			this.pending.set(id, "steer");
-			this.port.enqueue(message, "steer");
+			this.port.enqueue(retain("steer"), "steer");
 			return { kind: "steered", turn_epoch: startTurn };
 		}
 		if (input.deliverAs === "steer" && this.isBusy()) {
 			if (input.expected_turn_id === undefined) return { kind: "turn_conflict", turn_epoch };
-			this.pending.set(id, "steer");
-			this.port.enqueue(message, "steer");
+			this.port.enqueue(retain("steer"), "steer");
 			return { kind: "steered", turn_epoch };
 		}
 		// Mid-turn follow-up, or input an idle session holds for its next turn in the mode it was sent as.
 		const mode = this.isBusy() ? "followUp" : input.deliverAs;
-		this.pending.set(id, mode);
-		this.port.enqueue(message, mode);
+		this.port.enqueue(retain(mode), mode);
 		return { kind: "queued", turn_epoch, ...this.position(id) };
 	}
 
@@ -305,6 +327,15 @@ export class ExternalAdmission {
 		const queue_position = index === -1 ? null : index + 1;
 		const hold = queue_position === null ? undefined : this.port.projectedHold?.(line.length);
 		return { queue_position, ...(hold && { hold }) };
+	}
+
+	/**
+	 * The delivery is in this runtime's live set (senpi#7479): admitted and not yet settled, or written. A delivery a
+	 * clear or an interrupt took out unwritten is not, and its sender may redeliver it.
+	 */
+	holdsDelivery(deliveryId: string): boolean {
+		this.releaseRestored();
+		return this.pending.has(deliveryId) || this.emitted.has(deliveryId);
 	}
 
 	list(): AdmittedDeliveries {

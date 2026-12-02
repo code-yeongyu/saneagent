@@ -15,8 +15,10 @@ import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import { compactTransportDisabled } from "./compact-transport-refusal.ts";
 import { RPC_ERROR_MISSING_SESSION_ID } from "./rpc-types.ts";
 import { answerListHands, answerSelectHand } from "./hand-selection-commands.ts";
-import { attachSession, reclaimSession, releaseAttachment } from "./session-attachment-commands.ts";
+import { reclaimSession, releaseAttachment } from "./session-attachment-commands.ts";
+import { answerAttachSession } from "./session-attach-wake.ts";
 import { attachmentGate } from "./session-attachment-gate.ts";
+import { answererGate, withoutAnswerKey } from "./prompt-answerer-gate.ts";
 import { runWithSessionAttribution } from "./session-attribution.ts";
 import { dispatchSessionBinding } from "./session-held.ts";
 import { findSession } from "./find-session.ts";
@@ -41,6 +43,7 @@ import {
 } from "./session-status-commands.ts";
 import { unloadSession } from "./session-unload.ts";
 import { setTelemetryConsent } from "./session-router-telemetry.ts";
+import { readExtensionState } from "./session-router-extension-read.ts";
 
 /**
  * Every routed command runs inside its session's attribution scope, so a stall the
@@ -62,8 +65,9 @@ function admitted(host: RouterContext, command: RpcCommand): Promise<RpcResponse
 	if ("sessionId" in command && command.sessionId !== undefined && host.registry.peek(command.sessionId)?.speculative)
 		return Promise.resolve(error(command.id, command.type, "unknown_session"));
 	if (command.type === "park_session") return parkSession(host, command);
-	const refusal = attachmentGate(host, command) ?? compactAdmissionGate(host, command);
+	const refusal = attachmentGate(host, command) ?? answererGate(host, command) ?? compactAdmissionGate(host, command);
 	if (refusal) return Promise.resolve(refusal);
+	command = withoutAnswerKey(command);
 	// RULING-111 (LEAK-B/C): the host-side pre-declaration belongs to the compact negotiation; with the flag off a
 	// session-scoped declaration reaches its session exactly as on main.
 	if (command.type === "set_client_info" && compactUpdatesEnabled()) {
@@ -147,19 +151,7 @@ async function dispatch(
 		return detachConnection(command, host.writer.currentConnection(), (id) => releaseConnection(host, id));
 	if (command.type === "open_session") return openWithBarrier(host, command);
 	if (command.type === "claim_session") return claimSession(host, command);
-	if (command.type === "attach_session") {
-		const reply = await attachSession(host, command);
-		if (
-			reply?.success === false &&
-			(reply.error === "unknown_session" || reply.error === "session_identity_mismatch")
-		)
-			try {
-				return await host.routes.attachByIdentity(command, reply);
-			} catch (cause) {
-				return error(command.id, command.type, code(cause));
-			}
-		return reply;
-	}
+	if (command.type === "attach_session") return answerAttachSession(host, command);
 	if (command.type === "release_attachment") return releaseAttachment(host, command);
 	if (command.type === "reclaim_session") return reclaimSession(host, command);
 	if (command.type === "find_session")
@@ -213,7 +205,8 @@ async function dispatch(
 								row.durableSessionId !== durableSessionId &&
 								(row.context?.parent_session_id === durableSessionId ||
 									row.context?.root_session_id === durableSessionId),
-						).length,
+						)
+						.map((row) => row.sessionId),
 				tearDown: (sessionId, sessionPath) => tearDownUnloaded(host, sessionId, sessionPath),
 			},
 			command,
@@ -267,6 +260,7 @@ async function dispatch(
 		return answerReleaseRecovery(host.writer.recoveryEvents, host.writer, command);
 	if (command.type === "get_recovery_page" || command.type === "release_recovery")
 		return compactTransportDisabled(command);
+	if (command.type === "read_extension_state") return readExtensionState(host, command);
 	if (!command.sessionId) return error(command.id, command.type, RPC_ERROR_MISSING_SESSION_ID);
 	const sessionId = command.sessionId;
 	if (host.writer.isSessionSealed(sessionId) && host.registry.peek(sessionId)?.state === "open")

@@ -9,6 +9,7 @@ import { pathIdentityResolverStatus } from "./path-identity-status.ts";
 import { hostGeneration, hostInstanceId, protocolIdentity } from "./protocol-identity.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import type { RouterContext } from "./session-router-context.ts";
+import { dormantRows } from "./session-router-dormant.ts";
 import { sessionMemory } from "./session-router-observation.ts";
 
 /**
@@ -41,11 +42,17 @@ export function answerProtocolInfo(
 				host.writer.currentConnection() !== undefined && host.compactAvailable(),
 			),
 			mode: "multi",
+			// The asking connection's own id, the value `raisedBy` and effect receipts name it by (senpi#5393).
+			...connectionIdentity(host.writer.currentConnection()),
 			...protocolIdentity(host.defaults.agentDir),
 			memory_pressure: host.memoryPressure,
 			path_identity_resolver: pathIdentityResolverStatus(sharedPathIdentityResolver()),
 		},
 	};
+}
+
+function connectionIdentity(connectionId: string | undefined): { connectionId?: string } {
+	return connectionId === undefined ? {} : { connectionId };
 }
 
 export function answerSubscriptionLimits(
@@ -77,6 +84,7 @@ export async function answerListSessions(
 			...(presence && row.durableSessionId !== undefined ? { presence: presence.view(row.durableSessionId) } : {}),
 		})),
 		...host.routes.rows().filter((r) => !rows.some((row) => row.sessionId === r.sessionId)),
+		...(await dormantRows(host)),
 	];
 	const sessions =
 		command.include_workers === true

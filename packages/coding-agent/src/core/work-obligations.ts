@@ -5,6 +5,7 @@ import type { SessionEntry } from "./session-manager.ts";
 import {
 	closedCustody,
 	type CustodyPayload,
+	custodyIsHeldExternal,
 	custodyIsOpen,
 	readWorkCustody,
 	type WorkCustodyRecord,
@@ -55,6 +56,8 @@ export class SessionWorkObligations implements WorkObligations {
 	private readonly openTickets = new Map<DeliveryTicketId, string>();
 	/** Tickets whose custody closed: all that admission and the ticket transitions read of a closed record. */
 	private readonly closedTickets: EntryIdSet;
+	/** Held external deliveries stay whole: their payload is owed to the sender until a resume takes it (senpi#7513). */
+	private readonly heldExternalRecords = new Map<string, WorkCustodyRecord>();
 	private readonly unpersisted = new Map<string, WorkCustodyRecord>();
 	private readonly delivering = new Set<DeliveryTicketId>();
 	/** Engine delivery custody a send opened in this process and has not queued yet (senpi#6810). */
@@ -81,8 +84,36 @@ export class SessionWorkObligations implements WorkObligations {
 		return this.active.reduce((sum, record) => sum + (record.activeCount ?? 1), 0);
 	}
 
+	get heldExternal(): readonly WorkCustodyRecord[] {
+		return [...this.heldExternalRecords.values()];
+	}
+
+	externalTicket(ticket: string): WorkCustodyRecord | undefined {
+		const id = this.openTickets.get(ticket);
+		const record = id === undefined ? undefined : this.openRecords.get(id);
+		return record?.external ? record : undefined;
+	}
+
 	get persisted(): boolean {
 		return this.unpersisted.size === 0;
+	}
+
+	/** A remote receipt transfers custody: unlike install(), a refused append cannot fall back to memory. */
+	admitExternal(key: string, payload: CustodyPayload, external: NonNullable<WorkCustodyRecord["external"]>): string {
+		// A transcript refusal can make an admission retryable before its original queued ticket is consumed.
+		const ticketId =
+			this.active.find((record) => record.external && record.key === key)?.ticketId ?? crypto.randomUUID();
+		const record: WorkCustodyRecord = {
+			id: ticketId,
+			ticketId,
+			key,
+			kind: "background",
+			state: "queued",
+			payload,
+			external,
+		};
+		this.install(record, true);
+		return ticketId;
 	}
 
 	open(key: string, kind: ObligationKind, detail?: string): ObligationToken {
@@ -261,14 +292,14 @@ export class SessionWorkObligations implements WorkObligations {
 		if (ended.length > 0) this.store.changed();
 	}
 
-	private install(record: WorkCustodyRecord): void {
+	private install(record: WorkCustodyRecord, requirePersistence = false): void {
 		// The journal and the session's event stream get the record as written; only memory drops a closed record's
 		// payload (senpi#7603), so the session file a reader or a replay sees is unchanged.
 		try {
 			this.store.append(record);
 			this.unpersisted.delete(record.id);
 		} catch (error) {
-			if (!(error instanceof Error)) throw error;
+			if (requirePersistence || !(error instanceof Error)) throw error;
 			this.unpersisted.set(record.id, record);
 		}
 		this.keep(custodyIsOpen(record) ? record : closedCustody(record));
@@ -276,6 +307,8 @@ export class SessionWorkObligations implements WorkObligations {
 
 	/** Open custody stays whole; of a closed record only its ticket stays, and one without a ticket leaves. */
 	private keep(record: WorkCustodyRecord): void {
+		if (custodyIsHeldExternal(record)) this.heldExternalRecords.set(record.id, record);
+		else this.heldExternalRecords.delete(record.id);
 		if (custodyIsOpen(record)) {
 			this.openRecords.set(record.id, record);
 			if (record.ticketId !== undefined) {
@@ -324,7 +357,11 @@ export class SessionWorkObligations implements WorkObligations {
 		noticeId?: string,
 	): void {
 		this.sending.delete(record.id);
-		this.install({ ...record, state, ...(noticeId === undefined ? {} : { noticeId }) });
+		// A typed handback cannot leave a queued record on disk for the next owner to replay.
+		this.install(
+			{ ...record, state, ...(noticeId === undefined ? {} : { noticeId }) },
+			state === "cancelled" && record.external !== undefined,
+		);
 		this.store.changed();
 	}
 

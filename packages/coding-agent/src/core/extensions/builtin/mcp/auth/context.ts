@@ -61,6 +61,7 @@ export function resolveServerAuth(deps: ServerAuthDeps): ServerAuthPlan {
 		clientMetadataUrl: deps.config.oauth?.clientMetadataUrl,
 		authServerMetadataUrl: deps.config.oauth?.authServerMetadataUrl,
 		clientRegistration: deps.config.oauth?.clientRegistration,
+		clientName: deps.config.oauth?.clientName,
 		logger: deps.logger,
 		onRedirect: deps.onRedirect,
 	});

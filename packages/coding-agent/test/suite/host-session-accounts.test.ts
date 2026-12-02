@@ -150,6 +150,30 @@ describe("host session accounts, logout and remove-account", () => {
 		expect(after).not.toContainEqual(expect.objectContaining({ provider: "groq" }));
 	});
 
+	it("names the account that takes over after removing the pinned one, then none after the last", async () => {
+		const pool = {
+			openai: {
+				type: "api_key",
+				key: "sk-pool-a",
+				accounts: [
+					{ name: "a", key: "sk-pool-a", source: "login" },
+					{ name: "b", key: "sk-pool-b", source: "login" },
+					{ name: "c", key: "sk-pool-c", source: "login" },
+				],
+				pinned: "a",
+				order: ["c", "b"],
+			},
+		};
+		const { target, ref } = await rig(false, {}, (dir) =>
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(pool), { mode: 0o600 }),
+		);
+		const remove = (name: string) =>
+			runHostSessionRequest({ action: "remove-account", target, ref, provider: "openai", name });
+		expect(await remove("a")).toMatchObject({ exitCode: 0, payload: { name: "a", next: { name: "c" } } });
+		expect(await remove("c")).toMatchObject({ exitCode: 0, payload: { name: "c", next: { name: "b" } } });
+		expect(await remove("b")).toMatchObject({ exitCode: 0, payload: { name: "b", next: null } });
+	});
+
 	it.each([
 		{ action: "accounts" as const },
 		{ action: "logout" as const, provider: "openai" },

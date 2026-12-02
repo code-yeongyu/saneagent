@@ -10,6 +10,8 @@ it("a direct queued admission's replay reports its current index rather than the
 		heldBy: () => [],
 		cappedBy: () => undefined,
 		heldPeerDeliveries: () => [],
+		retain: (message) => `ticket-${message.details.delivery_id}`,
+		owns: () => true,
 		enqueue: () => {},
 		start: async () => {},
 	});
@@ -27,6 +29,8 @@ it("held deliveries keep their places across a restart, and a new one is held be
 		heldBy: () => ["session_hold"],
 		cappedBy: () => undefined,
 		heldPeerDeliveries: () => ["a", "b"],
+		retain: (message) => `ticket-${message.details.delivery_id}`,
+		owns: () => true,
 		enqueue: () => {},
 		start: async () => {},
 		projectedHold: (depth) => ({ kind: "session_hold", key: "session_hold", queueDepth: depth }),
@@ -46,7 +50,8 @@ it("answers a pending id's own position, including on replay, without exposing p
 		const manager = SessionManager.create(host.cwd, host.scratch);
 		manager.appendMessage({ role: "user", content: "seed", timestamp: 1 });
 		manager.appendMessage(fauxAssistantMessage("seeded"));
-		manager.appendCustomMessageEntry("session_control_delivery", "already written", true, {
+		// The resend below carries the same message: a different one under a written id is `id_conflict` (senpi#7479).
+		manager.appendCustomMessageEntry("session_control_delivery", "0", true, {
 			delivery_id: "rpc:local/peer-0",
 			source: "session_control",
 			deliverAs: "followUp",

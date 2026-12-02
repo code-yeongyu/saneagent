@@ -24,7 +24,9 @@ catalog costs almost nothing until the model actually needs it.
 
 2. Start senpi. Run `/mcp` for the interactive server manager, `/mcp status` for a one-line
    summary, `/mcp add <name> <command...>` to add servers interactively.
-3. Servers needing OAuth: `/mcp auth <name>` (see [Auth](#auth)).
+3. Servers needing OAuth: `/mcp auth <name>` or `/mcp login <name>` (see [Auth](#auth)).
+   From a shell, `senpi mcp add`, `list`, `login` and the rest work without a session
+   (see [Shell commands](#shell-commands)).
 4. Use it: small catalogs register directly; big ones surface through
    `tool_search` (see [Exposure tiers](#exposure-tiers)).
 
@@ -51,6 +53,32 @@ Top-level shape: `{ "settings": { ... }, "mcpServers": { "<name>": { ... } } }`.
 
 ### `type`
 `"stdio" | "http"`. Default: inferred — `http` when `url` is set, else `stdio`.
+`"streamable-http"` is accepted as another name for `"http"`.
+
+### `description`
+What the server offers, in a sentence. Shown in `/mcp` status.
+`"sse"` (the deprecated HTTP+SSE transport) is accepted in the file but not
+supported: the entry is listed as `invalid` in `/mcp` with the reason, never
+connects, and adds one startup diagnostic, while every other entry in the file
+loads. Most such servers also serve Streamable HTTP, usually on the same host at
+path `/mcp`; set `type: "http"` with that `url`.
+
+### `protocol`
+`"auto" | "legacy" | "2026-07-28"`. Default `"auto"`: senpi first sends
+`server/discover` and uses the 2026-07-28 revision when the server answers it,
+else the `initialize` handshake. A stdio server that stays silent on the probe
+gets `initialize` on the same process; if it then does not answer within
+5 seconds (or half the remaining `connectTimeoutMs`), it is restarted once and
+initialized without a probe. The detected revision is remembered for the
+connection (reconnects skip the probe for a legacy server) and probed again when
+the server stops matching it; it is not saved to disk. `"legacy"` never sends
+`server/discover` and starts with `initialize`, which is the order pi's `auto`
+uses; pick it for a server that breaks on an unknown first request.
+`"2026-07-28"` speaks only the modern revision: a server that does not complete
+discovery is a connect error naming this setting, and no `initialize` is sent.
+
+Servers see the client as the application name, title and package version
+(`clientInfo`) on `initialize` and on every 2026-07-28 request.
 
 ### `url`
 HTTP(S) endpoint for `type:"http"` servers (Streamable HTTP with SSE fallback).
@@ -95,7 +123,9 @@ OAuth tuning:
   It is always used when set; senpi never registers another client.
 - `clientSecret`: that client's secret, for servers that issue one. Requires
   `clientId`. Use a [reference object](#reference-objects) (`{"$env": "NAME"}`
-  or `{"$file": "path"}`); a literal string loads with a warning. The secret is
+  or `{"$file": "path"}`) or a `${VAR}` string. A literal string loads with a
+  warning in your global config; in a project or imported `.mcp.json` the entry
+  is `invalid` (listed in `/mcp` with the reason, never connected). The secret is
   sent with `client_secret_basic` when the authorization server lists it (or
   lists no methods), else `client_secret_post`, for the code exchange, refresh
   and `client_credentials`. It is never written to the token store or logs.
@@ -107,15 +137,19 @@ OAuth tuning:
   else dynamic registration), `"cimd"` (metadata document only; a server
   without support is an error) or `"dcr"` (dynamic registration only). A
   server that supports neither needs `clientId`.
+- `clientName`: the `client_name` sent when senpi registers a client
+  dynamically (default: the application name), for servers that accept only
+  known client names.
 - `callbackUrl`: the redirect URI the loopback listener serves, for clients
   registered with a fixed one. It must be `http` on `localhost`, `127.0.0.1`
   or `[::1]`, with any path; without a port the listener uses `callbackPort`
-  or a free port.
+  or a free port. Any other value makes the entry `invalid` when the config
+  loads.
 - `callbackPort`: fixed listener port (default: a free port).
 - `authServerMetadataUrl`: the authorization server metadata document to use
   instead of discovery, for servers whose protected-resource or well-known
   metadata is missing or broken. It must be `https`, or `http` on a loopback
-  host; the document is trusted as configured, its `issuer` must be `https`
+  host; any other value makes the entry `invalid` when the config loads. The document is trusted as configured, its `issuer` must be `https`
   (or loopback) and it must still list `S256`. Changing it requires a new
   sign-in.
 - `scopes`, `flow` (`"code"` default, or `"client_credentials"` for headless
@@ -135,7 +169,10 @@ Minutes of zero in-flight calls before a connected server is shut down (its
 tools stay registered; the next call reconnects transparently). Default `10`.
 
 ### `requestTimeoutMs`
-Per-request timeout. Default `30000`.
+Per-request timeout. Default `60000`. For tool calls, each progress notification
+the server sends restarts this timeout, and a call ends after at most ten times
+this value in total (600 seconds by default) even while it keeps reporting
+progress. Resource reads and prompt requests use the plain timeout.
 
 ### `SENPI_MCP_TASK_TIMEOUT_MS` (environment setting)
 Maximum task lifetime in milliseconds, separate from `requestTimeoutMs`.
@@ -322,6 +359,73 @@ A name collision resolves as follows: trusted user config (including an
 declaration replaces an untrusted placeholder and records a diagnostic.
 Extension-declared servers use bare names (no prefix).
 
+A project (or imported) entry with a `command`, `url` or `type` replaces the
+global entry of the same name. An entry with none of them overrides the global
+server instead and may set only `enabled`, `exposure`, `directTools`,
+`includeTools` and `excludeTools`; everything else, credentials included, stays
+as the global entry defines it. For example, this switches a global server on
+in one project:
+
+```json
+{ "mcpServers": { "internal-tools": { "enabled": true } } }
+```
+
+An override that sets any other field, or names a server no other file defines,
+is ignored with a diagnostic.
+
+### Invalid entries and unknown fields
+
+Each server entry is checked on its own. An entry with a known field of the
+wrong type, a missing `command`/`url`, or an `env`/`headers` value starting
+with `!` is marked `invalid`: it never connects, `/mcp` and `senpi mcp list`
+show why, and the other servers load. Unknown fields (keys other MCP clients
+use, such as `autoApprove`) are ignored with a diagnostic, and so are unknown
+or invalid `settings` values, which fall back to their defaults. Only a file
+that is not JSON, or whose top level, `settings` or `mcpServers` is not an
+object, fails as a whole. Diagnostics name the field and the reason, never the
+value.
+
+senpi never runs a command from config. A whole `env` or `headers` value that
+starts with `!` (which pi would run, for example
+`"Authorization": "!echo Bearer $(gh auth token)"`) makes that entry invalid;
+use `${VAR}` or a [reference object](#reference-objects) instead. Everywhere
+else `!` and `$(` are plain characters: an argument `"echo $(date)"` is passed
+as written.
+
+### Using a pi `mcp.json`
+
+pi's server keys are read and mapped to senpi's fields when the config loads.
+senpi's own names are what `/mcp add` and `senpi mcp add` write.
+
+| pi key | senpi result |
+|---|---|
+| `timeout` (seconds) | `requestTimeoutMs = timeout * 1000`; ignored with a diagnostic when `requestTimeoutMs` is also set |
+| `description` | `description` |
+| `protocol: "auto" \| "2026-07-28"` | `protocol` |
+| `type: "streamable-http"` | `type: "http"` |
+| `oauth.scope` (space-separated) | `oauth.scopes`; when both are set, `scopes` wins with a diagnostic |
+| `oauth.clientSecret`, `callbackUrl`, `authServerMetadataUrl`, `clientRegistration`, `clientName` | the same `oauth` fields |
+| `exposure: "deferred"` | `exposure: "search"` |
+| `exposure: "codemode"` or `"hidden"`, `toolExposure`, `auth: { provider }` | no equivalent: ignored with a diagnostic (default exposure; no provider-token sign-in) |
+
+### Defaults and how they differ from pi
+
+| Default | senpi | pi | Change it with |
+|---|---|---|---|
+| Request timeout | `requestTimeoutMs` default (see above) | 60 s, reset by progress | `requestTimeoutMs` |
+| Startup | lazy: tools come from a 7-day catalog cache, a 250 ms startup race, connect on first use | every server connects in the background; the first prompt waits up to 10 s for direct tools | `lifecycle: "eager"`, `startupTimeoutMs` |
+| Idle shutdown | 10 minutes without calls | none | `idleTimeoutMin`, `lifecycle: "keep-alive"` |
+| Connect timeout | 15 s | not configurable | `connectTimeoutMs` |
+| Output cap | 50 KB / 2,000 lines, the rest in a spill file | 20 KB, middle truncated | `settings.outputGuard` |
+
+### Tools added while a session runs
+
+When a server announces a changed tool list, removed tools are dropped and a
+late call to one fails cleanly. Added tools are registered inactive: they
+become callable through `tool_search`, by listing them in `directTools`, or at
+the next session start. This keeps a server from putting new tools in front of
+the model mid-session without a step from you.
+
 ## Skill-carried MCP servers
 
 A skill can bundle the MCP servers it needs, so the workflow and its tools
@@ -394,8 +498,8 @@ the same line senpi draws for `mcp.json` files:
 - **Skills you own** (your user skills directory, packages you installed, and
   the skills of a project you trusted): stdio `command`, `args`, `env` and
   `cwd` expand exactly like your own `mcp.json`, including `${VAR:-default}`
-  and the refusal of command substitution (a server asking for `$(...)` or a
-  leading `!` is skipped with a warning).
+  and the refusal of command values (a server whose `env` or `headers` value
+  starts with `!` is skipped with a warning).
 - **Skills of an untrusted project, without a grant**: nothing expands. The placeholder stays
   literal and senpi warns once, naming the skill and the variable; trust the
   project or declare the server in your own `mcp.json` to expand it. A cloned
@@ -494,6 +598,14 @@ schema validation and compatibility conversion.
 
 - `mcp_list_resources` / `mcp_read_resource` register automatically when a
   connected server lists resources.
+- `mcp_list_resource_templates` registers when a connected server lists
+  resource templates. It shows each template's `uriTemplate` (for example
+  `file:///{path}`); fill in the variables and read the URI with
+  `mcp_read_resource`.
+- pi's resource tools map to these names: `list_mcp_resources` is
+  `mcp_list_resources`, `list_mcp_resource_templates` is
+  `mcp_list_resource_templates`, and `read_mcp_resource` is `mcp_read_resource`.
+  senpi registers no aliases, so allow-lists written for pi need the senpi names.
 - Mention `@mcp:<server>/<uri>` in your prompt to inline a resource's content
   into the message; unknown or failing mentions are left untouched with a
   notice.
@@ -572,7 +684,8 @@ schema validation and compatibility conversion.
 ## Auth
 
 - **Bearer**: set `bearerTokenEnv` (recommended) or an `Authorization` header.
-- **OAuth (interactive)**: `/mcp auth <name>` opens the browser for the
+- **OAuth (interactive)**: `/mcp auth <name>` (or `/mcp login <name>`, the
+  same command) opens the browser for the
   authorization-code + PKCE flow after the loopback callback is ready. The
   complete authorization URL stays in the transcript if the browser cannot
   open, so you can open it manually. Tokens persist under `<agentDir>` with
@@ -612,6 +725,36 @@ schema validation and compatibility conversion.
   retries on next use; tokens are discarded only when the server names another
   authorization server.
 - `/mcp logout <name>` clears stored tokens.
+- From a shell, `senpi mcp login <name>` runs the same flow without a session:
+  it prints the authorization URL, opens the browser and waits for the
+  callback (`--timeout <seconds>`, default 300).
+- Sign-ins are stored per server, in
+  `<agentDir>/mcp-auth/<hash of the server name and URL>/tokens.json` (directory
+  `0700`, file `0600`, one cross-process lock per server). They are not shared
+  with pi: each client registers its own OAuth client, and a refresh token
+  belongs to the client that obtained it. Sign in once in each.
+
+## Shell commands
+
+`senpi mcp` manages servers without starting a session. It does not load
+extensions.
+
+| Command | What it does | Exit code |
+|---|---|---|
+| `senpi mcp add <name> [options] -- <command> [args...]` | Adds a stdio server to `<agentDir>/mcp.json` (`-l`/`--local`: `.senpi/mcp.json`). Options: `--env KEY=VALUE` (repeatable), `--cwd <dir>`. | 0 written; 1 usage error, invalid entry, or the name already exists |
+| `senpi mcp add <name> [options] --url <url>` | Adds an HTTP server. Options: `--header KEY=VALUE` (repeatable), `--bearer-token-env-var <NAME>`, `--oauth-client-id <id>`, `--oauth-client-secret-env <NAME>`, `--oauth-callback-port <port>`, `--oauth-client-name <name>`, `--oauth-client-registration <auto\|dcr\|cimd>`. | same |
+| `senpi mcp remove <name> [-l]` | Removes the entry. | 0 removed; 1 not found |
+| `senpi mcp list [--json]` | Connects every enabled server and prints its state, tools and errors. `--json` prints `{ "servers": [{ name, source, enabled, state, transport, tools, error? }], "errors": [...] }`. A project config is read only for a project you trusted. | 1 when an entry is invalid or an enabled server did not connect |
+| `senpi mcp login <name> [-l] [--timeout <seconds>]` | Signs in (see [Auth](#auth)). | 0 signed in; 1 timeout, refusal or not an OAuth server |
+| `senpi mcp logout <name> [-l]` | Clears the stored sign-in. | 0; 1 unknown server |
+
+Both `add` forms also take `--exposure <auto|direct|search|proxy>` and
+`--description <text>`. Every entry is checked before anything is written; other
+entries and unknown keys in the file are kept. `--` ends option parsing, so a
+server command's own flags pass through. There is no option that takes a
+client secret on the command line, which would leave it in shell history and
+in the file: `--oauth-client-secret-env <NAME>` writes
+`"clientSecret": { "$env": "NAME" }` instead.
 
 ## Troubleshooting
 
@@ -625,6 +768,30 @@ schema validation and compatibility conversion.
 | `s256_unsupported` | the authorization server's metadata does not list `S256` in `code_challenge_methods_supported`. senpi refuses to authorize without PKCE, as the MCP spec requires (stricter than pi) | fix the server metadata |
 | `issuer mismatch` (listed vs document) | the `issuer` in the authorization server's metadata is not character-for-character the URL the MCP server lists, a single trailing slash included; the MCP spec requires them to be identical | fix the server's protected-resource metadata or its `issuer` |
 | slow first call | lazy server cold boot (tools attach in the background) | raise `startupTimeoutMs`, or use `lifecycle:"eager"` / `"keep-alive"` |
+
+### How connections ride out failures
+
+- **Transient HTTP failures.** A request that fails before the server could
+  have run it (connection refused, DNS failure, HTTP 408, 429 or 503) is sent
+  up to twice more, after about 0.25 s and 1 s, or after the server's
+  `Retry-After` when that is 10 seconds or less. Listing, reading and other
+  read-only requests are also retried after HTTP 500, 502, 504 or a dropped
+  connection. A tool call is never sent a second time once it may have reached
+  the server, and neither is a tool call that timed out.
+- **Notification stream.** On HTTP servers that keep a notification stream
+  open, senpi reopens it up to five times with growing pauses. If it still
+  cannot, the server shows as `degraded` and the automatic reconnect opens a
+  fresh connection.
+- **Busy servers.** Before a tool call on a connection that has been quiet for
+  30 seconds, senpi checks that the server answers. It skips that check while
+  another request is running on the connection, and a server that does not
+  answer it in 2 seconds still gets the call; only a closed connection makes
+  senpi reconnect.
+- **Stopping stdio servers.** When senpi disconnects a stdio server (reload,
+  reconnect, idle shutdown), it closes the server's input and gives it 2
+  seconds to exit, then sends SIGTERM to the server and its child processes,
+  and SIGKILL 2 seconds later. On Windows the whole process tree is ended with
+  `taskkill`. When senpi itself quits, these waits are 0.1 and 0.4 seconds.
 
 ## Security notes
 

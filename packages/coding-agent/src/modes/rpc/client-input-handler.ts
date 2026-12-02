@@ -233,7 +233,12 @@ export async function handleClientInput(
 						...(error.currentTurnId === undefined ? {} : { errorData: { currentTurnId: error.currentTurnId } }),
 					}
 				: {}),
-			...(error instanceof AccountUsageLimitError ? { errorCode: error.code } : {}),
+			...(error instanceof AccountUsageLimitError
+				? {
+						errorCode: error.code,
+						...(error.resetsAt === undefined ? {} : { errorData: { resetsAt: error.resetsAt } }),
+					}
+				: {}),
 			...(error instanceof ChainRefusedError
 				? { errorCode: error.refusal.errorCode, errorData: error.refusal.errorData }
 				: {}),
