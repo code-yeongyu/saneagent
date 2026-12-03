@@ -961,6 +961,14 @@ class KernelToolRunner:
             self._reply_error(invocation, "kernel_tool_cancelled", str(exc), output)
         except KernelToolError as exc:
             self._reply_error(invocation, exc.code, str(exc), output, exc.details)
+        except ParallelError as exc:
+            # A parallel() worker's host denial keeps its code; the message still lists every outcome.
+            cause = exc.__cause__
+            if isinstance(cause, KernelToolError):
+                self._reply_error(invocation, cause.code, str(exc), output, cause.details)
+            else:
+                self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
+                                  stack=bridge_error(exc)["stack"])
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — the invocation boundary serializes the tool's own failure.
             self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
                               stack=bridge_error(exc)["stack"])
