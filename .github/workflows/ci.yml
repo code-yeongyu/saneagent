@@ -1881,6 +1881,13 @@ jobs:
           test/suite/regressions/3054-process-exit-compiler.test.ts
           test/suite/regressions/3054-legacy-drain-deadline.test.ts
 
+      # A host launched with a launchd-style PATH reaches /usr/sbin and /sbin; its darwin case runs only here (senpi#8027).
+      - name: Host system PATH regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/coding-agent
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/8027-host-system-path.test.ts
+
       - name: Check OS temp after tests
         if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'
         shell: bash
