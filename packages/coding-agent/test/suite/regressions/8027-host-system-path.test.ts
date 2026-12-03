@@ -115,13 +115,16 @@ function startHost(launchPath: string) {
 	hosts.push(host);
 	const records: WireRecord[] = [];
 	const waiters: Array<{ match: (record: WireRecord) => boolean; done: (record: WireRecord) => void }> = [];
+	// senpi#8045: every chunk carries its offset from spawn, so a timeout shows which startup phase spent the wait.
+	const spawnedAt = performance.now();
 	let transcript = "";
+	const stamp = (stream: string, chunk: Buffer) => {
+		transcript += `[+${Math.round(performance.now() - spawnedAt)}ms ${stream}] ${String(chunk)}`;
+	};
 	let buffer = "";
-	host.stderr.on("data", (chunk: Buffer) => {
-		transcript += String(chunk);
-	});
+	host.stderr.on("data", (chunk: Buffer) => stamp("stderr", chunk));
 	host.stdout.on("data", (chunk: Buffer) => {
-		transcript += String(chunk);
+		stamp("stdout", chunk);
 		buffer += String(chunk);
 		for (let newline = buffer.indexOf("\n"); newline !== -1; newline = buffer.indexOf("\n")) {
 			const line = buffer.slice(0, newline).trim();
@@ -153,6 +156,7 @@ function startHost(launchPath: string) {
 	let serial = 0;
 	const send = async (command: WireRecord): Promise<WireRecord> => {
 		const id = `8027-${++serial}`;
+		transcript += `[+${Math.round(performance.now() - spawnedAt)}ms sent] ${String(command.type)} ${id}\n`;
 		host.stdin.write(`${JSON.stringify({ ...command, id })}\n`);
 		const answer = await next((record) => record.type === "response" && record.id === id, `answer to ${id}`);
 		expect(answer, transcript).toMatchObject({ success: true });
