@@ -75,6 +75,7 @@ import {
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
 import { logListenerLoss } from "./host-listener-log.ts";
 import { formatSocketAddress, listen, resolveSocketPath } from "./host-socket-bind.ts";
+import { closeRouteForHandoff } from "./route-handoff-close.ts";
 import { socketSink } from "./socket-sink.ts";
 import type { SocketClosingCode } from "./socket-closing.ts";
 import { ensureSocketSecret, SOCKET_SECRET_FILE_ENV, socketSecretPath } from "./socket-transport.ts";
@@ -648,8 +649,19 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			});
 		};
 		// An announced close half-closes so `socket_closing` is flushed first (SOCKET_CUT_GRACE_MS bounds it).
+		// A successor's route is closed the ordered way whatever ends it (handoff or the shutdown after the drain), and
+		// once: a shutdown that meets a handoff close still settling waits for it instead of cutting it (senpi#8043).
+		let routeClose: Promise<void> | undefined;
 		const close = (code: SocketClosingCode) =>
-			writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
+			routed
+				? (routeClose ??= closeRouteForHandoff({
+						stopReading: detachReader,
+						answered: () => replies.settled(),
+						flush: () => writer.flushConnection(id),
+						writeRaw: (chunk) => sink.writeRaw(chunk),
+						halfClose: () => sink.close?.(),
+					}))
+				: writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
 		connections.set(id, { id, sink, socket, detach, close });
 		socket.once("close", detach);
 		socket.once("error", () => detach());
