@@ -73,22 +73,36 @@ const PROBE_CELL = [
 
 /** A file-backed extension: the session's model is a faux one whose first answer runs PROBE_CELL. */
 function probeExtension(): string {
-	const ai = JSON.stringify(join(repoDir, "packages", "ai", "src", "index.ts"));
-	const codemode = JSON.stringify(join(repoDir, "packages", "senpi-codemode", "src", "index.ts"));
+	const ai = JSON.stringify(join(repoDir, "packages", "ai", "dist", "index.js"));
 	const call = JSON.stringify({ language: "js", code: PROBE_CELL, summary: "PATH probe" });
 	return [
+		`import "../8027-phase-marker.mjs";`,
 		`import { fauxAssistantMessage, fauxProvider, fauxToolCall } from ${ai};`,
-		`import senpiCodemode from ${codemode};`,
 		`const faux = fauxProvider({ models: [{ id: "faux-1", reasoning: false, contextWindow: 128000 }] });`,
 		`faux.setResponses([fauxAssistantMessage(fauxToolCall("eval", ${call}), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);`,
-		"export default function pathProbe(pi) { pi.registerProvider(faux.provider); senpiCodemode(pi); }",
+		// senpi#8045: phase markers the test stamps with their offset from spawn.
+		'const phase = (name) => process.stderr.write("8027-phase " + name + "\\n");',
+		'phase("extension-module-evaluated");',
+		"export default function pathProbe(pi) {",
+		'\tphase("extension-factory-start");',
+		"\tpi.registerProvider(faux.provider);",
+		'\tpi.on("session_start", () => phase("session-start"));',
+		"}",
 	].join("\n");
 }
 
 const hosts: ChildProcessWithoutNullStreams[] = [];
 const scratches: string[] = [];
-afterEach(() => {
-	for (const host of hosts.splice(0)) host.kill("SIGKILL");
+afterEach(async () => {
+	// A killed host can still be writing its scratch dir until it exits; removing it before then raced (ENOTEMPTY).
+	await Promise.all(
+		hosts.splice(0).map((host) => {
+			if (host.exitCode !== null || host.signalCode !== null) return Promise.resolve();
+			const exited = new Promise<void>((resolve) => host.once("exit", () => resolve()));
+			host.kill("SIGKILL");
+			return exited;
+		}),
+	);
 	for (const scratch of scratches.splice(0)) rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -100,8 +114,12 @@ function startHost(launchPath: string) {
 	mkdirSync(join(agentDir, "extensions"), { recursive: true });
 	mkdirSync(cwd);
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }));
+	writeFileSync(
+		join(agentDir, "8027-phase-marker.mjs"),
+		'process.stderr.write("8027-phase import-graph-linked\\n");\n',
+	);
 	writeFileSync(join(agentDir, "extensions", "path-probe.ts"), probeExtension());
-	const host = spawn(process.execPath, [join(packageDir, "src", "cli.ts"), "--mode", "rpc", "--multi-session"], {
+	const host = spawn(process.execPath, [join(packageDir, "dist", "cli.js"), "--mode", "rpc", "--multi-session"], {
 		cwd,
 		env: {
 			...hostSpawnEnv(),
@@ -115,13 +133,21 @@ function startHost(launchPath: string) {
 	hosts.push(host);
 	const records: WireRecord[] = [];
 	const waiters: Array<{ match: (record: WireRecord) => boolean; done: (record: WireRecord) => void }> = [];
+	// senpi#8045: every chunk carries its offset from spawn, so a timeout shows which startup phase spent the wait.
+	const spawnedAt = performance.now();
 	let transcript = "";
+	const phases: string[] = [];
+	const seenTypes = new Set<string>();
+	const stamp = (stream: string, chunk: Buffer) => {
+		const at = Math.round(performance.now() - spawnedAt);
+		transcript += `[+${at}ms ${stream}] ${String(chunk)}`;
+		if (phases.length === 0) phases.push(`first-output=+${at}ms`);
+		for (const match of String(chunk).matchAll(/8027-phase (\S+)/g)) phases.push(`${match[1]}=+${at}ms`);
+	};
 	let buffer = "";
-	host.stderr.on("data", (chunk: Buffer) => {
-		transcript += String(chunk);
-	});
+	host.stderr.on("data", (chunk: Buffer) => stamp("stderr", chunk));
 	host.stdout.on("data", (chunk: Buffer) => {
-		transcript += String(chunk);
+		stamp("stdout", chunk);
 		buffer += String(chunk);
 		for (let newline = buffer.indexOf("\n"); newline !== -1; newline = buffer.indexOf("\n")) {
 			const line = buffer.slice(0, newline).trim();
@@ -129,6 +155,10 @@ function startHost(launchPath: string) {
 			if (!line.startsWith("{")) continue;
 			const record = JSON.parse(line) as WireRecord;
 			records.push(record);
+			if (typeof record.type === "string" && !seenTypes.has(record.type)) {
+				seenTypes.add(record.type);
+				phases.push(`${record.type}=+${Math.round(performance.now() - spawnedAt)}ms`);
+			}
 			for (const waiter of waiters.filter((candidate) => candidate.match(record))) {
 				waiters.splice(waiters.indexOf(waiter), 1);
 				waiter.done(record);
@@ -153,8 +183,14 @@ function startHost(launchPath: string) {
 	let serial = 0;
 	const send = async (command: WireRecord): Promise<WireRecord> => {
 		const id = `8027-${++serial}`;
+		const sentAt = Math.round(performance.now() - spawnedAt);
+		transcript += `[+${sentAt}ms sent] ${String(command.type)} ${id}\n`;
 		host.stdin.write(`${JSON.stringify({ ...command, id })}\n`);
 		const answer = await next((record) => record.type === "response" && record.id === id, `answer to ${id}`);
+		// senpi#8045: printed on success too, so a passing run shows how close each answer came to WAIT_MS.
+		process.stderr.write(
+			`8027-timing ${String(command.type)} sent=+${sentAt}ms answered=+${Math.round(performance.now() - spawnedAt)}ms phases: ${phases.join(" ")}\n`,
+		);
 		expect(answer, transcript).toMatchObject({ success: true });
 		return answer;
 	};
@@ -164,6 +200,8 @@ function startHost(launchPath: string) {
 /** The probe cell's output, read from the eval tool's result as the session reported it. */
 async function probe(launchPath: string) {
 	const host = startHost(launchPath);
+	// senpi#8045: answered by the host before any session or extension exists, so its offset is host startup alone.
+	await host.send({ type: "get_protocol_info" });
 	const opened = await host.send({ type: "open_session" });
 	const sessionId = (opened.data as { sessionId: string }).sessionId;
 	await host.send({ type: "prompt", sessionId, message: "Probe PATH." });
