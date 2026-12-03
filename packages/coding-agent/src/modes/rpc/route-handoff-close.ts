@@ -22,11 +22,9 @@ export interface RouteHandoffConnection {
 	readonly halfClose: () => void;
 }
 
-export const ROUTE_HANDOFF_CLOSING: RpcSocketClosingEvent = {
-	type: "socket_closing",
-	code: "host_handoff",
-	retryable: SOCKET_CLOSING_CODES.host_handoff.retryable,
-};
+export function routeHandoffClosing(): RpcSocketClosingEvent {
+	return { type: "socket_closing", code: "host_handoff", retryable: SOCKET_CLOSING_CODES.host_handoff.retryable };
+}
 
 export async function closeRouteForHandoff(
 	connection: RouteHandoffConnection,
@@ -42,7 +40,7 @@ export async function closeRouteForHandoff(
 		// A request that outlives the grace stays unanswered; the successor then reads the close as an abrupt one.
 		const settled = await Promise.race([connection.answered().then(() => true), deadline.then(() => false)]);
 		await connection.flush();
-		if (settled) connection.writeRaw(serializeJsonLine(ROUTE_HANDOFF_CLOSING));
+		if (settled) connection.writeRaw(serializeJsonLine(routeHandoffClosing()));
 	} finally {
 		clearTimeout(timer);
 		connection.halfClose();

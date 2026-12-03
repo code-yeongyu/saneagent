@@ -9,7 +9,7 @@ import type { Duplex } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { reservationFile } from "../../../src/modes/rpc/host-reservations.ts";
 import { serializeJsonLine } from "../../../src/modes/rpc/jsonl.ts";
-import { closeRouteForHandoff, ROUTE_HANDOFF_CLOSING } from "../../../src/modes/rpc/route-handoff-close.ts";
+import { closeRouteForHandoff, routeHandoffClosing } from "../../../src/modes/rpc/route-handoff-close.ts";
 import {
 	answer,
 	type Cleanups,
@@ -50,7 +50,7 @@ it("stops reading before it answers, and writes socket_closing only after every 
 		"stop",
 		"await-answers",
 		"flush",
-		`write ${JSON.stringify(ROUTE_HANDOFF_CLOSING)}`,
+		`write ${JSON.stringify(routeHandoffClosing())}`,
 		"half-close",
 	]);
 });
@@ -84,7 +84,7 @@ function parksAtPrompt(claim: string, shape: ParkShape): PredecessorHandlers {
 		prompt: (stream: Duplex, request: WireRecord) => {
 			if (shape === "after answering it") answer(stream, request, {});
 			rmSync(claim, { force: true });
-			stream.write(serializeJsonLine(ROUTE_HANDOFF_CLOSING));
+			stream.write(serializeJsonLine(routeHandoffClosing()));
 			stream.end();
 		},
 	};
