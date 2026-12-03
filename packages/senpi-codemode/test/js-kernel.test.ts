@@ -523,27 +523,56 @@ return await parallel([0, 1, 2, 3].map((index) => async () => await work(index))
 		}
 	});
 
-	it("propagates the lowest-index parallel error after every worker settles", async () => {
+	// senpi#8026: every thunk settles; one error lists each outcome in input order and keeps the settled results.
+	it("reports every parallel outcome in input order after every worker settles", async () => {
 		await withKernel(async (kernel) => {
-			// Given: a lower-index thunk blocked on a bridge reply and a higher-index failure.
+			// Given: a slow failing thunk blocked on a bridge reply, a finished one, and a fast failure.
 			const run = kernel.run({
 				cellId: "parallel-error",
 				code: `return await parallel([
   async () => { await tool.gate({}); throw new Error("idx0"); },
-  async () => { throw new Error("idx1"); }
+  async () => "done-1",
+  async () => { throw new Error("idx2"); }
 ]);`,
 				timeoutMs: 2_000,
 			});
 			const gate = await kernel.nextToolCall();
 			expect(gate).toMatchObject({ toolName: "gate" });
 
-			// When: the lower-index thunk is allowed to finish after the higher-index failure.
+			// When: the lowest-index thunk finishes last.
 			kernel.deliverToolReply({ type: "tool-reply", callId: gate.callId, ok: true, value: "released" });
 			const result = await run;
 
-			// Then: the result reports the lowest-index failure.
+			// Then: the cell error names each item's outcome in input order.
 			expect(result.ok).toBe(false);
-			if (!result.ok) expect(result.error.message).toContain("idx0");
+			if (!result.ok) {
+				expect(result.error.name).toBe("ParallelError");
+				expect(result.error.message.split("\n")).toEqual([
+					"parallel(): 2 of 3 thunks failed",
+					"[0] failed: idx0",
+					'[1] ok: "done-1"',
+					"[2] failed: idx2",
+				]);
+			}
+		});
+	});
+
+	it("exposes the settled parallel results on the error and returns the plain list when all succeed", async () => {
+		await withKernel(async (kernel) => {
+			const run = await runCell(
+				kernel,
+				`const ok = await parallel([async () => 1, async () => "two"]);
+try {
+  await parallel([async () => "kept", async () => { throw new Error("boom"); }]);
+} catch (error) {
+  return { ok, name: error.name, results: error.results.map((r) => r.status === "fulfilled" ? [r.status, r.value] : [r.status, r.reason.message]) };
+}`,
+			);
+
+			expect(run.result).toMatchObject({
+				ok: true,
+				valueRepr: '{"ok":[1,"two"],"name":"ParallelError","results":[["fulfilled","kept"],["rejected","boom"]]}',
+			});
 		});
 	});
 

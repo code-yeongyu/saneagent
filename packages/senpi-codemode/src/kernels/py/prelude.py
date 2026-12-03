@@ -961,6 +961,14 @@ class KernelToolRunner:
             self._reply_error(invocation, "kernel_tool_cancelled", str(exc), output)
         except KernelToolError as exc:
             self._reply_error(invocation, exc.code, str(exc), output, exc.details)
+        except ParallelError as exc:
+            # A parallel() worker's host denial keeps its code; the message still lists every outcome.
+            cause = exc.__cause__
+            if isinstance(cause, KernelToolError):
+                self._reply_error(invocation, cause.code, str(exc), output, cause.details)
+            else:
+                self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
+                                  stack=bridge_error(exc)["stack"])
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — the invocation boundary serializes the tool's own failure.
             self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
                               stack=bridge_error(exc)["stack"])
@@ -1484,11 +1492,50 @@ def _pool_map(items: Iterable[Any], function: Callable[[Any], Any]) -> list[Any]
             index = futures[future]
             try:
                 results[index] = future.result()
-            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — preserve user thunk failures for deterministic re-raise.
+            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — every thunk settles; failures are reported together below.
                 errors[index] = exc
-    if errors:
-        raise errors[min(errors)]
-    return results
+    if not errors:
+        return results
+    # An interrupt or exit is not a thunk outcome: it ends the cell as itself.
+    for index in sorted(errors):
+        if not isinstance(errors[index], Exception):
+            raise errors[index]
+    raise ParallelError([
+        {"status": "rejected", "reason": errors[index]} if index in errors else {"status": "fulfilled", "value": value}
+        for index, value in enumerate(results)
+    ]) from errors[min(errors)]
+
+
+_PARALLEL_PREVIEW_CHARS = 120
+_PARALLEL_FAILURE_CHARS = 2000
+
+
+def _clip(text_value: str, limit: int) -> str:
+    return text_value[:limit] + "…" if len(text_value) > limit else text_value
+
+
+def _parallel_outcome(index: int, result: dict[str, Any]) -> str:
+    if result["status"] == "fulfilled":
+        preview = " ".join(repr(result["value"]).split())
+        return f"[{index}] ok: {_clip(preview, _PARALLEL_PREVIEW_CHARS)}"
+    reason = result["reason"]
+    failure = _clip(f"{type(reason).__name__}: {reason}", _PARALLEL_FAILURE_CHARS)
+    return f"[{index}] failed: " + failure.replace("\n", "\n    ")
+
+
+class ParallelError(Exception):
+    """parallel()/pipeline() outcome when any item failed: `results` keeps every settled item (senpi#8026)."""
+
+    def __init__(self, results: list[dict[str, Any]]) -> None:
+        failed = [result["reason"] for result in results if result["status"] == "rejected"]
+        lines = [f"parallel(): {len(failed)} of {len(results)} thunks failed"]
+        lines.extend(_parallel_outcome(index, result) for index, result in enumerate(results))
+        super().__init__("\n".join(lines))
+        self.results = results
+        # The lowest-index failure's machine code (a permission refusal, a kernel-tool denial) still reaches the host.
+        for name in ("code", "permissionRule", "details"):
+            if getattr(failed[0], name, None) is not None:
+                setattr(self, name, getattr(failed[0], name))
 
 
 def parallel(callables: Iterable[Callable[[], Any]]) -> list[Any]:
