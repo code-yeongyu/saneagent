@@ -15,7 +15,7 @@ assertWorkspaceBuildPrerequisite(import.meta.url);
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const repoDir = resolve(packageDir, "..", "..");
-const WAIT_MS = 90_000;
+const WAIT_MS = 25_000;
 
 function files(entries: Record<string, string>): SystemPathFiles {
 	return {
@@ -193,7 +193,6 @@ describe("a host launched with a launchd-style PATH", () => {
 				expect(path.split(":"), seen.text).toEqual(expect.arrayContaining(["/usr/sbin", "/sbin"]));
 			}
 		},
-		WAIT_MS * 2,
 	);
 
 	it.skipIf(process.platform === "darwin" || process.platform === "win32")(
@@ -204,6 +203,5 @@ describe("a host launched with a launchd-style PATH", () => {
 			for (const path of [seen.kernelPath, seen.bashPath])
 				expect(path.endsWith(`:${launchPath}`), seen.text).toBe(true);
 		},
-		WAIT_MS * 2,
 	);
 });
