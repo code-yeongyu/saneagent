@@ -469,10 +469,11 @@ jobs:
             exit 1
           fi
 
-          # The PTY addon lands at the loader-relative path the publish-only job stages
-          # straight into packages/pty; the grep addon stays flat for its own consumers.
+          # Both addons land at their loader-relative paths, renamed from the napi tag (linux-x64-gnu)
+          # to <platform>-<arch>; the publish-only job stages the PTY addon into packages/pty and the
+          # grep addon into packages/coding-agent (senpi#3513).
           cp "${pty_file}" "${prebuild_dir}/senpi_pty.${host}.node"
-          cp "${grep_file}" "${artifact_dir}/"
+          cp "${grep_file}" "${prebuild_dir}/senpi_grep.${host}.node"
           secret_line=""
           if [[ "${NODE_PLATFORM}" == "win32" ]]; then
             secret_file=""
