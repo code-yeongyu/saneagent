@@ -96,8 +96,16 @@ function probeExtension(): string {
 
 const hosts: ChildProcessWithoutNullStreams[] = [];
 const scratches: string[] = [];
-afterEach(() => {
-	for (const host of hosts.splice(0)) host.kill("SIGKILL");
+afterEach(async () => {
+	// A killed host can still be writing its scratch dir until it exits; removing it before then raced (ENOTEMPTY).
+	await Promise.all(
+		hosts.splice(0).map((host) => {
+			if (host.exitCode !== null || host.signalCode !== null) return Promise.resolve();
+			const exited = new Promise<void>((resolve) => host.once("exit", () => resolve()));
+			host.kill("SIGKILL");
+			return exited;
+		}),
+	);
 	for (const scratch of scratches.splice(0)) rmSync(scratch, { recursive: true, force: true });
 });
 
