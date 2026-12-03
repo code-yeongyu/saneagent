@@ -1,3 +1,42 @@
+## 2026-12-01 - interrupt { background: "stop" } takes the turn's jobs as the turn stops (senpi#7984)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-control-actions-data.ts`: with `background: "stop"`, the interrupted turn's run jobs are taken (and their stops started) before the turn's abort begins, then both run at once; before, the jobs were stopped after the turn stopped.
+
+### Why
+
+- The turn's abort also ends the eval cells it detached, so a cell it ended first was missing from `background.stopped`.
+
+### Why an extension could not handle it
+
+- The interrupt answer is built by the RPC command handler.
+
+### Expected merge conflict zones
+
+- LOW: the tail of `interruptRunningTurn`.
+
+## 2026-12-01 - `intent: "stop"` takes `keepQueued` (senpi#7983)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`: `abort` and `interrupt` with `intent: "stop"` and `keepQueued: true` keep the person's queued input through the Stop and answer `keptClientMessageIds`; on `interrupt` the kept input is released after the turn and the background stop, before the answer is written. Only `keepQueued` with `clearQueue` is refused (`keep_queued_conflict`, reason `clear_queue`). The classic `get_protocol_info` advertises `stop_keep_person_queued`.
+- `packages/coding-agent/src/modes/rpc/effect-commands.ts`: `runAbort` takes the fields the dispatch decided and adds them to the answer.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `host-capabilities.ts`: capability `stop_keep_person_queued`, advertised by multi-session hosts.
+- `packages/coding-agent/src/modes/rpc/rpc-effect-answer-types.ts`, `rpc-mutation-response-types.ts`, `rpc-session-command-types.ts`: `RpcStopKept` on the abort and interrupt answers; the `keepQueued` field docs.
+
+### Why
+
+- The embedding app's gateway sends a person's Stop that must not swallow the person's own queued messages (senpi#7983).
+
+### Why an extension could not handle it
+
+- The RPC command surface and its answers are owned by the RPC mode.
+
+### Expected merge conflict zones
+
+- LOW: the `abort` / `interrupt` cases in `connection-handler.ts` and `runAbort`'s answer in `effect-commands.ts`.
+
 ## 2026-12-01 - session_persona_durable: a persona session's file holds its persona (senpi#7979)
 
 ### What changed

@@ -3011,7 +3011,7 @@ A connection without an attachment receives `errorCode: "session_not_attached"` 
 - `lastChange.cause`: `open`, `prompt`, `agent_end`, `agent_idle`, `abort`, `question`, `compaction`, `set_model`, `queue`, `attach`, `detach`, `replace`, `park`, `close`, `context`, `rename` (the session's name changed: `set_session_name` or a generated title), `archive` (`set_session_archived`), `settle` (`set_session_settled`) or `retry` (an auto-retry wait started or ended); `by` is `client`, `agent` or `host`.
 - `waiting: { kind, attempt, maxAttempts, delayMs, until, error? }` is present only while a `running` session sleeps in an auto-retry backoff: `kind` is `rate_limit` for a 429, rate, usage or quota limit and `retry` for any other transient error, `until` is the ISO time of the next attempt, `error` the provider error cut to 200 characters. It clears when the retried request starts or the retry ends. `get_state` carries it as `retryWait`. A `list_sessions` row carries the same `waiting` without `error`: a listing reaches every connection that can list sessions, so the provider's error text stays on `get_state` and on `session_status`.
 - `archived` is the session file's archived flag (`set_session_archived`); it is always present.
-- Hosts advertising `session_row_hold` include `hold: { kind, key, since?, queueDepth }` on `list_sessions` and `session_status` rows for paused sessions. `key` is a public family, never a raw ledger key: sequenced Stops report `session_hold`, unknown keys report `other`, and run fences are excluded. `since` is present only for a canonical ISO timestamp. Engine `queueDepth` (relay/omo `queue_depth`) counts distinct pending peer deliveries, not automatic notices or user prompts. A person's or parent's hold takes precedence over `interrupted-run`, then `unattended`. No hold means no field; without the capability absence proves nothing. A pause, resume or held notice publishes a status change with cause `hold`.
+- Hosts advertising `session_row_hold` include `hold: { kind, key, since?, queueDepth }` on `list_sessions` and `session_status` rows for paused sessions. `key` is a public family, never a raw ledger key: sequenced Stops report `session_hold`, unknown keys report `other`, and run fences are excluded. `since` is present only for a canonical ISO timestamp. Engine `queueDepth` (relay/omo `queue_depth`) counts distinct pending peer deliveries, not automatic notices or user prompts. A person's or parent's hold takes precedence over `interrupted-run`, then `blocked_by_history`, then `unattended`. A `blocked_by_history` row (key `blocked-by-history`, senpi#8003) also carries `data: { model, refusals, since }`; it holds automatic turns only, so a client serves a person's input, Stop and a model switch as usual. No hold means no field; without the capability absence proves nothing. A pause, resume or held notice publishes a status change with cause `hold`.
 - `settled` is the session file's Done flag (`set_session_settled`); it is always present. `settledBy` says how the session reached Done and is present only while `settled` is true and the flag was written with a `by`.
 - `context` is present only with `include_context`. `lastEffect: { effectId, kind, state }` names the session's most recent effect receipt (an input with a `clientMessageId`, an abort, a model or thinking-level switch) and is absent on hosts without the `effect_ledger` capability or before the session's first effect.
 - On `new_session`, `switch_session` or `fork` the routing id stays; the record carries the new `durableSessionId` and `sessionPath` with cause `replace`.
@@ -5656,6 +5656,8 @@ If an extension cancelled:
 {"type": "response", "command": "new_session", "success": true, "data": {"cancelled": true}}
 ```
 
+**Starting fresh after a history the model refuses (senpi#8003).** When `get_state` reports `blockedByHistory` (`{ model, refusals, since }`), the session's earlier history is what the model's provider refuses: two policy refusals in a row on that model, for different inputs, with no answered turn between them. Automatic turns are held under a hold of kind `blocked_by_history` (key `blocked-by-history`). A person's input, Stop and a model switch are never held; an answered turn or a model switch clears the state and the hold. To continue on the same model, send `new_session` (with `parentSession` naming the blocked session to keep the link): the new session carries no transcript from the old one, and memory extensions keep working as usual. Then send the person's last input again.
+
 ### State
 
 #### get_snapshot
@@ -7546,6 +7548,7 @@ Events are streamed to stdout as JSON lines during agent operation. Events do no
 | `compaction_end` | Compaction completes |
 | `auto_retry_start` | Auto-retry begins (after transient error) |
 | `auto_retry_end` | Auto-retry completes (success or final failure) |
+| `retry_fallback_applied` | The turn moved to a fallback model after an outage (`from`, `to`, `chainKey`, `reason`: `transient` \| `hard-error` \| `billing`, `scope`, optional `limit`). `scope: "turn"` means the next turn starts on the chosen model again (the default `retry.fallbackRevertPolicy: "turn"`); `"session"` means an opted-in revert policy keeps it. A policy refusal never produces this event |
 | `retry_fallback_exhausted` | Every model in the fallback chain failed this turn (`chainKey`, `lastError`, optional `primaryError`, `failures`) |
 | `summarization_retry_scheduled` | Retry scheduled for a transient compaction or branch-summary summarization error |
 | `summarization_retry_attempt_start` | Retried summarization request starts |
@@ -7866,6 +7869,7 @@ When the run ended with a provider error (the last assistant message has `stopRe
 | --- | --- |
 | `auth` | re-authenticate the provider |
 | `sign_in_required` | sign in again with the provider |
+| `policy_refusal` | rephrase the request; it is left out of later requests, so the conversation can continue |
 | `request_refused` | send the message again or choose another model; if it keeps failing, re-authenticate `<provider>` |
 | `model_unavailable` | choose another model, or check that your plan or key includes this model |
 | `rate_limit` | retry later or set a fallback model |
@@ -7875,6 +7879,8 @@ When the run ended with a provider error (the last assistant message has `stopRe
 | `provider_unavailable` | retry or switch provider |
 | `network` | check connectivity |
 | `unknown` | send the message again; if it repeats, choose another model |
+
+`policy_refusal` is a turn the model declined under its provider's usage policy: a typed `stopDetails` refusal or sensitive stop, or the same block delivered as error text. It is never retried and never moves to a fallback model, so no `retry_fallback_applied` precedes it. The refused turn, from the input that started it through the refusal, stays in the session file and never reaches the model again: requests, compaction and branch summaries leave it out, also for a turn an earlier version recorded. A new refusal is also marked with `context_edit` entries (`replacement: null`), each published as `entry_appended`; compact-protocol clients receive `context_edit_removal` for those messages. The next turn runs on the same model without them.
 
 Only `sign_in_required` carries `failure.accountNames`, copied from the assistant message's typed cause. For `provider: "anthropic-subscription"`, this means a retired sign-in or a confirmed signed-out CLI account needs a new login. The labels identify local accounts, not credentials. An HTTP 401 alone does not establish that condition: it stays `auth` unless the recent-success rule below makes it `request_refused`.
 

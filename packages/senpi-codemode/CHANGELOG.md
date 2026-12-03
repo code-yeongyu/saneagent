@@ -12,6 +12,32 @@
 
 ### Removed
 
+## [2026.12.1-6] - 2026-12-02
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping, aborting or timing out an eval cell closes the `Bun.WebView`s it opened (including one still launching) and ends their Chrome once no other view uses it; `interrupt { background: "stop" }` names the detached cells of the interrupted turn ([#7986](https://github.com/code-yeongyu/senpi/pull/7986), [#7984](https://github.com/code-yeongyu/senpi/issues/7984))
+
+### Removed
+
+## [2026.12.1-5] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.12.1-4] - 2026-12-01
 
 ### Breaking Changes

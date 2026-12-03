@@ -9,6 +9,7 @@ import { parseJavaScriptResult, runJavaScriptCell } from "./eval/js-kernel-harne
 import {
 	bunChromeChildren,
 	bunWebViewAvailable,
+	runningPids,
 	serveFixturePage,
 	type WebViewFixturePage,
 } from "./eval/webview-fixtures.ts";
@@ -73,6 +74,15 @@ function openViewAndHangCell(): string {
 		`console.log("view-open");`,
 		`await new Promise(() => {});`,
 	].join("\n");
+}
+
+/**
+ * The Chrome this test launched (`pids`, read while it ran) has exited, wherever it was reparented: a Chrome left
+ * running would make the next test's launch share the host with it, so a leak fails the test that made it.
+ */
+async function expectOwnChromeGone(pids: readonly number[]): Promise<void> {
+	expect(pids.length).toBeGreaterThan(0);
+	await vi.waitFor(async () => expect(await runningPids(pids)).toEqual([]), { timeout: 30_000, interval: 100 });
 }
 
 async function expectNoBunChrome(): Promise<void> {
@@ -191,6 +201,7 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 		const running = startCell(kernel, openViewAndHangCell(), "view-open");
 		await running.printed;
 		expect(mainThreadWebViewService()?.viewCount).toBe(1);
+		const chrome = await bunChromeChildren();
 
 		const handle = await kernel.interrupt("user-stop", running.cellId);
 
@@ -198,6 +209,7 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 		expect((await running.result).ok).toBe(false);
 		await expectNoBunChrome();
 		expect(await cell(kernel, "return 1 + 1")).toBe(2);
+		await expectOwnChromeGone(chrome);
 	});
 
 	it("closes a view whose launch was in flight when its cell was stopped", async () => {
@@ -208,14 +220,19 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 			"launching",
 		);
 		await running.printed;
-		await vi.waitFor(async () => expect((await bunChromeChildren()).length).toBeGreaterThan(0), {
-			timeout: 30_000,
-			interval: 25,
-		});
+		const chrome = await vi.waitFor(
+			async () => {
+				const pids = await bunChromeChildren();
+				expect(pids.length).toBeGreaterThan(0);
+				return pids;
+			},
+			{ timeout: 30_000, interval: 25 },
+		);
 
 		await kernel.interrupt("user-stop", running.cellId);
 
 		await expectNoBunChrome();
+		await expectOwnChromeGone(chrome);
 	});
 
 	it("keeps a finished cell's view open when a later cell of the kernel is stopped", async () => {
@@ -228,7 +245,12 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 
 		expect((await later.result).ok).toBe(false);
 		expect(await cell(kernel, `return await view.evaluate("document.title")`)).toBe("kernel-webview");
-		expect((await bunChromeChildren()).length).toBeGreaterThan(0);
+		const chrome = await bunChromeChildren();
+		expect(chrome.length).toBeGreaterThan(0);
+
+		// The view outlives the stop by design; it ends with its kernel, inside this test.
+		await kernel.close();
+		await expectOwnChromeGone(chrome);
 	});
 
 	it("ends a process-isolated kernel's stopped cell's Chrome, which runs under the kernel child", async () => {
@@ -237,14 +259,12 @@ describe.skipIf(!bunWebViewAvailable)("Bun.WebView lifecycle across eval kernels
 		await running.printed;
 		const child = kernel.processPid;
 		if (child === undefined) throw new Error("the process-isolated kernel reports no child pid");
-		expect((await bunChromeChildren(child)).length).toBeGreaterThan(0);
+		const chrome = await bunChromeChildren(child);
 
 		await kernel.interrupt("user-stop", running.cellId);
 
-		await vi.waitFor(async () => expect(await bunChromeChildren(child)).toEqual([]), {
-			timeout: 30_000,
-			interval: 100,
-		});
+		// Ended while the kernel child still runs: `afterEach` counts only this process's children, not the child's.
+		await expectOwnChromeGone(chrome);
 	});
 
 	it("releases a killed session worker's views and leaves no Chrome", async () => {

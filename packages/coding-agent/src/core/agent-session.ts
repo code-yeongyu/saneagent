@@ -389,6 +389,8 @@ import {
 	type SelectedModel,
 	selectedModelOf,
 } from "./provider-failure.ts";
+import { refusedExchangeEdits } from "./policy-refusal-exchange.ts";
+import { type BlockedByHistory, BLOCKED_BY_HISTORY_HOLD_KEY, PolicyRefusalStreak } from "./policy-refusal-streak.ts";
 import { rejectedImageSources } from "./provider-rejected-images.ts";
 import { createProviderTimeoutRetryPlan, runBoundedRetryContinuation } from "./provider-timeout-retry.ts";
 import { QueuedInputAges } from "./queued-input-age.ts";
@@ -848,7 +850,9 @@ export type AgentSessionEvent =
 			from: string;
 			to: string;
 			chainKey: string;
-			reason: "transient" | "refusal" | "hard-error" | "billing";
+			reason: "transient" | "hard-error" | "billing";
+			/** `turn`: the fallback ends with this turn; `session`: an opted-in revert policy keeps it (senpi#7989). */
+			scope: "turn" | "session";
 			/** Set when a usage limit caused the switch: `model` binds one model, `account` the whole provider. */
 			limit?: "model" | "account";
 	  }
@@ -1634,6 +1638,8 @@ export class AgentSession {
 	/** The one continuation a host restart owes this session has been made (senpi#7020). */
 	private _restartContinued = false;
 	private readonly _engineTurnHold: EngineTurnHold;
+	/** Consecutive policy refusals on one model (senpi#8003); two for different inputs mean the history is refused. */
+	private readonly _policyRefusals = new PolicyRefusalStreak();
 	private _lifecycleBinding: LifecycleSessionBinding;
 	/** Itemized batches waiting for the entry their one message is written to (senpi#3811). */
 	private readonly _persistWatchers = new WeakMap<object, PersistWatcher>();
@@ -4354,10 +4360,6 @@ export class AgentSession {
 			return false;
 		}
 
-		if (isClassifierRefusal(lastAssistant)) {
-			return this._retryAttempt + 1 <= turnMaxRetries && this._retryFallback.canTryFallback();
-		}
-
 		if (this._retryAttempt + 1 > turnMaxRetries) {
 			return this._retryFallback.canTryFallback();
 		}
@@ -4588,6 +4590,7 @@ export class AgentSession {
 			this._lastAssistantMessage = undefined;
 			endedInProviderError = msg.stopReason === "error" && !this._isLocalFailure(msg);
 			if (msg.stopReason !== "error") this._queuedDrainBackoffAttempt = 0;
+			if (msg.stopReason !== "error" && msg.stopReason !== "aborted") this._clearBlockedByHistory();
 			if (msg.stopReason === "error") {
 				const resetAt = limitResetAt(msg, this._fallbackWallNow());
 				if (resetAt !== undefined) this._runLimitResets.push(resetAt);
@@ -4733,6 +4736,12 @@ export class AgentSession {
 				if (rejectedImages.length > 0) {
 					msg.errorMessage = `${msg.errorMessage} (the rejected image from ${rejectedImages.join(", ")} is left out of later requests; send your next message to continue)`;
 				}
+			}
+			if (retryOutcome === "not-handled" && !userAbortSuppressedQueuedContinuation && isClassifierRefusal(msg)) {
+				this._notePolicyRefusal(msg, this.agent.state.messages);
+				await this._commitBoundaryDrafts(
+					refusedExchangeEdits(this.agent.state.messages, (message) => this._entryIdsByMessage.get(message)),
+				);
 			}
 			if (retryOutcome === "not-handled" && this._retryAttempt > 0 && msg.errorMessage) {
 				const attempt = this._retryAttempt;
@@ -6896,6 +6905,13 @@ export class AgentSession {
 					await this._queueSteer(expandedText, currentImages, { ...options, inputId });
 				}
 				noteJoined();
+				// The run this input was meant for settled while it was being admitted and no continuation holds the queue:
+				// nothing else would ever drain it, so it starts its own turn (senpi#8002). A pending prompt start takes the
+				// queue itself when it runs, so the guard leaves it alone rather than racing it into a second run.
+				if (!this._sessionWorkBarrier.hasActiveWork && !this._promptStartPending && this._canRunKeptQueue()) {
+					this._sessionLogger.warn("queued_input_on_idle_session", { mode: options?.streamingBehavior });
+					this._runKeptQueue();
+				}
 				emitPendingCommandInvocation();
 				await this._queuedInputDispositions.queued(inputId);
 				promptDisposition?.("queued");
@@ -8778,7 +8794,9 @@ export class AgentSession {
 	automaticInputHoldLive(): boolean {
 		return this._engineTurnHold.holds.some(
 			(hold) =>
-				(hold.kind === "session_hold" && hold.key !== "interrupted-run") || hold.kind === "inherited_hold",
+				(hold.kind === "session_hold" && hold.key !== "interrupted-run") ||
+				hold.kind === "inherited_hold" ||
+				hold.kind === "blocked_by_history",
 		);
 	}
 
@@ -8927,6 +8945,38 @@ export class AgentSession {
 
 	get holds() {
 		return this._engineTurnHold.holds;
+	}
+
+	/** Set while the session's history, not its newest input, is what the model's provider refuses (senpi#8003). */
+	get blockedByHistory(): BlockedByHistory | undefined {
+		return this._policyRefusals.blocked;
+	}
+
+	/**
+	 * Records a turn a policy refusal ended. Once the history is the likely cause, automatic turns are held so the engine
+	 * does not send the same refused history again by itself; a person's input, Stop and a model switch stay open.
+	 */
+	private _notePolicyRefusal(message: AssistantMessage, messages: readonly AgentMessage[]): void {
+		const input = messages.findLast((entry) => entry.role === "user");
+		const text =
+			input === undefined || input.role !== "user"
+				? ""
+				: typeof input.content === "string"
+					? input.content
+					: input.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		const scope = this._policyRefusals.refused({
+			model: `${message.provider}/${message.model}`,
+			input: text,
+			at: new Date().toISOString(),
+		});
+		if (scope === "context")
+			this._engineTurnHold.addHold("blocked_by_history", { key: BLOCKED_BY_HISTORY_HOLD_KEY, data: this._policyRefusals.blocked });
+	}
+
+	/** An answered turn or a model switch ends the streak and lifts its hold. */
+	private _clearBlockedByHistory(): void {
+		this._policyRefusals.reset();
+		this._engineTurnHold.release([BLOCKED_BY_HISTORY_HOLD_KEY], "input");
 	}
 
 	/** The interrupted-run hold; on a reopen after a restart it names why a cut continuation stays held (senpi#7079). */
@@ -10438,26 +10488,12 @@ export class AgentSession {
 
 	private async _maybeRestoreFallbackPrimary(boundary: "turn" | "continuation" = "turn"): Promise<void> {
 		try {
-			await this._retryFallback.maybeRestorePrimary(
-				this.settingsManager.getRetryFallbackSettings().revertPolicy,
-				boundary,
-			);
+			await this._retryFallback.maybeRestorePrimary(boundary);
 			await this._retryFallback.rerouteAroundOpenCircuit();
 		} catch (error) {
 			this._retryFallback.clear();
 			console.error("fallback revert failed; cleared fallback state", error);
 		}
-	}
-
-	/**
-	 * A senpi-owned compaction just rewrote the conversation context: release any
-	 * refusal-caused fallback pin (the "same context refuses again" assumption no
-	 * longer holds) and, while no run is active, eagerly re-attempt the original
-	 * model through the existing revert gate. Billing-caused pins never release.
-	 */
-	private async _onCompactionContextChanged(): Promise<void> {
-		const released = this._retryFallback.notifyCompactionApplied();
-		if (released && !this.isStreaming) await this._maybeRestoreFallbackPrimary("turn");
 	}
 
 	private async _switchActiveModel(
@@ -10589,6 +10625,7 @@ export class AgentSession {
 			// /compact followed by a manual retry applies the switch here, and the stale
 			// hold would compact and re-switch again on the next message.
 			this._clearPendingModelSwitch();
+			this._clearBlockedByHistory();
 			// Emit only after all admission hooks have accepted the candidate.
 			this._emit({
 				type: "model_changed",
@@ -11824,11 +11861,9 @@ export class AgentSession {
 				fromExtension,
 				willRetry: request.willRetry,
 			});
-
-			// Shared success seam: every senpi-owned compaction apply (manual /compact,
-			// extension applyCompaction, pre-prompt and auto compaction) funnels through
-			// here after the compaction entry is appended and the success event emitted.
-			await this._onCompactionContextChanged();
+			// One microtask turn for compaction_end listeners: the TUI hands the input it held during the
+			// compaction to the session here, before the caller decides whether queued input resumes a turn.
+			await Promise.resolve();
 
 			return {
 				accepted: true,
@@ -12643,20 +12678,14 @@ export class AgentSession {
 		try {
 			if (this.agent.state.isStreaming) return "taken-over";
 
-			// Pre-admission restore point. A senpi-owned compaction that succeeds
-			// while a run is still active releases its refusal pin through
-			// _onCompactionContextChanged() but cannot restore there: model-select
-			// work must stay ordered behind the session-work barrier while the run
-			// owns it. Every post-compaction continuation admission - auto/overflow
-			// compaction recovery, _resumeQueuedMessagesAfterCompaction(), the
-			// agent_end queued continuation and the retry continuation - is scheduled
-			// through _scheduleContinuationAfterCurrentEvent() and funnels here, so
-			// this is the single choke point every such request passes before
-			// reaching the provider. Restoring here (a no-op when nothing is pending)
-			// keeps the guarantee that the very next request after a compaction runs
-			// on the primary, and precedes the admission revalidation below so that
-			// check samples the restored model's context window - the same ordering
-			// the retry-continuation restore uses.
+			// Pre-admission restore point. Every scheduled continuation admission - auto/overflow
+			// compaction recovery, _resumeQueuedMessagesAfterCompaction(), the agent_end queued
+			// continuation and the retry continuation - is scheduled through
+			// _scheduleContinuationAfterCurrentEvent() and funnels here, so this is the single choke
+			// point every such request passes before reaching the provider. Restoring here (a no-op
+			// when nothing is pending) precedes the admission revalidation below so that check
+			// samples the restored model's context window - the same ordering the
+			// retry-continuation restore uses.
 			await this._maybeRestoreFallbackPrimary("continuation");
 
 			await this._revalidateScheduledContinuationAdmission();
@@ -14243,7 +14272,6 @@ export class AgentSession {
 		}
 
 		const errorMessage = message.errorMessage || "Unknown error";
-		const isRefusal = isClassifierRefusal(message);
 		const hardErrorFallback = options.hardErrorFallback === true;
 		const sameModelRemint = options.sameModelRemint === true;
 		// The user switched models while this request was in flight: its failure is the
@@ -14345,43 +14373,6 @@ export class AgentSession {
 				// The fallback starts fresh; the failed model's transient attempts do not carry over.
 				this._retryAttempt = 1;
 			}
-		} else if (isRefusal) {
-			// Refusals are only retried through a new chain candidate. They never use
-			// same-model retries or the transient over-budget fallback escape hatch.
-			if (this._retryAttempt + 1 > retryProfile.turn.maxRetries) {
-				if (this._retryAttempt > 0) {
-					this._emit({
-						type: "auto_retry_end",
-						success: false,
-						attempt: this._retryAttempt,
-						finalError: message.errorMessage,
-					});
-				}
-				this._retryAttempt = 0;
-				this._resetHintTierState();
-				this._resolveRetry();
-				return "not-handled";
-			}
-			switchedFallback = await tryFallback("refusal", {});
-			if (!switchedFallback) {
-				const exhaustedChainKey = this._retryFallback.exhaustedChainKey;
-				if (exhaustedChainKey) {
-					this._emitFallbackExhausted(exhaustedChainKey, errorMessage);
-				}
-				if (this._retryAttempt > 0) {
-					this._emit({
-						type: "auto_retry_end",
-						success: false,
-						attempt: this._retryAttempt,
-						finalError: message.errorMessage,
-					});
-				}
-				this._retryAttempt = 0;
-				this._resetHintTierState();
-				this._resolveRetry();
-				return "not-handled";
-			}
-			this._retryAttempt++;
 		} else if (this._isCircuitProbeOnCurrentModel() && this._retryFallback.canTryFallback()) {
 			// A half-open probe proves nothing by retrying: its first provider-health
 			// failure reopens the circuit and moves on instead of spending the budget.
@@ -14580,7 +14571,7 @@ export class AgentSession {
 		}
 
 		const providerDelayMs =
-			isRefusal || hardErrorFallback || abandonedModelFailure ? undefined : this._getProviderRetryDelayMs(errorMessage);
+			hardErrorFallback || abandonedModelFailure ? undefined : this._getProviderRetryDelayMs(errorMessage);
 		const maxRetryDelayMs = this.settingsManager.getProviderRetrySettings().maxRetryDelayMs;
 		// Profile ceiling null (Kimi) bypasses the over-ceiling error path entirely.
 		const profileCeiling =

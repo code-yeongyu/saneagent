@@ -40,6 +40,31 @@ function run(file: string, args: readonly string[]): Promise<string> {
 	});
 }
 
+function signalable(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return error instanceof Error && Reflect.get(error, "code") === "EPERM";
+	}
+}
+
+/**
+ * The processes of `pids` still running, wherever they were reparented (a process kernel's Chrome outlives its
+ * kernel under launchd/init, out of `bunChromeChildren`' reach). An exited child Bun has not reaped yet is a
+ * zombie, which `ps` marks `Z` and which counts as gone; Windows already reports a terminated process as gone.
+ */
+export async function runningPids(pids: readonly number[]): Promise<number[]> {
+	if (process.platform === "win32") return pids.filter(signalable);
+	const stdout = await run("ps", ["-axo", "pid=,stat="]);
+	const running = new Set<number>();
+	for (const line of stdout.split("\n")) {
+		const [pidText, stat = ""] = line.trim().split(/\s+/u);
+		if (!stat.startsWith("Z")) running.add(Number(pidText));
+	}
+	return pids.filter((pid) => running.has(pid));
+}
+
 /**
  * Bun-spawned Chrome = a direct child of `parentPid` (this process, or a process-isolated kernel) launched with
  * `--remote-debugging-pipe`; one left after teardown is a leak.

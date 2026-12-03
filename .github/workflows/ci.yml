@@ -1286,7 +1286,7 @@ jobs:
         # Windows only for a full run (senpi#3957); Linux always.
         os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1321,12 +1321,39 @@ jobs:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984), kept identical to the macos-combined
+      # copy: the senpi#4174 test needs an exclusive Chrome launch window (see there), so its file runs alone, last.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.test_temp_snapshot.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 5
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1350,8 +1377,8 @@ jobs:
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",
@@ -1748,7 +1775,7 @@ jobs:
     # (process and WebView: 12), else its old job cap (the terminal part's two steps share its 30).
     # The job cap is the sum of those step caps plus 10 minutes of shared setup, so one hung suite
     # holds the macOS runner only for its own budget and the later suites still run (#7192).
-    timeout-minutes: 99
+    timeout-minutes: 104
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1928,12 +1955,42 @@ jobs:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984): the senpi#4174 test names the
+      # code_sign_clone its Chrome made as the one entry new in the host-wide clone folder across its launch, and no
+      # process attribute ties a clone to its browser. It needs an exclusive launch window, so its file runs alone,
+      # after every other Chrome-launching WebView file has finished.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.webview_test_temp_snapshot.outcome == 'success' }}
+        id: webview_launch
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1953,14 +2010,14 @@ jobs:
         run: cat "$RUNNER_TEMP/webview-readiness.log" 2>/dev/null || echo "no readiness log"
 
       # Skips are allowed by full test name, per platform; any other skip fails the step. Keep in sync
-      # with the eval-kernel-webview copy.
+      # with the eval-kernel-webview copy. Here the launch suite reports to its own file (see the step above).
       - name: Require the WebView suites to have executed
-        if: ${{ !cancelled() && steps.webview.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webview.outcome == 'success' && steps.webview_launch.outcome == 'success' }}
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",

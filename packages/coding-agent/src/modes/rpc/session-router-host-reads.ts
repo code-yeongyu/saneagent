@@ -9,7 +9,7 @@ import { pathIdentityResolverStatus } from "./path-identity-status.ts";
 import { hostGeneration, hostInstanceId, protocolIdentity } from "./protocol-identity.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
 import type { RouterContext } from "./session-router-context.ts";
-import { dormantRows } from "./session-router-dormant.ts";
+import { dormantRows, listableParks } from "./session-router-dormant.ts";
 import { sessionMemory } from "./session-router-observation.ts";
 
 /**
@@ -73,6 +73,9 @@ export async function answerListSessions(
 ): Promise<RpcResponse> {
 	// Worker sessions are machine-driven work: a client sees them only by asking, and
 	// the opaque context blob travels only on that listing, never to every connection.
+	// The parks are read first and the loaded rows after, with no await between those rows and the dormant ones: a
+	// session that registers while the parks are read is listed once, by its loaded row (senpi#7615).
+	const parks = await listableParks(host);
 	const rows = host.registry.list();
 	const presence = host.defaults.sessionPresence;
 	const withMemory = [
@@ -84,7 +87,7 @@ export async function answerListSessions(
 			...(presence && row.durableSessionId !== undefined ? { presence: presence.view(row.durableSessionId) } : {}),
 		})),
 		...host.routes.rows().filter((r) => !rows.some((row) => row.sessionId === r.sessionId)),
-		...(await dormantRows(host)),
+		...dormantRows(host, parks, rows),
 	];
 	const sessions =
 		command.include_workers === true

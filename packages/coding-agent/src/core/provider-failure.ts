@@ -2,6 +2,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	type Api,
 	type AssistantMessage,
+	isClassifierRefusal,
 	type Model,
 	type ProviderDiagnostic,
 	type ProviderDiagnosticCategory,
@@ -17,9 +18,12 @@ import { type FallbackModelLookup, parseFallbackSelector } from "./retry-fallbac
  * provider refused this request rather than the key (senpi#2491).
  * `model_unavailable`: an `unknown` failure the provider answered with HTTP 404, the status a model
  * endpoint returns for a model id this account cannot use (senpi#4578).
+ * `policy_refusal`: the model declined the content under its provider's usage policy; the turn ends there,
+ * no fallback model takes it, and the refused exchange leaves later requests (senpi#7989).
  */
 export type ProviderFailureCategory =
 	| ProviderDiagnosticCategory
+	| "policy_refusal"
 	| "request_refused"
 	| "model_unavailable"
 	| "sign_in_required";
@@ -28,7 +32,8 @@ export type ProviderFailureCategory =
  * Structured failure of a turn that ended with a provider error, attached to `agent_end`.
  * Built only from the adapter-minted `ProviderDiagnostic` or sign-in cause, the runtime's typed served-credential
  * mark, and the auth-miss sentinel auth resolution throws before any request (`PROVIDER_NOT_CONFIGURED_PREFIX`);
- * provider message text is never read.
+ * provider message text is never read, except by `isClassifierRefusal` to recognize a policy block a lane delivered
+ * untyped, and none of it is copied into the failure.
  * Every category, `unknown` included, carries a reason and an action.
  */
 export interface ProviderFailure {
@@ -61,6 +66,10 @@ export interface ProviderFailure {
 const ACTIONS: Record<Exclude<ProviderFailureCategory, "unknown">, { reason: string; action: string }> = {
 	auth: { reason: "the provider rejected the credentials", action: "re-authenticate the provider" },
 	sign_in_required: { reason: "the provider requires a new sign-in", action: "sign in again with the provider" },
+	policy_refusal: {
+		reason: "the model declined this request under its provider's usage policy",
+		action: "rephrase the request; it is left out of later requests, so the conversation can continue",
+	},
 	request_refused: {
 		reason: "the provider refused this request, but the same key worked moments ago, so it may still be valid",
 		action: "send the message again or choose another model; if it keeps failing, re-authenticate",
@@ -173,8 +182,9 @@ export function providerFailureOf(
 	const last = messages.findLast((message) => message.role === "assistant");
 	if (last === undefined || last.role !== "assistant" || last.stopReason !== "error") return undefined;
 	const diagnostic = sanitizeProviderDiagnostic(last.providerDiagnostic);
-	const described: ProviderFailure =
-		last.errorCause?.type === "sign_in_required"
+	const described: ProviderFailure = isClassifierRefusal(last)
+		? { category: "policy_refusal", provider: last.provider, model: last.model, ...ACTIONS.policy_refusal }
+		: last.errorCause?.type === "sign_in_required"
 			? {
 					category: "sign_in_required",
 					provider: last.provider,

@@ -1,3 +1,21 @@
+## 2026-12-01 - The WebView launch suite runs alone, after the other WebView files (senpi#7984)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `macos-combined` and `webview-kernel` jobs no longer list `test/js-kernel-webview-launch.test.ts` in their WebView suites step; a new step, "Run the WebView launch suite alone", identical in both jobs, runs that file by itself right after, writing `vitest-webview-launch.json`. The executed-suites check reads both reports and runs only after both steps passed. Job caps grow by the new step's 5 minutes (`macos-combined` 104, `webview-kernel` 10).
+
+### Why
+
+- The senpi#4174 test names the `code_sign_clone` its Chrome made as the one entry new in the host-wide clone folder across its launch; no process attribute ties a clone to its browser. Run beside the other WebView files, another file's Chrome launch landed in that window on all three attempts (main went red on #7986, reverted by #7991). Its launches need the host to themselves, so the file runs alone.
+
+### Why an extension could not handle it
+
+- CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the WebView steps of the `macos-combined` and `webview-kernel` jobs in `ci.yml`.
+
 ## 2026-12-01 - PR CI green merges; a red main run auto-reverts the culprit merge (senpi#7969)
 
 ### What changed
