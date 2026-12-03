@@ -81,7 +81,16 @@ function probeExtension(): string {
 		`import senpiCodemode from ${codemode};`,
 		`const faux = fauxProvider({ models: [{ id: "faux-1", reasoning: false, contextWindow: 128000 }] });`,
 		`faux.setResponses([fauxAssistantMessage(fauxToolCall("eval", ${call}), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);`,
-		"export default function pathProbe(pi) { pi.registerProvider(faux.provider); senpiCodemode(pi); }",
+		// senpi#8045: phase markers the test stamps with their offset from spawn.
+		'const phase = (name) => process.stderr.write("8027-phase " + name + "\\n");',
+		'phase("extension-module-evaluated");',
+		"export default function pathProbe(pi) {",
+		'\tphase("extension-factory-start");',
+		"\tpi.registerProvider(faux.provider);",
+		"\tsenpiCodemode(pi);",
+		'\tphase("codemode-registered");',
+		'\tpi.on("session_start", () => phase("session-start"));',
+		"}",
 	].join("\n");
 }
 
@@ -118,8 +127,13 @@ function startHost(launchPath: string) {
 	// senpi#8045: every chunk carries its offset from spawn, so a timeout shows which startup phase spent the wait.
 	const spawnedAt = performance.now();
 	let transcript = "";
+	const phases: string[] = [];
+	const seenTypes = new Set<string>();
 	const stamp = (stream: string, chunk: Buffer) => {
-		transcript += `[+${Math.round(performance.now() - spawnedAt)}ms ${stream}] ${String(chunk)}`;
+		const at = Math.round(performance.now() - spawnedAt);
+		transcript += `[+${at}ms ${stream}] ${String(chunk)}`;
+		if (phases.length === 0) phases.push(`first-output=+${at}ms`);
+		for (const match of String(chunk).matchAll(/8027-phase (\S+)/g)) phases.push(`${match[1]}=+${at}ms`);
 	};
 	let buffer = "";
 	host.stderr.on("data", (chunk: Buffer) => stamp("stderr", chunk));
@@ -132,6 +146,10 @@ function startHost(launchPath: string) {
 			if (!line.startsWith("{")) continue;
 			const record = JSON.parse(line) as WireRecord;
 			records.push(record);
+			if (typeof record.type === "string" && !seenTypes.has(record.type)) {
+				seenTypes.add(record.type);
+				phases.push(`${record.type}=+${Math.round(performance.now() - spawnedAt)}ms`);
+			}
 			for (const waiter of waiters.filter((candidate) => candidate.match(record))) {
 				waiters.splice(waiters.indexOf(waiter), 1);
 				waiter.done(record);
@@ -162,7 +180,7 @@ function startHost(launchPath: string) {
 		const answer = await next((record) => record.type === "response" && record.id === id, `answer to ${id}`);
 		// senpi#8045: printed on success too, so a passing run shows how close each answer came to WAIT_MS.
 		process.stderr.write(
-			`8027-timing ${String(command.type)} sent=+${sentAt}ms answered=+${Math.round(performance.now() - spawnedAt)}ms\n`,
+			`8027-timing ${String(command.type)} sent=+${sentAt}ms answered=+${Math.round(performance.now() - spawnedAt)}ms phases: ${phases.join(" ")}\n`,
 		);
 		expect(answer, transcript).toMatchObject({ success: true });
 		return answer;
