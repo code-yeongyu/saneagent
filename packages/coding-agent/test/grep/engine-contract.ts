@@ -444,7 +444,10 @@ export function describeEngineContract(name: string, makeEngine: () => Promise<G
 				const tracked = trackSpawn();
 				await createRgEngine({ spawn: tracked.launch }).search({ ...request, pattern: "--pre=should-never-run" });
 				const args = tracked.calls.find((call) => call.includes("--pre=should-never-run"));
-				expect(args?.slice(args.indexOf("--") + 1)).toEqual(["--pre=should-never-run", await realpath(root)]);
+				expect(args?.slice(args.indexOf("--") + 1)).toEqual([
+					"--pre=should-never-run",
+					join(await realpath(root), "a.ts"),
+				]);
 				const controller = new AbortController();
 				let child: ChildProcessWithoutNullStreams | undefined;
 				const engine = createRgEngine({
