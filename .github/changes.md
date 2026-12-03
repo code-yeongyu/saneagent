@@ -1,3 +1,39 @@
+## 2026-12-03 - Catalog refresh pull requests run the heavy Linux jobs before they auto-merge (senpi#8035)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` `heavy` output is also true for a pull request whose head branch starts with `automation/`, so the catalog refresh PRs (`automation/model-catalog-refresh`, `automation/opengateway-catalog-refresh`) run `test-workspaces`, `test-coding-agent`, `codemode-tests` and `fused-equivalence` before `ci / Check and test` passes.
+
+### Why
+
+- The refresh PRs enable auto-merge and have no lane run before merge, so after senpi#7904 nothing ran the `packages/ai` catalog tests on them. Three OpenGateway refreshes (#8020-#8022) dropped rows the ai tests pin, merged on the light checks, and main stayed red from 02:11Z on 2026-12-03 until #8036.
+
+### Why an extension could not handle it
+
+- CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the `platform-scope` job outputs in `ci.yml`.
+
+## 2026-12-03 - macOS CI runs the host system PATH regression (senpi#8027)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `macos-combined` job runs `test/suite/regressions/8027-host-system-path.test.ts` in a step "Host system PATH regression" after the supervisor regressions, inside their temp snapshot and check.
+
+### Why
+
+- The darwin case of that test (a host launched with a launchd-style PATH resolves `sysctl` in `tool.bash`) runs only on macOS, and `macos-combined` runs only the test files it names.
+
+### Why an extension could not handle it
+
+- CI workflow configuration, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the step list of `macos-combined` after "Supervisor owner, normal-stop and compiler regressions".
+
 ## 2026-12-01 - The WebView launch suite runs alone, after the other WebView files (senpi#7984)
 
 ### What changed

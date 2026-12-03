@@ -1,14 +1,27 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.3] - 2026-12-03
 
 ### Breaking Changes
 
 ### Added
 
+- A session whose history the model refuses (two policy refusals in a row on one model) reports `blockedByHistory` in `get_state` and holds automatic turns under a `blocked_by_history` hold; `new_session` is the documented way to start fresh ([#8012](https://github.com/code-yeongyu/senpi/pull/8012))
+- `list_sessions` and `session_status` rows report a `blocked_by_history` hold (key `blocked-by-history`) with its public `data` `{ model, refusals, since }`; a person's or parent's hold and `interrupted-run` still take precedence ([#8017](https://github.com/code-yeongyu/senpi/pull/8017))
+
 ### Changed
 
 ### Fixed
+
+- `list_sessions` no longer leaves out a retained session whose open (a restarted host's restore, or a client's wake of a parked session) registers while the listing is read ([#7997](https://github.com/code-yeongyu/senpi/pull/7997), [#7615](https://github.com/code-yeongyu/senpi/issues/7615))
+- A message queued while its turn ended (for example after a refused turn, while an `input` extension handler was still running) now starts its own turn instead of waiting forever ([#8007](https://github.com/code-yeongyu/senpi/pull/8007))
+- Starting a new instance no longer deletes the key records of other instances' live hosts when a process start time drifted, which broke their task spawns with "The task host is unavailable." ([#8010](https://github.com/code-yeongyu/senpi/pull/8010))
+- The published package ships the native grep engine for every release-built platform at `native/prebuilds/<host>/senpi_grep.<host>.node`, so `grep` uses the native engine instead of falling back to rg and its JavaScript directory walk; a publish missing a required platform's addon now fails ([#3513](https://github.com/code-yeongyu/senpi/issues/3513))
+- On macOS a host launched with a minimal PATH (launchd, an app) now reaches `/usr/sbin` and `/sbin` from `/etc/paths` and `/etc/paths.d`, so `scutil`, `sysctl` and `lsof` resolve in the bash tool and eval cells ([#8030](https://github.com/code-yeongyu/senpi/pull/8030), [#8027](https://github.com/code-yeongyu/senpi/issues/8027))
+- `grep` no longer reports a timed-out or partially covered search as "No matches found": the first line starts with `INCOMPLETE` and states why, how many candidate files were searched out of how many, and how to continue; `details.complete` is `false`, and the new `resume` parameter continues the ordered walk after the last covered file instead of restarting it ([#8031](https://github.com/code-yeongyu/senpi/pull/8031))
+- The ripgrep grep engine names enumerated files as explicit paths in argv-budget batches instead of re-walking a directory root per batch, and a large file no longer splits a batch of small files; a 1,500-file tree with 300 large files is searched in 1.5 s instead of 11-12 s ([#8033](https://github.com/code-yeongyu/senpi/pull/8033), [#8024](https://github.com/code-yeongyu/senpi/issues/8024))
+- Standalone binary archives ship the native grep engine beside the executable (`native/prebuilds/<host>/senpi_grep.<host>.node`), so `grep` in a standalone install no longer falls back to rg; a build missing a required platform's addon fails ([#3527](https://github.com/code-yeongyu/senpi/issues/3527))
+- `grep` searches files larger than 4 MiB in full with both the native and the ripgrep engine; a match past the first 4 MiB of a large append-only file (a session log, for one) is found instead of silently dropped, and a NUL anywhere in a large file still marks it binary. Memory stays bounded by the search buffer; the result fields `prefixSearched` and `skippedOversized` are removed ([#8039](https://github.com/code-yeongyu/senpi/pull/8039), [#8025](https://github.com/code-yeongyu/senpi/issues/8025))
 
 ### Removed
 
