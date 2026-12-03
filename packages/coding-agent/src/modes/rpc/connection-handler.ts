@@ -153,7 +153,7 @@ import { answerGetEntries } from "./get-entries-command.ts";
 import { COMPACT_TRANSPORT_METHODS, compactTransportDisabled } from "./compact-transport-refusal.ts";
 import { runHoldInput } from "./held-input-commands.ts";
 import { HostSessionControl } from "./host-session-control.ts";
-import { createRpcLoginPromptCallbacks } from "./login-prompts.ts";
+import { createRpcLoginPromptCallbacks, type RpcUIContext } from "./login-prompts.ts";
 import { answerMemoryReport } from "./memory-report-command.ts";
 import {
 	readProjectSettings,
@@ -759,7 +759,7 @@ export function createRpcConnectionHandler(
 	/**
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
-	const createExtensionUIContext = (): ExtensionUIContext => ({
+	const createExtensionUIContext = (): RpcUIContext => ({
 		get capabilities() {
 			const answerer = answererPresence.answerer();
 			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
@@ -772,7 +772,14 @@ export function createRpcConnectionHandler(
 			createDialogPromise(
 				opts,
 				undefined,
-				{ method: "select", title, options, timeout: opts?.timeout, ...dialogCall(opts) },
+				{
+					method: "select",
+					title,
+					options,
+					...(opts?.optionIds && { optionIds: opts.optionIds }),
+					timeout: opts?.timeout,
+					...dialogCall(opts),
+				},
 				(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
 			),
 
