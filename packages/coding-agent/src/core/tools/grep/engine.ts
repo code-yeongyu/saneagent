@@ -51,8 +51,6 @@ export interface GrepEngineResult {
 	resumeAfter: string | null; // when the walk stopped early: display path of the last covered candidate (or request.resumeAfter when none was); null once filesSearched === filesTotal
 	limitReached: boolean;
 	perFileLimitReached: boolean;
-	skippedOversized: number;
-	prefixSearched: number;
 	skippedBinary: number;
 	missingPaths: string[]; // ENOENT roots (only when at least one root existed)
 	warnings: GrepEngineWarning[];

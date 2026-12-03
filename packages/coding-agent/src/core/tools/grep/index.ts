@@ -219,7 +219,7 @@ export function createGrepToolDefinition(
 				for (const path of selected)
 					if (read === null || pathOrder(path, read) > 0) fileMatches.push({ path, count: null });
 			}
-			const partial = scan.timedOut || scan.prefixSearched > 0 || scan.skippedOversized > 0;
+			const partial = scan.timedOut;
 			// Everything up to the cursor has been reported; a full page resumes after its last file.
 			const resume =
 				more && scan.timedOut

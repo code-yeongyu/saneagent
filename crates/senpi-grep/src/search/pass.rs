@@ -18,8 +18,6 @@ fn committed_units(result: &GrepResult, options: &GrepOptions) -> u32 {
 }
 
 fn commit_file(result: &mut GrepResult, mut file: FileResult, candidate: &Candidate, options: &GrepOptions) {
-    result.prefix_searched += u32::from(file.prefix);
-    result.skipped_oversized += u32::from(file.skipped_oversized);
     result.skipped_binary += u32::from(file.binary);
     if let Some(warning) = file.warning {
         result.warnings.push(warning);

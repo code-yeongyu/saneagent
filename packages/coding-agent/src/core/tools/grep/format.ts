@@ -16,8 +16,6 @@ export function incompleteHeadline(result: GrepToolDetails): string | undefined 
 	const why: string[] = [];
 	if (scan.timedOut)
 		why.push(typeof result.timeoutMs === "number" ? `timed out after ${result.timeoutMs} ms` : "timed out");
-	if (scan.prefixSearched) why.push(`only the first 4 MiB of ${scan.prefixSearched} large file(s) searched`);
-	if (scan.skippedOversized) why.push(`${scan.skippedOversized} large file(s) could not be read`);
 	const covered =
 		typeof scan.filesTotal === "number"
 			? `searched ${scan.filesSearched} of ${scan.filesTotal} candidate files`

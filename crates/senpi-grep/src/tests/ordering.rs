@@ -75,7 +75,6 @@ fn oversized_lexical_first_wins() {
     o.max_count = Some(1);
     let r = c.search(&o);
     assert_eq!(r.matches[0].path, "a-large.txt", "large files cannot be deferred");
-    assert_eq!(r.prefix_searched, 1);
     assert!(r.limit_reached);
 }
 
