@@ -9,6 +9,8 @@ const result: GrepEngineResult = {
 	fileCounts: [],
 	counts: { matches: 1, files: 1, exact: false },
 	filesSearched: 3,
+	filesTotal: 9,
+	resumeAfter: "c.ts",
 	limitReached: true,
 	perFileLimitReached: true,
 	skippedOversized: 1,
@@ -22,7 +24,7 @@ const result: GrepEngineResult = {
 	patternKind: "regex",
 	regexEngine: "rust",
 };
-const binding = (grep = vi.fn(async () => result)) => ({ __senpiGrepAbi1: () => "1", grep });
+const binding = (grep = vi.fn(async () => result)) => ({ __senpiGrepAbi2: () => "2", grep });
 
 describe("NativeGrepEngine", () => {
 	it("maps every request option and passes aligned results through unchanged", async () => {
@@ -118,7 +120,7 @@ describe("NativeGrepEngine", () => {
 
 	it("passes cancellation to an in-flight native call", async () => {
 		const native = {
-			__senpiGrepAbi1: () => "1",
+			__senpiGrepAbi2: () => "2",
 			grep: vi.fn(
 				(_options: GrepEngineRequest, signal?: AbortSignal) =>
 					new Promise<GrepEngineResult>((_resolve, reject) => {

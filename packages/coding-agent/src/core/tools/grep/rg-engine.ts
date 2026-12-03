@@ -3,7 +3,8 @@ import { ensureTool } from "../../../utils/tools-manager.ts";
 import { type GrepEngine, GrepEngineError, type GrepEngineRequest, type GrepEngineResult } from "./engine.ts";
 import { matcherFlags, walkerFlags } from "./rg/args.ts";
 import { commandLineOverflow } from "./rg/argv.ts";
-import { enumerateCandidates, resolveRoots } from "./rg/enumerate.ts";
+import { type Candidate, enumerateCandidates, resolveRoots } from "./rg/enumerate.ts";
+import { pathOrder } from "./rg/paths.ts";
 import { createRgRunner, type RgEngineOptions, SearchTimeout } from "./rg/process.ts";
 import { searchSegments } from "./rg/segments.ts";
 
@@ -30,6 +31,8 @@ class RgGrepEngine implements GrepEngine {
 			fileCounts: [],
 			counts: { matches: request.mode === "files" ? null : 0, files: 0, exact: true },
 			filesSearched: 0,
+			filesTotal: null,
+			resumeAfter: null,
 			limitReached: false,
 			perFileLimitReached: false,
 			skippedOversized: 0,
@@ -53,6 +56,8 @@ class RgGrepEngine implements GrepEngine {
 				"INVALID_PATTERN",
 				`Pattern is too long to pass to ripgrep: ${overflow}. Shorten it.`,
 			);
+		let ordered: Candidate[] | undefined;
+		let skipped = 0;
 		try {
 			check();
 			const roots = await resolveRoots(request, result);
@@ -70,7 +75,7 @@ class RgGrepEngine implements GrepEngine {
 				signal,
 				check,
 			});
-			const candidates = await enumerateCandidates({
+			ordered = await enumerateCandidates({
 				roots,
 				cwd: request.cwd,
 				walk,
@@ -80,6 +85,13 @@ class RgGrepEngine implements GrepEngine {
 				excludes: request.excludeEntry,
 				budget: this.batchBudget,
 			});
+			const cursor = request.resumeAfter;
+			const candidates =
+				cursor === undefined ? ordered : ordered.filter((candidate) => pathOrder(candidate.display, cursor) > 0);
+			// Ordinals stay global, so the walk position and counts cover the prefix an earlier call already searched.
+			skipped = ordered.length - candidates.length;
+			result.filesSearched = skipped;
+			result.skippedBinary = candidates.filter((candidate) => candidate.binary).length;
 			await searchSegments({ candidates, request, walk, matcher, run, check, result, budget: this.batchBudget });
 		} catch (error) {
 			if (!(error instanceof SearchTimeout)) throw error;
@@ -89,6 +101,12 @@ class RgGrepEngine implements GrepEngine {
 				message: `Timed out after ${request.timeoutMs ?? 30_000} ms; showing the completed ordered prefix.`,
 			});
 		}
+		result.filesTotal = ordered?.length ?? null;
+		if (result.filesTotal === null || result.filesSearched < result.filesTotal)
+			result.resumeAfter =
+				ordered && result.filesSearched > skipped
+					? ordered[result.filesSearched - 1].display
+					: (request.resumeAfter ?? null);
 		result.counts.exact = !result.limitReached && !result.perFileLimitReached && !result.timedOut;
 		result.elapsedMs = Math.max(0, this.now() - started);
 		return result;
