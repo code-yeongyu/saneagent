@@ -20,8 +20,6 @@ function scan(overrides: Partial<GrepToolDetails["scan"]> = {}): GrepToolDetails
 		resumeAfter: null,
 		limitReached: false,
 		perFileLimitReached: false,
-		skippedOversized: 0,
-		prefixSearched: 0,
 		skippedBinary: 0,
 		missingPaths: [],
 		warnings: [],

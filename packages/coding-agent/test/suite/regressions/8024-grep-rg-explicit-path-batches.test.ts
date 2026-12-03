@@ -50,11 +50,10 @@ describe("#8024 rg engine searches enumerated candidates as explicit paths", () 
 		const searches = calls.filter((args) => args.includes("--json"));
 		const batches = searches.filter((args) => named(args).length > 0);
 		expect(batches).toHaveLength(1);
-		expect(searches).toHaveLength(1 + LARGE_AT.size);
-		expect(named(batches[0])).toHaveLength(SMALL);
+		expect(searches).toHaveLength(1);
+		expect(named(batches[0])).toHaveLength(SMALL + LARGE_AT.size);
 		for (const args of searches) expect(args).not.toContain(root);
 		expect(result.counts).toEqual({ matches: SMALL + LARGE_AT.size, files: SMALL + LARGE_AT.size, exact: true });
-		expect(result.prefixSearched).toBe(LARGE_AT.size);
 		expect(result.matches.map((row) => row.path)).toEqual(
 			[...result.matches.map((row) => row.path)].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))),
 		);
@@ -66,8 +65,8 @@ describe("#8024 rg engine searches enumerated candidates as explicit paths", () 
 
 		const batches = calls.filter((args) => args.includes("--json") && named(args).length > 0);
 		const perLaunch = Math.min(...batches.slice(0, -1).map((args) => named(args).length));
-		expect(batches.length).toBe(Math.ceil(SMALL / perLaunch));
-		expect(batches.flatMap(named)).toHaveLength(SMALL);
+		expect(batches.length).toBe(Math.ceil((SMALL + LARGE_AT.size) / perLaunch));
+		expect(batches.flatMap(named)).toHaveLength(SMALL + LARGE_AT.size);
 		expect(result.counts.files).toBe(SMALL + LARGE_AT.size);
 	});
 });

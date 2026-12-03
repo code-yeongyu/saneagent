@@ -1,7 +1,6 @@
 import type { GrepEngineRequest } from "../engine.ts";
 import { argvCost } from "./argv.ts";
 import type { Candidate } from "./enumerate.ts";
-import { MAX_FILE_BYTES } from "./prefix-pass.ts";
 
 export function walkerFlags(request: GrepEngineRequest): string[] {
 	const args: string[] = [];
@@ -46,6 +45,7 @@ export function argumentCost(candidate: Candidate, platform: NodeJS.Platform = p
  * and no launch re-walks a root (senpi#8024).
  */
 export function segmentFlags(segment: Candidate[], pattern: string, walk: string[], matcher: string[]): string[] {
-	const limits = ["--sort", "path", "--max-filesize", String(MAX_FILE_BYTES), ...walk];
+	// A memory map would make a large file's resident size grow to the whole file; the read buffer keeps it bounded.
+	const limits = ["--sort", "path", "--no-mmap", ...walk];
 	return [...matcher, ...limits, "--", pattern, ...segment.map((candidate) => candidate.absolute)];
 }

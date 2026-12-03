@@ -13,8 +13,6 @@ const result: GrepEngineResult = {
 	resumeAfter: "c.ts",
 	limitReached: true,
 	perFileLimitReached: true,
-	skippedOversized: 1,
-	prefixSearched: 1,
 	skippedBinary: 1,
 	missingPaths: [resolve("missing")],
 	warnings: [{ code: "TIMED_OUT", message: "partial search" }],

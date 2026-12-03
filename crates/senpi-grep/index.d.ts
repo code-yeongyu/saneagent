@@ -68,8 +68,6 @@ export interface GrepResult {
   resumeAfter: string | null
   limitReached: boolean
   perFileLimitReached: boolean
-  skippedOversized: number
-  prefixSearched: number
   skippedBinary: number
   missingPaths: Array<string>
   warnings: Array<GrepWarning>
