@@ -6,7 +6,7 @@ import { assertCellLive } from "./cell-run-context.js";
 const PREVIEW_CHARS = 120;
 const FAILURE_CHARS = 2_000;
 
-export class ParallelError extends Error {
+class ParallelError extends Error {
 	constructor(results) {
 		const failed = results.filter((result) => result.status === "rejected");
 		super([`parallel(): ${failed.length} of ${results.length} thunks failed`, ...results.map(describeOutcome)].join("\n"));
