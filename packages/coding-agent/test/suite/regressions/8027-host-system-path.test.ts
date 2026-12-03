@@ -77,6 +77,7 @@ function probeExtension(): string {
 	const codemode = JSON.stringify(join(repoDir, "packages", "senpi-codemode", "src", "index.ts"));
 	const call = JSON.stringify({ language: "js", code: PROBE_CELL, summary: "PATH probe" });
 	return [
+		`import "../8027-phase-marker.mjs";`,
 		`import { fauxAssistantMessage, fauxProvider, fauxToolCall } from ${ai};`,
 		`import senpiCodemode from ${codemode};`,
 		`const faux = fauxProvider({ models: [{ id: "faux-1", reasoning: false, contextWindow: 128000 }] });`,
@@ -117,6 +118,10 @@ function startHost(launchPath: string) {
 	mkdirSync(join(agentDir, "extensions"), { recursive: true });
 	mkdirSync(cwd);
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "faux", defaultModel: "faux-1" }));
+	writeFileSync(
+		join(agentDir, "8027-phase-marker.mjs"),
+		'process.stderr.write("8027-phase import-graph-linked\\n");\n',
+	);
 	writeFileSync(join(agentDir, "extensions", "path-probe.ts"), probeExtension());
 	const host = spawn(process.execPath, [join(packageDir, "src", "cli.ts"), "--mode", "rpc", "--multi-session"], {
 		cwd,
@@ -199,6 +204,8 @@ function startHost(launchPath: string) {
 /** The probe cell's output, read from the eval tool's result as the session reported it. */
 async function probe(launchPath: string) {
 	const host = startHost(launchPath);
+	// senpi#8045: answered by the host before any session or extension exists, so its offset is host startup alone.
+	await host.send({ type: "get_protocol_info" });
 	const opened = await host.send({ type: "open_session" });
 	const sessionId = (opened.data as { sessionId: string }).sessionId;
 	await host.send({ type: "prompt", sessionId, message: "Probe PATH." });
