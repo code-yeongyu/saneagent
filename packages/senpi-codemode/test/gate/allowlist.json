@@ -7550,6 +7550,492 @@
 			],
 			"reason": "senpi#7986 (fixes #7984): a stopped cell closes the WebViews it opened and their Chrome exits once no other view uses it (worker kernels through the main-thread service, process kernels in the kernel child), and a detached cell is recorded as its turn's eval_cell run job so interrupt { background: \"stop\" } names it. eval-cell-not-found.ts is EvalCellNotFoundError and closestCellId moved verbatim out of detached-cell-manager.ts, so it enters the extension and first-kernel import sets through the same importers. New contracts: the turn-job record/stop/release cases and the real-Chrome stop, in-flight launch, finished-cell and process-kernel lifecycle cases. The existing timeout case keeps its title; it now asserts Chrome exits. No prompt, schema, helper or invariant cell moves.",
 			"changes": []
+		},
+		"senpi#8032": {
+			"additions": [],
+			"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged.",
+			"changes": [
+				{
+					"key": "prompts/default/false/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/js/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/js/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/js+py/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/js+py/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/false/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/default/true/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/false/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/claude/true/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/false/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/codex/true/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/false/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/gpt/true/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/false/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/false/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/all/bun",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				},
+				{
+					"key": "prompts/kimi/true/true/all/bun/host",
+					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
+				}
+			]
 		}
 	}
 }
