@@ -157,7 +157,7 @@
        "type": "function",
        "function": {
         "name": "grep",
-        "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file.",
+        "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file. A search that timed out or could not cover every file is never a no-match answer: its first line starts with INCOMPLETE, states why and how many candidate files were searched, and details.complete is false; pass the resume value it gives as resume (same pattern and path) to continue the ordered walk after the last file it covered.",
         "parameters": {
          "type": "object",
          "required": [
@@ -230,6 +230,9 @@
           },
           "timeoutMs": {
            "type": "number"
+          },
+          "resume": {
+           "type": "string"
           },
           "hidden": {
            "type": "boolean"
@@ -903,7 +906,7 @@
        "type": "function",
        "function": {
         "name": "grep",
-        "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file.",
+        "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file. A search that timed out or could not cover every file is never a no-match answer: its first line starts with INCOMPLETE, states why and how many candidate files were searched, and details.complete is false; pass the resume value it gives as resume (same pattern and path) to continue the ordered walk after the last file it covered.",
         "parameters": {
          "type": "object",
          "required": [
@@ -976,6 +979,9 @@
           },
           "timeoutMs": {
            "type": "number"
+          },
+          "resume": {
+           "type": "string"
           },
           "hidden": {
            "type": "boolean"
@@ -1604,7 +1610,7 @@
      "type": "function",
      "function": {
       "name": "grep",
-      "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file.",
+      "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file. A search that timed out or could not cover every file is never a no-match answer: its first line starts with INCOMPLETE, states why and how many candidate files were searched, and details.complete is false; pass the resume value it gives as resume (same pattern and path) to continue the ordered walk after the last file it covered.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1677,6 +1683,9 @@
         },
         "timeoutMs": {
          "type": "number"
+        },
+        "resume": {
+         "type": "string"
         },
         "hidden": {
          "type": "boolean"
@@ -2289,7 +2298,7 @@
      "type": "function",
      "function": {
       "name": "grep",
-      "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file.",
+      "description": "Search file contents by pattern and path (from eval, call it as tool.grep({ pattern, path })). Supports regex/literal patterns, file pages with skip, context, count/files modes, and structured results. Respects .gitignore. Defaults: limit 100 (matches per page in total, dealt round-robin across that page's files, so 20 files get 5 each), timeoutMs 30000. A page holds at most min(20, limit) files, and content mode stops at 20 matches per file (200 when path is one file); skip pages through files and is ignored when path is one file. A search that timed out or could not cover every file is never a no-match answer: its first line starts with INCOMPLETE, states why and how many candidate files were searched, and details.complete is false; pass the resume value it gives as resume (same pattern and path) to continue the ordered walk after the last file it covered.",
       "parameters": {
        "type": "object",
        "required": [
@@ -2362,6 +2371,9 @@
         },
         "timeoutMs": {
          "type": "number"
+        },
+        "resume": {
+         "type": "string"
         },
         "hidden": {
          "type": "boolean"
