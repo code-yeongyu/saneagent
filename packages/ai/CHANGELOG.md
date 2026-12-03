@@ -12,6 +12,22 @@
 
 ### Removed
 
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The OpenGateway model catalog now matches the gateway: it removes `openai/gpt-5.6`, `openai/gpt-5.6-sol`, `openai/gpt-5.6-terra`, `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6.1-sol`, `openai/gpt-6.1-terra`.
+- The OpenGateway model catalog now matches the gateway: it adds `z-ai/glm-5.4`.
+- The OpenGateway model catalog now matches the gateway: it updates limits, prices, or capabilities for 1 models.
+
+### Fixed
+
+### Removed
+
 ## [2026.12.1-6] - 2026-12-02
 
 ### Breaking Changes

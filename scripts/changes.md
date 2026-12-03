@@ -1,3 +1,44 @@
+## 2026-12-03 - Standalone archives stage the native grep addon (senpi#3527)
+
+### What changed
+
+- `scripts/copy-native-pty-prebuilds.mjs`: new `--addon pty|grep` (default `pty`); `grep` stages and verifies `native/prebuilds/<target>/senpi_grep.<target>.node` from the merged artifact root under the same required/best-effort rules.
+- `scripts/build-binaries.sh`: each archive stages and, after extraction, verifies both the PTY and the grep addon.
+
+### Why
+
+- The archives carried no grep addon, so every standalone binary ran the rg fallback; the npm tarball was fixed by senpi#3513.
+
+### Why an extension could not handle it
+
+- Release packaging is repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: the PTY staging and `--verify` blocks of `build-binaries.sh`; argument parsing in `copy-native-pty-prebuilds.mjs`.
+
+## 2026-12-03 - Publish requires the native grep prebuilds in the senpi tarball (senpi#3513)
+
+### What changed
+
+- `.github/workflows/native-prebuilds.yml`: Stage artifact copies the grep addon to `native/prebuilds/<host>/senpi_grep.<host>.node` beside the PTY addon instead of leaving it flat at the artifact root under its napi tag name.
+- `.github/workflows/publish-npm.yml`: new publish-only step "Stage grep prebuilds into the coding-agent package" copies every downloaded target's grep addon into `packages/coding-agent/native/prebuilds/<target>/` and prints its sha256.
+- `scripts/senpi-publish-pack-checks.mjs`: `assertSenpiPackedWorkspaceFiles` takes `requiredNativePrebuildTargets` and throws, naming each missing `native/prebuilds/<target>/senpi_grep.<target>.node`; both pack checks share one supported-target validation.
+- `scripts/publish.mjs`: forwards `--require-native-prebuilds` to the senpi pack check too.
+- `scripts/native-prebuild-staging.test-support.mjs` (new): the workflow-step runner and fixtures shared by `native-prebuild-staging.test.mjs` and the new `native-grep-prebuild-staging.test.mjs`.
+
+### Why
+
+- The release built the grep addon for every target, but nothing staged it into the senpi package and no check required it, so every installed runtime ran the rg fallback and no release failed.
+
+### Why an extension could not handle it
+
+- Release packaging and its gates are repository build tooling.
+
+### Expected merge conflict zones
+
+- LOW: `NATIVE_PREBUILD_FILE_NAMES` and the end of `assertSenpiPackedWorkspaceFiles` in `senpi-publish-pack-checks.mjs`; `validatePack` in `publish.mjs`; the Stage artifact step and the publish-only staging steps in the two workflows.
+
 ## 2026-12-01 - Release without the platform-red gate or CI-basis receipt; auto-revert tooling (senpi#7969)
 
 ### What changed

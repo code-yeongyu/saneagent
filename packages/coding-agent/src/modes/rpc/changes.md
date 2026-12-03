@@ -1,3 +1,59 @@
+## 2026-12-03 - A darwin host appends path_helper's system directories to its PATH (senpi#8027)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-system-path.ts`: `normalizeHostSystemPath` appends the entries of `/etc/paths` and `/etc/paths.d/*` (lexical order) that PATH lacks, after the existing entries and without duplicates, on darwin only; the file reads are injected.
+- `packages/coding-agent/src/modes/rpc/multi-session-host.ts`: `runMultiSessionHost` applies it once before serving any session.
+
+### Why
+
+- A host started by launchd or an app with a hand-built PATH lacked `/usr/sbin` and `/sbin`, so `scutil`, `sysctl` and `lsof` were "command not found" in the bash tool, eval kernels and tool children of every session on it.
+
+### Why an extension could not handle it
+
+- Every child inherits the host process's environment, which is set before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the first lines of `runMultiSessionHost`.
+
+## 2026-12-02 - Key-record gc keeps a live host's record whose start time drifted (senpi#8005)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/rpc-public-key.ts`: `gcRpcPublicKeys` no longer unlinks a key record on a start-time mismatch alone. When the recorded pid is alive and the record's endpoint accepts a connection, the record is kept; a dead pid, or a live pid whose endpoint does not answer, is still collected. The liveness and endpoint probes are injectable (`RpcKeyGcProbes`).
+
+### Why
+
+- On Linux `ps lstart` is derived from the boot time and moves with it, so a boot-time drift (seen on WSL2) made a live, serving host read as a reused pid. A new instance's opportunistic gc then deleted the key records of hosts other instances owned, and their clients failed with `host_identity_unproven` ("The task host is unavailable.") until those hosts were killed.
+
+### Why an extension could not handle it
+
+- The key-record gc runs inside the RPC host lifecycle before any extension loads; no extension sees or owns these records.
+
+### Expected merge conflict zones
+
+- LOW: `gcRpcPublicKeys` in `rpc-public-key.ts`.
+
+## 2026-12-01 - A listing during a parked session's open names that session once (senpi#7615)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: the dormant listing is split into `listableParks` (the parks not held by a live writer, with their session file read) and a synchronous `dormantRows(host, parks, rows)` that drops a park loaded under the listing's own rows or routed to a predecessor.
+- `packages/coding-agent/src/modes/rpc/session-router-host-reads.ts`: `list_sessions` reads the parks first, then the registry rows, and builds the dormant rows from both with no await in between.
+
+### Why
+
+- The listing read the registry rows before it awaited the park reads, and then dropped every park loaded meanwhile. A session whose open registered in between (a restarted host's restore, a client's wake) was in neither list, so a client listing right after a restart could miss a retained session (`rpc-host-restart-retained` failed intermittently on it).
+
+### Why an extension could not handle it
+
+- `list_sessions` is answered by the RPC host's router.
+
+### Expected merge conflict zones
+
+- LOW: `answerListSessions` in `session-router-host-reads.ts`, the park reads in `session-router-dormant.ts`.
+
 ## 2026-12-01 - interrupt { background: "stop" } takes the turn's jobs as the turn stops (senpi#7984)
 
 ### What changed

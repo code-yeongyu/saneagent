@@ -12,6 +12,22 @@
 
 ### Removed
 
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The eval prompt asks for the bun skill only before installing a package, starting a server or PTY, running tests, or starting a long run, and says inline that `Bun.$` throws on a non-zero exit (`.nothrow()` when failure is data); the rendered prompt is 61 characters shorter with the skill and unchanged without it ([#8032](https://github.com/code-yeongyu/senpi/pull/8032), [#8028](https://github.com/code-yeongyu/senpi/issues/8028))
+
+### Fixed
+
+- A failed `Bun.$` in a js eval cell names its command and carries a bounded stderr tail (stdout tail when stderr is empty) instead of only "Failed with exit code N"; `parallel()` lets every thunk settle and, when any failed, throws one `ParallelError` listing each item's outcome in input order with the settled results on `error.results` (js and py kernels) ([#8037](https://github.com/code-yeongyu/senpi/pull/8037), [#8026](https://github.com/code-yeongyu/senpi/issues/8026))
+
+### Removed
+
 ## [2026.12.1-6] - 2026-12-02
 
 ### Breaking Changes
