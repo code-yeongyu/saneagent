@@ -2777,8 +2777,8 @@
     "js-bun/parallel-error": {
       "ok": false,
       "error": {
-        "name": "Error",
-        "message": "fixture-error"
+        "name": "ParallelError",
+        "message": "parallel(): 1 of 2 thunks failed\n[0] failed: fixture-error\n[1] ok: 1"
       },
       "events": [],
       "hostCalls": [],
@@ -3247,8 +3247,8 @@
     "js-node/parallel-error": {
       "ok": false,
       "error": {
-        "name": "Error",
-        "message": "fixture-error"
+        "name": "ParallelError",
+        "message": "parallel(): 1 of 2 thunks failed\n[0] failed: fixture-error\n[1] ok: 1"
       },
       "events": [],
       "hostCalls": [],
@@ -3695,8 +3695,8 @@
     "py/parallel-error": {
       "ok": false,
       "error": {
-        "name": "ZeroDivisionError",
-        "message": "division by zero"
+        "name": "ParallelError",
+        "message": "parallel(): 1 of 2 thunks failed\n[0] failed: ZeroDivisionError: division by zero\n[1] ok: 1"
       },
       "events": [],
       "hostCalls": [],
@@ -5033,6 +5033,7 @@
       "packages/senpi-codemode/src/kernels/js/kernel-tools-scope.js",
       "packages/senpi-codemode/src/kernels/js/kernel-tools-types.ts",
       "packages/senpi-codemode/src/kernels/js/local-module-loader.ts",
+      "packages/senpi-codemode/src/kernels/js/parallel-settle.js",
       "packages/senpi-codemode/src/kernels/js/permission-authority.mjs",
       "packages/senpi-codemode/src/kernels/js/permission-host.ts",
       "packages/senpi-codemode/src/kernels/js/permission-runtime.js",
@@ -5046,6 +5047,7 @@
       "packages/senpi-codemode/src/kernels/js/rejection-reports.js",
       "packages/senpi-codemode/src/kernels/js/rewrite-imports.ts",
       "packages/senpi-codemode/src/kernels/js/run-queue.ts",
+      "packages/senpi-codemode/src/kernels/js/shell-error-detail.js",
       "packages/senpi-codemode/src/kernels/js/tool-call-queue.ts",
       "packages/senpi-codemode/src/kernels/js/webview-host.ts",
       "packages/senpi-codemode/src/kernels/js/windows-tree-kill-host.ts",
@@ -6272,7 +6274,6 @@
       "test/js-kernel.test.ts/JavaScriptKernel emits display, print/log, phase, and stdout/stderr text events": "passed",
       "test/js-kernel.test.ts/JavaScriptKernel runs a copied node_modules worker graph without TypeScript imports": "passed",
       "test/js-kernel.test.ts/JavaScriptKernel preserves input order through a bounded pool under controlled jitter": "passed",
-      "test/js-kernel.test.ts/JavaScriptKernel propagates the lowest-index parallel error after every worker settles": "passed",
       "test/js-kernel.test.ts/JavaScriptKernel keeps every pipeline stage behind the preceding stage barrier": "passed",
       "test/js-process-fixtures.test.ts/awaits a fixture kernel child before removing its cwd (#3064)": "passed",
       "test/js-process-kernel.test.ts/JavaScriptKernel process isolation initializes, runs cells, round-trips tool calls, interrupts a cell, and closes the child": "passed",
@@ -7254,7 +7255,6 @@
       "test/py-kernel.test.ts/PythonKernel live reaches the loopback bridge even when a proxy is configured": "passed",
       "test/py-kernel.test.ts/PythonKernel live sends completions to the bridge completion route": "passed",
       "test/py-kernel.test.ts/PythonKernel live uses the bridge pool width and preserves input order under controlled jitter": "passed",
-      "test/py-kernel.test.ts/PythonKernel live propagates the lowest-index parallel error after every worker settles": "passed",
       "test/py-kernel.test.ts/PythonKernel live keeps every pipeline stage behind the preceding stage barrier": "passed",
       "test/py-permission-lifetime.test.ts/Python permission retirement observed exit, not a kill request, gates replacement: abandoned=false": "passed",
       "test/py-permission-lifetime.test.ts/Python permission retirement observed exit, not a kill request, gates replacement: abandoned=true": "passed",
@@ -8015,7 +8015,14 @@
       "test/kernels/rb/subprocess-startup.test.ts/SubprocessKernel startup Given a kernel closed during its start when the window later passes then no stall fires and its CPU is no longer read": "passed",
       "test/kernels/rb/subprocess-startup.test.ts/SubprocessKernel startup Given a starting interpreter that ignores the kill when the kernel is closed then its CPU is no longer read and no stall fires": "passed",
       "test/kernels/rb/subprocess-startup.test.ts/SubprocessKernel startup Given startup stage frames and stderr before ready when a stall fires then cells never see the frames and the error carries the stderr tail": "passed",
-      "test/kernels/rb/subprocess-startup.test.ts/SubprocessKernel startup Given an interpreter that becomes ready after a long silent but CPU-busy start when a cell runs then it runs normally": "passed"
+      "test/kernels/rb/subprocess-startup.test.ts/SubprocessKernel startup Given an interpreter that becomes ready after a long silent but CPU-busy start when a cell runs then it runs normally": "passed",
+      "test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given a cell whose `Bun.$` exits non-zero when it fails then the error names the command, exit code and stderr": "passed",
+      "test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given a failing `Bun.$` with no stderr and long stdout when it fails then the error keeps a bounded stdout tail": "passed",
+      "test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given parallel() with a finished thunk and a failing `Bun.$` when it fails then both outcomes are reported": "passed",
+      "test/js-kernel.test.ts/JavaScriptKernel reports every parallel outcome in input order after every worker settles": "passed",
+      "test/js-kernel.test.ts/JavaScriptKernel exposes the settled parallel results on the error and returns the plain list when all succeed": "passed",
+      "test/py-kernel.test.ts/PythonKernel live reports every parallel outcome in input order after every worker settles": "passed",
+      "test/py-kernel.test.ts/PythonKernel live exposes the settled parallel results on the error and returns the plain list when all succeed": "passed"
     }
   },
   "unmeasured": []

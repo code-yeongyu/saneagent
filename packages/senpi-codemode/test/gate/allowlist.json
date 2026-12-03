@@ -8036,6 +8036,42 @@
 					"reason": "senpi#8032 (Fixes #8028): the Bun runtime line names only the cases where the bun skill changes the outcome (installing a package, starting a server or PTY, running tests, starting a long run) and says inline that Bun.$ throws on a non-zero exit (.nothrow() when failure is data). Only description, bytes and tokens of the bun prompt cells move; promptSnippet, promptGuidelines, node cells and schemas are unchanged."
 				}
 			]
+		},
+		"senpi#8037": {
+			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/parallel-settle.js",
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/shell-error-detail.js",
+				"legacyContracts/test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given a cell whose `Bun.$` exits non-zero when it fails then the error names the command, exit code and stderr",
+				"legacyContracts/test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given a failing `Bun.$` with no stderr and long stdout when it fails then the error keeps a bounded stdout tail",
+				"legacyContracts/test/js-kernel-shell-capture-bun.test.ts/JavaScript kernel under Bun keeps child output off the host terminal Given parallel() with a finished thunk and a failing `Bun.$` when it fails then both outcomes are reported",
+				"legacyContracts/test/js-kernel.test.ts/JavaScriptKernel reports every parallel outcome in input order after every worker settles",
+				"legacyContracts/test/js-kernel.test.ts/JavaScriptKernel exposes the settled parallel results on the error and returns the plain list when all succeed",
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live reports every parallel outcome in input order after every worker settles",
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live exposes the settled parallel results on the error and returns the plain list when all succeed"
+			],
+			"reason": "senpi#8037 (fixes #8026): parallel() lets every thunk settle and throws one ParallelError listing each item's outcome in input order, with the settled results on error.results; a failed Bun.$ names its command and a bounded stderr (or stdout) tail. The js-bun, js-node and py parallel-error invariants now record the ParallelError; the first kernel imports parallel-settle.js and shell-error-detail.js. No prompt cell or schema moves.",
+			"changes": [
+				{
+					"key": "invariants/js-bun/parallel-error",
+					"reason": "senpi#8037: parallel-error now settles every thunk and fails with one ParallelError naming each outcome, instead of re-raising the lowest-index error."
+				},
+				{
+					"key": "invariants/js-node/parallel-error",
+					"reason": "senpi#8037: parallel-error now settles every thunk and fails with one ParallelError naming each outcome, instead of re-raising the lowest-index error."
+				},
+				{
+					"key": "invariants/py/parallel-error",
+					"reason": "senpi#8037: parallel-error now settles every thunk and fails with one ParallelError naming each outcome, instead of re-raising the lowest-index error."
+				},
+				{
+					"key": "legacyContracts/test/js-kernel.test.ts/JavaScriptKernel propagates the lowest-index parallel error after every worker settles",
+					"reason": "senpi#8037: replaced by \"reports every parallel outcome in input order after every worker settles\" and \"exposes the settled parallel results on the error and returns the plain list when all succeed\" in the same file; the lowest-index ordering is kept as the first listed failure."
+				},
+				{
+					"key": "legacyContracts/test/py-kernel.test.ts/PythonKernel live propagates the lowest-index parallel error after every worker settles",
+					"reason": "senpi#8037: replaced by \"reports every parallel outcome in input order after every worker settles\" and \"exposes the settled parallel results on the error and returns the plain list when all succeed\" in the same file (py parity)."
+				}
+			]
 		}
 	}
 }
