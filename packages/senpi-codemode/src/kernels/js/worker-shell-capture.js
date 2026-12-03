@@ -1,6 +1,7 @@
 import { assertCellLive } from "./cell-run-context.js";
 import { groupSignalNotice, noticeChildProcessGroupSignals, shellCommandText, signalsProcessGroup } from "./group-signal-notice.js";
 import { createKillGuard, installKillGuardWrappers, isEngineSpawn, renderShellTemplate } from "./worker-kill-guard.js";
+import { annotateShellError } from "./shell-error-detail.js";
 
 const SHELL_CONFIG_METHODS = ["env", "cwd", "nothrow", "throws"];
 const SHELL_READ_METHODS = ["text", "json", "lines", "arrayBuffer", "bytes", "blob"];
@@ -51,11 +52,12 @@ function isBunRuntime(bun) {
 function capturedShell(originalShell, options, guard, escape = originalShell.escape, pinEnv = false) {
 	const shell = (strings, ...expressions) => {
 		assertCellLive();
-		guard?.command(renderShellTemplate(strings, expressions, escape), "bun");
+		const command = renderShellTemplate(strings, expressions, escape);
+		guard?.command(command, "bun");
 		if (!options.isActive()) return originalShell(strings, ...expressions);
 		if (signalsProcessGroup(shellCommandText(strings, expressions))) options.emitText("stderr", groupSignalNotice("Bun.$"));
 		const promise = originalShell(isolateStdin(strings), ...expressions);
-		return captureShellPromise(promise, options);
+		return captureShellPromise(promise, options, command);
 	};
 	copyShellKeys(shell, originalShell);
 	if (typeof originalShell.Shell === "function")
@@ -103,7 +105,7 @@ function isolateStdin(strings) {
 	return Object.freeze(Object.assign(cooked, { raw: Object.freeze(raw) }));
 }
 
-function captureShellPromise(promise, options) {
+function captureShellPromise(promise, options, command) {
 	const prototype = Object.getPrototypeOf(promise);
 	let waiting = false;
 	let settled = false;
@@ -146,6 +148,7 @@ function captureShellPromise(promise, options) {
 			(error) => {
 				finish();
 				echoOnce(error);
+				annotateShellError(error, command);
 				if (onRejected) return onRejected(error);
 				throw error;
 			},

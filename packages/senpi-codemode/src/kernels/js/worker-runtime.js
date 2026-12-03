@@ -15,6 +15,7 @@ import { createHandleHelpers } from "./handles.js";
 import { inKernelToolInvoke } from "./kernel-tools-context.js";
 import { kernelToolError } from "./kernel-tools-errors.js";
 import { createKernelToolRegistry, createToolNamespace } from "./kernel-tools-registry.js";
+import { settleParallel } from "./parallel-settle.js";
 
 const PREPARED_CELL_PREFIX = "/*senpi:prepared-cell*/";
 // One stable source URL for the loader/contribution prelude: a per-cell URL makes
@@ -388,36 +389,8 @@ export class JsWorkerRuntime {
 	}
 
 	async #parallel(thunks) {
-		const list = Array.from(thunks ?? []);
-		if (list.length === 0) return [];
-		const configuredWidth = Number.isFinite(this.#parallelPoolWidth) ? Math.trunc(this.#parallelPoolWidth) : 1;
-		const workerCount = Math.min(Math.max(1, configuredWidth), list.length);
-		const results = new Array(list.length);
-		let next = 0;
-		let firstError;
-		let firstErrorIndex = list.length;
-		let hasError = false;
-		const worker = async () => {
-			while (true) {
-				const index = next;
-				next += 1;
-				if (index >= list.length) return;
-				try {
-					const thunk = list[index];
-					if (typeof thunk !== "function") throw new TypeError("parallel() expects an iterable of functions");
-					results[index] = await thunk(index);
-				} catch (error) {
-					if (!hasError || index < firstErrorIndex) {
-						hasError = true;
-						firstErrorIndex = index;
-						firstError = error;
-					}
-				}
-			}
-		};
-		await Promise.all(Array.from({ length: workerCount }, worker));
-		if (hasError) throw firstError;
-		return results;
+		const width = Number.isFinite(this.#parallelPoolWidth) ? Math.trunc(this.#parallelPoolWidth) : 1;
+		return await settleParallel(thunks, width);
 	}
 
 	async #pipeline(items, stages) {
