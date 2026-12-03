@@ -58,7 +58,7 @@ describe("grep incomplete search (#7252)", () => {
 			expect(cut.details).toMatchObject({ status: "partial", complete: false, resume: CUT, fileCount: 0 });
 			expect(cut.details?.scan).toMatchObject({ filesSearched: 50, filesTotal: 100 });
 
-			const rest = await run({ pattern: "needle", resume: cut.details!.resume! });
+			const rest = await run({ pattern: "needle", resume: CUT });
 			expect(rest.details).toMatchObject({ status: "ok", complete: true, resume: null, resumedAfter: CUT });
 			expect(rest.details?.matches.map((row) => [row.path, row.line])).toEqual([["0072.txt", 1]]);
 			expect(rest.details?.scan).toMatchObject({ filesSearched: 100, filesTotal: 100 });
