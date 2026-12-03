@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { loadTargets } from "./native-prebuild-key.mjs";
 import { parseNpmPackJson } from "./npm-pack-json.mjs";
 
-export const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const producerWorkflow = readFileSync(join(repoRoot, ".github/workflows/native-prebuilds.yml"), "utf8");
 export const consumerWorkflow = readFileSync(join(repoRoot, ".github/workflows/publish-npm.yml"), "utf8");
 
