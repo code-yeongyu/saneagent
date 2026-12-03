@@ -49,6 +49,7 @@ import { HostOccupancyWatch } from "./host-occupancy-watch.ts";
 import { closeHostConnections, type HostConnection } from "./host-shutdown-connections.ts";
 import { endAfterPeerFin, PendingReplies } from "./host-peer-end.ts";
 import { runAsHostGenerationProcess } from "./host-process-role.ts";
+import { normalizeHostSystemPath } from "./host-system-path.ts";
 import { createEndpointReservations } from "./host-reservations.ts";
 import { hostChildDrainRequestFile, watchDrainRequest } from "./host-stop-intent.ts";
 import { armHostWatchdog, type HostWatchdogConfig } from "./host-watchdog.ts";
@@ -142,6 +143,8 @@ const WINDOWS_SHUTDOWN_DISPOSE_BOUND_MS = 10_000;
  */
 
 export async function runMultiSessionHost(options: MultiSessionHostOptions): Promise<never> {
+	// Before any session exists, so every child the host ever starts inherits the system directories (senpi#8027).
+	await normalizeHostSystemPath();
 	return runAsHostGenerationProcess(() =>
 		options.listen === undefined || options.listen === "stdio://"
 			? runStdioHost(options)
