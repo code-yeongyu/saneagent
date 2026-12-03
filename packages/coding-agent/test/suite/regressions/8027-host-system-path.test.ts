@@ -73,13 +73,11 @@ const PROBE_CELL = [
 
 /** A file-backed extension: the session's model is a faux one whose first answer runs PROBE_CELL. */
 function probeExtension(): string {
-	const ai = JSON.stringify(join(repoDir, "packages", "ai", "src", "index.ts"));
-	const codemode = JSON.stringify(join(repoDir, "packages", "senpi-codemode", "src", "index.ts"));
+	const ai = JSON.stringify(join(repoDir, "packages", "ai", "dist", "index.js"));
 	const call = JSON.stringify({ language: "js", code: PROBE_CELL, summary: "PATH probe" });
 	return [
 		`import "../8027-phase-marker.mjs";`,
 		`import { fauxAssistantMessage, fauxProvider, fauxToolCall } from ${ai};`,
-		`import senpiCodemode from ${codemode};`,
 		`const faux = fauxProvider({ models: [{ id: "faux-1", reasoning: false, contextWindow: 128000 }] });`,
 		`faux.setResponses([fauxAssistantMessage(fauxToolCall("eval", ${call}), { stopReason: "toolUse" }), fauxAssistantMessage("done")]);`,
 		// senpi#8045: phase markers the test stamps with their offset from spawn.
@@ -88,8 +86,6 @@ function probeExtension(): string {
 		"export default function pathProbe(pi) {",
 		'\tphase("extension-factory-start");',
 		"\tpi.registerProvider(faux.provider);",
-		"\tsenpiCodemode(pi);",
-		'\tphase("codemode-registered");',
 		'\tpi.on("session_start", () => phase("session-start"));',
 		"}",
 	].join("\n");
@@ -123,7 +119,7 @@ function startHost(launchPath: string) {
 		'process.stderr.write("8027-phase import-graph-linked\\n");\n',
 	);
 	writeFileSync(join(agentDir, "extensions", "path-probe.ts"), probeExtension());
-	const host = spawn(process.execPath, [join(packageDir, "src", "cli.ts"), "--mode", "rpc", "--multi-session"], {
+	const host = spawn(process.execPath, [join(packageDir, "dist", "cli.js"), "--mode", "rpc", "--multi-session"], {
 		cwd,
 		env: {
 			...hostSpawnEnv(),
