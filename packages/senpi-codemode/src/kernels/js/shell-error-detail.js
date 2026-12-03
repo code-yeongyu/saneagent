@@ -3,11 +3,9 @@
 const TAIL_LINES = 20;
 const TAIL_CHARS = 2_000;
 const COMMAND_CHARS = 500;
-const annotated = new WeakSet();
 
 export function annotateShellError(error, command) {
-	if (!isShellError(error) || annotated.has(error)) return error;
-	annotated.add(error);
+	if (!isShellError(error) || error.command !== undefined) return error;
 	const stderr = outputTail(error.stderr);
 	const stdout = stderr === "" ? outputTail(error.stdout) : "";
 	const parts = [error.message, labelled("command", clip(command, COMMAND_CHARS))];
