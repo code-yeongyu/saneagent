@@ -182,6 +182,7 @@
 		"!docs/images",
 		"examples",
 		"native/socket-secret",
+		"native/prebuilds/*/senpi_grep.*.node",
 		"containerization.md",
 		"CHANGELOG.md"
 	],
