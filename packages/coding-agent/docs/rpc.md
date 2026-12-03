@@ -8347,9 +8347,9 @@ Logins are fire-command-then-subscribe: the command answers as soon as the flow 
 Some providers need input mid-flow (a pasted authorization code, a text or secret value, a choice between accounts). Those prompts reuse the extension UI dialog channel described in the next section:
 
 - `text`, `secret`, and `manual_code` prompts arrive as an `extension_ui_request` with `method: "input"`. `title` is the provider's prompt message and `placeholder` is present when the provider supplied one.
-- `select` prompts arrive with `method: "select"`; `options` holds the option labels.
+- `select` prompts arrive with `method: "select"`; `options` holds the display labels and `optionIds` holds the provider's stable ids in the same order. Older engines omit `optionIds`.
 
-Answer with `extension_ui_response` `{id, value}`. For `select`, `value` is the chosen label and is mapped back to the option id in-process. Sending `{id, cancelled: true}` cancels the login, and `auth_login_end` reports `success: false` with `error: "Login cancelled"`.
+Answer with `extension_ui_response` `{id, value}`. For `select`, send the selected id when `optionIds` is present, otherwise the label. The engine accepts an advertised id first, then checks labels for older clients. Sending `{id, cancelled: true}` cancels the login, and `auth_login_end` reports `success: false` with `error: "Login cancelled"`.
 
 A client that never answers loses nothing. The browser/callback completion path still finishes the login, and the pending request is released when the login ends or is cancelled, so an open dialog never blocks completion. Secrets don't cross the wire in either direction: only the prompt message, placeholder, and labels are emitted, and the answer is consumed in-process and never echoed.
 
@@ -8358,8 +8358,8 @@ Example exchange (Claude subscription through the bundled `claude auth login`, u
 ```jsonl
 {"id": "login-1", "type": "login_start", "provider": "anthropic-subscription"}
 {"id": "login-1", "type": "response", "command": "login_start", "success": true}
-{"type": "extension_ui_request", "id": "uuid-6", "method": "select", "title": "Select Anthropic login method:", "options": ["Browser login (default)", "Copy code login (headless)"]}
-{"type": "extension_ui_response", "id": "uuid-6", "value": "Browser login (default)"}
+{"type": "extension_ui_request", "id": "uuid-6", "method": "select", "title": "Select Anthropic login method:", "options": ["Browser login (default)", "Copy code login (headless)"], "optionIds": ["browser", "copy_code"]}
+{"type": "extension_ui_response", "id": "uuid-6", "value": "copy_code"}
 {"type": "auth_login_url", "provider": "anthropic-subscription", "url": "https://claude.ai/oauth/authorize?..."}
 {"type": "extension_ui_request", "id": "uuid-7", "method": "input", "title": "Paste the code Anthropic shows after you sign in:", "placeholder": "https://claude.ai/oauth/authorize?..."}
 {"type": "extension_ui_response", "id": "uuid-7", "value": "<pasted code>"}
