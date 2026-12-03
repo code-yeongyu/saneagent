@@ -156,9 +156,14 @@ function startHost(launchPath: string) {
 	let serial = 0;
 	const send = async (command: WireRecord): Promise<WireRecord> => {
 		const id = `8027-${++serial}`;
-		transcript += `[+${Math.round(performance.now() - spawnedAt)}ms sent] ${String(command.type)} ${id}\n`;
+		const sentAt = Math.round(performance.now() - spawnedAt);
+		transcript += `[+${sentAt}ms sent] ${String(command.type)} ${id}\n`;
 		host.stdin.write(`${JSON.stringify({ ...command, id })}\n`);
 		const answer = await next((record) => record.type === "response" && record.id === id, `answer to ${id}`);
+		// senpi#8045: printed on success too, so a passing run shows how close each answer came to WAIT_MS.
+		process.stderr.write(
+			`8027-timing ${String(command.type)} sent=+${sentAt}ms answered=+${Math.round(performance.now() - spawnedAt)}ms\n`,
+		);
 		expect(answer, transcript).toMatchObject({ success: true });
 		return answer;
 	};
