@@ -15,6 +15,7 @@ import {
 import { admitInputChain, type ChainRefusal } from "./chain-admission.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { clientInputContext } from "./client-message-events.ts";
+import { PreflightAbandonedError, type PromptPreflights } from "./prompt-preflights.ts";
 import {
 	RPC_ERROR_NO_MODEL_SELECTED,
 	RPC_ERROR_TURN_CONFLICT,
@@ -54,6 +55,8 @@ type PromptPathOptions = Pick<
 type InputOutput = {
 	readonly output: (record: object) => void;
 	readonly promptCalls: Set<Promise<unknown>>;
+	/** A host binding's unanswered preflights, which a draining generation can abandon (senpi#8061). */
+	readonly preflights?: PromptPreflights;
 };
 
 /** The sending connection's declared role; a connection that never declared `interactive_user` is an agent's. */
@@ -106,7 +109,12 @@ export async function handleClientInput(
 				const promptPath = (options: PromptPathOptions): Promise<PromptDisposition> => {
 					const accepted = Promise.withResolvers<PromptDisposition>();
 					let acceptedAdmission: ClientMessageAdmission | undefined;
+					const cancel = new AbortController();
+					let untrack = (): void => {};
 					const answer = (next: PromptDisposition) => {
+						// An abandoned preflight was already answered with its failure; it never answers again.
+						if (cancel.signal.aborted) return;
+						untrack();
 						disposition = next;
 						accepted.resolve(next);
 						respond(acceptedAdmission);
@@ -116,6 +124,7 @@ export async function handleClientInput(
 							...clientMessageIdentity(command),
 							images: command.images,
 							...options,
+							signal: cancel.signal,
 							source: "rpc",
 							interactiveUser: client.interactiveUser,
 							...(client.connectionOrigin === undefined ? {} : { connectionOrigin: client.connectionOrigin }),
@@ -148,7 +157,17 @@ export async function handleClientInput(
 							if (!responded) accepted.reject(error);
 						});
 					io.promptCalls.add(call);
-					void call.finally(() => io.promptCalls.delete(call));
+					// A preflight that has not answered yet is what a draining host may abandon (senpi#8061).
+					if (!responded && io.preflights !== undefined)
+						untrack = io.preflights.track((abandoned) => {
+							cancel.abort(abandoned);
+							io.promptCalls.delete(call);
+							accepted.reject(abandoned);
+						});
+					void call.finally(() => {
+						io.promptCalls.delete(call);
+						untrack();
+					});
 					return accepted.promise;
 				};
 				switch (command.type) {
@@ -215,7 +234,9 @@ export async function handleClientInput(
 				: error instanceof Error
 					? error.message
 					: String(error),
-			...(error instanceof ClientMessageIdConflict || error instanceof AgentBusyError
+			...(error instanceof ClientMessageIdConflict ||
+			error instanceof AgentBusyError ||
+			error instanceof PreflightAbandonedError
 				? { errorCode: error.code }
 				: {}),
 			...(error instanceof ModelNotReadyError

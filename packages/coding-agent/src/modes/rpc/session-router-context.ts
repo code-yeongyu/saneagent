@@ -7,6 +7,7 @@ import { ADMISSION_LIMITS, CompactAdmissions } from "./compact-admissions.ts";
 import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
+import { DEFAULT_HANDOFF_GRACE_MS } from "./host-lifecycle-policy.ts";
 
 import { PromptAnswerers } from "./prompt-answerer.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
@@ -117,6 +118,10 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
+	/** When this generation began its handoff drain, on `idleNow`'s clock; the preflight deadline counts from here. */
+	drainStartedAt: number | undefined;
+	/** The drain's wait on a prompt still in preflight (senpi#8061, `RpcSessionIdlePolicy.handoffGraceMs`). */
+	readonly handoffGraceMs: number;
 	/** A conditional drain admits no further requests, including on already accepted connections. */
 	conditionalDrain = false;
 
@@ -218,6 +223,7 @@ export class RouterContext {
 		this.onEmptyExit = idle?.onEmptyExit;
 		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
+		this.handoffGraceMs = idle?.handoffGraceMs ?? DEFAULT_HANDOFF_GRACE_MS;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
 		writer.status.setSource(registryStatusSource(registry));

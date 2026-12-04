@@ -42,6 +42,7 @@ import { type HostIdleOverrides, RPC_CLOSE_GRACE_MS_ENV, resolveHostIdlePolicy }
 import { guardInternalHop } from "./host-internal-hop-guard.ts";
 import { hostWatchdogBinding, internalHostTransport } from "./host-internal-transport.ts";
 import { parseIdleExitMs } from "./host-lifecycle.ts";
+import { handoffGraceMs } from "./host-lifecycle-policy.ts";
 import { prepareSocketPath } from "./host-lifecycle-proxy.ts";
 import { isHostOccupancyWatch } from "./host-observe-request.ts";
 import { createZeroSessionTrim, startHostObservers } from "./host-observers.ts";
@@ -213,6 +214,8 @@ export function createHostCore(
 							idle.onEmptyExit?.();
 						},
 			onHandoffParked: idle.onHandoffParked,
+			// The supervisor's grace, read from the same environment it hands this child (senpi#8061).
+			handoffGraceMs: handoffGraceMs(process.env),
 			...(endpointSocket === undefined
 				? {}
 				: {

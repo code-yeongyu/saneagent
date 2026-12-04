@@ -100,6 +100,7 @@ import { admitInputChain } from "./chain-admission.ts";
 import { handleClientInput } from "./client-input-handler.ts";
 import { ConnectionQuestionBridge, degradeQuestion, sessionQuestionBridges } from "./connection-question-bridge.ts";
 import { refusePromptAtMovedLeaf } from "./prompt-expected-leaf.ts";
+import { PromptPreflights } from "./prompt-preflights.ts";
 import { remoteOriginDeclaration, remoteOriginField } from "./remote-origin.ts";
 import { advertisedCompactCapabilities, sessionDeclaration } from "./compact-negotiation.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
@@ -316,6 +317,8 @@ export interface RpcConnectionHandler {
 	 * prompt's preflight ends, so this is the only record of a prompt that has not started its run yet.
 	 */
 	pendingPrompts(): readonly Promise<unknown>[];
+	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
+	abandonPreflights(): void;
 	/**
 	 * True once an extension requested shutdown via the shutdown handler. The
 	 * host polls this after each command and decides how to tear down.
@@ -472,6 +475,7 @@ export function createRpcConnectionHandler(
 	let sessionControl: HostSessionControl | undefined;
 	let relocation: RpcSessionRelocation | undefined;
 	const promptCalls = new Set<Promise<unknown>>();
+	const preflights = new PromptPreflights();
 	// Set by the first command that asks this session for a turn; `set_retry_fallback` is refused after it.
 	let turnRequested = false;
 	let unsubscribe: (() => void) | undefined;
@@ -1523,7 +1527,7 @@ export function createRpcConnectionHandler(
 				const admission = handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				promptCalls.add(admission);
@@ -1611,7 +1615,7 @@ export function createRpcConnectionHandler(
 				await handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				return undefined;
@@ -2909,6 +2913,9 @@ export function createRpcConnectionHandler(
 		},
 		pendingPrompts() {
 			return [...promptCalls];
+		},
+		abandonPreflights() {
+			preflights.abandonAll();
 		},
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);

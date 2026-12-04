@@ -6852,6 +6852,8 @@ export class AgentSession {
 			if (expandPromptTemplates) {
 				const skillExpansion = this._expandSkillCommand(expandedText);
 				expandedText = typeof skillExpansion === "string" ? skillExpansion : await skillExpansion;
+				// The last await before the input may queue: a cancelled prompt must not take a queue slot (senpi#8061).
+				throwIfCancelled();
 				const templateExpansion = expandPromptTemplateWithMetadata(expandedText, [...this.promptTemplates]);
 				expandedText = templateExpansion.text;
 				if (
@@ -7094,6 +7096,8 @@ export class AgentSession {
 				return;
 			}
 			await emitInputDisposition("started");
+			// The last await before the turn starts: a cancelled prompt must never write the transcript (senpi#8061).
+			throwIfCancelled();
 			if (
 				claudeRecheckProvider !== undefined &&
 				!this._pendingModelSwitch &&
