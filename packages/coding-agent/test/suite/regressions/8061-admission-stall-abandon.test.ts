@@ -23,8 +23,11 @@ describe("senpi#8061 an acknowledged prompt stalled in its admission", () => {
 			const stall = Promise.withResolvers<void>();
 			const entered = Promise.withResolvers<void>();
 			const io = new Set<Promise<unknown>>();
+			// Armed at the send: a history read the bind itself made is not the prompt's admission.
+			let armed = false;
 			const original = manager[stage].bind(manager) as (...args: unknown[]) => Promise<unknown>;
 			vi.spyOn(manager, stage).mockImplementation(((...args: unknown[]) => {
+				if (!armed) return original(...args);
 				entered.resolve();
 				const call = stall.promise.then(() => original(...args));
 				io.add(call);
@@ -41,16 +44,20 @@ describe("senpi#8061 an acknowledged prompt stalled in its admission", () => {
 			const rpc = fixture.bind();
 
 			// When
+			armed = true;
 			const response = rpc.send({ type: "prompt", message: "stalled", clientMessageId: "stalled-8061" });
 			await entered.promise;
 			expect(rpc.handler.pendingPrompts()).toHaveLength(1);
 			rpc.handler.abandonPreflights();
 
 			// Then
-			expect(await response).toMatchObject({ success: false, errorCode: "handoff_preflight_expired" });
-			await Promise.all(rpc.handler.pendingPrompts());
-			expect(rpc.handler.pendingPrompts()).toHaveLength(0);
-			stall.resolve();
+			try {
+				expect(await response).toMatchObject({ success: false, errorCode: "handoff_preflight_expired" });
+				await Promise.all(rpc.handler.pendingPrompts());
+				expect(rpc.handler.pendingPrompts()).toHaveLength(0);
+			} finally {
+				stall.resolve();
+			}
 			await quiesce();
 			expect(prompt).not.toHaveBeenCalled();
 			expect(rpc.messages().filter((record) => record.type === "response")).toHaveLength(1);
