@@ -170,7 +170,8 @@ async function body(response: Response): Promise<unknown> {
 			.map((line) => line.slice(5).replace(/^ /, ""))
 			.join("\n");
 		const value = parseJson(data);
-		if (complete(value) || modernError(value)) return value;
+		// A generic error must reach probeHttpEra's legacy fallback, as it does in a JSON body.
+		if (complete(value) || modernError(value) || errorReply(value)) return value;
 	}
 	return undefined;
 }
