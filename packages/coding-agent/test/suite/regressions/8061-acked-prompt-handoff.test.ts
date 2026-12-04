@@ -76,7 +76,7 @@ async function startRig(label: string, hold: PreflightHold, graceMs: number): Pr
 		for (const peer of peers) peer.destroy();
 		await fake.close();
 		await reapProcessesUnder(qa.root);
-		await rm(qa.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+		await rm(qa.root, { recursive: true, force: true });
 	});
 	writeRpcModelsJson(qa.agentDir, fake.origin);
 	const extension = join(qa.root, "hold-preflight.ts");
