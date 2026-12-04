@@ -52,3 +52,37 @@ it("does not park while an accepted host request is still in flight", async () =
 		await rm(dir, { recursive: true, force: true });
 	}
 }, 10_000);
+
+// senpi#8057: the session handler answers `prompt` before its preflight runs, so the request itself has settled.
+it("does not park while an acknowledged prompt is still in its preflight", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "handoff-prompt-"));
+	const preflight = Promise.withResolvers<void>();
+	const parked = Promise.withResolvers<void>();
+	const prompts = new Set<Promise<void>>();
+	try {
+		await using rig = createInProcessRig(
+			dir,
+			{ onHandoffParked: async () => parked.resolve() },
+			async (command) => {
+				if (command.type !== "prompt") return;
+				const call = preflight.promise;
+				prompts.add(call);
+				void call.finally(() => prompts.delete(call));
+			},
+			{ pendingPrompts: () => [...prompts] },
+		);
+		const session = opened(await rig.open("client", { cwd: dir, sessionPath: join(dir, "prompt.jsonl") }), 0);
+		await rig.send("client", { type: "prompt", id: "p", sessionId: session.sessionId, message: "hi" });
+		expect(rig.recordsFor("client")).toContainEqual(expect.objectContaining({ type: "queued", for_request: "p" }));
+		await rig.router.beginDrain();
+		await rig.settle();
+		expect(rig.registry.peek(session.sessionId)?.state).toBe("open");
+		expect(rig.records().some((record) => record.type === "session_closed")).toBe(false);
+		preflight.resolve();
+		await parked.promise;
+		expect(rig.registry.peek(session.sessionId)).toBeUndefined();
+	} finally {
+		preflight.resolve();
+		await rm(dir, { recursive: true, force: true });
+	}
+});

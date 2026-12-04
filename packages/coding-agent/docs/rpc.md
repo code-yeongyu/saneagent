@@ -2074,6 +2074,9 @@ client's sessions. A GENERATION HANDOFF replaces the process while its sessions 
    releases the hold after the reopen. An attached client still steers or cancels the running turn and
    reopens the session on the successor after the park, so a session that keeps working never pins a
    superseded generation (senpi#7098).
+   A `prompt` the host acknowledged (its `queued` record) whose preflight has not started the turn yet is still
+   in flight: the drain parks that session only once the prompt has started its turn (which then runs here as
+   its last) or been answered, so an accepted prompt is never dropped by the park (senpi#8057).
    While the successor is still taking over (parks it has not reopened yet, or a predecessor that still runs),
    its `list_sessions` answer carries `handover: { pending, predecessor_draining }` beside `sessions`: the
    listing is not yet the endpoint's whole set, so a reader must not treat a missing session as gone. The field
