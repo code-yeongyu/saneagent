@@ -216,20 +216,6 @@ export function listSlots(credential: PooledCredential | undefined): CredentialS
 	return slots.length > 0 ? [...slots] : [slotFromFlatCredential(credential)];
 }
 
-function signedOutMaterial(value: { signedOut?: boolean; access?: string; refresh?: string; key?: string }): boolean {
-	return value.signedOut === true || (!value.access && !value.refresh && value.key === undefined);
-}
-
-/**
- * An OAuth registration a sign-out left behind: the flat fields and every pooled account are signed out or hold no
- * material, so no request can resolve against it. It is kept for re-login, never counted as configured (senpi#6884).
- */
-export function isSignedOutRegistration(credential: PooledCredential | undefined): boolean {
-	return (
-		credential?.type === "oauth" && signedOutMaterial(credential) && storedSlots(credential).every(signedOutMaterial)
-	);
-}
-
 export function findSlot(credential: PooledCredential | undefined, name: string): CredentialSlot | undefined {
 	return listSlots(credential).find((slot) => slot.name === name);
 }
