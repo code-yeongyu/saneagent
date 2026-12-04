@@ -77,7 +77,12 @@ export interface ExternalAdmissionPort {
 	 */
 	readonly heldPeerDeliveries: () => readonly string[];
 	/** Synchronously enqueues into the runtime's own queue for `lane`. */
-	readonly enqueue: (message: SessionControlDeliveryMessage, lane: ExternalDeliverAs) => void;
+	readonly enqueue: (message: SessionControlDeliveryMessage, lane: Exclude<ExternalDeliverAs, "notice">) => void;
+	/**
+	 * Writes a notice's entry without a turn (senpi#7964): at once on an idle session, at the running run's next tool
+	 * boundary otherwise. Its custody stays open until the entry is written, so a restart writes it, still without a turn.
+	 */
+	readonly note: (message: SessionControlDeliveryMessage, ticket: string) => void;
 	/** Starts a turn carrying `message`; settles when that run is over, whether or not it wrote the entry. */
 	readonly start: (message: SessionControlDeliveryMessage, ticket: string) => Promise<void>;
 }
@@ -242,6 +247,27 @@ export class ExternalAdmission {
 		// Every entry point shares the cap, and nothing is written past it, so the sender keeps the delivery (senpi#7628).
 		if (this.heldPeerDeliveryCount() >= MAX_HELD_PEER_DELIVERIES) return { kind: "held_deliveries_full", turn_epoch };
 		if (!this.gate().can_admit) return { kind: "held_draft", turn_epoch };
+		const message = deliveryMessage(input, stamp);
+		const retain = (lane: ExternalDeliverAs | "start") => {
+			this.pending.set(id, lane);
+			try {
+				const queueOnly = lane !== "notice" && input.whenIdle === "queue";
+				const ticketId = this.port.retain(message, lane, queueOnly, stamp.turnMark);
+				const carrier = { ...message, details: { ...message.details, ticketId } };
+				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
+				return carrier;
+			} catch (cause) {
+				this.pending.delete(id);
+				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
+			}
+		};
+		// A notice takes no turn (senpi#7964): there is no turn to name, start, join or reserve, and no hold or engine-turn
+		// cap keeps it, since it needs none; the held-delivery cap above still bounds it.
+		if (input.deliverAs === "notice") {
+			const carrier = retain("notice");
+			this.port.note(carrier, carrier.details.ticketId);
+			return { kind: "queued", turn_epoch, ...this.position(id) };
+		}
 		// While a delivery start has not begun its run, the turn it opens is already the one its admission was answered
 		// with (senpi#7478), so a steer naming it is meant for that run, as one naming the current epoch always was.
 		if (
@@ -251,7 +277,6 @@ export class ExternalAdmission {
 		) {
 			return { kind: "turn_conflict", turn_epoch };
 		}
-		const message = deliveryMessage(input, stamp);
 		// A follow-up a gateway reserved a turn number for opens its own run at that number, or nothing happens and it
 		// waits with its sender: it never joins, queues into or is held by another run (omo#15871).
 		const reserved =
@@ -261,18 +286,6 @@ export class ExternalAdmission {
 		// A number a run already took cannot be promised again: the gateway reserves a fresh one and retries.
 		if (reserved !== undefined && this.epochs.taken(reserved)) return { kind: "turn_conflict", turn_epoch };
 		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
-		const retain = (lane: ExternalDeliverAs | "start") => {
-			this.pending.set(id, lane);
-			try {
-				const ticketId = this.port.retain(message, lane, input.whenIdle === "queue", stamp.turnMark);
-				const carrier = { ...message, details: { ...message.details, ticketId } };
-				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
-				return carrier;
-			} catch (cause) {
-				this.pending.delete(id);
-				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
-			}
-		};
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
 			const cap = holds.length > 0 ? undefined : this.port.cappedBy();
@@ -384,12 +397,14 @@ export class ExternalAdmission {
 		if (this.fileTakesWrites) this.failed.clear();
 	}
 
-	/** Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery. */
+	/**
+	 * Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery, and a notice is
+	 * in no queue a clear empties: it is still written, so it stays held until then.
+	 */
 	dropQueued(): void {
 		this.releaseRestored();
 		for (const [id, lane] of this.pending) {
-			if (lane !== "start" && lane !== "capped" && lane !== "held" && typeof lane !== "function")
-				this.pending.delete(id);
+			if (lane === "steer" || lane === "followUp") this.pending.delete(id);
 		}
 	}
 

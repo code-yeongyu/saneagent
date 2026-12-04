@@ -22,6 +22,7 @@ import {
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DELEGATED_CONNECTION_CAPABILITY,
 	DELEGATION_ROLES_CAPABILITY,
+	DELIVERY_NOTICE_CAPABILITY,
 	DETACH_CONNECTION_CAPABILITY,
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
@@ -155,6 +156,8 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_HELD_CAPABILITY,
 			"session_row_hold",
 			"external_admission_position",
+			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
+			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,

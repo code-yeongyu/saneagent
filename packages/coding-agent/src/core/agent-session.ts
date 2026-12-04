@@ -311,7 +311,7 @@ import type {
 } from "./extensions/types.ts";
 import { normalizeToolExposure, RUNTIME_EXTENSION_PATH, SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/types.ts";
 import { createUserActivitySource, emitUserActivity, type UserActivityKind } from "./extensions/user-activity.ts";
-import { deliveryIdOf, writtenDeliveryIds } from "./delivery-ids.ts";
+import { deliveryIdOf, isNoticeDelivery, writtenDeliveryIds } from "./delivery-ids.ts";
 import { ExternalAdmission, type InputHold } from "./external-admission.ts";
 import { holdsKeepingPeerDelivery } from "./peer-delivery-hold.ts";
 import { HELD_INPUT_ENTRY, type HeldInput, HeldInputs, type HoldInputResult, heldInputHistory } from "./held-inputs.ts";
@@ -1742,7 +1742,7 @@ export class AgentSession {
 			if (!this.sessionManager.getSessionFile()) throw new Error("The session has no persistent file");
 			return this.workObligations.admitExternal(
 				`${ENGINE_DELIVERY_KEY_PREFIX}${message.customType}:${message.details.delivery_id}`,
-				{ message, ...(lane === "start" ? {} : { deliverAs: lane }) },
+				{ message, ...(lane === "start" || lane === "notice" ? {} : { deliverAs: lane }) },
 				{ queueOnly, turnMark: turnMark ?? (recordIsDelegated() ? "delegated" : "engine") },
 			);
 		},
@@ -1750,6 +1750,13 @@ export class AgentSession {
 		cappedBy: () => this._peerDeliveryCap(),
 		heldPeerDeliveries: () => this.heldPeerDeliveryIds,
 		enqueue: (message, lane) => (lane === "steer" ? this.agent.steer(message) : this.agent.followUp(message)),
+		note: (message, ticket) => {
+			void this.sendCustomMessage(message, { triggerTurn: false, ticket }).catch((error: unknown) => {
+				this._sessionLogger.warn("external_notice_write_failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		},
 		start: async (message, ticket) => {
 			const generation = this._userAbortGeneration;
 			for (let launch = 0; ; launch++) {
@@ -5151,7 +5158,8 @@ export class AgentSession {
 				await this._dispatchTurnEndBoundary(event.message, event.toolResults);
 			}
 			this._turnIndex++;
-			this._flushPendingCustomMessages();
+			// A notice written at this tool boundary joins the run: its next request is built from the refreshed state (senpi#7964).
+			if (this._flushPendingCustomMessages()) this._boundaryRefreshedTurns.add(event.message);
 		} else if (event.type === "message_start") {
 			const extensionEvent: MessageStartEvent = {
 				type: "message_start",
@@ -8168,7 +8176,7 @@ export class AgentSession {
 				options?.triggerTurn &&
 				(this._stopEngineTurn(message.customType, releasedWake !== undefined || releasedByPeer) || admittedCapped)
 			) {
-				if (!releasedWake) this._recordRefusedEngineTurnMessage(appMessage);
+				if (!releasedWake) this._recordWithoutTurn(appMessage);
 			} else if (options?.triggerTurn) {
 				finishSessionWork ??= this._sessionWorkBarrier.begin();
 				const environmentContext = this._pendingEnvironmentContextMessage();
@@ -8246,8 +8254,11 @@ export class AgentSession {
 						: {}),
 				});
 			} else if (this.isStreaming) {
-				if (options?.ticket) this.workObligations.passive(options.ticket);
+				// A notice keeps its custody until its entry is written at the next tool boundary (senpi#7964).
+				if (options?.ticket && !isNoticeDelivery(appMessage)) this.workObligations.passive(options.ticket);
 				this._pendingCustomMessages.push(appMessage);
+			} else if (isNoticeDelivery(appMessage)) {
+				this._writeNotice(appMessage);
 			} else {
 				if (options?.ticket) this.workObligations.passive(options.ticket);
 				this._appendCustomMessage(appMessage);
@@ -9044,10 +9055,11 @@ export class AgentSession {
 	}
 
 	/**
-	 * A refused engine turn still records its message and settles a cross-session delivery it carries. A message
-	 * whose entry the file refuses leaves the context too: its sender redelivers it, and it must not appear twice.
+	 * Records a message no turn runs (a refused engine turn's, a notice's) and settles a cross-session delivery it
+	 * carries. A message whose entry the file refuses leaves the context too: its sender redelivers it, and it must not
+	 * appear twice.
 	 */
-	private _recordRefusedEngineTurnMessage(appMessage: CustomMessage): void {
+	private _recordWithoutTurn(appMessage: CustomMessage): void {
 		try {
 			this._appendCustomMessage(appMessage);
 			this.externalAdmission.observePersisted(appMessage);
@@ -9187,10 +9199,28 @@ export class AgentSession {
 		notify(() => this._emit({ type: "message_end", message: appMessage }));
 	}
 
-	private _flushPendingCustomMessages(): void {
+	/** Writes the custom messages a run held back; true when a notice (senpi#7964) was among them. */
+	private _flushPendingCustomMessages(): boolean {
 		const pending = this._pendingCustomMessages;
 		this._pendingCustomMessages = [];
-		for (const message of pending) this._appendCustomMessage(message);
+		let wroteNotice = false;
+		for (const message of pending) {
+			if (isNoticeDelivery(message)) {
+				this._writeNotice(message);
+				wroteNotice = true;
+			} else this._appendCustomMessage(message);
+		}
+		return wroteNotice;
+	}
+
+	/**
+	 * A notice's entry, written without a turn (senpi#7964). It settles the delivery as a refused engine turn's entry does,
+	 * and only then closes its custody: until here a restart writes it again, still without a turn.
+	 */
+	private _writeNotice(appMessage: CustomMessage): void {
+		this._recordWithoutTurn(appMessage);
+		const ticket = messageTicket(appMessage);
+		if (ticket !== undefined) this.workObligations.passive(ticket);
 	}
 
 	/**
