@@ -1,3 +1,4 @@
+import { isSignedOutRegistration } from "@earendil-works/pi-ai/auth/pool/slots";
 /**
  * Provider-list builders for the /login and /logout selectors.
  *
@@ -89,8 +90,8 @@ export function buildLoginProviderInfos(
  * that lists no api_key row.
  */
 export function authMethodStatus(modelRegistry: ModelRegistry, info: AuthProviderInfo): AuthStatus {
-	const { authStorage } = modelRegistry;
-	if (authStorage.has(info.id) && authStorage.get(info.id)?.type === info.authType) {
+	const credential = modelRegistry.authStorage.get(info.id);
+	if (credential !== undefined && !isSignedOutRegistration(credential) && credential.type === info.authType) {
 		return { configured: true, source: "stored" };
 	}
 	const { status, signIn } = modelRegistry.resolveProviderAuth(info.id);
