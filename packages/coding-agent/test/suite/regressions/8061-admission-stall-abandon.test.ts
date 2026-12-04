@@ -1,5 +1,6 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clientInputContext } from "../../../src/modes/rpc/client-message-events.ts";
 import { createIdentityHarness } from "../rpc-client-identity-harness.ts";
 
 // senpi#8061 (delta review): a prompt is acknowledged before its admission reads the transcript's history and saves the
@@ -23,11 +24,10 @@ describe("senpi#8061 an acknowledged prompt stalled in its admission", () => {
 			const stall = Promise.withResolvers<void>();
 			const entered = Promise.withResolvers<void>();
 			const io = new Set<Promise<unknown>>();
-			// Armed at the send: a history read the bind itself made is not the prompt's admission.
-			let armed = false;
 			const original = manager[stage].bind(manager) as (...args: unknown[]) => Promise<unknown>;
 			vi.spyOn(manager, stage).mockImplementation(((...args: unknown[]) => {
-				if (!armed) return original(...args);
+				// Only this prompt's own admission stalls; other reads of the session pass.
+				if (clientInputContext.getStore()?.clientMessageId !== "stalled-8061") return original(...args);
 				entered.resolve();
 				const call = stall.promise.then(() => original(...args));
 				io.add(call);
@@ -44,7 +44,6 @@ describe("senpi#8061 an acknowledged prompt stalled in its admission", () => {
 			const rpc = fixture.bind();
 
 			// When
-			armed = true;
 			const response = rpc.send({ type: "prompt", message: "stalled", clientMessageId: "stalled-8061" });
 			await entered.promise;
 			expect(rpc.handler.pendingPrompts()).toHaveLength(1);
