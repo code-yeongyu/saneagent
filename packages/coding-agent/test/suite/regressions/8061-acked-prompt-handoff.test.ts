@@ -98,7 +98,7 @@ async function startRig(label: string, hold: PreflightHold, graceMs: number): Pr
 		env,
 		// Long enough that only the drain under test can end the first generation.
 		policy: { idleExitMs: 600_000 },
-		_test: { readinessTimeoutMs: 60_000, launch: supervisorLaunch },
+		_test: { readinessTimeoutMs: 20_000, launch: supervisorLaunch },
 	});
 	return {
 		qa,
@@ -114,7 +114,7 @@ async function startRig(label: string, hold: PreflightHold, graceMs: number): Pr
 				agentDir: qa.agentDir,
 				hostArgs,
 				env,
-				_test: { launch: supervisorLaunch, readinessTimeoutMs: 60_000 },
+				_test: { launch: supervisorLaunch, readinessTimeoutMs: 20_000 },
 			});
 			if (result.action !== "handoff") throw new Error(`handoff refused: ${JSON.stringify(result)}`);
 		},
@@ -142,7 +142,7 @@ async function promptHeldAcrossHandoff(rig: PreflightRig, hold: PreflightHold) {
 	await hold.entered;
 	await rig.handoff();
 	expect(
-		await client.waitFor((record) => record.type === "session_closed" && record.sessionId === idle, 60_000),
+		await client.waitFor((record) => record.type === "session_closed" && record.sessionId === idle, 20_000),
 	).toMatchObject({ reason: "handoff_parked" });
 	return { client, sessionId, sessionPath };
 }
@@ -166,14 +166,14 @@ describe.skipIf(process.platform === "win32")("senpi#8061 an acknowledged prompt
 		hold.release();
 
 		expect(
-			await client.waitFor((record) => record.type === "response" && record.id === "prompt", 30_000),
+			await client.waitFor((record) => record.type === "response" && record.id === "prompt", 20_000),
 		).toMatchObject({ success: true, data: { disposition: "started" } });
 		expect(
-			await client.waitFor((record) => record.type === "session_closed" && record.sessionId === sessionId, 60_000),
+			await client.waitFor((record) => record.type === "session_closed" && record.sessionId === sessionId, 20_000),
 		).toMatchObject({ reason: "handoff_parked" });
-		expect(await waitForPidGone(rig.firstPid, 45_000)).toBe(true);
+		expect(await waitForPidGone(rig.firstPid, 20_000)).toBe(true);
 		expect(await userTextsOnSuccessor(rig, sessionPath)).toContain(PROMPT);
-	}, 180_000);
+	});
 
 	it("fails a prompt whose preflight outlives the handoff grace and still hands the session over", async () => {
 		const hold = await startPreflightHold();
@@ -182,12 +182,12 @@ describe.skipIf(process.platform === "win32")("senpi#8061 an acknowledged prompt
 
 		// The hold is never released: the preflight hangs for good.
 		expect(
-			await client.waitFor((record) => record.type === "response" && record.id === "prompt", 30_000),
+			await client.waitFor((record) => record.type === "response" && record.id === "prompt", 20_000),
 		).toMatchObject({ success: false, errorCode: "handoff_preflight_expired" });
 		expect(
-			await client.waitFor((record) => record.type === "session_closed" && record.sessionId === sessionId, 30_000),
+			await client.waitFor((record) => record.type === "session_closed" && record.sessionId === sessionId, 20_000),
 		).toMatchObject({ reason: "handoff_parked" });
-		expect(await waitForPidGone(rig.firstPid, 45_000)).toBe(true);
+		expect(await waitForPidGone(rig.firstPid, 20_000)).toBe(true);
 		expect(await userTextsOnSuccessor(rig, sessionPath)).not.toContain(PROMPT);
-	}, 180_000);
+	});
 });
