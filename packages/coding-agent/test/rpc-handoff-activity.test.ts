@@ -85,4 +85,4 @@ it("does not park while an acknowledged prompt is still in its preflight", async
 		preflight.resolve();
 		await rm(dir, { recursive: true, force: true });
 	}
-}, 10_000);
+});
