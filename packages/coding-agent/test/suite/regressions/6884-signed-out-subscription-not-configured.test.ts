@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OAuthCredential } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loginRowStatus } from "../../../src/core/auth-providers.ts";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { brandEnvNames } from "../../../src/core/brand.ts";
 import { ModelRegistry } from "../../../src/core/model-registry.ts";
@@ -68,6 +69,12 @@ async function presence(process: Awaited<ReturnType<typeof openProcess>>, provid
 		runtimeStatus: process.runtime.getProviderAuthStatus(provider).configured,
 		registryStatus: process.registry.getProviderAuthStatus(provider).configured,
 		configured: process.runtime.hasConfiguredAuth(provider),
+		loginRow:
+			loginRowStatus(
+				process.registry,
+				{ id: provider, name: provider },
+				provider === PROVIDER ? "oauth" : "api_key",
+			) !== undefined,
 		listed: (await process.storage.list()).some((entry) => entry.providerId === provider),
 		available: available.some((model) => model.provider === provider),
 		registryAvailable: process.registry.getAvailable().some((model) => model.provider === provider),
@@ -81,6 +88,7 @@ const CONFIGURED = {
 	runtimeStatus: true,
 	registryStatus: true,
 	configured: true,
+	loginRow: true,
 	listed: true,
 	available: true,
 	registryAvailable: true,

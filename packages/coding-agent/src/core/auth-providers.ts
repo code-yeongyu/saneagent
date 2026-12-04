@@ -89,7 +89,10 @@ export function buildLoginProviderInfos(
  * that lists no api_key row.
  */
 export function authMethodStatus(modelRegistry: ModelRegistry, info: AuthProviderInfo): AuthStatus {
-	if (modelRegistry.authStorage.get(info.id)?.type === info.authType) return { configured: true, source: "stored" };
+	const { authStorage } = modelRegistry;
+	if (authStorage.has(info.id) && authStorage.get(info.id)?.type === info.authType) {
+		return { configured: true, source: "stored" };
+	}
 	const { status, signIn } = modelRegistry.resolveProviderAuth(info.id);
 	if (!status.configured || status.source === "stored") return { configured: false };
 	return (signIn ? "oauth" : "api_key") === info.authType ? status : { configured: false };
