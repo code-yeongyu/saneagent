@@ -7,39 +7,97 @@ import { parse } from "yaml";
 
 const workflow = parse(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 
-const EVENT_TEST = String.raw`github\.event_name\s*(==|!=)\s*'([a-z_]+)'`;
-const CONTEXT = String.raw`github\.(ref|sha)`;
+const TOKEN = /\s*(\(|\)|,|&&|\|\||==|!=|'[^']*'|[A-Za-z_][\w.]*)/y;
 
 /**
- * Evaluate the expression shapes the CI concurrency block may use, for one event:
- * - `${{ github.event_name == '<event>' }}` (or `!=`), a boolean;
- * - `<prefix>${{ github.<ref|sha> }}` or `<prefix>${{ github.event_name == '<event>' && github.<ref|sha> || github.<ref|sha> }}`,
- *   a group name. The prefix may contain `${{ github.workflow }}`, which is the caller's workflow name when another
- *   workflow calls ci.yml (senpi#3957).
- * Anything else fails, so a new shape has to be taught here instead of being guessed at.
+ * Evaluate one GitHub expression with the subset the CI concurrency block uses: string literals, `github.<event_name|
+ * ref|sha|workflow>`, `==`, `!=`, `&&`, `||` (value-returning, as in Actions), parentheses and `format()`.
+ * `github.workflow` is the caller's workflow name when another workflow calls ci.yml (senpi#3957). Anything else
+ * fails, so a new construct has to be taught here instead of being guessed at.
+ * @param {string} source
+ * @param {Record<string, string>} context
+ */
+function evaluateExpression(source, context) {
+	const tokens = [];
+	TOKEN.lastIndex = 0;
+	while (TOKEN.lastIndex < source.trimEnd().length) {
+		const match = TOKEN.exec(source);
+		assert.ok(match, `unsupported concurrency expression: ${source}`);
+		tokens.push(match[1]);
+	}
+	let at = 0;
+	const take = (expected) => {
+		assert.equal(tokens[at], expected, `unsupported concurrency expression: ${source}`);
+		at++;
+	};
+	const primary = () => {
+		const token = tokens[at++];
+		if (token === "(") {
+			const value = or();
+			take(")");
+			return value;
+		}
+		if (token.startsWith("'")) return token.slice(1, -1);
+		if (token === "format") {
+			take("(");
+			const args = [or()];
+			while (tokens[at] === ",") {
+				at++;
+				args.push(or());
+			}
+			take(")");
+			return String(args[0]).replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index) + 1]));
+		}
+		assert.ok(Object.hasOwn(context, token), `unsupported concurrency expression: ${source}`);
+		return context[token];
+	};
+	const comparison = () => {
+		const left = primary();
+		if (tokens[at] !== "==" && tokens[at] !== "!=") return left;
+		const operator = tokens[at++];
+		return operator === "==" ? left === primary() : left !== primary();
+	};
+	const and = () => {
+		let value = comparison();
+		while (tokens[at] === "&&") {
+			at++;
+			const right = comparison();
+			value = value ? right : value;
+		}
+		return value;
+	};
+	const or = () => {
+		let value = and();
+		while (tokens[at] === "||") {
+			at++;
+			const right = and();
+			value = value ? value : right;
+		}
+		return value;
+	};
+	const value = or();
+	assert.equal(at, tokens.length, `unsupported concurrency expression: ${source}`);
+	return value;
+}
+
+/**
+ * Evaluate a concurrency value for one run: a whole `${{ ... }}` keeps its type (a boolean for cancel-in-progress);
+ * text around `${{ ... }}` segments makes a group name.
  * @param {unknown} value
  * @param {{event: string, ref: string, sha: string, workflow?: string}} run
  */
 function evaluate(value, run) {
 	if (typeof value === "boolean") return value;
-	const workflowName = (run.workflow ?? "CI").replace(/[^\w-]/g, "_");
-	const text = String(value).replace(/\$\{\{\s*github\.workflow\s*\}\}/g, workflowName);
-	const eventTest = (operator, event) => (operator === "==" ? run.event === event : run.event !== event);
-	const boolean = new RegExp(String.raw`^\$\{\{\s*${EVENT_TEST}\s*\}\}$`).exec(text);
-	if (boolean) return eventTest(boolean[1], boolean[2]);
-	const checkpoint = new RegExp(
-		String.raw`^([\w-]*)\$\{\{\s*\(${EVENT_TEST}\s*\|\|\s*${EVENT_TEST}\)\s*&&\s*'([\w-]+)'\s*\|\|\s*${CONTEXT}\s*\}\}$`,
-	).exec(text);
-	if (checkpoint) {
-		const [, prefix, op1, event1, op2, event2, name, context] = checkpoint;
-		return prefix + (eventTest(op1, event1) || eventTest(op2, event2) ? name : run[context]);
-	}
-	const plain = new RegExp(String.raw`^([\w-]*)\$\{\{\s*${CONTEXT}\s*\}\}$`).exec(text);
-	if (plain) return plain[1] + run[plain[2]];
-	const ternary = new RegExp(String.raw`^([\w-]*)\$\{\{\s*${EVENT_TEST}\s*&&\s*${CONTEXT}\s*\|\|\s*${CONTEXT}\s*\}\}$`).exec(text);
-	assert.ok(ternary, `unsupported concurrency expression: ${text}`);
-	const [, prefix, operator, event, whenTrue, whenFalse] = ternary;
-	return prefix + run[eventTest(operator, event) ? whenTrue : whenFalse];
+	const context = {
+		"github.event_name": run.event,
+		"github.ref": run.ref,
+		"github.sha": run.sha,
+		"github.workflow": (run.workflow ?? "CI").replace(/[^\w-]/g, "_"),
+	};
+	const text = String(value);
+	const whole = /^\$\{\{(.*)\}\}$/s.exec(text);
+	if (whole && !whole[1].includes("${{")) return evaluateExpression(whole[1], context);
+	return text.replace(/\$\{\{(.*?)\}\}/gs, (_, expression) => String(evaluateExpression(expression, context)));
 }
 
 const mainPush = (sha) => ({ event: "push", ref: "refs/heads/main", sha });
@@ -77,6 +135,16 @@ describe("CI concurrency (senpi#2960)", () => {
 		assert.equal(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, checkpoint("workflow_dispatch", "c2")));
 		assert.notEqual(evaluate(group, checkpoint("schedule", "c1")), evaluate(group, mainPush("c1")));
 		assert.equal(evaluate(cancel, checkpoint("schedule", "c1")), false);
+	});
+
+	// senpi#8047: a branch diagnostic dispatch and the checkpoint replaced each other's queued run.
+	it("gives a dispatch on another branch its own group, apart from the checkpoint and that branch's pushes", () => {
+		const { group } = workflow.concurrency;
+		const branchDispatch = { event: "workflow_dispatch", ref: "refs/heads/fix/x", sha: "b1" };
+		const checkpoint = { event: "schedule", ref: "refs/heads/main", sha: "c1" };
+		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, checkpoint));
+		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, { event: "workflow_dispatch", ref: "refs/heads/fix/y", sha: "b2" }));
+		assert.notEqual(evaluate(group, branchDispatch), evaluate(group, { event: "push", ref: "refs/heads/fix/x", sha: "b1" }));
 	});
 
 	it("never shares a group between a pull request run and a main push run", () => {
