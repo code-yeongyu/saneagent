@@ -59,7 +59,6 @@ export async function handleClientInput(
 		startsTurn && io.preflights !== undefined
 			? io.preflights.track((error) => {
 					cancel.abort(error);
-					fail(error);
 					abandoned.resolve();
 				})
 			: () => {};
@@ -69,6 +68,8 @@ export async function handleClientInput(
 		})
 		.finally(untrack);
 	await Promise.race([admitted, abandoned.promise]);
+	// Answered here, in the input's own request context, so the failure reaches the client that sent it.
+	if (cancel.signal.aborted) fail(cancel.signal.reason);
 }
 
 async function admitClientInput(
@@ -86,7 +87,7 @@ async function admitClientInput(
 	let disposition: PromptDisposition | undefined;
 	let turnId: string | undefined;
 	const respond = (admission: ClientMessageAdmission | undefined): void => {
-		if (lifetime.responded) return;
+		if (lifetime.responded || lifetime.signal.aborted) return;
 		lifetime.responded = true;
 		lifetime.untrack();
 		const finalDisposition = admission?.disposition ?? disposition;
