@@ -237,6 +237,11 @@ export const SESSION_PERSONA_DURABLE_CAPABILITY = "session_persona_durable";
  * caller that needs a policy fails closed without it.
  */
 export const SESSION_GRANTS_CAPABILITY = "session_grants";
+/**
+ * HOST capability: `admit_external_message` takes `deliverAs: "notice"` (senpi#7964), a delivery that never starts a
+ * turn and never adds one. A caller that must not wake a session sends a notice only to a host that names this.
+ */
+export const DELIVERY_NOTICE_CAPABILITY = "delivery_notice";
 export const SESSION_RETIREMENT_CAPABILITY = "session_retirement";
 /** `retire_session`: retire a session this host holds only as a file, by its durable id (oh-my-openagent#15268). */
 export const RETIRE_SESSION_CAPABILITY = "retire_session";
