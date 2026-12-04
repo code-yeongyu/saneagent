@@ -73,7 +73,7 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
-		(sessionId) => host.activeRequests.has(sessionId),
+		(sessionId) => requestInFlight(host, sessionId),
 		sessionDirectoryRemovedIn(removed),
 	);
 	if (!verdicts) return;
@@ -140,6 +140,14 @@ export function sweepIdleSessions(host: RouterContext): Promise<void> {
 	return sweep;
 }
 
+/**
+ * A request the host still owes `sessionId` an outcome for. A `prompt` leaves `activeRequests` once its handler returns,
+ * before its preflight starts the turn: until then only the binding's unsettled prompts show it (senpi#8057).
+ */
+function requestInFlight(host: RouterContext, sessionId: string): boolean {
+	return host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0;
+}
+
 /** The transcript files of the sessions the registry lists. */
 function openSessionFiles(host: RouterContext): string[] {
 	return host.registry.list().flatMap(({ sessionPath }) => (sessionPath === undefined ? [] : [sessionPath]));
@@ -152,8 +160,7 @@ function sweepIdleSessionsWith(host: RouterContext, directoryRemoved: (sessionFi
 		host.registry,
 		now,
 		idleEvictionMs,
-		(sessionId) =>
-			host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0,
+		(sessionId) => requestInFlight(host, sessionId),
 		directoryRemoved,
 	);
 	for (const sessionId of verdicts.orphaned) void evictIdleSession(host, sessionId, "session_dir_removed");
