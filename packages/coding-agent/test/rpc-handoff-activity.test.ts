@@ -68,10 +68,12 @@ it("hands an acknowledged prompt over with its answer and its message when the d
 			{ onHandoffParked: async () => parked.resolve() },
 			async (command) => {
 				if (command.type !== "prompt") return;
-				const manager = rig.registry.peek(command.sessionId ?? "")?.runtime?.session.sessionManager;
 				const call = preflight.promise.then(() => {
-					manager?.appendMessage({ role: "user", content: command.message, timestamp: Date.now() });
-					manager?.appendMessage(assistantMessage("turn result"));
+					// A runtime the drain already parked is gone: its preflight has no session to start a turn in.
+					const manager = rig.registry.peek(command.sessionId ?? "")?.runtime?.session.sessionManager;
+					if (manager === undefined) return;
+					manager.appendMessage({ role: "user", content: command.message, timestamp: Date.now() });
+					manager.appendMessage(assistantMessage("turn result"));
 					rig.writer.enqueue(command.sessionId ?? "", {
 						type: "response",
 						id: command.id,
@@ -104,7 +106,9 @@ it("hands an acknowledged prompt over with its answer and its message when the d
 			.split("\n")
 			.filter((line) => line.length > 0)
 			.map((line) => JSON.parse(line) as { type: string; message?: { role: string; content: unknown } })
-			.flatMap((entry) => (entry.type === "message" && entry.message?.role === "user" ? [entry.message.content] : []));
+			.flatMap((entry) =>
+				entry.type === "message" && entry.message?.role === "user" ? [entry.message.content] : [],
+			);
 		expect(userTexts).toEqual(["hi"]);
 	} finally {
 		preflight.resolve();
