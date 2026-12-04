@@ -153,7 +153,7 @@ function renderSkills(
 
 	const rootByPath = new Map<string, string>();
 	for (const skill of visibleSkills) {
-		const dir = skill.filePath.split("/").slice(0, -2).join("/"); // parent of <name>/SKILL.md
+		const dir = skillRoot(skillFilePath(skill));
 		if (!rootByPath.has(dir)) rootByPath.set(dir, `r${rootByPath.size}`);
 	}
 
@@ -185,9 +185,10 @@ function renderSkills(
 			lines.push(compactSkillLine(skill, rootByPath, options.namesOnly ? undefined : options.descriptionChars));
 			continue;
 		}
-		const dir = skill.filePath.split("/").slice(0, -2).join("/");
+		const filePath = skillFilePath(skill);
+		const dir = skillRoot(filePath);
 		const alias = rootByPath.get(dir);
-		const relative = skill.filePath.startsWith(`${dir}/`) ? skill.filePath.slice(dir.length + 1) : skill.filePath;
+		const relative = filePath.startsWith(`${dir}/`) ? filePath.slice(dir.length + 1) : filePath;
 		lines.push("  <skill>");
 		lines.push(`    <name>${escapeXml(skill.name)}</name>`);
 		if (!options.namesOnly) {
@@ -210,14 +211,26 @@ function compactSkillLine(
 	rootByPath: ReadonlyMap<string, string>,
 	descriptionChars: number | undefined,
 ): string {
-	const dir = skill.filePath.split("/").slice(0, -2).join("/");
+	const filePath = skillFilePath(skill);
+	const dir = skillRoot(filePath);
 	const alias = rootByPath.get(dir);
-	const relative = skill.filePath.startsWith(`${dir}/`) ? skill.filePath.slice(dir.length + 1) : skill.filePath;
+	const relative = filePath.startsWith(`${dir}/`) ? filePath.slice(dir.length + 1) : filePath;
 	const location = relative === `${skill.name}/SKILL.md` ? alias : `${alias}/${relative}`;
 	const head = `- ${escapeXml(skill.name)} [${escapeXml(location ?? relative)}]`;
 	return descriptionChars === undefined
 		? head
 		: `${head}: ${escapeXml(oneLineDescription(skill.description, descriptionChars))}`;
+}
+
+// Windows paths arrive with backslashes; roots and relative locations are computed on "/" separators,
+// which the read tool also accepts on Windows.
+function skillFilePath(skill: Skill): string {
+	return skill.filePath.replace(/\\/g, "/");
+}
+
+// The parent of <name>/SKILL.md.
+function skillRoot(filePath: string): string {
+	return filePath.split("/").slice(0, -2).join("/");
 }
 
 function escapeXml(str: string): string {
