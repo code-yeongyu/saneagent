@@ -23,6 +23,7 @@ import { stampLogin } from "@earendil-works/pi-ai/auth/pool/login-id";
 import {
 	appendLoginSlot,
 	type CredentialSlot,
+	isSignedOutRegistration,
 	listSlots,
 	type PooledCredential,
 	projectSlot,
@@ -561,10 +562,9 @@ export class ReadOnlyAuthStorage implements CredentialStore {
 
 	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
 		options?.signal?.throwIfAborted();
-		const credentials = Object.entries(this.load()).map(([providerId, credential]) => ({
-			providerId,
-			type: credential.type,
-		}));
+		const credentials = Object.entries(this.load())
+			.filter(([, credential]) => !isSignedOutRegistration(credential))
+			.map(([providerId, credential]) => ({ providerId, type: credential.type }));
 		options?.signal?.throwIfAborted();
 		return credentials;
 	}
@@ -1102,8 +1102,10 @@ export class AuthStorage implements CredentialStore {
 		});
 	}
 
+	/** A signed-out registration stays stored for re-login but is not a credential the provider has (senpi#6884). */
 	has(provider: string): boolean {
-		return provider in this.data;
+		const credential = this.data[provider];
+		return credential !== undefined && !isSignedOutRegistration(credential);
 	}
 
 	hasAuth(provider: string): boolean {
@@ -1291,10 +1293,9 @@ export class AuthStorage implements CredentialStore {
 	/** List credential metadata without resolving configured key values. */
 	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
 		const entries = new Map(
-			Object.entries(await this.readLatestData(options)).map(([providerId, credential]) => [
-				providerId,
-				{ providerId, type: credential.type },
-			]),
+			Object.entries(await this.readLatestData(options))
+				.filter(([, credential]) => !isSignedOutRegistration(credential))
+				.map(([providerId, credential]) => [providerId, { providerId, type: credential.type }]),
 		);
 		options?.signal?.throwIfAborted();
 		for (const providerId of this.runtimeOverrides.keys()) {

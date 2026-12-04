@@ -68,7 +68,7 @@ import {
 	wrapStreamWithModelRecovery,
 } from "@earendil-works/pi-ai";
 import { isLinkedSignInStore } from "./linked-sign-in.ts";
-import type { PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
+import { isSignedOutRegistration, type PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
 import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
 import { setOAuthPageBrand } from "@earendil-works/pi-ai/utils/oauth-page";
 import {
@@ -606,7 +606,7 @@ export class ModelRuntime implements Models {
 				configuredProviders.delete(providerId);
 				authByProvider.delete(providerId);
 			}
-			if (credential) storedProviders.add(providerId);
+			if (credential && !isSignedOutRegistration(credential)) storedProviders.add(providerId);
 			else storedProviders.delete(providerId);
 			const all = [...this.models.getModels()];
 			const availableById = new Map(
