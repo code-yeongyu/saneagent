@@ -225,7 +225,9 @@ function signedOutMaterial(value: { signedOut?: boolean; access?: string; refres
  * material, so no request can resolve against it. It is kept for re-login, never counted as configured (senpi#6884).
  */
 export function isSignedOutRegistration(credential: PooledCredential | undefined): boolean {
-	return credential?.type === "oauth" && signedOutMaterial(credential) && storedSlots(credential).every(signedOutMaterial);
+	return (
+		credential?.type === "oauth" && signedOutMaterial(credential) && storedSlots(credential).every(signedOutMaterial)
+	);
 }
 
 export function findSlot(credential: PooledCredential | undefined, name: string): CredentialSlot | undefined {
