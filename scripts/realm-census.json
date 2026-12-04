@@ -10048,6 +10048,10 @@
 			"class": "per-copy-safe",
 			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
 		},
+		"packages/coding-agent/src/utils/process-identity.ts#darwinStatus": {
+			"class": "per-copy-safe",
+			"reason": "lazy load or memo of a module, native binding or probe result; each copy loads its own, a split only repeats the load"
+		},
 		"packages/coding-agent/src/utils/realpath-without-open.ts#MISSING_PATH_CODES": {
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
