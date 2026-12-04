@@ -6460,6 +6460,8 @@ export class AgentSession {
 			submittedByCommand: options?.source === "extension",
 		});
 		this._promptsInFlight++;
+		// A cancelled prompt holds no external delivery back while its preflight is still unwinding (senpi#8061).
+		options?.signal?.addEventListener("abort", () => hold.end(), { once: true });
 		const observedPauseSeq = this._engineTurnHold.currentPauseSeq;
 		let heldByNewerStop = false;
 		try {
@@ -6652,10 +6654,14 @@ export class AgentSession {
 			this._promptStartClaim = claim;
 		};
 		if (!this.isStreaming && !startWasPending) claimStart();
+		// A cancelled preflight stops counting as session work at once, even while an await it cannot leave (a hung
+		// extension handler) still holds it: a draining host can then park the session (senpi#8061).
+		options?.signal?.addEventListener("abort", () => releaseStart(false), { once: true });
 		// Releasing a claim that never started its turn runs the input that joined it, and only that: input
 		// queued on an idle session by default (`whenIdle: "queue"`) still waits for the next turn.
 		const releaseStart = (started: boolean): void => {
-			if (!ownsPromptStart || claim === undefined) return;
+			// Once only: a cancelled prompt releases its claim at the abort, and again in its `finally` (senpi#8061).
+			if (!ownsPromptStart || claim === undefined || claim.started !== undefined) return;
 			claim.started = started;
 			this._promptStartPending = false;
 			this._notifyAdmissionIdle();
@@ -6852,6 +6858,8 @@ export class AgentSession {
 			if (expandPromptTemplates) {
 				const skillExpansion = this._expandSkillCommand(expandedText);
 				expandedText = typeof skillExpansion === "string" ? skillExpansion : await skillExpansion;
+				// The last await before the input may queue: a cancelled prompt must not take a queue slot (senpi#8061).
+				throwIfCancelled();
 				const templateExpansion = expandPromptTemplateWithMetadata(expandedText, [...this.promptTemplates]);
 				expandedText = templateExpansion.text;
 				if (
@@ -7094,6 +7102,8 @@ export class AgentSession {
 				return;
 			}
 			await emitInputDisposition("started");
+			// The last await before the turn starts: a cancelled prompt must never write the transcript (senpi#8061).
+			throwIfCancelled();
 			if (
 				claudeRecheckProvider !== undefined &&
 				!this._pendingModelSwitch &&
