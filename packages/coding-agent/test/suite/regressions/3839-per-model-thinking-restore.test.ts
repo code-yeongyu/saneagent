@@ -97,8 +97,8 @@ describe("favorite cycle rollback after model_select", () => {
 				content: "context ".repeat(21_000),
 				timestamp: Date.now(),
 			});
-			session.agent.state.messages = sessionManager.buildSessionContext().messages;
-			const before = sessionManager.getBranch().length;
+			session.agent.state.messages = (await sessionManager.buildSessionContext()).messages;
+			const before = (await sessionManager.getBranch()).length;
 
 			const cycle = session.cycleModel();
 			if (outcome === "held") {
@@ -115,8 +115,7 @@ describe("favorite cycle rollback after model_select", () => {
 			expect(session.thinkingSelection).toEqual({ level: "high", source: "explicit" });
 			expect(session.thinkingLevelSource).toBe("explicit");
 			expect(
-				sessionManager
-					.getBranch()
+				(await sessionManager.getBranch())
 					.slice(before)
 					.filter((entry) => entry.type === "model_change" || entry.type === "thinking_level_change"),
 			).toEqual([]);
