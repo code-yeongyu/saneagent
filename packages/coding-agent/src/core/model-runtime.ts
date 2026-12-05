@@ -448,7 +448,7 @@ export class ModelRuntime implements Models {
 			modelsPath,
 			modelsStore,
 			providers,
-			options.allowModelNetwork ?? false,
+			envValue("OFFLINE") === undefined && options.allowModelNetwork === true,
 			options.modelRefreshTimeoutMs ?? 15_000,
 			options.agentDir
 				? join(options.agentDir, "credential-pool-state.json")
@@ -1563,6 +1563,25 @@ export class ModelRuntime implements Models {
 		if ((await ModelConfig.load(this.modelsPath)).readsSameFileAs(this.config)) return false;
 		await this.refresh(options);
 		return true;
+	}
+
+	/**
+	 * Refresh model catalogs over the network without blocking the caller, so ids published after
+	 * this build reach sessions without /login or /model. OFFLINE (PI_OFFLINE, --offline) keeps it
+	 * off. Failures are reported to stderr and never reject; the promise settles once the
+	 * refreshed catalog is visible.
+	 */
+	startBackgroundCatalogRefresh(): Promise<void> {
+		if (envValue("OFFLINE") !== undefined) return Promise.resolve();
+		return this.refresh({ allowNetwork: true, signal: AbortSignal.timeout(this.modelRefreshTimeoutMs) }).then(
+			() => {},
+			(error: unknown) => {
+				process.stderr.write(
+					`Background model catalog refresh failed: ${error instanceof Error ? error.message : String(error)}
+`,
+				);
+			},
+		);
 	}
 
 	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {
