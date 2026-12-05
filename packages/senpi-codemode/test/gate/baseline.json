@@ -4842,6 +4842,7 @@
       "packages/senpi-codemode/src/kernels/shared/subprocess-queue.ts",
       "packages/senpi-codemode/src/kernels/shared/subprocess-run.ts",
       "packages/senpi-codemode/src/kernels/shared/subprocess-startup.ts",
+      "packages/senpi-codemode/src/output/artifact-writer.ts",
       "packages/senpi-codemode/src/output/output-meta.ts",
       "packages/senpi-codemode/src/output/streaming-output-buffer.ts",
       "packages/senpi-codemode/src/output/streaming-output.ts",
@@ -4877,6 +4878,7 @@
       "packages/senpi-codemode/src/tool/eval-kernel-reset-refused-error.ts",
       "packages/senpi-codemode/src/tool/eval-request.ts",
       "packages/senpi-codemode/src/tool/eval-tool.ts",
+      "packages/senpi-codemode/src/tool/image-integrity.ts",
       "packages/senpi-codemode/src/tool/image-resize.ts",
       "packages/senpi-codemode/src/tool/image.ts",
       "packages/senpi-codemode/src/tool/interrupt-note.ts",
@@ -5009,6 +5011,7 @@
       "packages/senpi-codemode/src/kernels/js/group-signal-notice.js",
       "packages/senpi-codemode/src/kernels/js/handles.js",
       "packages/senpi-codemode/src/kernels/js/host-entries.ts",
+      "packages/senpi-codemode/src/kernels/js/image-payload-guard.js",
       "packages/senpi-codemode/src/kernels/js/inline-worker.ts",
       "packages/senpi-codemode/src/kernels/js/interpose-bun.js",
       "packages/senpi-codemode/src/kernels/js/interpose-capabilities.js",
@@ -5110,6 +5113,7 @@
       "packages/senpi-codemode/src/kernels/shared/subprocess-queue.ts",
       "packages/senpi-codemode/src/kernels/shared/subprocess-run.ts",
       "packages/senpi-codemode/src/kernels/shared/subprocess-startup.ts",
+      "packages/senpi-codemode/src/output/artifact-writer.ts",
       "packages/senpi-codemode/src/output/output-meta.ts",
       "packages/senpi-codemode/src/output/streaming-output-buffer.ts",
       "packages/senpi-codemode/src/output/streaming-output.ts",
@@ -5145,6 +5149,7 @@
       "packages/senpi-codemode/src/tool/eval-kernel-reset-refused-error.ts",
       "packages/senpi-codemode/src/tool/eval-request.ts",
       "packages/senpi-codemode/src/tool/eval-tool.ts",
+      "packages/senpi-codemode/src/tool/image-integrity.ts",
       "packages/senpi-codemode/src/tool/image-resize.ts",
       "packages/senpi-codemode/src/tool/image.ts",
       "packages/senpi-codemode/src/tool/interrupt-note.ts",
@@ -8052,7 +8057,11 @@
       "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps parenthesized comma sequence ending in a non-assignment expression": "passed",
       "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) reports the failing field instead of init properties when a result frame fails validation": "passed",
       "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel settles HTTPError with numeric code immediately and preserves globals across cells": "passed",
-      "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel ends a cell immediately with a named bridge error on an invalid result frame and keeps globals": "passed"
+      "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel ends a cell immediately with a named bridge error on an invalid result frame and keeps globals": "passed",
+      "test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) omits 440 KB dataBase64 from returned values and logs so text stays <= 2 KB (omo#12185)": "passed",
+      "test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) ends the cell cleanly as an error without retaining a truncated or corrupted PNG in content (omo#14884)": "passed",
+      "test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) caps a 100 MiB spilled artifact at 16 MiB + 4 KiB (3 MiB head + tail) with an omitted-bytes marker (C8)": "passed",
+      "test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) caps inline eval text at 36,864 B (20,480 head + 16,384 tail) on a 10 MB cell with sizes and artifact path (C6)": "passed"
     }
   },
   "unmeasured": []
