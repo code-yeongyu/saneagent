@@ -95,14 +95,12 @@ describe("jev-router example", () => {
 		const respond = (...messages: AssistantMessage[]) => codex.appendResponses(messages);
 		const dispatched = () =>
 			harness.session.messages.flatMap((m) => (m.role === "assistant" ? [m.model.replace("gpt-5.6-", "")] : []));
-		const phases = () =>
-			harness.sessionManager
-				.getBranch()
-				.flatMap((entry) =>
-					entry.type === "custom" && entry.customType === VIRTUAL_MODEL_STATE_ENTRY
-						? [(entry.data as VirtualModelStateData<{ phase: string }>).state.phase]
-						: [],
-				);
+		const phases = async () =>
+			(await harness.sessionManager.getBranch()).flatMap((entry) =>
+				entry.type === "custom" && entry.customType === VIRTUAL_MODEL_STATE_ENTRY
+					? [(entry.data as VirtualModelStateData<{ phase: string }>).state.phase]
+					: [],
+			);
 		return { harness, dispatched, respond, phases };
 	}
 
@@ -118,7 +116,7 @@ describe("jev-router example", () => {
 
 		// Sol reads and makes the first edit; the tool-result follow-up of the same turn goes to Luna.
 		expect(dispatched()).toEqual(["sol", "sol", "luna", "luna"]);
-		expect(phases()).toEqual(["planning", "implementation"]);
+		expect(await phases()).toEqual(["planning", "implementation"]);
 		expect(harness.session.model).toMatchObject({ provider: "jev", id: "auto" });
 	});
 
@@ -132,6 +130,6 @@ describe("jev-router example", () => {
 		await harness.session.prompt("Add a verbose flag.");
 
 		expect(dispatched()).toEqual(["terra", "terra", "luna"]);
-		expect(phases()).toEqual(["planning", "implementation"]);
+		expect(await phases()).toEqual(["planning", "implementation"]);
 	});
 });

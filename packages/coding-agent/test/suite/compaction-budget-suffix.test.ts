@@ -37,10 +37,10 @@ function longSession(manager = SessionManager.inMemory()) {
 }
 
 describe("senpi#4161 budget-only compaction recovery", () => {
-	it("searches shorter atomic suffixes when default retention exceeds the budget", () => {
+	it("searches shorter atomic suffixes when default retention exceeds the budget", async () => {
 		// Given a long replay-safe transcript whose tool envelopes exceed the window.
 		const manager = longSession();
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const preparation = prepareCompaction(branch, DEFAULT_COMPACTION_SETTINGS, true);
 		if (!preparation) throw new Error("Expected compactable fixture");
 		const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -67,7 +67,7 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 		if (!result) throw new Error("Expected shorter safe suffix");
 		expect(result.estimatedTokensAfter).toBeLessThanOrEqual(576_000);
 		manager.appendCompaction(result.summary, result.firstKeptEntryId, result.tokensBefore, result.details, true);
-		const retained = convertToLlm(manager.buildSessionContext().messages);
+		const retained = convertToLlm((await manager.buildSessionContext()).messages);
 		const calls = retained.flatMap((message) =>
 			message.role === "assistant"
 				? message.content.flatMap((block) => (block.type === "toolCall" ? [block.id] : []))
@@ -88,7 +88,7 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 			harness.setResponses([() => fauxAssistantMessage("ready")]);
 			await harness.session.prompt("Initialize the synthetic session");
 			longSession(harness.sessionManager);
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				() =>
 					fauxAssistantMessage("", { stopReason: "error", errorMessage: "Synthetic terminal provider failure" }),
@@ -121,13 +121,13 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 			});
 			await harness.session.prompt("Continue with the retained log");
 			expect(getAssistantTexts(harness)).toContain("continued");
-			expect(harness.sessionManager.buildSessionContext().messages.length).toBeGreaterThan(0);
+			expect((await harness.sessionManager.buildSessionContext()).messages.length).toBeGreaterThan(0);
 		} finally {
 			harness.cleanup();
 		}
 	});
 
-	it.each([false, true])("reports budget despite invalid-boundary noise (parallel calls: %s)", (parallel) => {
+	it.each([false, true])("reports budget despite invalid-boundary noise (parallel calls: %s)", async (parallel) => {
 		// Given a transcript with no fitting suffix, including a non-message oldest entry.
 		const manager = SessionManager.inMemory();
 		manager.appendModelChange("faux", "large");
@@ -161,7 +161,7 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 		} else {
 			manager.appendMessage(fauxAssistantMessage("reply ".repeat(700_000), { timestamp: 2 }));
 		}
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const preparation = prepareCompaction(branch, DEFAULT_COMPACTION_SETTINGS, true);
 		if (!preparation) throw new Error("Expected compactable fixture");
 		const diagnostics: DeterministicFallbackDiagnostic = {};
@@ -192,7 +192,7 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 		expect(diagnostic.bestCandidate.estimatedTokens).toBeLessThan(diagnostic.firstCandidate.estimatedTokens);
 	});
 
-	it("counts each rejected boundary once across latest-user and later-suffix searches", () => {
+	it("counts each rejected boundary once across latest-user and later-suffix searches", async () => {
 		// Given an oversized steering request after the prepared boundary and no fitting suffix.
 		const manager = SessionManager.inMemory();
 		const text = "oversized ".repeat(10_000);
@@ -200,7 +200,7 @@ describe("senpi#4161 budget-only compaction recovery", () => {
 		manager.appendMessage(fauxAssistantMessage(text, { timestamp: 1 }));
 		manager.appendMessage({ role: "user", content: text, timestamp: 2 });
 		manager.appendMessage(fauxAssistantMessage(text, { timestamp: 3 }));
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const preparation = prepareCompaction(branch, DEFAULT_COMPACTION_SETTINGS, true);
 		if (!preparation) throw new Error("Expected compactable fixture");
 		const diagnostics: DeterministicFallbackDiagnostic = {};
