@@ -5,7 +5,7 @@ import { syntheticCacheSession } from "../support/cache-replay-fixture.ts";
 import { cacheWriteTokens, replayContextCache } from "../support/cache-replay-model.ts";
 
 describe("offline cache cost model", () => {
-	it.each([true, false])("uses recorded ceiling anchors only when their cut matches: %s", (matches) => {
+	it.each([true, false])("uses recorded ceiling anchors only when their cut matches: %s", async (matches) => {
 		const entries = syntheticCacheSession().slice(0, 11);
 		const response = entries.at(-1);
 		if (response?.type !== "message") throw new Error("Missing response fixture");
@@ -27,17 +27,21 @@ describe("offline cache cost model", () => {
 		};
 		response.parentId = saved.id;
 		entries.splice(entries.length - 1, 0, saved);
-		const result = replayContextCache(entries, { contextWindow: 100_000, fixedPrefixTokens: 0, feedback: false });
+		const result = await replayContextCache(entries, {
+			contextWindow: 100_000,
+			fixedPrefixTokens: 0,
+			feedback: false,
+		});
 		expect(result.recordedUsageAnchors).toBe(matches ? 1 : 0);
 		expect(result.compactionRequiredRequests).toBe(matches ? 1 : 0);
 	});
 
-	it("averages both outgoing request sizes including the fixed prompt prefix", () => {
+	it("averages both outgoing request sizes including the fixed prompt prefix", async () => {
 		const entries = syntheticCacheSession().slice(0, 5);
 		const messages = entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
 		const firstRequest = estimateTotalTokens(messages.slice(0, 1)) + 123;
 		const secondRequest = estimateTotalTokens(messages.slice(0, 3)) + 123;
-		const result = replayContextCache(entries, {
+		const result = await replayContextCache(entries, {
 			contextWindow: 1_000_000,
 			fixedPrefixTokens: 123,
 			feedback: true,
@@ -47,8 +51,12 @@ describe("offline cache cost model", () => {
 		expect(result.averageOutgoingRequestTokens).toBe(Math.round(((firstRequest + secondRequest) / 2) * 100) / 100);
 	});
 
-	it("reports a zero average when the recording contains no requests", () => {
-		const result = replayContextCache([], { contextWindow: 1_000_000, fixedPrefixTokens: 123, feedback: false });
+	it("reports a zero average when the recording contains no requests", async () => {
+		const result = await replayContextCache([], {
+			contextWindow: 1_000_000,
+			fixedPrefixTokens: 123,
+			feedback: false,
+		});
 		expect(result.averageOutgoingRequestTokens).toBe(0);
 	});
 
@@ -69,12 +77,12 @@ describe("offline cache cost model", () => {
 		);
 	});
 
-	it("uses the actual frontier state rather than recorded usage to classify the new cache lineage", () => {
+	it("uses the actual frontier state rather than recorded usage to classify the new cache lineage", async () => {
 		const entries = syntheticCacheSession().slice(0, 5);
 		for (const entry of entries) {
 			if (entry.type === "message" && entry.message.role === "assistant") entry.message.usage.input = 600_000;
 		}
-		const result = replayContextCache(entries, {
+		const result = await replayContextCache(entries, {
 			contextWindow: 1_000_000,
 			fixedPrefixTokens: 0,
 			feedback: false,

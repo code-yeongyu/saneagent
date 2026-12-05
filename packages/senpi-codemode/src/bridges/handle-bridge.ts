@@ -10,7 +10,7 @@ import { parseOutputArgs, parseRefArgs, parseSendArgs, parseWaitArgs } from "../
 import type { HandleBackend, HandleRegistry } from "../handles/handle-registry.ts";
 import { waitForHandles } from "../handles/wait.ts";
 
-export const HANDLE_TOOL_NAMES = [
+const HANDLE_TOOL_NAMES = [
 	RESERVED_WAIT_TOOL,
 	RESERVED_HANDLE_STATUS_TOOL,
 	RESERVED_HANDLE_OUTPUT_TOOL,

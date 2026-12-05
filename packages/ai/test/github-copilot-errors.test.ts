@@ -7,6 +7,7 @@ import type { AssistantMessage, AssistantMessageEventStream, Context } from "../
 import { classifyErrorMessage } from "../src/utils/retry.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const context: Context = { messages: [{ role: "user", content: "Reply with OK.", timestamp: 0 }] };
 const REQUEST_ID = "C6FD:A429:AEB5500:CC3FDF2:6ABA4D81";
@@ -39,7 +40,7 @@ describe("GitHub Copilot failures are explained, not bare statuses (#2297)", () 
 
 	it("names a 403 on the Anthropic Messages API", async () => {
 		const error = await failure(
-			streamAnthropic(getModel("github-copilot", "claude-opus-5"), normalizeContext(context), {
+			streamAnthropic(catalogModel("github-copilot", "anthropic-messages"), normalizeContext(context), {
 				apiKey: "tid=test",
 				fetch: replying(() => new Response("", { status: 403, headers: { "x-github-request-id": REQUEST_ID } })),
 			}),

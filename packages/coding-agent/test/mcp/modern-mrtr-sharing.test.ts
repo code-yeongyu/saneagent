@@ -35,7 +35,7 @@ describe("MRTR request ownership", () => {
 			code: "MCP_MRTR_PROCESSING_UNAVAILABLE",
 		});
 		const capabilities = ["_meta", "io.modelcontextprotocol/clientCapabilities"];
-		expect(script.requests[0]?.params).toHaveProperty(capabilities, { elicitation: {} });
+		expect(script.requests[0]?.params).toHaveProperty(capabilities, { elicitation: { form: {}, url: {} } });
 		expect(script.requests[2]?.params).toHaveProperty(capabilities, {});
 		expect(script.requests).toHaveLength(3);
 	});
