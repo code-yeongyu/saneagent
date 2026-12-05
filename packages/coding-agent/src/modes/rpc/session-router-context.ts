@@ -7,7 +7,9 @@ import { ADMISSION_LIMITS, CompactAdmissions } from "./compact-admissions.ts";
 import { advertisedCompactCapabilities } from "./compact-negotiation.ts";
 import { latestSessionEffect } from "./effect-ledger.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
+import { DEFAULT_HANDOFF_GRACE_MS } from "./host-lifecycle-policy.ts";
 
+import { PromptAnswerers } from "./prompt-answerer.ts";
 import type { RpcHostKernelMemory } from "./rpc-types.ts";
 
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
@@ -48,6 +50,8 @@ export class RouterContext {
 
 	/** Opens currently awaiting runtime/binding setup, keyed by connection. */
 	readonly opensByConnection = new Map<string, Set<Promise<void>>>();
+	/** Every physical open, including a clientless retained-session reopen before its registry row exists. */
+	opensInFlight = 0;
 
 	/** Connections whose socket has already been detached. */
 	readonly releasedConnections = new Set<string>();
@@ -91,6 +95,8 @@ export class RouterContext {
 	readonly connectionRoles = new ConnectionRoles();
 	/** senpi#6245: read once at host start; true only under the dated migration opt-out. */
 	readonly allowUnattached = readUnattachedOptOut(process.env);
+	/** Who may answer each run's prompts (senpi#7572); memory only. */
+	readonly answerers = new PromptAnswerers();
 
 	readonly finalizations = new Map<string, { promise: Promise<void>; resolve: () => void }>();
 
@@ -112,6 +118,12 @@ export class RouterContext {
 	drainTimer: ReturnType<typeof setInterval> | undefined;
 
 	draining = false;
+	/** When this generation began its handoff drain, on `idleNow`'s clock; the preflight deadline counts from here. */
+	drainStartedAt: number | undefined;
+	/** The drain's wait on a prompt still in preflight (senpi#8061, `RpcSessionIdlePolicy.handoffGraceMs`). */
+	readonly handoffGraceMs: number;
+	/** A conditional drain admits no further requests, including on already accepted connections. */
+	conditionalDrain = false;
 
 	handoffParks = 0;
 
@@ -211,6 +223,7 @@ export class RouterContext {
 		this.onEmptyExit = idle?.onEmptyExit;
 		this.onTelemetryContainmentLost = idle?.onTelemetryContainmentLost ?? exitForTelemetryContainment;
 		this.onHandoffParked = idle?.onHandoffParked;
+		this.handoffGraceMs = idle?.handoffGraceMs ?? DEFAULT_HANDOFF_GRACE_MS;
 		this.handoverParkedDir = idle?.handoverParkedDir;
 		this.canExitWhenEmpty = idle?.canExitWhenEmpty;
 		writer.status.setSource(registryStatusSource(registry));

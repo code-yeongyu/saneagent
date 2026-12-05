@@ -8,6 +8,10 @@ export interface AuthorizationScopeInput {
 	readonly configuredScopes?: readonly string[];
 	/** `scopes_supported` of the protected resource metadata. */
 	readonly scopesSupported?: readonly string[];
+	/** `scopes_supported` of the authorization server metadata (the `offline_access` step). */
+	readonly authorizationServerScopes?: readonly string[];
+	/** The client declares the `refresh_token` grant (the `offline_access` step). */
+	readonly refreshTokenGrant?: boolean;
 }
 
 /** Space-separated union of scope strings, first occurrence first; `undefined` when empty. */
@@ -25,9 +29,24 @@ export function scopeUnion(...scopes: (string | readonly string[] | undefined)[]
  * and Step-Up Authorization Flow). `undefined` sends no `scope` parameter.
  */
 export function selectAuthorizationScope(input: AuthorizationScopeInput): string | undefined {
+	return withOfflineAccess(requestedScope(input), input);
+}
+
+function requestedScope(input: AuthorizationScopeInput): string | undefined {
 	if (input.stepUpScope !== undefined && input.stepUpScope.length > 0) {
 		return scopeUnion(input.grantedScope, input.stepUpScope, input.challengeScope, input.configuredScopes);
 	}
-	if (input.challengeScope !== undefined && input.challengeScope.length > 0) return scopeUnion(input.challengeScope);
-	return scopeUnion(input.scopesSupported);
+	// An explicit `oauth.scopes` is always requested and replaces the server's `scopes_supported` default.
+	if (input.challengeScope !== undefined && input.challengeScope.length > 0) {
+		return scopeUnion(input.challengeScope, input.configuredScopes);
+	}
+	return scopeUnion(input.configuredScopes) ?? scopeUnion(input.scopesSupported);
+}
+
+// MCP spec 2026-07-28 Refresh Tokens (MAY): without `offline_access` OpenID Connect style servers issue no refresh
+// token. Only added to a scope that is being sent; the SDK then adds `prompt=consent`.
+function withOfflineAccess(scope: string | undefined, input: AuthorizationScopeInput): string | undefined {
+	if (scope === undefined || input.refreshTokenGrant !== true) return scope;
+	if (!input.authorizationServerScopes?.includes("offline_access")) return scope;
+	return scopeUnion(scope, "offline_access");
 }

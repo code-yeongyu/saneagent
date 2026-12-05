@@ -12,16 +12,23 @@ export interface KeychainReaderDeps {
 }
 
 const KEYCHAIN_READ_TIMEOUT_MS = 5_000;
-/** `security`'s exit status for errSecInteractionNotAllowed: no login session (an ssh shell) or a locked Keychain. */
-const INTERACTION_NOT_ALLOWED = 36;
+/** `security`'s exit status for errSecItemNotFound. */
+const ITEM_NOT_FOUND = 44;
 
-/** The Keychain exists but this process may not read it; distinct from "not signed in". */
-export const KEYCHAIN_UNREADABLE = "keychain_unreadable";
+/**
+ * What reading the owner's item gave. `missing`: no item under that name. `unreadable`: the item exists but this
+ * process may not read it (a refusal, a locked Keychain, a prompt nobody answered before the timeout, an unparsable
+ * value). `stale`: read, and its access token is past its expiry: only the claude CLI refreshes it.
+ */
+export type ClaudeCliKeychainRead =
+	| { readonly kind: "token"; readonly accessToken: string }
+	| { readonly kind: "missing" }
+	| { readonly kind: "unreadable" }
+	| { readonly kind: "stale" };
 
-function isInteractionRefused(error: unknown): boolean {
+function isItemNotFound(error: unknown): boolean {
 	const { code, stderr } = error as { code?: unknown; stderr?: unknown };
-	if (code === INTERACTION_NOT_ALLOWED) return true;
-	return typeof stderr === "string" && /interaction is not allowed|keychain.*locked/i.test(stderr);
+	return code === ITEM_NOT_FOUND || (typeof stderr === "string" && /could not be found/i.test(stderr));
 }
 const ACCOUNT_NAME = /^[a-zA-Z0-9._-]+$/;
 
@@ -72,35 +79,34 @@ function parseItem(raw: string): unknown {
 
 /**
  * The access token the claude CLI keeps for a config dir in the macOS login Keychain, as it stands: read only, never
- * refreshed or written (senpi#7837). `KEYCHAIN_UNREADABLE` when macOS refuses this process the Keychain (a locked
- * Keychain, or an engine started outside the user's login session, e.g. from ssh). Undefined off macOS, and when
- * the item is missing, malformed or already expired.
+ * refreshed or written (senpi#7837). The item's existence is checked first without its secret, which never prompts, so
+ * a missing login is told apart without touching the Keychain's access control. The secret read is bounded: a prompt
+ * nobody answers (a background engine, an item whose access list does not name `security`) ends at the timeout as
+ * `unreadable`, never as an expired login. Undefined off macOS.
  */
 export async function readClaudeCliKeychainToken(
 	configDir: string,
 	now: number,
 	deps: KeychainReaderDeps = defaultDeps,
-): Promise<string | typeof KEYCHAIN_UNREADABLE | undefined> {
+): Promise<ClaudeCliKeychainRead | undefined> {
 	if (deps.platform !== "darwin") return undefined;
-	const args = [
-		"find-generic-password",
-		"-a",
-		keychainAccount(deps.user()),
-		"-s",
-		claudeCliKeychainService(configDir),
-		"-w",
-	];
+	const item = ["-a", keychainAccount(deps.user()), "-s", claudeCliKeychainService(configDir)];
+	try {
+		await deps.run(["find-generic-password", ...item], KEYCHAIN_READ_TIMEOUT_MS);
+	} catch (error) {
+		return isItemNotFound(error) ? { kind: "missing" } : { kind: "unreadable" };
+	}
 	let parsed: unknown;
 	try {
-		parsed = parseItem(await deps.run(args, KEYCHAIN_READ_TIMEOUT_MS));
-	} catch (error) {
-		return isInteractionRefused(error) ? KEYCHAIN_UNREADABLE : undefined;
+		parsed = parseItem(await deps.run(["find-generic-password", ...item, "-w"], KEYCHAIN_READ_TIMEOUT_MS));
+	} catch {
+		return { kind: "unreadable" };
 	}
 	const oauth =
 		typeof parsed === "object" && parsed !== null ? (parsed as { claudeAiOauth?: unknown }).claudeAiOauth : undefined;
-	if (typeof oauth !== "object" || oauth === null) return undefined;
+	if (typeof oauth !== "object" || oauth === null) return { kind: "unreadable" };
 	const { accessToken, expiresAt } = oauth as { accessToken?: unknown; expiresAt?: unknown };
-	if (typeof accessToken !== "string" || accessToken === "") return undefined;
-	if (typeof expiresAt === "number" && expiresAt <= now) return undefined;
-	return accessToken;
+	if (typeof accessToken !== "string" || accessToken === "") return { kind: "unreadable" };
+	if (typeof expiresAt === "number" && expiresAt <= now) return { kind: "stale" };
+	return { kind: "token", accessToken };
 }

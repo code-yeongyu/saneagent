@@ -67,11 +67,13 @@ export class SessionExpiredError extends McpError {
 	}
 }
 
-const RETRIABLE_STATUS_CODES = new Set([404, 502, 503]);
+// 502 is left out: a gateway error can follow a request the server already ran, so it is never resent.
+const RETRIABLE_STATUS_CODES = new Set([404, 503]);
 const RETRIABLE_NUMERIC_CODES = new Set([-32001]);
 const RETRIABLE_TEXT = ["econnrefused", "connection refused", "transport closed"];
 
 export function isRetriableMcpError(error: unknown): boolean {
+	if (isMcpRequestTimeout(error)) return false;
 	if (error instanceof McpError && error.retriable === true) return true;
 	if (isMcpSessionExpiredError(error)) return true;
 
@@ -80,10 +82,29 @@ export function isRetriableMcpError(error: unknown): boolean {
 
 	const text = collectText(error, new Set()).join(" ").toLowerCase();
 	if (RETRIABLE_TEXT.some((needle) => text.includes(needle))) return true;
-	return /\b(?:404|502|503)\b/.test(text);
+	return /\b(?:404|503)\b/.test(text);
+}
+
+/**
+ * The SDK's own request timeout. It shares -32001 with a server's "Session not found" answer, but carries the
+ * deadline it hit in `data`. The request was written and may be running, so it is neither a session expiry
+ * nor a failed send: nothing may resend it.
+ */
+export function isMcpRequestTimeout(error: unknown): boolean {
+	const seen = new Set<unknown>();
+	for (let value: unknown = error; typeof value === "object" && value !== null; value = getProperty(value, "cause")) {
+		if (seen.has(value)) return false;
+		seen.add(value);
+		if (numberFromUnknown(getProperty(value, "code")) !== -32001) continue;
+		const data = getProperty(value, "data");
+		if (typeof getProperty(data, "timeout") === "number" || typeof getProperty(data, "maxTotalTimeout") === "number")
+			return true;
+	}
+	return false;
 }
 
 export function isMcpSessionExpiredError(error: unknown): boolean {
+	if (isMcpRequestTimeout(error)) return false;
 	const seen = new Set<unknown>();
 	if (hasSessionExpiredNumericSignal(error, seen)) return true;
 	const text = collectText(error, new Set()).join(" ").toLowerCase();

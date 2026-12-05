@@ -19,6 +19,7 @@ import {
 	createCustomMessage,
 	isContextExcludedCustomMessage,
 } from "../messages.ts";
+import { refusedTurnIndexes } from "../policy-refusal-exchange.ts";
 import type { ReadonlySessionManager, SessionEntry } from "../session-manager.ts";
 import type { CompactionPreparation } from "./compaction.ts";
 import { completeSummarization, estimateTokens, getSummarizationFailure } from "./compaction.ts";
@@ -233,9 +234,15 @@ export function prepareBranchEntries(entries: SessionEntry[], tokenBudget: numbe
 		}
 	}
 
+	// A policy-refused turn is never summarized: the summary would replay what was refused (senpi#7989).
+	const entryMessages = entries.flatMap((entry) => (entry.type === "message" ? [entry] : []));
+	const refusedIndexes = refusedTurnIndexes(entryMessages.map((entry) => entry.message));
+	const refusedEntries = new Set(entryMessages.filter((_, index) => refusedIndexes.has(index)));
+
 	// Second pass: walk from newest to oldest, adding messages until token budget
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
+		if (entry.type === "message" && refusedEntries.has(entry)) continue;
 		const message = getMessageFromEntry(entry);
 		if (!message) continue;
 

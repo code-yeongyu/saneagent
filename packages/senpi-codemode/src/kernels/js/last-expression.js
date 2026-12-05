@@ -1,3 +1,4 @@
+import { isAssignmentExpression } from "./assignment-expression.js";
 import { REGEX_PREFIX_KEYWORDS, isDecimalDigit, isDeclarationContinuation, isExpressionOperator, isIdentifierStart, isLineTerminator, nextSignificantIndex, readIdentifier, skipBlockComment, skipLineComment, skipNumberLiteral, skipQuotedLiteral, skipRegexLiteral, skipTemplateLiteral } from "./js-source-scan.js";
 
 /** True when the cell has a `return` outside any nested function: the cell's own return value wins. */
@@ -10,7 +11,7 @@ export function captureLastExpression(code) {
 	const { lastStatementStart: start, lastStatementIsBlock } = scanTopLevelStatements(code);
 	const head = code.slice(0, start);
 	const tail = code.slice(start).trim();
-	if (!tail || lastStatementIsBlock || isStatementOnly(tail)) return code;
+	if (!tail || lastStatementIsBlock || isStatementOnly(tail) || isAssignmentExpression(tail)) return code;
 	return `${head}return ${tail.replace(/;+$/u, "")};`;
 }
 

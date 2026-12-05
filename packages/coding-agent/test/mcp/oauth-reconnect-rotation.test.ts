@@ -22,6 +22,7 @@ import {
 	poisonRefreshToken,
 	writeMcpConfig,
 } from "./fixtures/oauth-headless-harness.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
 afterEach(async () => {
 	await Promise.all(cleanups.splice(0).map((fn) => fn()));
@@ -105,7 +106,10 @@ describe("manual reconnect after a grant rotation (senpi#6538)", () => {
 		await poisonRefreshToken(harness);
 		const other = resolveServerAuth({ agentDir: dir, config: harness.deps.config, serverName: "fix" });
 		await expect(other.refresh?.ensureFresh()).rejects.toThrow(/invalid_grant/);
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 
 		// When/Then: the manual reconnect still names the way back instead of resolving quietly
 		await expect(service.reconnectServer("fix")).rejects.toThrow(/\/mcp auth-start fix/);
@@ -209,7 +213,7 @@ describe("manual reconnect after a grant rotation (senpi#6538)", () => {
 		});
 		// The access token nears expiry, so the reconnect refreshes; the grant (its refresh token) is unchanged, so the
 		// credentials are still current when the reconnect starts.
-		await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await harness.store.update((current) => ({ ...current, ...nearExpiry() }));
 		expect(service.getConnection("fix")).toBe(retiring);
 		const released = Promise.withResolvers<void>();
 		const reached = Promise.withResolvers<void>();

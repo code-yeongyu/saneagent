@@ -28,6 +28,7 @@ export function workerSnapshot(entry: RpcSessionEntry | undefined): WorkerSnapsh
 		handoffBusy: isHandoffBusy(session.activitySnapshot),
 		streaming: session.isStreaming,
 		archived: isSessionArchived(session.sessionManager),
+		...(entry.profile.persona !== undefined ? { persona: entry.profile.persona } : {}),
 		...settledFields(readSessionSettled(session.sessionManager)),
 	};
 }

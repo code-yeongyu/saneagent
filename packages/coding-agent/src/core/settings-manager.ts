@@ -63,6 +63,7 @@ import {
 import type { RetryPolicyOverride } from "./retry-fallback/profile-override.ts";
 import { validateRetryProviderOverrides } from "./retry-fallback/profile-override.ts";
 import {
+	type FallbackRevertPolicy,
 	type ResolvedHintPolicySettings,
 	type ResolvedRetryFallbackSettings,
 	type RetrySettings as RetrySettingsConfig,
@@ -2036,7 +2037,7 @@ export class SettingsManager {
 		this.save();
 	}
 
-	setFallbackRevertPolicy(policy: "cooldown-expiry" | "never"): void {
+	setFallbackRevertPolicy(policy: FallbackRevertPolicy): void {
 		if (!this.globalSettings.retry) {
 			this.globalSettings.retry = {};
 		}

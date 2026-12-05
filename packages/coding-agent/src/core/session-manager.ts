@@ -30,6 +30,7 @@ import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.ts";
 import { normalizePath, resolvePath } from "../utils/paths.ts";
 import { EventLoopSlicer, mapInSlices } from "./event-loop-slicer.ts";
+import { refusedTurnIndexes } from "./policy-refusal-exchange.ts";
 import { projectRetainedMessages } from "./extensions/builtin/compaction/retained-message-projection.ts";
 import { resolveMovedPath } from "./extensions/builtin/moved-path-guard/resolve.ts";
 import type { InputSource } from "./extensions/types.ts";
@@ -65,6 +66,7 @@ import { EntryIdSet } from "./session-entry-id-set.ts";
 import { isSkeleton, overlaySkeleton, skeletonLine } from "./session-entry-skeleton.ts";
 import { SessionFilePages } from "./session-file-pages.ts";
 import { SessionDisposedError } from "./session-read-errors.ts";
+import { guardAsyncReads } from "./session-read-guard.ts";
 import {
 	BaseContentHash,
 	captureAndCloseFileIdentity,
@@ -119,7 +121,11 @@ import { isVirtualModel } from "./virtual-models.ts";
 export type { SessionListProgress } from "./session-discovery.ts";
 export { loadEntriesFromFile, loadEntriesFromFileAsync } from "./session-entry-file.ts";
 export type { SessionRecovery, SessionRecoveryCause } from "./session-write-recovery.ts";
-export { SessionDisposedError, SessionTranscriptUnreadableError } from "./session-read-errors.ts";
+export {
+	SessionDisposedError,
+	SessionReadNotAwaitedError,
+	SessionTranscriptUnreadableError,
+} from "./session-read-errors.ts";
 
 // Fork change: inlined UUIDv7 (upstream uses the `uuid` npm package). Keeps this
 // package self-contained so consumers don't need a transitive `uuid` install.
@@ -985,6 +991,16 @@ function projectSession(
 			entry.messages = entry.messages.map(() => withContextEntryId(entry.sourceEntry.id, repaired[index++]));
 		}
 	}
+	// A policy-refused turn never reaches the model again, also in sessions recorded before it was marked (senpi#7989).
+	const refused = refusedTurnIndexes(projectedEntries.flatMap((entry) => entry.messages));
+	if (refused.size > 0) {
+		let messageIndex = 0;
+		for (const entry of projectedEntries) {
+			const firstIndex = messageIndex;
+			messageIndex += entry.messages.length;
+			entry.messages = entry.messages.filter((_, offset) => !refused.has(firstIndex + offset));
+		}
+	}
 	return {
 		projection: {
 			entries: projectedEntries,
@@ -1225,6 +1241,11 @@ const SETUP_ENTRY_TYPES: ReadonlySet<FileEntry["type"]> = new Set([
 
 /** A `custom` entry is disposable when its writer marked it as startup bookkeeping (senpi#3263) or it is lifecycle bookkeeping. */
 function isDisposableEntry(entry: FileEntry): boolean {
+	// Even a session with no conversation may have acknowledged a peer's first delivery.
+	if (
+		entry.type === "custom" && entry.customType === "work-custody" &&
+		typeof entry.data === "object" && entry.data !== null && "external" in entry.data
+	) return false;
 	if (entry.type === "custom") return entry.startupBookkeeping === true || LIFECYCLE_ENTRY_TYPES.has(entry.customType);
 	return SETUP_ENTRY_TYPES.has(entry.type);
 }
@@ -3870,3 +3891,17 @@ export class SessionManager {
 		}
 	}
 }
+
+guardAsyncReads(SessionManager.prototype, [
+	"getLeafEntry",
+	"getEntry",
+	"getChildren",
+	"getBranch",
+	"getFullBranch",
+	"buildContextEntries",
+	"buildSessionProjection",
+	"buildSessionContext",
+	"getEntries",
+	"reduceHistory",
+	"getTree",
+]);
