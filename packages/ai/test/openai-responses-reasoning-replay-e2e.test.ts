@@ -4,8 +4,19 @@ import { complete, getEnvApiKey } from "../src/compat.ts";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "../src/types.ts";
 import { catalogModel } from "./catalog-model.ts";
 
-const reasoningOpenAI = (exceptId?: string) =>
-	catalogModel("openai", "openai-responses", (m) => m.reasoning && m.id !== exceptId, "reasoning model");
+// Base models only: a priority alias (gpt-5-fast) shares its upstream model with gpt-5, so pairing them would
+// not exercise a cross-model replay.
+const reasoningOpenAI = (exceptId?: string) => {
+	const model = catalogModel(
+		"openai",
+		"openai-responses",
+		(m) => m.reasoning && m.id !== exceptId && m.upstreamModelId === undefined && m.serviceTier === undefined,
+		"base reasoning model",
+	);
+	expect(model.reasoning && model.upstreamModelId === undefined && model.serviceTier === undefined).toBe(true);
+	expect(model.id).not.toBe(exceptId);
+	return model;
+};
 
 const testToolSchema = Type.Object({
 	value: Type.Number({ description: "A number to double" }),
