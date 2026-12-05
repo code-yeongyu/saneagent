@@ -14,7 +14,7 @@ const usageLimit = "billing error: insufficient_quota for this model";
 const maxTokens = 2_048;
 const compaction = { enabled: true, reserveTokens: 5_000, speculativeEnabled: false };
 
-function seed(harness: Harness, reportedInput: number): void {
+async function seed(harness: Harness, reportedInput: number): Promise<void> {
 	harness.sessionManager.appendMessage({
 		role: "user",
 		content: [{ type: "text", text: Array.from({ length: 6_000 }, (_, index) => `word${index}`).join(" ") }],
@@ -31,14 +31,14 @@ function seed(harness: Harness, reportedInput: number): void {
 			usage: { ...reply.usage, input: reportedInput, totalTokens: reportedInput },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 async function seededEstimate(reportedInput: number): Promise<number> {
 	const probe = await createHarness({ models: [{ id: "faux-primary", contextWindow: 400_000, maxTokens }] });
 	try {
-		seed(probe, reportedInput);
-		return filterContextExcludedMessages(probe.sessionManager.buildSessionContext().messages).reduce(
+		await seed(probe, reportedInput);
+		return filterContextExcludedMessages((await probe.sessionManager.buildSessionContext()).messages).reduce(
 			(total, message) => total + estimateTokens(message),
 			0,
 		);
@@ -80,7 +80,7 @@ describe("#3447 a fallback rung that is not a downswitch carries no fit charge",
 				},
 			});
 			harnesses.push(harness);
-			seed(harness, row.reportedInput);
+			await seed(harness, row.reportedInput);
 			harness.setResponses([
 				fauxAssistantMessage("", { stopReason: "error", errorMessage: usageLimit }),
 				fauxAssistantMessage("answer from the rung"),

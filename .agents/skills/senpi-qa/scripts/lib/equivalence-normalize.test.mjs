@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { childRuntimeFacts } from "../../scenarios/fused-equivalence/cases/support/host.mjs";
 import { createNormalizer, diffNormalized, directoryRoots } from "./equivalence-normalize.mjs";
 
 const U1 = "01a18140-5eea-72cf-aab6-4bbe9aa427cc";
@@ -33,6 +34,13 @@ test("an id seen under an id key gets the same token where it is embedded in oth
 	const normalize = createNormalizer();
 	const out = normalize([{ id: "d1303e80" }, { turnKey: "1:d1303e80" }, { id: "reader" }, { text: "the reader" }]);
 	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "the reader" }]);
+});
+
+// senpi#7409: entry ids are random hex, so about 1 in 2600 has no digit and stayed raw inside turnKey.
+test("a digit-less hex id seen under an id key is masked where it is embedded; short hex words stay prose", () => {
+	const normalize = createNormalizer();
+	const out = normalize([{ id: "dbddbabc" }, { turnKey: "1:dbddbabc" }, { id: "facade" }, { text: "a facade" }]);
+	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "a facade" }]);
 });
 
 test("a value under an id key that is not a bare uuid is one id, owner ids with a pid prefix included", () => {
@@ -175,6 +183,21 @@ test("the detached-cell elapsed label uses the same <duration> token as measured
 	);
 });
 
+test("nested timing ranks compare their shape, not which handler happened to run slowest", () => {
+	const normalize = createNormalizer();
+	const calls = (ms, extensionPath) => ({
+		nestedCalls: { calls: [{ preflightMs: ms, executeMs: ms, afterMs: ms, slowestHandlers: [
+			{ extensionPath, hookName: "PreToolUse", durationMs: ms },
+		] }] },
+	});
+	const first = calls(1, "first");
+	const second = calls(5, "second");
+	assert.deepEqual(normalize(first), normalize(second));
+	second.nestedCalls.calls[0].slowestHandlers.pop();
+	assert.notDeepEqual(normalize(first), normalize(second));
+	assert.notDeepEqual(normalize({ details: { afterMs: 1 } }), normalize({ details: { afterMs: 2 } }));
+});
+
 test("roots and host facts are replaced longest first; other text is never masked", () => {
 	const normalize = createNormalizer({
 		roots: [
@@ -199,6 +222,37 @@ test("roots and host facts are replaced longest first; other text is never maske
 		os: "- OS: darwin (kernel <host:kernel>)",
 		hex: "deadbeef cafe0001",
 	});
+});
+
+// senpi#7672: the codemode eval description names the child runtime as `Bun <version>`, so a golden recorded on one Bun
+// patch failed 24 cases on a host with another.
+test("the child runtime is masked in both the CLI's and the eval description's spelling; other text stays", () => {
+	const description = (version) => `JS runs in-process on Bun ${version}: top-level await work; bun ${version} child`;
+	const normalizeFor = (version) => createNormalizer({ hostFacts: childRuntimeFacts(`bun@${version}`) });
+	assert.equal(normalizeFor("1.4.4")(description("1.4.4")), normalizeFor("1.4.5")(description("1.4.5")));
+	assert.equal(
+		normalizeFor("1.4.5")(description("1.4.5")),
+		"JS runs in-process on <child-runtime>: top-level await work; <child-runtime> child",
+	);
+	assert.notEqual(
+		normalizeFor("1.4.4")("JS runs in-process on Bun 1.4.4: top-level await work"),
+		normalizeFor("1.4.4")("JS runs out-of-process on Bun 1.4.4: top-level await work"),
+	);
+});
+
+test("a tool result's runtime version and the prompt cache key do not tie a golden to one Bun; equal cache keys stay equal", () => {
+	const observe = (version, key) => [
+		{ details: { runtime: { name: "bun", version }, cells: [{ runtime: { name: "bun", version } }] } },
+		{ body: { prompt_cache_key: key } },
+		{ body: { prompt_cache_key: key } },
+		{ package: { version } },
+	];
+	const a = createNormalizer()(observe("1.4.4", "senpi-responses-prefix-v1-aaa"));
+	const b = createNormalizer()(observe("1.4.5", "senpi-responses-prefix-v1-bbb"));
+	assert.deepEqual(diffNormalized(a.slice(0, 3), b.slice(0, 3)), []);
+	assert.equal(a[1].body.prompt_cache_key, "<cacheKey:1>");
+	assert.equal(a[2].body.prompt_cache_key, "<cacheKey:1>");
+	assert.notDeepEqual(a[3], b[3]);
 });
 
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {

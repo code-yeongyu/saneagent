@@ -17,7 +17,7 @@ export function cacheWriteTokens(previous: Buffer | undefined, current: Buffer):
 	return Math.ceil((current.length - common) / 4);
 }
 
-export function replayContextCache(
+export async function replayContextCache(
 	fileEntries: FileEntry[],
 	options: { contextWindow: number; fixedPrefixTokens: number; feedback: boolean; blockBudgetRatio?: number },
 ) {
@@ -97,10 +97,10 @@ export function replayContextCache(
 		const previousUsage = ancestor?.usage ?? 0;
 		const ctx = {
 			model: undefined,
-			sessionManager: { getBranch: () => branch },
+			sessionManager: { getBranch: async () => branch },
 			getContextUsage: () => ({ tokens: previousUsage, contextWindow: options.contextWindow }),
 		} as ExtensionContext;
-		const outgoing = contextPipeline.buildCompactionContext({
+		const outgoing = await contextPipeline.buildCompactionContext({
 			event: { type: "context", messages },
 			ctx,
 			contextWindow: options.contextWindow,
