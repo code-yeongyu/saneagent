@@ -8178,6 +8178,18 @@
 			],
 			"reason": "senpi#8092 (#8072 C7, C8, C6; omo#12185, omo#14884): redact image base64/bytes from text serialization (image-payload-guard.js), verify encoded image integrity before retaining display images and end broken display cells cleanly (image-integrity.ts), cap spilled artifacts at 16 MiB (artifact-writer.ts), and reduce eval inline output tail budget to 16,384 B (36,864 B total with 20,480 B head). No prompt cell or schema moves.",
 			"changes": []
+		},
+		"senpi#7227": {
+			"additions": [
+				"legacyContracts/test/tool-result-marshal.test.ts/marshalToolResult Given a command that literally prints (no output) as visible text when marshalled then .text preserves it (senpi#7209)",
+				"legacyContracts/test/tool-result-marshal.test.ts/marshalToolResult Given a read with injected AGENTS.md and project rules when marshalled then .text keeps that context",
+				"legacyContracts/test/tool-result-marshal.test.ts/marshalToolResult Given the empty-output placeholder when marshalled then .text is empty (senpi#7209)",
+				"legacyContracts/test/tool-result-marshal.test.ts/marshalToolResult Given visible output and a model-only notice when marshalled then .text keeps both",
+				"legacyContracts/test/tool-result-marshal.test.ts/toolCallResultPreview Given injected context before visible output when previewed then the preview shows the output",
+				"legacyContracts/test/tool-result-marshal.test.ts/toolCallResultPreview Given only the empty-output placeholder when previewed then there is no preview line"
+			],
+			"reason": "senpi#7227 (fixes #7209, refs #8072 S4): adds tool-result-marshal.test.ts pinning that emptyOutputPlaceholder() marshals to empty .text while preserving literal '(no output)' output and model-only injected context/notices. No new senpi-codemode src modules or prompt changes.",
+			"changes": []
 		}
 	}
 }
