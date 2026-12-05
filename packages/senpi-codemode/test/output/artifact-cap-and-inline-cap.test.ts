@@ -54,6 +54,60 @@ describe("artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6)", () => {
 		expect(raw).toMatch(/bytes omitted/u);
 	});
 
+	it("preserves UTF-8 boundaries and tail when multibyte chunks cross the artifact head limit (C8)", async () => {
+		const dir = await tempDir();
+		const artifactPath = join(dir, "multibyte.log");
+		const sink = new OutputSink({
+			artifactPath,
+			headBytes: 256,
+			spillThreshold: 128,
+			artifactMaxBytes: 2_048,
+			artifactHeadBytes: 512,
+		});
+		sink.push("a".repeat(510));
+		for (let index = 0; index < 400; index += 1) sink.push("한글테스트\n");
+		sink.push("FINAL-ASCII-TAIL\n");
+
+		await sink.dump();
+
+		const raw = await readFile(artifactPath, "utf8");
+		expect(raw).not.toContain("\uFFFD");
+		expect(raw.startsWith("a".repeat(510))).toBe(true);
+		expect(raw.endsWith("FINAL-ASCII-TAIL\n")).toBe(true);
+		expect(raw).toMatch(/bytes omitted/u);
+	});
+
+	it("keeps the head intact and stays within cap when outputSink.tailBytes is 0 (C6)", async () => {
+		const dir = await tempDir();
+		const kernel = new FakeKernel([
+			{ type: "text", stream: "stdout", data: `HEAD-ZERO-TAIL\n${"x".repeat(40)}\n`.repeat(1_000) },
+			result("c6-zero-tail", ""),
+		]);
+		const tool = createEvalTool({
+			enabledLanguages: { js: true, py: false, rb: false, jl: false },
+			kernelManager: new FakeManager([["js", kernel]]),
+			cellTimeoutSeconds: 30,
+			executeTool: vi.fn(),
+			artifactsDir: dir,
+			settings: {
+				...defaultCodemodeSettings,
+				outputSink: { headBytes: 2_048, tailBytes: 0, maxColumns: 768 },
+			},
+		});
+
+		const toolResult = await tool.execute(
+			"c6-zero-tail",
+			{ language: "js", code: "emit()", summary: "zero tail" },
+			undefined,
+			undefined,
+			fakeExtensionContext(),
+		);
+
+		const text = textOf(toolResult);
+		expect(text).toContain("HEAD-ZERO-TAIL");
+		expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(2_048);
+	});
+
 	it("caps inline eval text at 36,864 B (20,480 head + 16,384 tail) on a 10 MB cell with sizes and artifact path (C6)", async () => {
 		expect(defaultCodemodeSettings.outputSink.headBytes).toBe(20_480);
 		expect(defaultCodemodeSettings.outputSink.tailBytes).toBe(16_384);

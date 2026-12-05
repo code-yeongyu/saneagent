@@ -22,6 +22,7 @@ export class BoundedArtifactWriter {
 	#fileError: Error | undefined;
 	#totalBytes = 0;
 	#headBytes = 0;
+	#headFull: boolean;
 	#diskBytes = 0;
 	#overflowed = false;
 	#tail: TailBuffer | undefined;
@@ -33,6 +34,7 @@ export class BoundedArtifactWriter {
 			Math.max(0, Math.floor(options.headBytes ?? DEFAULT_ARTIFACT_HEAD_BYTES)),
 			Math.max(0, this.#maxBytes - ARTIFACT_MARKER_RESERVE_BYTES),
 		);
+		this.#headFull = this.#headLimit === 0;
 		this.#tailLimit = Math.max(0, this.#maxBytes - this.#headLimit - ARTIFACT_MARKER_RESERVE_BYTES);
 		mkdirSync(dirname(this.#path), { recursive: true });
 		const stream = createWriteStream(this.#path, { encoding: "utf8" });
@@ -46,13 +48,16 @@ export class BoundedArtifactWriter {
 		if (chunk.length === 0) return;
 		const chunkBytes = Buffer.byteLength(chunk, "utf8");
 		let remainder = chunk;
-		if (this.#headBytes < this.#headLimit) {
+		if (!this.#headFull) {
 			const headSlice = truncateHeadBytes(chunk, this.#headLimit - this.#headBytes);
 			this.#headBytes += headSlice.bytes;
 			remainder = chunk.slice(headSlice.text.length);
+			if (headSlice.text.length < chunk.length || this.#headBytes >= this.#headLimit) {
+				this.#headFull = true;
+			}
 		}
 		this.#totalBytes += chunkBytes;
-		if (this.#headBytes >= this.#headLimit && remainder.length > 0) {
+		if (this.#headFull && remainder.length > 0) {
 			this.#tail ??= new TailBuffer(this.#tailLimit);
 			this.#tail.append(remainder);
 		}

@@ -1,5 +1,24 @@
 import { inflateSync } from "node:zlib";
 
+const MAX_PNG_DIMENSION = 32_768;
+const MAX_PNG_INFLATE_BYTES = 64 * 1024 * 1024;
+
+function pngChannels(colorType: number): number | undefined {
+	switch (colorType) {
+		case 0:
+		case 3:
+			return 1;
+		case 2:
+			return 3;
+		case 4:
+			return 2;
+		case 6:
+			return 4;
+		default:
+			return undefined;
+	}
+}
+
 function crc32(bytes: Uint8Array): number {
 	let crc = 0xffffffff;
 	for (const byte of bytes) {
@@ -52,6 +71,7 @@ function validatePng(bytes: Uint8Array): string | undefined {
 	let offset = 8;
 	let sawIhdr = false;
 	let sawIend = false;
+	let maxInflateBytes = MAX_PNG_INFLATE_BYTES;
 	const idatChunks: Uint8Array[] = [];
 	while (offset + 12 <= bytes.length) {
 		const chunkLen = readU32BE(bytes, offset);
@@ -67,7 +87,25 @@ function validatePng(bytes: Uint8Array): string | undefined {
 			if (chunkType !== "IHDR" || chunkLen !== 13) return "invalid PNG IHDR";
 			const width = readU32BE(bytes, dataStart);
 			const height = readU32BE(bytes, dataStart + 4);
-			if (width === 0 || height === 0) return "invalid PNG dimensions";
+			const bitDepth = bytes[dataStart + 8] ?? 0;
+			const colorType = bytes[dataStart + 9] ?? 255;
+			const interlace = bytes[dataStart + 12] ?? 255;
+			const channels = pngChannels(colorType);
+			if (
+				width === 0 ||
+				height === 0 ||
+				width > MAX_PNG_DIMENSION ||
+				height > MAX_PNG_DIMENSION ||
+				channels === undefined ||
+				![1, 2, 4, 8, 16].includes(bitDepth) ||
+				(interlace !== 0 && interlace !== 1)
+			) {
+				return "invalid PNG IHDR parameters";
+			}
+			const rowBytes = Math.ceil((width * channels * bitDepth) / 8) + 1;
+			const expectedBytes = Math.ceil(rowBytes * height * (interlace === 1 ? 2 : 1)) + 1024;
+			if (expectedBytes > MAX_PNG_INFLATE_BYTES) return "PNG decoded size exceeds safety limit";
+			maxInflateBytes = expectedBytes;
 			sawIhdr = true;
 		} else if (chunkType === "IDAT") {
 			idatChunks.push(bytes.subarray(dataStart, dataEnd));
@@ -80,7 +118,7 @@ function validatePng(bytes: Uint8Array): string | undefined {
 	}
 	if (!sawIhdr || !sawIend || idatChunks.length === 0) return "incomplete PNG stream";
 	try {
-		inflateSync(Buffer.concat(idatChunks));
+		inflateSync(Buffer.concat(idatChunks), { maxOutputLength: maxInflateBytes });
 	} catch (error) {
 		if (error instanceof Error) return `corrupted PNG image data (${error.message})`;
 		throw error;

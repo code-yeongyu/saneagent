@@ -4,7 +4,7 @@ import { formatMiddleElisionMarker } from "./output-meta.ts";
 import { TailBuffer, TailLineRing, truncateHeadBytes } from "./streaming-output-buffer.ts";
 
 export { artifactNotice, resolveSessionArtifactsDir } from "./output-meta.ts";
-export { truncateTailBytes } from "./streaming-output-buffer.ts";
+export { truncateHeadBytes, truncateTailBytes } from "./streaming-output-buffer.ts";
 export { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TailBuffer, TailLineRing, truncateTail };
 
 export const DEFAULT_EVAL_TAIL_BYTES = 16_384;

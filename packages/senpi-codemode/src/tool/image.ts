@@ -124,6 +124,7 @@ export class EvalOutputCollector {
 			const image = validateDisplayImage(message.dataBase64);
 			if ("reason" in image) {
 				this.#sink.push(`[display: image dropped - ${image.reason}]\n`);
+				this.#displayError ??= image.reason;
 				return;
 			}
 			if (

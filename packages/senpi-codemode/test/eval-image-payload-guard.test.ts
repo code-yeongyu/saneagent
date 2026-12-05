@@ -160,4 +160,55 @@ describe("eval image payload and broken display guards (C7, omo#12185, omo#14884
 			expect(textOf(followUp)).toContain('"ok"');
 		}
 	});
+
+	it("rejects a PNG decompression bomb cleanly via bounded inflateSync without OOM", async () => {
+		const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		const ihdr = Buffer.alloc(13);
+		ihdr.writeUInt32BE(4, 0);
+		ihdr.writeUInt32BE(4, 4);
+		ihdr[8] = 8;
+		ihdr[9] = 6;
+		const bombCompressed = deflateSync(Buffer.alloc(5 * 1024 * 1024));
+		const bombPng = Buffer.concat([
+			signature,
+			pngChunk("IHDR", ihdr),
+			pngChunk("IDAT", bombCompressed),
+			pngChunk("IEND", Buffer.alloc(0)),
+		]);
+
+		const kernel = new FakeKernel([
+			{ type: "display", mimeType: "image/png", dataBase64: bombPng.toString("base64") },
+			result("png-bomb", ""),
+		]);
+		const tool = createEvalTool({
+			enabledLanguages: { js: true, py: false, rb: false, jl: false },
+			kernelManager: new FakeManager([["js", kernel]]),
+			cellTimeoutSeconds: 30,
+			executeTool: vi.fn(),
+		});
+		const bombResult = await tool.execute(
+			"png-bomb",
+			{ language: "js", code: "display(bomb)", summary: "png bomb" },
+			undefined,
+			undefined,
+			fakeExtensionContext(),
+		);
+		expect(imagesOf(bombResult)).toEqual([]);
+		expect(bombResult.details.isError).toBe(true);
+		expect(textOf(bombResult)).toContain("could not be decoded");
+	});
+
+	it("does not falsely redact BM-prefixed text buffers or non-image dataBase64 payloads", async () => {
+		await withJavaScriptKernel(async (kernel) => {
+			const run = await runJavaScriptCell(
+				kernel,
+				'return { doc: { mimeType: "application/pdf", dataBase64: "JVBERi0xLjQK" + "B".repeat(120) }, bmText: Buffer.from("BM25 ranking algorithm notes and benchmarks") };',
+				10_000,
+			);
+			expect(run.result.ok).toBe(true);
+			if (!run.result.ok) throw new Error(run.result.error.message);
+			expect(run.result.valueRepr).toContain("JVBERi0xLjQK");
+			expect(run.result.valueRepr).not.toContain("omitted; use display()");
+		});
+	});
 });

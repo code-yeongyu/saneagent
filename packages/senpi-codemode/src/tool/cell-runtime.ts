@@ -6,6 +6,7 @@ import {
 	DEFAULT_EVAL_TAIL_BYTES,
 	DEFAULT_MAX_BYTES,
 	TailLineRing,
+	truncateHeadBytes,
 	truncateTailBytes,
 } from "../output/streaming-output.ts";
 import type { EvalToolCallMetric } from "./call-capture.ts";
@@ -296,11 +297,19 @@ function fitInlineResult(
 		return { output, text: initialText };
 	}
 	const noticeBytes = Buffer.byteLength(initialNotice, "utf8") + 1;
-	const maxBodyBytes = Math.max(0, inlineCapBytes - noticeBytes);
-	const trimmedBody = trimInlineBody(shown, maxBodyBytes);
-	const trimmedBytes = Buffer.byteLength(trimmedBody, "utf8");
-	const updatedMeta: TruncationMeta = { ...output.meta, outputBytes: trimmedBytes };
-	const finalNotice = formatModelTruncationNotice(updatedMeta);
+	let maxBodyBytes = Math.max(0, inlineCapBytes - noticeBytes);
+	let trimmedBody = trimInlineBody(shown, maxBodyBytes);
+	let trimmedBytes = Buffer.byteLength(trimmedBody, "utf8");
+	let updatedMeta: TruncationMeta = { ...output.meta, outputBytes: trimmedBytes };
+	let finalNotice = formatModelTruncationNotice(updatedMeta);
+	const finalTotal = Buffer.byteLength(`${trimmedBody}\n${finalNotice}`, "utf8");
+	if (finalTotal > inlineCapBytes) {
+		maxBodyBytes = Math.max(0, maxBodyBytes - (finalTotal - inlineCapBytes));
+		trimmedBody = trimInlineBody(shown, maxBodyBytes);
+		trimmedBytes = Buffer.byteLength(trimmedBody, "utf8");
+		updatedMeta = { ...output.meta, outputBytes: trimmedBytes };
+		finalNotice = formatModelTruncationNotice(updatedMeta);
+	}
 	return {
 		output: { ...output, output: trimmedBody, meta: updatedMeta },
 		text: `${trimmedBody}\n${finalNotice}`,
@@ -308,14 +317,20 @@ function fitInlineResult(
 }
 
 function trimInlineBody(body: string, maxBytes: number): string {
-	const markerMatch = /\n\[…[^\n]+elided…\]\n/u.exec(body);
+	const markerMatch = /\n\[…[^\n]+elided…\](?:\n|$)/u.exec(body);
 	if (markerMatch !== null) {
-		const prefix = body.slice(0, markerMatch.index + markerMatch[0].length);
-		const tail = body.slice(markerMatch.index + markerMatch[0].length);
-		const prefixBytes = Buffer.byteLength(prefix, "utf8");
+		const head = body.slice(0, markerMatch.index);
+		const marker = markerMatch[0];
+		const tail = body.slice(markerMatch.index + marker.length);
+		const prefixBytes = Buffer.byteLength(head + marker, "utf8");
 		if (prefixBytes <= maxBytes) {
 			const keptTail = truncateTailBytes(tail, maxBytes - prefixBytes).text;
-			return `${prefix}${keptTail}`;
+			return `${head}${marker}${keptTail}`;
+		}
+		const markerBytes = Buffer.byteLength(marker, "utf8");
+		if (markerBytes <= maxBytes) {
+			const headSlice = truncateHeadBytes(head, maxBytes - markerBytes).text;
+			return `${headSlice}${marker}`;
 		}
 	}
 	return truncateTailBytes(body, maxBytes).text;
