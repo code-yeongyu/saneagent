@@ -58,12 +58,13 @@ function context(): Context {
 
 describe("devin-agent chat request", () => {
 	// senpi#3119: Cascade's Anthropic-family backend rejects every request whose tool schema has a ROOT
-	// anyOf/oneOf/allOf (`invalid_argument`); nested combinators are accepted.
+	// anyOf/oneOf/allOf (`invalid_argument`); nested combinators are accepted. A nullable root branch
+	// can never match a tool call, so it must not keep the root combinator alive.
 	it("sends tool schemas without root combinators and keeps nested ones", () => {
 		const parameters = {
 			type: "object",
 			properties: { a: { type: "string" }, b: { anyOf: [{ type: "string" }, { type: "number" }] } },
-			anyOf: [{ required: ["a"] }, { required: ["b"] }],
+			anyOf: [{ required: ["a"] }, { required: ["b"] }, { type: "null" }],
 		};
 		const before = structuredClone(parameters);
 		const request = buildDevinChatRequest({
