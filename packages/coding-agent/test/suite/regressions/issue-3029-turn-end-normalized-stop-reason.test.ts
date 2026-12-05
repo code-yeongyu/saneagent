@@ -57,7 +57,7 @@ describe("turn_end boundary when the loop normalizes a response's stop reason (s
 			expect(errors.filter((error) => error.extensionPath === "<boundary>")).toEqual([]);
 			expect(entryIds).toHaveLength(turns);
 			for (const id of entryIds) {
-				const entry = id === undefined ? undefined : harness.sessionManager.getEntry(id);
+				const entry = id === undefined ? undefined : await harness.sessionManager.getEntry(id);
 				expect(entry?.type === "message" ? entry.message.role : undefined).toBe("assistant");
 			}
 		},

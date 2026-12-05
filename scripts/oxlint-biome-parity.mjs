@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
-export const parityDir = join(root, "scripts", "oxlint", "parity");
+const parityDir = join(root, "scripts", "oxlint", "parity");
 export const verdictsPath = join(parityDir, "biome-verdicts.json");
 const BIOME = "@biomejs/biome@2.5.14";
 

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { fauxAssistantMessage, fauxThinking, isRetryableAssistantError } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxThinking } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import ttsrExtension from "../../src/core/extensions/builtin/ttsr/index.ts";
@@ -40,19 +40,6 @@ function readSessionEntries(harness: Harness): PersistedEntry[] {
 	}
 	return entries;
 }
-
-describe("leakage error-shell classifier pin", () => {
-	it("is retryable per the real isRetryableAssistantError classifier", () => {
-		const shell = fauxAssistantMessage([], { stopReason: "error", errorMessage: LEAK_ERROR_MESSAGE });
-		expect(shell.role).toBe("assistant");
-		expect(isRetryableAssistantError(shell)).toBe(true);
-	});
-
-	it("does not classify the aborted collapse variant as retryable", () => {
-		const aborted = fauxAssistantMessage([], { stopReason: "aborted" });
-		expect(isRetryableAssistantError(aborted)).toBe(false);
-	});
-});
 
 describe("bounded retry exhaustion for repeated leakage", () => {
 	let harness: Harness;

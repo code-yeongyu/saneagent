@@ -34,6 +34,7 @@ describe("fallback circuit probes and failure classes (senpi#2201 review)", () =
 					enabled: true,
 					baseDelayMs: 0,
 					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
 					fallbackChains: { [primary]: [fallback] },
 					...retry,
 				},

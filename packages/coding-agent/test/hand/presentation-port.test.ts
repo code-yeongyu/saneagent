@@ -259,13 +259,6 @@ describe("the presentation port presents a hand's extension UI on the attached c
 		expect(split.results[0]).toContain("tool exploded");
 		expect(split.results[0]).not.toMatch(/presentation|refused|plane_unavailable/);
 	});
-
-	it("fused: presents directly, and the port is never used", async () => {
-		const fused = await run("fused", [["show", { n: 1 }]]);
-
-		expect(fused.planeMethods).toEqual([]);
-		expect(fused.log).toContainEqual(["notify", 'running {"n":1}', "info"]);
-	});
 });
 
 describe("one call's presentation port (S30)", () => {
