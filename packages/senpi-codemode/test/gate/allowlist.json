@@ -8190,6 +8190,25 @@
 			],
 			"reason": "senpi#7227 (fixes #7209, refs #8072 S4): adds tool-result-marshal.test.ts pinning that emptyOutputPlaceholder() marshals to empty .text while preserving literal '(no output)' output and model-only injected context/notices. No new senpi-codemode src modules or prompt changes.",
 			"changes": []
+		},
+		"senpi#7543": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/tool/held-cell-waits.ts",
+				"imports/extension/packages/senpi-codemode/src/tool/queued-wait.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/held-cell-waits.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/queued-wait.ts",
+				"legacyContracts/test/eval-detach-waits-on-workspace.test.ts/a cell detached while the workspace scan holds it (senpi#7535) names the scan in the live row by repainting it, with the event stream byte-identical to an unrendered run",
+				"legacyContracts/test/eval-detach-waits-on-workspace.test.ts/a cell detached while the workspace scan holds it (senpi#7535) names the workspace scan, not the kernel, in the detach answer, the list and a peek",
+				"legacyContracts/test/eval-render-held-wait.test.ts/the live row of a cell the workspace scan holds (senpi#7535) does not repaint a final row: a cell detached while first in line keeps those details in its detach answer",
+				"legacyContracts/test/eval-render-held-wait.test.ts/the live row of a cell the workspace scan holds (senpi#7535) names the scan while the wait is held and the kernel wording once it is released, with no new result",
+				"legacyContracts/test/eval-render-held-wait.test.ts/the live row of a cell the workspace scan holds (senpi#7535) repaints a first-in-line queued row by itself, so a wait held after its last update shows, and not a row queued behind another",
+				"legacyContracts/test/eval-render-held-wait.test.ts/the live row of a cell the workspace scan holds (senpi#7535) stops repainting a held row once its result becomes final",
+				"legacyContracts/test/queued-wait.test.ts/queued-cell wait wording has one definition keeps the kernel-start wording of the detach answer",
+				"legacyContracts/test/queued-wait.test.ts/queued-cell wait wording has one definition opens the detach clause with the same phrase the list and the live update use (waitingFor: undefined)",
+				"legacyContracts/test/queued-wait.test.ts/queued-cell wait wording has one definition opens the detach clause with the same phrase the list and the live update use (waitingFor: workspace)"
+			],
+			"reason": "senpi#7543 (part of #7535 / #5564, refs #8072 K8): adds src/tool/queued-wait.ts and src/tool/held-cell-waits.ts (no external imports; registered per-copy-safe in realm-census.json) so cells detached during the pre-run workspace scan name the workspace scan rather than kernel readiness, plus 9 unit/render contract tests. No prompt cell or schema changes.",
+			"changes": []
 		}
 	}
 }

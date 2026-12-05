@@ -24,6 +24,7 @@ import type { EvalDetachedCellManager } from "./detached-cell-manager.ts";
 import { EvalBackgroundCapacityError, resultAfterDetach, resultForDetachedState } from "./detached-eval-result.ts";
 import { buildEvalExecutionEventPayload, type EvalExecutionSettleOutcome } from "./eval-execution-event.ts";
 import { EvalKernelResetRefusedError } from "./eval-kernel-reset-refused-error.ts";
+import { holdCellWait, releaseCellWait } from "./held-cell-waits.ts";
 import { evalTimeoutBehavior } from "./eval-request.ts";
 import { jsCellParseMessage } from "./js-cell-parse-message.ts";
 import type { CreateEvalToolOptions, EvalCellInvocation } from "./eval-tool-options.ts";
@@ -306,7 +307,18 @@ async function executeCell(
 			const envRoot = environments === undefined ? undefined : () => environments.activeRoot ?? "";
 			const jsEnvironments = invocation.input.language === "js" ? options.jsEnvironments : undefined;
 			const packageRoot = jsEnvironments === undefined ? undefined : () => jsEnvironments.packageRoot;
-			if (written !== undefined) await execution.wait(written.ready);
+			if (written !== undefined && mayWrite) {
+				state.waitingFor = "workspace";
+				cell.waitingFor = "workspace";
+				holdCellWait(invocation.cellId, "workspace");
+				try {
+					await execution.wait(written.ready);
+				} finally {
+					state.waitingFor = undefined;
+					cell.waitingFor = undefined;
+					releaseCellWait(invocation.cellId);
+				}
+			}
 			const result = await execution.wait(
 				kernel.run({
 					cellId: invocation.cellId,
