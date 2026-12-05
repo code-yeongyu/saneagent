@@ -689,14 +689,22 @@ export function assertAgentDirAllowedInTests(
  * brand config directory (#6246): `~/.senpi/settings.json` is the project settings file of a project rooted at the
  * home directory, so a fixture whose project resolved there broke every later session opened in that home.
  */
-export function assertSettingsWriteAllowedInTests(path: string, env: NodeJS.ProcessEnv = process.env): void {
-	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env))
+export function assertSettingsWriteAllowedInTests(
+	path: string,
+	env: NodeJS.ProcessEnv = process.env,
+	home: string | undefined = realHomeDir(),
+): void {
+	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env, home))
 		throw new RealAgentDirInTestError(resolve(path), "settings file");
 }
 
-function isInRealConfigDirInTests(path: string, activeConfigDirName: string, env: NodeJS.ProcessEnv): boolean {
+function isInRealConfigDirInTests(
+	path: string,
+	activeConfigDirName: string,
+	env: NodeJS.ProcessEnv,
+	home: string | undefined = realHomeDir(),
+): boolean {
 	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
-	const home = realHomeDir();
 	if (!home) return false;
 	// Both sides in one canonical form: absolute, and case-folded where the file system is (Windows).
 	const canonical = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
