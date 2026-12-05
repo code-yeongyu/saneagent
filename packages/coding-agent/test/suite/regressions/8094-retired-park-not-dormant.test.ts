@@ -49,7 +49,14 @@ async function parkedScene(parkPath: (sessionPath: string, base: string) => stri
 	const rig = createInProcessRig(agentDir, { handoverParkedDir: daemonDir });
 	const parks = async () => (await readHandoverParkedSessions(daemonDir)).length;
 	const send = async (command: Record<string, unknown>) => rig.router.handle({ id: "c", ...command } as RpcCommand);
-	return { rig, agentDir, parks, send };
+	return { rig, agentDir, daemonDir, cwd, sessionPath, parks, send };
+}
+
+/** The listed dormant handle of the scene's session, read before the test changes what the listing reads. */
+async function dormantHandleOf(scene: Awaited<ReturnType<typeof parkedScene>>): Promise<string> {
+	const [row] = listed(await scene.rig.list());
+	if (row === undefined || !("sessionId" in row) || typeof row.sessionId !== "string") throw new Error("not listed");
+	return row.sessionId;
 }
 
 const listed = (rows: readonly object[]) =>
@@ -74,6 +81,55 @@ describe("a retired session leaves the dormant listing (senpi#8094)", () => {
 		await recordRetirement(scene.agentDir, ID, "requested");
 
 		expect(listed(await scene.rig.list())).toEqual([]);
+		expect(await scene.parks()).toBe(0);
+	});
+
+	it("#given one park whose session file cannot be read beside a healthy park #when the host lists its sessions #then the healthy park is still listed", async () => {
+		const scene = await parkedScene();
+		await using _host = scene.rig;
+		// A path under a regular file: reading its header fails ENOTDIR, which `sessionIdFromFile` does not swallow.
+		await recordHandoverParkedSession(scene.daemonDir, {
+			sessionPath: join(scene.sessionPath, "nested.jsonl"),
+			retainOnDisconnect: true,
+			cwd: scene.cwd,
+		});
+
+		expect(await scene.send({ type: "list_sessions" })).toMatchObject({ success: true });
+		expect(listed(await scene.rig.list())).toMatchObject([{ dormant: true }]);
+	});
+
+	it("#given a park whose retirement marker is damaged #then list_sessions answers the typed refusal and a command on its handle does not wake it", async () => {
+		const scene = await parkedScene();
+		await using _host = scene.rig;
+		const handle = await dormantHandleOf(scene);
+		mkdirSync(join(scene.agentDir, "retired-sessions"), { recursive: true });
+		writeFileSync(join(scene.agentDir, "retired-sessions", `${ID}.json`), "{");
+
+		expect(await scene.send({ type: "list_sessions" })).toMatchObject({
+			success: false,
+			errorCode: "retirement_marker_unavailable",
+		});
+		// A woken session would answer `outcome: "unloaded"`; a handle nothing loaded is refused as unknown.
+		expect(await scene.send({ type: "unload_session", sessionId: handle })).toMatchObject({
+			data: { outcome: "refused", detail: "unknown_session" },
+		});
+
+		expect(scene.rig.registry.list()).toEqual([]);
+		expect(await scene.parks()).toBe(1);
+	});
+
+	it("#given the dormant handle of a session retired after it was listed #when a command names that handle #then the session is not woken and its park is cleared", async () => {
+		const scene = await parkedScene();
+		await using _host = scene.rig;
+		const handle = await dormantHandleOf(scene);
+		await recordRetirement(scene.agentDir, ID, "requested");
+
+		// A woken session would answer `outcome: "unloaded"`; a handle nothing loaded is refused as unknown.
+		expect(await scene.send({ type: "unload_session", sessionId: handle })).toMatchObject({
+			data: { outcome: "refused", detail: "unknown_session" },
+		});
+
+		expect(scene.rig.registry.list()).toEqual([]);
 		expect(await scene.parks()).toBe(0);
 	});
 

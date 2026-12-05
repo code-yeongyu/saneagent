@@ -10,7 +10,7 @@ import { parseThreadSettledBy } from "../../core/session-settled.ts";
 import { describeRetirementFailure, readSessionRetirement, RetirementFault } from "../../core/session-retirement.ts";
 import { EMPTY_SESSION_CONTEXT } from "../../core/extensions/types.ts";
 import {
-	clearHandoverParkedSession,
+	clearParkedSessionIfUnchanged,
 	type HandoverParkedEntry,
 	readHandoverParkedSessions,
 } from "./host-handover-parked.ts";
@@ -35,8 +35,9 @@ const key = (sessionPath: string): string => canonicalSessionPath(sessionPath, o
 /**
  * Parks not held by a process that still runs them (a draining predecessor's resident stamp), and not retired: a retired
  * session's park is stale, so it is cleared here, where the listing and both wake paths read parks (senpi#8094). A park
- * whose retirement cannot be read throws the `RetirementFault` for `faults: "throw"` (the listing answers it typed) and is
- * otherwise left out, never woken unproven, as the restart restore keeps it closed (senpi#7622).
+ * whose retirement marker cannot be read throws the `RetirementFault` for `faults: "throw"` (the listing answers it
+ * typed); any other failure to read one park (its session file unreadable) only leaves that park out, logged and never
+ * woken unproven, as the restart restore keeps it closed (senpi#7622), so the other parks are still listed and woken.
  */
 async function parksNotHeld(host: RouterContext, faults: "throw" | "skip" = "skip"): Promise<HandoverParkedEntry[]> {
 	const dir = host.handoverParkedDir;
@@ -48,13 +49,12 @@ async function parksNotHeld(host: RouterContext, faults: "throw" | "skip" = "ski
 		try {
 			retired = agentDir !== undefined && (await retiredPark(agentDir, park)) !== undefined;
 		} catch (cause) {
-			if (!(cause instanceof RetirementFault) || faults === "throw") throw cause;
-			process.stderr.write(
-				`senpi rpc kept parked session ${park.sessionPath} closed: ${describeRetirementFailure(cause).hostLog}\n`,
-			);
+			if (cause instanceof RetirementFault && faults === "throw") throw cause;
+			const why = cause instanceof RetirementFault ? describeRetirementFailure(cause).hostLog : String(cause);
+			process.stderr.write(`senpi rpc kept parked session ${park.sessionPath} closed: ${why}\n`);
 			continue;
 		}
-		if (retired) await clearHandoverParkedSession(dir, park.sessionPath);
+		if (retired) await clearParkedSessionIfUnchanged(dir, park);
 		else kept.push(park);
 	}
 	return kept;
@@ -75,8 +75,9 @@ export async function clearRetiredParks(host: RouterContext, durableSessionId: s
 	const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
 	if (dir === undefined || agentDir === undefined || host.draining) return;
 	for (const park of await unheldParks(host, dir))
+		// A park whose retirement cannot be read here is not this one's to clear; the listing reports it.
 		if ((await retiredPark(agentDir, park).catch(() => undefined)) === durableSessionId)
-			await clearHandoverParkedSession(dir, park.sessionPath);
+			await clearParkedSessionIfUnchanged(dir, park);
 }
 
 async function unheldParks(host: RouterContext, dir: string): Promise<HandoverParkedEntry[]> {
