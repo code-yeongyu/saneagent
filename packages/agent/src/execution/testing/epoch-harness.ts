@@ -12,6 +12,7 @@ import type { ExecutionEntry } from "../ledger-types.ts";
 import { createHandEpochFence, EPOCH_FLOOR_PREFIX } from "../remote-epoch.ts";
 import { createRemoteExecutor } from "../remote-executor.ts";
 import { createHandLedger } from "../remote-hand-ledger.ts";
+import type { OpenScopeResult } from "../remote-link.ts";
 import { createRemoteToolHost, type HandPlacement } from "../remote-tool-host.ts";
 import type { ToolHostResult } from "../tool-host.ts";
 import { type HandCaseAdapters, type TransportPump, transportPump } from "./hand-harness.ts";
@@ -30,6 +31,8 @@ export interface EpochRig extends TransportPump {
 	readonly faults: readonly unknown[];
 	readonly killed: Promise<void>;
 	execute(brain: string, scope: string, calls: readonly AgentToolCall[]): Promise<ToolHostResult>;
+	/** `brain` opens `scope`'s floor before any call (senpi#5932). */
+	openScope(brain: string, scope: string, signal?: AbortSignal): Promise<OpenScopeResult>;
 	/** Moves `scope` to `brain` in the hand's placement record (what `ownerOf` answers). */
 	setOwner(scope: string, brain: string): void;
 	/** Holds the next commit `match` picks until `release()`; `reached` settles when it arrives. */
@@ -230,6 +233,11 @@ export async function openEpochRig(
 				{ scope: { id: scope, root: `/work/${scope}` }, calls, mode: "parallel" },
 				{ emit: () => {} },
 			);
+		},
+		openScope(brain, scope, signal) {
+			const host = hosts.get(brain);
+			if (host === undefined) throw new Error(`no brain ${brain}`);
+			return host.openScope(scope, signal);
 		},
 		setOwner: (scope, brain) => void owners.set(scope, brain),
 		hold(match) {

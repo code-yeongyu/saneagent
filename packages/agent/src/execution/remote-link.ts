@@ -24,12 +24,25 @@ export type HandReply =
 	/** The session's epoch never opened the lane (S35): a newer owner holds it, or the hand refused this sender. */
 	| { readonly kind: "epoch_refused"; readonly reason: string };
 
+/** Whether a scope lane's epoch floor is open: the hand acked exactly this epoch, or why it never will (or `aborted`). */
+export type OpenScopeResult = { readonly kind: "open" } | { readonly kind: "refused"; readonly reason: string };
+
 export interface HandLink {
 	dispatch(message: RemoteInvoke | RemoteFile, signal?: AbortSignal): Promise<HandReply>;
+	/**
+	 * Opens `scopeId`'s epoch floor now (S35, senpi#5932): sends `floor` on that lane and resolves once the hand acked
+	 * exactly this epoch, or with the refusal a dispatch on the lane would get. A caller opens it before anything else
+	 * reaches the hand for the scope (loop hooks), so the hand fences an old owner from the start. Without an epoch it is
+	 * open at once; an aborted `signal` resolves `aborted` and leaves the lane waiting for its answer.
+	 */
+	openScope(scopeId: string, signal?: AbortSignal): Promise<OpenScopeResult>;
 	/** The hand's `hello`, waiting at most `ms` for it (never past `signal`); `undefined` when none came. */
 	hello(ms: number, signal?: AbortSignal): Promise<RemoteHello | undefined>;
 	close(): void;
 }
+
+const OPEN: OpenScopeResult = { kind: "open" };
+const ABORTED: OpenScopeResult = { kind: "refused", reason: "aborted" };
 
 interface Pending {
 	readonly message: RemoteInvoke | RemoteFile;
@@ -84,13 +97,29 @@ export function createHandLink(
 	const send = (lane: string, message: RemoteHandMessage): Promise<void> =>
 		transport.send(lane, encodeRemoteMessage(message));
 	const gate = epoch === undefined ? undefined : createEpochGate(epoch, (lane, floor) => send(lane, floor));
+	const openScope = (scopeId: string, signal?: AbortSignal): Promise<OpenScopeResult> => {
+		if (gate === undefined) return Promise.resolve(OPEN);
+		if (signal?.aborted) return Promise.resolve(ABORTED);
+		const opened = gate
+			.open(scopeId)
+			.then((refusal): OpenScopeResult => (refusal === undefined ? OPEN : { kind: "refused", reason: refusal }));
+		if (signal === undefined) return opened;
+		return new Promise((resolve) => {
+			const onAbort = (): void => resolve(ABORTED);
+			signal.addEventListener("abort", onAbort, { once: true });
+			void opened.then((result) => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(result);
+			});
+		});
+	};
 	/** Runs `go` once the lane's floor is acked at this epoch (at once without an epoch); a refusal ends the message. */
 	const whenOpen = (lane: string, executionId: string, go: () => void): void => {
 		if (gate === undefined) return go();
-		void gate.open(lane).then((refusal) => {
+		void openScope(lane).then((opened) => {
 			if (!pending.has(executionId)) return;
-			if (refusal === undefined) return go();
-			settle(executionId, { kind: "epoch_refused", reason: refusal });
+			if (opened.kind === "open") return go();
+			settle(executionId, { kind: "epoch_refused", reason: opened.reason });
 		});
 	};
 
@@ -167,6 +196,7 @@ export function createHandLink(
 			});
 			return replied;
 		},
+		openScope,
 		hello(ms, signal) {
 			if (announced !== undefined || waitedOut || signal?.aborted) return Promise.resolve(announced);
 			return new Promise((resolve) => {

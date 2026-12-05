@@ -6,6 +6,10 @@ import { createEpochGate } from "../../src/execution/remote-epoch-gate.ts";
 import { createRemoteToolHost } from "../../src/execution/remote-tool-host.ts";
 import type { FrameHandler, Transport } from "../../src/transport/transport.ts";
 import { decodeRemoteMessage, encodeRemoteMessage, RemoteProtocolError } from "../../src/execution/remote-protocol.ts";
+import { texts } from "../../src/execution/testing/epoch-cases.ts";
+import { openEpochRig } from "../../src/execution/testing/epoch-harness.ts";
+import { call } from "../../src/execution/testing/hand-harness.ts";
+import { handAdapters } from "./hand-adapters.ts";
 
 const owned = (owner = "a") => createHandEpochFence({ ownerOf: (scope) => (scope === "s" ? owner : undefined) });
 
@@ -88,6 +92,63 @@ describe("session floor gate", () => {
 			"peer_unauthorized",
 			["s", "t", "s"],
 		]);
+	});
+});
+
+// senpi#5932: a session opens a scope's floor before its first tool call, so loop hooks (which run before it) never
+// reach a hand with no floor for the scope, where an old owner's late call would still be admitted.
+describe("opening a scope's floor before the first call", () => {
+	const pendingOr = <T>(promise: Promise<T>) => Promise.race([promise, Promise.resolve("pending" as const)]);
+	const fakeHand = () => {
+		const frames: string[] = [];
+		let handler: FrameHandler | undefined;
+		const transport: Transport = {
+			send: async (lane, payload) => void frames.push(`${lane}:${decodeRemoteMessage(payload).kind}`),
+			onFrame: (next) => {
+				handler = next;
+			},
+			inFlight: () => 0,
+			close: () => {},
+		};
+		const answer = (lane: string, message: Parameters<typeof encodeRemoteMessage>[0]) =>
+			handler?.({ lane, payload: encodeRemoteMessage(message) });
+		return { frames, answer, host: createRemoteToolHost({ transport, placement: "cross-machine", epoch: 2 }) };
+	};
+
+	it("resolves only on the hand's floor_ack at exactly this epoch", async () => {
+		const { frames, answer, host } = fakeHand();
+		const opened = host.openScope("s");
+		expect(await pendingOr(opened)).toBe("pending");
+		await answer("s", { kind: "floor_ack", floor: 2 });
+		expect([await opened, frames]).toEqual([{ kind: "open" }, ["s:floor"]]);
+	});
+
+	it("answers a hand without a fence epoch_unsupported, and a hand that never answers through the signal", async () => {
+		const { answer, host } = fakeHand();
+		const unsupported = host.openScope("s");
+		await answer("s", { kind: "floor_refused", reason: "epoch_unsupported" });
+		const controller = new AbortController();
+		const silent = host.openScope("t", controller.signal);
+		expect(await pendingOr(silent)).toBe("pending");
+		controller.abort();
+		expect([await unsupported, await silent]).toEqual([
+			{ kind: "refused", reason: "epoch_unsupported" },
+			{ kind: "refused", reason: "aborted" },
+		]);
+	});
+
+	it("fences an old owner's call once the new owner opened the scope, before any call of its own", async () => {
+		const OLD = { name: "brain-old", epoch: 1 };
+		const NEW = { name: "brain-new", epoch: 2 };
+		const rig = await openEpochRig(handAdapters("linux"), { brains: [OLD, NEW] });
+		rig.setOwner("s", OLD.name);
+		await rig.settle(rig.execute(OLD.name, "s", [call("c0")]), "the old owner's first call");
+		rig.setOwner("s", NEW.name);
+		expect(await rig.settle(rig.openScope(NEW.name, "s"), "the new owner opens the scope")).toEqual({ kind: "open" });
+		expect(await rig.floor("s")).toEqual({ epoch: NEW.epoch, owner: NEW.name });
+		const late = await rig.settle(rig.execute(OLD.name, "s", [call("c1")]), "the old owner's late call");
+		expect(texts(late)).toEqual(["The hand refused this tool call: epoch_fenced"]);
+		expect(rig.bodies).toEqual(["s:c0"]);
 	});
 });
 
