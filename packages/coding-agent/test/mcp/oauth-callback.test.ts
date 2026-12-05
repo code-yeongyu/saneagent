@@ -133,28 +133,24 @@ describe("LoopbackCallbackServer", () => {
 		expect(result).toEqual({ code: "abc123", state: "good" });
 	});
 
-	it("requires a state parameter even when the validator is permissive", async () => {
-		const server = new LoopbackCallbackServer({ serverName: "s", validateState: () => true });
-		openServers.push(server);
-		const redirectUrl = await server.start();
-		const waiter = server.waitForCode();
-		const rejected = expect(waiter).rejects.toMatchObject({ oauthKind: "state_mismatch" });
-		const response = await fetch(`${redirectUrl}?code=abc`);
-		expect(response.status).toBe(400);
-		await rejected;
-	});
-
-	it("rejects a wrong/replayed state with 400 and does NOT complete the flow", async () => {
+	// D-21: an answer without the sign-in's state is discarded with a 400; the sign-in waits for its own answer.
+	it.each([
+		{ name: "a missing state", query: "code=abc" },
+		{ name: "a wrong or replayed state", query: "code=abc&state=replayed" },
+	])("answers $name with 400 and keeps waiting for the answer carrying the real state", async ({ query }) => {
 		const port = await freePort();
-		const server = new LoopbackCallbackServer({ serverName: "s", port, validateState: () => false });
+		const server = new LoopbackCallbackServer({ serverName: "s", port, validateState: (state) => state === "good" });
 		openServers.push(server);
 		const redirectUrl = await server.start();
 		const waiter = server.waitForCode();
-		const rejected = expect(waiter).rejects.toMatchObject({ oauthKind: "state_mismatch" });
-		const response = await fetch(`${redirectUrl}?code=abc&state=replayed`);
-		expect(response.status).toBe(400);
-		await rejected;
-		expect(await portOpen(port)).toBe(false);
+
+		const stray = await fetch(`${redirectUrl}?${query}`);
+		expect(stray.status).toBe(400);
+		expect(await portOpen(port)).toBe(true);
+		const answer = await fetch(`${redirectUrl}?code=real&state=good`);
+
+		expect(answer.status).toBe(200);
+		await expect(waiter).resolves.toMatchObject({ code: "real", state: "good" });
 	});
 
 	it("tears down the listener on timeout without leaking active server handles", async () => {
@@ -260,5 +256,88 @@ describe("LoopbackCallbackServer", () => {
 		await runAuthComplete(harness.deps, redirect);
 		expect(await portOpen(port)).toBe(false);
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+	});
+});
+
+describe("loopback callback answers (D-21)", () => {
+	function callbackFor(authorizationUrl: URL, params: Record<string, string>): string {
+		const redirect = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? "");
+		for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
+		return redirect.href;
+	}
+
+	it("answers a callback with an unknown state 400 and keeps the sign-in waiting for its own answer", async () => {
+		const fixture = await idp();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const auth = runAuth(harness.deps);
+		const outcome = auth.then(
+			() => "signed in",
+			(error: unknown) => (error instanceof Error ? error.message : String(error)),
+		);
+		await vi.waitFor(() => expect(harness.browsered).toHaveLength(1));
+		const authorizationUrl = harness.browsered[0];
+		if (authorizationUrl === undefined) throw new Error("no authorization URL");
+
+		const stray = await fetch(callbackFor(authorizationUrl, { state: "not-this-flow", code: "forged" }));
+		expect(stray.status).toBe(400);
+		const callback = await followAuthorize(authorizationUrl);
+
+		expect(callback.status).toBe(200);
+		expect(await outcome).toBe("signed in");
+		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
+	});
+
+	it("reports the authorization server's error and description for a refused sign-in", async () => {
+		const fixture = await idp();
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const auth = runAuth(harness.deps);
+		const failure = auth.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		await vi.waitFor(() => expect(harness.browsered).toHaveLength(1));
+		const authorizationUrl = harness.browsered[0];
+		if (authorizationUrl === undefined) throw new Error("no authorization URL");
+		const state = authorizationUrl.searchParams.get("state") ?? "";
+
+		const denied = await fetch(
+			callbackFor(authorizationUrl, { state, error: "access_denied", error_description: "Denied by user" }),
+		);
+
+		expect(denied.status).toBe(400);
+		expect(await failure).toMatchObject({
+			oauthKind: "authorization_denied",
+			terminal: true,
+			oauthError: "access_denied",
+			oauthErrorDescription: "Denied by user",
+		});
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+	});
+
+	it("refuses an error answer naming another issuer, when the server promises iss, as an issuer problem", async () => {
+		const fixture = await idp(["--iss-supported"]);
+		const harness = makeHarness(await agentDir(), fixture.mcpUrl);
+		const failure = runAuth(harness.deps).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		await vi.waitFor(() => expect(harness.browsered).toHaveLength(1));
+		const authorizationUrl = harness.browsered[0];
+		if (authorizationUrl === undefined) throw new Error("no authorization URL");
+		const state = authorizationUrl.searchParams.get("state") ?? "";
+
+		await fetch(
+			callbackFor(authorizationUrl, {
+				state,
+				error: "access_denied",
+				error_description: "Forged by a mix-up attacker",
+				iss: "https://attacker.example",
+			}),
+		);
+
+		const error = await failure;
+		expect(error).toMatchObject({ name: "OAuthFlowError", oauthKind: "needs_auth" });
+		expect(error).not.toHaveProperty("oauthErrorDescription", "Forged by a mix-up attacker");
+		expect(String(error)).not.toContain("Forged by a mix-up attacker");
 	});
 });

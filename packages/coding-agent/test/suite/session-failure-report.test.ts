@@ -107,7 +107,7 @@ describe("getSessionStats failure report", () => {
 
 		await harness.session.prompt("fails over once");
 
-		expect(harness.session.getSessionStats().failures).toMatchObject({
+		expect((await harness.session.getSessionStats()).failures).toMatchObject({
 			requests: 2,
 			erroredRequests: 1,
 			abortedRequests: 0,

@@ -110,7 +110,7 @@ describe("a loop-hook call's bound session (S33, option A)", () => {
 				const facts = call.current();
 				kept = facts;
 				// Work the call started, which runs after it ended (a Stop held for background work).
-				ownWork = resume.promise.then(() => {
+				ownWork = resume.promise.then(async () => {
 					const session = facts?.sessionManager;
 					let identity: unknown = "answered";
 					try {
@@ -118,7 +118,7 @@ describe("a loop-hook call's bound session (S33, option A)", () => {
 					} catch (error) {
 						identity = error;
 					}
-					const entries = session?.reduceHistory({ initial: () => 0, add: (count: number) => count + 1 });
+					const entries = await session?.reduceHistory({ initial: () => 0, add: (count: number) => count + 1 });
 					return { leafId: session?.getLeafId(), entries, identity };
 				});
 			},

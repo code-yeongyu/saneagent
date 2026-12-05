@@ -9,8 +9,8 @@ import type {
 import type { HookDispatchResult } from "./dispatcher.ts";
 import type { HookInputWire } from "./types.ts";
 
-export const PRE_TOOL_BLOCK_REASON = "PreToolUse hook blocked the tool call.";
-export const POST_TOOL_BLOCK_REASON = "PostToolUse hook flagged the tool result.";
+const PRE_TOOL_BLOCK_REASON = "PreToolUse hook blocked the tool call.";
+const POST_TOOL_BLOCK_REASON = "PostToolUse hook flagged the tool result.";
 
 export function buildPreToolUseHookInput(event: ToolCallEvent, ctx: ExtensionContext): HookInputWire {
 	return {

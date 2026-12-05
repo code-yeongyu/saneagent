@@ -4,6 +4,7 @@ import {
 	type KernelLifecycle,
 	KernelUnavailableError,
 	type LostGlobals,
+	lostGlobalNames,
 	replacedKernelNotice,
 	restartNotice,
 	unstartedResult,
@@ -62,6 +63,7 @@ export class ReplaceableKernel implements EvalKernel {
 	#unannounced: string | null = null;
 	/** Carried by the first result the current replacement produces. */
 	#announce: string | null = null;
+	#announceLost: readonly string[] = [];
 	#closed = false;
 	#closeFailure: unknown;
 	readonly #ledger: KernelGlobalsLedger;
@@ -192,11 +194,28 @@ export class ReplaceableKernel implements EvalKernel {
 			this.#recovering = null;
 			this.#ledger.observe(result);
 			const inherited = this.#ledger.takeInherited();
-			const notice =
-				this.#announce ?? (inherited.count > 0 ? replacedKernelNotice(this.#language, inherited) : null);
-			if (notice === null) return result;
-			this.#announce = null;
-			return { ...result, notice, kernelState: "restarted" };
+			if (this.#announce !== null) {
+				const notice = this.#announce;
+				const lostGlobals = this.#announceLost;
+				this.#announce = null;
+				this.#announceLost = [];
+				return {
+					...result,
+					notice,
+					kernelState: "restarted",
+					...(lostGlobals.length > 0 ? { lostGlobals: [...lostGlobals] } : {}),
+				};
+			}
+			if (inherited.count > 0) {
+				const lostGlobals = lostGlobalNames(inherited);
+				return {
+					...result,
+					notice: replacedKernelNotice(this.#language, inherited),
+					kernelState: "restarted",
+					...(lostGlobals.length > 0 ? { lostGlobals: [...lostGlobals] } : {}),
+				};
+			}
+			return result;
 		});
 	}
 
@@ -231,7 +250,10 @@ export class ReplaceableKernel implements EvalKernel {
 		const dead = this.#kernel;
 		// Composed while the old interpreter retires, and before the replacement starts: a death of the
 		// replacement must find it already current, with no await between its start and its adoption.
-		const announcing = reason === null ? Promise.resolve(null) : this.#restartNotice(reason);
+		const announcing =
+			reason === null
+				? Promise.resolve<{ notice: string; lostGlobals: readonly string[] } | null>(null)
+				: this.#restartNotice(reason);
 		try {
 			await dead.close();
 		} catch (error) {
@@ -239,7 +261,7 @@ export class ReplaceableKernel implements EvalKernel {
 			this.#failUnavailable(reason, `its interpreter could not be retired: ${errorText(error)}`);
 			return;
 		}
-		const announce = await announcing;
+		const announced = await announcing;
 		if (this.#closed) return;
 		const generation = ++this.#nextGeneration;
 		let next: EvalKernel;
@@ -257,7 +279,8 @@ export class ReplaceableKernel implements EvalKernel {
 		}
 		this.#kernel = next;
 		this.#generation = generation;
-		this.#announce = announce;
+		this.#announce = announced?.notice ?? null;
+		this.#announceLost = announced?.lostGlobals ?? [];
 		for (const cell of this.#held.splice(0)) {
 			void this.#submit(generation, next, cell.input).then(cell.settle, (error: unknown) =>
 				cell.settle(unstartedResult(cell.input.cellId, errorText(error))),
@@ -265,13 +288,15 @@ export class ReplaceableKernel implements EvalKernel {
 		}
 	}
 
-	async #restartNotice(reason: string): Promise<string> {
+	async #restartNotice(reason: string): Promise<{ notice: string; lostGlobals: readonly string[] }> {
 		const lost = this.#lostAtDeath;
 		this.#lostAtDeath = undefined;
-		if (!reason.startsWith(SIGKILL_REASON)) return restartNotice(this.#language, reason, lost);
+		const lostGlobals = lostGlobalNames(lost);
+		if (!reason.startsWith(SIGKILL_REASON))
+			return { notice: restartNotice(this.#language, reason, lost), lostGlobals };
 		const memory = await this.#readHostMemory();
 		const cause = `probably killed by the system, most often under memory pressure${memory === undefined ? "" : ` (${memory})`}`;
-		return restartNotice(this.#language, `${reason}, ${cause}`, lost);
+		return { notice: restartNotice(this.#language, `${reason}, ${cause}`, lost), lostGlobals };
 	}
 
 	#failUnavailable(reason: string | null, detail: string): void {
