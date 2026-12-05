@@ -8933,9 +8933,7 @@ export class AgentSession {
 						void this._agentEventQueue.catch(() => {});
 					},
 				),
-			holdInterruptedRun: () => {
-				this._holdForInterruptedRun({ triggerTurn: true });
-			},
+			holdInterruptedRun: () => this._holdInterruptedOpen(),
 			factsFailed: (error) => this._sessionLogger.warn("lifecycle_goal_read_failed", { error: String(error) }),
 			replayFailed: (ticket, error) => this._sessionLogger.warn("lifecycle_delivery_replay_failed", { ticket, error: String(error) }),
 		});
@@ -9021,6 +9019,15 @@ export class AgentSession {
 	private _addInterruptedRunHold(): void {
 		const data = restartHoldData(this._sessionStartEvent.continued === true, () => this.sessionManager.getBranchStructure());
 		this._engineTurnHold.addHold("session_hold", { key: "interrupted-run", ...(data === undefined ? {} : { data }) });
+	}
+
+	/**
+	 * Opening a session is not explicit Resume: whether bindExtensions' check or the recovery during binding finds the
+	 * interruption, the hold is installed quietly, and the pause footer names it (senpi#4800).
+	 */
+	private _holdInterruptedOpen(): void {
+		if (this.isStreaming || !this._lifecycleBinding.controller.requiresHumanContinuation) return;
+		if (this._engineTurnHold.getHold("interrupted-run") === undefined) this._addInterruptedRunHold();
 	}
 
 	/**
@@ -13136,9 +13143,8 @@ export class AgentSession {
 			}
 
 			this._applyExtensionBindings(this._extensionRunner);
-			// Opening a session is not explicit Resume. Install the same hold used by Stop before
-			// session_start producers run, so automatic work waits quietly in notice custody.
-			if (this._lifecycleBinding.controller.requiresHumanContinuation) this._addInterruptedRunHold();
+			// Install the same hold used by Stop before session_start producers run, so automatic work waits in notice custody.
+			this._holdInterruptedOpen();
 			this._engineTurnHold.start();
 			this.syncPromptCacheSafeWaitEnv();
 			await this._extensionRunner.emit({
