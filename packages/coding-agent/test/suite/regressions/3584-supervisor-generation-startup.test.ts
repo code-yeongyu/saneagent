@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
+	createDaemonDirectories,
 	createGenerationDirectory,
 	createHostDaemonPaths,
 	generationPaths,
@@ -37,6 +38,8 @@ it.each([
 	const agentDir = join(root, "agent");
 	const socket = join(root, "rpc.sock");
 	const paths = createHostDaemonPaths({ agentDir, socket });
+	// An endpoint is registered before its generations, as every production start does (senpi#7564).
+	await createDaemonDirectories(paths);
 	const instanceId = "failing-generation";
 	const generation = generationPaths(paths, instanceId);
 	const settings = { instanceId, generation: 7 };
@@ -79,6 +82,8 @@ it.each([false, true])("makes generation state writable before child startup (al
 	const agentDir = join(root, "agent");
 	const socket = join(root, "rpc.sock");
 	const paths = createHostDaemonPaths({ agentDir, socket });
+	// An endpoint is registered before its generations, as every production start does (senpi#7564).
+	await createDaemonDirectories(paths);
 	const instanceId = "starting-generation";
 	const generation = generationPaths(paths, instanceId);
 	const settings = { instanceId, generation: 7 };

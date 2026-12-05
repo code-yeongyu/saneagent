@@ -22,8 +22,6 @@ import { HOST_GENERATION_ENV, HOST_INSTANCE_ID_ENV } from "./host-identity-env.t
 import { describeRpcMethodClasses } from "./method-classes.ts";
 import type { RpcLaunchProfile, RpcLaunchProfileCore, RpcProtocolIdentity } from "./rpc-types.ts";
 
-export { HOST_GENERATION_ENV, HOST_INSTANCE_ID_ENV };
-
 /** Identity of THIS host process, fixed for its lifetime. */
 const INSTANCE_ID = resolveInstanceId(process.env[HOST_INSTANCE_ID_ENV]);
 

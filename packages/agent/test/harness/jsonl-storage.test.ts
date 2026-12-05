@@ -193,16 +193,6 @@ describe("JsonlStorage torn tail", () => {
 		await reopened.close(BACKGROUND_CONTEXT);
 	});
 
-	it("rejects a malformed interior line without rewriting", async () => {
-		const { fileSystem, options, prefix } = await seed();
-		const corrupted = `${prefix}not-json\n${JSON.stringify(storedValues.setValue(storedValues.sessionName, "after"))}\n`;
-		await fileSystem.writeFile("session.jsonl", corrupted, BACKGROUND_CONTEXT);
-
-		await expect(JsonlStorage.open(options, BACKGROUND_CONTEXT)).rejects.toThrow(/line 3/);
-		expect(getOrThrow(await fileSystem.readTextFile("session.jsonl", BACKGROUND_CONTEXT))).toBe(corrupted);
-		expect(getOrThrow(await fileSystem.exists("session.jsonl.tmp", BACKGROUND_CONTEXT))).toBe(false);
-	});
-
 	it("rejects the unsupported pre-WP01 scalar record spelling", async () => {
 		const { fileSystem, options, prefix } = await seed();
 		const legacyKind = ["reg", "ister"].join("");
@@ -220,23 +210,27 @@ describe("JsonlStorage torn tail", () => {
 		expect(getOrThrow(await fileSystem.readTextFile("session.jsonl", BACKGROUND_CONTEXT))).toBe(corrupted);
 	});
 
-	it("rejects a complete malformed final line without rewriting", async () => {
-		const { fileSystem, options, prefix } = await seed();
-		const corrupted = `${prefix}not-json\n`;
-		await fileSystem.writeFile("session.jsonl", corrupted, BACKGROUND_CONTEXT);
+	for (const { name, tail } of [
+		{
+			name: "a malformed interior line",
+			tail: () => `not-json\n${JSON.stringify(storedValues.setValue(storedValues.sessionName, "after"))}\n`,
+		},
+		{ name: "a complete malformed final line", tail: () => "not-json\n" },
+		{
+			name: "a complete final line with invalid transaction framing",
+			tail: () => `${JSON.stringify({ kind: "nope", seq: 2 })}\n`,
+		},
+	]) {
+		it(`rejects ${name} without rewriting`, async () => {
+			const { fileSystem, options, prefix } = await seed();
+			const corrupted = `${prefix}${tail()}`;
+			await fileSystem.writeFile("session.jsonl", corrupted, BACKGROUND_CONTEXT);
 
-		await expect(JsonlStorage.open(options, BACKGROUND_CONTEXT)).rejects.toThrow(/line 3/);
-		expect(getOrThrow(await fileSystem.readTextFile("session.jsonl", BACKGROUND_CONTEXT))).toBe(corrupted);
-	});
-
-	it("rejects a complete final line with invalid transaction framing", async () => {
-		const { fileSystem, options, prefix } = await seed();
-		const corrupted = `${prefix}${JSON.stringify({ kind: "nope", seq: 2 })}\n`;
-		await fileSystem.writeFile("session.jsonl", corrupted, BACKGROUND_CONTEXT);
-
-		await expect(JsonlStorage.open(options, BACKGROUND_CONTEXT)).rejects.toThrow(/line 3/);
-		expect(getOrThrow(await fileSystem.readTextFile("session.jsonl", BACKGROUND_CONTEXT))).toBe(corrupted);
-	});
+			await expect(JsonlStorage.open(options, BACKGROUND_CONTEXT)).rejects.toThrow(/line 3/);
+			expect(getOrThrow(await fileSystem.readTextFile("session.jsonl", BACKGROUND_CONTEXT))).toBe(corrupted);
+			expect(getOrThrow(await fileSystem.exists("session.jsonl.tmp", BACKGROUND_CONTEXT))).toBe(false);
+		});
+	}
 
 	it("rejects an unterminated header", async () => {
 		const fileSystem = new NodeExecutionEnv({ cwd: createTempDir() });

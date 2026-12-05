@@ -96,7 +96,7 @@ describe("blocking compaction network-failure degradation", () => {
 					fauxAssistantMessage("", { stopReason: "error", errorMessage: networkError }),
 				),
 			);
-			const branchEntries = harness.ctx.sessionManager.getBranch();
+			const branchEntries = await harness.ctx.sessionManager.getBranch();
 			const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings(), true);
 			if (!preparation) throw new Error("Expected a compaction preparation");
 
