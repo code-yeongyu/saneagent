@@ -4188,7 +4188,9 @@ registrant opens no socket and writes no registry directory.
     Input into a session file this process no longer owns (moved away, or a copy sealed by a revoke) is refused
     before admission with `session_moved_away`, exactly as a host answers it (see the "Sealed session" refusal):
     `errorData` carries `state` only, and the action text is in `error`. A retry of input admitted before the seal
-    is still answered from its receipt; reads, `abort` and `interrupt` keep working on the sealed session.
+    is still answered from its receipt; reads, `abort` and `interrupt` keep working on the sealed session. Any
+    endpoint command whose handler fails unexpectedly is answered with `internal_error` (`errorData.detail`), as on a
+    host, so a request is never left without an answer.
     Unlike a host's input, the message lands as a remote delivery (a `session_control_delivery` entry the
     terminal renders as "remote message"), not a user message: there are no prompt templates, slash commands or
     skills. Input sent with a `clientMessageId` is answered with an admission receipt,

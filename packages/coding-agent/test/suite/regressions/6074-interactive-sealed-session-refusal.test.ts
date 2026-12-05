@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SESSION_MOVED, SESSION_RECLAIMED, SESSION_RELEASED } from "../../../src/core/session-move/ownership.ts";
 import { controlRequest } from "../../helpers/session-control-client.ts";
 import { type EndpointFixture, startEndpoint } from "../../helpers/session-control-fixture.ts";
@@ -168,6 +168,23 @@ describe("input into a sealed session on the interactive control endpoint (senpi
 		expect(reply).toMatchObject({
 			success: true,
 			data: { disposition: "started", clientMessageId: "kept", replayed: true },
+		});
+	});
+
+	it("#given admission throws #when input is sent #then the client still gets an internal_error answer", async () => {
+		const fixture = await endpoint();
+		vi.spyOn(fixture.harness.session.externalAdmission, "admit").mockImplementation(() => {
+			throw new Error("custody refused");
+		});
+
+		const reply = await answer(fixture, { id: "thrown", type: "steer", message: "into a failing admission" });
+
+		expect(reply).toMatchObject({
+			id: "thrown",
+			command: "steer",
+			success: false,
+			errorCode: "internal_error",
+			errorData: { detail: "custody refused" },
 		});
 	});
 
