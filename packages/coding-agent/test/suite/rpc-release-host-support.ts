@@ -131,17 +131,18 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	const attached = new Set<string>();
 	// senpi#6245: a connection sends session commands only for a session it is attached to. Another client of the
 	// suites attaches on its first such command, after whatever the test already started on the session.
-	const attachOnFirstUse = async (command: RpcCommand, connection: string): Promise<void> => {
-		if (connection === "driver" || ATTACH_GATE_EXEMPT.has(command.type)) return;
+	const attachOnFirstUse = (command: RpcCommand, connection: string): Promise<void> | undefined => {
+		if (connection === "driver" || ATTACH_GATE_EXEMPT.has(command.type)) return undefined;
 		const sessionId = "sessionId" in command && typeof command.sessionId === "string" ? command.sessionId : undefined;
-		if (sessionId === undefined || attached.has(`${connection}\0${sessionId}`)) return;
+		if (sessionId === undefined || attached.has(`${connection}\0${sessionId}`)) return undefined;
 		attached.add(`${connection}\0${sessionId}`);
 		const durableSessionId = registry.peek(sessionId)?.runtime?.session.sessionId;
-		if (durableSessionId === undefined) return;
-		await writer.withConnection(connection, () =>
-			router.handle({ type: "attach_session", id: `attach-${++serial}`, sessionId, durableSessionId }),
-		);
-		await writer.flush();
+		if (durableSessionId === undefined) return undefined;
+		return writer
+			.withConnection(connection, () =>
+				router.handle({ type: "attach_session", id: `attach-${++serial}`, sessionId, durableSessionId }),
+			)
+			.then(() => writer.flush());
 	};
 	// A connection's commands are handled in order: a command held in preflight holds back later ones on it.
 	const send = async (command: RpcCommand & { id: string }, connection = "driver"): Promise<WireRecord> => {
@@ -149,7 +150,9 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 			connections.add(connection);
 			writer.registerConnection(connection, sink(connection));
 		}
-		await attachOnFirstUse(command, connection);
+		// Only a command that attaches first waits: every other one reaches the router in the turn it was sent.
+		const attaching = attachOnFirstUse(command, connection);
+		if (attaching !== undefined) await attaching;
 		const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(command.id, resolve));
 		const direct = await writer.withConnection(connection, () => router.handle(command));
 		await writer.flush();

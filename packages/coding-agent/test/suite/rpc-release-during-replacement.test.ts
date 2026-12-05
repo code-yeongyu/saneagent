@@ -122,10 +122,9 @@ describe("a release or an unload while a replacement is still telling extensions
 		const s1 = await host.open("s1");
 		const folder = dirname(s1.sessionPath);
 
-		// Neither is awaited before the other is sent: the release claims the close before its first await. The replacer
-		// attaches to send its command (senpi#6245), so the release forces past that attachment.
+		// Neither is awaited before the other is sent: the release claims the close before its first await.
 		const releasing = host.send(
-			send({ type: "release_session", id: "release", sessionId: s1.sessionId, reason: "takeover", force: true }),
+			send({ type: "release_session", id: "release", sessionId: s1.sessionId, reason: "takeover" }),
 		);
 		const replacing = host.send(send({ type: "new_session", id: "replace", sessionId: s1.sessionId }), "replacer");
 		const [release, replace] = await Promise.all([releasing, replacing]);
