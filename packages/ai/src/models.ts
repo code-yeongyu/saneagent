@@ -1,10 +1,16 @@
 import { lazyStream } from "./api/lazy.ts";
 import { defaultProviderAuthContext as defaultAuthContext } from "./auth/context.ts";
-import { InMemoryCredentialStore, revokeStoredOAuth } from "./auth/credential-store.ts";
+import {
+	assertExpectedLogin,
+	deleteStored,
+	InMemoryCredentialStore,
+	revokeStoredOAuth,
+} from "./auth/credential-store.ts";
 import { stampLogin } from "./auth/pool/login-id.ts";
 import {
 	appendLoginSlot,
 	assertLoginKeyPresent,
+	isSignedOutRegistration,
 	ReauthorizeAccountMismatchError,
 	removeSlot,
 	withoutBlankKey,
@@ -663,7 +669,8 @@ class ModelsImpl implements MutableModels {
 	): Promise<AuthCheck | undefined> {
 		const oauth = provider.auth.oauth;
 		if (credential?.type === "oauth") {
-			if (!oauth) return undefined;
+			// A signed-out registration owns the provider like any stored credential, but serves no request (senpi#6884).
+			if (!oauth || isSignedOutRegistration(credential)) return undefined;
 			if (!oauth.check) return { source: "OAuth", type: "oauth" };
 			try {
 				return await oauth.check({ ctx: this.authContext, credential, signal });
@@ -866,6 +873,7 @@ class ModelsImpl implements MutableModels {
 		const signal = operationSignal(options?.signal);
 		signal.throwIfAborted();
 		const oauth = this.providers.get(providerId)?.auth.oauth;
+		const expectedLoginId = options?.expectedLoginId;
 		try {
 			if (oauth?.revoke) {
 				this.signingOut.set(providerId, (this.signingOut.get(providerId) ?? 0) + 1);
@@ -877,15 +885,23 @@ class ModelsImpl implements MutableModels {
 				const current = await this.credentials.read(providerId, { signal });
 				const next = removeSlot(current, options.slotId);
 				if (next === undefined) {
-					await this.credentials.delete(providerId, { signal });
+					await deleteStored(this.credentials, providerId, expectedLoginId, { signal });
 					return;
 				}
-				await this.credentials.modify(providerId, async () => next, { signal });
+				await this.credentials.modify(
+					providerId,
+					async (stored) => {
+						assertExpectedLogin(providerId, stored, expectedLoginId);
+						return next;
+					},
+					{ signal },
+				);
 				return;
 			}
-			await this.credentials.delete(providerId, { signal });
+			await deleteStored(this.credentials, providerId, expectedLoginId, { signal });
 		} catch (error) {
 			signal.throwIfAborted();
+			if (error instanceof ModelsError && error.code === "stale_login") throw error;
 			throw new ModelsError("auth", `Credential store delete failed for ${providerId}`, { cause: error });
 		} finally {
 			if (oauth?.revoke) {

@@ -28,7 +28,7 @@ function describeOrigin(origin: ModelChangeOrigin): string {
 	return origin.actor === undefined ? origin.source : `${origin.source}: ${origin.actor}`;
 }
 
-export function modelChangeNoticeText(input: {
+function modelChangeNoticeText(input: {
 	readonly from: string | undefined;
 	readonly to: string;
 	readonly origin: ModelChangeOrigin;

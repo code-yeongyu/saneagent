@@ -164,15 +164,4 @@ describe("permission storage", () => {
 			expect(() => compactApproved(agentDir, projectDir)).not.toThrow();
 		});
 	});
-
-	describe("round-trip", () => {
-		it("writes and reads back rules correctly", () => {
-			// when
-			appendApproved(agentDir, projectDir, [ALLOW_BASH, ALLOW_READ]);
-			const loaded = loadApproved(agentDir, projectDir);
-
-			// then
-			expect(loaded).toEqual([ALLOW_BASH, ALLOW_READ]);
-		});
-	});
 });

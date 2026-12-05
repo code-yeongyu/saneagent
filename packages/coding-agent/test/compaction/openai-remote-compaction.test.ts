@@ -460,11 +460,11 @@ describe("OpenAI remote compaction", () => {
 				content: [{ type: "text", text: "retain this turn" }],
 				timestamp: 3,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 			await harness.session.compact();
 
-			expect(JSON.stringify(harness.sessionManager.getEntries())).toContain(rawSecret);
+			expect(JSON.stringify(await harness.sessionManager.getEntries())).toContain(rawSecret);
 			expect(fetchMock).toHaveBeenCalledOnce();
 			const outgoing = JSON.stringify(capturedBody);
 			expect(outgoing).toContain(redactedSecret);

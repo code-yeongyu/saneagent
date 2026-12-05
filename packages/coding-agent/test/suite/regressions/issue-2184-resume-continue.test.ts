@@ -124,7 +124,7 @@ async function continueIn(cwd: string, appMode: "interactive" | "print", answer?
 			"process.stdout.isTTY = true;",
 			`const { createSessionManager } = await import(${JSON.stringify(mainUrl)});`,
 			`const sm = await createSessionManager({ continue: true }, ${JSON.stringify(cwd)}, undefined, undefined, ${JSON.stringify(appMode)});`,
-			"const result = { file: sm.getSessionFile(), cwd: sm.getCwd(), entries: sm.getEntries().map((e) => e.id) };",
+			"const result = { file: sm.getSessionFile(), cwd: sm.getCwd(), entries: (await sm.getEntries()).map((e) => e.id) };",
 			'process.stdout.write("RESULT " + JSON.stringify(result) + "\\n", () => process.exit(0));',
 		].join("\n"),
 		{},

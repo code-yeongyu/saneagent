@@ -18,6 +18,7 @@ const SDK_KIND_DIAGNOSTICS: Partial<
 	overloaded: { category: "provider_unavailable", code: "overloaded_error" },
 	billing: { category: "unknown", code: "billing_error" },
 	org_not_allowed: { category: "unknown", code: "permission_error" },
+	context_overflow: { category: "context_limit", code: "context_length_exceeded" },
 };
 
 const CAUSE_DEPTH = 8;

@@ -73,7 +73,7 @@ export type EvalAgentResult = (
 // The session-owned executor identifies a bridge across JS and HTTP calls; do not retain retired sessions.
 const isolationCapabilities = new WeakMap<AgentExecuteTool, Map<string, boolean>>();
 
-export class AgentIsolationNotAppliedError extends Error {
+class AgentIsolationNotAppliedError extends Error {
 	readonly name = "AgentIsolationNotAppliedError";
 	readonly code = "isolation_not_applied";
 

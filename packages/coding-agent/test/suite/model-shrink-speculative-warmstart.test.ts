@@ -11,7 +11,7 @@ afterEach(() => {
 	}
 });
 
-function seedSessionWithUsage(harness: Harness, inputTokens: number): void {
+async function seedSessionWithUsage(harness: Harness, inputTokens: number): Promise<void> {
 	const model = harness.getModel();
 	const assistant: AgentMessage = {
 		role: "assistant",
@@ -36,7 +36,7 @@ function seedSessionWithUsage(harness: Harness, inputTokens: number): void {
 		timestamp: Date.now() - 1_000,
 	});
 	harness.sessionManager.appendMessage(assistant);
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 const BIG_MODEL = { id: "faux-big", contextWindow: 1_000_000, maxTokens: 16_384 };
@@ -50,7 +50,7 @@ describe("model window shrink speculative warm start", () => {
 			extensionFactories: [compactionExtension],
 		});
 		harnesses.push(harness);
-		seedSessionWithUsage(harness, 600_000);
+		await seedSessionWithUsage(harness, 600_000);
 		const smallModel = harness.getModel("faux-small");
 		if (!smallModel) throw new Error("faux-small not registered");
 		harness.session.setFavoriteModels([{ model: harness.getModel() }, { model: smallModel }]);

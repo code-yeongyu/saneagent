@@ -23,7 +23,7 @@ export const MAX_SUMMARIZATION_ATTEMPT_RETRIES = 3;
  * half of a single attempt's budget. Room for several fast upstream
  * rejections, never room to add another full deadline to the turn.
  */
-export function summarizationRetryTotalBudgetMs(attemptBudgetMs: number): number {
+function summarizationRetryTotalBudgetMs(attemptBudgetMs: number): number {
 	return attemptBudgetMs / 2;
 }
 

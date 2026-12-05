@@ -1,5 +1,4 @@
 import { bindToProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
-import { EventLoopSlicer } from "../../../event-loop-slicer.ts";
 import type { ExtensionAPI, ExtensionFactory } from "../../types.ts";
 import { AnthropicNativeToolSearchAdapter, isMcpNativeToolSearchEnabled } from "./native-search.ts";
 import {
@@ -30,7 +29,7 @@ export function createToolSearchExtension(service: ToolSearchService): Extension
 			dropFirstUseBoot();
 			bootedContexts.add(ctx.sessionManager ?? runtimeKey);
 			service.beginSession();
-			await service.maybeRehydrateFromHistoryInSlices(ctx.sessionManager.getEntries(), new EventLoopSlicer());
+			await service.maybeRehydrateFromSessionHistory(ctx.sessionManager);
 		});
 		pi.on(
 			"context",
@@ -111,4 +110,3 @@ export default function toolSearchExtension(pi: ExtensionAPI): void | Promise<vo
 }
 
 export { getToolSearchService, ToolSearchService } from "./service.ts";
-export { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool.ts";
