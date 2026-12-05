@@ -252,6 +252,8 @@ export const REVIEWED_FIELDS = {
 			"retry",
 			"retryFallback",
 			"sessionPath",
+			// `spawnedBy` (senpi#5328) inherits the parent's caller env only where attach_session (thread) would accept the
+			// parent, so it reaches no caller that could not already attach and drive it: class unchanged.
 			"spawnedBy",
 			// `telemetry` (senpi#7446) is the caller's own consent answer: no path, credential or process, class unchanged.
 			"telemetry",
