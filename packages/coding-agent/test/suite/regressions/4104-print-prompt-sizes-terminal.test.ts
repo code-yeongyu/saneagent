@@ -18,7 +18,7 @@ function generation(cwd: string, sessionId: string, sessionDir: string) {
 	const pi = {
 		registerTool: () => {},
 		registerMessageRenderer: () => {},
-		events: { emit: () => {} },
+		events: { emit: () => {}, on: () => () => {} },
 		on: (type: string, handler: Handler) => handlers.set(type, [...(handlers.get(type) ?? []), handler]),
 		sendMessage: () => {},
 		getActiveTools: () => activeTools,
