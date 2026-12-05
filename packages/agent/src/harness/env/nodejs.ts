@@ -13,6 +13,7 @@ import {
 	realpath,
 	rename,
 	rm,
+	stat,
 	writeFile,
 } from "node:fs/promises";
 import { homedir, constants as osConstants, tmpdir } from "node:os";
@@ -972,9 +973,10 @@ export class NodeExecutionEnv implements ExecutionEnv {
 			if (skippedMissing) {
 				// The listed directory itself may have been removed mid-call, in which case every
 				// remaining lstat reported ENOENT and the listing above is partial. Re-check the
-				// directory so a removed directory fails with not_found, as a later readdir would.
+				// directory so a removed directory fails with not_found, as a later readdir would. stat
+				// follows a symlink as readdir did, so a link left dangling by the removal also fails.
 				try {
-					await lstat(resolved);
+					await stat(resolved);
 				} catch (error) {
 					return err(toFileError(error, resolved));
 				}

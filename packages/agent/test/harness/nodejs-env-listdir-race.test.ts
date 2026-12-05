@@ -1,5 +1,5 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT } from "../../src/harness/context.ts";
 import { NodeExecutionEnv } from "../../src/harness/env/nodejs.ts";
@@ -24,11 +24,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-/** Removes `target` (with the real fs) the first time `listDir` stats any entry inside it. */
-function removeDirBeforeFirstStat(target: string): { readonly removed: () => boolean } {
+/** Removes `target` (with the real fs) the first time `listDir` stats any entry inside `listed`. */
+function removeDirBeforeFirstStat(listed: string, target = listed): { readonly removed: () => boolean } {
 	let removed = false;
 	lstatHook.before = async (path) => {
-		if (removed || !path.startsWith(`${target}/`)) return;
+		if (removed || !path.startsWith(`${listed}${sep}`)) return;
 		removed = true;
 		await rm(target, { recursive: true, force: true });
 	};
@@ -91,6 +91,26 @@ describe("NodeExecutionEnv.listDir with entries removed while it lists", () => {
 		const hook = removeDirBeforeFirstStat(root);
 
 		const result = await env.listDir(".", BACKGROUND_CONTEXT);
+
+		expect(hook.removed()).toBe(true);
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error.code).toBe("not_found");
+	});
+
+	// senpi#5621 review: listing through a symlink, the link survives its directory's removal, so the
+	// re-check must follow it as readdir did instead of reporting the dangling link as present.
+	it("fails with not_found when a symlinked directory disappears mid-call", async () => {
+		const root = createTempDir();
+		const target = join(root, "real");
+		await mkdir(target);
+		await writeFile(join(target, "kept.txt"), "kept");
+		await writeFile(join(target, "gone.txt"), "gone");
+		const link = join(root, "link");
+		await symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+		const env = new NodeExecutionEnv({ cwd: root });
+		const hook = removeDirBeforeFirstStat(link, target);
+
+		const result = await env.listDir("link", BACKGROUND_CONTEXT);
 
 		expect(hook.removed()).toBe(true);
 		expect(result.ok).toBe(false);
