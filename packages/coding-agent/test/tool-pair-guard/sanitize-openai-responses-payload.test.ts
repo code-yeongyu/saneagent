@@ -2,8 +2,30 @@ import { describe, expect, it } from "vitest";
 import { sanitizeOpenAIResponsesPayload } from "../../src/core/extensions/builtin/tool-pair-guard/sanitize-openai-responses-payload.ts";
 
 describe("sanitizeOpenAIResponsesPayload", () => {
-	it("returns same reference for payload without responses input", () => {
-		const payload = { messages: [] };
+	it.each([
+		{ name: "a payload without responses input", payload: { messages: [] } },
+		{
+			name: "a payload whose tool pairs are all valid",
+			payload: {
+				model: "gpt-5.5",
+				input: [
+					{ type: "function_call", call_id: "call_shell", name: "bash", arguments: "{}" },
+					{ type: "function_call_output", call_id: "call_shell", output: "ok" },
+					{ type: "custom_tool_call", call_id: "call_patch", name: "apply_patch", input: "*** Begin Patch" },
+					{ type: "custom_tool_call_output", call_id: "call_patch", name: "apply_patch", output: "ok" },
+				],
+			},
+		},
+		{
+			// Output-only deltas continue a previous response, so their calls are not in this input.
+			name: "an output-only delta that carries previous_response_id",
+			payload: {
+				model: "gpt-5.5",
+				previous_response_id: "resp_1",
+				input: [{ type: "function_call_output", call_id: "call_from_previous_response", output: "ok" }],
+			},
+		},
+	])("returns the same reference for $name", ({ payload }) => {
 		expect(sanitizeOpenAIResponsesPayload(payload)).toBe(payload);
 	});
 
@@ -69,29 +91,5 @@ describe("sanitizeOpenAIResponsesPayload", () => {
 				output: "Tool output unavailable (interrupted before result)",
 			},
 		]);
-	});
-
-	it("keeps valid pairs unchanged", () => {
-		const payload = {
-			model: "gpt-5.5",
-			input: [
-				{ type: "function_call", call_id: "call_shell", name: "bash", arguments: "{}" },
-				{ type: "function_call_output", call_id: "call_shell", output: "ok" },
-				{ type: "custom_tool_call", call_id: "call_patch", name: "apply_patch", input: "*** Begin Patch" },
-				{ type: "custom_tool_call_output", call_id: "call_patch", name: "apply_patch", output: "ok" },
-			],
-		};
-
-		expect(sanitizeOpenAIResponsesPayload(payload)).toBe(payload);
-	});
-
-	it("does not validate output-only deltas when previous_response_id is present", () => {
-		const payload = {
-			model: "gpt-5.5",
-			previous_response_id: "resp_1",
-			input: [{ type: "function_call_output", call_id: "call_from_previous_response", output: "ok" }],
-		};
-
-		expect(sanitizeOpenAIResponsesPayload(payload)).toBe(payload);
 	});
 });

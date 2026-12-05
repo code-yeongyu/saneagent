@@ -138,7 +138,7 @@ export function getOpenAiRemoteCompactionDetails(value: unknown): OpenAiRemoteCo
 	};
 }
 
-export function isOpenAiCompactionItem(item: OpenAiRemoteInputItem): item is OpenAiCompactionItem {
+function isOpenAiCompactionItem(item: OpenAiRemoteInputItem): item is OpenAiCompactionItem {
 	return item.type === "compaction" && typeof item.encrypted_content === "string";
 }
 

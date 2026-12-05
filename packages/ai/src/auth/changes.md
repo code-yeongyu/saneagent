@@ -1,3 +1,21 @@
+## 2026-12-04 - `isSignedOutRegistration` names a retained signed-out registration (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/auth/pool/slots.ts`: new `isSignedOutRegistration(credential)`: true for an OAuth entry whose flat fields and every pooled account are `signedOut: true` or hold no access, refresh or key.
+
+### Why
+
+- The availability check, the credential store and the runtime's stored-provider set need one rule for "kept for re-login, not signed in"; a pool with one signed-in account must stay configured.
+
+### Why an extension could not handle it
+
+- The pool's slot shape is owned here and read by the pi-ai auth check and the coding-agent stores alike.
+
+### Expected merge conflict zones
+
+- LOW: the helpers above `findSlot` in `slots.ts`.
+
 ## 2026-11-24 - Logout can compare the confirmed sign-in before removing it (senpi#7406)
 
 ### What changed

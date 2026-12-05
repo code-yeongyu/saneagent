@@ -25,7 +25,7 @@ export function resolveJsWorkerEntryUrl(options: JavaScriptWorkerEntryUrlOptions
  */
 export const PROCESS_STARTUP_DEADLINE_MS = 30_000;
 
-export class ProcessKernelStartupTimeoutError extends Error {
+class ProcessKernelStartupTimeoutError extends Error {
 	constructor(deadlineMs: number) {
 		super(
 			`JavaScript kernel process did not become ready within ${deadlineMs / 1000}s; it was stopped, and the next cell starts a fresh one`,

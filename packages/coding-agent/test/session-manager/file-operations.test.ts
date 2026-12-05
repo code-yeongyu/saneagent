@@ -183,7 +183,7 @@ describe("loadEntriesFromFile", () => {
 		}
 	});
 
-	it("opens session files larger than Node's max string length", () => {
+	it("opens session files larger than Node's max string length", async () => {
 		const file = join(tempDir, "large.jsonl");
 		writeFileSync(
 			file,
@@ -208,8 +208,10 @@ describe("loadEntriesFromFile", () => {
 
 		const sessionManager = SessionManager.open(file, tempDir);
 		expect(sessionManager.getSessionId()).toBe("abc");
-		expect(sessionManager.getEntries()).toHaveLength(1);
-		expect(sessionManager.buildSessionContext().messages).toEqual([{ role: "user", content: "hi", timestamp: 1 }]);
+		expect(await sessionManager.getEntries()).toHaveLength(1);
+		expect((await sessionManager.buildSessionContext()).messages).toEqual([
+			{ role: "user", content: "hi", timestamp: 1 },
+		]);
 	});
 });
 
@@ -315,8 +317,8 @@ describe("SessionManager thinking persistence", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	function reloadedThinkingBlock(file: string, entryId: string) {
-		const entry = SessionManager.open(file, tempDir).getEntry(entryId);
+	async function reloadedThinkingBlock(file: string, entryId: string) {
+		const entry = await SessionManager.open(file, tempDir).getEntry(entryId);
 		if (entry?.type !== "message" || entry.message.role !== "assistant") {
 			throw new Error("Expected reloaded assistant message");
 		}
@@ -327,7 +329,7 @@ describe("SessionManager thinking persistence", () => {
 		return block;
 	}
 
-	it("preserves thinking timing through a file-backed reload", () => {
+	it("preserves thinking timing through a file-backed reload", async () => {
 		const file = join(tempDir, "thinking-timing.jsonl");
 		const session = SessionManager.open(file, tempDir);
 		const entryId = session.appendMessage({
@@ -348,12 +350,12 @@ describe("SessionManager thinking persistence", () => {
 			timestamp: Date.now(),
 		});
 
-		const thinking = reloadedThinkingBlock(file, entryId);
+		const thinking = await reloadedThinkingBlock(file, entryId);
 		expect(thinking.startedAt).toBe(1000);
 		expect(thinking.endedAt).toBe(4200);
 	});
 
-	it("keeps pre-feature thinking blocks without timing through a file-backed reload", () => {
+	it("keeps pre-feature thinking blocks without timing through a file-backed reload", async () => {
 		const file = join(tempDir, "legacy-thinking.jsonl");
 		const session = SessionManager.open(file, tempDir);
 		const entryId = session.appendMessage({
@@ -374,7 +376,7 @@ describe("SessionManager thinking persistence", () => {
 			timestamp: Date.now(),
 		});
 
-		const thinking = reloadedThinkingBlock(file, entryId);
+		const thinking = await reloadedThinkingBlock(file, entryId);
 		expect(thinking.startedAt).toBeUndefined();
 		expect(thinking.endedAt).toBeUndefined();
 		expect(thinking).not.toHaveProperty("startedAt");
@@ -556,14 +558,14 @@ describe("SessionManager session file creation", () => {
 	});
 
 	// #10000: the first prompt must survive a first turn that never produces an assistant message
-	it("creates the file when the first user message is appended", () => {
+	it("creates the file when the first user message is appended", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendModelChange("anthropic", "claude-sonnet-4-5");
 		session.appendMessage(userMsg("first question"));
 
 		const file = session.getSessionFile()!;
 		expect(readSessionFileRoles(file)).toEqual(["session", "model_change", "user"]);
-		expect(SessionManager.open(file, tempDir).buildSessionContext().messages).toHaveLength(1);
+		expect((await SessionManager.open(file, tempDir).buildSessionContext()).messages).toHaveLength(1);
 	});
 
 	it("appends later entries to the file without rewriting earlier ones", () => {

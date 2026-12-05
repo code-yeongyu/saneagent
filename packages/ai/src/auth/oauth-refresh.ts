@@ -23,7 +23,7 @@ import { refreshContinuity } from "./oauth-refresh-continuity.ts";
 import { DEFAULT_SLOT_NAME, findFlatOAuthSlot, mergeRefreshed, mergeRefreshedSlot, projectSlot } from "./pool/slots.ts";
 import type { Credential, CredentialStore, OAuthAuth, OAuthCredential } from "./types.ts";
 
-export const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
+const DEFAULT_OAUTH_REFRESH_TIMEOUT_MS = 15_000;
 
 export interface OAuthRefreshRequest {
 	credentials: CredentialStore;

@@ -51,8 +51,9 @@ describe("codemode feature settings", () => {
 			maxDetachedCells: 15,
 			parallelPoolWidth: 4,
 			taskTools: { task: "task", output: "task_output" },
-			outputSink: { headBytes: 20_480, maxColumns: 768 },
+			outputSink: { headBytes: 20_480, tailBytes: 16_384, maxColumns: 768 },
 			statusEvents: true,
+			statusTicker: true,
 			memory: defaultCodemodeSettings.memory,
 		};
 
@@ -161,7 +162,7 @@ describe("codemode feature settings", () => {
 	] as const)(
 		"Given the host executable %s on %s when the isolation host is read then its executable is %s",
 		(execPath, platform, executable) => {
-			expect(currentJsIsolationHost(execPath, platform)).toEqual({ executable, platform });
+			expect(currentJsIsolationHost(execPath, platform)).toEqual({ executable, platform, engineOnlyEnv: false });
 		},
 	);
 
@@ -169,6 +170,7 @@ describe("codemode feature settings", () => {
 		expect(currentJsIsolationHost()).toEqual({
 			executable: process.versions.bun === undefined ? "node" : "bun",
 			platform: process.platform,
+			engineOnlyEnv: false,
 		});
 	});
 

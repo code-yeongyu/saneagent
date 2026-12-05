@@ -67,12 +67,14 @@ export class HostSessionControl implements ControlEndpointHost {
 		});
 		const unsubscribeEmitted = session.externalAdmission.onEmitted(() => wake("emitted"));
 		let inbox: InboxWatch | undefined;
+		// Settles once the released inbox watch no longer writes into the inbox (senpi#7892).
+		let inboxStopped: Promise<void> = Promise.resolve();
 		const registration: ActiveRegistration = {
 			scheduler,
 			release: () => {
 				unsubscribeIdle();
 				unsubscribeEmitted();
-				inbox?.stop();
+				if (inbox !== undefined) inboxStopped = inbox.stop();
 				scheduler.dispose();
 			},
 		};
@@ -100,8 +102,11 @@ export class HostSessionControl implements ControlEndpointHost {
 		return {
 			status: "registered",
 			socket: this.socket,
+			// Whoever released it (this call, a later registration, or the host's dispose), it resolves once the
+			// inbox watch stopped writing, so the registrant may remove the inbox directory after it.
 			dispose: async () => {
 				if (this.active === registration) this.releaseActive();
+				await inboxStopped;
 			},
 		};
 	}

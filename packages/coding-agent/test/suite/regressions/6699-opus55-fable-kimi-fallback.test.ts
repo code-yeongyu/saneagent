@@ -28,7 +28,7 @@ async function walk(sessionLevel: ThinkingLevel, steps: number): Promise<string[
 	const switches: string[] = [];
 	let current: { model: Model<Api>; thinkingLevel?: ThinkingLevel } = { model: opus55, thinkingLevel: sessionLevel };
 	const controller = new RetryFallbackController({
-		getSettings: () => ({ modelFallback: true, chains: DEFAULT_FALLBACK_CHAINS }),
+		getSettings: () => ({ modelFallback: true, revertPolicy: "cooldown-expiry", chains: DEFAULT_FALLBACK_CHAINS }),
 		registry: {
 			find: (provider, id) => models.find((model) => model.provider === provider && model.id === id),
 			getAll: () => models,

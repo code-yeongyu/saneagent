@@ -27,6 +27,7 @@ import { isHandoffBusy } from "./handoff-activity.ts";
 import { createRpcSessionBinding, type RpcSessionBinding } from "./session-binding.ts";
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import type { RpcSessionEntry, RpcSessionRegistry } from "./session-registry.ts";
 import { resolveMovedProfile } from "./session-registry-moved-path.ts";
 import { createWorkerCredit } from "./session-worker-credit.ts";
@@ -73,7 +74,7 @@ const { exchange, transfer, post, installTransport, installWriteReservation, dec
 	failWorker,
 );
 // The host's key for the same file, so a deleted directory neither throws here nor misses (senpi#2285).
-installWriteReservation(canonicalSessionPath);
+installWriteReservation((path) => canonicalSessionPath(path, outsideThisMachine));
 
 class WorkerEventWriter extends SessionEventWriter {
 	readonly secrets = new WorkerSecretRoutes(exchange, () => this.currentConnection());
@@ -139,6 +140,9 @@ class WorkerEventWriter extends SessionEventWriter {
 					record.type === "question_resolved" ||
 					record.type === "question_updated" ||
 					record.type === "auto_retry_start" ||
+					record.type === "session_paused" ||
+					record.type === "session_resumed" ||
+					record.type === "session_notice" ||
 					record.type === "auto_retry_end" ||
 					(record.type === "extension_ui_request" && "method" in record && record.method === "question"))
 					? workerSnapshot(entry)
@@ -260,14 +264,27 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 			for (const limits of message.subscriptionLimits) subscriptionLimits.adopt(limits);
 			// Resolved here, not on the host loop, which never inspects caller paths (senpi#2898).
 			const profile = resolveMovedProfile(message.profile);
+			// A memory-only session is named by no file, here or on the host (senpi#7567).
+			if (profile.persistence === "none") {
+				prepared = { ...message, profile };
+				send({ type: "prepared", request: message.request });
+				return;
+			}
 			const path =
 				profile.sessionPath ??
 				join(
 					getDefaultSessionDir(profile.cwd, message.configuration.agentDir),
 					`${new Date().toISOString().replace(/[:.]/g, "-")}_${randomUUID()}.jsonl`,
 				);
-			prepared = { ...message, profile: { ...profile, sessionPath: canonicalSessionPath(path) } };
-			send({ type: "prepared", request: message.request, sessionPath: canonicalSessionPath(path) });
+			prepared = {
+				...message,
+				profile: { ...profile, sessionPath: canonicalSessionPath(path, outsideThisMachine) },
+			};
+			send({
+				type: "prepared",
+				request: message.request,
+				sessionPath: canonicalSessionPath(path, outsideThisMachine),
+			});
 			return;
 		}
 		case "commit": {
@@ -418,6 +435,9 @@ async function handle(message: HostToSessionWorker): Promise<void> {
 		case "cancel_ui":
 			binding?.cancelPendingExtensionUiRequests?.();
 			send({ type: "control_done", control: "cancel_ui" });
+			return;
+		case "answerer_presence":
+			binding?.setAnswererPresence?.(message.present);
 			return;
 		case "close":
 			closing = true;

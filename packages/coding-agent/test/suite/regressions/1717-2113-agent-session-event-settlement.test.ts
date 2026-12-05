@@ -48,8 +48,7 @@ describe("regressions #1717/#2113: agent session event settlement", () => {
 		]);
 		await harness.session.prompt("run tools");
 
-		const branchMessages = harness.sessionManager
-			.getBranch()
+		const branchMessages = (await harness.sessionManager.getBranch())
 			.filter((entry) => entry.type === "message")
 			.map((entry) => entry.message);
 		expect(branchMessages.map((message) => message.role)).toEqual([
@@ -72,10 +71,9 @@ describe("regressions #1717/#2113: agent session event settlement", () => {
 			tools: [createEchoTool()],
 			extensionFactories: [
 				(pi) => {
-					pi.on("tool_call", () => {
+					pi.on("tool_call", async () => {
 						branchRolesAtToolCall.push(
-							harness.sessionManager
-								.getBranch()
+							(await harness.sessionManager.getBranch())
 								.filter((entry) => entry.type === "message")
 								.map((entry) => entry.message.role),
 						);

@@ -28,7 +28,7 @@ import { jsRuntimeInfo } from "./extension/runtime-info.ts";
 import type { CodemodeSessionManager, CreateCodemodeSessionManagerOptions } from "./extension/session-manager.ts";
 import { SessionManagerProxy } from "./extension/session-manager-proxy.ts";
 import { activeBunSkillPath, registerBunSkillContribution } from "./extension/skill-contribution.ts";
-import { StartRecovery, withStartRecovery } from "./extension/start-recovery.ts";
+import { isReloadShutdownEvent, StartRecovery, withStartRecovery } from "./extension/start-recovery.ts";
 import { WAKE_SOURCE_STATE_EVENT, type WakeSourceState } from "./extension/wake-source-state.ts";
 import { HandleRegistry } from "./handles/handle-registry.ts";
 import type { KernelToolsCapability } from "./kernels/js/kernel-tools-types.ts";
@@ -49,7 +49,13 @@ const SESSION_LIFECYCLE_EVENTS = ["session_start", "session_shutdown"] as const;
 
 type SessionLifecycleEvent = (typeof SESSION_LIFECYCLE_EVENTS)[number];
 
-type CodemodeEvent = SessionLifecycleEvent | "model_select" | "turn_start" | "tool_call_ready" | "tool_execution_end";
+type CodemodeEvent =
+	| SessionLifecycleEvent
+	| "session_stop"
+	| "model_select"
+	| "turn_start"
+	| "tool_call_ready"
+	| "tool_execution_end";
 
 export interface CodemodeExtensionAPI {
 	registerTool(tool: ReturnType<typeof createEvalTool>): void;
@@ -148,9 +154,11 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			);
 		},
 	});
-	const showDetachedCells = (entries: readonly EvalDetachedCellStatusEntry[]): void => {
-		statusTicker.sync(entries);
-	};
+	const showDetachedCells =
+		(live: boolean) =>
+		(entries: readonly EvalDetachedCellStatusEntry[]): void => {
+			statusTicker.sync(entries, live);
+		};
 	const emitWakeSourceState = (state: WakeSourceState): void => {
 		// Same dual publication as the settle payload below: the in-process bus
 		// feeds the TUI footer, the rpc channel feeds out-of-process consumers.
@@ -158,6 +166,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		pi.events?.emit(WAKE_SOURCE_STATE_EVENT, state);
 	};
 	const recovery = new StartRecovery(async (event, ctx) => await startSession(event, ctx));
+	let latestEvalExecute: ReturnType<typeof createEvalTool>["execute"] | undefined;
 	const registerEvalForRuntime = (
 		runtime: SessionRuntime,
 		modelId: string | undefined,
@@ -177,42 +186,40 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		const preludes = promptKernelPreludes(pi);
 		const evalOnlyTools = evalOnlyToolNames(pi);
 		promptDocsKey = evalDescriptionKey(preludes, evalOnlyTools);
-		pi.registerTool(
-			withStartRecovery(
-				recovery,
-				createEvalTool({
-					enabledLanguages: runtime.enabledLanguages,
-					kernelManager: manager,
-					cellTimeoutSeconds: runtime.settings.cellTimeoutSeconds,
-					foregroundWindowSeconds: resolveForegroundWindowSeconds(runtime.settings),
-					runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
-					hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
-					executeTool: runtime.executeTool,
-					listTools: () => pi.getAllTools(),
-					complete,
-					settings: runtime.settings,
-					artifactsDir: runtime.artifactsDir,
-					...(runtime.pythonEnvironments === undefined ? {} : { pythonEnvironments: runtime.pythonEnvironments }),
-					jsEnvironments: runtime.jsEnvironments,
-					cellManager,
-					handles,
-					writtenFiles: runtime.writtenFiles,
-					executionTracker: manager,
-					onCellSettled,
-					renderers,
-					monitor,
-					spawns: runtime.spawns,
-					spawnDefaultAgent: runtime.settings.taskTools.task,
-					hostLine: hostLine(),
-					runtimes: runtime.runtimes,
-					kernelPreludes: () => activeKernelPreludes(pi),
-					promptKernelPreludes: preludes,
-					evalOnlyTools,
-					...(bunSkillPath === undefined ? {} : { bunSkillPath }),
-					...(modelId === undefined ? {} : { modelId }),
-				}),
-			),
-		);
+		const evalTool = createEvalTool({
+			enabledLanguages: runtime.enabledLanguages,
+			kernelManager: manager,
+			cellTimeoutSeconds: runtime.settings.cellTimeoutSeconds,
+			foregroundWindowSeconds: resolveForegroundWindowSeconds(runtime.settings),
+			runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
+			hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
+			executeTool: runtime.executeTool,
+			executeToolFor: runtime.executeTool.forInvocation,
+			listTools: () => pi.getAllTools(),
+			complete,
+			settings: runtime.settings,
+			artifactsDir: runtime.artifactsDir,
+			...(runtime.pythonEnvironments === undefined ? {} : { pythonEnvironments: runtime.pythonEnvironments }),
+			jsEnvironments: runtime.jsEnvironments,
+			cellManager,
+			handles,
+			writtenFiles: runtime.writtenFiles,
+			executionTracker: manager,
+			onCellSettled,
+			renderers,
+			monitor,
+			spawns: runtime.spawns,
+			spawnDefaultAgent: runtime.settings.taskTools.task,
+			hostLine: hostLine(),
+			runtimes: runtime.runtimes,
+			kernelPreludes: () => activeKernelPreludes(pi),
+			promptKernelPreludes: preludes,
+			evalOnlyTools,
+			...(bunSkillPath === undefined ? {} : { bunSkillPath }),
+			...(modelId === undefined ? {} : { modelId }),
+		});
+		latestEvalExecute = evalTool.execute;
+		pi.registerTool(withStartRecovery(recovery, evalTool, () => latestEvalExecute ?? evalTool.execute));
 	};
 	const dropRuntime = async (): Promise<void> => {
 		const cells = activeCells;
@@ -228,6 +235,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		activeContext = undefined;
 		await manager.dispose();
 	};
+	const startupExecuteTool = createExecuteTool(pi);
 	pi.registerTool(
 		withStartRecovery(
 			recovery,
@@ -238,7 +246,8 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 				foregroundWindowSeconds: resolveForegroundWindowSeconds(defaultCodemodeSettings),
 				runBudgetSeconds: resolveRunBudgetSeconds(defaultCodemodeSettings),
 				hardLimitSeconds: resolveHardLimitSeconds(defaultCodemodeSettings),
-				executeTool: createExecuteTool(pi),
+				executeTool: startupExecuteTool,
+				executeToolFor: startupExecuteTool.forInvocation,
 				listTools: () => pi.getAllTools(),
 				complete,
 				settings: defaultCodemodeSettings,
@@ -248,7 +257,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 					retainedResultsBytes: resolveRetainedResultsBytes(defaultCodemodeSettings),
 					hardLimitSeconds: resolveHardLimitSeconds(defaultCodemodeSettings),
 					runBudgetSeconds: resolveRunBudgetSeconds(defaultCodemodeSettings),
-					onStatusChange: showDetachedCells,
+					onStatusChange: showDetachedCells(defaultCodemodeSettings.statusTicker),
 					onWakeSourceState: emitWakeSourceState,
 					...(options.now === undefined ? {} : { now: options.now }),
 				}),
@@ -294,8 +303,9 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 			retainedImagesBytes: resolveRetainedImagesBytes(runtime.settings),
 			hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
 			runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
-			onStatusChange: showDetachedCells,
+			onStatusChange: showDetachedCells(runtime.settings.statusTicker),
 			onWakeSourceState: emitWakeSourceState,
+			registerRunJob: (job) => ctx.registerRunBackgroundJob?.(job) ?? (() => {}),
 			...(options.now === undefined ? {} : { now: options.now }),
 		});
 		activeCells = cellManager;
@@ -307,9 +317,32 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		registerEvalForRuntime(runtime, activeModelId, cellManager, handles);
 	};
 	pi.on("session_start", async (event, ctx) => await recovery.runStart(event, ctx));
-	pi.on("session_shutdown", async () => {
-		recovery.sessionEnded();
+	pi.on("session_shutdown", async (event) => {
+		if (isReloadShutdownEvent(event)) recovery.sessionReloadShutdown();
+		else recovery.sessionEnded();
 		await dropRuntime();
+	});
+	// A full stop (oh-my-openagent#14390) ends every detached cell, so no background cell keeps spawning children or
+	// wakes the stopped session with its completion notice. The kernels stay: they hold state, not running work.
+	pi.on("session_stop", async () => {
+		const outcomes =
+			(await activeCells?.stopAllDetached("Session stopped; detached eval cell cancelled", { notice: "none" })) ??
+			[];
+		if (outcomes.length === 0) return undefined;
+		const item = ({ cellId, summary }: { cellId: string; summary?: string }) => ({
+			kind: "eval_cell",
+			id: cellId,
+			label: summary ?? cellId,
+		});
+		return {
+			stopped: outcomes.filter((outcome) => outcome.error === undefined).map(item),
+			failed: outcomes
+				.filter((outcome) => outcome.error !== undefined)
+				.map((outcome) => ({
+					...item(outcome),
+					reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+				})),
+		};
 	});
 	pi.on("model_select", async (event, ctx) => {
 		activeContext = ctx;

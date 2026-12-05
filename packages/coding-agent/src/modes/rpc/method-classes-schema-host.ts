@@ -19,6 +19,7 @@ import {
 	SessionContext,
 	SessionEnv,
 	SessionKind,
+	SessionPersona,
 	Str,
 	Strings,
 	TelemetryConsent,
@@ -38,6 +39,7 @@ const uiResponseFrame = {
 	id: Id,
 	uiRequestId: OptId,
 	answerId: OptId,
+	answerKey: OptStr,
 };
 
 const openProperties = {
@@ -55,10 +57,13 @@ const openProperties = {
 	kind: Opt(SessionKind),
 	context: Opt(SessionContext),
 	auto_title: OptBool,
+	designatedAnswerer: OptBool,
 	durableSessionId: OptId,
 	promptSurface: Opt(literals("terminal", "app", "chat")),
 	browserEngine: Opt(literals("connected", "builtin", "none")),
 	retryFallback: Opt(RetryFallback),
+	persona: Opt(SessionPersona),
+	persistence: Opt(literals("file", "none")),
 	env: Opt(SessionEnv),
 	telemetry: Opt(TelemetryDeclaration),
 };
@@ -73,14 +78,20 @@ const MoveInlineFile = Type.Object({
 const { sessionPath: _sessionPath, cwd: _cwd, ...moveImportOpenProperties } = openProperties;
 
 export const HOST_RECORD_SCHEMAS = {
+	drain_if_idle: command("drain_if_idle", { instanceId: Id }),
 	get_protocol_info: command("get_protocol_info", {
 		auth: Opt(Type.Object({ client_nonce: Id })),
 		observe: OptBool,
 	}),
-	open_session: command("open_session", openProperties),
+	// `forkFrom` belongs to the open alone: a claimed park and a move's import open never fork (omo#13031).
+	open_session: command("open_session", {
+		...openProperties,
+		forkFrom: OptPath,
+		reopenRetired: Opt(Type.Literal(true)),
+	}),
 	claim_session: command("claim_session", { ...openProperties, cwd: PathStr }),
 	park_session: command("park_session", { cwd: PathStr, kind: Opt(SessionKind), context: Opt(SessionContext) }),
-	close_session: command("close_session", { sessionId: Id }),
+	close_session: command("close_session", { sessionId: Id, retire: OptBool }),
 	move_session: Type.Union([
 		move({ op: Type.Literal("prepare"), moveId: Id, cwd: OptPath, repository: Opt(RepositoryIdentity) }),
 		move({ op: Type.Literal("cancel"), moveId: Id }),
@@ -135,6 +146,7 @@ export const HOST_RECORD_SCHEMAS = {
 	}),
 	detach_connection: command("detach_connection", {}),
 	find_session: command("find_session", { durableSessionId: Id }),
+	retire_session: command("retire_session", { durableSessionId: Id }),
 	get_subscription_limits: command("get_subscription_limits", { observe: OptBool }),
 	list_sessions: command("list_sessions", { include_workers: OptBool, observe: OptBool }),
 	subscribe_sessions: command("subscribe_sessions", {
@@ -163,6 +175,7 @@ export const HOST_RECORD_SCHEMAS = {
 		takeover: Opt(Type.Literal(true)),
 		holder: OptId,
 		telemetry: Opt(TelemetryDeclaration),
+		answerKey: OptStr,
 	}),
 	set_telemetry_consent: command("set_telemetry_consent", { sessionId: Id, consent: TelemetryConsent }),
 	release_attachment: command("release_attachment", { sessionId: Id }),
@@ -185,6 +198,7 @@ export const HOST_RECORD_SCHEMAS = {
 		answers: Opt(QuestionAnswers),
 		comment: OptStr,
 		sessionId: OptId,
+		answerKey: OptStr,
 	}),
 	host_response: Type.Object({
 		type: Type.Literal("host_response"),
