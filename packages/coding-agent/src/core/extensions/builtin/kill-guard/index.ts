@@ -13,30 +13,39 @@ const isControl = (char: string) => {
 };
 const isNonAscii = (char: string) => (char.codePointAt(0) ?? 0) >= 0x80;
 
+/** A locale name whose codeset is UTF-8: `UTF-8`, `C.UTF-8`, `en_US.utf8`, `de_DE.UTF-8@euro`. */
+const UTF8_LOCALE = /(?:^|\.)utf-?8(?:@|$)/i;
+
 /**
  * The terminal's locale when it is not UTF-8: the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set (`""` for none,
- * the C locale), or `undefined` for a UTF-8 locale. The PTY shell inherits senpi's environment.
+ * the C locale), or `undefined` for a UTF-8 locale. `env` is the environment the PTY shell starts with: senpi's own,
+ * overlaid by the session's caller env (`ctx.sessionEnv`), as the terminal's bash tool builds it.
  */
-function nonUtf8Locale(env: NodeJS.ProcessEnv): string | undefined {
+function nonUtf8Locale(env: Readonly<Record<string, string | undefined>>): string | undefined {
 	const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || "";
-	return /utf-?8/i.test(locale) ? undefined : locale;
+	return UTF8_LOCALE.test(locale) ? undefined : locale;
 }
 
 /**
  * Refuses a `bash_input` call whose text holds a character >= U+0080 under a locale that is not UTF-8 (senpi#5373).
  * Every byte of such a character is >= 0x80, and a line editor there may read each one as a meta key (readline's
  * `convert-meta`: `KILL -9 -1` followed by M-b M-b M-l runs `kill -9 -1`) or insert it literally, depending on its
- * version and configuration. The line the shell runs cannot be known before it is written, and an agent never means
- * those bytes as keys (`keys` names meta keys), so the guard fails closed instead of judging the text as typed.
+ * version and configuration. The line the shell runs cannot be known before it is written, so the guard fails closed
+ * instead of judging the text as typed. `keys` is checked too: a single-character key is written verbatim, and every
+ * named key is ASCII, so a non-ASCII key is always such a character.
  */
-function metaByteRefusal(input: Record<string, unknown>): ToolCallEventResult | undefined {
+function metaByteRefusal(
+	input: Record<string, unknown>,
+	sessionEnv: Readonly<Record<string, string>> | undefined,
+): ToolCallEventResult | undefined {
 	const text = typeof input.input === "string" ? input.input : "";
-	if (![...text].some(isNonAscii)) return undefined;
-	const locale = nonUtf8Locale(process.env);
+	const keys = Array.isArray(input.keys) ? input.keys.filter((key) => typeof key === "string") : [];
+	if (![text, ...keys].some((part) => [...part].some(isNonAscii))) return undefined;
+	const locale = nonUtf8Locale(sessionEnv === undefined ? process.env : { ...process.env, ...sessionEnv });
 	if (locale === undefined) return undefined;
 	const verdict = refuse(
 		"R5",
-		`bash_input text holds a non-ASCII character and the terminal's locale (${locale || "unset"}) is not UTF-8, so the line editor may read its bytes as meta keys and the line it runs is not known`,
+		`bash_input text or keys hold a non-ASCII character and the terminal's locale (${locale || "unset"}) is not UTF-8, so the line editor may read its bytes as meta keys and the line it runs is not known`,
 		"Type the text as ASCII (bash's $'\\xNN' writes any byte), run the command with the bash tool, or start senpi under a UTF-8 locale.",
 	);
 	return { block: true, reason: verdict.message };
@@ -119,11 +128,11 @@ export default function killGuardExtension(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", () => {
 		releaseKillGuardRuntime(holder);
 	});
-	pi.on("tool_call", (event): ToolCallEventResult | undefined => {
+	pi.on("tool_call", (event, ctx): ToolCallEventResult | undefined => {
 		if (!enabled) return undefined;
 		if (event.toolName === "bash_input") {
 			// Each submitted line runs, each line break a command separator; a refused call writes nothing.
-			const metaBytes = metaByteRefusal(event.input);
+			const metaBytes = metaByteRefusal(event.input, ctx.sessionEnv);
 			if (metaBytes !== undefined) return metaBytes;
 			const lines = plainSubmittedLines(event.input);
 			return lines === undefined || lines.length === 0 ? undefined : refusal(lines.join("\n"));
