@@ -118,7 +118,7 @@ def emit(frame: dict[str, Any]) -> None:
         sys.__stdout__.flush()
 
 
-def bridge_error(exc: BaseException) -> dict[str, str]:
+def bridge_error(exc: BaseException) -> dict[str, Any]:
     authority = permission_context.get()
     if (authority and authority.get("active")) or isinstance(exc, KeyboardInterrupt) or getattr(exc, "code", None) == "cell_permission_denied":
         # Formatting an exception must not issue a second cell-requested read
@@ -128,12 +128,21 @@ def bridge_error(exc: BaseException) -> dict[str, str]:
         stack = "Traceback (most recent call last):\n" + "".join(frames) + f"{type(exc).__name__}: {exc}\n"
     else:
         stack = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    raw_code = getattr(exc, "code", None)
+    code = None if raw_code is None else str(raw_code)
+    raw_rule = getattr(exc, "permissionRule", None)
+    permission_rule = (
+        raw_rule
+        if isinstance(raw_rule, dict)
+        and all(isinstance(raw_rule.get(k), str) for k in ("permission", "pattern", "layer"))
+        else None
+    )
     return {
         "name": type(exc).__name__,
         "message": str(exc),
         "stack": stack,
-        **({"code": getattr(exc, "code")} if getattr(exc, "code", None) else {}),
-        **({"permissionRule": getattr(exc, "permissionRule")} if getattr(exc, "permissionRule", None) else {}),
+        **({"code": code} if code is not None else {}),
+        **({"permissionRule": permission_rule} if permission_rule is not None else {}),
     }
 
 
