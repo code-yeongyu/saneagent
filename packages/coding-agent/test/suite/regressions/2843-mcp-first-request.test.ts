@@ -53,9 +53,10 @@ it("delivers the first provider request and response while a cold MCP catalog is
 		await harness.getExtensionRunner().emit({ type: "session_start", reason: "startup" });
 		witness = settleWitness(service, order);
 		prompt = harness.session.prompt("first request").catch((error: unknown) => error);
-		await listEntered;
 		const tools = await firstRequest.promise;
-		expect(order, "the first provider request waited for MCP catalog readiness").toEqual(["first-request"]);
+		// Only which event came first decides; the witness may still time out later while the held catalog waits.
+		expect(order[0], "the first provider request waited for MCP catalog readiness").toBe("first-request");
+		await listEntered;
 		expect(tools).not.toContain("mcp_fx_echo");
 		expect(await prompt).toBeUndefined();
 		expect(harness.session.messages.some((message) => message.role === "assistant")).toBe(true);
@@ -82,18 +83,21 @@ it("publishes a connecting RPC inventory without waiting for the first remote ca
 	setConfig(root, {
 		fx: { type: "http", url: fixture.url, auth: false, lifecycle: "eager", startupTimeoutMs: STARTUP_WINDOW_MS },
 	});
-	const attach = service.attachSession(
-		{ type: "session_start", reason: "startup" },
-		{ cwd: root.cwd, isProjectTrusted: () => true, mode: "rpc" },
-		fakePi(),
-		{ agentDir: root.agentDir },
-	);
+	const attach = service
+		.attachSession(
+			{ type: "session_start", reason: "startup" },
+			{ cwd: root.cwd, isProjectTrusted: () => true, mode: "rpc" },
+			fakePi(),
+			{ agentDir: root.agentDir },
+		)
+		.then(() => {
+			order.push("attached");
+		});
 	const witness = settleWitness(service, order);
 	try {
-		await listEntered;
 		await attach;
-		order.push("attached");
-		expect(order, "RPC session admission waited for MCP catalog readiness").toEqual(["attached"]);
+		expect(order[0], "RPC session admission waited for MCP catalog readiness").toBe("attached");
+		await listEntered;
 		const server = service.getWireStatusSnapshot().servers.find((server) => server.name === "fx");
 		expect(server?.status).toBe("connecting");
 		expect(server?.tools).toEqual([]);
