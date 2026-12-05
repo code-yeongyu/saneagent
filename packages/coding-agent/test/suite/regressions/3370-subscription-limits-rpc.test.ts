@@ -87,7 +87,12 @@ describe("subscription limit windows over RPC (senpi#3370)", () => {
 			["claude:5h", 12],
 			["claude:7d", 3],
 		]);
-		expect([limitAccountOf(undefined), limitAccountOf({ apiKey: "k" })]).toEqual(["default", "env"]);
+		// senpi#5100: an environment slot's readings are filed under its own slot name, not one shared "env".
+		expect([
+			limitAccountOf(undefined),
+			limitAccountOf({ apiKey: "k" }),
+			limitAccountOf({ apiKey: "k2", envSlotName: "env-2" }),
+		]).toEqual(["default", "env", "env-2"]);
 	});
 
 	it("answers get_subscription_limits and broadcasts a subscription_limits record to every connection", async () => {

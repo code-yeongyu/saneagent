@@ -884,10 +884,10 @@ export class ModelRuntime implements Models {
 	private async sessionSlotAuth(
 		model: Model<Api>,
 		sessionId: string,
-	): Promise<{ apiKey?: string; slotName?: string } | undefined> {
+	): Promise<{ apiKey?: string; slotName?: string; envSlotName?: string } | undefined> {
 		const slot = await this.sessionSlot(model, sessionId);
 		if (!slot) return undefined;
-		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+		return slot.lane === "env" ? { apiKey: slot.envKey, envSlotName: slot.name } : { slotName: slot.name };
 	}
 
 	private async sessionSlot(model: Model<Api>, sessionId: string) {
@@ -1243,6 +1243,7 @@ export class ModelRuntime implements Models {
 							slot.lane === "env"
 								? {
 										...(slot.envKey === undefined ? {} : { apiKey: slot.envKey }),
+										envSlotName: slot.name,
 									}
 								: { slotName: slot.name },
 							(prepared) =>
@@ -1277,7 +1278,7 @@ export class ModelRuntime implements Models {
 	private attemptWithTokenRecovery<TOptions extends StreamOptions & ModelsRequestTransforms & { affinityKey?: string }>(
 		model: Model<Api>,
 		options: TOptions | undefined,
-		slotAuth: { apiKey?: string; slotName?: string } | undefined,
+		slotAuth: { apiKey?: string; slotName?: string; envSlotName?: string } | undefined,
 		send: (prepared: PreparedRequest<Model<Api>, TOptions>) => AssistantMessageEventStream,
 		transcript: TranscriptContext,
 	): Promise<AsyncIterable<AssistantMessageEvent>> {
@@ -1367,7 +1368,7 @@ export class ModelRuntime implements Models {
 						this.attemptWithTokenRecovery(
 							model,
 							streamOptions,
-							slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name },
+							slot.lane === "env" ? { apiKey: slot.envKey, envSlotName: slot.name } : { slotName: slot.name },
 							(prepared) =>
 								prepared.provider.streamSimple(
 									prepared.model,
