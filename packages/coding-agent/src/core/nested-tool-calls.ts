@@ -213,6 +213,44 @@ export class NestedToolCallRunner {
 		this.host = host;
 	}
 
+	private scopeFor(callerId: string): CallScope {
+		let scope = this.scopes.get(callerId);
+		if (!scope) {
+			scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
+			this.scopes.set(callerId, scope);
+		}
+		return scope;
+	}
+
+	/** Observe an already hosted call; never dispatch it again or change its arguments, hook events or return contract. */
+	async observeSessionCall<T>(
+		callerId: string,
+		call: AgentToolCall,
+		run: (stage: (phase: "execute" | "after") => void) => Promise<AgentToolResult<T>>,
+	): Promise<AgentToolResult<T>> {
+		const parent = this.scopeFor(callerId);
+		const record = parent.recorder.start(call);
+		this.scopes.set(call.id, { recorder: parent.recorder, record, nextId: 1, holdsQueue: parent.holdsQueue });
+		try {
+			const result = await run((stage) => {
+				if (record) parent.recorder.enter(record, stage);
+			});
+			const isError =
+				result.isError === true ||
+				(typeof result.details === "object" &&
+					result.details !== null &&
+					"isError" in result.details &&
+					result.details.isError === true);
+			parent.recorder.finish(record, isError, isError ? textOf(result) : "");
+			return result;
+		} catch (error) {
+			parent.recorder.finish(record, true, error instanceof Error ? error.message : String(error));
+			throw error;
+		} finally {
+			this.scopes.delete(call.id);
+		}
+	}
+
 	/**
 	 * Run `name` on behalf of the call `callerId`. The nested call gets the id `<callerId>/<n>`.
 	 * Never rejects for tool failures: they come back as `isError: true`.
@@ -223,11 +261,7 @@ export class NestedToolCallRunner {
 		args: unknown,
 		options: NestedToolCallOptions = {},
 	): Promise<AgentToolCallOutcome> {
-		let scope = this.scopes.get(callerId);
-		if (!scope) {
-			scope = { recorder: new NestedCallRecorder(), nextId: 1, holdsQueue: false };
-			this.scopes.set(callerId, scope);
-		}
+		const scope = this.scopeFor(callerId);
 		const toolCall: AgentToolCall = {
 			type: "toolCall",
 			id: `${callerId}/${scope.nextId++}`,

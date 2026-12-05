@@ -2,6 +2,7 @@ import {
 	activeKillGuardEnvironment,
 	agentChildEnvironmentOf,
 	type ExtensionContext,
+	type ExtensionToolContext,
 	readKillGuardSetting,
 	withBundledBunCommands,
 	withCredentialProxy,
@@ -63,7 +64,7 @@ export type SessionRuntime = {
 	readonly runtimes: EvalRuntimes;
 	readonly settings: ResolvedCodemodeSettings;
 	readonly artifactsDir: string;
-	readonly executeTool: AgentExecuteTool;
+	readonly executeTool: ReturnType<typeof createExecuteTool>;
 	readonly spawns: boolean;
 	readonly pythonEnvironments?: PythonEnvironments;
 	readonly jsEnvironments: JsEnvironments;
@@ -197,21 +198,30 @@ export function createExecuteTool(
 	activeTools?: ReadonlySet<string>,
 	/** Told of each call that completed through the session's hooks without an error. */
 	onCompleted?: (toolName: string, params: unknown) => Promise<void>,
-): AgentExecuteTool {
+) {
 	// A cell names tools directly and cannot run tool_search first, so eval opts in to
 	// lazy activation. Eligibility still belongs to the extension that registered the tool.
-	const executeTool: AgentExecuteTool = (toolName, params, executeOptions) => {
-		const refusal = TOP_LEVEL_ONLY_TOOL_REFUSALS.get(toolName);
-		if (refusal !== undefined) return Promise.reject(new Error(refusal));
-		const call = pi.executeTool(toolName, params, { ...executeOptions, activateInactiveTool: true });
-		if (onCompleted === undefined) return call;
-		return call.then(async (result) => {
-			if (!toolResultIsError(result)) await onCompleted(toolName, params);
-			return result;
-		});
-	};
+	const wrap = (invoke: AgentExecuteTool): AgentExecuteTool =>
+		Object.assign(
+			(...args: Parameters<AgentExecuteTool>) => {
+				const [toolName, params, executeOptions] = args;
+				const refusal = TOP_LEVEL_ONLY_TOOL_REFUSALS.get(toolName);
+				if (refusal !== undefined) return Promise.reject(new Error(refusal));
+				const call = invoke(toolName, params, { ...executeOptions, activateInactiveTool: true });
+				if (onCompleted === undefined) return call;
+				return call.then(async (result) => {
+					if (!toolResultIsError(result)) await onCompleted(toolName, params);
+					return result;
+				});
+			},
+			{
+				isToolAvailable: (name: string): boolean => (activeTools ?? reachableToolNames(pi)).has(name),
+			},
+		);
+	const executeTool = wrap((...args) => pi.executeTool(...args));
 	return Object.assign(executeTool, {
-		isToolAvailable: (name: string): boolean => (activeTools ?? reachableToolNames(pi)).has(name),
+		forInvocation: (ctx: ExtensionToolContext) =>
+			ctx.executeSessionTool ? wrap(ctx.executeSessionTool) : executeTool,
 	});
 }
 

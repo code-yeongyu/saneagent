@@ -768,6 +768,7 @@ export class ExtensionRunner {
 	private getAgentDirFn: () => string = () => getAgentDir();
 	private getInstructionScopeFn: (() => InstructionScope) | undefined;
 	private executeToolFn: ExtensionContextActions["executeTool"];
+	private sessionToolFor: ExtensionContextActions["executeSessionTool"];
 	private offloadFn: ExtensionContextActions["offload"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
 	private isModelIssuedToolCallFn: (toolCallId: string) => boolean = () => false;
@@ -1005,6 +1006,7 @@ export class ExtensionRunner {
 		this.getPromptCachePrefixRequestFn = contextActions.getPromptCachePrefixRequest;
 		this.onUserActivityFn = contextActions.onUserActivity;
 		this.executeToolFn = contextActions.executeTool;
+		this.sessionToolFor = contextActions.executeSessionTool;
 		this.getCallableToolsFn = contextActions.getCallableTools ?? (() => []);
 		this.isModelIssuedToolCallFn = contextActions.isModelIssuedToolCall ?? (() => false);
 		this.promptSurfaceOfFn = () => this.getSystemPromptOptionsFn().surface;
@@ -2196,8 +2198,19 @@ export class ExtensionRunner {
 		const runner = this;
 		// One context per call, so this numbers the results the call reports.
 		let reportedResults = 0;
+		const sessionTool = this.sessionToolFor?.(toolCallId);
 		// createContext() returns a fresh object, so adding properties does not affect other contexts.
 		return Object.defineProperties(baseContext as ExtensionToolContext, {
+			...(sessionTool
+				? {
+						executeSessionTool: {
+							value: (name: string, args: unknown, options?: ExecuteToolOptions) => {
+								runner.assertActive();
+								return sessionTool(name, args, options);
+							},
+						},
+					}
+				: {}),
 			issuedByModel: { value: runner.isModelIssuedToolCallFn(toolCallId) },
 			promptSurface: {
 				get() {
