@@ -4889,6 +4889,7 @@
       "packages/senpi-codemode/src/tool/magic-cell-host.ts",
       "packages/senpi-codemode/src/tool/magic-cells.ts",
       "packages/senpi-codemode/src/tool/managed-cell.ts",
+      "packages/senpi-codemode/src/tool/nested-tool-deadline.ts",
       "packages/senpi-codemode/src/tool/render-agent.ts",
       "packages/senpi-codemode/src/tool/render-blocks.ts",
       "packages/senpi-codemode/src/tool/render-call.ts",
@@ -5161,6 +5162,7 @@
       "packages/senpi-codemode/src/tool/magic-cell-host.ts",
       "packages/senpi-codemode/src/tool/magic-cells.ts",
       "packages/senpi-codemode/src/tool/managed-cell.ts",
+      "packages/senpi-codemode/src/tool/nested-tool-deadline.ts",
       "packages/senpi-codemode/src/tool/render-agent.ts",
       "packages/senpi-codemode/src/tool/render-blocks.ts",
       "packages/senpi-codemode/src/tool/render-call.ts",
@@ -8073,7 +8075,10 @@
       "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=new)": "passed",
       "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=resume)": "passed",
       "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=fork)": "passed",
-      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=undefined)": "passed"
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=undefined)": "passed",
+      "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) rejects a never-settling nested tool.x({ timeout: 2 }) within 3s with a typed timeout and aborts its signal": "passed",
+      "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) still detaches at the 60s foreground window while a longer nested tool call is in flight, then times it out at its deadline": "passed",
+      "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) enforces both explicit timeout and default safety deadline on subprocess routeBridgeToolCall": "passed"
     }
   },
   "unmeasured": []

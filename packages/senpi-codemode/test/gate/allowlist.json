@@ -8221,6 +8221,17 @@
 			],
 			"reason": "senpi#8095 (fixes #7546; #8072 K6): arm StartRecovery on reload session_shutdown so an incomplete reload never strands a live session with CodemodeSessionDisposedError while terminal shutdowns stay disposed. Adds 6 regression contracts in test/extension-reload-recovery.test.ts. No imports, prompts, or schemas move.",
 			"changes": []
+		},
+		"senpi#8099": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/tool/nested-tool-deadline.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/nested-tool-deadline.ts",
+				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) rejects a never-settling nested tool.x({ timeout: 2 }) within 3s with a typed timeout and aborts its signal",
+				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) still detaches at the 60s foreground window while a longer nested tool call is in flight, then times it out at its deadline",
+				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) enforces both explicit timeout and default safety deadline on subprocess routeBridgeToolCall"
+			],
+			"reason": "senpi#8099 (fixes #6189; #8072 K5): enforce explicit and default deadlines on nested host tool calls in nested-tool-deadline.ts (wired into nested-tool-call.ts and bridge-tool-call.ts) so hung host tools abort and settle with NestedToolTimeoutError instead of waiting forever while preserving foreground-window detach. No prompts or schemas move.",
+			"changes": []
 		}
 	}
 }
