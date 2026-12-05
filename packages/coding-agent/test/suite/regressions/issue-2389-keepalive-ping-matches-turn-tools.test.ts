@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogModel } from "../../../../ai/test/catalog-model.ts";
+import { supportsAnthropicNativeToolSearch } from "../../../src/core/extensions/builtin/tool-search/native-support.ts";
 import { emitSessionShutdownEvent } from "../../../src/core/extensions/runner.ts";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import { createAgentSession } from "../../../src/core/sdk.ts";
@@ -137,11 +138,15 @@ describe("cache keep-alive ping matches the turn's tools (#2389)", () => {
 
 		const resourceLoader = new DefaultResourceLoader({ cwd, agentDir, extensionFactories: builtInExtensions });
 		await resourceLoader.reload();
+		// The turn's tool list carries native tool search only for a model that supports it, and the ping must
+		// match that list; a model without it (Haiku) would not exercise the native-search path.
+		const model = catalogModel("anthropic", "anthropic-messages", supportsAnthropicNativeToolSearch);
+		expect(supportsAnthropicNativeToolSearch(model)).toBe(true);
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
 			resourceLoader,
-			model: catalogModel("anthropic", "anthropic-messages"),
+			model,
 			thinkingLevel: "off",
 		});
 		try {
