@@ -14,6 +14,7 @@ import type { PackagesInstallEnvironments } from "../environments/packages-insta
 import { KERNEL_TOOLS_CAPABILITIES, type KernelToolsCapability } from "../kernels/js/kernel-tools-types.ts";
 import { sandboxCellExecutor, sandboxRuntimeInfo } from "../kernels/sandbox/sandbox-cell.ts";
 import { TIMEOUT_PAUSE_OP, TIMEOUT_RESUME_OP } from "../timeouts/bridge-timeout.ts";
+import { cellMayWrite } from "../written-files/cell-may-write.ts";
 import { withWrittenFiles } from "../written-files/report.ts";
 import { settleWrittenFiles } from "../written-files/written-files.ts";
 import { bindBridgeCell } from "./bridge-cell-binding.ts";
@@ -208,13 +209,16 @@ async function executeCell(
 				cellManager.resume(cell);
 				return;
 			}
+			if (message.event.op === "write" && typeof message.event.path === "string") {
+				written?.recordWrite(message.event.path);
+			}
 		}
 		const pending = handler.handle(message);
 		void pending.catch((error: unknown) => execution.cancel(error));
 	};
 	let releaseCellKernelTools: (() => void) | undefined;
-	// Opened first so the scan of the workspace's state before the cell overlaps kernel acquisition (senpi#7232).
-	const written = options.writtenFiles?.open(invocation.ctx);
+	const mayWrite = cellMayWrite(invocation.input.language, invocation.input.code, invocation.input.isolate === true);
+	const written = options.writtenFiles?.open(invocation.ctx, { mayWrite });
 	try {
 		const kernel = await execution.wait(options.kernelManager.getKernel(invocation.input.language, onMessage));
 		// Computed before the handler so its construction-time snapshot captures this cell's capability.

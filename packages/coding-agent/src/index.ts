@@ -551,6 +551,7 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
+export { resolveToCwd } from "./core/tools/path-utils.ts";
 export {
 	type CompactReadClassification,
 	classifyRead,

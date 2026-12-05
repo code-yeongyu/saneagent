@@ -41,10 +41,16 @@ export type HookStart = "started" | "refused" | "ceded";
  */
 export type ClaimRelease = "released" | "ceded";
 
+export interface OpenWindowOptions {
+	readonly mayWrite?: boolean;
+}
+
 /** A cell's view of the written-files check, from before its code starts until its write hooks are done. */
 export interface WrittenFilesWindow {
 	/** Resolves once the cell's code may start: the state its writes are compared with is recorded. */
 	readonly ready: Promise<void>;
+	/** Records a workspace file written explicitly by the cell's write() helper. */
+	recordWrite(absolutePath: string): void;
 	/**
 	 * After the cell's code finished: the files that changed since the last report, sorted, go through `select` inside
 	 * the settling scan, and the cell owns the listed files it will hook until it lets go of them. The returned
@@ -81,6 +87,7 @@ export interface ToolCallHold {
 export function offWindow(): WrittenFilesWindow {
 	return {
 		ready: Promise.resolve(),
+		recordWrite: () => {},
 		settle: async () => ({ kind: "off" }),
 		start: () => "refused",
 		hooked: async () => {},
