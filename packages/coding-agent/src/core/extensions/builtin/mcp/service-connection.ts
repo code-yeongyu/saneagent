@@ -14,6 +14,7 @@ import { configureMcpReconnect, disposeMcpReconnect } from "./reconnect.ts";
 import type { McpConnectionEntry, McpSessionOptions } from "./service-types.ts";
 import { SharedMcpLease } from "./shared-lease.ts";
 import { connectAndRefreshMcpCatalog } from "./startup-race.ts";
+import type { McpShutdownMode } from "./transport.ts";
 
 interface SessionConnectionOptions {
 	readonly registry: HostMcpRegistry;
@@ -156,10 +157,11 @@ export async function disposeEntryConnection(
 	entry: McpConnectionEntry,
 	registry: HostMcpRegistry,
 	owner: object,
+	mode: McpShutdownMode = "graceful",
 ): Promise<void> {
 	entry.disposeListChanged?.();
 	entry.disposeWireStatus?.();
 	disposeMcpReconnect(entry.connection);
 	disposeMcpConnectionLifecycle(entry.connection);
-	await registry.detach(entry.key, owner);
+	await registry.detach(entry.key, owner, mode);
 }

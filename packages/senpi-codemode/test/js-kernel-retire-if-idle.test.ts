@@ -95,7 +95,7 @@ describe.each<Isolation>(isolations)("JavaScript kernel retireIfIdle (%s isolati
 	it("Given a kernel whose cells left nothing alive when it is offered retirement then it ends itself and is closed", async () => {
 		const exited = isolation === "worker" ? nextWorkerExit() : undefined;
 		const kernel = kernelFor(isolation);
-		expect(await value(kernel, "set", "globalThis.x = 1")).toBe(1);
+		expect(await value(kernel, "set", "globalThis.x = 1; globalThis.x")).toBe(1);
 		const pid = kernel.processPid;
 
 		await expect(kernel.retireIfIdle()).resolves.toBe(true);

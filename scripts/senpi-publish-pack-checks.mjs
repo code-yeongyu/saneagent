@@ -19,7 +19,19 @@ export function nativePrebuildTarget(platform = process.platform, arch = process
 }
 
 // Each native workspace vendors its host prebuild under its own file name.
-const NATIVE_PREBUILD_FILE_NAMES = new Map([["@earendil-works/pi-pty", (target) => `senpi_pty.${target}.node`]]);
+const NATIVE_PREBUILD_FILE_NAMES = new Map([
+	["@earendil-works/pi-pty", (target) => `senpi_pty.${target}.node`],
+	// The grep tool's native engine; without it every grep runs the rg fallback (senpi#3513).
+	["@code-yeongyu/senpi", (target) => `senpi_grep.${target}.node`],
+]);
+
+function assertSupportedTargets(targets) {
+	for (const target of targets) {
+		if (!SUPPORTED_NATIVE_PREBUILD_TARGETS.includes(target)) {
+			throw new Error(`Unsupported native prebuild target: ${target}`);
+		}
+	}
+}
 
 export function nativePrebuildFile(target, packageName) {
 	const fileName = NATIVE_PREBUILD_FILE_NAMES.get(packageName);
@@ -78,11 +90,7 @@ function assertNoSourcemaps(filePaths, packageName) {
 
 export function assertPublishedWorkspacePackFiles(packed, sourcePackageName, options = {}) {
 	const requiredNativePrebuildTargets = options.requiredNativePrebuildTargets ?? [];
-	for (const target of requiredNativePrebuildTargets) {
-		if (!SUPPORTED_NATIVE_PREBUILD_TARGETS.includes(target)) {
-			throw new Error(`Unsupported native prebuild target: ${target}`);
-		}
-	}
+	assertSupportedTargets(requiredNativePrebuildTargets);
 	const check = publishedWorkspacePackageChecks().find(
 		(candidate) => candidate.packageName === sourcePackageName,
 	);
@@ -161,6 +169,8 @@ function assertSenpiShipsOneCopy(filePaths, manifest) {
 }
 
 export function assertSenpiPackedWorkspaceFiles(packed, manifest, options = {}) {
+	const requiredNativePrebuildTargets = options.requiredNativePrebuildTargets ?? [];
+	assertSupportedTargets(requiredNativePrebuildTargets);
 	const filePaths = packedFilePaths(packed);
 	assertSenpiShipsOneCopy(filePaths, manifest);
 	const missingBridges = (options.requiredSocketSecretTargets ?? [])
@@ -196,5 +206,13 @@ export function assertSenpiPackedWorkspaceFiles(packed, manifest, options = {}) 
 	const missing = vendoredRequiredFiles.filter((path) => !filePaths.has(path));
 	if (missing.length > 0) {
 		throw new Error(`senpi package tarball is missing vendored workspace files: ${missing.join(", ")}`);
+	}
+	// A publish that names its release-built targets must ship each one's grep addon, or that platform's grep runs
+	// the rg fallback (senpi#3513).
+	const missingGrep = requiredNativePrebuildTargets
+		.map((target) => nativePrebuildFile(target, "@code-yeongyu/senpi"))
+		.filter((path) => !filePaths.has(path));
+	if (missingGrep.length > 0) {
+		throw new Error(`senpi package tarball is missing native grep prebuilds: ${missingGrep.join(", ")}. Stage packages/coding-agent/native/prebuilds/<target>/ before publishing.`);
 	}
 }

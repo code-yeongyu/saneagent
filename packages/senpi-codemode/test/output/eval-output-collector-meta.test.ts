@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAX_BYTES } from "../../src/output/streaming-output.ts";
+import { DEFAULT_EVAL_TAIL_BYTES } from "../../src/output/streaming-output.ts";
 import { EvalOutputCollector } from "../../src/tool/image.ts";
 
 function collector(maxColumns: number): EvalOutputCollector {
@@ -23,12 +23,12 @@ describe("eval output truncation metadata", () => {
 	it("reports the real byte cap when the tail buffer dropped output", async () => {
 		// Given
 		const output = collector(0);
-		output.push(`${"y".repeat(DEFAULT_MAX_BYTES + 10)}\n`);
+		output.push(`${"y".repeat(DEFAULT_EVAL_TAIL_BYTES + 10)}\n`);
 
 		// When
 		const result = await output.finish();
 
 		// Then
-		expect(result.meta).toMatchObject({ truncatedBy: "bytes", maxBytes: DEFAULT_MAX_BYTES });
+		expect(result.meta).toMatchObject({ truncatedBy: "bytes", maxBytes: DEFAULT_EVAL_TAIL_BYTES });
 	});
 });

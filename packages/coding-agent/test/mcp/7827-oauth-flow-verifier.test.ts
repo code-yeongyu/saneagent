@@ -21,11 +21,12 @@ afterEach(async () => {
 	await Promise.all(cleanups.splice(0).map((fn) => fn()));
 });
 
-// What a background connect does on a token-less 401: the SDK starts an authorization and stops at the redirect.
+// What a background connect does on a token-less 401 (audit D-11): its provider only refreshes, so the
+// authorization start ends in needs_auth without touching the flow's verifier or client.
 async function backgroundConnect(deps: AuthCommandDeps): Promise<void> {
 	const plan = resolveServerAuth({ agentDir: deps.agentDir, config: deps.config, serverName: deps.serverName });
 	if (plan.provider === undefined) throw new Error("no OAuth provider");
-	expect((await beginAuthorization(plan.provider)).status).toBe("redirect");
+	await expect(beginAuthorization(plan.provider)).rejects.toMatchObject({ oauthKind: "needs_auth" });
 }
 
 async function strictHarness(oauth?: { callbackPort: number }) {
@@ -36,7 +37,7 @@ async function strictHarness(oauth?: { callbackPort: number }) {
 
 describe("an OAuth sign-in redeems its code with the verifier and client it authorized with (senpi#7827)", () => {
 	it("/mcp auth completes when another connect starts an authorization while the user approves", async () => {
-		// Given: a background connect already registered the port-0 placeholder client.
+		// Given: a background connect already met the 401.
 		const { fixture, deps, store } = await strictHarness();
 		await backgroundConnect(deps);
 

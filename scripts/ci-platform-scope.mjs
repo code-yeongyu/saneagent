@@ -4,14 +4,12 @@
 // `Check and test` fan-in against that decision.
 //
 // Hosted macOS and Windows runners have little concurrency, and release runs queue behind pull requests for them, so
-// a pull request (or a merge queue run) runs Linux only unless it carries the `run-full-ci` label; nothing in its diff
-// turns the platform set on. Every other event (the push to main after the merge, a manual dispatch, a release
-// calling the workflow) always runs the full set, and platform-red.yml reports a red macOS/Windows job there.
+// a pull request runs Linux only; nothing in its diff or labels turns the platform set on. Every other event (the push
+// to main after the merge, a manual dispatch, a release calling the workflow) always runs the full set, and
+// auto-revert.yml reverts the culprit merge when that main run is red (senpi#7969).
 
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-
-export const FULL_CI_LABEL = "run-full-ci";
 
 // Jobs that run only on a macOS or Windows runner. Each is skipped when the run is not full, so the
 // fan-in accepts `skipped` for exactly these jobs and only then.
@@ -23,25 +21,29 @@ export const PLATFORM_JOBS = [
 	"python-kernel-windows",
 ];
 
+// Heavy Linux jobs a pull request skips (ci.yml platform-scope `heavy`, senpi#7904): the whole suite is the lane's own run
+// before merge plus the main push run after it. test-coding-agent and test-workspaces skip with their build.
+export const HEAVY_JOBS = ["codemode-tests", "test-coding-agent", "fused-equivalence", "test-workspaces"];
+
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target", "merge_group"]);
 
 /**
- * @param {{ event: string, labels: string[] }} input
+ * @param {{ event: string }} input
  * @returns {{ full: boolean, reason: string }}
  */
-export function classify({ event, labels }) {
+export function classify({ event }) {
 	if (!PULL_REQUEST_EVENTS.has(event)) return { full: true, reason: `event ${event} always runs the full set` };
-	if (labels.includes(FULL_CI_LABEL)) return { full: true, reason: `label ${FULL_CI_LABEL}` };
-	return { full: false, reason: `${event} without the ${FULL_CI_LABEL} label runs Linux only` };
+	return { full: false, reason: `${event} runs Linux only` };
 }
 
 /**
  * @param {Record<string, { result: string }>} needs  the fan-in job's `needs` context
  * @param {string} full  platform-scope's `full` output; anything but "false" counts as a full run
+ * @param {string} [heavy]  platform-scope's `heavy` output; anything but "false" requires the heavy Linux jobs
  * @returns {string[]} one error per job that blocks the gate
  */
-export function verifyNeeds(needs, full) {
-	const skippable = full === "false" ? new Set(PLATFORM_JOBS) : new Set();
+export function verifyNeeds(needs, full, heavy = "true") {
+	const skippable = new Set([...(full === "false" ? PLATFORM_JOBS : []), ...(heavy === "false" ? HEAVY_JOBS : [])]);
 	return Object.entries(needs)
 		.filter(([name, { result }]) => result !== "success" && !(result === "skipped" && skippable.has(name)))
 		.map(([name, { result }]) => `${name} finished with result '${result}'`);
@@ -56,10 +58,7 @@ function argument(argv, name) {
 function main(argv) {
 	const [command, ...rest] = argv;
 	if (command === "classify") {
-		// Outside a pull request the labels expression renders as null.
-		const labels = JSON.parse(argument(rest, "labels")) ?? [];
-		if (!Array.isArray(labels)) throw new Error("--labels must be a JSON array");
-		const decision = classify({ event: argument(rest, "event"), labels });
+		const decision = classify({ event: argument(rest, "event") });
 		console.log(`full=${decision.full} (${decision.reason})`);
 		if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `full=${decision.full}\n`);
 		return 0;
@@ -67,8 +66,9 @@ function main(argv) {
 	if (command === "verify") {
 		const needs = JSON.parse(process.env.NEEDS_JSON ?? "");
 		const full = argument(rest, "full");
+		const heavy = rest.includes("--heavy") ? argument(rest, "heavy") : "true";
 		for (const [name, { result }] of Object.entries(needs)) console.log(`${name}: ${result}`);
-		const errors = verifyNeeds(needs, full);
+		const errors = verifyNeeds(needs, full, heavy);
 		for (const error of errors) console.log(`::error::a required CI job ${error}`);
 		return errors.length === 0 ? 0 : 1;
 	}

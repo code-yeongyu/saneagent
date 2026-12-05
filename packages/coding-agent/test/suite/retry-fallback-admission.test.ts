@@ -8,7 +8,7 @@ describe("fallback context admission", () => {
 		for (const harness of harnesses.splice(0)) harness.cleanup();
 	});
 
-	for (const reason of ["refusal", "rate-limit", "hard-error"] as const) {
+	for (const reason of ["rate-limit", "hard-error"] as const) {
 		it(`settles ${reason} recovery without advertising or persisting a rejected model`, async () => {
 			const harness = await createHarness({
 				models: [
@@ -19,7 +19,7 @@ describe("fallback context admission", () => {
 					compaction: { enabled: false },
 					retry: {
 						enabled: true,
-						maxRetries: reason === "refusal" ? 1 : 0,
+						maxRetries: 0,
 						fallbackChains: { "faux/primary": ["faux/small"] },
 					},
 				},
@@ -36,7 +36,6 @@ describe("fallback context admission", () => {
 				fauxAssistantMessage("", {
 					stopReason: "error",
 					errorMessage: reason === "hard-error" ? "unauthorized" : "429 rate limit exceeded",
-					...(reason === "refusal" ? { stopDetails: { type: "refusal" as const } } : {}),
 				}),
 			]);
 

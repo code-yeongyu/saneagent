@@ -68,6 +68,9 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 		if (typeof disabled === "boolean") {
 			engine.config.disabled = disabled || envDisabled;
 		}
+		// A session whose grants omit "context.files" reads no rule file, statically or on a tool result (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (grants !== undefined && !grants.has("context.files")) engine.config.disabled = true;
 		if (typeof mode === "string" && isPiRulesMode(mode)) {
 			engine.config.mode = mode;
 		}
