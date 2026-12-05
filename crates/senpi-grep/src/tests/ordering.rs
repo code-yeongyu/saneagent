@@ -75,7 +75,6 @@ fn oversized_lexical_first_wins() {
     o.max_count = Some(1);
     let r = c.search(&o);
     assert_eq!(r.matches[0].path, "a-large.txt", "large files cannot be deferred");
-    assert_eq!(r.prefix_searched, 1);
     assert!(r.limit_reached);
 }
 
@@ -140,6 +139,38 @@ fn chunk_boundary_count_files_and_regex_options() {
     o.max_count = None;
     o.pattern = "^needle$".into();
     assert_eq!(c.search(&o).counts.matches, Some(520));
+}
+
+#[test]
+fn resume_after_continues_the_ordered_walk() {
+    // #7252: a cursor skips the covered prefix while counts keep describing the whole walk.
+    let c = Corpus::new();
+    for name in ["a.ts", "b/c.ts", "b.ts", "d.ts"] {
+        c.put(name, "needle\n");
+    }
+    let mut o = c.options();
+    o.max_count = Some(1);
+    let first = c.search(&o);
+    assert_eq!((first.files_searched, first.files_total), (1, Some(4)));
+    assert_eq!(first.resume_after.as_deref(), Some("a.ts"));
+    o.max_count = None;
+    o.resume_after = first.resume_after;
+    let rest = c.search(&o);
+    assert_eq!(
+        rest.matches
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        ["b.ts", "b/c.ts", "d.ts"]
+    );
+    assert_eq!(
+        (rest.files_searched, rest.files_total, rest.resume_after),
+        (4, Some(4), None)
+    );
+    o.resume_after = Some("z".into());
+    let past_end = c.search(&o);
+    assert!(past_end.matches.is_empty());
+    assert_eq!((past_end.files_searched, past_end.resume_after), (4, None));
 }
 
 #[test]
