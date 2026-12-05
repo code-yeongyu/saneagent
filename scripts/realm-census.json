@@ -12237,6 +12237,10 @@
 		"packages/ai/src/utils/stop-details.ts#POLICY_REFUSAL_PATTERNS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/senpi-codemode/src/interpreters/probe-cache.ts#defaultInterpreterProbeCache": {
+			"class": "per-copy-safe",
+			"reason": "host-process memoized interpreter probe cache keyed by (resolvedPath, args, mtimeMs): a split copy only runs one extra --version probe and never shares mutable session state"
 		}
 	}
 }

@@ -8092,7 +8092,26 @@
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) announces lost JS globals once (never twice) when IdleParkingKernel restarts a parked kernel with artifactsDir": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) skips empty-string global names so process-mode result frames stay schema-valid": "passed",
-      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed"
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) offers idle retirement after 10 minutes for Python by default while keeping 30 minutes for JS": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) retires an idle Python subprocess with 0 user globals and nothing live after 10 minutes, leaving no process behind": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) keeps a Python subprocess alive when user globals exist, and retires once those globals are deleted": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) declines Python retirement while a live background thread exists even with 0 user globals": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs GC and malloc_trim before emitting a Python memory notice so reclaimable garbage suppresses false notices": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs trim_idle (GC) when a retire-offer is declined due to user globals, and declines on asyncio tasks, child processes, and @tool": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) treats exit(0) before stdout drains closed as accepted retirement without crash respawn": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) rejects offerRetire cleanly when hardKill fails after accepted closed frame without hanging": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) settles cells queued during an accepted retireIfIdle and coordinates concurrent close cleanly": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) re-queues an active cell when late closed arrives right after retireOfferTimeoutMs and transport.run()": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) waits for #finishLateRetire cleanup before spawning replacement when a cell arrives mid-cleanup": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) records succeeded %load paths through eval tool and names them once on restart, reload, and reset": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names loaded %load paths even when 0 user globals were defined on forced JS restart and idle-park restart": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears IdleParkingKernel loaded paths when an inner kernel restarts on its own before the next idle park": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) discards stale shared-ledger loadedPaths across IdleParkingKernel park/restart for subprocess kernels": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears persisted loadedPaths on disk when takeInherited() runs after an observe() without globalNames": "passed"
     }
   },
   "unmeasured": []

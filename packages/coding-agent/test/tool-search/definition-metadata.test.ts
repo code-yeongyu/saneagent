@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { catalogModel } from "../../../ai/test/catalog-model.ts";
 import { createEventBus } from "../../src/core/event-bus.ts";
 import { createExtensionRuntime, loadExtensionFromFactory } from "../../src/core/extensions/loader.ts";
 import type { ExtensionAPI, ToolDefinition } from "../../src/core/extensions/types.ts";
@@ -67,7 +67,7 @@ describe("tool search definition metadata", () => {
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager,
 			sessionManager: SessionManager.inMemory(),
 			resourceLoader,
@@ -132,7 +132,7 @@ describe("tool search definition metadata", () => {
 		const { session } = await createAgentSession({
 			cwd,
 			agentDir,
-			model: getModel("anthropic", "claude-sonnet-4-5")!,
+			model: catalogModel("anthropic", "anthropic-messages"),
 			settingsManager,
 			sessionManager: SessionManager.inMemory(),
 			resourceLoader,
