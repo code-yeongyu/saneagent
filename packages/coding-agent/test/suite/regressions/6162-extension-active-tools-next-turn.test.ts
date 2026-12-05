@@ -180,7 +180,7 @@ describe("extension active tools next-turn refresh", () => {
 			harness.setResponses([fauxAssistantMessage("seed response")]);
 			await harness.session.prompt("seed in-flight compaction context");
 			if (!capturedContext) throw new Error("Expected an ExtensionContext from agent_settled");
-			const firstEntry = harness.sessionManager.getEntries()[0];
+			const firstEntry = (await harness.sessionManager.getEntries())[0];
 			if (!firstEntry) throw new Error("Expected a persisted source entry");
 			const expectedRevision = capturedContext.getMessageRevision();
 			const signal = capturedContext.beginCompaction?.({ reason: "extension" });
@@ -197,7 +197,9 @@ describe("extension active tools next-turn refresh", () => {
 			);
 
 			expect(result).toEqual({ applied: false, reason: "stale" });
-			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+			expect(
+				(await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction"),
+			).toHaveLength(0);
 		} finally {
 			capturedContext?.endCompaction?.({ reason: "extension" });
 			harness.cleanup();

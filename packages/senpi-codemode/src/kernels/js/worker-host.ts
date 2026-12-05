@@ -85,11 +85,7 @@ export function waitForReady(worker: WorkerLike, signal: AbortSignal): Promise<v
 	});
 }
 
-export function errorFromBridge(error: {
-	readonly message: string;
-	readonly name?: string;
-	readonly stack?: string;
-}): Error {
+function errorFromBridge(error: { readonly message: string; readonly name?: string; readonly stack?: string }): Error {
 	const result = new Error(error.message);
 	if (error.name) result.name = error.name;
 	if (error.stack) result.stack = error.stack;
