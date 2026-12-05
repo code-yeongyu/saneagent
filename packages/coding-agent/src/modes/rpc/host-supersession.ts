@@ -39,7 +39,7 @@ import { classifyEndpointOwnership, type SocketFileIdentity } from "./socket-own
 export const SUPERSESSION_POLL_MS = 1_000;
 
 /** Consecutive absent observations before a missing entry counts as gone rather than as a race. */
-export const ABSENT_CONFIRMATIONS = 3;
+const ABSENT_CONFIRMATIONS = 3;
 
 /** Consecutive agreeing pointer + endpoint observations before an identity-less endpoint counts as replaced. */
 export const REPLACED_CONFIRMATIONS = 3;

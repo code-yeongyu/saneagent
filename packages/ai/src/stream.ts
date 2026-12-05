@@ -1,1 +1,1 @@
-export { complete, completeSimple, stream, streamSimple } from "./compat.ts";
+export { complete, stream, streamSimple } from "./compat.ts";

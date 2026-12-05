@@ -9,8 +9,8 @@ type PathRules = typeof posix;
  * `schemaVersion` and lands in both. senpi#2898.
  */
 export const MOVED_BREADCRUMB_FILE = "omo-desktop-moved.json";
-export const MOVED_BREADCRUMB_KIND = "omo-desktop-moved";
-export const MOVED_BREADCRUMB_SCHEMA_VERSION = 1;
+const MOVED_BREADCRUMB_KIND = "omo-desktop-moved";
+const MOVED_BREADCRUMB_SCHEMA_VERSION = 1;
 
 export interface MovedBreadcrumb {
 	/** Absolute, normalized path of the new data root, on this host's path rules. */

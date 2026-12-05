@@ -3,6 +3,7 @@ import { readPermissionPreset } from "./extensions/builtin/permission-system/pre
 import { resolvePermissionPreset } from "./extensions/builtin/permission-system/settings.ts";
 import type { PermissionPresetName } from "./extensions/builtin/permission-system/types.ts";
 import { bindDecisionPreset } from "./permission-decision.ts";
+import { type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { SessionManager } from "./session-manager.ts";
 import type { SettingsManager } from "./settings-manager.ts";
 
@@ -31,7 +32,7 @@ const PERMISSION_PRESET_CHANGED_CHANNEL = "permission_preset_changed";
 const PERMISSION_MODE_ENTRY = "permission_mode";
 
 type ModeSession = Parameters<typeof permissionModeOf>[0] & {
-	readonly sessionManager: Pick<SessionManager, "getEntries" | "appendCustomEntry" | "getHeader" | "getSessionId">;
+	readonly sessionManager: Pick<SessionManager, "peekHistory" | "appendCustomEntry" | "getHeader" | "getSessionId">;
 	readonly extensionRunner: { emitBusEvent(channel: string, data: unknown): void };
 };
 
@@ -122,16 +123,23 @@ export function permissionModeReply(mode: PermissionMode): PermissionModeReply {
 	};
 }
 
-function persistedClientPreset(sessionManager: Pick<SessionManager, "getEntries">): string | undefined {
-	const entries = sessionManager.getEntries();
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.type !== "custom" || entry.customType !== PERMISSION_MODE_ENTRY) continue;
+/**
+ * The preset the newest `permission_mode` entry records (undefined when it records none valid). A session primes it with
+ * an awaited `reduceHistory` when it is created (senpi#3968); each permission decision then reads it without IO.
+ */
+export const recordedClientPreset: HistoryReducer<{ preset: string | undefined }> = {
+	initial: () => ({ preset: undefined }),
+	add: (state, entry) => {
+		if (entry.type !== "custom" || entry.customType !== PERMISSION_MODE_ENTRY) return state;
 		const data: unknown = entry.data;
-		if (typeof data !== "object" || data === null || !("preset" in data)) return undefined;
-		return typeof data.preset === "string" && parsePermissionPresetName(data.preset) ? data.preset : undefined;
-	}
-	return undefined;
+		const preset = typeof data === "object" && data !== null && "preset" in data ? data.preset : undefined;
+		state.preset = typeof preset === "string" && parsePermissionPresetName(preset) ? preset : undefined;
+		return state;
+	},
+};
+
+function persistedClientPreset(sessionManager: Pick<SessionManager, "peekHistory">): string | undefined {
+	return primedHistory(sessionManager, recordedClientPreset).preset;
 }
 
 export function openReplyPermissionMode(state: Partial<PermissionMode>): Partial<PermissionModeReply> {
@@ -174,7 +182,7 @@ export function applyClientPermissionMode(
  * on a later open). Writes only on a change; an invalid preset is never recorded.
  */
 function persistClientPreset(
-	sessionManager: Pick<SessionManager, "getEntries" | "appendCustomEntry">,
+	sessionManager: Pick<SessionManager, "peekHistory" | "appendCustomEntry">,
 	preset: string | undefined,
 ): void {
 	if (preset === undefined || parsePermissionPresetName(preset) === undefined) return;

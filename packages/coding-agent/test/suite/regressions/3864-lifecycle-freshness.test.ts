@@ -50,9 +50,9 @@ it("stamps get_state and connection/classic-stdio pushes without changing the sn
 		});
 		expect(fixture.session.lifecycle).toEqual(snapshot);
 		expect(snapshot).not.toHaveProperty("observedAt");
-		const durable = fixture.harness.sessionManager
-			.getEntries()
-			.findLast((entry) => entry.type === "custom" && entry.customType === "session-lifecycle");
+		const durable = (await fixture.harness.sessionManager.getEntries()).findLast(
+			(entry) => entry.type === "custom" && entry.customType === "session-lifecycle",
+		);
 		expect(durable).toMatchObject({ data: { seq: snapshot.seq, epoch: snapshot.epoch } });
 		expect(durable && "data" in durable ? durable.data : undefined).not.toHaveProperty("observedAt");
 		hold.close("consumed");
