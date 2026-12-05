@@ -3,13 +3,13 @@ import type { ShellConfig } from "../../utils/shell.ts";
 import { createSessionLogger } from "../session-log.ts";
 
 const REDIRECT_TARGET_END = /[\s;|&)<>]/;
-const COMMENT_START_AFTER = /[\s;&|(]/;
+const COMMENT_START_AFTER = /[\s;&|()]/;
 /**
- * Shell syntax the scanner does not track: ANSI-C strings, `[[ ]]` tests, arithmetic, parameter expansions
- * and here-documents. Each can hold a `>` that is no redirect, or quotes the scanner would misread, so a
+ * Shell syntax the scanner does not track: ANSI-C strings, `[[ ]]` tests, arithmetic (`(( ))`, `$[ ]`),
+ * parameter expansions and here-documents. Each can hold a `>` that is no redirect, or quotes the scanner would misread, so a
  * command containing one runs as written.
  */
-const UNTRACKED_SYNTAX = ["$'", "[[", "((", "${", "<<"];
+const UNTRACKED_SYNTAX = ["$'", "[[", "((", "$[", "${", "<<"];
 
 /**
  * Rewrites output redirects whose target is the cmd.exe device name `nul` (`>nul`, `2>nul`, `&>nul`,

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLocalBashOperations } from "../../../src/core/tools/bash.ts";
-import type { ToolMachine } from "../../../src/core/tools/machine.ts";
+import { defaultToolMachine, type ToolMachine } from "../../../src/core/tools/machine.ts";
 import { commandForShell, mapWindowsNulRedirects } from "../../../src/core/tools/windows-nul-redirect.ts";
 import { getShellConfig } from "../../../src/utils/shell.ts";
 
@@ -35,14 +35,22 @@ function machineOn(os: string): { machine: ToolMachine; commands: string[] } {
 	return { machine, commands };
 }
 
+/** This machine's real processes, reporting itself as Windows, so the real bash runs the mapped command. */
+function localMachineReportingWindows(): ToolMachine {
+	const local = defaultToolMachine();
+	const ops = local.ops;
+	return { ...local, ops: { ...ops, info: { ...ops.info, host: () => ({ ...ops.info.host(), os: "win32" }) } } };
+}
+
 describe("bash tool on Windows with a redirect to nul (#3765)", () => {
 	it("leaves no nul file in the working directory", async () => {
-		// given: the real bash, resolved before the platform reads as win32
-		const shellPath = getShellConfig().shell;
+		// given
 		const cwd = mkdtempSync(join(tmpdir(), "senpi-3765-"));
 		dirs.push(cwd);
-		Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-		const operations = createLocalBashOperations({ shellPath });
+		const operations = createLocalBashOperations({
+			shellPath: getShellConfig().shell,
+			machine: localMachineReportingWindows(),
+		});
 		let output = "";
 
 		// when
@@ -132,6 +140,9 @@ describe("mapWindowsNulRedirects", () => {
 		"echo hi|# >nul",
 		"(# >nul\n)",
 		"echo hi;# don't\necho 'keep >nul x'",
+		"(true)# don't\necho 'x >nul y'",
+		"case $x in a)# don't\necho 'x >nul y'",
+		"echo $[ 1 > nul ]",
 		'[[ "$x" > nul ]]',
 		"(( a > nul ))",
 		"(( a >> nul ))",
