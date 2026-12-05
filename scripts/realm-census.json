@@ -3619,6 +3619,10 @@
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
+		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",
 			"reason": "long-context refusal state of this copy, persisted to and reloaded from a state file; a split only repeats one refused request"
