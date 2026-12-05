@@ -1,5 +1,6 @@
 import { TURN_RETRY_SUPPRESSION_PREFIX } from "@earendil-works/pi-ai/auth/pool/failover";
 import { attachProviderDiagnostic } from "@earendil-works/pi-ai/utils/provider-diagnostic-carrier";
+import { appendRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
 import { credentialPoolBlockedDiagnostic } from "@earendil-works/pi-ai/utils/provider-diagnostic-vocabulary";
 import { coolingProbe, noSlotsMessage, soonestRetryAt } from "./all-blocked.ts";
 import { hasRefusedGrant } from "./auth-reprobe.ts";
@@ -127,12 +128,18 @@ export function attemptCandidates<TSlot extends RunSlot>(
 	return available.length > 0 ? available : coolingProbe(slots, attempted, now);
 }
 
-/** The refusal a request gets when {@link attemptCandidates} is empty before any attempt ran. */
+/**
+ * The refusal a request gets when {@link attemptCandidates} is empty before any attempt ran. A pool waiting only on
+ * rate limits names its reset as the retry-after marker the session's retry reads, so a reset hours away ends the
+ * turn or falls back at once instead of spending the retry budget on local refusals (senpi#5963, as senpi#6727).
+ */
 export function noSlotsError(slots: readonly RunSlot[], now: number, providerId?: string): CredentialFailoverError {
 	const retryAt = soonestRetryAt(slots, now);
+	const limited = limitedUntil(slots, now);
+	const message = noSlotsMessage(slots, now, providerId);
 	return new CredentialFailoverError(
 		{ kind: "fail_request" },
-		new Error(noSlotsMessage(slots, now, providerId)),
+		new Error(limited === undefined ? message : appendRetryAfterMsMarker(message, limited - now)),
 		retryAt === undefined ? {} : { retryAt },
 	);
 }
