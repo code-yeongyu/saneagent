@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEvalTool } from "../src/tool/eval-tool.ts";
 import type { ExecuteTool } from "../src/tool/types.ts";
 import { createGitRunner, type FileSignature, type GitOutcome } from "../src/written-files/scan-boundaries.ts";
@@ -263,7 +263,7 @@ describe("written-files scan budget, caching, and write-skipping (L8 / senpi#733
 		expect(settled).toEqual({ kind: "over_budget" });
 		expect(elapsedMs).toBeLessThan(600);
 		if (childPid !== undefined && Number.isInteger(childPid)) {
-			expect(isProcessAlive(childPid)).toBe(false);
+			await vi.waitFor(() => expect(isProcessAlive(childPid)).toBe(false), { timeout: 2_000 });
 		}
 	});
 });

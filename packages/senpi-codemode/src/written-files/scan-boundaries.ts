@@ -233,9 +233,13 @@ export function createGitRunner(
 				else finish({ kind: "exit", code: -1 });
 			});
 
-			child.on("close", (code) => {
+			child.on("exit", () => {
 				if (timedOut || outputExceeded) finish({ kind: "over_budget" });
-				else if (code === 0) finish({ kind: "ok", stdout: Buffer.concat(chunks).toString("utf8") });
+			});
+
+			child.on("close", (code) => {
+				if (timedOut || outputExceeded) return;
+				if (code === 0) finish({ kind: "ok", stdout: Buffer.concat(chunks).toString("utf8") });
 				else finish({ kind: "exit", code: code ?? -1 });
 			});
 		});
