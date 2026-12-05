@@ -3735,10 +3735,8 @@ Environment overrides beat the file, and invalid values fall through to the next
 
 The host exits only after the window elapses with NO attached client connections and NO active turns — continuously.
 Any attached connection or agent turn resets the window, so a busy host never exits. A connection attaches with its
-first request line, unless that line is an OBSERVING read: a side-effect-free read carrying `"observe": true` -
-`get_protocol_info`, `list_sessions`, `subscribe_sessions`, `unsubscribe_sessions`, `get_effect_status`,
-`get_pending_inputs`, `get_subscription_limits`, and the session reads `get_state` and `get_entries` (capability
-`observe_reads`) - or a `warm` (marked or not - see "Warming a host"). A connection that only ever sends observing reads never counts and never resets the window, so a
+first request line, unless that line is an OBSERVING read: a side-effect-free read carrying `"observe": true`
+(capability `observe_reads`). The reads are `get_protocol_info`, `get_subscription_limits`, `list_sessions`, `list_hands`, `get_state`, `get_snapshot`, `get_entries`, `read_extension_state`, `get_messages`, `get_tree`, `get_fork_messages`, `get_last_assistant_text`, `get_session_stats`, `get_effect_status`, `get_pending_inputs`, `get_follow_up_messages`, `get_steering_messages`, `get_commands`, `get_loaded_surfaces`, `get_project_trust`, `get_available_models`, `get_available_thinking_levels`, `get_model_thinking_level`, `get_fast_mode`, `get_media`, `memory_report`, `eval_cells.list`, `eval_cells.peek`, `list_background`, `resolve_path`, `get_auth_providers`, `get_provider_accounts`, `get_project_settings`, `read_project_file`, `get_project_mcp_servers`, `read_project_skill_file`, `read_user_skill_file`, `subscribe_sessions`, `unsubscribe_sessions`, `get_recovery_page`, `release_recovery`; the same reads never refresh a session's activity (senpi#4324) - or a `warm` (marked or not - see "Warming a host"). A connection that only ever sends observing reads never counts and never resets the window, so a
 poller (`senpi host status [--all]`, which marks both of its reads, a doctor loop, a runtime panel) can look at every
 endpoint as often as it likes without keeping any of them alive; the first request that is anything else attaches the
 connection from then on, and `observe` on any other command is ignored. While a connection has not sent its first
