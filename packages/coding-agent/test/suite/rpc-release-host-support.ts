@@ -23,6 +23,7 @@ import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
 import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
+import { ATTACH_GATE_EXEMPT } from "../../src/modes/rpc/session-attachment-gate.ts";
 import { RpcSessionRegistry } from "../../src/modes/rpc/session-registry.ts";
 import { SESSION_RELEASED_ENTRY_TYPE } from "../../src/modes/rpc/session-release.ts";
 
@@ -127,12 +128,28 @@ export async function startReleaseHost(extension: ExtensionFactory, options: Rel
 	let serial = 0;
 
 	const connections = new Set(["driver"]);
+	const attached = new Set<string>();
+	// senpi#6245: a connection sends session commands only for a session it is attached to. Another client of the
+	// suites attaches on its first such command, after whatever the test already started on the session.
+	const attachOnFirstUse = async (command: RpcCommand, connection: string): Promise<void> => {
+		if (connection === "driver" || ATTACH_GATE_EXEMPT.has(command.type)) return;
+		const sessionId = "sessionId" in command && typeof command.sessionId === "string" ? command.sessionId : undefined;
+		if (sessionId === undefined || attached.has(`${connection}\0${sessionId}`)) return;
+		attached.add(`${connection}\0${sessionId}`);
+		const durableSessionId = registry.peek(sessionId)?.runtime?.session.sessionId;
+		if (durableSessionId === undefined) return;
+		await writer.withConnection(connection, () =>
+			router.handle({ type: "attach_session", id: `attach-${++serial}`, sessionId, durableSessionId }),
+		);
+		await writer.flush();
+	};
 	// A connection's commands are handled in order: a command held in preflight holds back later ones on it.
 	const send = async (command: RpcCommand & { id: string }, connection = "driver"): Promise<WireRecord> => {
 		if (!connections.has(connection)) {
 			connections.add(connection);
 			writer.registerConnection(connection, sink(connection));
 		}
+		await attachOnFirstUse(command, connection);
 		const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(command.id, resolve));
 		const direct = await writer.withConnection(connection, () => router.handle(command));
 		await writer.flush();
