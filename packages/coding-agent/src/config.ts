@@ -640,14 +640,17 @@ export function resolveAgentDir(cwd: string, homeDir: string, envDir?: string): 
 /** Config directories of the shipped brands; the active brand's own directory is added at call time. */
 const KNOWN_BRAND_CONFIG_DIRS = [".senpi", ".omo", ".pi"] as const;
 
-/** A test run resolved the real user's agent directory, where its writes would land in live state (#3867). */
+/**
+ * A test run resolved a path inside the real user's config directory, where its writes would land in live state:
+ * the agent directory (#3867) or a settings file written there (#6246).
+ */
 export class RealAgentDirInTestError extends Error {
 	override readonly name = "RealAgentDirInTestError";
 	readonly agentDir: string;
 
-	constructor(agentDir: string) {
+	constructor(agentDir: string, what = "agent directory") {
 		super(
-			`Refusing to use the real agent directory ${agentDir} from a test run. ` +
+			`Refusing to use the real ${what} ${agentDir} from a test run. ` +
 				"Point <BRAND>_CODING_AGENT_DIR at a temp dir, or set SENPI_TEST_USE_REAL_AGENT_DIR=1 to opt in.",
 		);
 		this.agentDir = agentDir;
@@ -677,14 +680,30 @@ export function assertAgentDirAllowedInTests(
 	activeConfigDirName: string,
 	env: NodeJS.ProcessEnv = process.env,
 ): void {
-	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return;
+	if (isInRealConfigDirInTests(agentDir, activeConfigDirName, env))
+		throw new RealAgentDirInTestError(resolve(agentDir));
+}
+
+/**
+ * Throws `RealAgentDirInTestError` when a senpi test run is about to write a settings file inside the real user's
+ * brand config directory (#6246): `~/.senpi/settings.json` is the project settings file of a project rooted at the
+ * home directory, so a fixture whose project resolved there broke every later session opened in that home.
+ */
+export function assertSettingsWriteAllowedInTests(path: string, env: NodeJS.ProcessEnv = process.env): void {
+	if (isInRealConfigDirInTests(path, CONFIG_DIR_NAME, env))
+		throw new RealAgentDirInTestError(resolve(path), "settings file");
+}
+
+function isInRealConfigDirInTests(path: string, activeConfigDirName: string, env: NodeJS.ProcessEnv): boolean {
+	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
 	const home = realHomeDir();
-	if (!home) return;
-	const target = resolve(agentDir);
+	if (!home) return false;
+	const target = resolve(path);
 	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
 		const root = join(home, configDir);
-		if (target === root || target.startsWith(root + sep)) throw new RealAgentDirInTestError(target);
+		if (target === root || target.startsWith(root + sep)) return true;
 	}
+	return false;
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */
