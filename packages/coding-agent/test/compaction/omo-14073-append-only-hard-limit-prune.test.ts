@@ -85,18 +85,18 @@ function sentHashes(messages: readonly Message[]) {
 }
 
 describe("oh-my-openagent#14073 hard-limit prune on an append-only transcript", () => {
-	it("keeps every already-sent message so the next request stays a delta", () => {
+	it("keeps every already-sent message so the next request stays a delta", async () => {
 		// Given four sent turns and a fifth that pushes the estimate past the hard limit.
-		const sent = outgoing(longConversation(4), true);
-		const next = outgoing(longConversation(5), true);
+		const sent = await outgoing(longConversation(4), true);
+		const next = await outgoing(longConversation(5), true);
 
 		// Then the sent prefix is unchanged: the SDK session receives only the new turn.
 		expect(sentHashes(next).slice(0, sentHashes(sent).length)).toEqual(sentHashes(sent));
 		expect(next).toHaveLength(9);
 	});
 
-	it("still prunes the same load on a lane that re-sends the full context", () => {
+	it("still prunes the same load on a lane that re-sends the full context", async () => {
 		// Proves the fixture crosses the hard limit, which is what makes the case above a RED proof.
-		expect(outgoing(longConversation(5), false).length).toBeLessThan(9);
+		expect((await outgoing(longConversation(5), false)).length).toBeLessThan(9);
 	});
 });

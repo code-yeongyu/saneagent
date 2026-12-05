@@ -7,6 +7,7 @@ import { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oau
 import { McpRefreshManager } from "../../src/core/extensions/builtin/mcp/auth/oauth-refresh.ts";
 import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -90,7 +91,8 @@ describe("McpOAuthProvider + flows", () => {
 		const fixture = await idp(["--cimd"]);
 		const agentDir = await makeAgentDir();
 		const { provider } = makeProvider(agentDir, fixture.mcpUrl, {
-			clientMetadataUrl: `${fixture.baseUrl}/cimd`,
+			// A client ID metadata document URL must be https (SEP-991); the fixture never fetches it.
+			clientMetadataUrl: "https://client.example/doc.json",
 		});
 		const begin = await beginAuthorization(provider);
 		const redirect = await followAuthorize(begin.authorizationUrl as URL);
@@ -120,7 +122,7 @@ describe("McpOAuthProvider + flows", () => {
 		const begin = await beginAuthorization(provider);
 		await completeAuthorization(provider, await followAuthorize(begin.authorizationUrl as URL));
 		// Force the stored access token to look near-expiry.
-		await store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await store.update((current) => ({ ...current, ...nearExpiry() }));
 		const before = (await fixture.getLog()).tokenHits;
 
 		const manager = new McpRefreshManager(provider);
@@ -130,7 +132,7 @@ describe("McpOAuthProvider + flows", () => {
 		expect(after - before).toBe(1);
 	});
 
-	it("drops credentials and reports needs_auth on invalid_grant", async () => {
+	it("drops the spent grant and reports invalid_grant on invalid_grant", async () => {
 		const fixture = await idp();
 		const agentDir = await makeAgentDir();
 		const { store, provider } = makeProvider(agentDir, fixture.mcpUrl, { clientId: "static-client" });
@@ -143,13 +145,16 @@ describe("McpOAuthProvider + flows", () => {
 				redirect_uris: ["http://127.0.0.1:8123/callback"],
 			},
 			codeVerifier: "old-verifier",
-			expiresAt: Date.now() + 60_000,
+			...nearExpiry(),
 			resource: fixture.mcpUrl,
 			issuer: fixture.baseUrl,
 		});
 		const manager = new McpRefreshManager(provider);
 		await expect(manager.ensureFresh()).rejects.toMatchObject({ oauthKind: "invalid_grant", terminal: true });
-		expect(store.read()).toBeUndefined();
+		// D-19: the grant's tokens go; the rest of the record (issuer, resource) stays for the next sign-in.
+		expect(store.read()).toMatchObject({ issuer: fixture.baseUrl, resource: fixture.mcpUrl });
+		expect(store.read()?.accessToken).toBeUndefined();
+		expect(store.read()?.refreshToken).toBeUndefined();
 	});
 
 	it("retries a transient token endpoint failure without clearing credentials (needs_auth NOT set)", async () => {
@@ -159,7 +164,7 @@ describe("McpOAuthProvider + flows", () => {
 		await store.write({
 			accessToken: "AT_old",
 			refreshToken: "RT_TRANSIENT",
-			expiresAt: Date.now() + 60_000,
+			...nearExpiry(),
 			resource: fixture.mcpUrl,
 			issuer: fixture.baseUrl,
 		});

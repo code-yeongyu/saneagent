@@ -52,7 +52,7 @@ pub(crate) fn compile(options: &GrepOptions) -> Result<RegexMatcher, GrepError> 
 
 /// Sink callbacks alone cannot cancel a no-match scan. Check both sides of
 /// every scanner operation too. One indivisible regex operation sees at most
-/// the bounded 4 MiB buffer; no custom matcher or regex semantics are needed.
+/// one line-buffer fill; no custom matcher or regex semantics are needed.
 pub(crate) struct CheckedMatcher<'a> {
     pub inner: &'a RegexMatcher,
     pub cancel: &'a CancelToken,

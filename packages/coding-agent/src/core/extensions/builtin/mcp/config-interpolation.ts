@@ -15,11 +15,15 @@ export function interpolateValue(value: unknown, path: string, env: Record<strin
 	return value;
 }
 
+// pi runs a whole `!command` value of an env variable or header; senpi never runs one, and sending it as literal text
+// (an Authorization header holding a command line) would fail silently. Everywhere else `!` and `$(` are plain text.
+const COMMAND_VALUE_PATH = /^mcp\.(?:mcpServers\.[^.]+\.)?(env|headers)\.[^.]+$/;
+
 function interpolateString(value: string, path: string, env: Record<string, string | undefined>): string {
-	if (value.trimStart().startsWith("!") || value.includes("$(")) {
+	if (COMMAND_VALUE_PATH.test(path) && value.trimStart().startsWith("!")) {
 		const displayPath = path.replace(/^mcp\./, "");
 		throw new McpConfigValidationError(
-			`MCP config interpolation rejected command substitution at ${displayPath}: config values may reference only environment variables for security; shell commands are never executed.`,
+			`${displayPath}: a value starting with "!" would run a command, which senpi never does; use \${VAR}, {"$env": "VAR"} or {"$file": "path"}.`,
 		);
 	}
 	return value.replace(

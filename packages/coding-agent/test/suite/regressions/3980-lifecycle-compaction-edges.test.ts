@@ -57,7 +57,7 @@ it("returns to its prior state after a manual compaction whose summary fails", a
 it("writes no lifecycle record during a tree navigation with a branch summary and reads settled after it", async () => {
 	// Given a settled session with an earlier branch point.
 	const h = await settledSession();
-	const target = h.session.sessionManager.getEntries().find((entry) => entry.type === "message");
+	const target = (await h.session.sessionManager.getEntries()).find((entry) => entry.type === "message");
 	if (!target) throw new Error("expected a message entry to navigate to");
 	let releaseSummary!: () => void;
 	const summaryHeld = new Promise<void>((resolve) => {

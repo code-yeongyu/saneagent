@@ -19,28 +19,72 @@ import {
 	type AdmittedDeliveries,
 	type ExternalAdmissionResult,
 	type ExternalDeliverAs,
-	isSessionControlDeliveryDetails,
 	SESSION_CONTROL_DELIVERY_TYPE,
 	type SessionAdmissionGate,
 	type SessionControlDeliveryDetails,
 	type SessionControlRemoteOrigin,
 } from "./extensions/session-control-types.ts";
+import { deliveryIdOf, deliveryIdsOf } from "./delivery-ids.ts";
 import type { HoldKind } from "./engine-turn-hold.ts";
+import { MAX_HELD_PEER_DELIVERIES } from "./engine-turn-hold-notices.ts";
+import type { EngineTurnCap } from "./engine-turn-limit.ts";
 import type { CustomMessage } from "./messages.ts";
-import type { HistoryReducer } from "./session-history-reduce.ts";
+import { TurnEpochs, turnEpochArgument } from "./turn-epochs.ts";
 import { type InputTurnMark, markInputTurnOrigin } from "./turn-origin.ts";
 
-export type SessionControlDeliveryMessage = CustomMessage<SessionControlDeliveryDetails>;
+export type SessionControlDeliveryMessage = CustomMessage<SessionControlDeliveryDetails> & {
+	details: SessionControlDeliveryDetails;
+};
+
+export class ExternalCustodyRefused extends Error {}
+
+/** What `onAdmitted` reports: the delivery's id and its text, nothing else of the record. */
+export interface ExternalMessageAdmitted {
+	readonly delivery_id: string;
+	readonly text: string;
+}
+
+/**
+ * The session already holds `MAX_HELD_PEER_DELIVERIES`: nothing was written and the delivery stays with its sender
+ * (senpi#7628). The engine's own entry points answer it; it is not an `ExternalAdmissionKind`, so an extension's call
+ * throws it instead (`session-control-actions.ts`).
+ */
+export interface HeldDeliveriesFull {
+	readonly kind: "held_deliveries_full";
+	readonly turn_epoch: number;
+}
+
+export type ExternalAdmissionAnswer = ExternalAdmissionResult | HeldDeliveriesFull;
 
 export interface ExternalAdmissionPort {
+	readonly projectedHold?: (depth: number) => ExternalAdmissionResult["hold"];
 	/** A run is active, or a prompt has claimed its start: new input queues behind it. */
 	readonly isBusy: () => boolean;
 	/** The holds a delivery cannot release, so a start is kept as a held notice instead (senpi#6490); empty when none. */
 	readonly heldBy: () => readonly HoldKind[];
+	readonly retain: (
+		message: SessionControlDeliveryMessage,
+		lane: ExternalDeliverAs | "start",
+		queueOnly: boolean,
+		mark?: InputTurnMark,
+	) => string;
+	readonly owns: (ticket: string) => boolean;
+	/** The engine-turn cap that would stop a delivery's turn now, so a start is answered `held` (senpi#7138). */
+	readonly cappedBy: () => EngineTurnCap | undefined;
+	/**
+	 * The distinct peer deliveries the session's held notices keep now (senpi#7588), oldest first: the order a resume
+	 * takes them in, and so the head of the line a position is counted in (senpi#7590).
+	 */
+	readonly heldPeerDeliveries: () => readonly string[];
 	/** Synchronously enqueues into the runtime's own queue for `lane`. */
-	readonly enqueue: (message: SessionControlDeliveryMessage, lane: ExternalDeliverAs) => void;
+	readonly enqueue: (message: SessionControlDeliveryMessage, lane: Exclude<ExternalDeliverAs, "notice">) => void;
+	/**
+	 * Writes a notice's entry without a turn (senpi#7964): at once on an idle session, at the running run's next tool
+	 * boundary otherwise. Its custody stays open until the entry is written, so a restart writes it, still without a turn.
+	 */
+	readonly note: (message: SessionControlDeliveryMessage, ticket: string) => void;
 	/** Starts a turn carrying `message`; settles when that run is over, whether or not it wrote the entry. */
-	readonly start: (message: SessionControlDeliveryMessage) => Promise<void>;
+	readonly start: (message: SessionControlDeliveryMessage, ticket: string) => Promise<void>;
 }
 
 export interface EditorHoldState {
@@ -59,15 +103,22 @@ export interface DeliveryStamp {
 	readonly turnMark?: InputTurnMark;
 }
 
-type PendingLane = ExternalDeliverAs | "start" | (() => boolean);
+/**
+ * `capped`: a start answered held with the engine-turn cap. `held`: a start answered held by a hold a peer cannot
+ * release, until its held notice is written. Neither opens a run, so neither is busy nor joined (senpi#7628).
+ */
+type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | (() => boolean);
 
 export class ExternalAdmission {
-	private turnEpochValue = 0;
+	private readonly epochs = new TurnEpochs();
+	/** The run count a delivery start was issued at; while no run has begun since, later deliveries join that start. */
+	private startIssuedAt: number | undefined;
 	private readonly pending = new Map<string, PendingLane>();
 	private readonly emitted = new Set<string>();
 	private readonly failed = new Map<string, string>();
 	private fileTakesWrites = true;
 	private readonly emittedListeners = new Set<(deliveryId: string) => void>();
+	private readonly admittedListeners = new Set<(admitted: ExternalMessageAdmitted) => void>();
 	private editorSource: (() => EditorHoldState) | undefined;
 	private closedReason: string | undefined;
 	private readonly port: ExternalAdmissionPort;
@@ -79,7 +130,7 @@ export class ExternalAdmission {
 	}
 
 	get turnEpoch(): number {
-		return this.turnEpochValue;
+		return this.epochs.current;
 	}
 
 	/** Why admission is closed (a release or a graceful close took the session); `undefined` while it admits. */
@@ -93,7 +144,17 @@ export class ExternalAdmission {
 
 	/** Called when an agent run begins; a steer names the epoch it was meant for. */
 	beginTurn(): void {
-		this.turnEpochValue += 1;
+		this.epochs.begin();
+	}
+
+	/** A gateway promised turn numbers up to `epoch` to queued follow-ups: every other run skips them (omo#15871). */
+	reserveTurnsThrough(epoch: number): void {
+		this.epochs.reserveThrough(turnEpochArgument("epoch", epoch));
+	}
+
+	/** The session issued turn numbers up to `epoch` before this engine started: none is issued again. */
+	restoreTurnEpoch(epoch: number): void {
+		this.epochs.restore(turnEpochArgument("epoch", epoch));
 	}
 
 	/** The terminal whose submitted-but-untaken input holds admissions; `undefined` detaches it (never held). */
@@ -127,6 +188,12 @@ export class ExternalAdmission {
 		return () => this.settledListeners.delete(listener);
 	}
 
+	/** A delivery entered the runtime (started, queued, steered or held): once per id, never for a refusal. */
+	onAdmitted(listener: (admitted: ExternalMessageAdmitted) => void): () => void {
+		this.admittedListeners.add(listener);
+		return () => this.admittedListeners.delete(listener);
+	}
+
 	onEmitted(listener: (deliveryId: string) => void): () => void {
 		this.emittedListeners.add(listener);
 		return () => this.emittedListeners.delete(listener);
@@ -154,48 +221,134 @@ export class ExternalAdmission {
 
 	gate(): SessionAdmissionGate {
 		const editor = this.editorSource?.() ?? { revision: 0 };
-		const base = { editor_revision: editor.revision, turn_epoch: this.turnEpochValue };
+		const base = { editor_revision: editor.revision, turn_epoch: this.epochs.current };
 		if (this.inputHolds.size > 0) return { can_admit: false, hold_reason: "draft", ...base };
 		return editor.hold_reason === undefined
 			? { can_admit: true, ...base }
 			: { can_admit: false, hold_reason: editor.hold_reason, ...base };
 	}
 
-	admit(input: AdmitExternalMessageInput, stamp: DeliveryStamp = {}): ExternalAdmissionResult {
+	admit(input: AdmitExternalMessageInput, stamp: DeliveryStamp = {}): ExternalAdmissionAnswer {
+		const held = this.pending.has(input.delivery_id);
+		const result = this.admitOnce(input, stamp);
+		if (!held && this.pending.has(input.delivery_id))
+			for (const listener of this.admittedListeners) listener({ delivery_id: input.delivery_id, text: input.text });
+		return result;
+	}
+
+	private admitOnce(input: AdmitExternalMessageInput, stamp: DeliveryStamp): ExternalAdmissionAnswer {
 		if (this.closedReason !== undefined) throw new Error(this.closedReason);
-		const turn_epoch = this.turnEpochValue;
+		const turn_epoch = this.epochs.current;
 		const id = input.delivery_id;
 		this.releaseRestored();
 		if (this.pending.has(id) || this.emitted.has(id) || this.failed.has(id)) {
-			return { kind: "already_admitted", turn_epoch };
+			return { kind: "already_admitted", turn_epoch, ...this.position(id) };
 		}
+		// Every entry point shares the cap, and nothing is written past it, so the sender keeps the delivery (senpi#7628).
+		if (this.heldPeerDeliveryCount() >= MAX_HELD_PEER_DELIVERIES) return { kind: "held_deliveries_full", turn_epoch };
 		if (!this.gate().can_admit) return { kind: "held_draft", turn_epoch };
-		if (input.expected_turn_id !== undefined && input.expected_turn_id !== turn_epoch) {
+		const message = deliveryMessage(input, stamp);
+		const retain = (lane: ExternalDeliverAs | "start") => {
+			this.pending.set(id, lane);
+			try {
+				const queueOnly = lane !== "notice" && input.whenIdle === "queue";
+				const ticketId = this.port.retain(message, lane, queueOnly, stamp.turnMark);
+				const carrier = { ...message, details: { ...message.details, ticketId } };
+				if (stamp.turnMark !== undefined) markInputTurnOrigin(carrier, stamp.turnMark);
+				return carrier;
+			} catch (cause) {
+				this.pending.delete(id);
+				throw new ExternalCustodyRefused(`Could not retain delivery ${id}: ${String(cause)}`, { cause });
+			}
+		};
+		// A notice takes no turn (senpi#7964): there is no turn to name, start, join or reserve, and no hold or engine-turn
+		// cap keeps it, since it needs none; the held-delivery cap above still bounds it.
+		if (input.deliverAs === "notice") {
+			const carrier = retain("notice");
+			this.port.note(carrier, carrier.details.ticketId);
+			return { kind: "queued", turn_epoch, ...this.position(id) };
+		}
+		// While a delivery start has not begun its run, the turn it opens is already the one its admission was answered
+		// with (senpi#7478), so a steer naming it is meant for that run, as one naming the current epoch always was.
+		if (
+			input.expected_turn_id !== undefined &&
+			input.expected_turn_id !== turn_epoch &&
+			input.expected_turn_id !== this.pendingStartTurn()
+		) {
 			return { kind: "turn_conflict", turn_epoch };
 		}
-		const message = deliveryMessage(input, stamp);
+		// A follow-up a gateway reserved a turn number for opens its own run at that number, or nothing happens and it
+		// waits with its sender: it never joins, queues into or is held by another run (omo#15871).
+		const reserved =
+			input.start_turn_epoch === undefined
+				? undefined
+				: turnEpochArgument("start_turn_epoch", input.start_turn_epoch);
+		// A number a run already took cannot be promised again: the gateway reserves a fresh one and retries.
+		if (reserved !== undefined && this.epochs.taken(reserved)) return { kind: "turn_conflict", turn_epoch };
+		if (reserved !== undefined && (this.isBusy() || input.whenIdle === "queue")) return { kind: "busy", turn_epoch };
 		if (!this.isBusy() && input.whenIdle !== "queue") {
 			const holds = this.port.heldBy();
-			this.pending.set(id, "start");
-			// A start that settles without writing the entry left it queued for later (the runtime's
-			// admission-retention path): from then on it is held like any queued delivery.
-			void this.port.start(message).finally(() => {
-				if (this.pending.get(id) === "start") this.pending.set(id, "followUp");
+			const cap = holds.length > 0 ? undefined : this.port.cappedBy();
+			if (reserved !== undefined && holds.length > 0) return { kind: "busy", holds: [...holds], turn_epoch };
+			if (reserved !== undefined && cap !== undefined) return { kind: "busy", engine_turn_cap: cap, turn_epoch };
+			if (reserved !== undefined) this.epochs.startAt(reserved);
+			const opens = this.epochs.next;
+			const carrier = retain("start");
+			const ticket = carrier.details.ticketId;
+			const owns = () => this.port.owns(ticket);
+			this.pending.set(id, holds.length > 0 ? "held" : cap === undefined ? "start" : "capped");
+			this.startIssuedAt = this.epochs.begun;
+			// Until consumed, the ticket replays after unload even if launch never took the carrier (senpi#7513).
+			void this.port.start(carrier, ticket).finally(() => {
+				const lane = this.pending.get(id);
+				if (lane === "start" || lane === "capped" || lane === "held") this.pending.set(id, owns);
 			});
 			// A held start is kept as a notice and starts once its hold is released: the sender is told it waits (senpi#6490).
-			return holds.length > 0 ? { kind: "held", holds: [...holds], turn_epoch } : { kind: "started", turn_epoch };
+			if (holds.length > 0) return { kind: "held", holds: [...holds], turn_epoch, ...this.position(id) };
+			// A capped start is recorded without a turn: the sender is told which cap stopped it (senpi#7138).
+			if (cap !== undefined) return { kind: "held", engine_turn_cap: cap, turn_epoch, ...this.position(id) };
+			// The start is not awaited: its run raises the epoch when it begins, so the answer names that run (senpi#7478).
+			return { kind: "started", turn_epoch: opens };
+		}
+		// Input meant to start a turn that finds a delivery start whose run has not begun joins that start, as a prompt
+		// joins a pending prompt start: the run takes the steering queue before its first provider request (omo#14972).
+		const startTurn = this.pendingStartTurn();
+		if (input.whenIdle !== "queue" && startTurn !== undefined) {
+			this.port.enqueue(retain("steer"), "steer");
+			return { kind: "steered", turn_epoch: startTurn };
 		}
 		if (input.deliverAs === "steer" && this.isBusy()) {
 			if (input.expected_turn_id === undefined) return { kind: "turn_conflict", turn_epoch };
-			this.pending.set(id, "steer");
-			this.port.enqueue(message, "steer");
+			this.port.enqueue(retain("steer"), "steer");
 			return { kind: "steered", turn_epoch };
 		}
 		// Mid-turn follow-up, or input an idle session holds for its next turn in the mode it was sent as.
 		const mode = this.isBusy() ? "followUp" : input.deliverAs;
-		this.pending.set(id, mode);
-		this.port.enqueue(message, mode);
-		return { kind: "queued", turn_epoch };
+		this.port.enqueue(retain(mode), mode);
+		return { kind: "queued", turn_epoch, ...this.position(id) };
+	}
+
+	/**
+	 * Snapshot only the selected id and count, never other senders' identities. The line is the held deliveries a resume
+	 * takes, oldest first, then the pending ones. A held delivery keeps its place where `pending` no longer has it: after
+	 * a restart, the held notices still name it while this process's ledger starts empty.
+	 */
+	position(id: string): { queue_position: number | null; hold?: ExternalAdmissionResult["hold"] } {
+		this.releaseRestored();
+		const line = [...new Set([...this.port.heldPeerDeliveries(), ...this.pending.keys()])];
+		const index = line.indexOf(id);
+		const queue_position = index === -1 ? null : index + 1;
+		const hold = queue_position === null ? undefined : this.port.projectedHold?.(line.length);
+		return { queue_position, ...(hold && { hold }) };
+	}
+
+	/**
+	 * The delivery is in this runtime's live set (senpi#7479): admitted and not yet settled, or written. A delivery a
+	 * clear or an interrupt took out unwritten is not, and its sender may redeliver it.
+	 */
+	holdsDelivery(deliveryId: string): boolean {
+		this.releaseRestored();
+		return this.pending.has(deliveryId) || this.emitted.has(deliveryId);
 	}
 
 	list(): AdmittedDeliveries {
@@ -209,11 +362,13 @@ export class ExternalAdmission {
 	/** A message's transcript entry was written: the file takes writes; a delivery's own entry makes it emitted. */
 	observePersisted(message: AgentMessage): void {
 		this.fileTakesWrites = true;
-		const id = deliveryIdOf(message);
-		if (id === undefined || this.emitted.has(id)) return;
-		this.pending.delete(id);
-		this.emitted.add(id);
-		for (const listener of this.emittedListeners) listener(id);
+		// A folded turn's one entry carries a run of held deliveries: it settles each of them (senpi#7628).
+		for (const id of deliveryIdsOf(message)) {
+			if (this.emitted.has(id)) continue;
+			this.pending.delete(id);
+			this.emitted.add(id);
+			for (const listener of this.emittedListeners) listener(id);
+		}
 	}
 
 	/**
@@ -222,10 +377,16 @@ export class ExternalAdmission {
 	 */
 	observeRefused(message: AgentMessage, error: string): void {
 		this.fileTakesWrites = false;
-		const id = deliveryIdOf(message);
-		if (id === undefined || this.emitted.has(id)) return;
-		this.pending.delete(id);
-		this.failed.set(id, error);
+		for (const id of deliveryIdsOf(message)) {
+			if (this.emitted.has(id)) continue;
+			this.pending.delete(id);
+			this.failed.set(id, error);
+		}
+	}
+
+	/** Whether admission answered this delivery held with the engine-turn cap, so its start must open no run (senpi#7138). */
+	answeredCapped(message: AgentMessage): boolean {
+		return this.pending.get(deliveryIdOf(message) ?? "") === "capped";
 	}
 
 	/**
@@ -236,11 +397,14 @@ export class ExternalAdmission {
 		if (this.fileTakesWrites) this.failed.clear();
 	}
 
-	/** Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery. */
+	/**
+	 * Cleared carriers are no longer held; custody not yet enqueued for recovery still owns its delivery, and a notice is
+	 * in no queue a clear empties: it is still written, so it stays held until then.
+	 */
 	dropQueued(): void {
 		this.releaseRestored();
 		for (const [id, lane] of this.pending) {
-			if (lane !== "start" && typeof lane !== "function") this.pending.delete(id);
+			if (lane === "steer" || lane === "followUp") this.pending.delete(id);
 		}
 	}
 
@@ -255,10 +419,27 @@ export class ExternalAdmission {
 		if (this.inputHolds.size === 0) for (const listener of this.settledListeners) listener();
 	}
 
+	/** The turn a delivery start that has not begun its run will open; `undefined` when no such start is pending. */
+	private pendingStartTurn(): number | undefined {
+		if (this.startIssuedAt !== this.epochs.begun) return undefined;
+		for (const lane of this.pending.values()) if (lane === "start") return this.epochs.next;
+		return undefined;
+	}
+
 	private isBusy(): boolean {
 		if (this.port.isBusy()) return true;
 		for (const lane of this.pending.values()) if (lane === "start") return true;
 		return false;
+	}
+
+	/**
+	 * The held notices written, plus the held starts whose notice is still on its way: a delivery is written only after
+	 * an await, so a burst of admissions would otherwise all see the count from before it.
+	 */
+	private heldPeerDeliveryCount(): number {
+		let inFlight = 0;
+		for (const lane of this.pending.values()) if (lane === "held") inFlight += 1;
+		return this.port.heldPeerDeliveries().length + inFlight;
 	}
 }
 
@@ -293,23 +474,4 @@ function deliveryMessage(input: AdmitExternalMessageInput, stamp: DeliveryStamp)
 	// The mark rides the message into the run, where the turn that consumes it takes its origin (turn-origin.ts).
 	if (stamp.turnMark !== undefined) markInputTurnOrigin(message, stamp.turnMark);
 	return message;
-}
-
-/** Every delivery id the transcript holds an entry for: what answers for the process-lifetime ledger after a restart. */
-export const writtenDeliveryIds: HistoryReducer<Set<string>> = {
-	initial: () => new Set(),
-	add: (ids, entry) => {
-		if (
-			entry.type === "custom_message" &&
-			entry.customType === SESSION_CONTROL_DELIVERY_TYPE &&
-			isSessionControlDeliveryDetails(entry.details)
-		)
-			ids.add(entry.details.delivery_id);
-		return ids;
-	},
-};
-
-export function deliveryIdOf(message: AgentMessage): string | undefined {
-	if (message.role !== "custom" || message.customType !== SESSION_CONTROL_DELIVERY_TYPE) return undefined;
-	return isSessionControlDeliveryDetails(message.details) ? message.details.delivery_id : undefined;
 }

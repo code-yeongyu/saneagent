@@ -23,7 +23,9 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function userTexts(entries: ReturnType<Awaited<ReturnType<typeof createHarness>>["sessionManager"]["getEntries"]>) {
+function userTexts(
+	entries: Awaited<ReturnType<Awaited<ReturnType<typeof createHarness>>["sessionManager"]["getEntries"]>>,
+) {
 	return entries.flatMap((entry) => {
 		if (entry.type !== "message" || entry.message.role !== "user") return [];
 		const content = entry.message.content;
@@ -97,7 +99,7 @@ describe("an extension abort keeps queued input delivering (senpi#5239)", () => 
 
 		expect(requests).toHaveLength(1);
 		expect(requests[0]).toContain(QUEUED);
-		expect(userTexts(harness.sessionManager.getEntries())).toEqual(["start", QUEUED]);
+		expect(userTexts(await harness.sessionManager.getEntries())).toEqual(["start", QUEUED]);
 		expect(harness.session.getFollowUpMessages()).toEqual([]);
 		expect(composer.getText()).toBe("");
 	});

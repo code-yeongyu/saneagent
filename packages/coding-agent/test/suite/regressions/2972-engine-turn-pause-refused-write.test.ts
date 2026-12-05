@@ -14,7 +14,7 @@ async function drain(harness: Harness): Promise<void> {
 
 /** A session whose automatic-turn budget after the user's message is spent (senpi#2967). */
 async function spentHarness(): Promise<Harness> {
-	const harness = await createHarness({ settings: { engineTurns: { maxPerUserInput: 1 } } });
+	const harness = await createHarness({ persistSession: true, settings: { engineTurns: { maxPerUserInput: 1 } } });
 	harness.setResponses([
 		fauxAssistantMessage([fauxText("user reply")]),
 		fauxAssistantMessage([fauxText("d-1 reply")]),
@@ -33,6 +33,7 @@ function stateHas(harness: Harness, marker: string): boolean {
 async function spentItemizedHarness(): Promise<{ harness: Harness; api: () => ExtensionAPI }> {
 	let api: ExtensionAPI | undefined;
 	const harness = await createHarness({
+		persistSession: true,
 		settings: { engineTurns: { maxPerUserInput: 1 } },
 		extensionFactories: [
 			(pi: ExtensionAPI) => {
@@ -57,11 +58,10 @@ async function spentItemizedHarness(): Promise<{ harness: Harness; api: () => Ex
 	};
 }
 
-function fileHas(harness: Harness, marker: string): boolean {
+async function fileHas(harness: Harness, marker: string): Promise<boolean> {
 	// A work-custody envelope legitimately quotes the message payload, so it
 	// does not count as the message's own transcript entry.
-	return harness.session.sessionManager
-		.getBranch()
+	return (await harness.session.sessionManager.getBranch())
 		.filter((entry) => !(entry.type === "custom" && entry.customType === "work-custody"))
 		.some((entry) => JSON.stringify(entry).includes(marker));
 }
@@ -95,7 +95,7 @@ describe("senpi#2972 engine-turn pause: a refused message follows the transcript
 		// then the failure is recorded and the context matches the file
 		expect(failures).toEqual(["EACCES: permission denied"]);
 		expect(stateHas(harness, "NOTICE eval-result")).toBe(false);
-		expect(fileHas(harness, "NOTICE eval-result")).toBe(false);
+		expect(await fileHas(harness, "NOTICE eval-result")).toBe(false);
 	});
 
 	it("case 2: a listener that throws after a successful write does not refuse the delivery", async () => {
@@ -113,12 +113,13 @@ describe("senpi#2972 engine-turn pause: a refused message follows the transcript
 		});
 		await drain(harness);
 
-		// then it started no turn, but it is persisted, kept in context, and no longer pending
-		expect(result.kind).toBe("started");
+		// then it started no turn and its answer says so (held behind the cap, senpi#7138), but it is persisted, kept in
+		// context, and no longer pending
+		expect(result).toMatchObject({ kind: "held", engine_turn_cap: { reason: "cap-per-message" } });
 		expect(harness.faux.getCallLog()).toHaveLength(2);
 		expect(harness.session.externalAdmission.list()).toEqual({ pending: [], emitted: ["d-1", "d-2"] });
 		expect(stateHas(harness, "DELIVERY d-2")).toBe(true);
-		expect(fileHas(harness, "DELIVERY d-2")).toBe(true);
+		expect(await fileHas(harness, "DELIVERY d-2")).toBe(true);
 	});
 
 	it("case 3: a listener that throws on entry_appended after a successful write still settles the delivery", async () => {
@@ -142,6 +143,6 @@ describe("senpi#2972 engine-turn pause: a refused message follows the transcript
 		await drain(harness);
 		expect(harness.faux.getCallLog()).toHaveLength(2);
 		expect(stateHas(harness, "ITEMIZED d-2 finished")).toBe(true);
-		expect(fileHas(harness, "ITEMIZED d-2 finished")).toBe(true);
+		expect(await fileHas(harness, "ITEMIZED d-2 finished")).toBe(true);
 	});
 });

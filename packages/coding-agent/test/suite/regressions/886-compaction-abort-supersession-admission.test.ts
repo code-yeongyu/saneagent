@@ -13,7 +13,7 @@ function createUsage(totalTokens: number) {
 	};
 }
 
-function seedOverThresholdSession(harness: Harness): void {
+async function seedOverThresholdSession(harness: Harness): Promise<void> {
 	const now = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -28,7 +28,7 @@ function seedOverThresholdSession(harness: Harness): void {
 		model: model.id,
 		usage: createUsage(9_800),
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("aborted admission compaction superseded by a newer claim (issue #886)", () => {
@@ -65,7 +65,7 @@ describe("aborted admission compaction superseded by a newer claim (issue #886)"
 			],
 		});
 		harnesses.push(harness);
-		seedOverThresholdSession(harness);
+		await seedOverThresholdSession(harness);
 		harness.setResponses([fauxAssistantMessage("answered next prompt")]);
 
 		await expect(harness.session.prompt("next prompt")).resolves.toBeUndefined();
@@ -93,7 +93,7 @@ describe("aborted admission compaction superseded by a newer claim (issue #886)"
 			],
 		});
 		harnesses.push(harness);
-		seedOverThresholdSession(harness);
+		await seedOverThresholdSession(harness);
 		harness.setResponses([fauxAssistantMessage("must not reach provider")]);
 
 		await expect(harness.session.prompt("next prompt")).rejects.toThrow(
