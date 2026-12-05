@@ -2,7 +2,12 @@
 // loop issues it again, so the hooks run once.
 import type { JsonValue } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "vitest";
-import { createLoopHookHost, LoopHookClosedError, loopHookCallKey } from "../../src/execution/loop-hook-host.ts";
+import {
+	createLoopHookHost,
+	LoopHookClosedError,
+	LoopHookRestartedError,
+	loopHookCallKey,
+} from "../../src/execution/loop-hook-host.ts";
 import { serveLoopHooks } from "../../src/execution/loop-hook-host-hand.ts";
 import type { FrameHandler, Transport } from "../../src/transport/transport.ts";
 
@@ -88,6 +93,44 @@ describe("durable loop-hook call keys (senpi#5867)", () => {
 		await link.flush();
 
 		expect(await answer).toEqual({ ran: 1 });
+		expect(runs).toEqual(["before_agent_start"]);
+	});
+
+	// #6032 review: the joining loop must learn the call was started, or a hand restart makes it send the call again.
+	it("a fresh loop that joined a started hook call gets LoopHookRestartedError on a hand restart; the hooks run once", async () => {
+		const link = transportPair();
+		const runs: string[] = [];
+		const serve = (instance: string) =>
+			serveLoopHooks({
+				transport: link.hand,
+				lane: "hooks",
+				instance,
+				run: (event) => {
+					runs.push(event);
+					return new Promise<JsonValue>(() => {});
+				},
+			});
+		serve("hand-1");
+		await link.flush();
+		const key = loopHookCallKey("session-a", "turn-1", "before_agent_start", 0);
+		void createLoopHookHost({ transport: link.loop, lane: "hooks" }).run("before_agent_start", {}, undefined, key);
+		await link.flush();
+
+		const fresh = createLoopHookHost({ transport: link.loop, lane: "hooks" });
+		let outcome: unknown;
+		fresh.run("before_agent_start", {}, undefined, key).then(
+			(result) => {
+				outcome = result;
+			},
+			(error: unknown) => {
+				outcome = error;
+			},
+		);
+		await link.flush();
+		serve("hand-2");
+		await link.flush();
+
+		expect(outcome).toBeInstanceOf(LoopHookRestartedError);
 		expect(runs).toEqual(["before_agent_start"]);
 	});
 

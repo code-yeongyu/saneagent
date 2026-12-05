@@ -29,7 +29,32 @@ const resultCommit: CommitMatch = (writes) =>
 	);
 
 describe("durable execution ids, review of #6032 (senpi#5867)", () => {
-	it("a successor brain on another link re-dispatching an in-flight call gets its result; the tool runs once", async () => {
+	// #6032 review: the successor's floor and invoke reach the hand while the first owner's tool body runs (nothing holds
+	// the admission line), so its invoke is admitted `in_flight` on another link's executor and must still get the result.
+	it("a successor brain on another link re-dispatching a running call gets its result; the tool runs once", async () => {
+		const rig = await openEpochRig(handAdapters("linux"), {
+			brains: [
+				{ name: "brain-a", epoch: 1 },
+				{ name: "brain-b", epoch: 2 },
+			],
+		});
+		rig.setOwner("s", "brain-a");
+		rig.gateBodies();
+		void rig.execute("brain-a", "s", [call("call_1")], "turn-1");
+		await rig.runUntil(() => rig.bodies.length === 1, "the first owner's tool body is running");
+
+		rig.setOwner("s", "brain-b");
+		const successor = rig.execute("brain-b", "s", [call("call_1")], "turn-1");
+		await rig.advance(500);
+		expect(await rig.floor("s")).toMatchObject({ epoch: 2 });
+		rig.release("call_1");
+		const result = await rig.settle(successor, "the successor got the call's result");
+
+		expect(texts(result)).toEqual(["ran:call_1"]);
+		expect(rig.bodies).toEqual(["s:call_1"]);
+	});
+
+	it("a successor joining a running call whose result is still being committed gets it; the tool runs once", async () => {
 		const rig = await openEpochRig(handAdapters("linux"), {
 			brains: [
 				{ name: "brain-a", epoch: 1 },

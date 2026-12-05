@@ -15,11 +15,16 @@ export interface HandLedgerOptions {
 	readonly leaseMs: number;
 }
 
-/** What an invoke may do: run now, be answered from the record (an outcome or a refusal), or wait on its own run. */
+/**
+ * What an invoke may do: run now, be answered from the record (an outcome or a refusal), or wait on a run in flight.
+ * `settled`, present when this process holds that run, resolves with its outcome, so an invoke that arrived on another
+ * link joins it (senpi#6032 review); `undefined` means the holding walk ended without running, and the invoke is
+ * admitted again. Absent: no run of this process holds the call, and nothing here will answer it.
+ */
 export type HandAdmission =
 	| { readonly kind: "run" }
 	| { readonly kind: "reply"; readonly message: RemoteHandMessage }
-	| { readonly kind: "in_flight" };
+	| { readonly kind: "in_flight"; readonly settled?: Promise<RemoteHandMessage | undefined> };
 
 export interface HandLedger {
 	/**
@@ -83,8 +88,12 @@ export function createHandLedger(options: HandLedgerOptions): HandLedger {
 	let recovered: Promise<unknown> | undefined;
 	const fencedBy = (admits: (() => boolean) | undefined): LedgerGuard | undefined =>
 		admits === undefined ? undefined : () => (admits() ? undefined : "epoch_fenced");
-	/** Calls this process admitted or runs; a duplicate invoke for one of them waits on that run. */
-	const owned = new Set<string>();
+	/** Calls this process admitted or runs, each with its outcome; a duplicate invoke for one of them waits on that run. */
+	const owned = new Map<string, PromiseWithResolvers<RemoteHandMessage | undefined>>();
+	const release = (executionId: string, outcome?: RemoteHandMessage): void => {
+		owned.get(executionId)?.resolve(outcome);
+		owned.delete(executionId);
+	};
 	const replyFrom = (reply: LedgerReply, executionId: string): RemoteHandMessage => {
 		if (reply.status === "refused") return { kind: "refused", executionId, reason: reply.reason };
 		if (reply.status === "result_expired") return { kind: "refused", executionId, reason: "result_expired" };
@@ -155,21 +164,25 @@ export function createHandLedger(options: HandLedgerOptions): HandLedger {
 	return {
 		async admit(invoke, admits) {
 			const { executionId } = invoke;
-			if (owned.has(executionId)) return { kind: "in_flight" };
-			owned.add(executionId);
+			const holder = owned.get(executionId);
+			if (holder !== undefined) return { kind: "in_flight", settled: holder.promise };
+			owned.set(executionId, Promise.withResolvers());
 			const admission = await advance(invoke, fencedBy(admits)).catch((error: unknown) => {
-				owned.delete(executionId);
+				release(executionId);
 				throw error;
 			});
-			if (admission.kind !== "run") owned.delete(executionId);
+			// A walk that did not run the call leaves its joiners to admit again under their own epoch check.
+			if (admission.kind !== "run") release(executionId);
 			return admission;
 		},
 		async settle(invoke, result) {
+			let message: RemoteHandMessage | undefined;
 			try {
 				const reply = await apply(invoke.executionId, { kind: "result", value: JSON.stringify(result) }, executor);
-				return replyFrom(reply, invoke.executionId);
+				message = replyFrom(reply, invoke.executionId);
+				return message;
 			} finally {
-				owned.delete(invoke.executionId);
+				release(invoke.executionId, message);
 			}
 		},
 		async ack(executionId, admits) {

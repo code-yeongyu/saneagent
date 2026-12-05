@@ -33,6 +33,9 @@ export interface EpochRig extends TransportPump {
 	execute(brain: string, scope: string, calls: readonly AgentToolCall[], turn?: string): Promise<ToolHostResult>;
 	/** Moves `scope` to `brain` in the hand's placement record (what `ownerOf` answers). */
 	setOwner(scope: string, brain: string): void;
+	/** Holds every tool body, across all hand processes, until `release(toolCallId)`. */
+	gateBodies(): void;
+	release(toolCallId: string): void;
 	/** Holds the next commit `match` picks until `release()`; `reached` settles when it arrives. */
 	hold(match: CommitMatch): { readonly reached: Promise<void>; release(): void };
 	/** A new hand process on the reopened store; every link's executor announces itself. */
@@ -178,6 +181,13 @@ export async function openEpochRig(
 	const bodies: string[] = [];
 	const faults: unknown[] = [];
 	const holds: Hold[] = [];
+	const gates = new Map<string, PromiseWithResolvers<void>>();
+	let gated = false;
+	const gateOf = (toolCallId: string): PromiseWithResolvers<void> => {
+		const gate = gates.get(toolCallId) ?? Promise.withResolvers<void>();
+		gates.set(toolCallId, gate);
+		return gate;
+	};
 	const killed = Promise.withResolvers<void>();
 	const startHand = async (store: DurableStore): Promise<void> => {
 		const admission = createAdmissionLine();
@@ -205,6 +215,7 @@ export async function openEpochRig(
 				openScope: async (scope) => ({
 					run: async (handCall) => {
 						bodies.push(`${scope.id}:${handCall.toolCallId}`);
+						if (gated) await gateOf(handCall.toolCallId).promise;
 						return { content: [{ type: "text", text: `ran:${handCall.toolCallId}` }], details: {} };
 					},
 					isSequential: () => false,
@@ -238,6 +249,10 @@ export async function openEpochRig(
 			);
 		},
 		setOwner: (scope, brain) => void owners.set(scope, brain),
+		gateBodies: () => {
+			gated = true;
+		},
+		release: (toolCallId) => gateOf(toolCallId).resolve(),
 		hold(match) {
 			const hold: Hold = { match, reached: Promise.withResolvers(), gate: Promise.withResolvers() };
 			holds.push(hold);
