@@ -1,9 +1,12 @@
 import type { McpServerDeclaredConfig } from "../config-schema.ts";
 import type { McpLogger } from "../log.ts";
-import { openCallbackChannel } from "./callback.ts";
+import { resolveMcpConfigGeneration } from "../config-generation.ts";
+import { closeListener, forgetListener, listenerOptions, trackListener } from "./auth-start-listener.ts";
+import { type CallbackChannel, openCallbackChannel } from "./callback.ts";
 import { resolveServerAuth } from "./context.ts";
 import type { OAuthFlowOptions } from "./oauth.ts";
 import {
+	assertAuthorizationResponseIssuer,
 	beginAuthorization,
 	clientCredentialsGrant,
 	completeAuthorization,
@@ -35,24 +38,12 @@ export interface AuthCommandDeps<Config extends McpServerDeclaredConfig = McpSer
 	flow?: OAuthFlowOptions;
 }
 
-const PASTE_REDIRECT = "http://127.0.0.1:0/callback";
 const activeInteractiveAuthServers = new Set<string>();
-
-function callbackOverride(deps: AuthCommandDeps): string | undefined {
-	return deps.callbackUrl !== undefined && deps.callbackUrl.length > 0 ? deps.callbackUrl : undefined;
-}
-
-// `oauth.callbackPort`, unless a callback URL override replaces the listener or a client metadata document fixes
-// the redirect URIs (senpi#7827: the paste flow ignored it and always sent port 0).
-function configuredCallbackPort(deps: AuthCommandDeps): number | undefined {
-	const oauth = deps.config.oauth;
-	if (callbackOverride(deps) !== undefined || oauth?.clientMetadataUrl !== undefined) return undefined;
-	return oauth?.callbackPort;
-}
-
-function pasteRedirect(deps: AuthCommandDeps): string {
-	const port = configuredCallbackPort(deps);
-	return callbackOverride(deps) ?? (port === undefined ? PASTE_REDIRECT : `http://127.0.0.1:${port}/callback`);
+// D-03: an interactive sign-in asks the server for its challenge, unless the config already authenticates requests.
+function signInFlow(deps: AuthCommandDeps): OAuthFlowOptions {
+	const headers = Object.keys(deps.config.headers ?? {}).map((name) => name.toLowerCase());
+	const probe = deps.config.bearerTokenEnv === undefined && !headers.includes("authorization");
+	return { ...deps.flow, probe };
 }
 
 function ensureOAuth(deps: AuthCommandDeps): void {
@@ -63,19 +54,32 @@ function ensureOAuth(deps: AuthCommandDeps): void {
 	}
 }
 
-function buildProvider(
+async function buildProvider(
 	deps: AuthCommandDeps,
 	redirectUrl?: string,
 	onRedirect?: (url: URL) => void | Promise<void>,
-): McpOAuthProvider {
+): Promise<McpOAuthProvider> {
+	// A referenced client secret is read the way a connection generation reads it, at the moment it is used.
+	const config =
+		typeof deps.config.oauth?.clientSecret === "object"
+			? (
+					await resolveMcpConfigGeneration({
+						serverName: deps.serverName,
+						declared: deps.config,
+						env: deps.env,
+						agentDir: deps.agentDir,
+					})
+				).config
+			: deps.config;
 	const plan = resolveServerAuth({
 		agentDir: deps.agentDir,
-		config: { ...deps.config, auth: "oauth" },
+		config: { ...config, auth: "oauth" },
 		env: deps.env,
 		logger: deps.logger,
 		onRedirect,
 		redirectUrl,
 		serverName: deps.serverName,
+		signIn: true,
 	});
 	if (plan.provider === undefined) {
 		throw new OAuthFlowError("headless", `MCP server ${deps.serverName} could not build an OAuth provider.`, {
@@ -91,7 +95,7 @@ export async function runAuth(deps: AuthCommandDeps): Promise<void> {
 	ensureOAuth(deps);
 	if (deps.config.oauth?.flow === "client_credentials") {
 		// No authorize request, so no redirect: any stored registration may serve the grant (senpi#6327).
-		const provider = buildProvider(deps);
+		const provider = await buildProvider(deps);
 		await clientCredentialsGrant(provider, deps.flow);
 		await deps.onReconnect();
 		deps.notify(`MCP server ${deps.serverName} authenticated (client_credentials)`);
@@ -123,13 +127,16 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 	try {
 		channel = await openCallbackChannel({
 			overrideUrl: deps.callbackUrl,
-			port: configuredCallbackPort(deps),
+			...listenerOptions(deps.serverName, deps.config.oauth),
 			serverName: deps.serverName,
 			validateState: (state) => provider?.consumeState(state) ?? false,
+			checkIssuer: (iss) => {
+				if (provider !== undefined) assertAuthorizationResponseIssuer(provider, iss);
+			},
 		});
 		const loopbackResult = channel.usesLoopback ? channel.waitForCode() : undefined;
 		const usesLoopback = channel.usesLoopback;
-		provider = buildProvider(deps, channel.redirectUrl, async (url) => {
+		provider = await buildProvider(deps, channel.redirectUrl, async (url) => {
 			const instruction = usesLoopback
 				? ""
 				: `\nThen run /mcp auth-complete ${deps.serverName} <redirect-url> with the final redirect URL.`;
@@ -142,7 +149,7 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 				deps.notify(`Browser launch failed: ${message}\n${announcement}`, "warning");
 			}
 		});
-		const begin = await beginAuthorization(provider, deps.flow);
+		const begin = await beginAuthorization(provider, signInFlow(deps));
 		if (!channel.usesLoopback) {
 			deps.pending.set(deps.serverName, provider);
 			if (begin.authorizationUrl === undefined) {
@@ -167,29 +174,71 @@ async function runInteractive(deps: AuthCommandDeps): Promise<void> {
 	}
 }
 
-// `/mcp auth-start <server>`: print the authorize URL for a browser-less paste.
+// `/mcp auth-start <server>`: print the authorize URL. The redirect URI is a real loopback listener (or the
+// `settings.oauthCallbackUrl` override); the flow completes through it or through `/mcp auth-complete`.
 export async function runAuthStart(deps: AuthCommandDeps): Promise<string> {
 	ensureOAuth(deps);
-	const provider = buildProvider(deps, pasteRedirect(deps));
-	const begin = await beginAuthorization(provider, deps.flow);
-	const url = begin.authorizationUrl;
-	if (url === undefined) {
-		throw new OAuthFlowError("needs_auth", `MCP server ${deps.serverName} did not produce an authorization URL.`, {
-			serverName: deps.serverName,
-		});
+	let provider: McpOAuthProvider | undefined;
+	const channel = await openCallbackChannel({
+		overrideUrl: deps.callbackUrl,
+		...listenerOptions(deps.serverName, deps.config.oauth),
+		serverName: deps.serverName,
+		validateState: (state) => provider?.consumeState(state) ?? false,
+	});
+	try {
+		provider = await buildProvider(deps, channel.redirectUrl);
+		const url = (await beginAuthorization(provider, signInFlow(deps))).authorizationUrl;
+		if (url === undefined) {
+			throw new OAuthFlowError("needs_auth", `MCP server ${deps.serverName} did not produce an authorization URL.`, {
+				serverName: deps.serverName,
+			});
+		}
+		await closeListener(deps.pending.get(deps.serverName));
+		deps.pending.set(deps.serverName, provider);
+		if (channel.usesLoopback) {
+			trackListener(provider, channel);
+			void completeFromListener(deps, provider, channel);
+		}
+		deps.notify(
+			`Open this URL, approve, then run /mcp auth-complete ${deps.serverName} <redirect-url>:\n${url.toString()}`,
+		);
+		return url.toString();
+	} catch (error) {
+		await channel.close();
+		throw error;
 	}
-	deps.pending.set(deps.serverName, provider);
-	deps.notify(
-		`Open this URL, approve, then run /mcp auth-complete ${deps.serverName} <redirect-url>:\n${url.toString()}`,
-	);
-	return url.toString();
 }
 
-// `/mcp auth-complete <server> <redirect-url>`: finish the paste flow.
+async function completeFromListener(
+	deps: AuthCommandDeps,
+	provider: McpOAuthProvider,
+	channel: CallbackChannel,
+): Promise<void> {
+	const current = (): boolean => deps.pending.get(deps.serverName) === provider;
+	try {
+		const { code, iss } = await channel.waitForCode();
+		if (!current()) return;
+		deps.pending.delete(deps.serverName);
+		forgetListener(provider);
+		await finishAuthorization(provider, code, deps.flow, iss);
+		await deps.onReconnect();
+		deps.notify(`MCP server ${deps.serverName} authorized`);
+	} catch (error) {
+		if (current()) {
+			deps.pending.delete(deps.serverName);
+			forgetListener(provider);
+		}
+		const message = error instanceof Error ? error.message : String(error);
+		deps.notify(`MCP server ${deps.serverName} authorization failed: ${message}`, "error");
+	}
+}
+
+// `/mcp auth-complete <server> <redirect-url>`: finish the paste flow; the pending listener is no longer needed.
 export async function runAuthComplete(deps: AuthCommandDeps, redirectUrl: string): Promise<void> {
 	ensureOAuth(deps);
 	const pending = deps.pending.get(deps.serverName);
-	const provider = pending ?? buildProvider(deps, pasteRedirect(deps));
+	await closeListener(pending);
+	const provider = pending ?? (await buildProvider(deps));
 	await completeAuthorization(provider, redirectUrl, deps.flow);
 	deps.pending.delete(deps.serverName);
 	await deps.onReconnect();
@@ -198,8 +247,9 @@ export async function runAuthComplete(deps: AuthCommandDeps, redirectUrl: string
 
 // `/mcp logout <server>`: clear stored credentials.
 export async function runLogout(deps: AuthCommandDeps): Promise<void> {
-	const provider = buildProvider(deps, PASTE_REDIRECT);
-	await logout(provider);
+	const pending = deps.pending.get(deps.serverName);
+	await closeListener(pending);
+	await logout(await buildProvider(deps));
 	deps.pending.delete(deps.serverName);
 	await deps.onReconnect();
 	deps.notify(`MCP server ${deps.serverName} logged out`);

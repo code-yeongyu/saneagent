@@ -8,6 +8,94 @@
 
 ### Fixed
 
+## [2026.12.5] - 2026-12-05
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1-6] - 2026-12-02
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1-5] - 2026-12-01
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1-4] - 2026-12-01
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1-3] - 2026-12-01
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1-2] - 2026-12-01
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Changed
+
+### Fixed
+
 ## [2026.11.30-2] - 2026-11-30
 
 ### Breaking Changes

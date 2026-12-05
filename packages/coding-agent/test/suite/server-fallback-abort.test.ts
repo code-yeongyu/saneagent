@@ -29,17 +29,13 @@ function abortedByServerFallback(from: string, to: string): AssistantMessage {
 	};
 }
 
-function firstIndexOf(harness: Harness, type: string): number {
-	return harness.events.findIndex((event) => event.type === type);
-}
-
 describe("server-side fallback abort routing", () => {
 	const harnesses: Harness[] = [];
 	afterEach(() => {
 		while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	});
 
-	it("reports the handoff and routes the turn onto the configured chain", async () => {
+	it("reports the handoff and ends the turn as a policy refusal, never on the chain (senpi#7989)", async () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
@@ -47,23 +43,23 @@ describe("server-side fallback abort routing", () => {
 		harnesses.push(harness);
 		harness.setResponses([
 			abortedByServerFallback("claude-fable-5", "claude-opus-4-8"),
-			fauxAssistantMessage("chain answer"),
+			fauxAssistantMessage("never requested"),
 		]);
 
 		await harness.session.prompt("audit this");
 
-		expect(harness.eventsOfType("server_fallback_aborted")).toMatchObject([
-			{ from: "claude-fable-5", to: "claude-opus-4-8", chainConfigured: true },
-		]);
-		expect(harness.eventsOfType("retry_fallback_applied")).toMatchObject([
-			{ from: primary, to: fallback, reason: "refusal" },
-		]);
-		// The UI must learn about the handoff before it learns about the switch.
-		expect(firstIndexOf(harness, "server_fallback_aborted")).toBeLessThan(
-			firstIndexOf(harness, "retry_fallback_applied"),
-		);
-		expect(harness.faux.getCallLog().map((call) => call.modelId)).toEqual(["faux-1", "faux-2"]);
-		// The aborted turn is dropped from active context, so it never reaches the fallback request.
+		expect({
+			aborted: harness.eventsOfType("server_fallback_aborted"),
+			applied: harness.eventsOfType("retry_fallback_applied"),
+			models: harness.faux.getCallLog().map((call) => call.modelId),
+			failure: harness.eventsOfType("agent_end").at(-1)?.failure?.category,
+		}).toMatchObject({
+			aborted: [{ from: "claude-fable-5", to: "claude-opus-4-8" }],
+			applied: [],
+			models: ["faux-1"],
+			failure: "policy_refusal",
+		});
+		// The declined exchange leaves the active context.
 		expect(
 			harness.session.state.messages.filter(
 				(message) => message.role === "assistant" && message.stopDetails?.type === "refusal",

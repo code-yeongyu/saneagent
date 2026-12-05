@@ -125,12 +125,16 @@ export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 	state.activeVariant = "freeform";
 	pi.registerTool(variants.freeform);
 	registerApplyPatchLazyActivator(pi, state);
-	pi.on("tool_result", async (event) => {
-		if (event.toolName !== APPLY_PATCH_NAME || event.isError || !hasApplyPatchFailures(event.details)) {
-			return undefined;
-		}
-		return { isError: true };
-	});
+	pi.on(
+		"tool_result",
+		async (event) => {
+			if (event.toolName !== APPLY_PATCH_NAME || event.isError || !hasApplyPatchFailures(event.details)) {
+				return undefined;
+			}
+			return { isError: true };
+		},
+		{ tools: [APPLY_PATCH_NAME] },
+	);
 	pi.on("session_start", async (_event, ctx) => {
 		// The active list can survive a reload, but apply_patch can also be activated without a swap.
 		const swap = (await ctx.sessionManager.getEntries()).findLast(

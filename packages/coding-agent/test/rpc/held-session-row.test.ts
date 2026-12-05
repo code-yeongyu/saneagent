@@ -9,6 +9,7 @@ import { startWorkerHost } from "../suite/rpc-worker-host-support.ts";
 import { SESSION_ROW_HOLD_KEYS, sessionRowHold } from "../../src/modes/rpc/session-row-hold.ts";
 import { HOST_DRAIN_HOLD_KEY } from "../../src/core/host-restart-continuation.ts";
 import { CLOSING_HOLD_KEY } from "../../src/core/session-closed.ts";
+import { BLOCKED_BY_HISTORY_HOLD_KEY } from "../../src/core/policy-refusal-streak.ts";
 import { startHost } from "../suite/rpc-delegated-host-support.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -52,15 +53,17 @@ it("classifies each addHold producer in src/modes/rpc/session-row-hold.ts", () =
 								? HOST_DRAIN_HOLD_KEY
 								: expression === "CLOSING_HOLD_KEY"
 									? CLOSING_HOLD_KEY
-									: expression === "INHERITED_KEY"
-										? /const INHERITED_KEY = "([^"]+)"/.exec(text)?.[1]
-										: key?.type === "TemplateLiteral" &&
-											  key.quasis[0]?.value.raw === "session_hold:" &&
-											  key.quasis[1]?.value.raw === "" &&
-											  key.expressions.length === 1 &&
-											  span(key.expressions[0]) === "localSeq"
-											? "session_hold"
-											: undefined;
+									: expression === "BLOCKED_BY_HISTORY_HOLD_KEY"
+										? BLOCKED_BY_HISTORY_HOLD_KEY
+										: expression === "INHERITED_KEY"
+											? /const INHERITED_KEY = "([^"]+)"/.exec(text)?.[1]
+											: key?.type === "TemplateLiteral" &&
+												  key.quasis[0]?.value.raw === "session_hold:" &&
+												  key.quasis[1]?.value.raw === "" &&
+												  key.expressions.length === 1 &&
+												  span(key.expressions[0]) === "localSeq"
+												? "session_hold"
+												: undefined;
 					if (kind === "run_fence" && expression === "fenceKey(runRef)") return;
 					expect(
 						known,
@@ -124,6 +127,42 @@ it("publishes only fixed keys of the matching kind from the restored ledger", ()
 	expect(
 		sessionRowHold([{ kind: "run_fence", key: "run_fence:task:private", since, sourceCounts: {} }], () => 0),
 	).toBeUndefined();
+});
+
+it("reports a history the model refuses with its public data, below a person's hold", () => {
+	const since = "2026-12-02T00:00:00.000Z";
+	const data = { model: "faux/m", refusals: 2, since };
+	const blocked = { kind: "blocked_by_history", key: BLOCKED_BY_HISTORY_HOLD_KEY, since, sourceCounts: {} } as const;
+	expect(
+		sessionRowHold(
+			[
+				{ ...blocked, data: { ...data, private: "x" } },
+				{ kind: "unattended", key: "unattended", since, sourceCounts: {} },
+			],
+			() => 1,
+		),
+	).toEqual({
+		kind: "blocked_by_history",
+		key: "blocked-by-history",
+		since,
+		queueDepth: 1,
+		data,
+	});
+	expect(sessionRowHold([{ ...blocked, data: "private" }], () => 0)).toEqual({
+		kind: "blocked_by_history",
+		key: "blocked-by-history",
+		since,
+		queueDepth: 0,
+	});
+	expect(
+		sessionRowHold(
+			[
+				{ ...blocked, data },
+				{ kind: "session_hold", key: "session_hold:1", since, sourceCounts: {} },
+			],
+			() => 0,
+		)?.kind,
+	).toBe("session_hold");
 });
 
 const faux = new URL("../../../ai/dist/providers/faux.js", import.meta.url).href;
