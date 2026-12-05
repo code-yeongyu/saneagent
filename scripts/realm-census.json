@@ -4471,9 +4471,9 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#nativeBypass": {
+		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#nativeBypassSessions": {
 			"class": "per-copy-safe",
-			"reason": "test seam or dependency override set and read inside one copy"
+			"reason": "side table keyed by objects this copy creates and reads; a key from another copy is never presented to it"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/imagegen/state.ts#registryOverride": {
 			"class": "per-copy-safe",
