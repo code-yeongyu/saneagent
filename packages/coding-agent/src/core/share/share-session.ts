@@ -25,7 +25,7 @@ export interface ShareUploadResult {
 export interface ShareDependencies {
 	readonly disabledReason: () => string | undefined;
 	readonly checkGh: () => "ok" | "missing" | "logged-out";
-	readonly render: (sanitize: <T>(value: T) => T) => string;
+	readonly render: (sanitize: <T>(value: T) => T) => Promise<string>;
 	readonly context: ShareRedactionContext;
 	readonly ask: (preview: string, options: ShareAskOptions) => Promise<ShareDecision>;
 	readonly showReviewCopy: (path: string) => void;
@@ -50,14 +50,14 @@ export interface PreparedShare {
 	readonly omittedOutputs: number;
 }
 
-export function prepareShare(
+async function prepareShare(
 	render: ShareDependencies["render"],
 	context: ShareRedactionContext,
 	includeOutputs = false,
-): PreparedShare {
+): Promise<PreparedShare> {
 	const tally: ShareRedactionTally = new Map();
 	let omittedOutputs = 0;
-	const html = render((value) => {
+	const html = await render((value) => {
 		if (includeOutputs) return redactShareValue(value, context, tally);
 		const omissions = newOutputOmissions();
 		const projected = omitToolOutputs(value, omissions);
@@ -87,7 +87,7 @@ function describeTally(tally: ShareRedactionTally): string {
 	return parts.length === 0 ? "nothing matched the redaction rules" : parts.join(", ");
 }
 
-export function describeShare(prepared: PreparedShare, viewerBase: string | undefined): string {
+function describeShare(prepared: PreparedShare, viewerBase: string | undefined): string {
 	const kilobytes = Math.max(1, Math.round(Buffer.byteLength(prepared.html) / 1024));
 	const viewer =
 		viewerBase === undefined
@@ -133,7 +133,7 @@ export async function runShare(deps: ShareDependencies): Promise<ShareOutcome> {
 
 	let prepared: PreparedShare;
 	try {
-		prepared = prepareShare(deps.render, deps.context);
+		prepared = await prepareShare(deps.render, deps.context);
 	} catch (error: unknown) {
 		return { kind: "export-failed", message: error instanceof Error ? error.message : String(error) };
 	}
@@ -150,7 +150,7 @@ export async function runShare(deps: ShareDependencies): Promise<ShareOutcome> {
 				const include = decision === "include-outputs";
 				if (include ? omittedOutputs === 0 : !prepared.includesOutputs) continue;
 				try {
-					prepared = prepareShare(deps.render, deps.context, include);
+					prepared = await prepareShare(deps.render, deps.context, include);
 				} catch (error: unknown) {
 					return { kind: "export-failed", message: error instanceof Error ? error.message : String(error) };
 				}

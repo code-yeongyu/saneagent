@@ -47,7 +47,7 @@ async function limitedSessionWithHeldSwitch(): Promise<{ harness: Harness; reque
 			usage: { ...response.usage, input: 600_000, totalTokens: 601_000 },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const target = harness.session.modelRuntime.getModel("gpt-sub", "gpt-500k");
 	if (!target) throw new Error("missing target fixture");
 	await harness.session.setModel(target);

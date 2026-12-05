@@ -40,7 +40,7 @@ function flattenMessage(details: Record<string, unknown>): AssistantMessage {
 describe("continuity notice payload metrics", () => {
 	beforeAll(() => initTheme("dark"));
 
-	it("renders the re-sent payload size for a flatten notice", () => {
+	it("renders the re-sent payload size and the collapsed directive count for a flatten notice", () => {
 		const text = noticeText({
 			kind: "flatten",
 			reason: "transcript_missing",
@@ -49,16 +49,6 @@ describe("continuity notice payload metrics", () => {
 		});
 
 		expect(text).toContain("209.3KB");
-	});
-
-	it("renders the collapsed directive count for a flatten notice", () => {
-		const text = noticeText({
-			kind: "flatten",
-			reason: "transcript_missing",
-			payloadBytes: 214_328,
-			collapsedDirectives: 4,
-		});
-
 		expect(text).toContain("4 duplicate ultrawork blocks collapsed");
 	});
 

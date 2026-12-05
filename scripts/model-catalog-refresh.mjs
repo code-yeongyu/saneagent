@@ -42,7 +42,7 @@ export function changedCatalog(porcelain) {
  * @param {string[]} providers
  * @returns {string}
  */
-export function refreshEntry(providers) {
+function refreshEntry(providers) {
 	const list = providers.length > 0 ? providers.map((id) => `\`${id}\``).join(", ") : "the catalog aggregate";
 	return `${REFRESH_ENTRY_PREFIX} and the providers' model listings (${list}).`;
 }
@@ -51,7 +51,7 @@ export function refreshEntry(providers) {
  * @param {{providers: string[], files: string[]}} change
  * @returns {string}
  */
-export function summaryMarkdown(change) {
+function summaryMarkdown(change) {
 	return [
 		"## Model catalog refresh",
 		"",

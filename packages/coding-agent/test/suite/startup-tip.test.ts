@@ -86,19 +86,6 @@ describe("resolveStartupTipLine", () => {
 		).toBeUndefined();
 	});
 
-	it("emits exactly two lines: the tip and the give-me-tips pointer below it", () => {
-		const resolved = resolveStartupTipLine({
-			tipsEnabled: true,
-			quietStartup: false,
-			history: {},
-			now: 1_000,
-			definitions,
-			keys: fakeKeys,
-		});
-
-		expect(resolved?.line.split("\n")).toHaveLength(2);
-	});
-
 	it("points at the give-me-tips skill on a second line under the tip", () => {
 		const resolved = resolveStartupTipLine({
 			tipsEnabled: true,

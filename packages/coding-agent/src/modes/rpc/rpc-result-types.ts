@@ -19,6 +19,23 @@ export interface RpcEvalCellSnapshot extends RpcEvalCell {
 	readonly runBudgetSeconds?: number;
 }
 
+/** One item of the session's live background set (`list_background`, the `background_set` event; senpi#7862). */
+export interface RpcBackgroundItem {
+	readonly kind: "eval_cell" | "bash_session";
+	/** The cell id (`eval_cells.*`) or the bash session id (`bash_N`). */
+	readonly id: string;
+	readonly description: string;
+	/** Epoch milliseconds; 0 when the producer did not say. */
+	readonly startedAtMs: number;
+}
+
+/** The whole set, as a full snapshot (never a delta). */
+export interface RpcBackgroundSet {
+	readonly items: readonly RpcBackgroundItem[];
+	/** Items past the per-source listing bound (32 per kind); a background stop still stops them. */
+	readonly omittedItems?: number;
+}
+
 /** Success payload of `edit_assistant_message`. `leafId` is the session leaf after the call. */
 export type EditAssistantMessageResult =
 	| { outcome: "edited"; entry: SessionMessageEntry; leafId: string; summaryEntryId?: string }

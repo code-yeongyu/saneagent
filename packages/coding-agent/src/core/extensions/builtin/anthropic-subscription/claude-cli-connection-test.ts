@@ -102,6 +102,8 @@ export async function runClaudeCliConnectionTest(input: ClaudeCliConnectionTestI
 				tools: [],
 				maxTurns: 1,
 				settingSources: [],
+				settings: { disableClaudeAiConnectors: true },
+				env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
 				persistSession: false,
 				permissionMode: "dontAsk",
 				pathToClaudeCodeExecutable: input.executable,
