@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -153,6 +162,43 @@ const importer = await createBunExtensionImporter({}, {}, { preparedCache: { dir
 assert.deepEqual((await importer.import(entry, { default: true }))(), ["helper", "second"]);
 `),
 		);
+	});
+
+	// senpi#3726: a warm host start re-hashed every extension source to find its prepared entry. A source whose stat
+	// identity is the one the entry recorded is served without hashing it; any edit still misses.
+	it("recognises an unchanged source by its stat identity on a warm start, without hashing it", () => {
+		// Given: an extension whose cache entry was written a minute after its last edit (past the racy window).
+		const root = fixture('export default () => "first";');
+		const entry = join(root, "extension.ts");
+		const cacheDir = join(root, "prepared-cache");
+		const later = `const realNow = Date.now;
+Date.now = () => realNow() + 60_000;
+const importer = await createBunExtensionImporter({}, {}, { preparedCache: { dir: ${JSON.stringify(cacheDir)}, release: "test" } });`;
+		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "first");`);
+		// No content digest matches the entries now, so only the stat identity can say the source is unchanged.
+		for (const name of readdirSync(cacheDir)) {
+			const path = join(cacheDir, name);
+			writeFileSync(
+				path,
+				JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), fingerprint: "0".repeat(64) }),
+			);
+		}
+
+		// When / Then: a warm start serves the entry without preparing the source again.
+		run(
+			root,
+			`Bun.Transpiler = class { constructor() { throw new Error("re-prepared an unchanged source"); } };
+${later}
+assert.equal((await importer.import(entry, { default: true }))(), "first");`,
+		);
+
+		// When: a same-size edit restores the old mtime.
+		const { mtime } = statSync(entry);
+		writeFileSync(entry, 'export default () => "other";');
+		utimesSync(entry, mtime, mtime);
+
+		// Then: the changed inode metadata misses the fast path and the new source loads.
+		run(root, `${later}\nassert.equal((await importer.import(entry, { default: true }))(), "other");`);
 	});
 
 	it("shares static and computed dynamic relative imports within a generation", () => {
