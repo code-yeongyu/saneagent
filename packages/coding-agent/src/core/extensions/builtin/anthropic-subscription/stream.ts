@@ -26,6 +26,7 @@ import { refusalError, sdkRefusalOf } from "./refusal.ts";
 import { getSdkBoundary, loadClaudeAgentSdk, type SdkQueryHandle } from "./sdk-boundary.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
 import { forgetBinding } from "./session-reattach.ts";
+import { closeSession } from "./session-registry.ts";
 import { anthropicSubscriptionDiagnostic } from "./provider-diagnostic.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
 import { residentSessionMessages } from "./session-stream.ts";
@@ -177,6 +178,11 @@ export function streamAnthropicSubscription(
 				);
 			const outputReserveTokens = options?.maxTokens;
 			if (options?.streamKind === "main" && !useResidentSession) {
+				// Settings are read per turn, so this is the first admission to see a reload or edit that turned
+				// the lane off: close the resident process it left now, not at the idle reaper (senpi#5580).
+				if (providerSettings.resumeMode === "off" && options.sessionId !== undefined) {
+					closeSession(options.sessionId, "resume_mode_off");
+				}
 				// The reason must reflect the ACTUAL cause: resume mode "off"
 				// disables the lane by setting, while any other mode simply has no
 				// resident session to reuse yet.
