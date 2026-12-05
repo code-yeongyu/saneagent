@@ -5,7 +5,7 @@ import { getModel, getModels, normalizeContext, stream, streamSimple } from "../
 import type { AssistantMessage, Model, SimpleStreamOptions, Tool, ToolResultMessage } from "../src/types.ts";
 import { getBuiltinModels } from "../src/providers/all.ts";
 import { clearForcedToolChoiceRefusals } from "../src/utils/tool-choice-fallback.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Generated-catalog models are picked by the compat and thinking-level metadata each case exercises,
 // not by id, so the daily catalog refresh can retire ids without breaking the suite (senpi#2584).
@@ -40,12 +40,19 @@ const openCodeGoReasoningModel = catalogModel(
 	(m) => m.reasoning && m.compat?.maxTokensField === "max_tokens",
 	"reasoning model on max_tokens",
 );
-const openCodeDeepSeekThinkingModel = catalogModel(
+// OpenCode's only deepseek-format row (Kimi K2.6) is deprecated, so the deepseek thinking wire format is
+// exercised on a current OpenCode completions model carrying that row's thinking metadata.
+const openCodeCompletionsModel = catalogModel(
 	"opencode",
 	"openai-completions",
-	(m) => m.compat?.thinkingFormat === "deepseek" && m.compat.supportsReasoningEffort === false,
-	"deepseek thinking format without reasoning effort (Kimi K2.6)",
+	(m) => m.reasoning && m.compat?.maxTokensField === "max_tokens",
+	"reasoning model on max_tokens",
 );
+const openCodeDeepSeekThinkingModel: Model<"openai-completions"> = {
+	...openCodeCompletionsModel,
+	thinkingLevelMap: { minimal: null, low: null, medium: null, xhigh: null, max: null },
+	compat: { ...openCodeCompletionsModel.compat, thinkingFormat: "deepseek", supportsReasoningEffort: false },
+};
 
 type MockChunk = null | {
 	id?: string;

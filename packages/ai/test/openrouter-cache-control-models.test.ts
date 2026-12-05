@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getBuiltinModels } from "../src/providers/all.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // The generator enables Anthropic-style cache_control only for these OpenRouter id prefixes; a
 // leading "~" (OpenRouter's "-latest" aliases) is ignored when matching.

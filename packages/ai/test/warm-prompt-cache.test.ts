@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { warmPromptCache } from "../src/api/warm-prompt-cache.ts";
 import type { Context, Model } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // A native Anthropic model on budget-based thinking, the shape these requests were written against;
 // picked by capability so a catalog refresh can retire ids (senpi#2584).

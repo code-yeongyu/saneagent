@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { completeSimple } from "../src/compat.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function createLongSystemPrompt(): string {
 	const nonce = `${Date.now()}-${Math.random()}`;

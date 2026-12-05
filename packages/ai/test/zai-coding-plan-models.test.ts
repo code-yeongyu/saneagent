@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { getBuiltinModels } from "../src/providers/all.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Models are picked by capability so the daily catalog refresh can retire ids (senpi#2584). Coding Plan
 // prices come from the regenerated z.ai catalog (packages/ai/scripts/generate-models.ts): a Coding Plan

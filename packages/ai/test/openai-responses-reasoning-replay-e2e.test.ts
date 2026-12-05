@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { complete, getEnvApiKey } from "../src/compat.ts";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const reasoningOpenAI = (exceptId?: string) =>
 	catalogModel("openai", "openai-responses", (m) => m.reasoning && m.id !== exceptId, "reasoning model");

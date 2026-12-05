@@ -9,7 +9,7 @@ import {
 	FIXTURE_NO_MAX_MODEL_ID,
 	installMaxEffortFixtureCatalog,
 } from "./fixture-model-catalog.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type ThinkingLevelMap = NonNullable<Model<Api>["thinkingLevelMap"]>;
 
