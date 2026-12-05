@@ -5,26 +5,15 @@
  * timer are injected.
  */
 
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { Type } from "typebox";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runScheduleCommand } from "../../../src/cli/schedule-command.ts";
-import { runDueJobs } from "../../../src/core/extensions/builtin/schedule/runner.ts";
 import { createScheduleExtension } from "../../../src/core/extensions/builtin/schedule/index.ts";
 import type { LiveTimerPort } from "../../../src/core/extensions/builtin/schedule/live-delivery.ts";
-import { SCHEDULE_PROMPT_TOOL } from "../../../src/core/extensions/builtin/schedule/tool.ts";
-import { emitSessionShutdownEvent } from "../../../src/core/extensions/runner.ts";
-import { claimOccurrence } from "../../../src/core/extensions/builtin/schedule/occurrences.ts";
-import { ownRunnerIdentity } from "../../../src/core/extensions/builtin/schedule/runner-lease.ts";
-import {
-	createScheduledJob,
-	listScheduledJobs,
-	scheduleDir,
-} from "../../../src/core/extensions/builtin/schedule/store.ts";
-import { createHarness, createTestUiContext, getMessageText, getUserTexts, type Harness } from "../harness.ts";
+import { createScheduledJob, scheduleDir } from "../../../src/core/extensions/builtin/schedule/store.ts";
+import { createHarness, createTestUiContext, type Harness } from "../harness.ts";
 
 const T0 = Date.parse("2026-10-23T08:00:00Z");
 const MARKER = "scheduled-check-4074";
@@ -54,32 +43,6 @@ const harnesses: Harness[] = [];
 afterEach(() => {
 	while (harnesses.length > 0) harnesses.pop()?.cleanup();
 });
-
-function waitTool(): { tool: AgentTool; release: () => void; started: Promise<void> } {
-	let release: () => void = () => {};
-	const released = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	let started: () => void = () => {};
-	const startedPromise = new Promise<void>((resolve) => {
-		started = resolve;
-	});
-	return {
-		release,
-		started: startedPromise,
-		tool: {
-			name: "wait",
-			label: "Wait",
-			description: "Wait for release",
-			parameters: Type.Object({}),
-			execute: async () => {
-				started();
-				await released;
-				return { content: [{ type: "text", text: "released" }], details: {} };
-			},
-		},
-	};
-}
 
 /** Stands in for the `pending/` watch: a test fires its change events itself, all at once. */
 class FakeWatch {
