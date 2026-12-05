@@ -18,8 +18,8 @@ import { isConfirmedAccountUsageLimit, usageLimitBlockMs } from "./usage-limit-b
 export const MAX_RATE_LIMIT_BLOCK_MS = 48 * 60 * 60 * 1_000;
 export const DEFAULT_RATE_LIMIT_BLOCK_MS = 60_000;
 /** Same-account retries per turn for a transient failure (overload, network, server error); it never rotates. */
-export const TRANSIENT_RETRIES_PER_TURN = 2;
-export const TRANSIENT_RETRY_DELAY_MS = 1_000;
+const TRANSIENT_RETRIES_PER_TURN = 2;
+const TRANSIENT_RETRY_DELAY_MS = 1_000;
 export const TURN_RETRY_SUPPRESSION_PREFIX = "senpi:no-turn-retry:";
 
 type RecordValue = Record<string, unknown>;
@@ -59,9 +59,10 @@ export type FailoverOptions<TEvent> = {
 	sessionKey?: string;
 	/**
 	 * False for a probe (the account connection test): its outcome is reported to the caller and never written as
-	 * account state, so it neither stores nor clears a block (senpi#4436).
+	 * account state, so it neither stores nor clears a block (senpi#4436). A promise is awaited only when a block
+	 * would be stored or cleared, so a check behind it never delays the first attempt.
 	 */
-	persistBlocks?: boolean;
+	persistBlocks?: boolean | Promise<boolean>;
 };
 
 type BlockFields = Pick<AccountSlot, "blockedUntil" | "blockReason" | "blockedAt" | "modelBlocks">;
@@ -512,7 +513,7 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 			const blocked = blockedAccount(account, classification, now(), attempt, baseBlockMs, error, options.model);
 			// With no session to hold it, a block is shared as before: dropping it would re-send every
 			// sessionless request to the spent account until its window resets.
-			const persists = options.persistBlocks !== false;
+			const persists = (await options.persistBlocks) !== false;
 			const shared = isSharedVerdict(classification, error) || options.sessionKey === undefined;
 			if (persists && !shared) rememberSessionBlock(options.sessionKey, blocked);
 			const superseded =
@@ -561,7 +562,7 @@ export async function* runFailover<TEvent>(options: FailoverOptions<TEvent>): As
 			if (visibleDeltaEmitted) throw classified;
 		}
 		if (completed) {
-			if (options.persistBlocks === false) return;
+			if ((await options.persistBlocks) === false) return;
 			forgetSessionBlock(options.sessionKey, account.name);
 			// Outside the attempt's try: clearing is best-effort hygiene after a finished turn, so a store
 			// failure is logged and the block stays for the next success; it never fails or replays the turn.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ToolRenderContext } from "../../src/core/extensions/types.ts";
 import type { GrepEngineMatch } from "../../src/core/tools/grep/engine.ts";
+import { formatGrepContent } from "../../src/core/tools/grep/format.ts";
 import type { GrepToolDetails } from "../../src/core/tools/grep.ts";
 import { grepRenderers } from "../../src/core/tools/renderers/grep.ts";
 import type { Theme, ThemeColor } from "../../src/modes/interactive/theme/theme.ts";
@@ -15,10 +16,10 @@ function scan(overrides: Partial<GrepToolDetails["scan"]> = {}): GrepToolDetails
 	return {
 		counts: { matches: 2, files: 2, exact: true },
 		filesSearched: 4,
+		filesTotal: 4,
+		resumeAfter: null,
 		limitReached: false,
 		perFileLimitReached: false,
-		skippedOversized: 0,
-		prefixSearched: 0,
 		skippedBinary: 0,
 		missingPaths: [],
 		warnings: [],
@@ -41,6 +42,10 @@ function details(overrides: Partial<GrepToolDetails> = {}): GrepToolDetails {
 		version: 1,
 		engine: "native",
 		status: "ok",
+		complete: true,
+		resume: null,
+		resumedAfter: null,
+		timeoutMs: 30000,
 		cwd: "/tmp/project",
 		paths: ["/tmp/project"],
 		matches,
@@ -162,6 +167,32 @@ describe("grep TUI renderer", () => {
 		expect(text.toLowerCase()).not.toContain("truncated");
 		expect(text).toContain("const needle = true;");
 		expect(text).not.toContain("[Truncated:");
+	});
+
+	it("leads an incomplete no-match search with INCOMPLETE, never a no-match headline (#7252)", () => {
+		const incomplete = details({
+			status: "partial",
+			complete: false,
+			resume: "logs/0398.jsonl",
+			matches: [],
+			fileMatches: [],
+			matchCount: 0,
+			fileCount: 0,
+			nextSkip: null,
+			fileLimitReached: false,
+			scan: scan({ timedOut: true, filesSearched: 398, filesTotal: 1533, resumeAfter: "logs/0398.jsonl" }),
+		});
+		const headline =
+			'INCOMPLETE (timed out after 30000 ms): searched 398 of 1533 candidate files; continue with resume: "logs/0398.jsonl".';
+		const [body, footer] = formatGrepContent(incomplete, { now: () => 5 });
+		expect(body.text.split("\n")[0]).toBe(headline);
+		expect(body.text).not.toContain("No matches");
+		expect(footer.text).toBe(
+			'[grep: matches=0 files=0 searched=398 elapsedMs=5 engine=native nextSkip=none complete=false total=1533 resume="logs/0398.jsonl"]',
+		);
+		const rendered = renderResult({ content: [{ type: "text", text: "" }], details: incomplete }, true);
+		expect(rendered.trim().split("\n")[0].trimEnd()).toBe(headline);
+		expect(rendered).not.toContain("No matches");
 	});
 
 	it("falls back to tool text when details are absent", () => {

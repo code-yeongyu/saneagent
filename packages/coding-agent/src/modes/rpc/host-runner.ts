@@ -19,33 +19,30 @@
  * ensured, handed off, drained or stopped by a host operator: `ensure`, `handoff` and `stop` against
  * one refuse with `unsupported_endpoint_kind` (exit 3) from disk alone, before any connection.
  */
-import { daemonEnvKeys, daemonEnvOverrides, writeDaemonEnvKeys } from "./host-daemon-env.ts";
-import { createHostDaemonPaths, type ShardKind, shardKey, shardSocketPathForKey } from "./host-daemon-paths.ts";
-import {
-	decideHostAction,
-	type HostDecisionPolicy,
-	HostEnsureRefusedError,
-	type HostProtocolInfo,
-} from "./host-decision.ts";
+import { daemonEnvOverrides } from "./host-daemon-env.ts";
+import { type ShardKind, shardKey, shardSocketPathForKey } from "./host-daemon-paths.ts";
+import type { HostDecisionPolicy } from "./host-decision.ts";
 import { endpointKindOfSocket } from "./host-endpoints.ts";
-import { type EnsuredHost, ensureHost } from "./host-ensure.ts";
+import { ensureOutcome, recordEnvScope } from "./host-ensure-outcome.ts";
 import { gcHostEndpoints } from "./host-gc.ts";
 import { type HandoffRefusal, handoffHost } from "./host-handoff.ts";
 import { type IdleHandoverTerms, idleHandoverOutcome } from "./host-handover-request.ts";
 import type { ResolvedHostLaunchSpec } from "./host-launch-spec.ts";
 import {
 	clientRuntimeBuildId,
-	decisionClient,
 	HOST_EXIT_OK,
 	HOST_EXIT_REFUSED,
+	HOST_PROBE_TIMEOUT_MS,
 	type HostOutcome,
 	identityPayload,
 	refusal,
 } from "./host-outcome.ts";
+import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
-import { readHostStatus, readSessionCounts } from "./host-status.ts";
+import { readHostStatus } from "./host-status.ts";
 import { readAllHostStatus } from "./host-status-all.ts";
-import { staleStopGeneration, stopHost } from "./host-stop.ts";
+import { identityRefusal, stopOutcome } from "./host-stop-outcome.ts";
+import { hostUnitPayload } from "./host-unit-placement.ts";
 import type { HostStopGeneration } from "./host-stop-generation.ts";
 
 export {
@@ -59,8 +56,6 @@ export {
 import { hostRequestKeyRoot } from "./host-request-key-root.ts";
 import { withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { Duplex } from "node:stream";
-
-const PROBE_TIMEOUT_MS = 10_000;
 
 /** Which daemon a request is about: the endpoint, and the agent directory holding its state. */
 export interface HostTarget {
@@ -86,7 +81,10 @@ export type HostRequest =
 			readonly action: "stop";
 			readonly target: HostTarget;
 			readonly drain: boolean;
+			readonly ifIdle?: boolean;
 			readonly force: boolean;
+			/** An owner's stop: no stall wait for the child (senpi#7811). */
+			readonly immediate?: boolean;
 			readonly expectedGeneration?: HostStopGeneration;
 			/** With `drain`: the generation to drain, by instance id (senpi#3653). */
 			readonly instanceId?: string;
@@ -161,70 +159,6 @@ async function runHostRequestInKeyRoot(
 	}
 }
 
-async function ensureOutcome(
-	target: HostTarget,
-	spec: ResolvedHostLaunchSpec,
-	policy: HostDecisionPolicy,
-	presenterBootstrap?: Duplex,
-	mcpPresenterEnforcement?: boolean,
-): Promise<HostOutcome> {
-	const before = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS);
-	if (policy === "fallback") {
-		// `fallback` is the caller saying it can live without a host. The decision is made HERE
-		// because an ensure always produces a host or fails: it has no fallback answer of its own.
-		const decision = decideHostAction(decisionClient(), before, "fallback");
-		if (decision.action === "fallback") {
-			return refusal("fallback", before, { reason: decision.reason, socket: target.socket });
-		}
-	}
-	let ensured: EnsuredHost;
-	try {
-		ensured = await ensureHost({
-			socket: target.socket,
-			presenterBootstrap,
-			mcpPresenterEnforcement,
-			agentDir: target.agentDir,
-			hostArgs: spec.hostArgs,
-			env: daemonEnvOverrides(process.env, spec.env),
-			policy: spec.policy,
-			upgrade: policy === "upgrade" ? "if-engine-differs" : "never",
-		});
-	} catch (error: unknown) {
-		if (!(error instanceof HostEnsureRefusedError)) throw error;
-		return refusal("refuse", before, {
-			reason: error.reason,
-			socket: target.socket,
-			...(error.detail !== undefined && { detail: error.detail }),
-			...(error.holder !== undefined && { holder: error.holder }),
-		});
-	}
-	const host = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS).finally(ensured.release);
-	// Only a spawn grants an environment; a reuse inherited whatever the client that started it did.
-	if (!ensured.reused) await recordEnvScope(target, spec);
-	return {
-		exitCode: HOST_EXIT_OK,
-		payload: {
-			action: ensureAction(ensured.reused, before, host),
-			...identityPayload(target.socket, ensured.pid, host),
-			clientRuntimeBuildId: await clientRuntimeBuildId(spec),
-			reused: ensured.reused,
-		},
-	};
-}
-
-/**
- * What an ensure DID. A handoff and a fresh start both report `reused: false`, so the instance id is
- * what tells them apart: a handoff replaced the process behind a socket somebody was already serving.
- */
-function ensureAction(
-	reused: boolean,
-	before: HostProtocolInfo | undefined,
-	after: HostProtocolInfo | undefined,
-): string {
-	if (reused) return "reuse";
-	return before !== undefined && before.instanceId !== after?.instanceId ? "handoff" : "start";
-}
-
 async function statusOutcome(target: HostTarget, includeWorkers: boolean): Promise<HostOutcome> {
 	const status = await readHostStatus({ socket: target.socket, agentDir: target.agentDir, includeWorkers });
 	return { exitCode: status.reachable ? HOST_EXIT_OK : HOST_EXIT_REFUSED, payload: { ...status } };
@@ -243,55 +177,14 @@ function shardPathOutcome(kind: ShardKind, owner: string, root: string): HostOut
 	return { exitCode: HOST_EXIT_OK, payload: { kind, key, socket: shardSocketPathForKey(root, kind, key) } };
 }
 
-/**
- * A hard stop ends every session the daemon holds, including the ones other clients are attached to,
- * so it is gated on the host's own count and refuses with those counts rather than a bare "busy".
- * A DRAIN ends no work - the host stops accepting and leaves when it is empty - so it is never gated.
- */
-async function stopOutcome(request: Extract<HostRequest, { action: "stop" }>): Promise<HostOutcome> {
-	const { target, drain, force, instanceId, waitMs } = request;
-	if (request.expectedGeneration !== undefined) {
-		const stale = await staleStopGeneration(target.socket, target.agentDir, request.expectedGeneration);
-		if (stale !== undefined) return refusal("refuse", undefined, { reason: stale.reason, socket: target.socket });
-	}
-	const host = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS);
-	const sessions = await readSessionCounts(target.socket, true);
-	const occupied = sessions.foreign_attached + sessions.foreign_retained > 0;
-	if (!drain && !force && occupied) {
-		return refusal("refuse", host, { reason: "sessions_live", socket: target.socket, sessions });
-	}
-	const result = await stopHost({
-		socket: target.socket,
-		agentDir: target.agentDir,
-		drain,
-		force,
-		...(request.expectedGeneration !== undefined && { expectedGeneration: request.expectedGeneration }),
-		...(instanceId !== undefined && { instanceId }),
-		...(waitMs !== undefined && { waitMs }),
-	});
-	if (result.action === "refuse") {
-		return refusal("refuse", host, { reason: result.reason, socket: target.socket, sessions });
-	}
-	return {
-		exitCode: HOST_EXIT_OK,
-		payload: {
-			action: result.action,
-			socket: target.socket,
-			pid: result.pid,
-			...("instanceId" in result && result.instanceId !== undefined && { instanceId: result.instanceId }),
-			...("exited" in result && result.exited !== undefined && { exited: result.exited }),
-			sessions,
-		},
-	};
-}
-
 async function handoffOutcome(
 	request: Extract<HostRequest, { action: "handoff" }>,
 	presenterBootstrap?: Duplex,
 	mcpPresenterEnforcement?: boolean,
 ): Promise<HostOutcome> {
 	const { target, spec } = request;
-	const before = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS);
+	const before = await probeOrIdentityRefusal(() => probeProtocolInfo(target.socket, HOST_PROBE_TIMEOUT_MS));
+	if (isIdentityRefusal(before)) return identityRefusal(target, before);
 	const result = await handoffHost({
 		socket: target.socket,
 		presenterBootstrap,
@@ -311,12 +204,13 @@ async function handoffOutcome(
 		});
 	}
 	await recordEnvScope(target, spec);
-	const host = await probeProtocolInfo(target.socket, PROBE_TIMEOUT_MS);
+	const host = await probeProtocolInfo(target.socket, HOST_PROBE_TIMEOUT_MS);
 	return {
 		exitCode: HOST_EXIT_OK,
 		payload: {
 			action: "handoff",
 			...identityPayload(target.socket, result.pid, host),
+			...(await hostUnitPayload(result.pid, host?.instanceId)),
 			clientRuntimeBuildId: await clientRuntimeBuildId(spec),
 			reused: false,
 		},
@@ -329,11 +223,6 @@ async function handoffOutcome(
  */
 function upgradeRefusal(reason: HandoffRefusal): string {
 	return reason === "handoff_unsupported" ? "upgrade_unsupported" : reason;
-}
-
-async function recordEnvScope(target: HostTarget, spec: ResolvedHostLaunchSpec): Promise<void> {
-	const paths = createHostDaemonPaths({ socket: target.socket, agentDir: target.agentDir });
-	await writeDaemonEnvKeys(paths, daemonEnvKeys(process.env, spec.env));
 }
 
 function assertNever(value: never): never {

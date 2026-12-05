@@ -286,7 +286,7 @@ describe("RPC fast-mode commands and model/tier events", () => {
 		let now = 1_800_000_000_000;
 		vi.spyOn(Date, "now").mockImplementation(() => now++);
 		const fromGetState = (await rpc.send({ type: "get_state" })).data;
-		const fromBuilder = buildRpcSessionState(rpc.harness.session);
+		const fromBuilder = await buildRpcSessionState(rpc.harness.session);
 
 		// then: compare all state fields, excluding only per-delivery lifecycle metadata
 		expect(fromBuilder.fastMode).toBe(true);

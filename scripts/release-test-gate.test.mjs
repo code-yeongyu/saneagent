@@ -1,19 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-	awaitCiEvidence,
-	CATALOG_MANIFEST,
-	catalogChangedSinceHead,
-	changedCatalogPaths,
-	discardTimestampOnlyCatalogChange,
-	isTimestampOnlyManifestChange,
-	planCiEvidence,
-} from "./release-test-gate.mjs";
+import { replacedBeforeStart } from "./release-ci-evidence.mjs";
+import { awaitCiEvidence, planCiEvidence } from "./release-test-gate.mjs";
 
 const CHECK_NAME = "Check and test";
 
@@ -192,6 +181,20 @@ describe("awaitCiEvidence (senpi#2943)", () => {
 		assert.deepEqual(calls.merges, []);
 	});
 
+	// senpi#7914: a newer push replaced the commit's own push run before it started; the checkpoint run then proves the
+	// same commit, and its green "Check and test" is the same evidence. A replaced run is never counted as green.
+	it("waits past a replaced push run and releases on the checkpoint run's green Check and test", () => {
+		const replaced = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		const { deps } = world({
+			timeline: [
+				{ sha: "c1", at: 0, until: 90_000, runs: replaced },
+				{ sha: "c1", at: 90_000, runs: [...replaced, checkRun("c1", "completed", "success")] },
+			],
+		});
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns: replaced }).action, "superseded");
+		assert.equal(awaitCiEvidence({ timeoutMs: 600_000, pollMs: 30_000 }, deps), "c1");
+	});
+
 	it("fails with a clear message instead of running the suite serially when no evidence arrives in time", () => {
 		const { deps } = world({ runs: { c1: [] } });
 		assert.throws(
@@ -201,128 +204,17 @@ describe("awaitCiEvidence (senpi#2943)", () => {
 	});
 });
 
-const manifest = (generatedAt, hash) =>
-	`${JSON.stringify({ schemaVersion: 6, generatedAt, structureHash: "s", files: { "nvidia.json": hash } })}\n`;
-
-describe("isTimestampOnlyManifestChange (senpi#2943)", () => {
-	it("is true when only generatedAt moved", () => {
-		assert.equal(isTimestampOnlyManifestChange(manifest("2026-10-01T00:00:00Z", "h1"), manifest("2026-10-08T00:00:00Z", "h1")), true);
+// senpi#7910: a newer main push replaces a main run still waiting in the queue; it ends cancelled with no job, so no
+// "Check and test" check run ever reports for that commit.
+describe("a main run replaced before it started", () => {
+	it("is superseded, so the release follows main instead of waiting for a check run that never comes", () => {
+		const checkRuns = replacedBeforeStart("c1", [{ status: "completed", conclusion: "cancelled" }]);
+		assert.equal(planCiEvidence({ sha: "c1", checkRuns }).action, "superseded");
 	});
 
-	it("is false when a file hash changed", () => {
-		assert.equal(isTimestampOnlyManifestChange(manifest("2026-10-01T00:00:00Z", "h1"), manifest("2026-10-08T00:00:00Z", "h2")), false);
-	});
-});
-
-describe("catalogChangedSinceHead (senpi#2645)", () => {
-	const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "pipe" });
-	function repoWithCatalog() {
-		const root = mkdtempSync(join(tmpdir(), "senpi-release-gate-"));
-		git(root, "init", "-q");
-		git(root, "config", "user.email", "gate@example.invalid");
-		git(root, "config", "user.name", "gate");
-		mkdirSync(join(root, "packages/ai/src/providers/data"), { recursive: true });
-		writeFileSync(join(root, "packages/ai/src/models.generated.ts"), "export const MODELS = {};\n");
-		writeFileSync(join(root, "packages/ai/src/providers/data/nvidia.json"), '{"a":1}\n');
-		writeFileSync(join(root, CATALOG_MANIFEST), manifest("2026-10-01T00:00:00.000Z", "h1"));
-		writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n");
-		git(root, "add", "-A");
-		git(root, "commit", "-q", "-m", "base");
-		return root;
-	}
-
-	it("is false when the regeneration left every catalog file as HEAD has it", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n\n## [1.0.0]\n");
-			assert.equal(catalogChangedSinceHead(root), false);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("is true when the regeneration rewrote a provider's catalog data", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, "packages/ai/src/providers/data/nvidia.json"), '{"b":2}\n');
-			assert.equal(catalogChangedSinceHead(root), true);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("is true when the regeneration added a new provider's catalog file", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, "packages/ai/src/providers/data/newprovider.json"), '{"c":3}\n');
-			assert.equal(catalogChangedSinceHead(root), true);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("treats a regeneration that only re-stamped the manifest as unchanged, and restores HEAD's manifest", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, CATALOG_MANIFEST), manifest("2026-10-08T09:00:00.000Z", "h1"));
-			assert.equal(discardTimestampOnlyCatalogChange(root), true);
-			assert.equal(catalogChangedSinceHead(root), false);
-			assert.equal(readFileSync(join(root, CATALOG_MANIFEST), "utf8"), manifest("2026-10-01T00:00:00.000Z", "h1"));
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("keeps a manifest change that came with real catalog drift", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, "packages/ai/src/providers/data/nvidia.json"), '{"b":2}\n');
-			writeFileSync(join(root, CATALOG_MANIFEST), manifest("2026-10-08T09:00:00.000Z", "h2"));
-			assert.equal(discardTimestampOnlyCatalogChange(root), false);
-			assert.equal(catalogChangedSinceHead(root), true);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	it("keeps a manifest-only change that is more than the stamp", () => {
-		const root = repoWithCatalog();
-		try {
-			writeFileSync(join(root, CATALOG_MANIFEST), manifest("2026-10-08T09:00:00.000Z", "h9"));
-			assert.equal(discardTimestampOnlyCatalogChange(root), false);
-			assert.equal(catalogChangedSinceHead(root), true);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
-	});
-});
-
-// senpi#6645 review (32e83a5610, finding 4): changedCatalogPaths reads `git status --porcelain -z`, so a path git
-// would quote (spaces, special characters) and both sides of a rename come back as real paths for `git add -A --`.
-describe("changedCatalogPaths (senpi#6645)", () => {
-	it("returns paths with spaces unquoted, and a staged rename by its destination, all stageable", () => {
-		const dir = mkdtempSync(join(tmpdir(), "catalog-paths-"));
-		const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
-		try {
-			git("init", "-q", "-b", "main");
-			const data = join(dir, "packages/ai/src/providers/data");
-			mkdirSync(data, { recursive: true });
-			writeFileSync(join(data, "old name.json"), "{\"provider\":\"renamed\",\"models\":[1,2,3]}\n");
-			writeFileSync(join(data, "kept.json"), "{\"provider\":\"kept\"}\n");
-			git("add", "-A");
-			git("-c", "user.name=t", "-c", "user.email=t@e", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
-			git("mv", "packages/ai/src/providers/data/old name.json", "packages/ai/src/providers/data/new name.json");
-			writeFileSync(join(data, "kept.json"), "{\"changed\":true}\n");
-			writeFileSync(join(data, "brand new.json"), "[]\n");
-			assert.deepEqual([...changedCatalogPaths(dir)].sort(), [
-				"packages/ai/src/providers/data/brand new.json",
-				"packages/ai/src/providers/data/kept.json",
-				"packages/ai/src/providers/data/new name.json",
-			]);
-			git("add", "-A", "--", ...changedCatalogPaths(dir));
-			assert.match(git("diff", "--cached", "--name-status"), /^R\d*\tpackages\/ai\/src\/providers\/data\/old name\.json\tpackages\/ai\/src\/providers\/data\/new name\.json$/m);
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
+	it("still waits while the run is queued, and never turns a missing or failed run into superseded", () => {
+		for (const runs of [[{ status: "queued", conclusion: null }], [{ status: "completed", conclusion: "failure" }], [], undefined]) {
+			assert.equal(planCiEvidence({ sha: "c1", checkRuns: replacedBeforeStart("c1", runs) }).action, "wait", JSON.stringify(runs));
 		}
 	});
 });

@@ -6,7 +6,7 @@
  * string is below (committer date in its own zone, see wezterm-version/build.rs);
  * that build and later ones deliver the APC. No stable release has it yet.
  */
-export const MIN_WEZTERM_WINDOWS_IMAGES_VERSION = "20250208-160106";
+const MIN_WEZTERM_WINDOWS_IMAGES_VERSION = "20250208-160106";
 
 export const WEZTERM_WINDOWS_IMAGES_HINT = "update WezTerm to a nightly build to show images inline";
 

@@ -64,7 +64,7 @@ export default function btwExtension(pi: ExtensionAPI) {
 				return;
 			}
 
-			const snapshot = buildSessionContext(ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId());
+			const snapshot = buildSessionContext(await ctx.sessionManager.getEntries(), ctx.sessionManager.getLeafId());
 			const history = convertToLlm(filterContextExcludedMessages(snapshot.messages));
 			const systemPrompt = ctx.getSystemPrompt();
 			const systemPromptStablePrefix = ctx.getSystemPromptStablePrefix?.();

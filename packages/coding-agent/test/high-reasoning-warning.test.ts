@@ -101,11 +101,6 @@ describe("high-reasoning-warning", () => {
 			expect(shouldWarnHighReasoning(mkModel(id), "max")).toBe(true);
 		});
 
-		it("does NOT warn for claude-fable-5 at xhigh or max (reported bug)", () => {
-			expect(shouldWarnHighReasoning(mkModel("claude-fable-5", "anthropic"), "xhigh")).toBe(false);
-			expect(shouldWarnHighReasoning(mkModel("claude-fable-5", "anthropic"), "max")).toBe(false);
-		});
-
 		it.each(NON_SOL_MODEL_IDS)("does NOT warn for non-sol model %s at xhigh", (id) => {
 			expect(shouldWarnHighReasoning(mkModel(id), "xhigh")).toBe(false);
 			expect(shouldWarnHighReasoning(mkModel(id), "max")).toBe(false);

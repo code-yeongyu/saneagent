@@ -1,3 +1,61 @@
+## 2026-11-19 - A session stop clears the goal (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: answers `session_stop` by cancelling the armed continuation (before its first await, so one falling due meanwhile cannot resume work), then clearing the goal (not pausing it) and its accounting, and reporting it as a `goal` item.
+- `packages/coding-agent/src/core/extensions/builtin/goal/prompt.ts`: both continuation prompt variants tell the model to finish the step and call `stop_session` when the user asked to stop after it.
+
+### Why
+
+After "then stop" the goal kept continuing ("continues in 53m") and came back after a restart.
+
+### Why an extension could not handle it
+
+The goal builtin owns the goal store and its continuation timers.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerGoalCommand` in `goal/index.ts`; the stop guidance lines in `goal/prompt.ts`.
+
+## 2026-11-25 - A restarted goal waits out its provider backoff (senpi#7449)
+
+### What changed
+
+- `index.ts`: on `session_start` with reason `startup` or `resume`, an active goal whose newest run ended on a provider error (`stopReason: "error"`) re-arms its provider-retry wait instead of queueing a continuation during start. Held engine turns (senpi#3853) and `reload` keep their existing paths, and a goal whose newest answer ended cleanly still continues at once.
+- `session-start-continuation.ts`: `readTrailingProviderFailure()` returns that failed answer and the number of runs in a row that ended on a provider error (the retry attempt the backoff had reached), back to the last user message.
+- `monitor-continuation.ts`: `resumeProviderRetryAfterRestart()` arms the `providerRetry` timer with that attempt count and the limit-wait flag, so the wake goes through the normal `providerRecovery` admission and a limit refusal still spends no continuation budget (senpi#4085).
+- `provider-retry.ts`: `restartProviderRetryDelayMs()` measures the backoff the failed run had earned from the failed answer's timestamp (a limit refusal never under `limitWaitFloorMs`), waits the 1 s wake margin when it already ran out, and adds a stable per-session offset under 15 s (FNV-1a over the session id). `providerRetryDelayMs` itself adds no jitter.
+
+### Why
+
+- A session with an active goal whose turn ended on a 429 was waiting on its provider-retry timer when the host stopped. The next host start queued the goal continuation during `session_start`, so the session asked the provider again at once, and every such session on the host did so together.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: the `else` branch at the end of the `session_start` handler in `index.ts`; one new public method on `MonitorAwareGoalContinuation`; one new reader and one new delay helper.
+
+## 2026-11-19 - A continued session keeps its goal streak (senpi#7020)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: the load-time suppression of a goal ending on `GOAL_CONTINUATION_CAP` trailing continuations skips a `session_start` with `continued`.
+
+### Why
+
+- A long-running goal that a host restart interrupted stayed parked until a person wrote, although nothing about it was cold.
+
+### Why an extension could not handle it
+
+- This is the builtin goal extension's own session-start policy.
+
+### Expected merge conflict zones
+
+- LOW: one condition in the `session_start` handler.
+
 ## 2026-11-18 - The audit-free continuation prompt follows the Astra family (senpi#6975)
 
 ### What changed

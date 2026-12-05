@@ -146,7 +146,7 @@ it("C1.1 replacement roots: a branched session and a new session replace the roo
 	const before = lane.freeze();
 	const [, , secondId] = fileIds(file);
 
-	const forkFile = String(manager.createBranchedSession(String(secondId)));
+	const forkFile = String(await manager.createBranchedSession(String(secondId)));
 	await manager.persistHeaderNow();
 	lane.applyTranscript(manager.drainTranscript());
 	const branched = lane.freeze();

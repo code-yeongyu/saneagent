@@ -1,3 +1,147 @@
+## 2026-12-04 - A signed-out OAuth registration does not pass the auth check (senpi#6884)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `checkProviderAuth` answers `undefined` for a stored OAuth credential that `isSignedOutRegistration` reports, before the provider's own `check` or the no-`check` default, so `checkAuth`, `getAvailable` and `getAllAvailable` drop the provider.
+
+### Why
+
+- A ChatGPT sign-out keeps the registration with every token cleared and `signedOut: true`. `chatgpt-subscription` has no `check`, so the default answered "configured" for it, and its models stayed available after sign-out and across restarts, although the request path already refuses that entry.
+
+### Why an extension could not handle it
+
+- Provider auth checks run inside `Models`; an extension cannot change how a builtin provider's stored credential is judged.
+
+### Expected merge conflict zones
+
+- LOW: the `credential?.type === "oauth"` branch of `checkProviderAuth` and the `./auth/pool/slots.ts` import list in `models.ts`.
+
+## 2026-12-01 - ProviderRequestOptions.sessionGrants (senpi#7944)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `ProviderRequestOptions.sessionGrants?: readonly string[]`, the originating session's policy (`open_session.persona.grants`; absent is unrestricted), so a subprocess-backed provider that loads instruction files, skills or prompt text of its own can load none the grants omit.
+
+### Why
+
+- The Claude subscription lane launches Claude Code, which reads CLAUDE.md files, skills, agents and plugins from its setting sources; a session whose policy withholds them must not get them through the provider.
+
+### Why an extension could not handle it
+
+- The stream options are the only per-request channel from the session to a provider, and their type is owned here.
+
+### Expected merge conflict zones
+
+- LOW: `ProviderRequestOptions` after `affinitySessionId`.
+
+## 2026-11-22 - An out-of-credit refusal is worded as out of credit (senpi#5518)
+
+### What changed
+
+- `packages/ai/src/utils/provider-failure-description.ts`: `describeProviderFailureForUser` describes credit-balance, `insufficient_quota`, and credits-required refusals for both account and model scopes. It tells users to add credit or choose another configured provider.
+
+### Why
+
+- An empty credit balance does not reset. A refusal naming a model can be scoped to that model, so formatting only account-scoped refusals left model-scoped errors unexplained.
+
+### Why an extension could not handle it
+
+- The user-facing failure wording is produced inside pi-ai.
+
+### Expected merge conflict zones
+
+- LOW: the usage-limit wording in `describeProviderFailureForUser`.
+
+## 2026-11-22 - AiUsage carries a summarized-reasoning marker (senpi#3399)
+
+### What changed
+
+- `packages/ai/src/types.ts`: `AiUsage` gains optional `reasoningSummarized?: true` — the billed `output` includes reasoning the provider delivered only as a summary. Stamped only by adapters that know the request's reasoning-display mode.
+
+### Why
+
+- Gives `reasonedBeforeFirstDelta` (senpi#3393, senpi#3399) a contract-based signal so a streamed summary no longer short-circuits the generation window to the first summary chunk.
+
+### Why an extension could not handle it
+
+- The marker travels on the provider-neutral usage object the adapters build; extensions never see the request's display mode.
+
+### Expected merge conflict zones
+
+- LOW: directly below `reasoning` in `AiUsage`.
+
+## 2026-11-24 - Models.logout honours expectedLoginId (senpi#7406)
+
+### What changed
+
+- `packages/ai/src/models.ts`: `logout` routes the slot and whole-entry removals through the login comparison and rethrows `stale_login` unwrapped instead of as an `auth` store failure.
+
+### Why
+
+- Callers must tell "the sign-in changed, nothing happened" apart from a storage failure.
+
+### Why an extension could not handle it
+
+- `Models.logout` is the core removal path every surface uses.
+
+### Expected merge conflict zones
+
+- LOW: the `logout` body in `models.ts`.
+
+## 2026-11-22 - Document structured status in retry decisions (senpi#3251)
+
+### What changed
+
+- `packages/ai/src/provider-diagnostic.ts`: the contract now states that a structured 408 makes an otherwise non-terminal failure eligible for same-model retry. The SDK guide documents the same behavior.
+
+### Why
+
+- The diagnostic preserves the status used by the existing retry policy; it no longer serves only as descriptive metadata.
+
+### Why an extension could not handle it
+
+- The contract belongs with the shared `ProviderDiagnostic` type in `packages/ai/src/provider-diagnostic.ts`.
+
+### Expected merge conflict zones
+
+- LOW: the type documentation in `packages/ai/src/provider-diagnostic.ts`.
+
+## 2026-11-22 - Carry a local sign-in requirement on assistant errors (senpi#5722)
+
+### What changed
+
+- `packages/ai/src/types.ts` accepts a `sign_in_required` error cause containing local account labels.
+
+### Why
+
+- Clients need to distinguish a required sign-in from a provider rejecting a request.
+
+### Why an extension could not handle it
+
+- The assistant message contract is shared across providers and the agent.
+
+### Expected merge conflict zones
+
+- LOW: the optional `AssistantMessage.errorCause` union.
+
+## 2026-11-17 - Root export of the OAuth refresh (custody CK18, senpi#5865)
+
+### What changed
+
+- `packages/ai/src/index.ts`: exports `refreshOAuthCredential` and `OAuthRefreshRequest` from `auth/oauth-refresh.ts`.
+
+### Why
+
+`AuthStorage.refreshOAuthCredential` in the coding-agent package delegates to it, so a refresh started there and one started by request-time resolution take the same per-account refresh lock (#5837).
+
+### Why an extension could not handle it
+
+The package root's export list is the public contract; an extension cannot add exports to it.
+
+### Expected merge conflict zones
+
+- LOW: the `auth/` export block in `index.ts`.
+
 ## 2026-11-18 - GPT-6.2 ids in the map-less effort inference (senpi#6948, senpi#6942)
 
 ### What changed

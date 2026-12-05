@@ -107,7 +107,7 @@ pi.registerVirtualModel<{ phase: "plan" | "build" }>({
 - State follows the session tree, so forks and `/tree` navigation see the state of their branch. It survives compaction.
 - `direct` requests have no state, and senpi ignores state they return.
 
-The transcript already records the selection and every dispatched model, and `ctx.sessionManager.getBranch()` exposes both.
+The transcript already records the selection and every dispatched model, and `await ctx.sessionManager.getBranch()` exposes both.
 
 Routers can call other models through `ctx.modelRegistry`, for example `ctx.modelRegistry.classify()` with a classifier model from `ctx.modelRegistry.findOfType("classifier", provider, id)`. The call adds latency before the first token of the turn.
 

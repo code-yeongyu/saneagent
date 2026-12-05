@@ -309,7 +309,7 @@ describe("senpi#6921: show_html_page on a hand, seen from the brain session", ()
 
 		selection.release(SESSION_ID);
 		expect(listeners.size).toBe(0);
-		selection.restore(SESSION_ID, session);
+		await selection.restore(SESSION_ID, session);
 		const { messages } = await run(session.agent.toolHost, dirs.cwd, pages(dirs, "after", 1));
 
 		expect(messages.map((message) => pageDetails(message.details).imagesInlined)).toEqual([true]);

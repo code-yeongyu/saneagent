@@ -37,11 +37,7 @@ export type {
 } from "./terminal-manifest-model.ts";
 // The data model is re-exported so every importer keeps this module as the manifest's single
 // entry point; nothing outside had to learn the model module's path.
-export {
-	DURABLE_MONITOR_EXPIRY_MS,
-	TERMINAL_MANIFEST_CHECKPOINT_DEBOUNCE_MS,
-	TERMINAL_MANIFEST_VERSION,
-} from "./terminal-manifest-model.ts";
+export { DURABLE_MONITOR_EXPIRY_MS } from "./terminal-manifest-model.ts";
 
 export function createTerminalManifestStore(session: TerminalManifestSession): SidecarStore<TerminalManifest> {
 	return createSidecarStore({
