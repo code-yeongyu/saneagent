@@ -196,6 +196,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 					runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
 					hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
 					executeTool: runtime.executeTool,
+					executeToolFor: runtime.executeTool.forInvocation,
 					listTools: () => pi.getAllTools(),
 					complete,
 					settings: runtime.settings,
@@ -236,6 +237,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		activeContext = undefined;
 		await manager.dispose();
 	};
+	const startupExecuteTool = createExecuteTool(pi);
 	pi.registerTool(
 		withStartRecovery(
 			recovery,
@@ -246,7 +248,8 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 				foregroundWindowSeconds: resolveForegroundWindowSeconds(defaultCodemodeSettings),
 				runBudgetSeconds: resolveRunBudgetSeconds(defaultCodemodeSettings),
 				hardLimitSeconds: resolveHardLimitSeconds(defaultCodemodeSettings),
-				executeTool: createExecuteTool(pi),
+				executeTool: startupExecuteTool,
+				executeToolFor: startupExecuteTool.forInvocation,
 				listTools: () => pi.getAllTools(),
 				complete,
 				settings: defaultCodemodeSettings,

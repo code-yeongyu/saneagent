@@ -5319,7 +5319,25 @@
         }
        },
        "isError": false,
-       "timestamp": "<ts:message.timestamp:11>"
+       "timestamp": "<ts:message.timestamp:11>",
+       "nestedCalls": {
+        "calls": [
+         {
+          "id": "<id:10>",
+          "name": "bash",
+          "status": "ok",
+          "slowestHandlers": 5,
+          "arguments": {
+           "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+           "run_in_background": true
+          },
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>"
+         }
+        ],
+        "complete": true
+       }
       }
      },
      {
@@ -5383,7 +5401,25 @@
         }
        },
        "isError": false,
-       "timestamp": "<ts:message.timestamp:12>"
+       "timestamp": "<ts:message.timestamp:12>",
+       "nestedCalls": {
+        "calls": [
+         {
+          "id": "<id:10>",
+          "name": "bash",
+          "status": "ok",
+          "slowestHandlers": 5,
+          "arguments": {
+           "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+           "run_in_background": true
+          },
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>"
+         }
+        ],
+        "complete": true
+       }
       }
      },
      {
@@ -5452,7 +5488,25 @@
          }
         },
         "isError": false,
-        "timestamp": "<ts:message.timestamp:13>"
+        "timestamp": "<ts:message.timestamp:13>",
+        "nestedCalls": {
+         "calls": [
+          {
+           "id": "<id:10>",
+           "name": "bash",
+           "status": "ok",
+           "slowestHandlers": 5,
+           "arguments": {
+            "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+            "run_in_background": true
+           },
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
+          }
+         ],
+         "complete": true
+        }
        }
       }
      },
@@ -5561,7 +5615,25 @@
          }
         },
         "isError": false,
-        "timestamp": "<ts:toolResults.timestamp:1>"
+        "timestamp": "<ts:toolResults.timestamp:1>",
+        "nestedCalls": {
+         "calls": [
+          {
+           "id": "<id:10>",
+           "name": "bash",
+           "status": "ok",
+           "slowestHandlers": 5,
+           "arguments": {
+            "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+            "run_in_background": true
+           },
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
+          }
+         ],
+         "complete": true
+        }
        }
       ]
      },
@@ -6013,7 +6085,25 @@
          }
         },
         "isError": false,
-        "timestamp": "<ts:messages.timestamp:5>"
+        "timestamp": "<ts:messages.timestamp:5>",
+        "nestedCalls": {
+         "calls": [
+          {
+           "id": "<id:10>",
+           "name": "bash",
+           "status": "ok",
+           "slowestHandlers": 5,
+           "arguments": {
+            "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+            "run_in_background": true
+           },
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>"
+          }
+         ],
+         "complete": true
+        }
        },
        {
         "role": "assistant",
@@ -7398,13 +7488,31 @@
        }
       },
       "isError": false,
-      "timestamp": "<ts:message.timestamp:3>"
+      "timestamp": "<ts:message.timestamp:3>",
+      "nestedCalls": {
+       "calls": [
+        {
+         "id": "<id:15>",
+         "name": "bash",
+         "status": "ok",
+         "slowestHandlers": 5,
+         "arguments": {
+          "command": "curl -s \"$EQ_BARRIER_ORIGIN/__barrier/wake-1\" && echo X6_WAKE_TAIL",
+          "run_in_background": true
+         },
+         "preflightMs": "<measured>",
+         "executeMs": "<measured>",
+         "afterMs": "<measured>"
+        }
+       ],
+       "complete": true
+      }
      },
      "runtimeItemKey": "blk:<uuid:3>:0"
     },
     {
      "type": "message",
-     "id": "<id:15>",
+     "id": "<id:16>",
      "parentId": "<id:14>",
      "timestamp": "<ts:entries.timestamp:13>",
      "message": {
@@ -7492,8 +7600,8 @@
        "deadlineStop": false
       }
      },
-     "id": "<id:16>",
-     "parentId": "<id:15>",
+     "id": "<id:17>",
+     "parentId": "<id:16>",
      "timestamp": "<ts:entries.timestamp:14>"
     },
     {
@@ -7515,8 +7623,8 @@
       "state": "passive",
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:17>",
-     "parentId": "<id:16>",
+     "id": "<id:18>",
+     "parentId": "<id:17>",
      "timestamp": "<ts:entries.timestamp:15>"
     },
     {
@@ -7559,8 +7667,8 @@
        "deadlineStop": false
       }
      },
-     "id": "<id:18>",
-     "parentId": "<id:17>",
+     "id": "<id:19>",
+     "parentId": "<id:18>",
      "timestamp": "<ts:entries.timestamp:16>"
     },
     {
@@ -7573,8 +7681,8 @@
       "state": "open",
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:19>",
-     "parentId": "<id:18>",
+     "id": "<id:20>",
+     "parentId": "<id:19>",
      "timestamp": "<ts:entries.timestamp:17>"
     },
     {
@@ -7617,8 +7725,8 @@
        "deadlineStop": false
       }
      },
-     "id": "<id:20>",
-     "parentId": "<id:19>",
+     "id": "<id:21>",
+     "parentId": "<id:20>",
      "timestamp": "<ts:entries.timestamp:18>"
     },
     {
@@ -7632,8 +7740,8 @@
       "ticketId": "<uuid:8>",
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:21>",
-     "parentId": "<id:20>",
+     "id": "<id:22>",
+     "parentId": "<id:21>",
      "timestamp": "<ts:entries.timestamp:19>"
     },
     {
@@ -7655,8 +7763,8 @@
       },
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:22>",
-     "parentId": "<id:21>",
+     "id": "<id:23>",
+     "parentId": "<id:22>",
      "timestamp": "<ts:entries.timestamp:20>"
     },
     {
@@ -7665,8 +7773,8 @@
      "data": {
       "customType": "senpi-terminal:notification"
      },
-     "id": "<id:23>",
-     "parentId": "<id:22>",
+     "id": "<id:24>",
+     "parentId": "<id:23>",
      "timestamp": "<ts:entries.timestamp:21>"
     },
     {
@@ -7699,8 +7807,8 @@
       "runActive": true,
       "interrupted": false
      },
-     "id": "<id:24>",
-     "parentId": "<id:23>",
+     "id": "<id:25>",
+     "parentId": "<id:24>",
      "timestamp": "<ts:entries.timestamp:22>"
     },
     {
@@ -7711,8 +7819,8 @@
      "details": {
       "ticketId": "<uuid:8>"
      },
-     "id": "<id:25>",
-     "parentId": "<id:24>",
+     "id": "<id:26>",
+     "parentId": "<id:25>",
      "timestamp": "<ts:entries.timestamp:23>"
     },
     {
@@ -7733,17 +7841,17 @@
        "deliverAs": "steer"
       },
       "runId": "<uuid:9>",
-      "transcriptEntryId": "<id:25>",
+      "transcriptEntryId": "<id:26>",
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:26>",
-     "parentId": "<id:25>",
+     "id": "<id:27>",
+     "parentId": "<id:26>",
      "timestamp": "<ts:entries.timestamp:24>"
     },
     {
      "type": "message",
-     "id": "<id:27>",
-     "parentId": "<id:26>",
+     "id": "<id:28>",
+     "parentId": "<id:27>",
      "timestamp": "<ts:entries.timestamp:25>",
      "message": {
       "role": "assistant",
@@ -7789,10 +7897,10 @@
      "data": {
       "count": 0,
       "sessionId": "<uuid:1>",
-      "turnKey": "1:<id:27>"
+      "turnKey": "1:<id:28>"
      },
-     "id": "<id:28>",
-     "parentId": "<id:27>",
+     "id": "<id:29>",
+     "parentId": "<id:28>",
      "timestamp": "<ts:entries.timestamp:26>"
     },
     {
@@ -7813,11 +7921,11 @@
        "deliverAs": "steer"
       },
       "runId": "<uuid:9>",
-      "transcriptEntryId": "<id:25>",
+      "transcriptEntryId": "<id:26>",
       "sessionId": "<uuid:1>"
      },
-     "id": "<id:29>",
-     "parentId": "<id:28>",
+     "id": "<id:30>",
+     "parentId": "<id:29>",
      "timestamp": "<ts:entries.timestamp:27>"
     },
     {
@@ -7860,8 +7968,8 @@
        "deadlineStop": false
       }
      },
-     "id": "<id:30>",
-     "parentId": "<id:29>",
+     "id": "<id:31>",
+     "parentId": "<id:30>",
      "timestamp": "<ts:entries.timestamp:28>"
     }
    ]
