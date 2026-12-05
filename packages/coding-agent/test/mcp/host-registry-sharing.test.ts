@@ -111,14 +111,17 @@ describe("in-process host MCP sharing", () => {
 		const { a, b, ac, fixture } = await pair();
 		const aInput = vi.fn(async () => "from A");
 		const bInput = vi.fn(async () => "from B");
+		const submit = async (_title: string, choices: string[]) =>
+			["Continue", "Enter value", "Submit"].find((choice) => choices.includes(choice));
+		const bSelect = vi.fn(submit);
 		a.setMcpElicitationUiProvider(() => ({
 			input: aInput,
-			select: async () => undefined,
+			select: submit,
 			confirm: async () => true,
 		}));
 		b.setMcpElicitationUiProvider(() => ({
 			input: bInput,
-			select: async () => undefined,
+			select: bSelect,
 			confirm: async () => true,
 		}));
 		expect(await ac.client.callTool({ name: "elicit" })).toMatchObject({
@@ -126,6 +129,7 @@ describe("in-process host MCP sharing", () => {
 		});
 		expect(aInput).toHaveBeenCalledTimes(1);
 		expect(bInput).not.toHaveBeenCalled();
+		expect(bSelect).not.toHaveBeenCalled();
 		expect(fixture.connects).toBe(1);
 	});
 

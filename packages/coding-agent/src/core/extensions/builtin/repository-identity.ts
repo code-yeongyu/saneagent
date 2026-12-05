@@ -20,7 +20,7 @@ export function createRepositoryIdentityExtension(run?: GitRunner) {
 			if (ctx.sessionManager.getSessionFile() === undefined) return;
 			const identity = await readRepositoryIdentity(ctx.cwd, run);
 			if (current !== generation || identity === undefined) return;
-			if (sameRepositoryIdentity(latestRecordedIdentity(ctx.sessionManager), identity)) return;
+			if (sameRepositoryIdentity(await latestRecordedIdentity(ctx.sessionManager), identity)) return;
 			pi.appendEntry(REPOSITORY_IDENTITY_ENTRY_TYPE, identity, { startupBookkeeping: true });
 		});
 
@@ -30,9 +30,9 @@ export function createRepositoryIdentityExtension(run?: GitRunner) {
 	};
 }
 
-function latestRecordedIdentity(sessionManager: ReadonlySessionManager): RepositoryIdentity | undefined {
+async function latestRecordedIdentity(sessionManager: ReadonlySessionManager): Promise<RepositoryIdentity | undefined> {
 	let recorded: RepositoryIdentity | undefined;
-	for (const entry of sessionManager.getEntries()) {
+	for await (const entry of sessionManager.entries()) {
 		if (entry.type === "custom" && entry.customType === REPOSITORY_IDENTITY_ENTRY_TYPE) {
 			recorded = parseRepositoryIdentity(entry.data) ?? recorded;
 		}

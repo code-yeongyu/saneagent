@@ -45,10 +45,10 @@ async function runOneMessage(options: HarnessOptions): Promise<Harness> {
 	return harness;
 }
 
-function customEntries(harness: Harness, customType: string): unknown[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === customType);
+async function customEntries(harness: Harness, customType: string): Promise<unknown[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === customType,
+	);
 }
 
 describe("senpi#4150 the per-message engine turn cap is off by default", () => {
@@ -75,9 +75,9 @@ describe("senpi#4150 the per-message engine turn cap is off by default", () => {
 		harness = await runOneMessage({});
 
 		// then every continuation ran and nothing paused
-		expect(customEntries(harness, "engine-turn-start")).toHaveLength(AUTO_TURN_ATTEMPTS);
-		expect(customEntries(harness, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([]);
-		expect(customEntries(harness, "engine-paused")).toEqual([]);
+		expect(await customEntries(harness, "engine-turn-start")).toHaveLength(AUTO_TURN_ATTEMPTS);
+		expect(await customEntries(harness, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([]);
+		expect(await customEntries(harness, "engine-paused")).toEqual([]);
 	});
 
 	it("still pauses at an explicitly configured maxPerUserInput of 150", async () => {
@@ -86,8 +86,8 @@ describe("senpi#4150 the per-message engine turn cap is off by default", () => {
 		harness = await runOneMessage({ settings: { engineTurns: { maxPerUserInput: 150 } } });
 
 		// then the engine stopped after 150 of its own turns and recorded why
-		expect(customEntries(harness, "engine-turn-start")).toHaveLength(150);
-		expect(customEntries(harness, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([
+		expect(await customEntries(harness, "engine-turn-start")).toHaveLength(150);
+		expect(await customEntries(harness, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([
 			expect.objectContaining({ data: expect.objectContaining({ reason: "per-user-input", sinceUserInput: 150 }) }),
 		]);
 	});

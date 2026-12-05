@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ModelUsabilityBudgetError } from "../../src/core/extensions/builtin/compaction/model-usability-budget.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
-function seed(harness: Harness, tokens: number): void {
+async function seed(harness: Harness, tokens: number): Promise<void> {
 	const model = harness.getModel();
 	const timestamp = Date.now();
 	harness.sessionManager.appendMessage({
@@ -27,7 +27,7 @@ function seed(harness: Harness, tokens: number): void {
 		},
 		timestamp: timestamp + 1,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("model usability review regressions", () => {
@@ -44,7 +44,7 @@ describe("model usability review regressions", () => {
 			],
 		});
 		harnesses.push(harness);
-		seed(harness, 275_000);
+		await seed(harness, 275_000);
 		const target = harness.getModel("target");
 		if (!target) throw new Error("missing downswitch target fixture");
 		await harness.session.setModel(target);
@@ -59,7 +59,7 @@ describe("model usability review regressions", () => {
 			],
 		});
 		harnesses.push(harness);
-		seed(harness, 95_000);
+		await seed(harness, 95_000);
 		const target = harness.getModel("target");
 		if (!target) throw new Error("missing equal-window target fixture");
 		await harness.session.setModel(target);
@@ -85,7 +85,7 @@ describe("model usability review regressions", () => {
 			],
 		});
 		harnesses.push(harness);
-		seed(harness, 20_000);
+		await seed(harness, 20_000);
 		const current = harness.getModel("current");
 		const target = harness.getModel("target");
 		if (!current || !target) throw new Error("missing favorite-cycle model fixture");

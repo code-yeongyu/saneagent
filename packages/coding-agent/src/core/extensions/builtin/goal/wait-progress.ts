@@ -53,7 +53,7 @@ function formatSourceCount(source: string, count: number): string {
 	}
 }
 
-export function channelsOnDuty(channelCounts: ResumptionChannelCounts): string {
+function channelsOnDuty(channelCounts: ResumptionChannelCounts): string {
 	const liveSources = Object.entries(channelCounts)
 		.filter(([, count]) => count > 0)
 		.sort(([left], [right]) => sourceSortIndex(left) - sourceSortIndex(right) || left.localeCompare(right));

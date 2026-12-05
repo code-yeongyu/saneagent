@@ -31,6 +31,9 @@ async function fixture() {
 		executeTool: async () => {
 			throw new Error("Unexpected nested tool execution");
 		},
+		reportToolResult: async () => {
+			throw new Error("Unexpected reported tool result");
+		},
 	};
 	const ref = goalStoreRef(ctx.sessionManager, ctx.cwd);
 	const goal = await createGoal(ref, "Finish the work");
@@ -82,8 +85,8 @@ describe("senpi#3026 stale goal recovery notices", () => {
 				...f.ctx,
 				sessionManager: {
 					...f.ctx.sessionManager,
-					getBranch: () =>
-						Array.from({ length: 8 }, (_, index) => ({
+					getBranch: async () =>
+						await Array.from({ length: 8 }, (_, index) => ({
 							type: "custom_message" as const,
 							id: `continuation-${index}`,
 							parentId: null,
