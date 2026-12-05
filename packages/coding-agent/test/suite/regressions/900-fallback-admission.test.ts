@@ -42,7 +42,7 @@ it.each(["user", "custom"])("preserves %s fallback before engagement below one c
 		...assistant,
 		usage: { ...assistant.usage, input: 19_900, output: 100, totalTokens: 20_000 },
 	});
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	const response: FauxResponseFactory = async (context, _options, _state, model) => {
 		if (lastUser(context) === "trigger fallback") {
 			return model.id === "faux-1"

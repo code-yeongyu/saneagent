@@ -99,7 +99,7 @@ describe("retry fallback engine", () => {
 			content: [{ type: "text", text: "long context ".repeat(8_000) }],
 			timestamp: Date.now() - 1,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("", { stopReason: "error", errorMessage: "unauthorized" })]);
 
 		await harness.session.prompt("recover");
@@ -330,7 +330,7 @@ describe("retry fallback engine", () => {
 		harnesses.push(harness);
 		harness.setResponses([fauxAssistantMessage("seed")]);
 		await harness.session.prompt("seed fallback compaction state");
-		const firstEntry = harness.sessionManager.getEntries()[0];
+		const firstEntry = (await harness.sessionManager.getEntries())[0];
 		if (!firstEntry) throw new Error("Expected a persisted seed entry");
 		let markPrimaryStarted = () => {};
 		const primaryStarted = new Promise<void>((resolve) => {
@@ -370,7 +370,9 @@ describe("retry fallback engine", () => {
 		if (!oldApply) throw new Error("Expected fallback retry to attempt the stale apply");
 		await expect(oldApply).resolves.toEqual({ applied: false, reason: "stale" });
 		expect(signal.aborted).toBe(true);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 	});
 
 	it.each([
@@ -443,7 +445,7 @@ describe("retry fallback engine", () => {
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				},
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				async (_context, _options, _state, model) => {
 					if (model.id === "faux-1") {
@@ -554,7 +556,7 @@ describe("retry fallback engine", () => {
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			},
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		const fallbackStarted = createDeferred();
 		const releaseFallback = createDeferred();

@@ -50,7 +50,6 @@ export const sectionSeed = <T extends JsonValue>(section: SystemSection<T>, valu
 	key: section.key,
 	value,
 });
-export const removeSection = (key: string): SectionSeed => ({ key, remove: true });
 
 // ---------------------------------------------------------------------------
 // The managed entry (§12.3)
@@ -71,7 +70,7 @@ export type SystemEntry = Entry & { kind: "pi.system"; model: [] | [Stored<Syste
 type SectionState = { value: JsonValue; rendered: string };
 export type Canonical = Map<string, SectionState>; // insertion order is canonical order
 
-export async function foldCanonical(
+async function foldCanonical(
 	reads: Pick<CoreTx, "scanEntries">,
 	conversationId: Id,
 ): Promise<{ canonical: Canonical; newestManaged: Id | null; newestBaseline: Id | null }> {
