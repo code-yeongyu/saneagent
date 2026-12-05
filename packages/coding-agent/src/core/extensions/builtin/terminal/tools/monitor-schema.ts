@@ -1,8 +1,8 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 
-export const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
-export const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
+const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
+const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
 
 /**
  * One flat object schema, no top-level union: several provider payload paths
@@ -26,7 +26,7 @@ export const monitorSchema = Type.Object({
 		Type.String({
 			minLength: 1,
 			description:
-				'Create, rpc branch: "children" (sessions this one spawned, including ones spawned later), "all" (every session on every host and terminal of this user) or one session id, path or st_ task id.',
+				'Create, rpc branch: "children" (sessions this one spawned, including ones spawned later), "all" (every session on every host and terminal of this user) or one session id, path or st_ task id; a session on another device is <device>/<session> (e.g. "laptop/abc123").',
 		}),
 	),
 	events: Type.Optional(

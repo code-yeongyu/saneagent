@@ -16,7 +16,7 @@ const kernelToolErrorSchema = Type.Object({
 });
 
 /** Per-call execution scope for the nested host calls the invoked closure makes (#1731). */
-export const kernelToolInvokeScopeSchema = Type.Object({
+const kernelToolInvokeScopeSchema = Type.Object({
 	tools: Type.Optional(
 		Type.Object({
 			allow: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),

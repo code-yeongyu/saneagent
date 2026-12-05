@@ -37,11 +37,7 @@ export type {
 } from "./terminal-manifest-model.ts";
 // The data model is re-exported so every importer keeps this module as the manifest's single
 // entry point; nothing outside had to learn the model module's path.
-export {
-	DURABLE_MONITOR_EXPIRY_MS,
-	TERMINAL_MANIFEST_CHECKPOINT_DEBOUNCE_MS,
-	TERMINAL_MANIFEST_VERSION,
-} from "./terminal-manifest-model.ts";
+export { DURABLE_MONITOR_EXPIRY_MS } from "./terminal-manifest-model.ts";
 
 export function createTerminalManifestStore(session: TerminalManifestSession): SidecarStore<TerminalManifest> {
 	return createSidecarStore({
@@ -214,6 +210,22 @@ export class TerminalManifestWriter {
 		}
 		this.#absorbPending();
 		for (const [monitorId, entry] of this.#entries) this.#entries.set(monitorId, { ...entry, suspended: true });
+		await this.#persist();
+	}
+
+	/**
+	 * A graceful close (oh-my-openagent#14313): the session ended on request, so its monitors and background jobs stop
+	 * for good. Nothing is left to re-run on a reopen, and the manifest file goes away with the last entry.
+	 */
+	async recordClosed(): Promise<void> {
+		if (this.#timer !== undefined) {
+			clearTimeout(this.#timer);
+			this.#timer = undefined;
+		}
+		this.#pending.clear();
+		this.#pendingRpc.clear();
+		this.#entries.clear();
+		this.#backgrounds.clear();
 		await this.#persist();
 	}
 

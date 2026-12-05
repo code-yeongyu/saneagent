@@ -41,7 +41,9 @@ function createDefaultProfileHarness(options: {
 				enabled: true,
 				maxRetries: 3,
 				baseDelayMs: options.baseDelayMs ?? 1,
-				...(options.withChain === false ? {} : { fallbackChains: { [primary]: [fallback] } }),
+				...(options.withChain === false
+					? {}
+					: { fallbackRevertPolicy: "cooldown-expiry", fallbackChains: { [primary]: [fallback] } }),
 			},
 		},
 	});

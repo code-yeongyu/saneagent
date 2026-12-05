@@ -6,7 +6,7 @@ const MIB = 1024 * 1024;
 export const SPILL_LINES = 160;
 export const SPILL_LINE_BYTES = 65_535;
 export const ALLOCATION_BYTES = 150 * MIB;
-export const DATASET_SIZE = 20_000;
+const DATASET_SIZE = 20_000;
 
 function quoted(value: string): string {
 	return JSON.stringify(value);

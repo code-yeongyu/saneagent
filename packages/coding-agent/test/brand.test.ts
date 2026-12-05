@@ -157,6 +157,7 @@ describe("config module brand integration", () => {
 		expect(config.CONFIG_FLAT_LAYOUT).toBe(false);
 		expect(config.DISPLAY_VERSION).toBe(config.VERSION);
 		expect(config.ENV_AGENT_DIR).toBe("SENPI_CODING_AGENT_DIR");
+		expect(config.agentDirLabel()).toBe("~/.senpi/agent");
 	});
 
 	test("branded install renames the product", async () => {
@@ -213,6 +214,23 @@ describe("envValue", () => {
 			"SENPI_CODING_AGENT_DIR",
 			"PI_CODING_AGENT_DIR",
 		]);
+	});
+});
+
+describe("brand extensions (oh-my-openagent#14465)", () => {
+	test("keeps the absolute paths and drops anything else", () => {
+		vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		const profile = parseBrandProfile(
+			JSON.stringify({ name: "omo", extensions: ["/opt/omo/plugin", "relative/plugin", 7, "/bad\u0000path"] }),
+		);
+		expect(profile?.extensions).toEqual(["/opt/omo/plugin"]);
+	});
+
+	test("is absent when the profile names none", () => {
+		expect(parseBrandProfile(JSON.stringify({ name: "omo" }))?.extensions).toBeUndefined();
+		expect(
+			parseBrandProfile(JSON.stringify({ name: "omo", extensions: "/opt/omo/plugin" }))?.extensions,
+		).toBeUndefined();
 	});
 });
 

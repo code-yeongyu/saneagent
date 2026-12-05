@@ -63,8 +63,8 @@ export function requiresDeterministicCompactionFallback(
 	return usage.tokens >= usage.contextWindow - reserveTokens;
 }
 
-export function recentCheckpoint(ctx: ExtensionContext): checkpointState.AgentCheckpoint | null {
-	const checkpoint = checkpointState.getLatestCheckpoint(ctx);
+export async function recentCheckpoint(ctx: ExtensionContext): Promise<checkpointState.AgentCheckpoint | null> {
+	const checkpoint = await checkpointState.getLatestCheckpoint(ctx);
 	if (!checkpoint?.timestamp) return null;
 	return Date.now() - checkpoint.timestamp <= 60_000 ? checkpoint : null;
 }
@@ -123,19 +123,19 @@ export function linkAbortSignal(source: AbortSignal | undefined, target: AbortCo
 	return () => source.removeEventListener("abort", abort);
 }
 
-export function createBlockingRemoteCompactionEvent(
+export async function createBlockingRemoteCompactionEvent(
 	ctx: ExtensionContext,
 	snapshot: SpeculativeCompactionSnapshot,
 	customInstructions: string,
 	signal: AbortSignal,
-): SessionBeforeCompactEvent {
+): Promise<SessionBeforeCompactEvent> {
 	return {
 		type: "session_before_compact",
 		reason: "extension",
 		willRetry: false,
 		requestId: randomUUID(),
 		preparation: snapshot.preparation,
-		branchEntries: ctx.sessionManager.getBranch(),
+		branchEntries: await ctx.sessionManager.getBranch(),
 		customInstructions,
 		signal,
 	};

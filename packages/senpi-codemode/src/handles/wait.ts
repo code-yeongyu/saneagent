@@ -19,7 +19,7 @@ export interface WaitBackend {
 export type WaitAnyResult = { readonly index: number; readonly ref: HandleRef; readonly value: unknown };
 
 /** A handle's own failure, raised by `wait(..., {mode: "all"})` and `control.wait()`; `code` is in the text. */
-export class HandleOutcomeError extends Error {
+class HandleOutcomeError extends Error {
 	readonly name = "HandleOutcomeError";
 	readonly code: string;
 	readonly ref: HandleRef;
@@ -33,7 +33,7 @@ export class HandleOutcomeError extends Error {
 	}
 }
 
-export class WaitAllRejectedError extends Error {
+class WaitAllRejectedError extends Error {
 	readonly name = "WaitAllRejectedError";
 	readonly code = "eval_wait_all_rejected";
 	readonly outcomes: readonly HandleOutcome[];
