@@ -166,6 +166,7 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		pi.events?.emit(WAKE_SOURCE_STATE_EVENT, state);
 	};
 	const recovery = new StartRecovery(async (event, ctx) => await startSession(event, ctx));
+	let latestEvalExecute: ReturnType<typeof createEvalTool>["execute"] | undefined;
 	const registerEvalForRuntime = (
 		runtime: SessionRuntime,
 		modelId: string | undefined,
@@ -185,43 +186,40 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		const preludes = promptKernelPreludes(pi);
 		const evalOnlyTools = evalOnlyToolNames(pi);
 		promptDocsKey = evalDescriptionKey(preludes, evalOnlyTools);
-		pi.registerTool(
-			withStartRecovery(
-				recovery,
-				createEvalTool({
-					enabledLanguages: runtime.enabledLanguages,
-					kernelManager: manager,
-					cellTimeoutSeconds: runtime.settings.cellTimeoutSeconds,
-					foregroundWindowSeconds: resolveForegroundWindowSeconds(runtime.settings),
-					runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
-					hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
-					executeTool: runtime.executeTool,
-					executeToolFor: runtime.executeTool.forInvocation,
-					listTools: () => pi.getAllTools(),
-					complete,
-					settings: runtime.settings,
-					artifactsDir: runtime.artifactsDir,
-					...(runtime.pythonEnvironments === undefined ? {} : { pythonEnvironments: runtime.pythonEnvironments }),
-					jsEnvironments: runtime.jsEnvironments,
-					cellManager,
-					handles,
-					writtenFiles: runtime.writtenFiles,
-					executionTracker: manager,
-					onCellSettled,
-					renderers,
-					monitor,
-					spawns: runtime.spawns,
-					spawnDefaultAgent: runtime.settings.taskTools.task,
-					hostLine: hostLine(),
-					runtimes: runtime.runtimes,
-					kernelPreludes: () => activeKernelPreludes(pi),
-					promptKernelPreludes: preludes,
-					evalOnlyTools,
-					...(bunSkillPath === undefined ? {} : { bunSkillPath }),
-					...(modelId === undefined ? {} : { modelId }),
-				}),
-			),
-		);
+		const evalTool = createEvalTool({
+			enabledLanguages: runtime.enabledLanguages,
+			kernelManager: manager,
+			cellTimeoutSeconds: runtime.settings.cellTimeoutSeconds,
+			foregroundWindowSeconds: resolveForegroundWindowSeconds(runtime.settings),
+			runBudgetSeconds: resolveRunBudgetSeconds(runtime.settings),
+			hardLimitSeconds: resolveHardLimitSeconds(runtime.settings),
+			executeTool: runtime.executeTool,
+			executeToolFor: runtime.executeTool.forInvocation,
+			listTools: () => pi.getAllTools(),
+			complete,
+			settings: runtime.settings,
+			artifactsDir: runtime.artifactsDir,
+			...(runtime.pythonEnvironments === undefined ? {} : { pythonEnvironments: runtime.pythonEnvironments }),
+			jsEnvironments: runtime.jsEnvironments,
+			cellManager,
+			handles,
+			writtenFiles: runtime.writtenFiles,
+			executionTracker: manager,
+			onCellSettled,
+			renderers,
+			monitor,
+			spawns: runtime.spawns,
+			spawnDefaultAgent: runtime.settings.taskTools.task,
+			hostLine: hostLine(),
+			runtimes: runtime.runtimes,
+			kernelPreludes: () => activeKernelPreludes(pi),
+			promptKernelPreludes: preludes,
+			evalOnlyTools,
+			...(bunSkillPath === undefined ? {} : { bunSkillPath }),
+			...(modelId === undefined ? {} : { modelId }),
+		});
+		latestEvalExecute = evalTool.execute;
+		pi.registerTool(withStartRecovery(recovery, evalTool, () => latestEvalExecute ?? evalTool.execute));
 	};
 	const dropRuntime = async (): Promise<void> => {
 		const cells = activeCells;

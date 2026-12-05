@@ -78,6 +78,16 @@ describe("AgentSession failed reload preserves extension lifecycle and codemode 
 			});
 			expect(pyAfter.content[0]?.type === "text" ? pyAfter.content[0].text : "").toContain("42");
 		}
+
+		await harness.session.dispose();
+		expect(lifecycleEvents.at(-1)).toBe("shutdown:quit");
+		await expect(
+			harness.session.executeTool("eval", {
+				language: "js",
+				code: "40 + 2",
+				summary: "after dispose",
+			}),
+		).rejects.toThrow(/disposed|stale/iu);
 	});
 
 	it("emits paired session_start(reload) even on headless reload without bindExtensions", async () => {

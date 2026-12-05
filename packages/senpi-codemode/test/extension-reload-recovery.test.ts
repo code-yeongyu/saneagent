@@ -12,7 +12,15 @@ interface RegisteredHandler {
 class FakePi implements CodemodeExtensionAPI {
 	readonly handlers: RegisteredHandler[] = [];
 	readonly activeTools = new Set<string>(["eval"]);
+	readonly emittedEvents: Array<{ readonly channel: string; readonly data: unknown }> = [];
 	registeredTool: Parameters<CodemodeExtensionAPI["registerTool"]>[0] | undefined;
+
+	readonly events = {
+		emit: (channel: string, data: unknown): void => {
+			this.emittedEvents.push({ channel, data });
+		},
+		on: (): (() => void) => () => {},
+	};
 
 	registerTool(tool: Parameters<CodemodeExtensionAPI["registerTool"]>[0]): void {
 		this.activeTools.add(tool.name);
@@ -56,6 +64,7 @@ function makeManager(): CodemodeSessionManager & { readonly isDisposed: () => bo
 	const kernel = new FakeKernel([
 		{ type: "result", cellId: "c1", ok: true, valueRepr: "42", durationMs: 1 },
 		{ type: "result", cellId: "c2", ok: true, valueRepr: "42", durationMs: 1 },
+		{ type: "result", cellId: "c2b", ok: true, valueRepr: "42", durationMs: 1 },
 		{ type: "result", cellId: "c3", ok: true, valueRepr: "42", durationMs: 1 },
 	]);
 	return {
@@ -107,10 +116,12 @@ describe("codemode reload shutdown recovery (K6, #7546)", () => {
 		);
 		expect(before?.content[0]?.type === "text" ? before.content[0].text : "").toContain("42");
 
+		const staleTool = pi.registeredTool;
 		await emit(pi, "session_shutdown", { type: "session_shutdown", reason: "reload" }, ctx);
 		expect(created[0]?.isDisposed()).toBe(true);
 
-		const after = await pi.registeredTool?.execute(
+		const eventsBeforeRecovery = pi.emittedEvents.length;
+		const after = await staleTool?.execute(
 			"c2",
 			{ language: "js", code: "40 + 2", summary: "after incomplete reload" },
 			undefined,
@@ -119,9 +130,40 @@ describe("codemode reload shutdown recovery (K6, #7546)", () => {
 		);
 		expect(after?.content[0]?.type === "text" ? after.content[0].text : "").toContain("42");
 		expect(created).toHaveLength(2);
+		expect(
+			pi.emittedEvents
+				.slice(eventsBeforeRecovery)
+				.some((entry) => entry.channel === "senpi-codemode:execution"),
+		).toBe(true);
+
+		const listAfterRecovery = await pi.registeredTool?.execute(
+			"list-after-recovery",
+			{ action: "list" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(listAfterRecovery?.content[0]?.type === "text" ? listAfterRecovery.content[0].text : "").toContain("c2");
+
+		const secondViaStaleTool = await staleTool?.execute(
+			"c2b",
+			{ language: "js", code: "40 + 2", summary: "second call through stale ref" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(secondViaStaleTool?.content[0]?.type === "text" ? secondViaStaleTool.content[0].text : "").toContain("42");
+		const listAfterSecond = await pi.registeredTool?.execute(
+			"list-after-second",
+			{ action: "list" },
+			undefined,
+			undefined,
+			ctx,
+		);
+		expect(listAfterSecond?.content[0]?.type === "text" ? listAfterSecond.content[0].text : "").toContain("c2b");
 
 		await emit(pi, "session_shutdown", { type: "session_shutdown", reason: "reload" }, ctx);
-		const afterReset = await pi.registeredTool?.execute(
+		const afterReset = await staleTool?.execute(
 			"c3",
 			{ language: "js", code: "40 + 2", reset: true, summary: "reset after incomplete reload" },
 			undefined,

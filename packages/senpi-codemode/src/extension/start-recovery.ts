@@ -60,10 +60,12 @@ export class StartRecovery {
 	wrapExecute<Args extends unknown[], Result>(
 		execute: (...args: Args) => Promise<Result>,
 		contextOf: (args: Args) => ExtensionContext,
+		resolveLatest?: () => (...args: Args) => Promise<Result>,
 	): (...args: Args) => Promise<Result> {
 		return async (...args) => {
+			const invoke = () => (resolveLatest ? resolveLatest() : execute)(...args);
 			try {
-				return await execute(...args);
+				return await invoke();
 			} catch (error) {
 				if (!(error instanceof CodemodeSessionDisposedError || error instanceof CodemodeSessionNotStartedError)) {
 					throw error;
@@ -72,7 +74,7 @@ export class StartRecovery {
 				const recreation = this.#recreation ?? this.#beginRecreation(contextOf(args));
 				if (recreation === undefined) throw error;
 				await recreation;
-				return await execute(...args);
+				return await invoke();
 			}
 		};
 	}
@@ -110,8 +112,9 @@ export class StartRecovery {
 export function withStartRecovery<Tool extends ReturnType<typeof createEvalTool>>(
 	recovery: StartRecovery,
 	tool: Tool,
+	resolveLatestExecute?: () => Tool["execute"],
 ): Tool {
-	return { ...tool, execute: recovery.wrapExecute(tool.execute, (args) => args[4]) };
+	return { ...tool, execute: recovery.wrapExecute(tool.execute, (args) => args[4], resolveLatestExecute) };
 }
 
 export function isReloadShutdownEvent(event: unknown): boolean {
