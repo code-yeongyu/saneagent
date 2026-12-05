@@ -63,10 +63,14 @@ describe("the live row of a cell the workspace scan holds (senpi#7535)", () => {
 	});
 	it("does not repaint a final row: a cell detached while first in line keeps those details in its detach answer", () => {
 		vi.useFakeTimers();
+		holdCellWait(CELL, "workspace");
 		const finalRow = vi.fn();
-		renderRow(finalRow, [], false);
+		const component = renderRow(finalRow, [], false);
 		vi.advanceTimersByTime(1_000);
 		expect(finalRow).not.toHaveBeenCalled();
+		const rendered = component.render(200).map(stripAnsi).join("\n");
+		expect(rendered).toContain(KERNEL);
+		expect(rendered).not.toContain(SCAN);
 	});
 	it("stops repainting a held row once its result becomes final", () => {
 		vi.useFakeTimers();

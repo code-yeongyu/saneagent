@@ -113,20 +113,24 @@ export function renderEvalResult(
 			{
 				kind: "dynamic",
 				render: (width) =>
-					renderDetailedLines(withHeldWait(details, heldCellWait(context.toolCallId)), result, {
-						environment: {
-							expanded,
-							theme,
-							spinnerFrame: context.spinnerFrame,
-							width,
-							meta: details.meta,
-							now: renderNow(context),
-							repaint: context.invalidate,
+					renderDetailedLines(
+						options.isPartial ? withHeldWait(details, heldCellWait(context.toolCallId)) : details,
+						result,
+						{
+							environment: {
+								expanded,
+								theme,
+								spinnerFrame: context.spinnerFrame,
+								width,
+								meta: details.meta,
+								now: renderNow(context),
+								repaint: context.invalidate,
+							},
+							args: context.args,
+							showImageFallback: context.showImages && imageProtocol === null,
+							isFinal: !options.isPartial,
 						},
-						args: context.args,
-						showImageFallback: context.showImages && imageProtocol === null,
-						isFinal: !options.isPartial,
-					}),
+					),
 			},
 		];
 		const calls = toolCallRows(details);
