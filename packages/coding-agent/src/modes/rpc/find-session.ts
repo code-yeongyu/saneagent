@@ -25,6 +25,7 @@ import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 const FIND_SESSION_FILE_LIMIT = 20_000;
 /** A session header is the file's first line; it carries the id and the folder and nothing else is read. */
 const HEADER_READ_BYTES = 64 * 1024;
+const HEADER_FIRST_READ_BYTES = 4 * 1024;
 const READERS = 16;
 
 export class FindSessionTooManyError extends Error {
@@ -62,10 +63,20 @@ export interface HostedSession {
 	readonly cwd?: string | undefined;
 }
 
+/** The descriptor calls a header read makes. */
+export interface HeaderFile {
+	read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
+	close(): Promise<void>;
+}
+
+/** Opens a session file for its header read; tests pass one that records the size of each read (senpi#6553). */
+export type OpenSessionFile = (path: string) => Promise<HeaderFile>;
+
 export interface FindSessionOptions {
 	readonly agentDir: string;
 	readonly durableSessionId: string;
 	readonly hosted: readonly HostedSession[];
+	readonly openFile?: OpenSessionFile;
 }
 
 interface Candidate {
@@ -77,18 +88,24 @@ interface Candidate {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 /** The file's first line, read whole or not at all; anything that is not a session header is not a candidate. */
-async function headerOf(file: string): Promise<{ id: string; cwd: string } | undefined> {
-	let handle: Awaited<ReturnType<typeof open>>;
+async function headerOf(file: string, openFile: OpenSessionFile): Promise<{ id: string; cwd: string } | undefined> {
+	let handle: HeaderFile;
 	try {
-		handle = await open(file, "r");
+		handle = await openFile(file);
 	} catch {
 		return undefined;
 	}
 	try {
 		const buffer = Buffer.allocUnsafe(HEADER_READ_BYTES);
-		const { bytesRead } = await handle.read(buffer, 0, HEADER_READ_BYTES, 0);
+		const first = await handle.read(buffer, 0, HEADER_FIRST_READ_BYTES, 0);
+		let bytesRead = first.bytesRead;
+		let newline = buffer.subarray(0, bytesRead).indexOf(0x0a);
+		if (newline === -1 && bytesRead === HEADER_FIRST_READ_BYTES) {
+			const rest = await handle.read(buffer, bytesRead, HEADER_READ_BYTES - bytesRead, bytesRead);
+			bytesRead += rest.bytesRead;
+			newline = buffer.subarray(0, bytesRead).indexOf(0x0a);
+		}
 		const data = buffer.subarray(0, bytesRead);
-		const newline = data.indexOf(0x0a);
 		if (newline === -1 && bytesRead === HEADER_READ_BYTES) return undefined;
 		const header: unknown = JSON.parse(data.subarray(0, newline === -1 ? bytesRead : newline).toString("utf8"));
 		if (!isRecord(header) || header.type !== "session" || typeof header.id !== "string") return undefined;
@@ -185,11 +202,12 @@ export async function findSession(
 async function carrying(
 	files: readonly string[],
 	durableSessionId: string,
+	openFile: OpenSessionFile,
 ): Promise<{ readonly file: string; readonly cwd: string }[]> {
 	const matches: { file: string; cwd: string }[] = [];
 	for (let index = 0; index < files.length; index += READERS) {
 		const batch = files.slice(index, index + READERS);
-		const headers = await Promise.all(batch.map((file) => headerOf(file)));
+		const headers = await Promise.all(batch.map((file) => headerOf(file, openFile)));
 		batch.forEach((file, offset) => {
 			const header = headers[offset];
 			if (header?.id === durableSessionId) matches.push({ file, cwd: header.cwd });
@@ -198,12 +216,26 @@ async function carrying(
 	return matches;
 }
 
-export async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
-	const files = await sessionFiles(options.agentDir);
-	const suffix = `_${options.durableSessionId}.jsonl`;
+/**
+ * The session files of this host whose header carries `durableSessionId`, and the folder each header names: the one
+ * durable-id lookup `find_session` and the CLI's session references share (senpi#6973). Files named for the id are read
+ * first, every other header only when none of them carries it. Throws `FindSessionTooManyError` past the file bound.
+ */
+export async function sessionFilesCarrying(
+	agentDir: string,
+	durableSessionId: string,
+	openFile: OpenSessionFile = (path: string) => open(path, "r"),
+): Promise<{ readonly file: string; readonly cwd: string }[]> {
+	const files = await sessionFiles(agentDir);
+	const suffix = `_${durableSessionId}.jsonl`;
 	const named = files.filter((file) => basename(file).endsWith(suffix));
-	let matches = await carrying(named, options.durableSessionId);
-	if (matches.length === 0) matches = await carrying(files, options.durableSessionId);
+	const matches = await carrying(named, durableSessionId, openFile);
+	return matches.length > 0 ? matches : await carrying(files, durableSessionId, openFile);
+}
+
+/** Which session file of this host carries `durableSessionId`; also how `open_session { forkFrom }` finds its source. */
+export async function findSessionFile(options: FindSessionOptions): Promise<FindSessionAnswer> {
+	const matches = await sessionFilesCarrying(options.agentDir, options.durableSessionId, options.openFile);
 	const byPath = new Map<string, Candidate>();
 	for (const row of options.hosted) {
 		if (row.durableSessionId !== options.durableSessionId || row.sessionPath === undefined) continue;

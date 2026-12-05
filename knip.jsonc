@@ -504,8 +504,8 @@
       "packages/senpi-codemode/src/config/memory-settings.ts": ["MAX_IDLE_PARK_MINUTES", "MEMORY_CEILING_ENVIRONMENT_FLAG", "MEMORY_GC_WATERMARK_ENVIRONMENT_FLAG", "MEMORY_NOTICE_ENVIRONMENT_FLAG", "RETAINED_IMAGES_ENVIRONMENT_FLAG", "RETAINED_RESULTS_ENVIRONMENT_FLAG", "defaultMemorySettings", "memorySettingsOrderWarning", "mergeMemorySettings"],
       // pre-existing at origin main aceb1cc1d9: unused exports KERNEL_TOOLS_CAPABILITIES, KERNEL_TOOLS_UNSUPPORTED, enabledLanguagesFrom (run-by-path entry, newly export-checked)
       "packages/senpi-codemode/src/index.ts": ["KERNEL_TOOLS_CAPABILITIES", "KERNEL_TOOLS_UNSUPPORTED", "enabledLanguagesFrom"],
-      // pre-existing at origin main aceb1cc1d9: unused exports sniffImageMimeType, isBinaryData, imagePayload
-      "packages/senpi-codemode/src/kernels/js/display-image.js": ["imagePayload", "isBinaryData", "sniffImageMimeType"],
+      // pre-existing at origin main aceb1cc1d9: unused exports isBinaryData, imagePayload
+      "packages/senpi-codemode/src/kernels/js/display-image.js": ["imagePayload", "isBinaryData"],
       // pre-existing at origin main aceb1cc1d9: unused exports GROUP_SIGNAL_NOTICE_TAG, agentProcessGroup
       "packages/senpi-codemode/src/kernels/js/group-signal-notice.js": ["GROUP_SIGNAL_NOTICE_TAG", "agentProcessGroup"],
       // pre-existing at origin main aceb1cc1d9: unused exports toHandleRef

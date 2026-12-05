@@ -11,9 +11,12 @@
  * child, so that live read is the baseline from then on and the check answers `ours`. An ordinary stop of a live
  * child therefore always reaches it (senpi#7525 delta review). Node has no pidfd, so parent plus start time is the
  * identity; the probe is bounded and spawns nothing on Linux.
+ *
+ * The same observation is what `host status` publishes as a generation's `host { pid, osStart }` (`observeProcess`).
  */
 import { type ChildProcess, execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { Readable, type Writable } from "node:stream";
 import { processIsLive, processStartTimeMs, sameProcessStartMs } from "../../utils/process-identity.ts";
 import { readProcessStartTicks } from "../../utils/process-start-identity.ts";
@@ -21,6 +24,12 @@ import { childLivenessRecheckMs } from "./host-stop-intent.ts";
 import { errorMessage, supervisorLog } from "./host-supervisor-log.ts";
 
 export type ChildPresence = "ours" | "gone" | "unknown";
+
+/** One OS observation of a pid: its parent and its start, or why there is none. */
+export type ProcessObservation =
+	| { readonly kind: "present"; readonly ppid: number; readonly osStart: string }
+	| { readonly kind: "gone" }
+	| { readonly kind: "unknown" };
 
 /** What every signal to the host child, and every verdict that it is gone, is decided by. */
 export interface ChildPresenceProbe {
@@ -34,15 +43,15 @@ const PS_PROBE_TIMEOUT_MS = 2_000;
 export class HostChildIdentity implements ChildPresenceProbe {
 	readonly pid: number | undefined;
 	private readonly platform: NodeJS.Platform;
-	private ticks: string | undefined;
-	private startTime: string | undefined;
+	/** The child's `osStart` (`observeProcess`) as first observed: at spawn on Linux, by the first ps snapshot elsewhere. */
+	private baseline: string | undefined;
 
 	/** Constructed right after spawn, while the pid can only be this child: it is not reaped before the loop turns. */
 	constructor(pid: number | undefined, platform: NodeJS.Platform = process.platform) {
 		this.pid = pid;
 		this.platform = platform;
 		if (pid === undefined) return;
-		if (platform === "linux") this.ticks = readProcessStartTicks(pid);
+		if (platform === "linux") this.baseline = readProcessStartTicks(pid);
 		// The ps snapshot at spawn; a failed one leaves the baseline to the next check's live read.
 		else if (platform !== "win32") void this.presence();
 	}
@@ -51,47 +60,95 @@ export class HostChildIdentity implements ChildPresenceProbe {
 		const { pid } = this;
 		if (pid === undefined) return "gone";
 		if (this.platform === "win32") return processIsLive(pid) ? "ours" : "gone";
-		if (this.platform === "linux") return this.procPresence(pid);
-		return this.psPresence(pid);
+		const seen = this.platform === "linux" ? procObservation(pid) : await psObservation(pid);
+		if (seen.kind !== "present") return seen.kind;
+		if (seen.ppid !== process.pid) return "gone";
+		return this.sameStart(seen.osStart);
 	}
 
-	private procPresence(pid: number): ChildPresence {
-		let stat: string;
-		try {
-			stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		} catch (cause) {
-			return cause instanceof Error && "code" in cause && cause.code === "ENOENT" ? "gone" : "unknown";
+	/**
+	 * This child's `osStart`, proven by a live observation that the pid still names it; `undefined` when that cannot be
+	 * proven now (gone, unreadable, or Windows, which has no comparable start clock here).
+	 */
+	async osStart(): Promise<string | undefined> {
+		return (await this.presence()) === "ours" ? this.baseline : undefined;
+	}
+
+	private sameStart(observed: string): ChildPresence {
+		if (this.platform === "linux") {
+			this.baseline ??= observed;
+			return observed === this.baseline ? "ours" : "gone";
 		}
-		// The command name (field 2) may hold spaces and parentheses; fields resume after its last ")".
-		const [state, ppid, ...rest] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-		if (Number(ppid) !== process.pid || state === "Z" || state === "X") return "gone";
-		const ticks = rest[17];
-		if (ticks === undefined) return "unknown";
-		this.ticks ??= ticks;
-		return ticks === this.ticks ? "ours" : "gone";
+		const observedMs = lstartMs(observed);
+		if (observedMs === undefined) return "unknown";
+		this.baseline ??= observed;
+		const baselineMs = lstartMs(this.baseline);
+		return baselineMs !== undefined && sameProcessStartMs(baselineMs, observedMs) ? "ours" : "gone";
 	}
+}
 
-	private psPresence(pid: number): Promise<ChildPresence> {
-		return new Promise((resolve) => {
-			execFile(
-				"ps",
-				["-o", "ppid=,stat=,lstart=", "-p", String(pid)],
-				{ timeout: PS_PROBE_TIMEOUT_MS, env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" } },
-				(error, stdout) => {
-					// ps exits 1 for a pid it does not know; any other failure answers nothing.
-					if (error) return resolve("code" in error && error.code === 1 ? "gone" : "unknown");
-					const [ppid, state, ...start] = stdout.trim().split(/\s+/);
-					if (Number(ppid) !== process.pid || state === undefined || state.startsWith("Z")) return resolve("gone");
-					const observed = `${start.join(" ")} UTC`;
-					const observedMs = processStartTimeMs(observed);
-					if (observedMs === undefined) return resolve("unknown");
-					this.startTime ??= observed;
-					const baselineMs = processStartTimeMs(this.startTime);
-					resolve(baselineMs !== undefined && sameProcessStartMs(baselineMs, observedMs) ? "ours" : "gone");
-				},
-			).once("error", () => resolve("unknown"));
-		});
+/**
+ * One bounded, non-blocking observation of `pid`. `osStart` is the platform's own start clock, the value `host status`
+ * publishes for a generation's host child: on Linux field 22 of `/proc/<pid>/stat` (start time in clock ticks since
+ * boot) as a decimal string; elsewhere (macOS) `ps -o lstart= -p <pid>` under `LC_ALL=C LANG=C TZ=UTC`, whitespace
+ * collapsed to single spaces. `gone`: no such pid, or an exited, unreaped (zombie) process. `unknown`: the read failed,
+ * or Windows.
+ */
+export async function observeProcess(
+	pid: number,
+	platform: NodeJS.Platform = process.platform,
+): Promise<ProcessObservation> {
+	if (platform === "win32") return { kind: "unknown" };
+	if (platform !== "linux") return psObservation(pid);
+	try {
+		return parseProcStat(await readFile(`/proc/${pid}/stat`, "utf8"));
+	} catch (cause) {
+		return procReadFailure(cause);
 	}
+}
+
+/** The supervisor's own probe of its child stays one synchronous read: it spawns nothing and never yields mid-check. */
+function procObservation(pid: number): ProcessObservation {
+	try {
+		return parseProcStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+	} catch (cause) {
+		return procReadFailure(cause);
+	}
+}
+
+function procReadFailure(cause: unknown): ProcessObservation {
+	return cause instanceof Error && "code" in cause && cause.code === "ENOENT" ? { kind: "gone" } : { kind: "unknown" };
+}
+
+function parseProcStat(stat: string): ProcessObservation {
+	// The command name (field 2) may hold spaces and parentheses; fields resume after its last ")".
+	const [state, ppid, ...rest] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+	if (state === "Z" || state === "X") return { kind: "gone" };
+	const ticks = rest[17];
+	if (ticks === undefined || !/^\d+$/.test(ticks)) return { kind: "unknown" };
+	return { kind: "present", ppid: Number(ppid), osStart: ticks };
+}
+
+function psObservation(pid: number): Promise<ProcessObservation> {
+	return new Promise((resolve) => {
+		execFile(
+			"ps",
+			["-o", "ppid=,stat=,lstart=", "-p", String(pid)],
+			{ timeout: PS_PROBE_TIMEOUT_MS, env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" } },
+			(error, stdout) => {
+				// ps exits 1 for a pid it does not know; any other failure answers nothing.
+				if (error) return resolve("code" in error && error.code === 1 ? { kind: "gone" } : { kind: "unknown" });
+				const [ppid, state, ...start] = stdout.trim().split(/\s+/);
+				if (state === undefined || state.startsWith("Z")) return resolve({ kind: "gone" });
+				if (start.length === 0) return resolve({ kind: "unknown" });
+				resolve({ kind: "present", ppid: Number(ppid), osStart: start.join(" ") });
+			},
+		).once("error", () => resolve({ kind: "unknown" }));
+	});
+}
+
+function lstartMs(osStart: string): number | undefined {
+	return processStartTimeMs(`${osStart} UTC`);
 }
 
 /** Signals only a pid proven to be this live child; anything else is answered by the observation that refused it. */

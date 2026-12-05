@@ -97,6 +97,10 @@ if (mode === "login-hang") {
 } else if (mode === "login-org-denied") {
 	process.stderr.write("OAuth login failed: cli_auth_login_org_not_allowed\n");
 	process.exit(1);
+} else if (mode === "login-no-code") {
+	// 2.1.336: the browser redirect carried `error=access_denied&error_description=account_on_hold` and no code.
+	process.stderr.write("OAuth login failed: No authorization code received\n");
+	process.exit(1);
 } else {
 	const lines = createInterface({ input: process.stdin });
 	lines.once("line", (line) => {

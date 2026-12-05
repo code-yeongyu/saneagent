@@ -21,9 +21,16 @@ export async function awaitMaybePromise(value) {
 /** Wraps a cell for persistent evaluation; `shadowed` receives the kernel-global names the cell declares. */
 export function wrapUserCode(code, shadowed = []) {
 	const persistentCode = persistTopLevelDeclarations(code, shadowed);
-	const body = hasTopLevelReturn(persistentCode) ? persistentCode : captureLastExpression(persistentCode);
+	const explicitReturn = hasTopLevelReturn(persistentCode);
+	const body = explicitReturn ? persistentCode : captureLastExpression(persistentCode);
+	const autoDisplay = !explicitReturn && body !== persistentCode;
 	const scope = globalThis[USER_SCOPE_KEY];
-	if (shadowed.length === 0 && (scope === undefined || Object.keys(scope).length === 0)) return `(async () => {\n${body}\n})()`;
+	if (shadowed.length === 0 && (scope === undefined || Object.keys(scope).length === 0)) {
+		return { source: `(async () => {\n${body}\n})()`, autoDisplay };
+	}
 	globalThis[USER_SCOPE_KEY] ??= Object.create(null);
-	return `(async (${USER_SCOPE}) => { with (${USER_SCOPE}) { return await (async () => {\n${body}\n})(); } })(globalThis[Symbol.for("senpi.kernel.userScope")])`;
+	return {
+		source: `(async (${USER_SCOPE}) => { with (${USER_SCOPE}) { return await (async () => {\n${body}\n})(); } })(globalThis[Symbol.for("senpi.kernel.userScope")])`,
+		autoDisplay,
+	};
 }

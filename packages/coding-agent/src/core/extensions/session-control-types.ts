@@ -57,7 +57,12 @@ export interface ExternalMessageAdmittedEvent {
 	readonly text: string;
 }
 
-export type ExternalDeliverAs = "steer" | "followUp";
+/**
+ * How a delivery reaches the session. `steer` and `followUp` start a turn on an idle session or join the running one.
+ * `notice` never starts a turn and never adds one (senpi#7964): its entry is written into the transcript without a run,
+ * at once on an idle session or at the running run's next tool boundary, and the next turn, whatever starts it, reads it.
+ */
+export type ExternalDeliverAs = "steer" | "followUp" | "notice";
 
 /**
  * Who sent a delivery, for the surfaces a human reads: another session (by id, with the name it had
@@ -94,11 +99,18 @@ export interface AdmitExternalMessageInput {
 	 * turn, like an RPC `steer`/`follow_up` with `whenIdle: "queue"`.
 	 */
 	readonly whenIdle?: "start" | "queue";
+	/**
+	 * The turn number a gateway reserved for this follow-up (`reserveTurnsThrough`): it starts its own turn at exactly
+	 * that number, or is answered `busy` and nothing happens (oh-my-openagent#15871). A number a run already took is
+	 * answered `turn_conflict`: the gateway reserves a fresh one, so no turn id is ever issued twice.
+	 */
+	readonly start_turn_epoch?: number;
 }
 
 /**
  * - `started`   the session was idle: the delivery starts a turn
- * - `queued`    mid-turn follow-up: enqueued once into the runtime's follow-up queue
+ * - `queued`    mid-turn follow-up: enqueued once into the runtime's follow-up queue; or a `notice`, written without a
+ *               turn (idle at once, busy at the next tool boundary), with `queue_position` `null` once it is written
  * - `steered`   mid-turn steer at the current epoch: enqueued once into the steering queue
  * - `turn_conflict`    the sender's epoch is stale (or a steer named none)
  * - `held_draft`       input the user submitted has not reached the runtime yet: nothing was enqueued; retry on the
@@ -108,6 +120,8 @@ export interface AdmitExternalMessageInput {
  *                      stopped by the engine-turn cap (`engine_turn_cap` names it): recorded without a turn, it is
  *                      answered by the turn that a person's message or Resume starts (senpi#7138)
  * - `already_admitted` this runtime already holds or already wrote this `delivery_id`
+ * - `busy`             a `start_turn_epoch` delivery that cannot open its own turn now (a run is active or starting, or
+ *                      a hold or the engine-turn cap would keep it): nothing was enqueued; it stays with its sender
  */
 export type ExternalAdmissionKind =
 	| "started"
@@ -116,7 +130,8 @@ export type ExternalAdmissionKind =
 	| "turn_conflict"
 	| "held_draft"
 	| "held"
-	| "already_admitted";
+	| "already_admitted"
+	| "busy";
 
 export interface ExternalAdmissionResult {
 	readonly queue_position?: number | null;
@@ -200,6 +215,10 @@ export interface SessionControlActions {
 	 */
 	admitExternalMessage(input: AdmitExternalMessageInput): ExternalAdmissionResult;
 	listAdmittedDeliveries(): AdmittedDeliveries;
+	/** Turn numbers up to `epoch` are promised to queued follow-ups: no other turn takes them. */
+	reserveTurnsThrough(epoch: number): void;
+	/** The session issued turn numbers up to `epoch` before this engine started: none is issued again. */
+	restoreTurnEpoch(epoch: number): void;
 	/** Writes the session header now, so the session id is durable before anything exposes it. */
 	persistHeaderNow(): Promise<void>;
 	/** Whether the session's host offers continuing it on another computer right now. */
@@ -262,5 +281,8 @@ export function isSessionControlDeliveryDetails(value: unknown): value is Sessio
 	if (typeof value !== "object" || value === null) return false;
 	if (!("delivery_id" in value) || typeof value.delivery_id !== "string") return false;
 	if (!("source" in value) || value.source !== "session_control") return false;
-	return "deliverAs" in value && (value.deliverAs === "steer" || value.deliverAs === "followUp");
+	return (
+		"deliverAs" in value &&
+		(value.deliverAs === "steer" || value.deliverAs === "followUp" || value.deliverAs === "notice")
+	);
 }
