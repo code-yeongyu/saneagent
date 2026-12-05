@@ -22,7 +22,12 @@ export interface LostGlobals {
 	readonly count: number;
 }
 
-const NAMED_LOST_GLOBALS = 20;
+export const NAMED_LOST_GLOBALS = 50;
+
+export function lostGlobalNames(lost: LostGlobals | undefined): readonly string[] {
+	if (lost === undefined || lost.count === 0) return [];
+	return lost.names.slice(0, NAMED_LOST_GLOBALS);
+}
 
 export function restartNotice(language: EvalLanguage, reason: string, lost?: LostGlobals): string {
 	return `[${language} kernel was restarted after ${reason}; every global is lost${lostPhrase(lost)}]`;
@@ -33,11 +38,16 @@ export function replacedKernelNotice(language: EvalLanguage, lost: LostGlobals):
 	return `[${language} kernel is new: this session's previous ${language} kernel ended (session reload, host restart, or resume), so every global it held is gone${lostPhrase(lost)}]`;
 }
 
+export function isReplacedKernelNotice(language: EvalLanguage, notice: string): boolean {
+	return notice.startsWith(`[${language} kernel is new: this session's previous ${language} kernel ended `);
+}
+
 function lostPhrase(lost: LostGlobals | undefined): string {
 	if (lost === undefined || lost.count === 0) return "";
-	const named = lost.names.slice(0, NAMED_LOST_GLOBALS);
+	const named = lostGlobalNames(lost);
+	if (named.length === 0) return `. Lost: ${lost.count} globals`;
 	const more = lost.count - named.length;
-	return `. Lost: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+	return `. Lost: ${named.join(", ")}${more > 0 ? ` and ${more} more (${lost.count} total)` : ""}`;
 }
 
 const EVAL_KERNEL_UNAVAILABLE = "eval_kernel_unavailable";

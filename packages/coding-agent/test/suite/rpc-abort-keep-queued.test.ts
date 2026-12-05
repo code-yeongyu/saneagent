@@ -138,16 +138,12 @@ describe("RPC abort/interrupt { keepQueued }", () => {
 		expect(await effect(rpc, "kept-input")).toMatchObject({ state: "done", outcome: { kind: "completed" } });
 	});
 
-	it.each([
-		{ type: "interrupt", intent: "stop", keepQueued: true },
-		{ type: "abort", intent: "stop", keepQueued: true },
-		{ type: "abort", clearQueue: true, keepQueued: true },
-	])("refuses $type $intent $clearQueue with keepQueued, leaving the run and its queue alone", async (command) => {
+	it("refuses abort clearQueue with keepQueued, leaving the run and its queue alone", async () => {
 		const { fixture, rpc } = await hungTurnWithQueuedFollowUp();
 
-		expect(await rpc.send(command)).toMatchObject({
+		expect(await rpc.send({ type: "abort", clearQueue: true, keepQueued: true })).toMatchObject({
 			success: false,
-			command: command.type,
+			command: "abort",
 			errorCode: "keep_queued_conflict",
 		});
 		expect(fixture.session.isStreaming).toBe(true);

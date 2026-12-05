@@ -14,6 +14,7 @@ import {
 	type ResultMessage,
 	type ToolCallMessage,
 } from "./kernel-contract.ts";
+import { JsGlobalsLifecycle } from "./js-globals-lifecycle.ts";
 import { JavaScriptKernelMemory } from "./kernel-memory.ts";
 import type { JavaScriptMemoryReading } from "./kernel-memory-bridge.ts";
 import { kernelToolError } from "./kernel-tools-errors.ts";
@@ -63,6 +64,7 @@ export class JavaScriptKernel {
 	readonly #toolCalls = new ToolCallQueue();
 	readonly #children: WorkerChildren;
 	readonly #memory: JavaScriptKernelMemory;
+	readonly #globals: JsGlobalsLifecycle;
 	readonly #activeCell: ActiveCellControl;
 	readonly #recovery = new WorkerRecovery({
 		runs: this.#runs,
@@ -81,11 +83,13 @@ export class JavaScriptKernel {
 			runs: this.#runs,
 			bounds: options.interruptBounds ?? DEFAULT_INTERRUPT_BOUNDS,
 			post: (message) => this.#slot.postMessage(message),
+			onForcedRestart: (reason) => this.#globals.onWorkerLost(reason),
 			terminate: () => this.#terminate(),
 			recover: () => void this.#recovery.recover(() => Promise.resolve()),
 			clearToolCalls: () => this.#toolCalls.clear(),
 		});
 		this.#memory = new JavaScriptKernelMemory(options, () => this.#slot.processPid);
+		this.#globals = new JsGlobalsLifecycle(options.artifactsDir);
 		this.#children = new WorkerChildren(options.collectOrphanedChildren, options.attestSpawn);
 		this.#moduleLoader = new LocalModuleLoader(options);
 		this.#slot = new WorkerSlot(
@@ -174,6 +178,8 @@ export class JavaScriptKernel {
 
 	async reset(): Promise<void> {
 		assertJavaScriptKernelOpen(this.#lifecycle, "reset");
+		await this.#globals.ready();
+		this.#globals.onReset();
 		await this.#terminate();
 		this.#toolCalls.clear();
 		assertJavaScriptKernelOpen(this.#lifecycle, "reset");
@@ -216,6 +222,7 @@ export class JavaScriptKernel {
 			await hostEntriesStopped;
 			if (recovery) await recovery;
 			await this.#terminate();
+			await this.#globals.flush();
 		})().finally(() => {
 			this.#permissions.dispose();
 			this.#lifecycle = "closed";
@@ -238,7 +245,7 @@ export class JavaScriptKernel {
 		await this.#permissions.admit();
 		assertJavaScriptKernelOpen(this.#lifecycle, "run");
 		try {
-			await this.#slot.ensureReady();
+			await Promise.all([this.#slot.ensureReady(), this.#globals.ready()]);
 		} catch (error) {
 			if (this.#options.isolation !== "process") throw error;
 			// Process mode reports a failed start on the waiting cell, never as a rejection of run().
@@ -277,10 +284,14 @@ export class JavaScriptKernel {
 		this.#activeCell.disarm();
 		this.#runs.releaseActive(active);
 		active.settledByWorker = true;
-		this.#runs.settle(active, active.interruptResult ?? this.#memory.settled(message));
+		const baseResult = active.interruptResult ?? this.#memory.settled(message);
+		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message));
 		this.#startNext();
 		// A kernel over its memory ceiling restarts only once no cell is running or queued on it.
-		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) void this.#restartAfterStop();
+		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) {
+			this.#globals.onWorkerLost("exceeding its memory ceiling");
+			void this.#restartAfterStop();
+		}
 	}
 
 	#handleCrash(error: Error): void {
@@ -290,6 +301,7 @@ export class JavaScriptKernel {
 		this.#activeCell.disarm();
 		this.#kernelTools.rejectAll(kernelToolError("kernel_tool_stale", error.message));
 		this.#memory.crashed(error);
+		this.#globals.onWorkerLost(error.message, { announceIfEmpty: this.#options.isolation === "process" });
 		// A crash mid-install stops the install (process group killed, nothing published); it settles itself once stopped.
 		if (active && !this.#hostEntries.abort(active, `JavaScript worker crashed: ${error.message}`)) {
 			this.#runs.settleCrashed(active, error);

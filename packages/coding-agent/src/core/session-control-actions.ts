@@ -96,6 +96,8 @@ export function createSessionControlActions(deps: SessionControlActionDeps): Gen
 			return answer;
 		},
 		listAdmittedDeliveries: () => deps.admission.list(),
+		reserveTurnsThrough: (epoch) => deps.admission.reserveTurnsThrough(epoch),
+		restoreTurnEpoch: (epoch) => deps.admission.restoreTurnEpoch(epoch),
 		persistHeaderNow: () => deps.sessionManager.persistHeaderNow(),
 		relocationOffered: () => deps.relocationHost()?.offered() ?? false,
 		relocationTargets: async (signal) => (await deps.relocationHost()?.targets(signal)) ?? RELOCATION_NOT_OFFERED,
@@ -113,6 +115,8 @@ export function unboundSessionControlActions(): SessionControlActions {
 		admissionGate: notBound,
 		admitExternalMessage: notBound,
 		listAdmittedDeliveries: notBound,
+		reserveTurnsThrough: notBound,
+		restoreTurnEpoch: notBound,
 		persistHeaderNow: () => Promise.reject(new Error("Extension runtime not initialized")),
 		relocationOffered: notBound,
 		relocationTargets: () => Promise.reject(new Error("Extension runtime not initialized")),

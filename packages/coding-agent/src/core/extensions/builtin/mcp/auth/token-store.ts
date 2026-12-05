@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { AuthorizationServerMetadata, OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { getAgentDir } from "../../../../../config.ts";
 import { type HeldFileLock, lockWithLossHandling } from "../../../../file-lock.ts";
 import { adoptLegacyRecord, type LegacyMigration, readRecordAsync } from "./legacy-migration.ts";
@@ -29,6 +29,21 @@ export interface McpAuthorization {
 	readonly proof?: McpAuthorizationProof;
 }
 
+/**
+ * What one authorization flow redirected the user with, recorded before the redirect next to its PKCE verifier
+ * (RFC 9207, spec 2026-07-28 Authorization Response Validation): the response is checked against, and its code
+ * redeemed at, this authorization server only, whatever discovery record the store holds when the answer arrives.
+ */
+export interface McpAuthorizationFlow {
+	readonly issuer: string;
+	readonly authorizationServerUrl: string;
+	readonly authorizationServerMetadata?: AuthorizationServerMetadata;
+	readonly issParameterSupported: boolean;
+	readonly resource: string;
+	readonly clientId?: string;
+	readonly redirectUri?: string;
+}
+
 export interface McpStoredAuth {
 	readonly scope?: string;
 	readonly refreshScope?: string;
@@ -40,16 +55,23 @@ export interface McpStoredAuth {
 	// to it, only when that flow's code exchange succeeds (senpi#6327).
 	pendingClientInfo?: McpClientRegistration;
 	codeVerifier?: string;
+	// The flow record written with codeVerifier by a flow that persists its verifier.
+	authorizationFlow?: McpAuthorizationFlow;
 	discoveryState?: OAuthDiscoveryState;
 	resource?: string;
 	// Absolute expiry (epoch ms) derived from tokens.expires_in at save time.
 	expiresAt?: number;
+	// When the token response that set expiresAt arrived (epoch ms): expiresAt - obtainedAt is the token lifetime.
+	obtainedAt?: number;
 	// Authorization server that issued accessToken/refreshToken (senpi#2940). The refresh token is only ever
 	// presented to this server; a record without it binds to discoveryState.authorizationServerUrl.
 	issuer?: string;
 	// Scopes a 403 insufficient_scope challenge asked for (space-separated); the next sign-in requests them with the
 	// granted scope, and a successful authorization clears them.
 	stepUpScope?: string;
+	// `oauth.authServerMetadataUrl` this record's discovery and grant were made under (D-13); absent when none was set.
+	// A config with another setting (or none) never presents or refreshes this grant.
+	authServerMetadataUrl?: string;
 }
 
 export interface TokenStoreLockOptions {

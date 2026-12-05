@@ -4,6 +4,7 @@ import type { AgentExecuteTool } from "../bridges/agent-bridge.ts";
 import { capCodePoints, toolCallResultDetails, toolCallResultPreview } from "./call-capture.ts";
 import type { CellResultBuilder } from "./cell-runtime.ts";
 import { marshalToolResult, toolResultIsError } from "./image.ts";
+import { withNestedToolDeadline } from "./nested-tool-deadline.ts";
 
 export type ResolvedToolReply = {
 	readonly value: unknown;
@@ -22,10 +23,18 @@ export async function runNestedTool(
 	live: CellResultBuilder,
 	keepDetails = false,
 ): Promise<ResolvedToolReply> {
-	const result = await executeTool(message.toolName, message.args, {
-		signal,
-		onUpdate: (partial) => live.nestedToolUpdate(message.callId, partial),
-	}).finally(() => live.dropNestedTool(message.callId));
+	let settled = false;
+	const result = await withNestedToolDeadline(message.toolName, message.args, signal, (callSignal) =>
+		executeTool(message.toolName, message.args, {
+			signal: callSignal,
+			onUpdate: (partial) => {
+				if (!settled && !callSignal.aborted) live.nestedToolUpdate(message.callId, partial);
+			},
+		}),
+	).finally(() => {
+		settled = true;
+		live.dropNestedTool(message.callId);
+	});
 	const toolCallOk = !toolResultIsError(result);
 	const details = keepDetails ? toolCallResultDetails(result) : undefined;
 	const kept = details === undefined ? {} : { details };
