@@ -13,6 +13,7 @@ import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
 import { installSecretResolverHook } from "./worker-secret-fill.js";
+import { formatValueRepr } from "./value-repr.js";
 
 // Mirrors INTERRUPT_ACK_OP, CHILD_LIFECYCLE_OP, and MEMORY_COLLECTED_OP in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const INTERRUPT_ACK_OP = "interrupt-ack";
@@ -90,9 +91,9 @@ export function createWorkerCore(transport, options) {
 				}),
 			);
 			const run = options.runAuthority ? options.runAuthority(message.authority, execute, message.code) : execute();
-			const value = await Promise.race([run, release.promise]);
+			const outcome = await Promise.race([run, release.promise]);
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: valueRepr(value), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: formatValueRepr(outcome.value, { autoDisplay: outcome.autoDisplay }), durationMs: durationMs(startedAtMs), ...memoryReport() });
 		} catch (error) {
 			rejections.finishCell(cell);
 			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport() });
@@ -298,11 +299,6 @@ function applySessionEnvironment(sessionEnv, removedEnv = [], inheritedSet = {})
 	// pins the worker's environment view for such children (see worker-shell-capture.js).
 	globalThis.__senpi_session_env_deletions__ = deleted;
 	globalThis.__senpi_session_env_applied__ = applied.length > 0 || deleted.length > 0;
-}
-
-function valueRepr(value) {
-	if (value === undefined) return undefined;
-	return JSON.stringify(value);
 }
 
 function cellInterruptedError(reason) {
