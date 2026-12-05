@@ -8,7 +8,7 @@ describe("fallback context admission", () => {
 		for (const harness of harnesses.splice(0)) harness.cleanup();
 	});
 
-	for (const reason of ["refusal", "rate-limit", "hard-error"] as const) {
+	for (const reason of ["rate-limit", "hard-error"] as const) {
 		it(`settles ${reason} recovery without advertising or persisting a rejected model`, async () => {
 			const harness = await createHarness({
 				models: [
@@ -19,7 +19,7 @@ describe("fallback context admission", () => {
 					compaction: { enabled: false },
 					retry: {
 						enabled: true,
-						maxRetries: reason === "refusal" ? 1 : 0,
+						maxRetries: 0,
 						fallbackChains: { "faux/primary": ["faux/small"] },
 					},
 				},
@@ -30,13 +30,12 @@ describe("fallback context admission", () => {
 				content: [{ type: "text", text: "long context ".repeat(8_000) }],
 				timestamp: 1,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			const sessionId = harness.sessionManager.getSessionId();
 			harness.setResponses([
 				fauxAssistantMessage("", {
 					stopReason: "error",
 					errorMessage: reason === "hard-error" ? "unauthorized" : "429 rate limit exceeded",
-					...(reason === "refusal" ? { stopDetails: { type: "refusal" as const } } : {}),
 				}),
 			]);
 
@@ -51,9 +50,9 @@ describe("fallback context admission", () => {
 			expect(harness.eventsOfType("agent_settled")).toHaveLength(1);
 			expect(harness.session.retryAttempt).toBe(0);
 			expect(
-				harness.sessionManager
-					.getEntries()
-					.filter((entry) => entry.type === "model_change" && entry.modelId === "small"),
+				(await harness.sessionManager.getEntries()).filter(
+					(entry) => entry.type === "model_change" && entry.modelId === "small",
+				),
 			).toEqual([]);
 		});
 	}

@@ -4,7 +4,7 @@ import { pendingSwitchKeepRecentTokens } from "../../../src/core/extensions/buil
 import { buildRpcSessionState } from "../../../src/modes/rpc/rpc-session-state.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
-function seedLiveContext(harness: Harness, tokens: number): void {
+async function seedLiveContext(harness: Harness, tokens: number): Promise<void> {
 	const timestamp = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -51,7 +51,7 @@ function seedLiveContext(harness: Harness, tokens: number): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 async function createDeferralHarness(): Promise<Harness> {
@@ -86,17 +86,17 @@ describe("#1873 deferred model switch", () => {
 		// given a transcript the target cannot hold yet
 		const harness = await createDeferralHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing deferred switch target fixture");
-		expect(buildRpcSessionState(harness.session).pendingModelSwitch).toBeNull();
+		expect((await buildRpcSessionState(harness.session)).pendingModelSwitch).toBeNull();
 
 		// when
 		await harness.session.setModel(target);
 
 		// then the switch is recorded as pending rather than thrown away
 		expect(harness.session.pendingModelSwitch?.model.id).toBe("372k");
-		expect(buildRpcSessionState(harness.session).pendingModelSwitch).toEqual({
+		expect((await buildRpcSessionState(harness.session)).pendingModelSwitch).toEqual({
 			provider: target.provider,
 			id: target.id,
 		});
@@ -107,7 +107,7 @@ describe("#1873 deferred model switch", () => {
 		// given
 		const harness = await createDeferralHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing pending-write fixture");
 
@@ -117,7 +117,7 @@ describe("#1873 deferred model switch", () => {
 		// then the session is still on the model that can serve it, and the switch
 		// has left no entry and no global default behind (#1526's ordering).
 		expect(harness.session.model?.id).toBe("million");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([]);
 		expect(harness.settingsManager.getDefaultModel()).not.toBe("372k");
 	});
 
@@ -125,7 +125,7 @@ describe("#1873 deferred model switch", () => {
 		// given
 		const harness = await createDeferralHarness();
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing deferred repair fixture");
 		await harness.session.setModel(target);
@@ -138,7 +138,7 @@ describe("#1873 deferred model switch", () => {
 		expect(harness.eventsOfType("compaction_start").length).toBeGreaterThan(0);
 		expect(harness.session.model?.id).toBe("372k");
 		expect(harness.session.pendingModelSwitch).toBeUndefined();
-		const changes = harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change");
+		const changes = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change");
 		expect(changes).toHaveLength(1);
 		// senpi#2870: the applied switch names itself held and names who first asked for it.
 		expect(changes[0]).toMatchObject({ source: "held-switch", actor: "sdk" });
@@ -164,7 +164,7 @@ describe("#1873 deferred model switch", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing ordering fixture");
 		await harness.session.setModel(target);
@@ -211,7 +211,7 @@ describe("#1873 deferred model switch", () => {
 			settings: { compaction: { keepRecentTokens: 1 } },
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const held = harness.getModel("372k");
 		const roomy = harness.getModel("900k");
 		if (!held || !roomy) throw new Error("missing supersede fixture");
@@ -220,17 +220,16 @@ describe("#1873 deferred model switch", () => {
 
 		// when a model that fits right now is chosen afterwards
 		await harness.session.setModel(roomy);
-		expect(buildRpcSessionState(harness.session).pendingModelSwitch).toBeNull();
+		expect((await buildRpcSessionState(harness.session)).pendingModelSwitch).toBeNull();
 		harness.setResponses([fauxAssistantMessage("answered on the roomy model")]);
 		await harness.session.prompt("continue");
 
 		// then the newer choice stands; the stale hold must not reclaim the session
 		expect(harness.session.model?.id).toBe("900k");
 		expect(harness.session.pendingModelSwitch).toBeUndefined();
-		expect(buildRpcSessionState(harness.session).pendingModelSwitch).toBeNull();
+		expect((await buildRpcSessionState(harness.session)).pendingModelSwitch).toBeNull();
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => (entry as { modelId: string }).modelId),
 		).toEqual(["900k"]);
@@ -252,7 +251,7 @@ describe("#1873 deferred model switch", () => {
 		const roomy = harness.getModel("900k");
 		if (!current || !held || !roomy) throw new Error("missing cycle-supersede fixture");
 		harness.session.setFavoriteModels([{ model: current }, { model: roomy }]);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		await harness.session.setModel(held);
 		expect(harness.session.pendingModelSwitch?.model.id).toBe("372k");
 
@@ -265,7 +264,7 @@ describe("#1873 deferred model switch", () => {
 		// then the cycle supersedes the hold; the older choice must not reclaim the send
 		expect(harness.session.model?.id).toBe("900k");
 		expect(harness.session.pendingModelSwitch).toBeUndefined();
-		expect(buildRpcSessionState(harness.session).pendingModelSwitch).toBeNull();
+		expect((await buildRpcSessionState(harness.session)).pendingModelSwitch).toBeNull();
 		expect(
 			harness.faux
 				.getCallLog()
@@ -273,8 +272,7 @@ describe("#1873 deferred model switch", () => {
 				.at(-1),
 		).toBe("900k");
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => (entry as { modelId: string }).modelId),
 		).toEqual(["900k"]);
@@ -294,7 +292,7 @@ describe("#1873 deferred model switch", () => {
 		const other = harness.getModel("372k");
 		if (!current || !other) throw new Error("missing cycle fixture");
 		harness.session.setFavoriteModels([{ model: current }, { model: other }]);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 
 		// when the user cycles onto it
 		await harness.session.cycleModel("forward");
@@ -302,7 +300,7 @@ describe("#1873 deferred model switch", () => {
 		// then it is held rather than skipped or thrown away (#1378 narrowed by #1873)
 		expect(harness.session.pendingModelSwitch?.model.id).toBe("372k");
 		expect(harness.session.model?.id).toBe("million");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([]);
 	});
 
 	it("keeps refusing a model whose fixed overhead leaves no room for any transcript", async () => {
@@ -314,7 +312,7 @@ describe("#1873 deferred model switch", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedLiveContext(harness, 321_000);
+		await seedLiveContext(harness, 321_000);
 		const target = harness.getModel("overhead-bound");
 		if (!target) throw new Error("missing impossible-target fixture");
 

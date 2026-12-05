@@ -3,7 +3,7 @@
  * Work checks `due` between items and awaits `yield()` once its slice is spent, so sockets,
  * timers and other sessions run between slices (senpi#3518).
  */
-export const DEFAULT_SLICE_BUDGET_MS = 8;
+const DEFAULT_SLICE_BUDGET_MS = 8;
 
 export interface EventLoopSlicerOptions {
 	budgetMs?: number;

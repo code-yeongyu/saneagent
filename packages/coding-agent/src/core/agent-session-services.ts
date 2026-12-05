@@ -93,6 +93,7 @@ export interface CreateAgentSessionFromServicesOptions {
 	promptSurface?: CreateAgentSessionOptions["promptSurface"];
 	browserEngine?: CreateAgentSessionOptions["browserEngine"];
 	sessionEnv?: CreateAgentSessionOptions["sessionEnv"];
+	grants?: CreateAgentSessionOptions["grants"];
 	toolRuntime?: CreateAgentSessionOptions["toolRuntime"];
 }
 
@@ -111,6 +112,11 @@ export interface AgentSessionServices {
 	settingsManager: SettingsManager;
 	resourceLoader: ResourceLoader;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/**
+	 * Settles once the background network catalog refresh of a runtime built for this session has
+	 * published. Absent for a shared runtime, which its host refreshes.
+	 */
+	catalogRefresh?: Promise<void>;
 }
 
 function applyExtensionFlagValues(
@@ -233,9 +239,15 @@ export async function createAgentSessionServices(
 	// it just composed. A runtime shared across a host's sessions already holds
 	// every provider earlier opens refreshed, so this open recomposes only what
 	// it added - an unscoped refresh there rebuilt every provider on every open,
-	// serialized on the one instance (senpi#1844).
+	// serialized on the one instance (senpi#1844). A models.json edited while the
+	// host had no open session (so no config-reload watcher saw it) is read here,
+	// and only then is every provider rebuilt (senpi#7645).
+	let catalogRefresh: Promise<void> | undefined;
 	if (options.modelRuntime === undefined) {
 		await modelRuntime.refresh({ allowNetwork: false });
+		catalogRefresh = modelRuntime.startBackgroundCatalogRefresh();
+	} else if (await modelRuntime.refreshIfConfigChanged({ allowNetwork: false })) {
+		// The full rebuild composed this open's registrations too.
 	} else if (registeredProviders.size > 0) {
 		await modelRuntime.refresh({ allowNetwork: false, providers: [...registeredProviders] });
 	}
@@ -262,6 +274,7 @@ export async function createAgentSessionServices(
 		settingsManager,
 		resourceLoader,
 		diagnostics,
+		...(catalogRefresh ? { catalogRefresh } : {}),
 	};
 }
 
@@ -301,6 +314,7 @@ export async function createAgentSessionFromServices(
 		promptSurface: options.promptSurface,
 		browserEngine: options.browserEngine,
 		sessionEnv: options.sessionEnv,
+		grants: options.grants,
 		executionPipelineWitness: options.executionPipelineWitness,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});

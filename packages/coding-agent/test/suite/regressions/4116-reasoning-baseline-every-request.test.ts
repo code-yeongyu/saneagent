@@ -115,7 +115,7 @@ describe("reasoning baseline on every request (senpi#4116)", () => {
 		expect(harness.agent.state.thinkingLevel).toBe("xhigh");
 		expect(harness.agent.state.reasoningBaseline).toBeUndefined();
 		expect(sent).toEqual(["xhigh", "xhigh"]);
-		expect(resumeReasoningBaseline(harness.sessionManager.getBranch())).toBeUndefined();
+		expect(resumeReasoningBaseline(await harness.sessionManager.getBranch())).toBeUndefined();
 	});
 
 	it("Given a favorite cycle refused after model_select when it rethrows then the session keeps the baseline it came in with", async () => {

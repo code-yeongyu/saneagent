@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readDarwinRows } from "./darwin-process-table.ts";
 import type { KillGuardContext, ProcessRow, ProcessView, SelectResult } from "./types.ts";
 
 /** The bound on one table read and on one dry run (DESIGN-12096 §4'). */
@@ -107,7 +108,10 @@ function parsePids(text: string): number[] {
 		.map(Number);
 }
 
-/** The production view: `/proc` on Linux (falling back to `ps`), `ps` elsewhere; `undefined` when neither answers. */
+/**
+ * The production view: `/proc` on Linux and libproc on macOS under Bun, each falling back to `ps`, and `ps` elsewhere;
+ * `undefined` when nothing answers.
+ */
 export function createProcessView(platform: string, spawnSync: KillGuardSpawnSync): ProcessView | undefined {
 	if (platform === "win32") return undefined;
 	let rows: ProcessRow[] | undefined;
@@ -118,6 +122,7 @@ export function createProcessView(platform: string, spawnSync: KillGuardSpawnSyn
 			rows = undefined;
 		}
 	}
+	if (platform === "darwin") rows = readDarwinRows(Date.now() + KILL_GUARD_DEADLINE_MS);
 	rows ??= readPsRows(spawnSync);
 	if (rows === undefined) return undefined;
 	const select = (args: readonly string[]): SelectResult => {

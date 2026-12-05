@@ -28,10 +28,10 @@ import type { EpochMs, LoopId, WakeupId } from "./types.ts";
 export const SCHEDULE_WAKEUP_TOOL = "schedule_wakeup";
 
 /** Inclusive bounds the executor clamps `delaySeconds` into. */
-export const MIN_WAKEUP_DELAY_SECONDS = 60;
-export const MAX_WAKEUP_DELAY_SECONDS = 3600;
+const MIN_WAKEUP_DELAY_SECONDS = 60;
+const MAX_WAKEUP_DELAY_SECONDS = 3600;
 
-export const SCHEDULE_WAKEUP_DESCRIPTION = `Schedule when to resume work in /loop dynamic mode. Always pass the \`prompt\` argument unless stopping. Call this as the last action before ending a dynamic loop iteration so the loop remains alive; call with \`stop: true\` to end the active dynamic loop immediately.
+const SCHEDULE_WAKEUP_DESCRIPTION = `Schedule when to resume work in /loop dynamic mode. Always pass the \`prompt\` argument unless stopping. Call this as the last action before ending a dynamic loop iteration so the loop remains alive; call with \`stop: true\` to end the active dynamic loop immediately.
 
 \`delaySeconds\` is clamped to ${MIN_WAKEUP_DELAY_SECONDS}-${MAX_WAKEUP_DELAY_SECONDS} seconds; 1200-1800 is the normal idle range, and a short delay chosen merely to poll loses prompt-cache value on many API paths. When a monitor or task notification is the primary wake source, the scheduled delay is only a fallback heartbeat.
 
@@ -161,13 +161,13 @@ export interface LoopToolRegistrationDeps {
 	readonly scheduler: ScheduleWakeupSchedulerPort;
 }
 
-export const NO_ACTIVE_DYNAMIC_LOOP_ERROR = `${SCHEDULE_WAKEUP_TOOL} can only be used while a dynamic /loop is active.`;
-export const FIXED_TICK_ERROR = `This is a fixed /loop tick; the recurring schedule re-arms automatically. Do not call ${SCHEDULE_WAKEUP_TOOL}.`;
-export const MISSING_PROMPT_ERROR = "prompt is required and must be non-empty unless stop is true.";
-export const MISSING_DELAY_ERROR = "delaySeconds is required unless stop is true.";
-export const NON_INTEGER_DELAY_ERROR = "delaySeconds must be a finite integer number of seconds.";
-export const BLANK_REASON_ERROR = "reason is required and must be non-empty.";
-export const NOOP_WITH_STOP_ERROR = "noop must be omitted when stop is true.";
+const NO_ACTIVE_DYNAMIC_LOOP_ERROR = `${SCHEDULE_WAKEUP_TOOL} can only be used while a dynamic /loop is active.`;
+const FIXED_TICK_ERROR = `This is a fixed /loop tick; the recurring schedule re-arms automatically. Do not call ${SCHEDULE_WAKEUP_TOOL}.`;
+const MISSING_PROMPT_ERROR = "prompt is required and must be non-empty unless stop is true.";
+const MISSING_DELAY_ERROR = "delaySeconds is required unless stop is true.";
+const NON_INTEGER_DELAY_ERROR = "delaySeconds must be a finite integer number of seconds.";
+const BLANK_REASON_ERROR = "reason is required and must be non-empty.";
+const NOOP_WITH_STOP_ERROR = "noop must be omitted when stop is true.";
 
 function clampDelaySeconds(requested: number): number {
 	return Math.min(MAX_WAKEUP_DELAY_SECONDS, Math.max(MIN_WAKEUP_DELAY_SECONDS, requested));
