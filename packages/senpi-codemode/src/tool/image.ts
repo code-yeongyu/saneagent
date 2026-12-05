@@ -280,11 +280,7 @@ function truncationMetaFromSummary(
 	return {
 		direction: "tail",
 		truncatedBy: columnOnly ? "columns" : byteCapped ? "bytes" : "lines",
-		...(columnOnly
-			? { maxColumns, columnTruncatedLines: clampedLines }
-			: byteCapped
-				? { maxBytes: tailBytes }
-				: {}),
+		...(columnOnly ? { maxColumns, columnTruncatedLines: clampedLines } : byteCapped ? { maxBytes: tailBytes } : {}),
 		totalLines: summary.totalLines,
 		totalBytes: summary.totalBytes,
 		outputLines: summary.outputLines,
