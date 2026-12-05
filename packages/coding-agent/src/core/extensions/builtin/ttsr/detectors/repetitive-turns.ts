@@ -2,10 +2,10 @@ import type { DetectorMatch } from "../types.ts";
 
 export const REPETITIVE_TURNS_RULE_NAME = "repetitive-turns";
 
-export const REPETITIVE_TURNS_SIMILARITY_THRESHOLD = 0.55;
-export const REPETITIVE_TURNS_STREAK_LENGTH = 3;
+const REPETITIVE_TURNS_SIMILARITY_THRESHOLD = 0.55;
+const REPETITIVE_TURNS_STREAK_LENGTH = 3;
 export const REPETITIVE_TURNS_MIN_NORMALIZED_CHARS = 40;
-export const REPETITIVE_TURNS_HISTORY_CAPACITY = 6;
+const REPETITIVE_TURNS_HISTORY_CAPACITY = 6;
 
 const WORD_PATTERN = /[\p{L}\p{N}#]+/gu;
 const DIGIT_RUN_PATTERN = /\d[\d.,:/-]*/g;

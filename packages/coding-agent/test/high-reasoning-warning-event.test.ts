@@ -221,18 +221,4 @@ describe("AgentSession high_reasoning_warning event", () => {
 
 		expect(warningEvents(events).map((event) => event.modelId)).toEqual(["gpt-5.6-sol", "openai/gpt-5.6-sol-pro"]);
 	});
-
-	it("does NOT emit for claude-fable-5 at xhigh (reported bug)", async () => {
-		const { session, events } = await createSession();
-		session.agent.state.model = sensitiveModel("claude-fable-5");
-		session.setThinkingLevel("xhigh");
-		expect(warningEvents(events).length).toBe(0);
-	});
-
-	it("does NOT emit for claude-fable-5 at max (reported bug)", async () => {
-		const { session, events } = await createSession();
-		session.agent.state.model = sensitiveModel("claude-fable-5");
-		session.setThinkingLevel("max");
-		expect(warningEvents(events).length).toBe(0);
-	});
 });

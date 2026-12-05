@@ -55,7 +55,7 @@ export function isReplayFor(message: SDKMessage, uuid: string): boolean {
 	return message.type === "user" && "isReplay" in message && message.isReplay === true && message.uuid === uuid;
 }
 
-export function isAutonomousResult(message: Extract<SDKMessage, { type: "result" }>): boolean {
+function isAutonomousResult(message: Extract<SDKMessage, { type: "result" }>): boolean {
 	if (message.origin && message.origin.kind !== "human") return true;
 	const wire = message as SDKMessage & {
 		parent_tool_use_id?: unknown;

@@ -16,7 +16,7 @@ export const DELIVERY_RECORD_SCHEMAS = {
 		text: Str,
 		sender: Opt(DeliverySender),
 		displayText: OptStr,
-		deliverAs: literals("steer", "followUp"),
+		deliverAs: literals("steer", "followUp", "notice"),
 		expectedTurnId: OptId,
 		whenIdle: Opt(literals("start", "queue")),
 		chainCount: Opt(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),

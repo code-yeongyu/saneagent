@@ -92,9 +92,9 @@ describe("AgentSession tool orchestration", () => {
 			[`${parent}/3`, "run_tools", "error"],
 		]);
 		// The record is persisted with the session.
-		const persisted = harness.sessionManager
-			.getBranch()
-			.find((entry) => entry.type === "message" && entry.message.role === "toolResult");
+		const persisted = (await harness.sessionManager.getBranch()).find(
+			(entry) => entry.type === "message" && entry.message.role === "toolResult",
+		);
 		expect(persisted?.type === "message" && persisted.message).toMatchObject({ nestedCalls: result.nestedCalls });
 	});
 

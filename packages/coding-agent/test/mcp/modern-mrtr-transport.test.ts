@@ -45,6 +45,7 @@ describe("MRTR transport correlation", () => {
 				sink: { logger },
 				elicitationUiProvider: undefined,
 				onStart: () => {},
+				serverName: "fixture",
 			});
 			cleanup.push(() => materialized.close());
 			const closed = Promise.withResolvers<void>();

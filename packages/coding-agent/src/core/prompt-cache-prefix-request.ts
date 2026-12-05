@@ -91,7 +91,7 @@ export class PromptCachePrefixBuilds {
  * never declared itself safe could consume one-shot state for a turn that does not exist,
  * so while one is registered the build is skipped before any handler runs.
  */
-export async function buildPromptCachePrefixRequest(
+async function buildPromptCachePrefixRequest(
 	sources: PromptCachePrefixSources,
 	signal: AbortSignal,
 	requestOptions: PromptCachePrefixRequestOptions = {},
