@@ -1,8 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename, extname } from "node:path";
-import type { EventLoopSlicer } from "../../../event-loop-slicer.ts";
+import { contentDigest } from "../../../../utils/content-digest.ts";
 import { extensionLoadKey } from "../../extension-load-key.ts";
-import type { ExtensionAPI, ToolInfo } from "../../types.ts";
+import type { ExtensionAPI, ExtensionContext, ToolInfo } from "../../types.ts";
 import {
 	type Bm25Result,
 	type Bm25SearchOptions,
@@ -12,8 +11,9 @@ import {
 	tokenizeToolText,
 } from "./engine/bm25.ts";
 import type { ToolSearchDocument, ToolSearchSource } from "./engine/document.ts";
-import { deriveExtensionRegistrationId, rehydrate } from "./engine/marker.ts";
-import { activationMarkerCandidates } from "./engine/marker-candidates.ts";
+import { activationMarkers } from "./activation-history.ts";
+import { parseActivationMarkers, type ParsedActivationMarker, restoreActivationMarkers } from "./engine/marker.ts";
+import { extensionDocuments } from "./extension-document.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "./tool.ts";
 
 export interface ToolSearchFeederHooks {
@@ -26,6 +26,9 @@ export interface ToolSearchRuntime {
 	getActiveTools(): string[];
 	setActiveTools(names: readonly string[]): void;
 }
+
+type SessionHistory = Pick<ExtensionContext["sessionManager"], "getEntries"> &
+	Partial<Pick<ExtensionContext["sessionManager"], "reduceHistory">>;
 
 type RuntimeApi = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "setActiveTools">;
 
@@ -165,6 +168,19 @@ export class ToolSearchService {
 		return buildBm25Index(this.getCatalog()).search(query, limit, { precision: DEFAULT_BM25_PRECISION, ...options });
 	}
 
+	/**
+	 * Rank the tools the session routes through eval only (senpi#6886). They are never catalog entries, so no feeder
+	 * can activate them; a model reaches them as `tool.<name>(...)` inside an eval cell.
+	 */
+	searchEvalOnly(query: string, limit = 10, options: Bm25SearchOptions = {}): Bm25Result[] {
+		const catalogNames = new Set(this.getCatalog().map((doc) => doc.name));
+		const evalOnly = this.#runtime
+			.getAllTools()
+			.filter((tool) => tool.evalOnly === true && !catalogNames.has(tool.name));
+		const docs = extensionDocuments(evalOnly);
+		return buildBm25Index(docs).search(query, limit, { precision: DEFAULT_BM25_PRECISION, ...options });
+	}
+
 	/** Route all matches through their owning feeder, even when already active. */
 	activate(matches: readonly Bm25Result[]): string[] {
 		this.#assertLive();
@@ -194,25 +210,25 @@ export class ToolSearchService {
 		const catalog = this.getCatalog();
 		if (this.#historyScannedGeneration === this.#registryGeneration) return [];
 		this.#historyScannedGeneration = this.#registryGeneration;
-		return this.#rehydrate(messages, catalog);
+		return this.#rehydrate(parseActivationMarkers(messages), catalog);
 	}
 
 	/**
-	 * `maybeRehydrateFromHistory` for a whole session's entries: the candidate scan yields to the
-	 * event loop, so a large transcript does not hold a shared host while it opens (senpi#3518).
+	 * `maybeRehydrateFromHistory` for a whole session's history (senpi#7600). The session folds its history into the
+	 * promotions it holds and keeps them across extension generations, so a later replay reads only the entries appended
+	 * since instead of the whole file. A reader without the session's fold (a test double) folds its entries once.
 	 */
-	async maybeRehydrateFromHistoryInSlices(messages: readonly unknown[], slicer: EventLoopSlicer): Promise<string[]> {
-		this.getCatalog();
-		if (this.#historyScannedGeneration === this.#registryGeneration) return [];
-		const generation = this.#registryGeneration;
-		this.#historyScannedGeneration = generation;
-		const candidates = await activationMarkerCandidates(messages, slicer);
-		// A catalog change while scanning is replayed by the next context build against the new generation.
-		if (this.isDisposed || generation !== this.#registryGeneration) return [];
-		return this.#rehydrate(candidates, this.getCatalog());
+	async maybeRehydrateFromSessionHistory(history: SessionHistory): Promise<string[]> {
+		const catalog = this.getCatalog();
+		if (catalog.length === 0 || this.#historyScannedGeneration === this.#registryGeneration) return [];
+		this.#historyScannedGeneration = this.#registryGeneration;
+		const promotions = history.reduceHistory
+			? await history.reduceHistory(activationMarkers)
+			: (await history.getEntries()).reduce(activationMarkers.add, activationMarkers.initial());
+		return this.#rehydrate(promotions.values(), catalog);
 	}
 
-	#rehydrate(messages: readonly unknown[], catalog: ToolSearchDocument[]): string[] {
+	#rehydrate(markers: Iterable<ParsedActivationMarker>, catalog: ToolSearchDocument[]): string[] {
 		const docsByName = new Map(
 			catalog.map((doc) => [
 				doc.name,
@@ -224,19 +240,15 @@ export class ToolSearchService {
 				},
 			]),
 		);
-		const restored = rehydrate(messages, docsByName);
+		const restored = restoreActivationMarkers(markers, docsByName);
 		if (restored.length > 0) this.#activateNames(restored, catalog);
 		return restored;
 	}
 
 	#refreshExtensionDocs(): void {
-		const docs = this.#runtime
-			.getAllTools()
-			.filter((tool) => tool.exposure === "search" && tool.allowLazyActivation)
-			.map(extensionDocument)
-			.filter((doc): doc is ToolSearchDocument => doc !== undefined)
-			.sort((left, right) => left.name.localeCompare(right.name));
-		const fingerprint = JSON.stringify(docs);
+		const lazy = this.#runtime.getAllTools().filter((tool) => tool.exposure === "search" && tool.allowLazyActivation);
+		const docs = extensionDocuments(lazy).sort((left, right) => left.name.localeCompare(right.name));
+		const fingerprint = contentDigest(docs);
 		if (fingerprint === this.#extensionFingerprint) return;
 		this.#extensionDocs = docs;
 		this.#extensionFingerprint = fingerprint;
@@ -279,31 +291,6 @@ export class ToolSearchService {
 		const added = [...new Set(names.filter((name) => !active.has(name)))].sort();
 		this.#runtime.setActiveTools([...current, ...added]);
 	}
-}
-
-function extensionDocument(tool: ToolInfo): ToolSearchDocument | undefined {
-	if (tool.name.length === 0) return undefined;
-	const ownerLabel = extensionOwnerLabel(tool);
-	const registrationId = deriveExtensionRegistrationId(tool.sourceInfo, tool.name);
-	if (registrationId.length === 0) return undefined;
-	return {
-		name: tool.name,
-		label: tool.label,
-		aliases: [],
-		description: tool.description,
-		searchText: tool.searchText,
-		keywords: tool.searchKeywords,
-		source: "extension",
-		group: tool.searchGroup ?? ownerLabel,
-		ownerLabel,
-		registrationId,
-	};
-}
-
-function extensionOwnerLabel(tool: ToolInfo): string {
-	const fileName = basename(tool.sourceInfo.path);
-	const extension = extname(fileName);
-	return extension.length === 0 ? fileName : fileName.slice(0, -extension.length);
 }
 
 function isValidDocument(doc: ToolSearchDocument, source: ToolSearchSource): boolean {

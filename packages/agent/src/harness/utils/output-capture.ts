@@ -3,8 +3,8 @@ import type { ShellOutputCaptureOptions, ShellOutputMetadata, ShellOutputUpdate,
 import { AdaptivePublisher } from "./adaptive-publisher.ts";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateHead, truncateTail, utf8ByteLength } from "./truncate.ts";
 
-export const OUTPUT_MIN_EMIT_INTERVAL_MS = 100;
-export const OUTPUT_TARGET_BYTES_PER_SECOND = 100 * 1024;
+const OUTPUT_MIN_EMIT_INTERVAL_MS = 100;
+const OUTPUT_TARGET_BYTES_PER_SECOND = 100 * 1024;
 
 const INVALID_SHELL_OUTPUT = /[\x00-\x08\x0b-\x1f\ufff9-\ufffb]/g;
 const textEncoder = new TextEncoder();

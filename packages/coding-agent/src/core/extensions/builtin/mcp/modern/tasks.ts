@@ -1,11 +1,11 @@
-import type { MrtrInputResponse } from "./elicitation.ts";
+import type { McpInputResponse } from "./url-elicitation.ts";
 import { McpMrtrError } from "./errors.ts";
 import { isRecord } from "./form-schema.ts";
 import { parseInputs } from "./inputs.ts";
 import { mcpAbortableDelay, mcpInterrupted, type McpClock } from "../wrap.ts";
 
 export const MCP_TASK_EXTENSION = "io.modelcontextprotocol/tasks";
-export const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
+const MCP_TASK_TIMEOUT_ENV = "SENPI_MCP_TASK_TIMEOUT_MS";
 const DEFAULT_TASK_TIMEOUT_MS = 30 * 60_000;
 
 export function mcpTaskTimeoutMs(): number {
@@ -48,7 +48,7 @@ export async function followMcpTask(
 		signal: AbortSignal;
 		timeoutMs: number;
 		send: (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
-		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, MrtrInputResponse>>;
+		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, McpInputResponse>>;
 		progress: (task: { taskId: string; status: string; statusMessage?: string }) => void;
 	},
 ): Promise<Record<string, unknown>> {

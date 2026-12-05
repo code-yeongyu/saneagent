@@ -105,6 +105,8 @@ export interface ToolDispatcherOptions {
 
 export interface ToolDispatcher {
 	readonly kind: ToolRuntimeKind;
+	/** Tool bodies dispatched through `run` that have not settled yet, wherever they run. */
+	readonly executing: number;
 	run<TDetails = unknown>(
 		call: ToolDispatchCall<TDetails>,
 	): Promise<AgentToolResult<TDetails | ToolUnavailableDetails>>;
@@ -123,7 +125,7 @@ type InProcessDispatchOptions = Pick<ToolDispatcherOptions, "hostCalls" | "stuck
  * session runs the child runtime dispatches there, and never when the definition
  * is server-pinned (injected `operations` / policy override captured at creation).
  */
-export function resolveToolPlacement(
+function resolveToolPlacement(
 	definition: Pick<ToolDefinition, "name" | "placement" | "serverPinned">,
 	runtime: ToolRuntimeKind,
 ): ToolPlacement {
@@ -136,7 +138,22 @@ export function resolveToolPlacement(
 abstract class BaseToolDispatcher implements ToolDispatcher {
 	abstract readonly kind: ToolRuntimeKind;
 
-	abstract run<TDetails>(
+	#executing = 0;
+
+	get executing(): number {
+		return this.#executing;
+	}
+
+	async run<TDetails>(call: ToolDispatchCall<TDetails>): Promise<AgentToolResult<TDetails | ToolUnavailableDetails>> {
+		this.#executing++;
+		try {
+			return await this.dispatch(call);
+		} finally {
+			this.#executing--;
+		}
+	}
+
+	protected abstract dispatch<TDetails>(
 		call: ToolDispatchCall<TDetails>,
 	): Promise<AgentToolResult<TDetails | ToolUnavailableDetails>>;
 
@@ -216,7 +233,7 @@ export class InProcessToolDispatcher extends BaseToolDispatcher {
 		await Promise.all([...this.#live].map((run) => run.close()));
 	}
 
-	run<TDetails>(call: ToolDispatchCall<TDetails>): Promise<AgentToolResult<TDetails>> {
+	protected dispatch<TDetails>(call: ToolDispatchCall<TDetails>): Promise<AgentToolResult<TDetails>> {
 		return this.runOnServer(call);
 	}
 
@@ -256,7 +273,9 @@ export class ChildToolDispatcher extends BaseToolDispatcher {
 		this.#kindRunner = kindRunner;
 	}
 
-	run<TDetails>(call: ToolDispatchCall<TDetails>): Promise<AgentToolResult<TDetails | ToolUnavailableDetails>> {
+	protected dispatch<TDetails>(
+		call: ToolDispatchCall<TDetails>,
+	): Promise<AgentToolResult<TDetails | ToolUnavailableDetails>> {
 		if (this.placementFor(call.definition) === "server") {
 			return this.runOnServer(call);
 		}
@@ -361,7 +380,7 @@ function isToolResult<TDetails>(value: unknown): value is AgentToolResult<TDetai
 	return typeof value === "object" && value !== null && Array.isArray(Reflect.get(value, "content"));
 }
 
-export function unavailableToolResult(toolName: string): AgentToolResult<ToolUnavailableDetails> {
+function unavailableToolResult(toolName: string): AgentToolResult<ToolUnavailableDetails> {
 	return {
 		content: [
 			{
@@ -374,7 +393,7 @@ export function unavailableToolResult(toolName: string): AgentToolResult<ToolUna
 	};
 }
 
-export function unavailableBashOperations(): BashOperations {
+function unavailableBashOperations(): BashOperations {
 	return {
 		exec: async () => {
 			throw new Error(

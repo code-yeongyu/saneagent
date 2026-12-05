@@ -1,11 +1,18 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import chalk from "chalk";
 import { canonicalizePath, resolvePath } from "../utils/paths.ts";
+import { CONTEXT_FILE_NAMES } from "./context-file-names.ts";
 import { stripBom } from "../utils/text.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
 import { findGitPaths } from "./footer-data-provider.ts";
+import {
+	defaultInstructionScope,
+	type InstructionScope,
+	instructionPathKey,
+	instructionWalkStep,
+} from "./instruction-scope.ts";
 
 export interface ContextFile {
 	path: string;
@@ -24,15 +31,24 @@ export type ContextFiles = ContextFile[] & { readonly diagnostics: ResourceDiagn
 export interface ContextFileLimits {
 	maxBytesPerFile?: number;
 	maxTotalBytes?: number;
+	/**
+	 * The global (user-scope) context file to load instead of the agent-dir probe (senpi#5567).
+	 * Honored from the user's own settings only (`SettingsManager.getGlobalContextFilePath`); a
+	 * project's settings never set it. A leading `~` is expanded; a relative path resolves against
+	 * the agent dir, like other paths in global settings; a directory runs the same candidate probe
+	 * as the agent dir. Unset or blank keeps the agent-dir file. A path that is set but missing,
+	 * unreadable, a special file, or a directory with no candidate falls back to the agent-dir probe
+	 * and reports one warning diagnostic instead of erroring.
+	 */
+	globalPath?: string;
 }
 
-export const DEFAULT_CONTEXT_FILE_MAX_BYTES = 64 * 1024;
-export const DEFAULT_CONTEXT_FILES_MAX_TOTAL_BYTES = 128 * 1024;
+const DEFAULT_CONTEXT_FILE_MAX_BYTES = 64 * 1024;
+const DEFAULT_CONTEXT_FILES_MAX_TOTAL_BYTES = 128 * 1024;
 const MIN_USEFUL_BYTES = 1024;
 
 function loadContextFileFromDir(dir: string): ContextFile | null {
-	const candidates = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
-	for (const filename of candidates) {
+	for (const filename of CONTEXT_FILE_NAMES) {
 		const filePath = join(dir, filename);
 		if (existsSync(filePath)) {
 			try {
@@ -49,6 +65,52 @@ function loadContextFileFromDir(dir: string): ContextFile | null {
 		}
 	}
 	return null;
+}
+
+interface GlobalContextFileResult {
+	file: ContextFile | null;
+	/** Set when a configured `globalPath` could not be used, so a typo is visible instead of silent. */
+	diagnostic?: ResourceDiagnostic;
+}
+
+/**
+ * The global user-scope context file (senpi#5567). `contextFiles.globalPath` names a file (or a
+ * directory to probe for the usual candidates) to load in place of the agent-dir file. Precedence
+ * is defined and never errors: a blank or unset path keeps the agent-dir probe silently; a
+ * configured target that is missing, unreadable, a special file, or a directory with no candidates
+ * falls back to the agent-dir probe and returns one warning naming the configured path.
+ */
+function loadGlobalContextFile(agentDir: string, globalPath: string | undefined): GlobalContextFileResult {
+	const explicit = typeof globalPath === "string" ? globalPath.trim() : "";
+	if (explicit === "") return { file: loadContextFileFromDir(agentDir) };
+	const resolved = resolvePath(explicit, agentDir);
+	const fallBack = (problem: string): GlobalContextFileResult => ({
+		file: loadContextFileFromDir(agentDir),
+		diagnostic: {
+			type: "warning",
+			path: resolved,
+			message: `contextFiles.globalPath ${problem}; using the global context file from ${agentDir} instead.`,
+		},
+	});
+	let stats: Stats;
+	try {
+		stats = statSync(resolved);
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		return fallBack(
+			code === "ENOENT" || code === "ENOTDIR" ? "does not exist" : `could not be read (${String(error)})`,
+		);
+	}
+	if (stats.isDirectory()) {
+		const file = loadContextFileFromDir(resolved);
+		return file ? { file } : fallBack("is a directory with no AGENTS.md or CLAUDE.md");
+	}
+	if (!stats.isFile()) return fallBack("is not a regular file or directory");
+	try {
+		return { file: { path: resolved, content: stripBom(readFileSync(resolved, "utf-8")) } };
+	} catch (error) {
+		return fallBack(`could not be read (${String(error)})`);
+	}
 }
 
 /**
@@ -161,26 +223,33 @@ function applyContextFileLimits(files: ContextFile[], limits: ContextFileLimits)
 	return Object.assign(kept, { diagnostics });
 }
 
-/** Compares directories by their real path, ignoring case where the filesystem does (Windows). */
-function directoryKey(dir: string): string {
-	const real = canonicalizePath(resolvePath(dir));
-	return process.platform === "win32" ? real.toLowerCase() : real;
-}
-
+/**
+ * `instructionScope` (omo#15455) bounds the ancestor walk: with `agentDirOnly` the home directory's
+ * file is never read and a walk from inside the home directory stops below it; with `stopAt` the
+ * boundary directory is the last one read. Unset keeps the walk to the filesystem root.
+ */
 export function loadProjectContextFiles(
-	options: { cwd: string; agentDir: string; homeDir?: string } & ContextFileLimits,
+	options: {
+		cwd: string;
+		agentDir: string;
+		homeDir?: string;
+		instructionScope?: InstructionScope;
+	} & ContextFileLimits,
 ): ContextFiles {
 	const resolvedCwd = resolvePath(options.cwd);
 	const resolvedAgentDir = resolvePath(options.agentDir);
-	const homeKey = directoryKey(options.homeDir ?? homedir());
+	const scope = options.instructionScope ?? defaultInstructionScope(options.homeDir ?? homedir());
+	const homeKey = instructionPathKey(scope.homeDir);
+	const walkStep = instructionWalkStep(scope);
 
 	const contextFiles: ContextFile[] = [];
+	// Real-path keys: a symlinked ancestor file that points at an already loaded file is the same file.
 	const seenPaths = new Set<string>();
 
-	const globalContext = loadContextFileFromDir(resolvedAgentDir);
-	if (globalContext) {
-		contextFiles.push({ ...globalContext, scope: "user" });
-		seenPaths.add(globalContext.path);
+	const globalContext = loadGlobalContextFile(resolvedAgentDir, options.globalPath);
+	if (globalContext.file) {
+		contextFiles.push({ ...globalContext.file, scope: "user" });
+		seenPaths.add(instructionPathKey(globalContext.file.path));
 	}
 
 	const ancestorContextFiles: ContextFile[] = [];
@@ -189,15 +258,19 @@ export function loadProjectContextFiles(
 	let currentDir = resolvedCwd;
 
 	while (true) {
+		const step = walkStep(currentDir);
+		if (step === "stop") break;
 		const contextFile = loadContextFileFromDir(currentDir);
 		const isShadowed =
 			shadowedContextFile !== undefined && canonicalizePath(contextFile?.path ?? "") === shadowedContextFile;
-		if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
+		const contextFileKey = contextFile ? instructionPathKey(contextFile.path) : undefined;
+		if (contextFile && contextFileKey !== undefined && !isShadowed && !seenPaths.has(contextFileKey)) {
 			ancestorContextFiles.unshift(
-				directoryKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
+				instructionPathKey(currentDir) === homeKey ? { ...contextFile, scope: "user" } : contextFile,
 			);
-			seenPaths.add(contextFile.path);
+			seenPaths.add(contextFileKey);
 		}
+		if (step === "last") break;
 
 		const parentDir = dirname(currentDir);
 		if (parentDir === currentDir) break;
@@ -206,5 +279,7 @@ export function loadProjectContextFiles(
 
 	contextFiles.push(...ancestorContextFiles);
 
-	return applyContextFileLimits(contextFiles, options);
+	const limited = applyContextFileLimits(contextFiles, options);
+	if (globalContext.diagnostic) limited.diagnostics.unshift(globalContext.diagnostic);
+	return limited;
 }

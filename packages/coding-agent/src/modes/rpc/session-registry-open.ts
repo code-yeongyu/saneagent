@@ -7,11 +7,13 @@ import { EffectLedger } from "./effect-ledger.ts";
 import { assertRequestedModelResolved } from "./open-session-model.ts";
 
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { SessionAcceptanceLane } from "./session-acceptance-lane.ts";
 import { structuredLaneEnabled } from "./structured-session-records.ts";
 import { setSessionRecoveryEpoch } from "../../core/session-recovery-identity.ts";
 import { startOpenTimer } from "../../core/open-timing.ts";
 import { attachToOpenSession } from "./session-registry-attach.ts";
+import { adoptRuntimePersona, personaRefusal } from "./session-entry-persona.ts";
 import {
 	type PendingClaims,
 	settleClosingReservation,
@@ -49,7 +51,7 @@ export async function openRegistrySession(
 	host.validateProfile(requested);
 	const profile = resolveMovedProfile(requested);
 	host.syncRuntimeMetadata();
-	const sessionPath = profile.sessionPath ? canonicalSessionPath(profile.sessionPath) : undefined;
+	const sessionPath = profile.sessionPath ? canonicalSessionPath(profile.sessionPath, outsideThisMachine) : undefined;
 	// Taken SYNCHRONOUSLY, before any await, exactly like the path reservation below: a
 	// concurrent open naming the same durable id must find this one already recorded rather
 	// than a window between the decision and the record of it. Two LIVE sessions may never
@@ -58,7 +60,7 @@ export async function openRegistrySession(
 	const requestedDurableId = profile.durableSessionId;
 	if (requestedDurableId !== undefined) {
 		for (const entry of host.entries.values()) {
-			if (entry.state === "closed") continue;
+			if (entry.state === "closed" || entry.speculative) continue;
 			if (entry.durableSessionId !== requestedDurableId) continue;
 			if (sessionPath !== undefined && entry.reservationKey === sessionPath) continue;
 			throw new RpcSessionRegistryError("session_id_in_use");
@@ -108,7 +110,7 @@ export async function openRegistrySession(
 			);
 	}
 
-	const handle = host.nextHandle();
+	const handle = options?.routedHandle ?? host.nextHandle();
 	let opening: OpeningEntry;
 	try {
 		opening = buildOpeningEntry({
@@ -140,7 +142,8 @@ export async function openRegistrySession(
 	const { entry, storedProfile, runtimeProfile, sessionStartEvent, settleOpen } = opening;
 	host.entries.set(handle, entry);
 	claimSettled?.();
-	host.options.onSizeChange?.(host.entries.size);
+	if (!entry.speculative)
+		host.options.onSizeChange?.([...host.entries.values()].filter((item) => !item.speculative).length);
 	const timer = startOpenTimer(`registry-open:${handle}`);
 	try {
 		const newSessionOptions = {
@@ -157,7 +160,9 @@ export async function openRegistrySession(
 						newSessionOptions,
 						host.options.createSlicer?.(),
 					)
-			: SessionManager.create(storedProfile.cwd, undefined, newSessionOptions);
+			: options?.speculative || storedProfile.persistence === "none"
+				? SessionManager.inMemory(storedProfile.cwd, newSessionOptions)
+				: SessionManager.create(storedProfile.cwd, undefined, newSessionOptions);
 		timer.mark("session_manager");
 		entry.runtime = await runWithProviderScope(entry.scope, () =>
 			createAgentSessionRuntime(host.options.createRuntime, {
@@ -169,22 +174,25 @@ export async function openRegistrySession(
 			}),
 		);
 		timer.mark("runtime");
+		adoptRuntimePersona(entry, entry.runtime.launchProfile?.persona);
 		assertRequestedModelResolved(runtimeProfile, entry.runtime.diagnostics);
 		ClientAdmissions.sealQueuedOnReplace(entry.runtime);
 		EffectLedger.sealOnReplace(entry.runtime);
-		entry.durableSessionId = manager.getSessionId();
+		const durableSessionId = manager.getSessionId();
+		if (!entry.speculative) entry.durableSessionId = durableSessionId;
 		entry.sessionPath ??= manager.getSessionFile();
 		// The accepted baseline precedes the open, so router admission and its reply come after it (R3.C1.1).
 		// Gated like a worker incarnation's lane: with the flag off no session owns one (RULING-112).
-		if (host.options.workerIsolate !== true && structuredLaneEnabled()) {
+		// A memory-only session keeps no recovery generations on disk (senpi#7567).
+		if (host.options.workerIsolate !== true && structuredLaneEnabled() && storedProfile.persistence !== "none") {
 			entry.acceptance = new SessionAcceptanceLane(undefined, undefined, host.options.agentDir);
-			await entry.acceptance.generations.bind(entry.durableSessionId);
+			await entry.acceptance.generations.bind(durableSessionId);
 			entry.acceptance.bootstrap({ transcript: manager.beginTranscriptJournal() });
 			setSessionRecoveryEpoch(entry.runtime.session, entry.acceptance.recoveryEpoch);
 		}
 		entry.state = "open";
 		settleOpen.resolve();
-		return { sessionId: handle, durableSessionId: entry.durableSessionId, sessionPath: entry.sessionPath };
+		return { sessionId: handle, durableSessionId, sessionPath: entry.sessionPath };
 	} catch (error) {
 		// Runtime construction may have started extensions, watchers, and provider
 		// registrations before it rejects. Keep the reservation and entry private
@@ -199,13 +207,15 @@ export async function openRegistrySession(
 				await entry.scope.close?.();
 			} finally {
 				host.entries.delete(handle);
-				host.options.onSizeChange?.(host.entries.size);
+				if (!entry.speculative)
+					host.options.onSizeChange?.([...host.entries.values()].filter((item) => !item.speculative).length);
 				if (sessionPath) await releaseWithinGrace(host.teardownHost, handle, sessionPath);
 			}
 		}
-		if (error instanceof RpcSessionRegistryError) {
-			settleOpen.reject(error);
-			throw error;
+		const typed = error instanceof RpcSessionRegistryError ? error : personaRefusal(error);
+		if (typed !== undefined) {
+			settleOpen.reject(typed);
+			throw typed;
 		}
 		const wrapped = new RpcSessionRegistryError("open_failed", error instanceof Error ? error.message : undefined);
 		settleOpen.reject(wrapped);

@@ -120,7 +120,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
-export function buildCursorLoginUrl(challenge: string, uuid: string): string {
+function buildCursorLoginUrl(challenge: string, uuid: string): string {
 	const url = new URL(CURSOR_LOGIN_URL);
 	url.searchParams.set("challenge", challenge);
 	url.searchParams.set("uuid", uuid);

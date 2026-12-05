@@ -12,16 +12,20 @@ import {
 	decodeWord,
 	INCARNATION_MAX,
 	incarnationOf,
+	maskOfRoles,
 	nextIncarnation,
 	readAuthority,
 	storeNarrowed,
 	storeRetired,
 } from "../../src/modes/rpc/connection-authority.ts";
+import { ConnectionRoles } from "../../src/modes/rpc/connection-roles.ts";
+import { parseDeclaration } from "../../src/modes/rpc/delegation-declaration.ts";
 import type { DelegationDescriptor } from "../../src/modes/rpc/delegation-record.ts";
 import { awaitWord } from "./rpc-delegated-host-support.ts";
 
 const IU = "interactive_user";
 const TP = "task_parent";
+const PI = "person_inputs";
 const PRINCIPAL = { deviceId: "x307-device" };
 
 describe("W5: the authority word", () => {
@@ -43,10 +47,44 @@ describe("W5: the authority word", () => {
 		expect(changed).toEqual([true, true, false, true, false]);
 		expect(epochs).toEqual([1, 2, 3, 3, 4, 4]);
 		expect(readAuthority(buffer)).toEqual({ epoch: 4, retired: true, mask: 0, roles: [] });
-		expect(Atomics.load(new Int32Array(buffer), 0)).toBe(36);
-		expect(decodeWord(36).epoch).toBe(4);
+		expect(Atomics.load(new Int32Array(buffer), 0)).toBe(72);
+		expect(decodeWord(72).epoch).toBe(4);
 		expect(storeNarrowed(buffer, [IU, TP])).toBe(false);
 		expect(readAuthority(createAuthority(2, 0)).epoch).toBe(1);
+	});
+});
+
+describe("person_inputs in the authority word", () => {
+	it("carries the role beside the retired bit and the epoch, leaving every existing word unchanged", () => {
+		expect(maskOfRoles([IU, TP, "peer_agent"])).toBe(7);
+		expect(Atomics.load(new Int32Array(createAuthority(1, 3)), 0)).toBe(19);
+		const buffer = createAuthority(1, maskOfRoles([IU, PI]));
+		expect(readAuthority(buffer)).toMatchObject({ epoch: 1, retired: false, roles: [IU, PI] });
+		expect(storeRetired(buffer)).toBe(true);
+		expect(readAuthority(buffer)).toMatchObject({ epoch: 2, retired: true, roles: [IU, PI] });
+		const narrowed = createAuthority(1, maskOfRoles([IU, PI]));
+		expect(storeNarrowed(narrowed, [IU])).toBe(true);
+		expect(readAuthority(narrowed)).toMatchObject({ epoch: 2, retired: false, roles: [IU] });
+	});
+
+	it("lets a host-mode delegation grant person_inputs, and only a granted word admits the claim", () => {
+		expect(parseDeclaration({ principal: PRINCIPAL, granted: ["drive"], roles: [PI] })).toMatchObject({
+			roles: new Set([PI]),
+		});
+		const admits = (granted: readonly string[]): boolean => {
+			const descriptor: DelegationDescriptor = {
+				principal: PRINCIPAL,
+				mode: "host",
+				incarnation: 1,
+				authority: createAuthority(1, maskOfRoles(granted)),
+			};
+			const roles = new ConnectionRoles();
+			roles.useDelegations(() => ({ descriptor, closed: false }));
+			expect(roles.declare("c", [PI], 1)).toBe("declared");
+			return roles.has("c", PI);
+		};
+		expect(admits([PI])).toBe(true);
+		expect(admits([IU, TP])).toBe(false);
 	});
 });
 

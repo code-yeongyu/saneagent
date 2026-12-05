@@ -21,7 +21,11 @@ export interface SessionRegistrySession {
 	readonly onExit?: (handler: () => void) => (() => void) | undefined;
 	readonly stop?: () => MaybePromise<unknown>;
 	readonly kill?: (signal?: TerminalSessionSignal) => MaybePromise<unknown>;
+	/** kill() plus every descendant that left the process group (TerminalSession, senpi#7863); preferred when present. */
+	readonly killTree?: (signal?: TerminalSessionSignal) => MaybePromise<unknown>;
 	readonly signal?: (signal: TerminalSessionSignal) => MaybePromise<unknown>;
+	/** Stops what the session left in its process group after it settled (TerminalSession, senpi#6201). */
+	readonly stopLeftover?: () => Promise<unknown>;
 	readonly waitExit?: () => Promise<unknown>;
 	readonly wait?: () => Promise<unknown>;
 }

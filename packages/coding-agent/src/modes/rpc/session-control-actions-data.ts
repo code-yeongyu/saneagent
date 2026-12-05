@@ -6,6 +6,7 @@
 import { modelSupportsAssistantPrefill } from "@earendil-works/pi-ai";
 import type { AgentSession } from "../../core/agent-session.ts";
 import { getSupportedThinkingLevels } from "../../core/thinking-levels.ts";
+import { type BackgroundStopOutcome, mergeStopOutcomes, stopBackgroundSet } from "./background-stop.ts";
 
 export async function availableModelsData(session: AgentSession): Promise<{ models: readonly object[] }> {
 	const registry = session.modelRegistry;
@@ -37,21 +38,35 @@ export function unsupportedThinkingLevel(level: unknown): string {
 export interface InterruptOutcome {
 	readonly interrupted: boolean;
 	readonly turnId?: string;
+	/** Present when the caller asked `background: "stop"`: the background work it stopped (senpi#7862). */
+	readonly background?: BackgroundStopOutcome;
 }
 
 /**
- * `interrupt { turnId? }`: stops the running turn and only that. An idle session answers
+ * `interrupt { turnId?, background? }`: stops the running turn and only that. An idle session answers
  * `interrupted: false`; so does a `turnId` naming a turn that is no longer the running one, which
- * then answers the running turn's id. `stop` resolves once the turn has stopped.
+ * then answers the running turn's id. `stop` resolves once the turn has stopped. With `background:
+ * "stop"` the session's whole background set is stopped as well, turn or no turn (the jobs that turn
+ * started as the turn stops, then the rest), and the answer names what was stopped.
  */
 export async function interruptRunningTurn(
 	session: AgentSession,
 	requestedTurnId: unknown,
 	stop: () => Promise<void>,
+	background?: unknown,
 ): Promise<InterruptOutcome> {
-	if (!session.isStreaming && session.retryAttempt === 0) return { interrupted: false };
+	const stopsBackground = background === "stop";
+	const set = async () => (stopsBackground ? { background: await stopBackgroundSet(session) } : {});
+	if (!session.isStreaming && session.retryAttempt === 0) return { interrupted: false, ...(await set()) };
 	const turnId = String(session.externalAdmission.turnEpoch);
-	if (typeof requestedTurnId === "string" && requestedTurnId !== turnId) return { interrupted: false, turnId };
-	await stop();
-	return { interrupted: true, turnId };
+	if (typeof requestedTurnId === "string" && requestedTurnId !== turnId)
+		return { interrupted: false, turnId, ...(await set()) };
+	if (!stopsBackground) {
+		await stop();
+		return { interrupted: true, turnId };
+	}
+	// The turn's jobs are taken before its abort begins: the abort also ends the eval cells the turn detached, and a cell
+	// it ended first would go unnamed in the answer (senpi#7984). Both stops then run at once.
+	const [turnJobs] = await Promise.all([session.stopRunBackgroundJobs(turnId), stop()]);
+	return { interrupted: true, turnId, background: mergeStopOutcomes(turnJobs, await stopBackgroundSet(session)) };
 }

@@ -78,7 +78,10 @@ try {
 		gh("pr", "edit", String(pr.number), "--repo", repo, "--body-file", summary);
 	}
 	if (pr.isDraft) gh("pr", "ready", String(pr.number), "--repo", repo);
-	if (args.includes("--auto-merge")) gh("pr", "merge", String(pr.number), "--repo", repo, "--auto", "--merge");
+	if (args.includes("--auto-merge")) {
+		// Every push of the PAT-pushed branch runs the pull request CI (ci-pr.yml), so auto-merge lands it once green.
+		gh("pr", "merge", String(pr.number), "--repo", repo, "--auto", "--merge");
+	}
 } catch (error) {
 	console.error(`catalog-refresh: ${error instanceof Error ? error.message : String(error)}`);
 	process.exitCode = 1;

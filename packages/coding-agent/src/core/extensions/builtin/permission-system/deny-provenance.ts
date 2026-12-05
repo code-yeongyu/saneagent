@@ -2,6 +2,7 @@ import type { SettingsManager } from "../../../settings-manager.ts";
 import { fromConfig } from "./config.ts";
 import type { IdentityMatcher } from "./evaluate.ts";
 import type { PermissionConfig, Ruleset } from "./types.ts";
+import { rulePermissionMatches } from "./tool-name-aliases.ts";
 import { Wildcard } from "./wildcard.ts";
 
 /** Last matching deny in global, project, CLI order, as used by the tool refusal. */
@@ -24,7 +25,7 @@ export function findDenyProvenance(
 		rules.filter(
 			(rule) =>
 				rule.action === "deny" &&
-				Wildcard.match(permission, rule.permission) &&
+				rulePermissionMatches(permission, rule.permission) &&
 				(patterns.some(
 					(value) =>
 						Wildcard.match(value, rule.pattern) ||

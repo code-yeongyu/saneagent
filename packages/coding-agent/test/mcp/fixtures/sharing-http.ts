@@ -6,8 +6,11 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
 	CallToolRequestSchema,
+	ListResourcesRequestSchema,
 	ListToolsRequestSchema,
 	PingRequestSchema,
+	ReadResourceRequestSchema,
+	SubscribeRequestSchema,
 	type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 
@@ -19,6 +22,7 @@ export async function sharingHttpFixture(port = 0) {
 	let toolName = "echo";
 	let toolSchema: Tool["inputSchema"] = { type: "object" };
 	let pings = 0;
+	const subscribed: string[] = [];
 	let entered = 0;
 	const callAuthorizations: string[] = [];
 	let release: (() => void) | undefined;
@@ -28,6 +32,7 @@ export async function sharingHttpFixture(port = 0) {
 	let listBarrier: Promise<void> | undefined;
 	let listEntered: (() => void) | undefined;
 	let releaseList: (() => void) | undefined;
+	let listFailure: Error | undefined;
 	const sockets = new Set<Socket>();
 	const eventSockets = new Set<Socket>();
 	const http = createServer(async (req, res) => {
@@ -58,7 +63,18 @@ export async function sharingHttpFixture(port = 0) {
 				server.setRequestHandler(ListToolsRequestSchema, async () => {
 					listEntered?.();
 					await listBarrier;
+					if (listFailure !== undefined) throw listFailure;
 					return { tools: [{ name: toolName, inputSchema: toolSchema }] };
+				});
+				server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+					resources: [{ uri: "test://changed", name: "changed" }],
+				}));
+				server.setRequestHandler(ReadResourceRequestSchema, async (request) => ({
+					contents: [{ uri: request.params.uri, text: "changed body" }],
+				}));
+				server.setRequestHandler(SubscribeRequestSchema, async (request) => {
+					subscribed.push(request.params.uri);
+					return {};
 				});
 				server.setRequestHandler(PingRequestSchema, async () => {
 					pings++;
@@ -109,6 +125,10 @@ export async function sharingHttpFixture(port = 0) {
 		},
 		get connections() {
 			return connections;
+		},
+		/** URIs named by every resources/subscribe the fixture received, in order. */
+		get subscribed(): readonly string[] {
+			return subscribed;
 		},
 		get pings() {
 			return pings;
@@ -186,6 +206,7 @@ export async function sharingHttpFixture(port = 0) {
 			await Promise.all(closed);
 		},
 		holdLists() {
+			listFailure = undefined;
 			listBarrier = new Promise<void>((resolve) => {
 				releaseList = resolve;
 			});
@@ -193,7 +214,8 @@ export async function sharingHttpFixture(port = 0) {
 				listEntered = resolve;
 			});
 		},
-		releaseLists() {
+		releaseLists(error?: Error) {
+			listFailure = error;
 			releaseList?.();
 			listBarrier = undefined;
 		},

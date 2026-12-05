@@ -21,6 +21,22 @@ export type RpcHostCommandResponse =
 	| {
 			id?: string;
 			type: "response";
+			command: "park_session";
+			success: true;
+			data: { state: "parked" | "already_parked" | "full" };
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "claim_session";
+			success: true;
+			data:
+				| { claimed: false }
+				| { sessionId: string; state: RpcSessionState; attached?: boolean; presence?: RpcSessionPresence };
+	  }
+	| {
+			id?: string;
+			type: "response";
 			command: "list_hands";
 			success: true;
 			data: {
@@ -55,7 +71,20 @@ export type RpcHostCommandResponse =
 			type: "response";
 			command: "open_session";
 			success: true;
-			data: { sessionId: string; state: RpcSessionState; attached?: boolean; presence?: RpcSessionPresence };
+			data: {
+				sessionId: string;
+				/** The session's durable id (its file's header id), the id `session_opened`, `list_sessions` and a wake carry (omo#13600). */
+				durableSessionId: string;
+				state: RpcSessionState;
+				attached?: boolean;
+				presence?: RpcSessionPresence;
+				/** Whether this connection answers the run's prompts (senpi#7572, `prompt_answerer`). */
+				answerer?: boolean;
+				/** The new run's answer key, in this reply only: keep it in memory, never in a file or the environment. */
+				answerKey?: string;
+				/** Why nobody can answer the run: the host reopened it after a handover (close and reopen for a new key). */
+				answererUnavailable?: "host_handover";
+			};
 	  }
 	| { id?: string; type: "response"; command: "close_session"; success: true; data: Record<string, never> }
 	| {
@@ -94,6 +123,25 @@ export type RpcHostCommandResponse =
 	| {
 			id?: string;
 			type: "response";
+			command: "find_session";
+			success: true;
+			/**
+			 * Which session file of this host carries the durable id (senpi#6429). `open` says an engine holds it now.
+			 * `ambiguous` names no file: two of them carry that id. `unknown`: no session file of this host does.
+			 */
+			data: import("./find-session.ts").FindSessionAnswer;
+	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "retire_session";
+			success: true;
+			/** The session's retirement record; `alreadyRetired` when an earlier retirement is the one kept. */
+			data: { retirement: import("../../core/session-retirement.ts").SessionRetirement; alreadyRetired: boolean };
+	  }
+	| {
+			id?: string;
+			type: "response";
 			command: "detach_connection";
 			success: true;
 			/**
@@ -118,6 +166,9 @@ export type RpcHostCommandResponse =
 			data: {
 				sessions: Array<{
 					sessionId: string;
+					/** The generation currently writing this session, not necessarily the one answering the listing. */
+					generation?: number;
+					hostInstanceId?: string;
 					durableSessionId?: string;
 					sessionPath?: string;
 					cwd: string;
@@ -127,12 +178,18 @@ export type RpcHostCommandResponse =
 					attachments: number;
 					/** The session outlives its last attachment; absent from hosts older than this field. */
 					retain_on_disconnect?: boolean;
+					retirement?: import("../../core/session-retirement.ts").SessionRetirement;
 					/** Milliseconds since the session's idle window was last refreshed. */
 					idleMs?: number;
 					/** The session's tool child (senpi#3566): `none` until its first job, then `live` or `exited`. */
 					tool_child?: { state: "none" | "live" | "exited"; generation?: number; pid?: number };
 					presence?: RpcSessionPresence;
 				}>;
+				/**
+				 * senpi#7020: present while this host is still taking over a predecessor's sessions after a handoff, so
+				 * `sessions` is not yet the whole set: `pending` parks not yet reopened, and whether the predecessor still runs.
+				 */
+				handover?: { pending: number; predecessor_draining: boolean };
 			};
 	  }
 	| {
@@ -155,4 +212,5 @@ export type RpcHostCommandResponse =
 			command: "set_session_context";
 			success: true;
 			data: { context: Readonly<Record<string, string | number | boolean>> };
-	  };
+	  }
+	| { id?: string; type: "response"; command: "set_telemetry_consent"; success: true };
