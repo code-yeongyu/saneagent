@@ -9302,6 +9302,10 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts#SecretText": {
+			"class": "constant",
+			"reason": "schema or descriptor built once at load; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts#SessionContext": {
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
