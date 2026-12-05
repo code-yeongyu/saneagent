@@ -3,7 +3,7 @@
 // day the daily catalog refresh drops that id upstream: the typecheck rejects the literal (the id
 // parameter is the generated id union) and the lookup returns undefined at runtime. The refresh PR
 // then stays red and its auto-merge never fires (senpi#2584). Tests pick a catalog model by
-// capability (`catalogModel` in packages/ai/test/catalog-models.ts) or build a fixture model instead.
+// capability (`catalogModel` in packages/ai/test/catalog-model.ts) or build a fixture model instead.
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
