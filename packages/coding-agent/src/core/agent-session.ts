@@ -2828,7 +2828,7 @@ export class AgentSession {
 			getTools: () => this._getCallableTools(),
 			isSequential: () => this.agent.toolExecution === "sequential",
 			issuerOf: (rootToolCallId) => this._toolCallIssuers.get(rootToolCallId),
-			runToolCall: (toolCall, parentId, signal, onUpdate, issuedBy) => {
+			runToolCall: (toolCall, parentId, signal, onUpdate, issuedBy, onStage) => {
 				// Work that outlives its model-issued call has no recorded issuer and keeps today's transcript lookup.
 				const assistantMessage = issuedBy ?? this._findLastAssistantMessage();
 				if (!assistantMessage) {
@@ -2852,6 +2852,7 @@ export class AgentSession {
 						}),
 					afterToolCall: ({ toolCall: call, args: callArgs, result, isError }) =>
 						this._emitAfterToolCallHooks(call, callArgs, result, isError, parentId),
+					onStage,
 					signal,
 					onUpdate,
 				});
@@ -13193,6 +13194,7 @@ export class AgentSession {
 	private _applyExtensionBindings(runner: ExtensionRunner): void {
 		runner.setUIContext(this._extensionUIContext, this._extensionMode);
 		runner.setToolHookLifecycleObserver((event) => {
+			if (event.phase === "end") this._nestedToolCalls?.recordHook(event);
 			this._emit(event);
 		});
 		runner.setLifecycleAttentionObserver(() => this.refreshLifecycle());
