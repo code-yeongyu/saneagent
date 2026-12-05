@@ -4,6 +4,7 @@ import { annotateShellTrust } from "../../../../../engine-trust/shell-trust.ts";
 import { createSessionLogger, type SessionLogger } from "../../../../session-log.ts";
 import { stallThresholdMs, watchForStall } from "../../../../stall-warning.ts";
 import type { AgentToolUpdateCallback } from "../../../types.ts";
+import { emptyOutputPlaceholder } from "../../../../tools/model-only-text.ts";
 import { formatTerminalToolOutput } from "../output-format.ts";
 import type { TerminalRuntimeSession } from "../runtime-session.ts";
 import {
@@ -27,7 +28,7 @@ import { resolveForegroundWindowSeconds, SLEEP_WAIT_WINDOW_SECONDS } from "./for
 import { classifySleepWait, type SleepWaitClassification } from "./sleep-wait.ts";
 import { describeExit, type SpawnRequest, spawnCommandSession } from "./spawn.ts";
 
-export const ptyBashSchema = Type.Object({
+const ptyBashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute in a PTY-backed session." }),
 	timeout: Type.Optional(
 		Type.Number({
@@ -337,8 +338,9 @@ async function runForeground(
 	if (detachDelayMs === undefined) {
 		// Interrupt means "stop now": SIGKILL the whole process group in one shot.
 		// kill() is one-shot idempotent, so a gentle SIGTERM first would block any
-		// escalation, and a SIGTERM-ignoring command would pin the agent forever.
-		const onAbort = () => runtime.session.kill("SIGKILL");
+		// escalation, and a SIGTERM-ignoring command would pin the agent forever. The tree kill also reaches
+		// descendants that left the group (`timeout`, `setsid`), within the kill grace (senpi#7863).
+		const onAbort = () => void runtime.session.killTree("SIGKILL");
 		if (signal) {
 			if (signal.aborted) onAbort();
 			else signal.addEventListener("abort", onAbort, { once: true });
@@ -354,7 +356,7 @@ async function runForeground(
 	} else {
 		const abortGate = new AbortController();
 		const onAbort = () => {
-			runtime.session.kill("SIGKILL");
+			void runtime.session.killTree("SIGKILL");
 			abortGate.abort();
 		};
 		if (signal) {
@@ -435,12 +437,9 @@ async function runForeground(
 			isError: true,
 		});
 	}
-	return noticedResult(output || "(no output)", [formatted.marker], {
-		details: {
-			status,
-			...(formatted.truncated ? { truncation: formatted.truncation } : {}),
-		},
-	});
+	const details = { status, ...(formatted.truncated ? { truncation: formatted.truncation } : {}) };
+	if (!output) return { content: [emptyOutputPlaceholder()], details };
+	return noticedResult(output, [formatted.marker], { details });
 }
 
 async function runBackground(

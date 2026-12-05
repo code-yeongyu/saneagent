@@ -17,6 +17,8 @@ export interface ActiveCellControlHost {
 	readonly runs: JavaScriptRunQueue;
 	readonly bounds: JavaScriptInterruptBounds;
 	post(message: HostToKernelMessage): void;
+	/** Called right before terminating a worker that could not settle cooperatively. */
+	onForcedRestart?(reason: string): void;
 	terminate(): Promise<WorkerRetirement>;
 	/** Brings a fresh worker up once the stopped one is retired. */
 	recover(): void;
@@ -57,6 +59,7 @@ export class ActiveCellControl {
 				return { retained: run.settledByWorker };
 			}
 			if (!host.runs.releaseActive(run)) return { retained: run.settledByWorker };
+			host.onForcedRestart?.(reason);
 			const retirement = await host.terminate();
 			host.runs.settle(run, restartedResult(run, message));
 			host.recover();

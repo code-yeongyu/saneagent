@@ -6,6 +6,7 @@ import { OpenAIIdTokenValidationError } from "../src/auth/oauth/openai-id-token.
 import { resolveProviderAuth } from "../src/auth/resolve.ts";
 import type { OAuthCredential, ProviderAuthInteraction } from "../src/auth/types.ts";
 import { createModels, createProvider } from "../src/models.ts";
+import { OAuthAuthorizationError } from "../src/utils/oauth-authorization-error.ts";
 import {
 	classifyOAuthRefreshFailure,
 	isOAuthRefreshUnavailableError,
@@ -611,6 +612,28 @@ describe("OpenAI ChatGPT OAuth", () => {
 					{ getDeviceId: () => DEVICE_ID },
 				),
 			).rejects.toMatchObject({ name: "OpenAIConsentDeclinedError", code: "consent_declined" });
+			expect(fetchToken).not.toHaveBeenCalled();
+		},
+	);
+
+	// senpi#8059: any other RFC 6749 section 4.1.2.1 error keeps its code and description.
+	it.each(["manual", "loopback"] as const)(
+		"rejects a state-validated %s error redirect with the provider's error",
+		async (transport) => {
+			const fetchToken = vi.fn();
+			const flow = createOpenAIChatGPTOAuth({ fetch: fetchToken });
+			const error = await flow
+				.login(
+					loginInteraction({
+						callbackError: "server_error",
+						callbackTransport: transport === "loopback" ? transport : undefined,
+						onCallback: (url) => url.searchParams.set("error_description", "account_on_hold"),
+					}),
+					{ getDeviceId: () => DEVICE_ID },
+				)
+				.catch((reason: unknown) => reason);
+			expect(error).toBeInstanceOf(OAuthAuthorizationError);
+			expect(error).toMatchObject({ error: "server_error", errorDescription: "account_on_hold" });
 			expect(fetchToken).not.toHaveBeenCalled();
 		},
 	);

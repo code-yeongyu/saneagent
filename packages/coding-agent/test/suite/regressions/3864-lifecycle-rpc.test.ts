@@ -84,9 +84,9 @@ it("persists a second human client's revision before input and invalidates a sta
 	);
 	await second.send({ type: "steer", message: "Consider this too." });
 	expect(await revision).toMatchObject({ lifecycle: { epoch, humanInputRevision: 2, persisted: true } });
-	const persisted = fixture.harness.sessionManager
-		.getEntries()
-		.findLast((entry) => entry.type === "custom" && entry.customType === "session-lifecycle");
+	const persisted = (await fixture.harness.sessionManager.getEntries()).findLast(
+		(entry) => entry.type === "custom" && entry.customType === "session-lifecycle",
+	);
 	expect(persisted).toMatchObject({ data: { humanInputRevision: 2 } });
 	await runToAgentIdle(fixture, () => fixture.session.prompt("Consume the queued steer.", { source: "extension" }));
 	child.close("cancelled");

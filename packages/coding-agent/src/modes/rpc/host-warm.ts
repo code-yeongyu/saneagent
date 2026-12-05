@@ -66,7 +66,7 @@ function collisionCwd(cwd: string): Promise<string> {
 }
 
 /** Coalesces concurrent warms of one profile and answers repeats without loading again. */
-export class HostWarmer {
+class HostWarmer {
 	private readonly warm = new Set<string>();
 	private readonly loading = new Map<string, { readonly cwd: Promise<string>; readonly pending: Promise<void> }>();
 	private readonly load: (profile: HostWarmProfile) => Promise<void>;
