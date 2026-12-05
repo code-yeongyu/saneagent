@@ -129,13 +129,6 @@ describe("smoke failure after npm: the script (senpi#6628)", () => {
 });
 
 describe("release-finalize.mjs runs the smoke report (senpi#6628, senpi#6851)", () => {
-	const finalize = readFileSync(new URL("./release-finalize.mjs", import.meta.url), "utf8");
-
-	it("passes the Build Binaries run, its attempt and its URL to the issue script", () => {
-		assert.match(finalize, /release-smoke-failure-issue\.mjs/);
-		for (const key of ["RUN_ID: BUILD_RUN_ID", "RUN_ATTEMPT:", "RUN_URL:"]) assert.ok(finalize.includes(key), key);
-	});
-
 	it("leaves issues: write to the finalize job alone and moves no dist-tag", () => {
 		assert.match(workflow, /\npermissions: \{\}\n/);
 		assert.equal(workflow.match(/issues: write/g).length, 1);

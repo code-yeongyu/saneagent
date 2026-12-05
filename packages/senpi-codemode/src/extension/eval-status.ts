@@ -37,7 +37,7 @@ function labelOf(entry: EvalDetachedCellStatusEntry): string {
  * the monitor builtin's formatElapsedSeconds; kept local like the rest of the
  * duplicated status-file helpers between the two packages.
  */
-export function formatElapsedSeconds(value: number): string {
+function formatElapsedSeconds(value: number): string {
 	const seconds = Math.max(0, Math.trunc(value));
 	if (seconds < 60) return `${seconds}s`;
 	const minutes = Math.trunc(seconds / 60);
@@ -54,7 +54,7 @@ export function formatElapsedSeconds(value: number): string {
 }
 
 /** Whole seconds since the oldest executing detached cell started; queued cells do not tick. */
-export function evalCellElapsedSeconds(entries: readonly EvalDetachedCellStatusEntry[], nowMs: number): number {
+function evalCellElapsedSeconds(entries: readonly EvalDetachedCellStatusEntry[], nowMs: number): number {
 	let oldest = Number.POSITIVE_INFINITY;
 	for (const entry of entries) {
 		if (entry.queuedBehind === undefined) oldest = Math.min(oldest, entry.startedAtMs);

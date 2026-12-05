@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { withFileMutationQueue } from "../src/core/tools/file-mutation-queue.ts";
 import { canonicalizeFilesystemPath } from "../src/core/tools/filesystem-policy.ts";
-import { realpathWithoutOpen } from "../src/utils/paths.ts";
+import { realpathWithoutOpen } from "../src/utils/realpath-without-open.ts";
 
 const isWindows = process.platform === "win32";
 

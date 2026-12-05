@@ -14,7 +14,7 @@ import { MOVED_PATH_TOOL_CLASSES } from "./tool-classes.ts";
  * `CALL_DEADLINE_MS`. Neither fails open: paths past the cap, and every path when the deadline passes, are still
  * refused by text when they lie under a prefix of a breadcrumb trusted earlier in this process.
  */
-export const MAX_PROBED_PATHS = 64;
+const MAX_PROBED_PATHS = 64;
 const CALL_DEADLINE_MS = 4 * STEP_DEADLINE_MS;
 /** Strings an unclassified tool's arguments contribute; text scanning only, no filesystem work per string. */
 const MAX_ARGUMENT_STRINGS = 4096;

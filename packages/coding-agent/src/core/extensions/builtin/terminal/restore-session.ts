@@ -32,7 +32,7 @@ import { sweepTerminalStateDir } from "./terminal-state-gc.ts";
 import type { TerminalToolContext } from "./tools/context.ts";
 import { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./tools/monitor.ts";
 
-export const RESTORE_STATUS_KEY = "terminal-restore";
+const RESTORE_STATUS_KEY = "terminal-restore";
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 

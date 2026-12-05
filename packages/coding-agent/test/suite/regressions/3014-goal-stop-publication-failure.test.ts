@@ -64,7 +64,7 @@ describe("senpi#3014 stop publication cannot skip goal lifecycle cleanup", () =>
 			agentDir: base.cwd,
 			mode: "tui",
 			isProjectTrusted: () => false,
-			sessionManager: { ...base.sessionManager, getBranch: () => branch },
+			sessionManager: { ...base.sessionManager, getBranch: async () => branch },
 		};
 		const ref = goalStoreRef(ctx.sessionManager, ctx.cwd);
 		const created = await createGoal(ref, "Finish work");

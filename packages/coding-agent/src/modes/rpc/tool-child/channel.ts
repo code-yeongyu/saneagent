@@ -36,7 +36,7 @@ export interface ToolChildChannel {
 	close(): void;
 }
 
-export function wrapChannelSocket(socket: Socket): ToolChildChannel {
+function wrapChannelSocket(socket: Socket): ToolChildChannel {
 	const decoder = new FrameDecoder();
 	const listeners: Array<(message: ToolChildMessage) => void> = [];
 	// Frames that arrive before anyone listens (a child's `hello` races the server's subscription) wait here.

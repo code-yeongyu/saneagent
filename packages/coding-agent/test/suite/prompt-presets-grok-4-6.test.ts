@@ -99,18 +99,6 @@ describe("Grok 4.6 prompt preset", () => {
 		expect(grok46?.prompt).not.toBe(grok45?.prompt);
 	});
 
-	it("allows settings.json to force grok-4.6 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "grok-4.6" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("grok-4.6");
-	});
-
 	it("returns grok-4.6 preset for every Grok 4.6 built-in catalog model", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };

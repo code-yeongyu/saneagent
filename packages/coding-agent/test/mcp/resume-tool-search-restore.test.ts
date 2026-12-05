@@ -48,7 +48,7 @@ async function loadToolThroughToolSearch(root: TestRoot): Promise<Harness> {
 		fauxAssistantMessage("done"),
 	]);
 	await harness.session.prompt("find and call tool 2");
-	expect(toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=first mode=alpha"]);
+	expect(await toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=first mode=alpha"]);
 	return harness;
 }
 
@@ -78,7 +78,7 @@ describe("MCP tools loaded by tool_search across resume", () => {
 		await awaitMcpToolRegistration("fx");
 		await callToolAgain(resumed);
 
-		expect(toolResultTexts(resumed, "mcp_fx_tool_2")).toEqual([
+		expect(await toolResultTexts(resumed, "mcp_fx_tool_2")).toEqual([
 			"fixture tool_2 value=first mode=alpha",
 			"fixture tool_2 value=again mode=alpha",
 		]);

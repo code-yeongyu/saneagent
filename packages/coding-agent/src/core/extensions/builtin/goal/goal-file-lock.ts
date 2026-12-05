@@ -18,9 +18,9 @@ import type { Goal, GoalStoreRef } from "./types.ts";
  * stale window, so waiters ride through a crashed holder instead of failing.
  */
 export const GOAL_LOCK_OPTIONS = { realpath: false, stale: 10_000, update: 2_000, retries: 0 } as const;
-export const GOAL_LOCK_WAIT_BUDGET_MS = 15_000;
+const GOAL_LOCK_WAIT_BUDGET_MS = 15_000;
 
-export class GoalStoreBusyError extends Error {
+class GoalStoreBusyError extends Error {
 	readonly path: string;
 	readonly waitedMs: number;
 
@@ -36,7 +36,7 @@ export class GoalStoreBusyError extends Error {
 	}
 }
 
-export class GoalStoreLockCompromisedError extends Error {
+class GoalStoreLockCompromisedError extends Error {
 	readonly path: string;
 
 	constructor(path: string, cause?: unknown) {
