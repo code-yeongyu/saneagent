@@ -18,7 +18,7 @@ export function catalogModel<TApi extends Api>(
 ): Model<TApi> {
 	const candidates = (getBuiltinModels(provider) as Model<Api>[])
 		.filter((model): model is Model<TApi> => model.api === api)
-		.sort((a, b) => a.id.localeCompare(b.id));
+		.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 	const model = candidates.find(where);
 	if (model === undefined) throw new Error(`The generated ${provider} catalog has no ${api} model matching: ${need}`);
 	return model;

@@ -289,6 +289,9 @@ describe("no-literal-catalog-lookup through the ratchet lint configuration", () 
 		["a template literal id", "const model = getModel(`openrouter`, `openai/gpt-5`);"],
 		["a member getModel", 'const model = compat.getModel("google", "gemini-3.5-flash");'],
 		["a registry find", 'const model = modelRegistry.find("anthropic", "claude-opus-4-5");'],
+		["getImageModel", 'const model = getImageModel("openai", "gpt-image-2");'],
+		["getBuiltinClassifierModel", 'const model = getBuiltinClassifierModel("typesafe", "drex-max");'],
+		["a typed runtime lookup", 'const model = runtime.getModelOfType("image", "openai", "gpt-image-2");'],
 	]) {
 		it(`reports ${name}`, () => {
 			const found = findings(source, catalogCode);
@@ -302,6 +305,7 @@ describe("no-literal-catalog-lookup through the ratchet lint configuration", () 
 		["a provider unknown to the catalog", 'const model = getModel("extension-custom", "m-1");'],
 		["a computed id", 'const model = getModel("anthropic", modelId);'],
 		["a computed provider", 'const model = getModel(provider, "claude-opus-4-5");'],
+		["a typed lookup with a computed id", 'const model = runtime.getModelOfType("image", "openai", modelId);'],
 		["an array find", "const hit = models.find((model) => model.reasoning);"],
 		["a capability pick", 'const model = catalogModel("anthropic", "anthropic-messages");'],
 	]) {

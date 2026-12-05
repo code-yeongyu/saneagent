@@ -16,7 +16,15 @@ const generatedProviders = new Set(
 		.map((name) => name.slice(0, -".json".length)),
 );
 
-const lookupCallees = new Set(["getModel", "getBuiltinModel", "getBuiltinImageModel"]);
+// Callee name -> the argument positions of its (provider, id) pair.
+const lookupArguments = new Map([
+	["getModel", [0, 1]],
+	["getBuiltinModel", [0, 1]],
+	["getImageModel", [0, 1]],
+	["getBuiltinImageModel", [0, 1]],
+	["getBuiltinClassifierModel", [0, 1]],
+	["getModelOfType", [1, 2]],
+]);
 const testFile = /(?:^|\/)(?:test|tests|__tests__|examples)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 const literalString = (node) => {
@@ -43,11 +51,12 @@ export default {
 		return {
 			CallExpression(node) {
 				const name = calleeName(node.callee);
-				const isLookup = lookupCallees.has(name) || (name === "find" && node.callee.type === "MemberExpression");
-				if (!isLookup) return;
-				const provider = literalString(node.arguments[0]);
+				const positions =
+					lookupArguments.get(name) ?? (name === "find" && node.callee.type === "MemberExpression" ? [0, 1] : undefined);
+				if (positions === undefined) return;
+				const provider = literalString(node.arguments[positions[0]]);
 				if (provider === undefined || !generatedProviders.has(provider)) return;
-				if (literalString(node.arguments[1]) === undefined) return;
+				if (literalString(node.arguments[positions[1]]) === undefined) return;
 				context.report({
 					node,
 					message: `Literal catalog lookup of a "${provider}" model: the daily catalog refresh can drop the id. Pick one with catalogModel() or build a fixture model (senpi#2584).`,
