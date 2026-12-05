@@ -20,6 +20,7 @@ export class TerminalSealedSecrets {
 	private readonly source: SealedSecretSource;
 	private readonly sessionId: string;
 	private readonly unsubscribe: () => void;
+	private closed = false;
 
 	constructor(source: SealedSecretSource, sessionId: string, admit: () => void) {
 		this.source = source;
@@ -52,7 +53,13 @@ export class TerminalSealedSecrets {
 		});
 	}
 
+	/** The presenter control is gone: the sealed offers were withdrawn, and no holder answers any more. */
+	get disposed(): boolean {
+		return this.closed;
+	}
+
 	dispose(): void {
+		this.closed = true;
 		this.unsubscribe();
 		this.requests.close();
 	}
@@ -96,6 +103,8 @@ export class TerminalSealedSecrets {
 /**
  * The terminal's secret input when sealed holders may answer too: the local component and the sealed request race,
  * the first answer settles both, and the losing side is dismissed. Without a holder, the local component alone.
+ * Disposing the presenter control withdraws the sealed offer only: the local component still runs to its own answer,
+ * cancel or deadline (senpi#5990).
  */
 export function raceTerminalSecretInput(
 	sealed: TerminalSealedSecrets | undefined,
@@ -108,9 +117,12 @@ export function raceTerminalSecretInput(
 	const signal = opts?.signal ? AbortSignal.any([opts.signal, dismiss.signal]) : dismiss.signal;
 	const opened = opts?.secret ? sealed?.open(title, placeholder, { ...opts, signal }) : undefined;
 	if (!sealed || !opened) return local(opts);
-	void local({ ...opts, signal }).then(
+	const typed = local({ ...opts, signal });
+	void typed.then(
 		(value) => sealed.requests.answerLocal(opened.id, value),
 		() => dismiss.abort(),
 	);
-	return opened.result.finally(() => dismiss.abort());
+	return opened.result
+		.then((value) => (sealed.disposed ? typed.catch(() => undefined) : value))
+		.finally(() => dismiss.abort());
 }

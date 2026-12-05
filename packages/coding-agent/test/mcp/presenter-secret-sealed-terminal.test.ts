@@ -149,6 +149,22 @@ it("a rejecting local input cancels the sealed race immediately and dismisses th
 	});
 });
 
+// senpi#5990 item 3: the presenter control can be disposed while the terminal's own input is open.
+it("disposing the presenter control withdraws the sealed offer and leaves the terminal's input to its own answer", async () => {
+	const { t, secret } = await sealedTerminal();
+	const { desktop } = await holder(t, secret);
+	const sealed = await hostTokenReady(t);
+	const local = localInput();
+	const result = raceTerminalSecretInput(sealed, local.input, "API key", undefined, { secret: true });
+	await desktop.waitFor((record) => record.type === "mcp_presenter_secret_request");
+	const withdrawn = desktop.waitFor((record) => record.type === "mcp_presenter_secret_settled");
+	sealed.dispose();
+	expect(await withdrawn).toMatchObject({ outcome: "cancelled" });
+	expect(local.seen.signal?.aborted).toBe(false);
+	local.answer.resolve("typed-after-dispose");
+	expect(await result).toBe("typed-after-dispose");
+});
+
 it("a sealed answer from a connection that is not a holder is refused, and the reply reaches that connection only", async () => {
 	const { t, secret } = await sealedTerminal();
 	const { desktop, enrolled } = await holder(t, secret);
