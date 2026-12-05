@@ -324,6 +324,7 @@ async function executeCell(
 					cellId: invocation.cellId,
 					code: invocation.input.code,
 					...(resolveAtStart === undefined ? {} : { resolveAtStart }),
+					...(magic.kind === "load" && !isolatedLoad ? { loadedPath: magic.target } : {}),
 					...(magic.kind === "host" ? { host: magic.executor } : {}),
 					...(isolated === undefined ? {} : { host: isolated }),
 					...(envRoot === undefined ? {} : { envRoot }),

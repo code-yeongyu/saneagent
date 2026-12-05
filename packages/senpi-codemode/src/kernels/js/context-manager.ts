@@ -285,7 +285,8 @@ export class JavaScriptKernel {
 		this.#runs.releaseActive(active);
 		active.settledByWorker = true;
 		const baseResult = active.interruptResult ?? this.#memory.settled(message);
-		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message));
+		const loadedPath = active.input.loadedPath ?? active.input.sourceFile;
+		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message, loadedPath));
 		this.#startNext();
 		// A kernel over its memory ceiling restarts only once no cell is running or queued on it.
 		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) {

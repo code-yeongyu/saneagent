@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { LostGlobals } from "../kernels/shared/kernel-death.ts";
+import { appendLoadedPath, type LostGlobals, MAX_LOST_LOADED_PATHS } from "../kernels/shared/kernel-death.ts";
 import type { EvalKernelResult, EvalLanguage } from "../tool/types.ts";
 
 const NONE: LostGlobals = { names: [], count: 0 };
@@ -47,9 +47,19 @@ export class KernelGlobalsLedger {
 		return lost;
 	}
 
-	observe(result: EvalKernelResult): void {
-		if (result.globalNames === undefined) return;
-		this.#record({ names: result.globalNames, count: result.globalCount ?? result.globalNames.length });
+	observe(result: EvalKernelResult, loadedPath?: string): void {
+		const previousLoadedPaths = this.#current.loadedPaths;
+		const loadedChanged = result.ok && loadedPath !== undefined && loadedPath.length > 0;
+		if (result.globalNames === undefined && !loadedChanged) return;
+		const nextLoadedPaths = loadedChanged ? appendLoadedPath(previousLoadedPaths, loadedPath) : previousLoadedPaths;
+		const names = result.globalNames ?? this.#current.names;
+		const count =
+			result.globalNames !== undefined ? (result.globalCount ?? result.globalNames.length) : this.#current.count;
+		this.#record({
+			names,
+			count,
+			...(nextLoadedPaths !== undefined && nextLoadedPaths.length > 0 ? { loadedPaths: nextLoadedPaths } : {}),
+		});
 	}
 
 	/** A reset discards every global on purpose: nothing is lost that a later notice should name. */
@@ -73,7 +83,12 @@ export class KernelGlobalsLedger {
 }
 
 function serialize(globals: LostGlobals): string {
-	return JSON.stringify({ names: globals.names, count: globals.count });
+	const loadedPaths = globals.loadedPaths;
+	return JSON.stringify({
+		names: globals.names,
+		count: globals.count,
+		...(loadedPaths !== undefined && loadedPaths.length > 0 ? { loadedPaths } : {}),
+	});
 }
 
 async function writeLedger(path: string, text: string): Promise<void> {
@@ -93,7 +108,15 @@ async function readLedger(path: string): Promise<LostGlobals> {
 	if (typeof parsed !== "object" || parsed === null) return NONE;
 	const names = "names" in parsed && Array.isArray(parsed.names) ? parsed.names.filter(isName) : [];
 	const count = "count" in parsed && typeof parsed.count === "number" ? parsed.count : names.length;
-	return { names, count: Math.max(count, names.length) };
+	const loadedPaths =
+		"loadedPaths" in parsed && Array.isArray(parsed.loadedPaths)
+			? parsed.loadedPaths.filter(isName).slice(-MAX_LOST_LOADED_PATHS)
+			: [];
+	return {
+		names,
+		count: Math.max(count, names.length),
+		...(loadedPaths.length > 0 ? { loadedPaths } : {}),
+	};
 }
 
 function isName(value: unknown): value is string {

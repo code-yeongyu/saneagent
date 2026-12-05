@@ -593,8 +593,9 @@ kernel's last memory reading. The Python prelude's parent watch names itself
 instead when it stops the kernel. Python and JavaScript results report the user globals
 defined so far (`globalNames`, at most 64, and `globalCount`); the notice lists
 up to 50 of the ones a lost or restarted kernel took with it (`Lost: helper, rows`,
-plus the remaining and total count when more than 50 were defined) and records
-them in `details.kernel`. The session keeps that list in
+plus the remaining and total count when more than 50 were defined), up to the 12
+most recent succeeded `%load` paths from that kernel generation (`Loaded: setup.js`),
+and records the lost globals in `details.kernel`. The session keeps that list in
 `<artifacts>/kernels/<language>-globals.json`, so the first result of a
 kernel started by a later generation of the same session (a reload, including
 the automatic config reload, a host restart, or a resume) says
