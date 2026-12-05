@@ -48,6 +48,8 @@ pub struct PtySessionOptions {
     /// leaves out is removed, so a variable the caller deleted never comes back from the OS environment
     /// (senpi#5519). What portable-pty adds on top (the Windows registry environment, a default SHELL) is kept.
     pub exact_env: bool,
+    /// Names the child must not inherit from this process's environment.
+    pub env_remove: Vec<String>,
     pub cols: u16,
     pub rows: u16,
     pub timeout: Option<Duration>,
@@ -61,6 +63,7 @@ impl PtySessionOptions {
             cwd: None,
             env: Vec::new(),
             exact_env: false,
+            env_remove: Vec::new(),
             cols: 80,
             rows: 24,
             timeout: None,
@@ -84,6 +87,11 @@ impl PtySessionOptions {
 
     pub fn exact_env(mut self) -> Self {
         self.exact_env = true;
+        self
+    }
+
+    pub fn env_remove(mut self, key: impl Into<String>) -> Self {
+        self.env_remove.push(key.into());
         self
     }
 
@@ -146,6 +154,9 @@ impl PtySession {
         }
         for (key, value) in &opts.env {
             command.env(key, value);
+        }
+        for key in &opts.env_remove {
+            command.env_remove(key);
         }
 
         let reader = pair

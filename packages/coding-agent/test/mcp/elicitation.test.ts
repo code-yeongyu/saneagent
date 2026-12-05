@@ -1,134 +1,203 @@
-// MCP elicitation form mode (todo 41): capability declared empty; the form
-// walks flat primitives through ui.input/select; unavailable UI and invalid
-// answers are processing errors; dismissed dialogs and bounded timeouts cancel.
+// Legacy (2025-11-25) MCP form elicitation through the shared collector (D-50, D-51): every prompt names the
+// requesting server, Decline is distinct from a dismissal, and titled/multi-select/default/constraint rules hold.
 
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { describe, expect, it, vi } from "vitest";
-import {
-	MCP_CLIENT_ELICITATION_CAPABILITY,
-	runElicitationForm,
-} from "../../src/core/extensions/builtin/mcp/elicitation.ts";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { ErrorCode, type ElicitRequestFormParams } from "@modelcontextprotocol/sdk/types.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runElicitationForm } from "../../src/core/extensions/builtin/mcp/elicitation.ts";
+import { createMcpRequestClient, mcpClientInfo } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
 
-const SCHEMA = {
-	properties: {
-		confirmed: { type: "boolean" },
-		count: { type: "integer" },
-		mode: { enum: ["alpha", "beta"], type: "string" },
-		name: { type: "string" },
-	},
-	required: ["name"],
-};
+type Prompt = { title: string; choices?: string[] };
+type Answer = (prompt: Prompt) => string | undefined;
 
-function scriptedUi(overrides: Partial<Record<"input" | "select" | "confirm", unknown>> = {}) {
-	return {
-		confirm: async () => true,
-		input: async (title: string) => (title.includes("count") ? "42" : "Ada"),
-		select: async (title: string) => (title.includes("confirmed") ? "Yes" : "beta"),
-		...overrides,
-	} as never;
+function scriptedUi(answer: Answer) {
+	const prompts: Prompt[] = [];
+	const ui = {
+		select: vi.fn(async (title: string, choices: string[]) => {
+			prompts.push({ title, choices });
+			return answer({ title, choices });
+		}),
+		input: vi.fn(async (title: string) => {
+			prompts.push({ title });
+			return answer({ title });
+		}),
+	};
+	return { prompts, ui };
+}
+const queue =
+	(...answers: Array<string | undefined>): Answer =>
+	() =>
+		answers.shift();
+
+const cleanup: Array<() => Promise<unknown>> = [];
+afterEach(async () => {
+	for (const close of cleanup.splice(0)) await close();
+});
+
+async function legacyServer(serverLabel: string, ui: ReturnType<typeof scriptedUi>["ui"]) {
+	const client = await createMcpRequestClient({
+		protocol: { legacy: true },
+		clientInfo: mcpClientInfo(),
+		uiProvider: () => ui,
+		serverLabel,
+	});
+	const server = new Server({ name: "fixture", version: "1" }, { capabilities: {} });
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	await server.connect(serverTransport);
+	await client.connect(clientTransport);
+	cleanup.push(() => Promise.all([client.close(), server.close()]));
+	return server;
 }
 
-describe("mcp elicitation form", () => {
-	it("declares the capability as an empty object", () => {
-		expect(MCP_CLIENT_ELICITATION_CAPABILITY).toEqual({ elicitation: {} });
+const form = (properties: Record<string, unknown>, required?: string[]): ElicitRequestFormParams => ({
+	message: "Server asks",
+	requestedSchema: { type: "object", properties, ...(required ? { required } : {}) } as never,
+});
+
+describe("legacy elicitation names the server and offers Decline (D-50)", () => {
+	it("shows the server label on the first prompt and returns an explicit decline", async () => {
+		const { prompts, ui } = scriptedUi(queue("Decline"));
+		const server = await legacyServer("acme", ui);
+		expect(await server.elicitInput(form({ name: { type: "string" } }))).toEqual({ action: "decline" });
+		expect(prompts[0]?.title.split("\n")[0]).toContain("acme");
+		expect(ui.input).not.toHaveBeenCalled();
 	});
 
-	it("cancels an automated task parent's dialog without fabricating boolean values", async () => {
-		const response = await runElicitationForm(
-			scriptedUi({ confirm: async () => false, select: async () => undefined }),
-			"Server asks",
-			{ properties: { confirmed: { type: "boolean" } }, required: ["confirmed"] },
+	it("cancels a dismissed dialog and accepts a reviewed submission with typed content", async () => {
+		const dismissed = scriptedUi(() => undefined);
+		expect(await (await legacyServer("acme", dismissed.ui)).elicitInput(form({ name: { type: "string" } }))).toEqual({
+			action: "cancel",
+		});
+		const submitted = scriptedUi(({ title, choices }) =>
+			choices === undefined
+				? title.includes("count")
+					? "42"
+					: "Ada"
+				: choices.includes("Continue")
+					? "Continue"
+					: choices.includes("Submit")
+						? "Submit"
+						: "true",
 		);
-		expect(response).toEqual({ action: "cancel" });
+		const server = await legacyServer("acme", submitted.ui);
+		const schema = { name: { type: "string" }, count: { type: "integer" }, ok: { type: "boolean" } };
+		expect(await server.elicitInput(form(schema, ["name", "count", "ok"]))).toEqual({
+			action: "accept",
+			content: { name: "Ada", count: 42, ok: true },
+		});
 	});
+});
+
+describe("legacy elicitation honours the requested schema (D-51)", () => {
+	it("returns the const values of a titled multi-select", async () => {
+		const { ui } = scriptedUi(queue("Continue", "1. Alpha", "2. Beta", "Done", "Submit"));
+		const server = await legacyServer("acme", ui);
+		const tags = {
+			type: "array",
+			items: {
+				anyOf: [
+					{ const: "a", title: "Alpha" },
+					{ const: "b", title: "Beta" },
+				],
+			},
+		};
+		expect(await server.elicitInput(form({ tags }, ["tags"]))).toEqual({
+			action: "accept",
+			content: { tags: ["a", "b"] },
+		});
+	});
+
+	it("returns the const of a titled single choice and applies a default left unchanged", async () => {
+		const size = {
+			type: "string",
+			oneOf: [
+				{ const: "s", title: "Small" },
+				{ const: "m", title: "Medium" },
+			],
+		};
+		const picked = await (
+			await legacyServer("acme", scriptedUi(queue("Continue", "1. Small", "Submit")).ui)
+		).elicitInput(form({ size }, ["size"]));
+		expect(picked).toEqual({ action: "accept", content: { size: "s" } });
+		const defaulted = await (
+			await legacyServer("acme", scriptedUi(queue("Continue", "Use default", "Submit")).ui)
+		).elicitInput(form({ size: { ...size, default: "m" } }));
+		expect(defaulted).toEqual({ action: "accept", content: { size: "m" } });
+	});
+
+	it("re-prompts an answer that breaks a constraint and never sends it", async () => {
+		const { prompts, ui } = scriptedUi(({ choices }) =>
+			choices === undefined
+				? ui.input.mock.calls.length === 1
+					? "abcd"
+					: "abc"
+				: choices.includes("Continue")
+					? "Continue"
+					: choices.includes("Try again")
+						? "Try again"
+						: "Submit",
+		);
+		const server = await legacyServer("acme", ui);
+		expect(await server.elicitInput(form({ code: { type: "string", maxLength: 3 } }, ["code"]))).toEqual({
+			action: "accept",
+			content: { code: "abc" },
+		});
+		expect(prompts.filter((prompt) => prompt.choices?.includes("Try again"))).toHaveLength(1);
+	});
+});
+
+describe("runElicitationForm", () => {
+	const request = (requestedSchema: unknown) => ({ serverLabel: "acme", message: "Server asks", requestedSchema });
 
 	it.each([
 		["Yes", true],
-		["No", false],
-		[" yes ", true],
-		["y", true],
-		["true", true],
 		[" NO ", false],
-		["n", false],
+		["y", true],
 		["false", false],
-	] as const)("accepts an explicit human %s as boolean %s", async (answer, expected) => {
-		const response = await runElicitationForm(scriptedUi({ select: async () => answer }), "Server asks", {
-			properties: { confirmed: { type: "boolean" } },
-			required: ["confirmed"],
-		});
-		expect(response).toEqual({ action: "accept", content: { confirmed: expected } });
-	});
-
-	it("rejects an unrecognized boolean selection without field values", async () => {
-		await expect(
-			runElicitationForm(scriptedUi({ select: async () => "not an answer" }), "Server asks", {
-				properties: { confirmed: { type: "boolean" } },
-			}),
-		).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined });
-	});
-
-	it.each<Parameters<typeof runElicitationForm>[2]>([
-		{ properties: { name: { type: "string" } } },
-		{ properties: {} },
-	])("cancels a dismissed dialog even without required fields: %j", async (schema) => {
-		const response = await runElicitationForm(
-			scriptedUi({ input: async () => undefined, select: async () => undefined }),
-			"Server asks",
-			schema,
+	] as const)("keeps an automated %s answer's boolean meaning", async (answer, expected) => {
+		const { ui } = scriptedUi(({ choices }) =>
+			choices?.includes("Continue") ? "Continue" : choices?.includes("Submit") ? "Submit" : answer,
 		);
-		expect(response).toEqual({ action: "cancel" });
+		const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
+		expect(await runElicitationForm(ui, request(schema))).toEqual({ action: "accept", content: { ok: expected } });
 	});
 
-	it("cancels a dismissed enum dialog without returning earlier field values", async () => {
+	it("never turns an unrecognized boolean answer into false", async () => {
+		const { ui } = scriptedUi(({ choices }) =>
+			choices?.includes("Continue") ? "Continue" : choices?.includes("Try again") ? "Cancel" : "maybe",
+		);
+		const schema = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
+		expect(await runElicitationForm(ui, request(schema))).toEqual({ action: "cancel" });
+	});
+
+	it("requires an explicit submission for a form without fields", async () => {
 		expect(
-			await runElicitationForm(scriptedUi({ select: async () => undefined }), "Ask", {
-				properties: { name: { type: "string" }, mode: { type: "string", enum: ["alpha", "beta"] } },
-			}),
-		).toEqual({ action: "cancel" });
-	});
-
-	it("accepts a human's explicit submission of a form with no field values", async () => {
-		const response = await runElicitationForm(scriptedUi({ select: async () => "Submit" }), "Server asks", {
-			properties: {},
-		});
-		expect(response).toEqual({ action: "accept", content: {} });
-	});
-
-	it("accepts with typed values from scripted ui answers", async () => {
-		const response = await runElicitationForm(scriptedUi(), "Server asks", SCHEMA);
-		expect(response).toEqual({
-			action: "accept",
-			content: { confirmed: true, count: 42, mode: "beta", name: "Ada" },
-		});
-	});
-
-	it("cancels when a required dialog is dismissed and rejects invalid numbers", async () => {
-		const missing = await runElicitationForm(scriptedUi({ input: async () => undefined }), "Ask", SCHEMA);
-		expect(missing).toEqual({ action: "cancel" });
-
-		await expect(
-			runElicitationForm(
-				scriptedUi({ input: async (title: string) => (title.includes("count") ? "not-a-number" : "Ada") }),
-				"Ask",
-				SCHEMA,
+			await runElicitationForm(
+				scriptedUi(queue("Continue", "Submit")).ui,
+				request({ type: "object", properties: {} }),
 			),
-		).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined });
+		).toEqual({
+			action: "accept",
+			content: {},
+		});
 	});
 
-	it("rejects an empty required answer rather than fabricating a refusal", async () => {
-		await expect(
-			runElicitationForm(scriptedUi({ input: async () => "" }), "Ask", {
-				properties: { name: { type: "string" } },
-				required: ["name"],
-			}),
-		).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined });
+	it("rejects a schema it cannot show faithfully without prompting", async () => {
+		const { ui } = scriptedUi(() => "Continue");
+		const schema = { type: "object", properties: { nested: { type: "object" } } };
+		await expect(runElicitationForm(ui, request(schema))).rejects.toMatchObject({
+			code: ErrorCode.InternalError,
+			data: undefined,
+		});
+		expect(ui.select).not.toHaveBeenCalled();
 	});
 
 	it("cancels via the bounded timeout without wedging", async () => {
 		vi.useFakeTimers();
 		try {
-			const hangingUi = scriptedUi({ input: () => new Promise(() => undefined) });
-			const response = runElicitationForm(hangingUi, "Ask", SCHEMA, 50);
+			const hanging = { select: () => new Promise<string>(() => undefined), input: vi.fn() };
+			const response = runElicitationForm(hanging, request({ type: "object", properties: {} }), 50);
 			await vi.advanceTimersByTimeAsync(50);
 			expect(await response).toEqual({ action: "cancel" });
 		} finally {

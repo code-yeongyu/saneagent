@@ -198,9 +198,11 @@ impl NativePtySessionOptions {
         if let Some(env) = self.env {
             options = options.exact_env();
             for (key, value) in env {
-                if let Some(value) = value {
-                    options = options.env(key, value);
-                }
+                options = match value {
+                    Some(value) => options.env(key, value),
+                    // An `undefined` entry unsets the name, including one this process inherited.
+                    None => options.env_remove(key),
+                };
             }
         }
         if let Some(timeout_ms) = self.timeout_ms {

@@ -46,7 +46,8 @@ export async function handleMcpAuthCommand(
 		},
 		serverName: name,
 	};
-	if (subcommand === "auth") return runAuth(deps);
+	// `login` is pi's name for the same flow.
+	if (subcommand === "auth" || subcommand === "login") return runAuth(deps);
 	if (subcommand === "auth-start") {
 		await runAuthStart(deps);
 		return;

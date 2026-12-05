@@ -195,8 +195,7 @@ describe("1043 cursor toolResult truncate", () => {
 		await harness.session.prompt("run the large tool");
 
 		expect(admittedText).not.toContain("payload ".repeat(20_000));
-		const persisted = harness.sessionManager
-			.getEntries()
+		const persisted = (await harness.sessionManager.getEntries())
 			.filter((entry): entry is typeof entry & { message: AgentMessage } => "message" in entry)
 			.map((entry) => entry.message)
 			.find((message) => message.role === "toolResult");
