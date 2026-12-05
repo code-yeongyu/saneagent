@@ -1,5 +1,145 @@
 # Permission System Builtin Extension
 
+## 2026-11-30 - exact-name rules follow a renamed MCP tool (senpi#7860)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/tool-name-aliases.ts` (new): `registerToolNameAliases` and `rulePermissionMatches`; a rule whose exact permission is a known legacy name of the tool matches it. Used by `evaluate.ts` (`evaluatePatterns`), `config.ts` (`disabled()`) and `deny-provenance.ts`.
+
+### Why
+
+- D-42 renames MCP tools whose old name contained `...`. Stored grants are append-only without a lock, and settings rules belong to the user, so the evaluation consults the alias map instead of rewriting either. Wildcard rules match as written.
+
+### Why an extension could not handle it
+
+- Rule evaluation is the permission system's own code; the MCP extension supplies only the alias map.
+
+### Expected merge conflict zones
+
+- LOW: `evaluatePatterns` in `evaluate.ts`, `disabled()` in `config.ts`, `deny-provenance.ts`.
+
+## 2026-11-30 - path rules fail closed when the path identity worker cannot start
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/unavailable-identity.ts` (new): with the resolver worker unavailable, a path-class request is resolved in process (`fs/promises` `realpath`, bounded by the resolver deadline). A request that reaches the real prefix of a deny or ask rule of its class through a link (on the request's side or the rule's) is marked `failClosed`; a path not resolved in time is `unresolvable`.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/identity-decision.ts`: `identityWanted` keeps the identity route when the worker is unavailable, and `prepareIdentity` uses the in-process identity there.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/rule-identity-cache.ts`: `guardedRules(permission)`, the deny and ask path rules of a class.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/path-identity-host.ts`: the startup failure line says the rules now fail closed. The host asks the transport to hold the process only while a request is inside its deadline.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/path-identity-transport.ts`: `hold(busy)`; the worker is re-unreferenced after every listener it gets, since a `message` listener re-refs a Worker in Node and Bun.
+
+### Why
+
+- A worker that could not start (every compiled omo before it embedded the worker) left path rules matching by spelling only, so a link into a denied directory passed the deny rule.
+- Once the worker did start, its `message` listener undid the single `unref()`, so a one-shot `--print` run printed its answer and never exited.
+
+### Why an extension could not handle it
+
+- The permission system's identity route is internal to this builtin.
+
+### Expected merge conflict zones
+
+- LOW: `prepareIdentity` and `identityWanted` in `identity-decision.ts`.
+
+## 2026-11-29 - Deny rules hold for every entry a search or listing walks (senpi#7687)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/walk-entry-policy.ts`: new `createWalkEntryPolicy`, a filesystem policy whose `excludesEntry` judges each entry a `grep`, `find`, `glob` or `ls` walks with the service's `dispatchDecision` (grep entries under `grep` and `read`, listing entries under `list`), using the entry as walked, its symlink-resolved path, its cwd-relative spelling and its canonical identity; `prunesBelow` answers `hasDenyRule`; with no attached service every entry is excluded.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: registers the walk-entry policy with the current service and the session's working directory.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/service.ts`: `hasDenyRule(permissions)` over the static, persisted and session rules.
+
+### Why
+
+- A deny rule was checked only against the path a search or listing tool was called with, so a call rooted above a denied directory listed its files and returned their matching lines.
+
+### Why an extension could not handle it
+
+- The deny rules and their decision live in the builtin permission system; the walkers' per-entry filter is fed only by registered filesystem policies, so the permission system has to register one.
+
+### Expected merge conflict zones
+
+- LOW: the `pi.registerFilesystemPolicy` line and the `walkCwd` assignments at `session_start` / `attachWithoutSession` in `index.ts`; the method block before `ask` in `service.ts`.
+
+## 2026-11-21 - Case recovery lists a directory only when the spelling can differ (senpi#7150)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/external-pattern.ts`: `canonicalPathCase` `lstat`s each component before anything else. A missing component ends the walk without listing its parent, and an existing one is listed only when its case-swapped spelling is the same entry. Results are unchanged.
+
+### Why
+
+- The walk listed every component's parent first, synchronously on the engine's main thread. A path below a mount whose directory open never returns, such as the macOS `/home` autofs trigger, froze the whole engine. That regressed the no-`open(2)` invariant from senpi#1416.
+
+### Why an extension could not handle it
+
+- The walk runs inside the builtin permission decision.
+
+### Expected merge conflict zones
+
+- LOW: the head of `canonicalPathCase`.
+
+## 2026-11-14 - The permission check reads ctx.signal unguarded again (senpi#6679)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: `authorizeToolCall` reads `ctx.signal` directly; the `sessionManager` guard from #6676 is gone.
+
+### Why
+
+- A context without a session now serves `signal` (as `undefined`, or a signal its host bound), so the read no longer throws there, and the guard would have ignored a host-bound signal (#6676 review LOW).
+
+### Why an extension could not handle it
+
+- The read is inside the permission system's own `tool_call` handler.
+
+### Expected merge conflict zones
+
+- LOW: the head of `authorizeToolCall`.
+
+## 2026-11-14 - An unanswered permission prompt ends when its turn is aborted (senpi#6670)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: `authorizeToolCall` falls back to `ctx.signal`, the turn's abort signal, when no dispatch signal is passed. The `tool_call` hook path now hands the permission prompt that signal, so `ctx.ui.select` receives it.
+
+### Why
+
+- The runner calls a `tool_call` handler with `(event, ctx)` only, so the prompt got no signal. A prompt nobody answers could then never end. Examples are a child's dialog forwarded to a host that does not render it, and a viewer on another device. The turn waited at its first gated call, and an abort could not release it (senpi#6670, oh-my-openagent#13441).
+
+### Why an extension could not handle it
+
+- The prompt is raised inside the permission system's own `tool_call` handler; no other extension can attach a signal to it.
+
+### Expected merge conflict zones
+
+- LOW: the head of `authorizeToolCall` in `permission-system/index.ts`.
+
+## 2026-11-10 - A tool-owned permission request keeps autoApproveAsk (senpi#6305)
+
+### What changed
+
+- `parsers.ts`: `toolOwnedPermissionRequests` passes a tool's `autoApproveAsk` through instead of dropping it, so a tool can ask the system to approve an `ask` decision for a call while `allow` and `deny` rules still match its request (an omo reply to the peer that messaged the run, oh-my-openagent#12954). `ToolPermissionRequest` (`core/extensions/types.ts`) declares the field.
+
+## 2026-11-08 - The preset is read per decision through the core override (senpi#6206)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/preset-registry.ts`: `registerDecisionPresetOverride` / `readDecisionPresetOverride`.
+- `packages/coding-agent/src/core/extensions/builtin/permission-system/index.ts`: the preset the rules load from is the override when the core sets one; an invalid `--permission-preset` keeps refusing every call (#2617).
+
+### Why
+
+- The delegated default and child inheritance decide per gated call, from state only the core has (remote approval-mode work, tracked privately).
+
+### Why an extension could not handle it
+
+- This is the builtin permission extension itself; the override is how the core feeds it.
+
+### Expected merge conflict zones
+
+- LOW: `loadPermissionRules` and `followPresetFlag`.
+
 ## 2026-10-29 - Confirm paths on every measured local filesystem type (senpi#4790)
 
 ### What changed

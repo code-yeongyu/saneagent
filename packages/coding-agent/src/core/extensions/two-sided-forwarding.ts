@@ -41,6 +41,17 @@ export interface ToolEventDispatchOptions {
 	readonly forward?: ToolEventForwarder;
 	/** Where the loop runs: run only this one handler (a forwarded request). */
 	readonly only?: ForwardedHandler;
+	/**
+	 * The call's own abort signal: a `tool_call` handler's `ctx.signal` for this call, combined with the turn's so
+	 * aborting either ends it (senpi#6676, senpi#6679 M1). Forwarded handlers are the exception (senpi#6679 L1): the
+	 * forwarder carries the event only, so a handler served on the loop side of a forward sees its loop-hook signal.
+	 */
+	readonly signal?: AbortSignal;
+	/**
+	 * `tool_result` only: receives each handler that threw, timed out or was interrupted, in addition to the extension
+	 * error listeners, so a caller that owns the event can show the failure next to its own result.
+	 */
+	readonly onHandlerFailure?: (failure: { readonly extensionPath: string; readonly error: string }) => void;
 }
 
 const undeclaredHandlers = (extension: Extension, event: ExtensionEvent["type"]): HandlerFn[] =>
@@ -75,18 +86,28 @@ export function twoSidedExtensions(extensions: readonly Extension[]): Set<string
 export function toolEventHandlers(
 	extension: Extension,
 	own: readonly HandlerFn[],
-	event: ToolEventType,
+	toolName: string,
 	options: ToolEventDispatchOptions,
 	forwardOne: (handler: number) => HandlerFn,
 ): HandlerFn[] {
+	const accepts = (handler: HandlerFn) => extension.handlerTools?.get(handler)?.has(toolName) !== false;
 	if (options.only !== undefined) {
 		if (extension.path !== options.only.extension) return [];
 		const target = own.filter((handler) => extension.handlerSides?.get(handler) === undefined)[options.only.handler];
+		if (target !== undefined && !accepts(target))
+			throw new Error(`Forwarded handler ${options.only.handler} of ${extension.path} does not target ${toolName}`);
 		return target === undefined ? [] : [target];
 	}
-	if (options.forward?.extensions.has(extension.path) !== true) return [...own];
+	if (options.forward?.extensions.has(extension.path) !== true)
+		return extension.handlerTools === undefined ? [...own] : own.filter(accepts);
 	let ordinal = 0;
-	return own.map((handler) => (extension.handlerSides?.get(handler) === undefined ? forwardOne(ordinal++) : handler));
+	const selected: HandlerFn[] = [];
+	for (const handler of own) {
+		// Remote ordinals identify registrations, not the subset selected for this call.
+		const index = extension.handlerSides?.get(handler) === undefined ? ordinal++ : undefined;
+		if (accepts(handler)) selected.push(index === undefined ? handler : forwardOne(index));
+	}
+	return selected;
 }
 
 /** Whether the extension at `path` has an `handler`-th undeclared handler for `event` (a forwarded event's target). */

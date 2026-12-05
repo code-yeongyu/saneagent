@@ -1619,227 +1619,73 @@ describe("ModelRegistry", () => {
 			};
 		}
 
-		test("apiKey with ! prefix executes command and uses stdout", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo test-api-key-from-command"),
-			});
+		const bracedKey = "$" + "{TEST_BRACED_API_KEY_12345}";
+		const interpolatedKey = ["$", "{TEST_INTERPOLATED_PART_A_12345}_$", "{TEST_INTERPOLATED_PART_B_12345}"].join("");
+		const apiKeyEnv = { TEST_API_KEY_12345: "env-api-key-value" };
 
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("test-api-key-from-command");
-		});
-
-		test("apiKey with ! prefix trims whitespace from command output", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo '  spaced-key  '"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("spaced-key");
-		});
-
-		test("apiKey with ! prefix handles multiline output (uses trimmed result)", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!printf 'line1\\nline2'"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("line1\nline2");
-		});
-
-		test("apiKey with ! prefix returns undefined on command failure", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!exit 1"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBeUndefined();
-		});
-
-		test("apiKey with ! prefix returns undefined on nonexistent command", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!nonexistent-command-12345"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBeUndefined();
-		});
-
-		test("apiKey with ! prefix returns undefined on empty output", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!printf ''"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBeUndefined();
-		});
-
-		test("apiKey with $ prefix resolves to env value", async () => {
-			const originalEnv = process.env.TEST_API_KEY_12345;
-			process.env.TEST_API_KEY_12345 = "env-api-key-value";
-
+		test.each<[string, string, Record<string, string | undefined>, string | undefined]>([
+			[
+				"! prefix executes command and uses stdout",
+				"!echo test-api-key-from-command",
+				{},
+				"test-api-key-from-command",
+			],
+			["! prefix trims whitespace from command output", "!echo '  spaced-key  '", {}, "spaced-key"],
+			["! prefix handles multiline output (uses trimmed result)", "!printf 'line1\\nline2'", {}, "line1\nline2"],
+			["! prefix returns undefined on command failure", "!exit 1", {}, undefined],
+			["! prefix returns undefined on nonexistent command", "!nonexistent-command-12345", {}, undefined],
+			["! prefix returns undefined on empty output", "!printf ''", {}, undefined],
+			["command can use shell features like pipes", "!echo 'hello world' | tr ' ' '-'", {}, "hello-world"],
+			["$ prefix resolves to env value", "$TEST_API_KEY_12345", apiKeyEnv, "env-api-key-value"],
+			[
+				"braced env syntax resolves to env value",
+				bracedKey,
+				{ TEST_BRACED_API_KEY_12345: "braced-env-api-key-value" },
+				"braced-env-api-key-value",
+			],
+			[
+				"braced env references interpolate inside literals",
+				interpolatedKey,
+				{ TEST_INTERPOLATED_PART_A_12345: "left", TEST_INTERPOLATED_PART_B_12345: "right" },
+				"left_right",
+			],
+			["$$ prefix escapes a leading dollar", "$$TEST_API_KEY_12345", {}, "$TEST_API_KEY_12345"],
+			[
+				"$! escapes a literal bang and still interpolates later env refs",
+				"$!literal-$TEST_API_KEY_12345",
+				apiKeyEnv,
+				"!literal-env-api-key-value",
+			],
+			[
+				"plain value is used directly even when it matches an env var",
+				"TEST_API_KEY_12345",
+				apiKeyEnv,
+				"TEST_API_KEY_12345",
+			],
+			[
+				"literal value is used directly when not an env var",
+				"literal_api_key_value",
+				{ literal_api_key_value: undefined },
+				"literal_api_key_value",
+			],
+		])("apiKey %s", async (_label, apiKey, env, expected) => {
+			const original = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
+			const assign = (values: Record<string, string | undefined>) => {
+				for (const [name, value] of Object.entries(values)) {
+					if (value === undefined) delete process.env[name];
+					else process.env[name] = value;
+				}
+			};
+			assign(env);
 			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey("$TEST_API_KEY_12345"),
-				});
+				writeRawModelsJson({ "custom-provider": providerWithApiKey(apiKey) });
 
 				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
 
-				expect(apiKey).toBe("env-api-key-value");
+				expect(await registry.getApiKeyForProvider("custom-provider")).toBe(expected);
 			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_API_KEY_12345;
-				} else {
-					process.env.TEST_API_KEY_12345 = originalEnv;
-				}
+				assign(original);
 			}
-		});
-
-		test("apiKey with braced env syntax resolves to env value", async () => {
-			const originalEnv = process.env.TEST_BRACED_API_KEY_12345;
-			process.env.TEST_BRACED_API_KEY_12345 = "braced-env-api-key-value";
-			const bracedKey = "$" + "{TEST_BRACED_API_KEY_12345}";
-
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(bracedKey),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-				expect(apiKey).toBe("braced-env-api-key-value");
-			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_BRACED_API_KEY_12345;
-				} else {
-					process.env.TEST_BRACED_API_KEY_12345 = originalEnv;
-				}
-			}
-		});
-
-		test("apiKey interpolates braced env references inside literals", async () => {
-			const originalPartA = process.env.TEST_INTERPOLATED_PART_A_12345;
-			const originalPartB = process.env.TEST_INTERPOLATED_PART_B_12345;
-			process.env.TEST_INTERPOLATED_PART_A_12345 = "left";
-			process.env.TEST_INTERPOLATED_PART_B_12345 = "right";
-			const interpolatedKey = ["$", "{TEST_INTERPOLATED_PART_A_12345}_$", "{TEST_INTERPOLATED_PART_B_12345}"].join(
-				"",
-			);
-
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey(interpolatedKey),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-				expect(apiKey).toBe("left_right");
-			} finally {
-				if (originalPartA === undefined) {
-					delete process.env.TEST_INTERPOLATED_PART_A_12345;
-				} else {
-					process.env.TEST_INTERPOLATED_PART_A_12345 = originalPartA;
-				}
-				if (originalPartB === undefined) {
-					delete process.env.TEST_INTERPOLATED_PART_B_12345;
-				} else {
-					process.env.TEST_INTERPOLATED_PART_B_12345 = originalPartB;
-				}
-			}
-		});
-
-		test("apiKey with $$ prefix escapes a leading dollar", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("$$TEST_API_KEY_12345"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("$TEST_API_KEY_12345");
-		});
-
-		test("apiKey with $! escapes a literal bang and still interpolates later env refs", async () => {
-			const originalEnv = process.env.TEST_API_KEY_12345;
-			process.env.TEST_API_KEY_12345 = "env-api-key-value";
-
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey("$!literal-$TEST_API_KEY_12345"),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-				expect(apiKey).toBe("!literal-env-api-key-value");
-			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_API_KEY_12345;
-				} else {
-					process.env.TEST_API_KEY_12345 = originalEnv;
-				}
-			}
-		});
-
-		test("plain apiKey is used directly even when it matches an env var", async () => {
-			const originalEnv = process.env.TEST_API_KEY_12345;
-			process.env.TEST_API_KEY_12345 = "env-api-key-value";
-
-			try {
-				writeRawModelsJson({
-					"custom-provider": providerWithApiKey("TEST_API_KEY_12345"),
-				});
-
-				const registry = await createModelRegistry(authStorage, modelsJsonPath);
-				const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-				expect(apiKey).toBe("TEST_API_KEY_12345");
-			} finally {
-				if (originalEnv === undefined) {
-					delete process.env.TEST_API_KEY_12345;
-				} else {
-					process.env.TEST_API_KEY_12345 = originalEnv;
-				}
-			}
-		});
-
-		test("apiKey as literal value is used directly when not an env var", async () => {
-			// Make sure this isn't an env var
-			delete process.env.literal_api_key_value;
-
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("literal_api_key_value"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("literal_api_key_value");
-		});
-
-		test("apiKey command can use shell features like pipes", async () => {
-			writeRawModelsJson({
-				"custom-provider": providerWithApiKey("!echo 'hello world' | tr ' ' '-'"),
-			});
-
-			const registry = await createModelRegistry(authStorage, modelsJsonPath);
-			const apiKey = await registry.getApiKeyForProvider("custom-provider");
-
-			expect(apiKey).toBe("hello-world");
 		});
 
 		describe("request-time resolution", () => {

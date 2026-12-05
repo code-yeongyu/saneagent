@@ -4,6 +4,7 @@ import { annotateShellTrust } from "../../../../../engine-trust/shell-trust.ts";
 import { createSessionLogger, type SessionLogger } from "../../../../session-log.ts";
 import { stallThresholdMs, watchForStall } from "../../../../stall-warning.ts";
 import type { AgentToolUpdateCallback } from "../../../types.ts";
+import { emptyOutputPlaceholder } from "../../../../tools/model-only-text.ts";
 import { formatTerminalToolOutput } from "../output-format.ts";
 import type { TerminalRuntimeSession } from "../runtime-session.ts";
 import {
@@ -21,12 +22,13 @@ import {
 	type TerminalToolResult,
 	textResult,
 } from "./context.ts";
+import { backgroundStart, trackBackgroundSession } from "./background-auto-reap.ts";
 import { createForegroundDetachGate } from "./foreground-detach.ts";
 import { resolveForegroundWindowSeconds, SLEEP_WAIT_WINDOW_SECONDS } from "./foreground-window.ts";
 import { classifySleepWait, type SleepWaitClassification } from "./sleep-wait.ts";
 import { describeExit, type SpawnRequest, spawnCommandSession } from "./spawn.ts";
 
-export const ptyBashSchema = Type.Object({
+const ptyBashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute in a PTY-backed session." }),
 	timeout: Type.Optional(
 		Type.Number({
@@ -39,6 +41,12 @@ export const ptyBashSchema = Type.Object({
 		Type.Boolean({
 			description:
 				"Run as a persistent background session: returns a bash_id immediately (read with bash_output, steer with bash_input, stop with kill_bash). A plain & job dies with the call's PTY hangup (native backend), and nohup at best leaves an untracked orphan (no bash_id, no log) that the call's timeout still group-kills. This flag is the only reliable way a job outlives the call.",
+		}),
+	),
+	auto_reap_minutes: Type.Optional(
+		Type.Number({
+			description:
+				"Background sessions only: stop this session (TERM, then KILL to its process group) once it has run this many minutes. Defaults to the terminal.backgroundAutoReapMinutes setting, which is off; 0 turns it off for this call.",
 		}),
 	),
 	cols: Type.Optional(Type.Number({ description: "PTY width in columns (default 120)." })),
@@ -130,9 +138,9 @@ async function spawnReportingStall(
 	execCtx: SessionEnvSource | undefined,
 ) {
 	const thresholdMs = stallThresholdMs(request.timeoutMs === undefined ? undefined : request.timeoutMs / 1000);
+	const sessionId = (execCtx ?? ctx.getSessionContext?.())?.sessionManager?.getSessionId();
 	const watch = watchForStall(thresholdMs, (elapsedMs) => {
 		const logger = ctx.sessionLogger ?? (defaultSessionLogger ??= createSessionLogger(getAgentDir()));
-		const sessionId = (execCtx ?? ctx.getSessionContext?.())?.sessionManager?.getSessionId();
 		logger.warn("bash_spawn_stalled", {
 			toolCallId,
 			toolName: TERMINAL_BASH_TOOL,
@@ -142,7 +150,10 @@ async function spawnReportingStall(
 		});
 	});
 	try {
-		return await spawnCommandSession(sessionSpawnContext(ctx), request);
+		return await spawnCommandSession(
+			sessionSpawnContext(ctx),
+			sessionId === undefined ? request : { ...request, sessionId },
+		);
 	} finally {
 		watch.stop();
 	}
@@ -327,8 +338,9 @@ async function runForeground(
 	if (detachDelayMs === undefined) {
 		// Interrupt means "stop now": SIGKILL the whole process group in one shot.
 		// kill() is one-shot idempotent, so a gentle SIGTERM first would block any
-		// escalation, and a SIGTERM-ignoring command would pin the agent forever.
-		const onAbort = () => runtime.session.kill("SIGKILL");
+		// escalation, and a SIGTERM-ignoring command would pin the agent forever. The tree kill also reaches
+		// descendants that left the group (`timeout`, `setsid`), within the kill grace (senpi#7863).
+		const onAbort = () => void runtime.session.killTree("SIGKILL");
 		if (signal) {
 			if (signal.aborted) onAbort();
 			else signal.addEventListener("abort", onAbort, { once: true });
@@ -344,7 +356,7 @@ async function runForeground(
 	} else {
 		const abortGate = new AbortController();
 		const onAbort = () => {
-			runtime.session.kill("SIGKILL");
+			void runtime.session.killTree("SIGKILL");
 			abortGate.abort();
 		};
 		if (signal) {
@@ -373,8 +385,7 @@ async function runForeground(
 
 	if (outcome === "detached") {
 		scheduleDetachedSweep(ctx, id, runtime, timeoutMs, startedAt);
-		ctx.onBackgroundStart?.(id, input.description ?? input.command, startedAt, input.command);
-		if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+		trackBackgroundSession(ctx, id, runtime, backgroundStart(input, ctx.backgroundAutoReapMinutes, startedAt));
 		const delta = runtime.readDelta();
 		const partialOutput = formatTerminalToolOutput(delta.text).text || "(no output yet)";
 		const timeoutNote =
@@ -426,12 +437,9 @@ async function runForeground(
 			isError: true,
 		});
 	}
-	return noticedResult(output || "(no output)", [formatted.marker], {
-		details: {
-			status,
-			...(formatted.truncated ? { truncation: formatted.truncation } : {}),
-		},
-	});
+	const details = { status, ...(formatted.truncated ? { truncation: formatted.truncation } : {}) };
+	if (!output) return { content: [emptyOutputPlaceholder()], details };
+	return noticedResult(output, [formatted.marker], { details });
 }
 
 async function runBackground(
@@ -457,8 +465,7 @@ async function runBackground(
 		toolCallId,
 		execCtx,
 	);
-	ctx.onBackgroundStart?.(id, input.description ?? input.command, Date.now(), input.command);
-	if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+	trackBackgroundSession(ctx, id, runtime, backgroundStart(input, ctx.backgroundAutoReapMinutes, Date.now()));
 
 	// Capture any output the command emits within a short grace window (or its exit).
 	await Promise.race([delay(BACKGROUND_START_GRACE_MS), runtime.session.waitExit()]);

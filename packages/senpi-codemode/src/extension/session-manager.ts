@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ExtensionContext } from "@code-yeongyu/senpi";
 import {
+	attestSessionSpawn,
 	decideKillGuardRequest,
 	KILL_GUARD_MODULE_URL,
 	killGuardProtectedPids,
@@ -9,7 +10,7 @@ import {
 import { type BridgeServerHandle, startBridgeServer } from "../bridge/http-server.ts";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import type { CompletionRequest, CompletionResult } from "../completion/handler.ts";
-import { resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
+import { resolveJsCells, resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
 import { resolveKernelMemoryThresholds } from "../config/memory-settings.ts";
 import { collectOrphanedChildren } from "../host-sdk.ts";
 import { JavaScriptKernel } from "../kernels/js/context-manager.ts";
@@ -219,10 +220,9 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	): Promise<EvalKernel> {
 		await assertSessionCwdAvailable(this.#options.cwd);
 		const started = await this.#startLanguageKernel(language, onMessage);
-		const idleParkMinutes = this.#options.settings.memory?.idleParkMinutes ?? 0;
 		const resolvedKernel = parkWhenIdle(
 			language,
-			idleParkMinutes,
+			this.#options.settings.memory?.idleParkMinutes,
 			started.kernel,
 			async () => {
 				const restarted = await this.#startLanguageKernel(language, onMessage);
@@ -290,9 +290,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		const localRoots =
 			this.#options.localRoots ??
 			(this.#options.artifactsDir ? { local: join(this.#options.artifactsDir, "local") } : undefined);
+		// senpi#6972: the kernels attest their processes to the session id the host gave them, never one a cell sets.
+		const attestedSessionId = this.#options.sessionEnv?.PI_SESSION_ID;
+		const attestation =
+			attestedSessionId === undefined
+				? {}
+				: { attestSpawn: (pid: number) => attestSessionSpawn(attestedSessionId, pid) };
 		if (language === "js") {
 			const memoryThresholds = resolveKernelMemoryThresholds(this.#options.settings.memory);
 			const processIsolation = resolveJsIsolation(this.#options.settings) === "process";
+			const jsCells = resolveJsCells(this.#options.settings);
 			const kernel = new JavaScriptKernel({
 				sessionId: this.#options.sessionId,
 				cwd: this.#options.cwd,
@@ -302,12 +309,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 				foreignLanguageNames: () => this.#foreignKernelToolNames(),
 				memory: memoryThresholds,
 				collectOrphanedChildren,
+				...attestation,
 				...(processIsolation ? { isolation: "process" as const } : {}),
 				...(processIsolation && memoryThresholds !== undefined
 					? { processMemory: { thresholds: memoryThresholds, readFootprint: readProcessFootprint } }
 					: {}),
 				...(resolveKernelToolsEnabled(this.#options.settings) ? {} : { kernelToolsEnabled: false }),
+				...(jsCells.typescript ? { typescriptCells: true } : {}),
+				...(jsCells.scope ? { scopeHelper: true } : {}),
 				...(this.#options.sessionEnv ? { sessionEnv: this.#options.sessionEnv } : {}),
+				...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
 				...(this.#options.killGuard === true
 					? { killGuard: { moduleUrl: KILL_GUARD_MODULE_URL, agentPid: process.pid } }
 					: {}),
@@ -333,6 +344,8 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			sessionId: this.#options.sessionId,
 			cwd: this.#options.cwd,
 			...(sessionEnv ? { sessionEnv } : {}),
+			...attestation,
+			...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
 			...(this.#options.killGuard === true ? { killGuard: { protectedPids: killGuardProtectedPids() } } : {}),
 			connection,
 			onMessage,

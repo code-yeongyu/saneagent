@@ -61,7 +61,6 @@ describe("GPT-6 Astra series catalog context window", () => {
 			"github-copilot.json",
 			"openai.json",
 			"opencode.json",
-			"opengateway.json",
 			"openrouter.json",
 			"radius.json",
 			"venice.json",

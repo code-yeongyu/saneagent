@@ -8,6 +8,7 @@ const observations: ReadonlySet<string> = new Set([
 	"get_pending_inputs",
 	"get_messages",
 	"get_entries",
+	"read_extension_state",
 	"get_tree",
 	"get_recovery_page",
 	"release_recovery",
@@ -25,12 +26,17 @@ const observations: ReadonlySet<string> = new Set([
 	"get_loaded_surfaces",
 	"get_project_trust",
 	"get_project_settings",
+	"read_project_file",
+	"get_project_mcp_servers",
+	"read_project_skill_file",
+	"read_user_skill_file",
 	"get_media",
 	"get_auth_providers",
 	"get_provider_accounts",
 	"memory_report",
 	"eval_cells.list",
 	"eval_cells.peek",
+	"list_background",
 ] satisfies readonly RpcCommand["type"][]);
 
 export function refreshesSessionActivity(command: string): boolean {

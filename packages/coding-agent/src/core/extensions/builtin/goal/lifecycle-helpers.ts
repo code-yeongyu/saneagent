@@ -1,9 +1,10 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { isTurnStuckOnContextOverflow } from "../../../compaction/stuck-overflow.ts";
-import { enginePauseSinceLastTurn } from "../../../engine-paused.ts";
+import { ENGINE_PAUSED_ENTRY_TYPE, enginePauseSinceLastTurn } from "../../../engine-paused.ts";
 import { GOAL_CONTINUATION_MESSAGE_TYPE } from "../../../messages.ts";
 import { createSessionLogger } from "../../../session-log.ts";
 import type { SessionEntry } from "../../../session-manager.ts";
+import { isRecord } from "../../../work-custody-record.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 import { getLatestPhasesFromBranchEntries } from "../todotools/state.ts";
 import {
@@ -21,7 +22,6 @@ import {
 	NO_PROGRESS_BLOCKED_REASON,
 	REPETITION_BLOCKED_REASON,
 } from "./continuation-recovery.ts";
-import { buildContinuationPrompt } from "./prompt.ts";
 import { recordContinuationDelivered, recordGoalContinuationStopped } from "./store.ts";
 import { goalStoreRef } from "./store-ref.ts";
 import { openTodoTaskContents } from "./todo-gate.ts";
@@ -35,11 +35,6 @@ export const GOAL_STALE_STOP_NOTICE =
 type GoalContinuationDeliveryOptions = {
 	readonly input: Omit<GoalContinuationInput, "goal">;
 	readonly content: (verdict: ContinuingGoalContinuationVerdict) => string;
-	readonly markContinuationPending: () => void;
-};
-
-export type SessionStartContinuationOptions = {
-	readonly continuationPending: boolean;
 	readonly markContinuationPending: () => void;
 };
 
@@ -91,7 +86,9 @@ export async function admitAndQueueGoalContinuation(
 		goalStoreRef(ctx.sessionManager, ctx.cwd),
 		options.input.currentSignature,
 		goal.id,
-		{ countUnattended: options.input.path !== "monitorDelayed" },
+		options.input.limitWait === true
+			? { countUnattended: false, countStreak: false }
+			: { countUnattended: options.input.path !== "monitorDelayed" },
 	);
 	if (recordedGoal === null) return null;
 	options.markContinuationPending();
@@ -99,48 +96,12 @@ export async function admitAndQueueGoalContinuation(
 	return recordedGoal;
 }
 
-/** Routes startup and resume continuations through the same verdict and delivery accounting as agent-end paths. */
-export async function queueGoalContinuation(
-	pi: ExtensionAPI,
-	ctx: ExtensionContext,
-	goal: Goal,
-	options: SessionStartContinuationOptions,
-): Promise<Goal | null> {
-	const signature = buildCurrentGoalContinuationSignature(
-		ctx,
-		goal,
-		lastAssistantTextFromEntries(ctx.sessionManager.getBranch()),
-	);
-	return admitAndQueueGoalContinuation(pi, ctx, goal, {
-		input: {
-			isIdle: ctx.isIdle(),
-			hasPendingMessages: ctx.hasPendingMessages(),
-			path: "sessionStart",
-			lastStopReason: undefined,
-			lastTurnWasMalformedToolUse: false,
-			consecutiveContinuations: goal.consecutiveContinuations ?? 0,
-			lastContinuationSignature: goal.lastContinuationSignature,
-			currentSignature: signature,
-			consecutiveLengthRecoveries: 0,
-			recentNormalizedOutputHashes: [],
-			toollessContinuationStreak: 0,
-			continuationPending: options.continuationPending,
-			lastTurnStuckOnContextOverflow: isLastTurnStuckOnContextOverflow(
-				ctx,
-				lastAssistantFromEntries(ctx.sessionManager.getBranch()),
-			),
-		},
-		content: () => buildContinuationPrompt(goal, { modelId: ctx.model?.id }),
-		markContinuationPending: options.markContinuationPending,
-	});
-}
-
-export function buildCurrentGoalContinuationSignature(
+export async function buildCurrentGoalContinuationSignature(
 	ctx: ExtensionContext,
 	goal: Goal,
 	lastAssistantText: string,
-): string {
-	const entries = ctx.sessionManager.getBranch();
+): Promise<string> {
+	const entries = await ctx.sessionManager.getBranch();
 	const openTodos = openTodoTaskContents(entries).length;
 	const totalTodos = getLatestPhasesFromBranchEntries(entries).reduce((count, phase) => count + phase.tasks.length, 0);
 	return buildGoalContinuationSignature(goal, openTodos, totalTodos, hashAssistantText(lastAssistantText));
@@ -152,21 +113,6 @@ export function lastAssistantText(messages: readonly AgentMessage[]): string {
 		if (message?.role === "assistant") return textContent(message);
 	}
 	return "";
-}
-
-function lastAssistantTextFromEntries(entries: readonly SessionEntry[]): string {
-	const assistant = lastAssistantFromEntries(entries);
-	return assistant === undefined ? "" : textContent(assistant);
-}
-
-function lastAssistantFromEntries(
-	entries: readonly SessionEntry[],
-): Extract<AgentMessage, { role: "assistant" }> | undefined {
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.type === "message" && entry.message.role === "assistant") return entry.message;
-	}
-	return undefined;
 }
 
 export function isLastTurnStuckOnContextOverflow(
@@ -199,6 +145,12 @@ async function handleDeniedContinuation(
 		goal,
 		at,
 		blockedReason,
+		{
+			reason,
+			consecutiveContinuations: input.consecutiveContinuations,
+			unattendedContinuations: goal.unattendedContinuations ?? 0,
+			noProgressContinuations: goal.noProgressContinuations ?? 0,
+		},
 	);
 	if (!stopped.recorded) return stopped.goal;
 	// Preserve the guard's existing side effects even if publishing the additive entries fails.
@@ -231,7 +183,7 @@ async function handleDeniedContinuation(
 	try {
 		if (
 			(reason === "stale" || reason === "repetition") &&
-			!enginePauseSinceLastTurn(ctx.sessionManager.getBranch())
+			!enginePauseSinceLastTurn(await ctx.sessionManager.getBranch())
 		) {
 			pi.appendEntry("engine-paused", {
 				reason: reason === "stale" ? "goal-stale" : "goal-repeat",
@@ -247,6 +199,80 @@ async function handleDeniedContinuation(
 		});
 	}
 	return stopped.goal;
+}
+
+/**
+ * senpi#3015: the stop claim and the session entries are two separate writes, so a crash
+ * between them leaves the claim without its entries. On session start the claim still
+ * stands, so re-append the missing entries once from the payload the claim captured.
+ * A claim whose entries already landed is left alone; a claim recorded before the
+ * payload existed cannot be rebuilt and is left alone too.
+ */
+export async function recoverMissingGoalContinuationStop(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	goal: Goal,
+): Promise<void> {
+	const at = goal.continuationStoppedAt;
+	const detail = goal.continuationStoppedDetail;
+	if (at === undefined || detail === undefined) return;
+	const branch = await ctx.sessionManager.getBranch();
+	const logger = createSessionLogger(ctx.agentDir);
+	if (!hasStopEntrySince(branch, goal.id, at)) {
+		try {
+			pi.appendEntry("goal-continuation-stopped", {
+				goalId: goal.id,
+				reason: detail.reason,
+				consecutiveContinuations: detail.consecutiveContinuations,
+				unattendedContinuations: detail.unattendedContinuations,
+				noProgressContinuations: detail.noProgressContinuations,
+				at,
+			});
+		} catch (error) {
+			logger.warn("goal_continuation_record_write_failed", {
+				kind: "goal-continuation-stopped",
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+	if (detail.reason !== "stale" && detail.reason !== "repetition") return;
+	if (hasEnginePausedEntrySince(branch, at) || enginePauseSinceLastTurn(branch)) return;
+	try {
+		pi.appendEntry(ENGINE_PAUSED_ENTRY_TYPE, {
+			reason: detail.reason === "stale" ? "goal-stale" : "goal-repeat",
+			customType: GOAL_CONTINUATION_MESSAGE_TYPE,
+			count: detail.consecutiveContinuations,
+			at,
+		});
+	} catch (error) {
+		logger.warn("goal_continuation_record_write_failed", {
+			kind: ENGINE_PAUSED_ENTRY_TYPE,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+function hasStopEntrySince(branch: readonly SessionEntry[], goalId: string, sinceAt: number): boolean {
+	return branch.some(
+		(entry) =>
+			entry?.type === "custom" &&
+			entry.customType === "goal-continuation-stopped" &&
+			isRecord(entry.data) &&
+			entry.data.goalId === goalId &&
+			typeof entry.data.at === "number" &&
+			entry.data.at >= sinceAt,
+	);
+}
+
+function hasEnginePausedEntrySince(branch: readonly SessionEntry[], sinceAt: number): boolean {
+	return branch.some(
+		(entry) =>
+			entry?.type === "custom" &&
+			entry.customType === ENGINE_PAUSED_ENTRY_TYPE &&
+			isRecord(entry.data) &&
+			typeof entry.data.at === "number" &&
+			entry.data.at >= sinceAt,
+	);
 }
 
 function blockedReasonForContinuationGuard(

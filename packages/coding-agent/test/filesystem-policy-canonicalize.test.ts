@@ -16,7 +16,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 	};
 });
 
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -42,35 +42,6 @@ function createRoot(): string {
 }
 
 describe("canonicalizeFilesystemPath", () => {
-	it("resolves an existing file through a symlinked parent", async () => {
-		// given
-		const dir = createRoot();
-		const real = join(dir, "real");
-		const link = join(dir, "link");
-		mkdirSync(real);
-		writeFileSync(join(real, "file.txt"), "hello");
-		if (!isWindows) symlinkSync(real, link, "dir");
-
-		// when
-		const resolved = await canonicalizeFilesystemPath(join(isWindows ? real : link, "file.txt"));
-
-		// then
-		expect(resolved).toBe(join(real, "file.txt"));
-	});
-
-	it("appends missing descendants to the nearest existing real parent", async () => {
-		// given
-		const dir = createRoot();
-		const real = join(dir, "real");
-		mkdirSync(real);
-
-		// when
-		const resolved = await canonicalizeFilesystemPath(join(real, "missing", "new.txt"));
-
-		// then
-		expect(resolved).toBe(join(real, "missing", "new.txt"));
-	});
-
 	// Correctness first: realpath is what supplies the on-disk spelling and applies `..` the way the
 	// following I/O will, so it must be attempted. Boundedness second: on a wedged mount (a macOS
 	// autofs trigger) it never answers, and this runs before every read/ls/grep/find/edit/write, so

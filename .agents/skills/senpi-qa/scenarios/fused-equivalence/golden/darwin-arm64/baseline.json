@@ -1,21 +1,21 @@
 {
  "repo": {
-  "head": "f4631771dfddf89f2e0e1c2890f82dc1b8b3ad43",
+  "head": "580261c7d888c5da8f30de15d4550fbafb040d0d",
   "dirty": false
  },
  "platform": "darwin-arm64",
  "runtimes": {
-  "harness": "node@24.22.0",
+  "harness": "node@26.12.0",
   "child": "bun@1.4.4"
  },
  "hashes": {
   "harness": "sha256:7e0de6f104f2b0a7e7606b4742381e1af7e89729d84cf0b7ed38e2d64e30411d",
-  "normalizer": "sha256:84514c2fcc12276a4ff77acbbee2903ab61a040de09f87bf7650ca74d1c5fa7e",
+  "normalizer": "sha256:b0fa1c986c1b6bd2449389ed3d48180de1c8547f720a1cd6435fafe98de1086d",
   "fakeModelServer": "sha256:cab5b6866b7854287218de51d1fafcc242a8602b2c83fb85572abe332f9f6560",
-  "cases": "sha256:059b695a0e192da0400b8dca6f91acf90e525b0d74c1d132cc06f1aeb7240683",
+  "cases": "sha256:1b012e4a48ac629f4282f571c5936947cb245adf7edb6169109c987086e6fb4b",
   "fixtures": "sha256:406b03cc838ea251953667f945a0bc821242c6d378bfb290fbbf76402890fc7e"
  },
- "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --evidence bw-6065-record",
+ "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --cases E14,E25 --leave-unrecorded E01,E02,E03,E04,E05,E06,E07,E08,E09,E10,E11,E12,E13,E15,E16,E17,E18,E19,E20,E26,E27,E28,E29,E30 --evidence ei-deq-record",
  "hostPin": {
   "cpuModel": "Apple EQ-Synthetic CPU",
   "cores": 997,
