@@ -4,16 +4,18 @@ import type { Skill } from "./skills.ts";
 
 const SCHEME = "skill://";
 
-/** Stable within a session, without disclosing a filesystem root or a session id. */
-export function skillDisplayRoot(root: string, sessionId: string | undefined): string {
-	if (!sessionId) throw new Error("A session id is required to advertise an opaque skill location");
+/**
+ * A stable per-session handle for a skill root, so the catalog names a loaded skill without spelling its local
+ * path. It is a lookup key for `prepareSkillReadArguments`, not access control or a secrecy guarantee.
+ */
+export function skillDisplayRoot(root: string, sessionId: string): string {
 	const key = createHash("sha256")
 		.update(JSON.stringify([sessionId, root]))
 		.digest("hex");
 	return `${SCHEME}${key}`;
 }
 
-export function skillDisplayPath(path: string, sessionId: string | undefined): string {
+export function skillDisplayPath(path: string, sessionId: string): string {
 	const directory = dirname(path);
 	return `${skillDisplayRoot(dirname(directory), sessionId)}/${basename(directory)}/${basename(path)}`;
 }

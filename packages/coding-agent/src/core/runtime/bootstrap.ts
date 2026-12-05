@@ -102,8 +102,13 @@ export function bootstrapRuntime(options: RuntimeBootstrapOptions): RuntimeBoots
 			});
 	const { sessionManager, skills } = options;
 	if (!options.baseToolsOverride && sessionManager && skills) {
+		const prepareReadArguments = baseToolDefinitions.read.prepareArguments;
 		baseToolDefinitions.read.prepareArguments = (args) =>
-			prepareSkillReadArguments(args, sessionManager.getSessionId(), skills());
+			prepareSkillReadArguments(
+				prepareReadArguments ? prepareReadArguments(args) : args,
+				sessionManager.getSessionId(),
+				skills(),
+			);
 	}
 	if (options.flagValues) {
 		for (const [name, value] of options.flagValues) {

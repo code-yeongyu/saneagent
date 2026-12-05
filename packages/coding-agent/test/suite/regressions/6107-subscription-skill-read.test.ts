@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createAssistantMessageEventStream, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONFIG_DIR_NAME } from "../../../src/config.ts";
 import { buildAnthropicSubscriptionQueryOptions } from "../../../src/core/extensions/builtin/anthropic-subscription/options.ts";
 import { applyStreamEvent } from "../../../src/core/extensions/builtin/anthropic-subscription/stream-events.ts";
 import {
@@ -38,7 +39,7 @@ function advertisedPaths(prompt: string): string[] {
 	);
 }
 
-function appendFor(harness: Harness, skills: Skill[], shape: string): string {
+function appendFor(harness: Harness, skills: Skill[], shape: string, sessionId?: string): string {
 	const catalog =
 		shape === "legacy"
 			? [
@@ -55,7 +56,7 @@ function appendFor(harness: Harness, skills: Skill[], shape: string): string {
 	const options = buildAnthropicSubscriptionQueryOptions({
 		model: harness.getModel(),
 		cwd: harness.tempDir,
-		sessionId: harness.sessionManager.getSessionId(),
+		sessionId: sessionId ?? harness.sessionManager.getSessionId(),
 		context: { messages: [], systemPrompt: catalog },
 		providerSettings: { systemPromptMode: "preset-append" },
 	});
@@ -63,6 +64,45 @@ function appendFor(harness: Harness, skills: Skill[], shape: string): string {
 		throw new Error("Expected the preset append");
 	}
 	return options.systemPrompt.append ?? "";
+}
+
+function sessionlessAppend(harness: Harness, skills: Skill[]): string {
+	const options = buildAnthropicSubscriptionQueryOptions({
+		model: harness.getModel(),
+		cwd: harness.tempDir,
+		context: { messages: [], systemPrompt: formatSkillsForPrompt(skills) },
+		providerSettings: { systemPromptMode: "preset-append" },
+	});
+	if (typeof options.systemPrompt !== "object" || !("append" in options.systemPrompt)) {
+		throw new Error("Expected the preset append");
+	}
+	return options.systemPrompt.append ?? "";
+}
+
+/** Skill files directly in the user and project `skills/` folders, where the config dir itself is the catalog root. */
+async function rootLevelFixture() {
+	const root = mkdtempSync(join(tmpdir(), "senpi-6107-root-"));
+	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+	const agentDir = join(root, "private-agent");
+	vi.stubEnv("HOME", join(root, "home"));
+	vi.stubEnv("SENPI_CODING_AGENT_DIR", agentDir);
+	let skills: Skill[] = [];
+	const resourceLoader = {
+		...createTestResourceLoader({ extensionsResult: await createTestExtensionsResult([]) }),
+		getSkills: () => ({ skills, diagnostics: [] }),
+	};
+	const harness = await createHarness({ resourceLoader, initialActiveToolNames: ["read"] });
+	cleanups.push(harness.cleanup);
+	const dirs = [join(agentDir, "skills"), join(harness.tempDir, CONFIG_DIR_NAME, "skills")];
+	skills = dirs.flatMap((dir, index) => {
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(
+			join(dir, `root-level-${index}.md`),
+			`---\nname: root-level-${index}\ndescription: Use this fixture.\n---\nROOT_LEVEL_${index}\n`,
+		);
+		return loadSkillsFromDir({ dir, source: index === 0 ? "user" : "project" }).skills;
+	});
+	return { agentDir, skills, harness };
 }
 
 async function fixture(competing: boolean, deny = false) {
@@ -155,6 +195,30 @@ describe("subscription skill locations reach only this session's loaded copies",
 		expect(checked).toEqual(skills.map((skill) => skill.filePath));
 		const call = harness.session.messages.find((message) => message.role === "assistant");
 		expect(JSON.stringify(call)).not.toContain(agentDir);
+	});
+
+	it.each(["xml", "compact"] as const)(
+		"keeps %s roots opaque for skill files directly in the user and project skills folders",
+		async (shape) => {
+			const { agentDir, skills, harness } = await rootLevelFixture();
+			expect(skills.map((skill) => skill.name)).toEqual(["root-level-0", "root-level-1"]);
+			const append = appendFor(harness, skills, shape);
+			expect(append).not.toContain(agentDir);
+			expect(append).not.toContain(harness.tempDir);
+
+			const results = await readPaths(harness, advertisedPaths(append));
+
+			expect(results.map(getMessageText)).toEqual(skills.map((skill) => readFileSync(skill.filePath, "utf8")));
+			expect(results.map((result) => result.isError)).toEqual([false, false]);
+		},
+	);
+
+	it("builds a session-less preset append with the real skill paths instead of failing", async () => {
+		const { harness, skills } = await fixture(false);
+
+		const append = sessionlessAppend(harness, skills);
+
+		expect(advertisedPaths(append)).toEqual(skills.map((skill) => skill.filePath.replaceAll("&", "&amp;")));
 	});
 
 	it("authorizes the real selected file and preserves a denied read", async () => {

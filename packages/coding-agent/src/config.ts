@@ -558,6 +558,8 @@ export function getInteractiveAssetsDir(): string {
 
 /**
  * Get path to the bundled imagegen skill directory.
+ * PACKAGE_DIR relocates it like every shipped asset, so it also picks the imagegen skill text the model reads and the
+ * directory the read tool may open for it.
  * - For Bun binary: skill/ next to executable
  * - For Node.js (dist/): dist/core/extensions/builtin/imagegen/skill/
  * - For tsx (src/): src/core/extensions/builtin/imagegen/skill/

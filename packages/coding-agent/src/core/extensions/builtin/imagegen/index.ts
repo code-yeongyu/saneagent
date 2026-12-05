@@ -54,7 +54,7 @@ export async function bundledSkillPath(
 	const skillPath = imagegenSkillPath(baseDir);
 	if (existsSync(skillPath) && !isBunVirtualPath(skillPath)) return skillPath;
 	const shippedSkill = join(environment.shippedSkillDir ?? getImagegenSkillDir(), "SKILL.md");
-	if (existsSync(shippedSkill)) return shippedSkill;
+	if (existsSync(shippedSkill) && !isBunVirtualPath(shippedSkill)) return shippedSkill;
 	if (baseDir === IMAGEGEN_BASE_DIR) {
 		const embeddedPath = await embeddedSkillPath();
 		if (embeddedPath !== undefined && existsSync(embeddedPath) && !isBunVirtualPath(embeddedPath)) {

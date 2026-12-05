@@ -92,8 +92,10 @@ describe("regression senpi#4518: the subscription lane rewrites skill roots to C
 				expect.stringMatching(/^r1=skill:\/\/[a-f0-9]{64}$/),
 				expect.stringMatching(/^r2=skill:\/\/[a-f0-9]{64}$/),
 				"r3=/opt/plugin/skills",
-				`r4=${globalRoot}-extra`,
+				// A sibling of skills/ under the agent dir is opaque too, never misread as a Claude skills path.
+				expect.stringMatching(/^r4=skill:\/\/[a-f0-9]{64}$/),
 			]);
+			expect(append).not.toContain(getAgentDir());
 		},
 	);
 
