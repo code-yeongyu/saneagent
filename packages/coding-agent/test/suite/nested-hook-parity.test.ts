@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ToolResultMessage } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { builtinExtensions } from "../../src/core/extensions/builtin/index.ts";
+import { createMcpExtension } from "../../src/core/extensions/builtin/mcp/index.ts";
+import { McpService } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { loadExtensionFromFactory } from "../../src/core/extensions/loader.ts";
 import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { createAllToolDefinitions } from "../../src/core/tools/index.ts";
@@ -19,8 +21,17 @@ it("runs the same pre/post handlers in order and returns the same content for ea
 	const cwd = await mkdtemp(join(tmpdir(), "nested-parity-"));
 	try {
 		const names = new Set(Object.keys(createAllToolDefinitions(cwd)));
+		const veto = "parity_veto";
+		names.add(veto);
+		const service = new McpService();
+		const attach = vi.spyOn(service, "attachSession").mockImplementation(async () => {
+			throw new Error("the parity suite must not connect to MCP servers");
+		});
 		const resources = await createTestExtensionsResult(
-			builtinExtensions.map(({ id, factory }) => ({ path: `<builtin:${id}>`, factory })),
+			builtinExtensions.map(({ id, factory }) => ({
+				path: `<builtin:${id}>`,
+				factory: id === "mcp" ? createMcpExtension(service) : factory,
+			})),
 			cwd,
 		);
 		for (const ext of resources.extensions) {
@@ -28,9 +39,13 @@ it("runs the same pre/post handlers in order and returns the same content for ea
 				if (definition.exposure !== "model-only" && definition.exposure !== "hidden") names.add(definition.name);
 			}
 			ext.tools.clear();
-			// Keep the real hook registrations and their identities; don't boot unrelated session services.
-			for (const event of ext.handlers.keys())
-				if (event !== "tool_call" && event !== "tool_result") ext.handlers.delete(event);
+			// These services replace their first-use hooks or bind the session's authorizers at startup.
+			const lifecycle = ["<builtin:mcp>", "<builtin:permission-system>", "<builtin:tool-search>"].includes(ext.path);
+			for (const event of ext.handlers.keys()) {
+				if (event === "tool_call" || event === "tool_result") continue;
+				if (lifecycle && (event === "session_start" || event === "session_shutdown")) continue;
+				ext.handlers.delete(event);
+			}
 		}
 		const driver = "parity_driver";
 		const observed = new Map<string, string>();
@@ -42,10 +57,13 @@ it("runs the same pre/post handlers in order and returns the same content for ea
 					description: "Parity fixture",
 					parameters: Type.Object({ path: Type.String() }),
 					execute: async (_id, args) => ({
-						content: [{ type: "text", text: `${name}:${args.path}` }],
+						content: [{ type: "text", text: `${name}:${JSON.stringify(args)}` }],
 						details: {},
 					}),
 				});
+			pi.on("tool_call", (event) => {
+				if (event.toolName === veto) return { block: true, reason: "parity veto" };
+			});
 			pi.on("tool_result", (event) => {
 				if (names.has(event.toolName)) return { content: [...event.content, { type: "text", text: "post" }] };
 			});
@@ -74,7 +92,7 @@ it("runs the same pre/post handlers in order and returns the same content for ea
 			resourceLoader: createTestResourceLoader({ extensionsResult: resources }),
 		});
 		try {
-			await harness.session.bindExtensions({});
+			await harness.session.bindExtensions({ sizesOnly: true });
 			harness.session.setActiveToolsByName([...names, driver]);
 			harness.agent.toolExecution = "sequential";
 			harness.setResponses([
@@ -88,31 +106,48 @@ it("runs the same pre/post handlers in order and returns the same content for ea
 			await harness.session.prompt("exercise registered tools");
 			const results = harness.session.messages.filter((msg): msg is ToolResultMessage => msg.role === "toolResult");
 			const nested = results.find((msg) => msg.toolName === driver)?.nestedCalls?.calls;
-			const hooks = harness.eventsOfType("tool_hook_status").filter((event) => event.phase === "start");
+			expect(attach).not.toHaveBeenCalled();
+			const hooks = harness.eventsOfType("tool_hook_status").filter((event) => event.phase === "end");
 			const trace = (id: string) =>
-				hooks.filter((event) => event.toolCallId === id).map((event) => [event.hookName, event.extensionPath]);
+				hooks
+					.filter((event) => event.toolCallId === id)
+					.map((event) => [event.hookName, event.extensionPath, event.status]);
 			const differences: string[] = [];
 			for (const name of names) {
 				const direct = results.find((msg) => msg.toolCallId === `direct-${name}`);
 				const child = nested?.find((call) => call.name === name);
 				if (!direct || !child || !observed.has(name)) throw new Error(`unexercised tool: ${name}`);
-				expect(direct.isError, name).toBe(false);
-				expect(child.status, name).toBe("ok");
+				expect(direct.isError, name).toBe(name === veto);
+				expect(child.status, name).toBe(name === veto ? "error" : "ok");
 				const before = trace(direct.toolCallId);
 				expect(
 					before.map(([phase]) => phase),
 					name,
 				).toContain("PreToolUse");
-				expect(
-					before.map(([phase]) => phase),
-					name,
-				).toContain("PostToolUse");
+				if (name === veto) {
+					expect(before.at(-1)).toEqual(["PreToolUse", "<parity>", "blocked"]);
+					expect(before.some(([phase]) => phase === "PostToolUse")).toBe(false);
+					expect(JSON.stringify(direct.content)).toContain("parity veto");
+				} else {
+					expect(
+						before.map(([phase]) => phase),
+						name,
+					).toContain("PostToolUse");
+					expect(
+						before.filter(([, , status]) => status !== "completed"),
+						name,
+					).toEqual([]);
+				}
 				if (JSON.stringify(before) !== JSON.stringify(trace(child.id))) differences.push(`${name}:hooks`);
 				if (JSON.stringify(direct.content) !== observed.get(name)) differences.push(`${name}:content`);
 			}
 			expect(differences.sort()).toEqual(exceptions);
 		} finally {
-			harness.cleanup();
+			try {
+				await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			} finally {
+				harness.cleanup();
+			}
 		}
 	} finally {
 		await rm(cwd, { recursive: true, force: true });
