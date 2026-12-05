@@ -8229,7 +8229,8 @@
 				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) rejects a never-settling nested tool.x({ timeout: 2 }) within 3s with a typed timeout and aborts its signal",
 				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) still detaches at the 60s foreground window while a longer nested tool call is in flight, then times it out at its deadline",
 				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) enforces both explicit timeout and default safety deadline on subprocess routeBridgeToolCall",
-				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) clamps oversized timeouts without 32-bit overflow and honors cooperative grace buffers for grep, bash, and monitor"
+				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) clamps oversized timeouts without 32-bit overflow and honors cooperative grace buffers for grep, bash, and monitor",
+				"legacyContracts/test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) drops nested updates a subprocess routeBridgeToolCall receives after its deadline settled it"
 			],
 			"reason": "senpi#8099 (fixes #6189; #8072 K5): enforce explicit and default deadlines on nested host tool calls in nested-tool-deadline.ts (wired into nested-tool-call.ts and bridge-tool-call.ts) so hung host tools abort and settle with NestedToolTimeoutError instead of waiting forever while preserving foreground-window detach. No prompts or schemas move.",
 			"changes": []
