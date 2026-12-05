@@ -107,13 +107,20 @@ export interface DeliveryStamp {
  * `capped`: a start answered held with the engine-turn cap. `held`: a start answered held by a hold a peer cannot
  * release, until its held notice is written. Neither opens a run, so neither is busy nor joined (senpi#7628).
  */
-type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | (() => boolean);
+type PendingLane = ExternalDeliverAs | "start" | "capped" | "held" | "draft" | (() => boolean);
+
+/** A relayed delivery a submission in flight held: the engine keeps it and admits it at the next edge (senpi#6258). */
+interface KeptDelivery {
+	readonly input: AdmitExternalMessageInput;
+	readonly stamp: DeliveryStamp;
+}
 
 export class ExternalAdmission {
 	private readonly epochs = new TurnEpochs();
 	/** The run count a delivery start was issued at; while no run has begun since, later deliveries join that start. */
 	private startIssuedAt: number | undefined;
 	private readonly pending = new Map<string, PendingLane>();
+	private readonly kept = new Map<string, KeptDelivery>();
 	private readonly emitted = new Set<string>();
 	private readonly failed = new Map<string, string>();
 	private fileTakesWrites = true;
@@ -246,7 +253,11 @@ export class ExternalAdmission {
 		}
 		// Every entry point shares the cap, and nothing is written past it, so the sender keeps the delivery (senpi#7628).
 		if (this.heldPeerDeliveryCount() >= MAX_HELD_PEER_DELIVERIES) return { kind: "held_deliveries_full", turn_epoch };
-		if (!this.gate().can_admit) return { kind: "held_draft", turn_epoch };
+		if (!this.gate().can_admit) {
+			if (!keptThroughDraft(input, stamp)) return { kind: "held_draft", turn_epoch };
+			this.keep(id, { input, stamp });
+			return { kind: "queued", turn_epoch, ...this.position(id) };
+		}
 		const message = deliveryMessage(input, stamp);
 		const retain = (lane: ExternalDeliverAs | "start") => {
 			this.pending.set(id, lane);
@@ -408,6 +419,30 @@ export class ExternalAdmission {
 		}
 	}
 
+	/**
+	 * Admits the relayed deliveries a submission in flight held (senpi#6258), once the gate is open: each enters the
+	 * runtime exactly once, behind the input that held it. One that still cannot enter stays kept for the next edge.
+	 */
+	readmitKept(): void {
+		if (this.kept.size === 0 || this.closedReason !== undefined || !this.gate().can_admit) return;
+		for (const [id, delivery] of [...this.kept]) {
+			this.kept.delete(id);
+			this.pending.delete(id);
+			try {
+				const answer = this.admitOnce(delivery.input, delivery.stamp);
+				if (answer.kind === "held_deliveries_full") this.keep(id, delivery);
+			} catch (cause) {
+				if (!(cause instanceof ExternalCustodyRefused)) throw cause;
+				this.keep(id, delivery);
+			}
+		}
+	}
+
+	private keep(id: string, delivery: KeptDelivery): void {
+		this.pending.set(id, "draft");
+		this.kept.set(id, delivery);
+	}
+
 	private releaseRestored(): void {
 		for (const [id, lane] of this.pending) {
 			if (typeof lane === "function" && !lane()) this.pending.delete(id);
@@ -416,7 +451,11 @@ export class ExternalAdmission {
 
 	private endHold(state: InputHoldState): void {
 		if (!this.inputHolds.delete(state)) return;
-		if (this.inputHolds.size === 0) for (const listener of this.settledListeners) listener();
+		if (this.inputHolds.size > 0) return;
+		// Deferred like the endpoint's own edge: an accepted prompt marks its run active right after, and a kept delivery
+		// must queue behind that run, never start one ahead of it.
+		if (this.kept.size > 0) queueMicrotask(() => this.readmitKept());
+		for (const listener of this.settledListeners) listener();
 	}
 
 	/** The turn a delivery start that has not begun its run will open; `undefined` when no such start is pending. */
@@ -452,6 +491,19 @@ export interface InputHold {
 	accepted(): void;
 	/** The submission ended without being accepted (it threw, was cancelled, or never submitted). */
 	end(): void;
+}
+
+/**
+ * A relayed delivery is kept through a submission in flight: its sender is another machine, which should not have to
+ * re-send. Only a plain follow-up or notice: a steer, a named turn or a reserved turn depends on the moment it arrives.
+ */
+function keptThroughDraft(input: AdmitExternalMessageInput, stamp: DeliveryStamp): boolean {
+	return (
+		stamp.remoteOrigin !== undefined &&
+		input.deliverAs !== "steer" &&
+		input.expected_turn_id === undefined &&
+		input.start_turn_epoch === undefined
+	);
 }
 
 function deliveryMessage(input: AdmitExternalMessageInput, stamp: DeliveryStamp): SessionControlDeliveryMessage {
