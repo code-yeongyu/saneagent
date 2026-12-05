@@ -8231,7 +8231,11 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
-		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#modelCatalogRefreshCoordinator": {
+		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#networkCatalogRefreshCoordinator": {
+			"class": "per-copy-safe",
+			"reason": "stateful instance used only through this copy's module API; holds no A1-A3 asset"
+		},
+		"packages/coding-agent/src/modes/interactive/model-catalog-refresh.ts#offlineCatalogRefreshCoordinator": {
 			"class": "per-copy-safe",
 			"reason": "stateful instance used only through this copy's module API; holds no A1-A3 asset"
 		},
