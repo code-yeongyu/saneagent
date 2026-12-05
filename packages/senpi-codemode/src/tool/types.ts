@@ -379,6 +379,12 @@ export interface EvalToolDetails {
 	readonly jsonOutputs?: readonly unknown[];
 	readonly notice?: string;
 	readonly meta?: TruncationMeta;
+	/** Optional observations: absence means the producer supplied no measurement, not zero. */
+	readonly host?: { readonly overheadMs: number };
+	readonly scan?: { readonly ran: boolean; readonly ms: number; readonly reason: string };
+	readonly admission?: { readonly waitedMs: number; readonly reason: string };
+	readonly truncation?: { readonly keptBytes: number; readonly totalBytes: number; readonly artifactPath?: string };
+	readonly kernel?: { readonly restarted: boolean; readonly lostGlobals: readonly string[] };
 	/** Kernel memory after the cell; its notice text is delivered as its own content part. */
 	readonly memory?: EvalMemoryDetails;
 	/** What a kernel death did to this cell's state, when one did. */
