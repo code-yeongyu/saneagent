@@ -1,9 +1,9 @@
 {
 	"methodClassesVersion": 1,
-	"methodClassesDigest": "56c692be165af1736661e24017ebd1526ae2e7aed1beb726abd2c3691bca9f43",
+	"methodClassesDigest": "f277c98063a8749d039ea2a94d881ca2b57b6acd8f41ab714e687b8ac3837c7f",
 	"sampleId": "00000000-0000-7000-8000-000000000000",
 	"samplePathRoot": "/nonexistent/senpi-rpc-inbound-sample",
-	"methodCount": 118,
+	"methodCount": 142,
 	"methods": [
 		{
 			"method": "abort",
@@ -95,6 +95,23 @@
 			}
 		},
 		{
+			"method": "admit_external_message",
+			"class": "drive",
+			"sampleClass": "drive",
+			"connectionLocal": false,
+			"sample": {
+				"type": "admit_external_message",
+				"deliveryId": "00000000-0000-7000-8000-000000000000",
+				"text": "Sample delivery.",
+				"sender": {
+					"kind": "agent",
+					"session_id": "00000000-0000-7000-8000-000000000000"
+				},
+				"deliverAs": "followUp",
+				"whenIdle": "queue"
+			}
+		},
+		{
 			"method": "append_session_entry",
 			"class": "dynamic",
 			"dynamicVersion": 1,
@@ -163,6 +180,16 @@
 			"connectionLocal": false,
 			"sample": {
 				"type": "check_reload_veto"
+			}
+		},
+		{
+			"method": "claim_session",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "claim_session",
+				"cwd": "/nonexistent/senpi-rpc-inbound-sample/cwd"
 			}
 		},
 		{
@@ -256,6 +283,16 @@
 			"connectionLocal": true,
 			"sample": {
 				"type": "detach_connection"
+			}
+		},
+		{
+			"method": "drain_if_idle",
+			"class": "connection_local",
+			"sampleClass": "connection_local",
+			"connectionLocal": true,
+			"sample": {
+				"type": "drain_if_idle",
+				"instanceId": "00000000-0000-7000-8000-000000000000"
 			}
 		},
 		{
@@ -369,6 +406,16 @@
 				"type": "extension_ui_response",
 				"id": "00000000-0000-7000-8000-000000000000",
 				"cancelled": true
+			}
+		},
+		{
+			"method": "find_session",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "find_session",
+				"durableSessionId": "00000000-0000-7000-8000-000000000000"
 			}
 		},
 		{
@@ -535,6 +582,33 @@
 			}
 		},
 		{
+			"method": "get_project_mcp_servers",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "get_project_mcp_servers"
+			}
+		},
+		{
+			"method": "get_project_settings",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "get_project_settings"
+			}
+		},
+		{
+			"method": "get_project_trust",
+			"class": "observe",
+			"sampleClass": "observe",
+			"connectionLocal": false,
+			"sample": {
+				"type": "get_project_trust"
+			}
+		},
+		{
 			"method": "get_protocol_info",
 			"class": "observe",
 			"sampleClass": "observe",
@@ -664,6 +738,15 @@
 			}
 		},
 		{
+			"method": "list_background",
+			"class": "observe",
+			"sampleClass": "observe",
+			"connectionLocal": false,
+			"sample": {
+				"type": "list_background"
+			}
+		},
+		{
 			"method": "list_hands",
 			"class": "observe",
 			"sampleClass": "observe",
@@ -765,11 +848,21 @@
 		{
 			"method": "open_session",
 			"class": "dynamic",
-			"dynamicVersion": 2,
+			"dynamicVersion": 3,
 			"sampleClass": "thread",
 			"connectionLocal": false,
 			"sample": {
 				"type": "open_session"
+			}
+		},
+		{
+			"method": "park_session",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "park_session",
+				"cwd": "/nonexistent/senpi-rpc-inbound-sample/cwd"
 			}
 		},
 		{
@@ -796,6 +889,47 @@
 			"sample": {
 				"type": "prompt",
 				"message": "Sample prompt."
+			}
+		},
+		{
+			"method": "read_extension_state",
+			"class": "observe",
+			"sampleClass": "observe",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_extension_state",
+				"name": "rpc-inbound-sample",
+				"observe": true
+			}
+		},
+		{
+			"method": "read_project_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_project_file",
+				"path": "/nonexistent/senpi-rpc-inbound-sample/AGENTS.md"
+			}
+		},
+		{
+			"method": "read_project_skill_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_project_skill_file",
+				"skill": "sample-skill"
+			}
+		},
+		{
+			"method": "read_user_skill_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "read_user_skill_file",
+				"skill": "sample-skill"
 			}
 		},
 		{
@@ -942,6 +1076,16 @@
 			}
 		},
 		{
+			"method": "retire_session",
+			"class": "thread",
+			"sampleClass": "thread",
+			"connectionLocal": false,
+			"sample": {
+				"type": "retire_session",
+				"durableSessionId": "00000000-0000-7000-8000-000000000000"
+			}
+		},
+		{
 			"method": "select_hand",
 			"class": "device_admin",
 			"sampleClass": "device_admin",
@@ -1048,6 +1192,52 @@
 			}
 		},
 		{
+			"method": "set_permission_preset",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_permission_preset",
+				"permissionPreset": "ask"
+			}
+		},
+		{
+			"method": "set_project_mcp_servers",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_project_mcp_servers",
+				"patch": {
+					"sample": {
+						"command": "sample-mcp-server"
+					}
+				},
+				"ifEtag": null
+			}
+		},
+		{
+			"method": "set_project_setting",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_project_setting",
+				"key": "defaultThinkingLevel",
+				"value": "minimal"
+			}
+		},
+		{
+			"method": "set_project_trust",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_project_trust",
+				"choice": "trust"
+			}
+		},
+		{
 			"method": "set_retry_fallback",
 			"class": "drive",
 			"sampleClass": "drive",
@@ -1075,6 +1265,16 @@
 			}
 		},
 		{
+			"method": "set_session_archived",
+			"class": "drive",
+			"sampleClass": "drive",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_session_archived",
+				"archived": true
+			}
+		},
+		{
 			"method": "set_session_context",
 			"class": "thread",
 			"sampleClass": "thread",
@@ -1098,6 +1298,19 @@
 			}
 		},
 		{
+			"method": "set_session_settled",
+			"class": "drive",
+			"sampleClass": "drive",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_session_settled",
+				"settled": true,
+				"by": {
+					"kind": "user"
+				}
+			}
+		},
+		{
 			"method": "set_steering_mode",
 			"class": "device_admin",
 			"sampleClass": "device_admin",
@@ -1105,6 +1318,17 @@
 			"sample": {
 				"type": "set_steering_mode",
 				"mode": "all"
+			}
+		},
+		{
+			"method": "set_telemetry_consent",
+			"class": "thread",
+			"sampleClass": "thread",
+			"connectionLocal": false,
+			"sample": {
+				"type": "set_telemetry_consent",
+				"sessionId": "00000000-0000-7000-8000-000000000000",
+				"consent": "declined"
 			}
 		},
 		{
@@ -1222,6 +1446,42 @@
 			"sample": {
 				"type": "withdraw_held_input",
 				"inputId": "00000000-0000-7000-8000-000000000000"
+			}
+		},
+		{
+			"method": "write_project_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "write_project_file",
+				"path": "/nonexistent/senpi-rpc-inbound-sample/AGENTS.md",
+				"content": "# Rules\n",
+				"ifEtag": null
+			}
+		},
+		{
+			"method": "write_project_skill_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "write_project_skill_file",
+				"skill": "sample-skill",
+				"content": "# Skill\n",
+				"ifEtag": null
+			}
+		},
+		{
+			"method": "write_user_skill_file",
+			"class": "device_admin",
+			"sampleClass": "device_admin",
+			"connectionLocal": false,
+			"sample": {
+				"type": "write_user_skill_file",
+				"skill": "sample-skill",
+				"content": "# Skill\n",
+				"ifEtag": null
 			}
 		}
 	]

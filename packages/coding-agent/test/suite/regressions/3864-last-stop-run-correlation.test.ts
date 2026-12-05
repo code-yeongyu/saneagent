@@ -36,9 +36,8 @@ function nextEvent(harness: Harness, predicate: (event: AgentSessionEvent) => bo
 	});
 }
 
-function lifecycleRecords(harness: Harness): LifecycleRecord[] {
-	return harness.sessionManager
-		.getEntries()
+async function lifecycleRecords(harness: Harness): Promise<LifecycleRecord[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => (entry as { data: LifecycleRecord }).data);
 }
@@ -48,7 +47,7 @@ async function reloaded(harness: Harness): Promise<SessionLifecycle> {
 	const { SessionLifecycleController } = await import("../../../src/core/session-lifecycle.ts");
 	const controller = new SessionLifecycleController({
 		sessionId: harness.sessionManager.getSessionId(),
-		entries: harness.sessionManager.getEntries(),
+		entries: await harness.sessionManager.getEntries(),
 		append: () => {},
 		appendChild: () => {},
 		appendCustody: () => {},
@@ -129,13 +128,11 @@ describe("lastStop run correlation for a turn deadline (senpi#3864)", () => {
 
 			// Then run A carries its own deadline, its own run id, and the stop time captured once at the stop. A refused
 			// deadline-stop write is named on the stop itself; the snapshot's own `persisted` is not changed by it.
-			const runA = lifecycleRecords(h).at(-1)?.runId;
+			const runA = (await lifecycleRecords(h)).at(-1)?.runId;
 			expect(runA).toBeDefined();
-			const stopEntry = h.sessionManager
-				.getEntries()
-				.find((entry) => entry.type === "custom" && entry.customType === TURN_DEADLINE_ENTRY_TYPE) as
-				| { data: DeadlineStopData }
-				| undefined;
+			const stopEntry = (await h.sessionManager.getEntries()).find(
+				(entry) => entry.type === "custom" && entry.customType === TURN_DEADLINE_ENTRY_TYPE,
+			) as { data: DeadlineStopData } | undefined;
 			expect(stopEntry === undefined).toBe(write === "fails");
 			const stopAt = h.session.lifecycle.lastStop?.at;
 			if (stopEntry) expect(stopAt).toBe(new Date(stopEntry.data.at).toISOString());
@@ -180,10 +177,10 @@ describe("lastStop run correlation for a turn deadline (senpi#3864)", () => {
 			await h.session.waitForSettledSessionWork();
 
 			// Then no record of run B, from its opening while it runs to its clean end, carries A's stop.
-			const runB = lifecycleRecords(h).at(-1)?.runId;
+			const runB = (await lifecycleRecords(h)).at(-1)?.runId;
 			expect(runB).toBeDefined();
 			expect(runB).not.toBe(runA);
-			const recordsB = lifecycleRecords(h).filter((record) => record.runId === runB);
+			const recordsB = (await lifecycleRecords(h)).filter((record) => record.runId === runB);
 			expect(recordsB.some((record) => record.state === "running" && record.runActive)).toBe(true);
 			for (const record of recordsB) expect(record.lastStop).toBeUndefined();
 			expect(h.session.lifecycle.epoch).toBe(1);
@@ -229,7 +226,7 @@ it("attributes a recorded goal guard stop to the run that recorded it, never to 
 			cause: "goal_guard",
 			guard: "no-progress",
 			at: new Date(1_700_000_000_000).toISOString(),
-			runId: lifecycleRecords(h).at(-1)?.runId,
+			runId: (await lifecycleRecords(h)).at(-1)?.runId,
 		});
 
 		// And run B, ending cleanly with that entry still on the branch, has no stop.

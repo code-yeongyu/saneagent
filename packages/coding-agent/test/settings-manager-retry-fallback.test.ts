@@ -97,12 +97,13 @@ describe("SettingsManager retry fallback settings", () => {
 		const shipped = {
 			"claude-fable-5": ["claude-opus-5-5", "claude-opus-5"],
 			"claude-fable-5-1": ["claude-opus-5-5", "claude-opus-5"],
-			"claude-opus-5-5": ["claude-opus-5"],
+			"claude-fable-5-2": ["claude-opus-5-5", "claude-opus-5"],
+			"claude-opus-5-5": ["claude-fable-5-2:medium", "kimi-k3.1-pro:max"],
 		};
 		expect(SettingsManager.create(projectDir, agentDir).getRetryFallbackSettings()).toEqual({
 			modelFallback: true,
 			chains: shipped,
-			revertPolicy: "cooldown-expiry",
+			revertPolicy: "turn",
 		});
 
 		writeFileSync(
@@ -119,7 +120,7 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(SettingsManager.create(projectDir, agentDir).getRetryFallbackSettings()).toEqual({
 			modelFallback: true,
 			chains: shipped,
-			revertPolicy: "cooldown-expiry",
+			revertPolicy: "turn",
 		});
 	});
 
@@ -138,7 +139,8 @@ describe("SettingsManager retry fallback settings", () => {
 			chains: {
 				"claude-fable-5": ["ccapi/kimi-k3:max"],
 				"claude-fable-5-1": ["claude-opus-5-5", "claude-opus-5"],
-				"claude-opus-5-5": ["claude-opus-5"],
+				"claude-fable-5-2": ["claude-opus-5-5", "claude-opus-5"],
+				"claude-opus-5-5": ["claude-fable-5-2:medium", "kimi-k3.1-pro:max"],
 			},
 			revertPolicy: "never",
 		});
@@ -153,7 +155,8 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(SettingsManager.create(projectDir, agentDir).getRetryFallbackSettings().chains).toEqual({
 			"claude-fable-5": ["claude-opus-5-5", "claude-opus-5"],
 			"claude-fable-5-1": ["claude-opus-5-5", "claude-opus-5"],
-			"claude-opus-5-5": ["claude-opus-5"],
+			"claude-fable-5-2": ["claude-opus-5-5", "claude-opus-5"],
+			"claude-opus-5-5": ["claude-fable-5-2:medium", "kimi-k3.1-pro:max"],
 		});
 	});
 
@@ -184,7 +187,8 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(manager.getRetryFallbackSettings().chains).toEqual({
 			"claude-fable-5": ["claude-opus-5-5", "claude-opus-5"],
 			"claude-fable-5-1": ["claude-opus-5-5", "claude-opus-5"],
-			"claude-opus-5-5": ["claude-opus-5"],
+			"claude-fable-5-2": ["claude-opus-5-5", "claude-opus-5"],
+			"claude-opus-5-5": ["claude-fable-5-2:medium", "kimi-k3.1-pro:max"],
 		});
 	});
 
@@ -209,6 +213,7 @@ describe("SettingsManager retry fallback settings", () => {
 		expect(Object.keys(chains).sort()).toEqual([
 			"claude-fable-5",
 			"claude-fable-5-1",
+			"claude-fable-5-2",
 			"claude-opus-5-5",
 			"example-gateway/unrelated-model",
 		]);

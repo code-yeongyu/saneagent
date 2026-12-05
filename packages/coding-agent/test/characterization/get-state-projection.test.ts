@@ -20,10 +20,12 @@ afterEach(async () => {
 
 /** Today's key set of an idle, freshly bound session after the JSON wire drops `undefined` values. */
 const IDLE_KEYS = [
+	"activity",
 	"answeredUiRequests",
 	"autoCompactionEnabled",
 	"contextUsage",
 	"cwd",
+	"effectivePermissionPreset",
 	"fastMode",
 	"favoriteModels",
 	"followUp",
@@ -44,6 +46,9 @@ const IDLE_KEYS = [
 	"pendingMessageCount",
 	"pendingModelSwitch",
 	"pendingQuestions",
+	"permissionPreset",
+	"permissionPresetSource",
+	"permissionPresetStatus",
 	"projectTrusted",
 	"retryAttempt",
 	"runPaused",
@@ -53,6 +58,7 @@ const IDLE_KEYS = [
 	"sessionModelThinkingLevels",
 	"steering",
 	"steeringMode",
+	"streamStartTimeoutMs",
 	"thinkingLevel",
 	"thinkingLevelSource",
 	"usageTotals",
@@ -108,6 +114,7 @@ describe("X5: get_state projection", () => {
 		expect(state.lifecycle).not.toHaveProperty("runId");
 		expect(withoutDeliveryStamp(state)).toEqual({
 			...sessionMirror(fixture.session),
+			activity: { busy: false, wakeSources: {} },
 			answeredUiRequests: [],
 			paused: false,
 			pausedNoticeCount: 0,
@@ -123,8 +130,14 @@ describe("X5: get_state projection", () => {
 			pause: wire(fixture.session.pauseView),
 			isCompacting: false,
 			retryAttempt: 0,
+			// The faux harness builds its Agent without settings, so the guard is off.
+			streamStartTimeoutMs: 0,
 			isBashRunning: false,
 			projectTrusted: false,
+			permissionPreset: "full-access",
+			permissionPresetSource: "host_default",
+			permissionPresetStatus: "applied",
+			effectivePermissionPreset: "full-access",
 			steering: [],
 			followUp: [],
 			ordered: [],

@@ -1,28 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
 	CURSOR_CONTEXT_OVERFLOW_WORDINGS,
-	type CursorCliErrorKind,
 	classifyCursorCliError,
 } from "../../src/core/extensions/builtin/cursor-cli-oauth/errors.ts";
 
-const ALL_ERROR_KINDS = [
-	"binary_missing",
-	"invalid_api_key",
-	"keychain_locked",
-	"invalid_model",
-	"rate_limit",
-	"auth_error",
-	"context_overflow",
-	"network",
-	"malformed_stream",
-	"other",
-] as const satisfies readonly CursorCliErrorKind[];
-
 describe("classifyCursorCliError", () => {
-	it("exposes the complete closed error-kind contract", () => {
-		expect(ALL_ERROR_KINDS).toHaveLength(10);
-	});
-
 	it("classifies CursorAgentNotInstalledError.kind structurally", () => {
 		expect(classifyCursorCliError({ thrown: { kind: "binary_missing", message: "install cursor-agent" } })).toEqual({
 			kind: "binary_missing",

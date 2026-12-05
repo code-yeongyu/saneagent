@@ -106,6 +106,8 @@ export type {
 	EditAssistantMessageResult,
 	EditUserMessageResult,
 	NavigateTreeResult,
+	RpcBackgroundItem,
+	RpcBackgroundSet,
 	RpcEvalCell,
 	RpcEvalCellSnapshot,
 } from "./rpc-result-types.ts";
@@ -114,6 +116,7 @@ export { STEER_WHEN_IDLE_CAPABILITY, USER_ACTIVITY_CAPABILITY } from "./rpc-sess
 export type {
 	RpcAccountFailoverEvent,
 	RpcAuthAccountsChangedEvent,
+	RpcBackgroundSetEvent,
 	RpcExtensionEvent,
 	RpcHighReasoningWarningEvent,
 	RpcLoadedSurfacesChangedEvent,
@@ -121,6 +124,8 @@ export type {
 	RpcOpenQueuedEvent,
 	RpcPendingInputUpdateEvent,
 	RpcServiceTierChangedEvent,
+	RpcSessionArchivedChangedEvent,
+	RpcSessionSettledChangedEvent,
 	RpcSessionClosedEvent,
 	RpcSessionClosedReason,
 	RpcSessionOpenedEvent,

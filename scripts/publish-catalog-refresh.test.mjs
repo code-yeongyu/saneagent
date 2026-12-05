@@ -60,7 +60,7 @@ headRefName:${JSON.stringify(wrongPr ? "unrelated-branch" : "automation/catalog"
 				if (wrongPr) {
 					assert.equal(run.status, 1, run.stderr);
 					assert.ok(!existsSync(join(cwd, "changes/unreleased/123.md")));
-					assert.ok(events.every(({ args }) => args[1] !== "ready" && args[1] !== "merge"));
+					assert.ok(events.every(({ args }) => !["ready", "merge", "edit"].includes(args[1])));
 					if (existing) assert.equal(git("rev-parse", "HEAD"), base);
 				} else {
 					assert.equal(run.status, 0, run.stderr);
@@ -77,7 +77,11 @@ headRefName:${JSON.stringify(wrongPr ? "unrelated-branch" : "automation/catalog"
 						assert.ok(ready.tree.includes("changes/unreleased/123.md"));
 					} else assert.equal(created, undefined);
 					assert.ok(events.some(({ args }) => args[0] === "auth" && args[1] === "setup-git"));
-					assert.ok(events.some(({ args }) => args[1] === "merge"));
+					// senpi#7969: no label is needed for the PR's CI; auto-merge is set on the head that carries the fragment.
+					assert.ok(events.every(({ args }) => !args.includes("--add-label")));
+					const merge = events.find(({ args }) => args[1] === "merge");
+					assert.deepEqual(merge?.args.slice(-2), ["--auto", "--merge"]);
+					assert.ok(merge.tree.includes("changes/unreleased/123.md"));
 				}
 			} finally {
 				rmSync(root, { recursive: true, force: true });

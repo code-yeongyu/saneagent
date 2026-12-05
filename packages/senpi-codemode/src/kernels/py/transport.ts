@@ -3,14 +3,16 @@ import { fileURLToPath } from "node:url";
 import type { KernelMemoryThresholds } from "../../bridge/memory-protocol.ts";
 import {
 	type BridgeConnectionConfig,
-	decodeBridgeFrame,
 	encodeBridgeFrame,
 	type HostToKernelMessage,
 	isKernelToHostMessage,
 	type KernelToHostMessage,
+	parseBridgeJsonLine,
+	validateBridgeMessage,
 } from "../../bridge/protocol.ts";
-import { applySessionEnvironment, type SessionEnvironment } from "../session-env.ts";
+import { applySessionEnvironment, type InheritedEnvironment, type SessionEnvironment } from "../session-env.ts";
 import type { KernelPreludePlan } from "../shared/kernel-prelude-plan.ts";
+import { type AttestKernelSpawn, attestKernelChild } from "../shared/session-spawn-attestation.ts";
 import { readKernelCpuTime } from "../shared/process-cpu.ts";
 import { type CodemodeRuntimeAssetEnvironment, requireCodemodeRuntimeAsset } from "../shared/runtime-asset.ts";
 import {
@@ -50,6 +52,10 @@ export interface PythonTransportOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	/** Per-session PI_* values merged into the interpreter environment at spawn. */
 	readonly sessionEnv?: SessionEnvironment;
+	/** Attests the interpreter process to the session it runs for (senpi#6972). */
+	readonly attestSpawn?: AttestKernelSpawn;
+	/** The host environment kernel children inherit, without the RPC host's supervisor hand-off (senpi#5635); defaults to process.env. */
+	readonly inheritedEnv?: InheritedEnvironment;
 	/** The kill guard (senpi#5349): the host's protected pids; absent = the guard is off for this kernel. */
 	readonly killGuard?: { readonly protectedPids: readonly number[] };
 	readonly startupTimeoutMs: number;
@@ -131,7 +137,7 @@ export class PythonKernelTransport {
 			args: [...invocation.args, "-u", scriptPath],
 			cwd: options.cwd,
 			env: {
-				...applySessionEnvironment(process.env, options.sessionEnv),
+				...applySessionEnvironment(options.inheritedEnv?.() ?? process.env, options.sessionEnv),
 				...options.env,
 				PYTHONUNBUFFERED: "1",
 				PYTHONIOENCODING: "utf-8",
@@ -141,6 +147,7 @@ export class PythonKernelTransport {
 			},
 		};
 		const child = (options.spawnProcess ?? defaultSpawn)(spawnOptions);
+		attestKernelChild(options.attestSpawn, child);
 		const transport = new PythonKernelTransport(options, child);
 		try {
 			await transport.#initialize();
@@ -302,9 +309,19 @@ export class PythonKernelTransport {
 	}
 
 	#handleLine(line: string): void {
-		const decoded = decodeBridgeFrame(line);
+		const parsed = parseBridgeJsonLine(line);
+		if (!parsed.ok) {
+			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${parsed.error.message}\n` });
+			return;
+		}
+		const decoded = validateBridgeMessage(parsed.value);
 		if (!decoded.ok) {
 			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${decoded.error.message}\n` });
+			const invalidResult = invalidResultFrame(parsed.value, decoded.error.message);
+			if (invalidResult !== undefined) {
+				this.#options.onResult(this, invalidResult);
+				this.#options.onMessage?.(invalidResult);
+			}
 			return;
 		}
 		if (!isKernelToHostMessage(decoded.message)) return;
@@ -368,6 +385,20 @@ export class PythonKernelTransport {
 	#settleStartup(error?: Error): boolean {
 		return this.#startup?.settle(error) ?? false;
 	}
+}
+
+function invalidResultFrame(raw: unknown, detail: string): PythonTransportResult | undefined {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+	if (Reflect.get(raw, "type") !== "result") return undefined;
+	const cellId = Reflect.get(raw, "cellId");
+	if (typeof cellId !== "string" || cellId.length === 0) return undefined;
+	return {
+		type: "result",
+		cellId,
+		ok: false,
+		error: { name: "BridgeProtocolError", code: "invalid_bridge_frame", message: detail },
+		durationMs: 0,
+	};
 }
 
 export function failedPythonResult(cellId: string, message: string, stack?: string): PythonTransportResult {
