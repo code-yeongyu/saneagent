@@ -8254,13 +8254,14 @@
 			"changes": []
 		},
 		"senpi#6574-enforcement-runtime": {
-			"reason": "senpi#6574 / senpi#8174: KernelPermissionHost.admit() refuses, while a session enforces, a JavaScript kernel that cannot enforce: worker or inline on a Bun host, and process isolation (no permission core in that mode, senpi#6433). New module src/kernels/js/enforcement-runtime.ts (imported by permission-host.ts in both graphs) and contract file test/js-kernel-permission-runtime-refusal.test.ts. js-kernel-permission-bootstrap-engine.test.ts moves from Bun to Node unchanged in name. No prompt or input-schema changes.",
+			"reason": "senpi#6574 / senpi#8174: KernelPermissionHost.admit() and every queued start (JavaScriptKernel #startNext, sandbox host entries included) refuse, while a session enforces, a JavaScript kernel that cannot enforce: worker or inline on a Bun host, and process isolation (no permission core in that mode, senpi#6433). New module src/kernels/js/enforcement-runtime.ts (imported by permission-host.ts in both graphs) and contract file test/js-kernel-permission-runtime-refusal.test.ts. js-kernel-permission-bootstrap-engine.test.ts moves from Bun to Node unchanged in name. No prompt or input-schema changes.",
 			"additions": [
 				"imports/extension/packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts",
 				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts",
-				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime enforces in worker and inline kernels on Node",
-				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses a process-isolated kernel while enforcing (node)",
-				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses Bun-runtime kernels while enforcing, so the real Bun object is never reached (bun)"
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime denies the read in worker and inline kernels on Node, and runs it with no active rules",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses a process-isolated kernel and its sandbox cells while enforcing (node)",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses a cell queued before the rules turned on, without a host revocation (node, process)",
+				"legacyContracts/test/js-kernel-permission-runtime-refusal.test.ts/JS kernel enforcement runtime refuses Bun-runtime kernels and their sandbox cells in every isolation while enforcing (bun)"
 			],
 			"changes": [
 				{
