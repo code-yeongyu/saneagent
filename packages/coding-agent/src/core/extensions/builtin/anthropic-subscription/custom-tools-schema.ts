@@ -71,7 +71,7 @@ function schemaToZod(schema: JsonSchema): ZodTypeAny {
 	return typeof schema.description === "string" ? converted.describe(schema.description) : converted;
 }
 
-export function objectToShape(schema: JsonSchema): ZodTypeAny {
+function objectToShape(schema: JsonSchema): ZodTypeAny {
 	return z.object(jsonSchemaToZodShape(schema));
 }
 

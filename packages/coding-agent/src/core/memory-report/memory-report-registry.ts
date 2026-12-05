@@ -2,11 +2,6 @@ import { envValue } from "../brand.ts";
 import type { MemoryReporter } from "../extensions/types.ts";
 import type { ResidentStoreSize } from "../session-resident-store-size.ts";
 
-/** `SENPI_MEMORY_REPORT=1` installs the on-demand report; nothing is installed or kept without it. */
-export const MEMORY_REPORT_ENV = "SENPI_MEMORY_REPORT";
-/** `SENPI_MEMORY_REPORT_SNAPSHOT=1` adds a heap snapshot to each report (itself a large allocation). */
-export const MEMORY_REPORT_SNAPSHOT_ENV = "SENPI_MEMORY_REPORT_SNAPSHOT";
-
 export function memoryReportEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return envValue("MEMORY_REPORT", env) === "1";
 }

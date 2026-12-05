@@ -18,9 +18,9 @@ describe("#3519 JSONL export of a compacted session", () => {
 		harness.setResponses([fauxAssistantMessage("first answer"), fauxAssistantMessage("second answer")]);
 		await harness.session.prompt("first request");
 		await harness.session.prompt("second request");
-		const kept = harness.sessionManager
-			.getEntries()
-			.findLast((entry) => entry.type === "message" && entry.message.role === "user");
+		const kept = (await harness.sessionManager.getEntries()).findLast(
+			(entry) => entry.type === "message" && entry.message.role === "user",
+		);
 		if (kept === undefined) throw new Error("missing kept entry");
 		harness.sessionManager.appendCompaction("summary", kept.id, 100);
 		const exportedTexts = (path: string) =>
@@ -31,7 +31,7 @@ describe("#3519 JSONL export of a compacted session", () => {
 				.flatMap((entry) => (entry.type === "message" ? [getMessageText(entry.message)] : []));
 
 		// when it is exported live, and again from a reopened manager
-		const live = harness.session.exportToJsonl(join(harness.tempDir, "live.jsonl"));
+		const live = await harness.session.exportToJsonl(join(harness.tempDir, "live.jsonl"));
 		const sessionFile = harness.sessionManager.getSessionFile();
 		if (sessionFile === undefined) throw new Error("missing session file");
 		const reopened = SessionManager.open(sessionFile, join(harness.tempDir, "sessions"));
@@ -39,8 +39,8 @@ describe("#3519 JSONL export of a compacted session", () => {
 
 		// then both exports start with the first turn
 		expect(exportedTexts(live).slice(0, 2)).toEqual(["first request", "first answer"]);
-		expect(reopened.getFullBranch().length).toBeGreaterThan(reopened.getBranch().length);
-		const afterReopen = harness.session.exportToJsonl(join(harness.tempDir, "reopened.jsonl"));
+		expect((await reopened.getFullBranch()).length).toBeGreaterThan((await reopened.getBranch()).length);
+		const afterReopen = await harness.session.exportToJsonl(join(harness.tempDir, "reopened.jsonl"));
 		expect(exportedTexts(afterReopen).slice(0, 2)).toEqual(["first request", "first answer"]);
 	});
 });

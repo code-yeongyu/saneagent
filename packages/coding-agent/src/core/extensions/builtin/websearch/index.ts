@@ -175,7 +175,7 @@ export default function (pi: ExtensionAPI): void {
 				}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	pi.on("before_provider_request", (event, ctx) => {

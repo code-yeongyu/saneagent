@@ -28,7 +28,7 @@ async function subject(child = false) {
 	const holds: LifecycleHold[] = [];
 	const controller = new SessionLifecycleController({
 		sessionId: manager.getSessionId(),
-		entries: manager.getEntries(),
+		entries: await manager.getEntries(),
 		...(child ? { spawnedBy: { parentSessionId: "parent", rootSessionId: "root", taskId: "task" } } : {}),
 		append: (record) => {
 			manager.appendCustomEntry("session-lifecycle", record);
