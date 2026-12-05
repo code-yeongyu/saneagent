@@ -70,7 +70,7 @@ describe("thinking selection provenance", () => {
 		});
 		session.setThinkingLevel("medium");
 		expect(session.thinkingSelection).toEqual({ level: "medium", source: "explicit" });
-		expect(sessionManager.getBranch().at(-1)).toMatchObject({
+		expect((await sessionManager.getBranch()).at(-1)).toMatchObject({
 			type: "thinking_level_change",
 			thinkingLevel: "medium",
 			thinkingSelection: { level: "medium", source: "explicit" },
@@ -118,7 +118,7 @@ describe("thinking selection provenance", () => {
 		sessionManager.appendModelChange("cursor", "claude-opus-5-thinking-high");
 		sessionManager.appendThinkingLevelChange("off");
 		sessionManager.appendMessage({ role: "user", content: "resume", timestamp: Date.now() });
-		expect(sessionManager.buildSessionContext()).toMatchObject({
+		expect(await sessionManager.buildSessionContext()).toMatchObject({
 			model: { provider: "cursor", modelId: "claude-opus-5-thinking-high" },
 			messages: [expect.objectContaining({ role: "user" })],
 		});

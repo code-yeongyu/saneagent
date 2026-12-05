@@ -35,8 +35,10 @@ it("RULING-33 cond. 2 real producers drive edit, context-edit removal, compactio
 		dataOf(await client.request({ type: "prompt", sessionId, message }));
 		await done;
 	}
-	const find = (text: string): SessionEntry => {
-		const found = manager.getBranch().find((each) => each.type === "message" && JSON.stringify(each).includes(text));
+	const find = async (text: string): Promise<SessionEntry> => {
+		const found = (await manager.getBranch()).find(
+			(each) => each.type === "message" && JSON.stringify(each).includes(text),
+		);
 		if (!found) throw new Error(`no entry ${text}`);
 		return found;
 	};
@@ -53,22 +55,22 @@ it("RULING-33 cond. 2 real producers drive edit, context-edit removal, compactio
 		}
 	};
 	const has = (view: readonly string[], text: string) => view.some((message) => message.includes(text));
-	const first = find("u-one");
+	const first = await find("u-one");
 	const before = await settle();
 	for (const text of ["u-one", "a-one", "u-two", "a-two", "u-three", "a-three"])
 		expect(has(before, text), text).toBe(true);
 
-	manager.appendContextEdit(find("a-one").id, { content: "a-one edited" });
+	manager.appendContextEdit((await find("a-one")).id, { content: "a-one edited" });
 	const edited = await settle();
 	expect(has(edited, "a-one edited")).toBe(true);
 	expect(edited.filter((message) => message.includes("a-one"))).toHaveLength(1);
 
-	manager.appendContextEdit(find("u-two").id, null);
+	manager.appendContextEdit((await find("u-two")).id, null);
 	const deleted = await settle();
 	expect(has(deleted, "u-two")).toBe(false);
 	expect(has(deleted, "a-two")).toBe(true);
 
-	manager.appendCompaction("summary", find("u-three").id, 0);
+	manager.appendCompaction("summary", (await find("u-three")).id, 0);
 	const compacted = await settle();
 	for (const text of ["u-one", "a-one", "a-two"]) expect(has(compacted, text), text).toBe(false);
 	for (const text of ["u-three", "a-three"]) expect(has(compacted, text), text).toBe(true);

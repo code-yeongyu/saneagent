@@ -3,11 +3,12 @@ import { fileURLToPath } from "node:url";
 import type { KernelMemoryThresholds } from "../../bridge/memory-protocol.ts";
 import {
 	type BridgeConnectionConfig,
-	decodeBridgeFrame,
 	encodeBridgeFrame,
 	type HostToKernelMessage,
 	isKernelToHostMessage,
 	type KernelToHostMessage,
+	parseBridgeJsonLine,
+	validateBridgeMessage,
 } from "../../bridge/protocol.ts";
 import { applySessionEnvironment, type InheritedEnvironment, type SessionEnvironment } from "../session-env.ts";
 import type { KernelPreludePlan } from "../shared/kernel-prelude-plan.ts";
@@ -308,9 +309,19 @@ export class PythonKernelTransport {
 	}
 
 	#handleLine(line: string): void {
-		const decoded = decodeBridgeFrame(line);
+		const parsed = parseBridgeJsonLine(line);
+		if (!parsed.ok) {
+			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${parsed.error.message}\n` });
+			return;
+		}
+		const decoded = validateBridgeMessage(parsed.value);
 		if (!decoded.ok) {
 			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${decoded.error.message}\n` });
+			const invalidResult = invalidResultFrame(parsed.value, decoded.error.message);
+			if (invalidResult !== undefined) {
+				this.#options.onResult(this, invalidResult);
+				this.#options.onMessage?.(invalidResult);
+			}
 			return;
 		}
 		if (!isKernelToHostMessage(decoded.message)) return;
@@ -374,6 +385,20 @@ export class PythonKernelTransport {
 	#settleStartup(error?: Error): boolean {
 		return this.#startup?.settle(error) ?? false;
 	}
+}
+
+function invalidResultFrame(raw: unknown, detail: string): PythonTransportResult | undefined {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+	if (Reflect.get(raw, "type") !== "result") return undefined;
+	const cellId = Reflect.get(raw, "cellId");
+	if (typeof cellId !== "string" || cellId.length === 0) return undefined;
+	return {
+		type: "result",
+		cellId,
+		ok: false,
+		error: { name: "BridgeProtocolError", code: "invalid_bridge_frame", message: detail },
+		durationMs: 0,
+	};
 }
 
 export function failedPythonResult(cellId: string, message: string, stack?: string): PythonTransportResult {

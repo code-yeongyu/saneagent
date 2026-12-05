@@ -33,20 +33,21 @@
 // the script name because package managers append caller arguments after it.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { laneEnv, WORKER_BUDGET_VARIABLE, workerBudget } from "./heavy-run-workers.mjs";
+import { cleanEnv, detectPackageManager, runScriptArguments, spawnPackageManager } from "./package-manager.mjs";
 import {
-	cleanEnv,
-	createSignalFanout,
-	detectPackageManager,
-	runScriptArguments,
-	spawnPackageManager,
-} from "./package-manager.mjs";
-import { detectParallelism, MIN_PARALLELISM_FOR_SECOND_LANE, runAlongside, secondLaneFits } from "./run-workspaces-lanes.mjs";
+	detectParallelism,
+	MIN_PARALLELISM_FOR_SECOND_LANE,
+	runAlongside,
+	runInParallel,
+	secondLaneFits,
+} from "./run-workspaces-lanes.mjs";
 
 const LABEL = "run-workspaces";
 
-export class UsageError extends Error {}
+class UsageError extends Error {}
 
 export function parseArguments(argv) {
 	const parsed = {
@@ -186,36 +187,6 @@ function describe(workspace) {
 	return `${workspace.relativePath} (${workspace.name})`;
 }
 
-/**
- * Runs `<pm> run <script>` in every selected workspace at once. Each line of
- * output carries the workspace's directory name (`[ai]`, `[coding-agent]`) so
- * interleaved lanes stay attributable, one shared handler set forwards
- * termination signals to every lane, and the signal is re-raised only after
- * every lane has closed. Results keep the selection order.
- */
-async function runInParallel(pm, pmArgs, workspaces, childEnv) {
-	const fanout = createSignalFanout();
-	try {
-		for (const workspace of workspaces) {
-			console.log(`[${LABEL}] > ${describe(workspace)}: ${pm.cmd} ${pmArgs.join(" ")}`);
-		}
-		return await Promise.all(
-			workspaces.map((workspace) =>
-				spawnPackageManager(pm, pmArgs, {
-					cwd: workspace.directory,
-					env: childEnv,
-					label: LABEL,
-					prefix: basename(workspace.directory),
-					fanout,
-				}),
-			),
-		);
-	} finally {
-		const forwarded = await fanout.release();
-		if (forwarded) process.kill(process.pid, forwarded);
-	}
-}
-
 /** A bad RUN_WORKSPACES_PARALLELISM is a caller error: report it like any other bad argument (usage, exit 2). */
 function parallelismOrUsageError(env) {
 	try {
@@ -226,7 +197,7 @@ function parallelismOrUsageError(env) {
 	}
 }
 
-export async function runWorkspaces(argv, { rootDirectory = process.cwd(), env = process.env } = {}) {
+async function runWorkspaces(argv, { rootDirectory = process.cwd(), env = process.env } = {}) {
 	const { script, ifPresent, parallel, alongside, workspaces: selectors, forwarded } = parseArguments(argv);
 	const all = await resolveWorkspaceDirectories(rootDirectory);
 	const selected = selectWorkspaces(all, selectors);
@@ -249,19 +220,23 @@ export async function runWorkspaces(argv, { rootDirectory = process.cwd(), env =
 			: { workspace, verdict: "FAIL", detail: `exit ${status}`, status };
 	const results = [];
 	const running = selected.filter((workspace) => !missing.includes(workspace));
+	// A heavy-run worker budget is split between the lanes that run at once (heavy-run-workers.mjs).
+	const budget = workerBudget(env);
 	const parallelism = alongsideWorkspace ? parallelismOrUsageError(env) : 0;
-	if (alongsideWorkspace && running.includes(alongsideWorkspace) && secondLaneFits(parallelism)) {
+	if (alongsideWorkspace && running.includes(alongsideWorkspace) && secondLaneFits(parallelism, budget)) {
 		console.log(
 			`[${LABEL}] ${describe(alongsideWorkspace)} runs alongside the other workspaces (parallelism ${parallelism})`,
 		);
 		const rest = running.filter((workspace) => workspace !== alongsideWorkspace);
-		const statuses = await runAlongside(pm, pmArgs, alongsideWorkspace, rest, { env: childEnv, label: LABEL });
+		const lanes = { env: laneEnv(childEnv, budget, 2), label: LABEL };
+		const statuses = await runAlongside(pm, pmArgs, alongsideWorkspace, rest, lanes);
 		for (const workspace of selected) {
 			if (missing.includes(workspace)) results.push({ workspace, verdict: "SKIP", detail: `no "${script}" script` });
 			else if (statuses.has(workspace)) results.push(verdictOf(workspace, statuses.get(workspace)));
 		}
 	} else if (parallel) {
-		const statuses = await runInParallel(pm, pmArgs, running, childEnv);
+		const lanes = { env: laneEnv(childEnv, budget, Math.max(1, running.length)), label: LABEL };
+		const statuses = await runInParallel(pm, pmArgs, running, lanes);
 		for (const workspace of selected) {
 			const index = running.indexOf(workspace);
 			results.push(
@@ -273,7 +248,9 @@ export async function runWorkspaces(argv, { rootDirectory = process.cwd(), env =
 	} else {
 		if (alongsideWorkspace && running.includes(alongsideWorkspace)) {
 			console.log(
-				`[${LABEL}] sequential run: parallelism ${parallelism} is below ${MIN_PARALLELISM_FOR_SECOND_LANE}, the minimum for a second lane`,
+				secondLaneFits(parallelism)
+					? `[${LABEL}] sequential run: ${WORKER_BUDGET_VARIABLE}=${budget} leaves no room for a second lane`
+					: `[${LABEL}] sequential run: parallelism ${parallelism} is below ${MIN_PARALLELISM_FOR_SECOND_LANE}, the minimum for a second lane`,
 			);
 		}
 		for (const workspace of selected) {

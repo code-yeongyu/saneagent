@@ -163,4 +163,30 @@ describe.skipIf(process.platform === "win32")("public RPC launch key records", (
 		await gcHostEndpoints(qa.agentDir);
 		expect(await readdir(keys)).toEqual([qa.endpoint.launchId]);
 	});
+
+	// senpi#8005: on Linux `ps lstart` moves with the boot clock, so a live host's start can drift past the tolerance.
+	it("keeps a live host's record whose start drifted while its endpoint answers", async () => {
+		const qa = await endpoint();
+		await qa.endpoint.publish();
+		const keys = join(qa.agentDir, "rpc", "keys");
+		const live = JSON.parse(await readFile(qa.endpoint.recordPath, "utf8"));
+		const skewed = new Date(Date.parse(live.process_start) + 10_000).toString();
+		const serving = "00000000-0000-4000-8000-000000000003";
+		const silent = "00000000-0000-4000-8000-000000000004";
+		const server = createServer((socket) => socket.destroy());
+		await new Promise<void>((resolve) => server.listen(qa.socket, resolve));
+		cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+		await writeFile(
+			join(keys, serving),
+			JSON.stringify({ ...live, launch_id: serving, process_start: skewed, endpoint: qa.socket }),
+			{ mode: 0o600 },
+		);
+		await writeFile(
+			join(keys, silent),
+			JSON.stringify({ ...live, launch_id: silent, process_start: skewed, endpoint: join(qa.root, "gone") }),
+			{ mode: 0o600 },
+		);
+		await gcHostEndpoints(qa.agentDir);
+		expect((await readdir(keys)).sort()).toEqual([qa.endpoint.launchId, serving].sort());
+	});
 });
