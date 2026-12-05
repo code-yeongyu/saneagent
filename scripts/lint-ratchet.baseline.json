@@ -4722,27 +4722,6 @@
   "packages/senpi-codemode/test/js-kernel-permission-bootstrap-engine.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
-  "packages/senpi-codemode/test/js-kernel-permission-boundaries.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-module-chain.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-module-surface.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-native-loader.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-operations.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-path-identity.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-permission-sink-mutations.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
   "packages/senpi-codemode/test/js-kernel-shell-stop-bun.test.ts": {
     "senpi-testing/no-flake-masking": 5
   },
@@ -4750,9 +4729,6 @@
     "senpi-testing/no-flake-masking": 1
   },
   "packages/senpi-codemode/test/js-kernel-webview.test.ts": {
-    "senpi-testing/no-flake-masking": 1
-  },
-  "packages/senpi-codemode/test/js-kernel-worker-transparency.test.ts": {
     "senpi-testing/no-flake-masking": 1
   },
   "packages/senpi-codemode/test/js-process-fixtures.test.ts": {
