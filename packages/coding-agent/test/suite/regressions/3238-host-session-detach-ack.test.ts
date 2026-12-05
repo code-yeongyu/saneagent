@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DETACH_CONNECTION_CAPABILITY } from "../../../src/modes/rpc/custom-capability.ts";
+import * as hostEnsure from "../../../src/modes/rpc/host-ensure.ts";
+import { DEFAULT_HOST_LAUNCH_SPEC } from "../../../src/modes/rpc/host-launch-spec.ts";
 import { detachBeforeClose } from "../../../src/modes/rpc/host-session-detach.ts";
 import { runHostSessionRequest } from "../../../src/modes/rpc/host-session-runner.ts";
 import { RpcClient } from "../../../src/modes/rpc/rpc-client.ts";
@@ -122,6 +124,7 @@ const dirs: string[] = [];
 const hosts: FakeHost[] = [];
 afterEach(async () => {
 	vi.useRealTimers();
+	vi.restoreAllMocks();
 	for (const host of hosts.splice(0)) await host.stop();
 	for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
@@ -202,6 +205,41 @@ describe("a short-lived host session client releases its attachment before it re
 		expect(result.payload).toMatchObject({ action: "error", reason: "host_error" });
 		expect(String(result.payload.detail)).toContain("Timeout waiting for response to get_state");
 		expect(host.commands.slice(host.commands.indexOf("get_state") + 1)).toEqual([]);
+	});
+
+	// senpi#3283: `open` catches a timed-out step and returns an outcome, so the runner's own catch never sees it.
+	it("#given an open whose prompt times out and is turned into an outcome #when the client closes #then it still skips the detach", async () => {
+		// given
+		const { host, agentDir } = await fakeHost({
+			capabilities: [DETACH_CONNECTION_CAPABILITY],
+			answerDetach: true,
+			unanswered: ["prompt"],
+		});
+		vi.spyOn(hostEnsure, "ensureHost").mockResolvedValue({
+			pid: process.pid,
+			socket: host.socketPath,
+			reused: true,
+			release: () => {},
+		});
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const promptSent = host.received("prompt");
+
+		// when
+		const outcome = runHostSessionRequest({
+			action: "open",
+			target: { socket: host.socketPath, agentDir },
+			spec: DEFAULT_HOST_LAUNCH_SPEC,
+			cwd: "/work",
+			prompt: "hello",
+		});
+		await promptSent;
+		await vi.advanceTimersByTimeAsync(REQUEST_DEADLINE_MS);
+		const result = await outcome;
+
+		// then
+		expect(result.payload).toMatchObject({ action: "error", reason: "host_error" });
+		expect(String(result.payload.detail)).toContain("Timeout waiting for response to prompt");
+		expect(host.commands.slice(host.commands.indexOf("prompt") + 1)).not.toContain("detach_connection");
 	});
 
 	it("#given a host that never answers the detach #when the client closes #then it reports the missing answer once and still closes", async () => {

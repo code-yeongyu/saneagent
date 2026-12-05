@@ -33,7 +33,7 @@ export const TODAY: { readonly [M in RpcCommand["type"]]: string } = {
 	close_session: '{"sessionId":"$SID"} => ok{}',
 	release_session: '{"sessionId":"$SID","reason":"takeover"} => ok{attachments,dropped,released,session_path}',
 	unload_session: '{"sessionId":"$SID"} => ok{outcome,sessionPath}',
-	detach_connection: "ok{deferred}",
+	detach_connection: "ok{deferred,deferredReasons}",
 	get_subscription_limits: "ok{accounts}",
 	list_sessions: "ok{sessions}",
 	subscribe_sessions: "ok{hostGeneration,hostInstanceId,seq,snapshot,subscriptionId}",

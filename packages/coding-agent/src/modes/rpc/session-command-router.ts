@@ -1,3 +1,4 @@
+import type { DeferredDetach } from "./connection-detach.ts";
 import type { HandoverParkedEntry } from "./host-handover-parked.ts";
 import type { InheritedHandover } from "./host-handover-reopen.ts";
 import type { RpcCommand, RpcHostKernelMemory, RpcResponse } from "./rpc-types.ts";
@@ -110,7 +111,7 @@ export class SessionCommandRouter {
 			(this.context.opensByConnection.get(connectionId)?.size ?? 0) > 0
 		);
 	}
-	releaseConnection(connectionId: string): Promise<string[]> {
+	releaseConnection(connectionId: string): Promise<DeferredDetach[]> {
 		return releaseConnection(this.context, connectionId);
 	}
 	setHostMemoryView(view: {

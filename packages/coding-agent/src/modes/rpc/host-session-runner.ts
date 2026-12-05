@@ -29,7 +29,6 @@ import {
 	type RpcTransportGoneError,
 } from "./rpc-client.ts";
 import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
-import { RpcRequestTimeoutError } from "./rpc-request-deadline.ts";
 import type { RpcSessionClosedEvent } from "./rpc-types.ts";
 
 type Model = { provider: string; id: string };
@@ -88,7 +87,8 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 	let client: RpcClient | undefined;
 	let ensured: EnsuredHost | undefined;
 	let disconnected: ((error: RpcTransportGoneError) => void) | undefined;
-	// A host that stopped answering or a lost transport cannot confirm a detach; the socket close releases.
+	// A lost transport cannot confirm a detach, nor can a host that let any request expire, even one a command path
+	// caught and turned into an outcome (`client.hasExpiredRequest`, senpi#3283); the socket close releases.
 	let connectionUnusable = false;
 	try {
 		if ((await endpointKindOfSocket(socket, agentDir)) === "tui") {
@@ -243,7 +243,7 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 				return assertNever(request);
 		}
 	} catch (error) {
-		if (error instanceof RpcRequestTimeoutError || isTransportGoneError(error)) connectionUnusable = true;
+		if (isTransportGoneError(error)) connectionUnusable = true;
 		// Only an explicit open owns a launch spec. No other operation may invent one.
 		if (request.action === "open" && error instanceof RpcCommandError && error.errorCode === "host_stopping")
 			throw error;
@@ -253,7 +253,7 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 		return mapError(error, socket);
 	} finally {
 		ensured?.release();
-		if (client && !connectionUnusable)
+		if (client && !connectionUnusable && !client.hasExpiredRequest)
 			await detachBeforeClose(client, (line) => process.stderr.write(`senpi host session: ${line}\n`));
 		await client?.stop();
 	}

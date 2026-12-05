@@ -1,4 +1,5 @@
 import { finalizeClose, tryClaimClose } from "./session-router-close.ts";
+import type { DeferredDetach } from "./connection-detach.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { connectionLeft } from "./session-router-relocation.ts";
 import { forgetAnswererConnection, syncAnswererPresence } from "./prompt-answerer-gate.ts";
@@ -62,9 +63,9 @@ export function recordAttachment(host: RouterContext, owner: string, sessionId: 
  * the same refcounted close as an explicit close_session, so a session another
  * connection is still attached to keeps running and only the last owner tears it down.
  * Resolves to the sessions whose attachment is still counted: the ones that release when
- * their running turn settles, or every owned one while the host drains.
+ * their running turn settles, or every owned one while the host drains, each with its reason.
  */
-export function releaseConnection(host: RouterContext, connectionId: string): Promise<string[]> {
+export function releaseConnection(host: RouterContext, connectionId: string): Promise<DeferredDetach[]> {
 	host.routes.release(connectionId);
 	// Not async: with the flag off the caller gets the legacy body's own promise, with no extra microtask hop.
 	if (!host.admissions) return releaseConnectionHolds(host, connectionId);
@@ -75,7 +76,7 @@ async function releaseAdmittedConnection(
 	host: RouterContext,
 	admissions: NonNullable<RouterContext["admissions"]>,
 	connectionId: string,
-): Promise<string[]> {
+): Promise<DeferredDetach[]> {
 	admissions.endConnection(connectionId);
 	try {
 		return await releaseConnectionHolds(host, connectionId);
@@ -84,7 +85,7 @@ async function releaseAdmittedConnection(
 	}
 }
 
-async function releaseConnectionHolds(host: RouterContext, connectionId: string): Promise<string[]> {
+async function releaseConnectionHolds(host: RouterContext, connectionId: string): Promise<DeferredDetach[]> {
 	host.releasedConnections.add(connectionId);
 	host.writer.clearConnectionCapabilities(connectionId);
 	host.connectionRoles.release(connectionId);
@@ -109,7 +110,7 @@ async function releaseConnectionHolds(host: RouterContext, connectionId: string)
 		// Its attachment-draining claim releases these counts once work settles.
 		if (opens) await Promise.all([...opens]);
 		host.releasedConnections.delete(connectionId);
-		return [...(owned?.keys() ?? [])];
+		return [...(owned?.keys() ?? [])].map((sessionId) => ({ sessionId, reason: "host_draining" }));
 	}
 	if (owned === undefined) {
 		if (opens) await Promise.all([...opens]);
@@ -126,7 +127,7 @@ async function releaseConnectionHolds(host: RouterContext, connectionId: string)
 	);
 	if (opens) await Promise.all([...opens]);
 	host.releasedConnections.delete(connectionId);
-	return [...deferred];
+	return [...deferred].map((sessionId) => ({ sessionId, reason: "turn_running" }));
 }
 
 /**
