@@ -1953,6 +1953,11 @@ export interface HandlerRegistrationOptions {
 	runs?: ExtensionSide;
 }
 
+/** Omit `tools` to observe every call. Targets are exact tool names, not patterns. */
+export interface ToolHookOptions extends HandlerRegistrationOptions {
+	tools?: readonly string[];
+}
+
 /**
  * Registration options for the provider request and stream hooks (`before_provider_request`, `provider_stream_event`,
  * `after_provider_response`).
@@ -3135,7 +3140,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_call",
 		handler: ExtensionHandler<ToolCallEvent, ToolCallEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "tool_call_ready",
@@ -3145,7 +3150,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_result",
 		handler: ExtensionHandler<ToolResultEvent, ToolResultEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "user_bash",
@@ -4274,6 +4279,8 @@ export interface Extension {
 	handlerSides?: WeakMap<HandlerFn, ExtensionSide>;
 	/** The declared providers of each provider hook registered with `{ providers }`; undeclared hooks have no entry. */
 	handlerProviders?: WeakMap<HandlerFn, readonly ProviderId[]>;
+	/** Only tool hooks with explicit name declarations have entries. */
+	handlerTools?: WeakMap<HandlerFn, ReadonlySet<string>>;
 	tools: Map<string, RegisteredTool>;
 	/** Optional for compatibility with extension records created before child modules. */
 	childModules?: Map<string, RegisteredChildModule>;
