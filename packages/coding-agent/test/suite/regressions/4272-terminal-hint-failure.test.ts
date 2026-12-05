@@ -15,10 +15,11 @@ it("C2.3 a lifecycle hint read failure still publishes its terminal and correlat
 	const h = await createBoundLifecycleHarness({ persistSession: true });
 	try {
 		const ticket = h.session.workObligations.open("task:hint", "children").transfer("omo-wake-queue:hint").ticket();
-		const reduce = h.sessionManager.reduceHistory.bind(h.sessionManager);
-		vi.spyOn(h.sessionManager, "reduceHistory").mockImplementation((reducer) => {
+		// The hint is read from the session's primed delivery fold (senpi#3968): that synchronous read is the one that fails.
+		const peek = h.sessionManager.peekHistory.bind(h.sessionManager);
+		vi.spyOn(h.sessionManager, "peekHistory").mockImplementation((reducer) => {
 			if (reducer === lifecycleDeliveryEntries) throw new Error("delivery history read refused");
-			return reduce(reducer);
+			return peek(reducer);
 		});
 		h.setResponses([fauxAssistantMessage("done")]);
 		await Promise.allSettled([

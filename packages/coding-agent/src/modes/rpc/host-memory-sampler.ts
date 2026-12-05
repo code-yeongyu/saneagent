@@ -3,10 +3,10 @@ import { type ProcessFootprint, type ProcessFootprintMeasure, readOwnFootprint }
 import type { RpcHostKernelMemory, RpcHostMemoryPressureEvent } from "./rpc-types.ts";
 
 /** Environment override for the memory warning threshold (compared with the footprint), in megabytes. */
-export const HOST_RSS_WARN_MB_ENV = "SENPI_RPC_HOST_RSS_WARN_MB";
+const HOST_RSS_WARN_MB_ENV = "SENPI_RPC_HOST_RSS_WARN_MB";
 export const DEFAULT_HOST_RSS_WARN_MB = 4096;
 /** Sampling interval. Memory moves slowly; this is bookkeeping, not a hot loop. */
-export const HOST_MEMORY_SAMPLE_MS = 30_000;
+const HOST_MEMORY_SAMPLE_MS = 30_000;
 /** One stderr line per window, however many samples stay above the threshold. */
 export const HOST_MEMORY_STDERR_INTERVAL_MS = 5 * 60_000;
 
