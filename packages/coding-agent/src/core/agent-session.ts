@@ -4080,8 +4080,10 @@ export class AgentSession {
 		}
 
 		const lastAssistant = this._findLastAssistantInMessages(event.messages);
+		// A local failure never retries (senpi#3890), so it never takes the queued-input drain from the agent.
 		if (
 			!lastAssistant ||
+			this._isLocalFailure(lastAssistant) ||
 			(!this._isRetryableError(lastAssistant) &&
 				!this._isHardErrorFallbackEligible(lastAssistant) &&
 				!isCursorZeroTokenResourceExhausted(lastAssistant) &&
@@ -4326,7 +4328,8 @@ export class AgentSession {
 			return false;
 		}
 		const lastAssistant = this._lastAssistantMessage ?? this._findLastAssistantInMessages(messages);
-		if (!lastAssistant) {
+		// The predictor agrees with the agent_end handler: a local failure never retries (senpi#3890).
+		if (!lastAssistant || this._isLocalFailure(lastAssistant)) {
 			return false;
 		}
 		if (
@@ -4750,7 +4753,7 @@ export class AgentSession {
 			if (retryOutcome === "not-handled" && cursorQuotaRe && msg.errorMessage) {
 				msg.errorMessage = `${msg.errorMessage} (likely provider usage/quota exhaustion: conversation is well below the model context window)`;
 			}
-			if (retryOutcome === "not-handled" && msg.stopReason === "error" && msg.errorMessage) {
+			if (retryOutcome === "not-handled" && endedInProviderError && msg.errorMessage) {
 				const rejectedImages = rejectedImageSources(this.agent.state.messages, msg);
 				if (rejectedImages.length > 0) {
 					msg.errorMessage = `${msg.errorMessage} (the rejected image from ${rejectedImages.join(", ")} is left out of later requests; send your next message to continue)`;

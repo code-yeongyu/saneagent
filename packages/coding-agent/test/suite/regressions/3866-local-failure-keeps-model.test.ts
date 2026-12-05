@@ -2,6 +2,7 @@ import type { AgentMessage, QueuedInputPort } from "@earendil-works/pi-agent-cor
 import { type AssistantMessage, fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PendingInputAppendUncertainError } from "../../../src/core/pending-input-journal.ts";
+import { rejectedImageSources } from "../../../src/core/provider-rejected-images.ts";
 import { registerFallbackModels } from "../fallback-provider-fixture.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
@@ -10,6 +11,8 @@ import { createHarness, type Harness } from "../harness.ts";
 // fallback chain in under a second and stayed on the last model. A local failure must leave the model alone.
 
 const SESSION_FILE = "/sessions/2026-10-21/session.jsonl";
+const TINY_PNG_BASE64 =
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
 
 function eperm(): NodeJS.ErrnoException {
 	return Object.assign(new Error("EPERM: operation not permitted, fsync"), { code: "EPERM", syscall: "fsync" });
@@ -140,6 +143,22 @@ describe("senpi#3866: a local failure during a turn is not a model failure", () 
 		expect(failure?.errorMessage).toContain(text);
 		expect(harness.faux.getCallLog()).toHaveLength(1);
 		expect(harness.eventsOfType("auto_retry_start")).toEqual([]);
+		// The predictor agrees with the handler: the one agent_end is terminal, so no client waits for a retry.
+		expect(harness.eventsOfType("agent_end").map((event) => event.willRetry)).toEqual([false]);
+	});
+
+	// senpi#3890 review: a local failure whose OS text reads like a provider image rejection rejects no image.
+	it("never takes a local failure for a provider image rejection", () => {
+		const image = { type: "image" as const, data: TINY_PNG_BASE64, mimeType: "image/png" };
+		const user = { role: "user" as const, content: [{ type: "text" as const, text: "look" }, image], timestamp: 1 };
+		const failed = (failureSource?: "local") => ({
+			...fauxAssistantMessage("", { stopReason: "error", errorMessage: "EIO: invalid_image, fsync" }),
+			...(failureSource === undefined ? {} : { failureSource }),
+		});
+		const provider = failed();
+		const local = failed("local");
+		expect(rejectedImageSources([user, provider], provider)).toEqual(["an attached image"]);
+		expect(rejectedImageSources([user, local], local)).toEqual([]);
 	});
 
 	it("still falls back when the provider itself fails (control)", async () => {
