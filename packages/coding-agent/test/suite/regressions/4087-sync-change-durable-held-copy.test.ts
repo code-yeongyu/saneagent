@@ -45,9 +45,8 @@ async function runWithHeldTool() {
 	return { harness, release, toolStarted };
 }
 
-function phases(harness: Harness, clientMessageId: string): string[] {
-	return harness.session.sessionManager
-		.getEntries()
+async function phases(harness: Harness, clientMessageId: string): Promise<string[]> {
+	return (await harness.session.sessionManager.getEntries())
 		.flatMap((entry) =>
 			entry.type === "custom" && entry.customType === PENDING_INPUT_TRANSITION ? [entry.data] : [],
 		)
@@ -71,13 +70,13 @@ describe("sync queued-input change of a durable input (senpi#4087)", () => {
 
 		expect(harness.session.dequeueQueuedInput(queuedId)).toBe("conflict");
 		expect(harness.session.getQueuedInputs().map((input) => input.text)).toEqual(["keep me"]);
-		expect(phases(harness, "c-1")).toEqual(["queued"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued"]);
 
 		release();
 		await run;
 
 		expect(getUserTexts(harness)).toEqual(["start", "keep me"]);
-		expect(phases(harness, "c-1")).toEqual(["queued", "sending", "delivered"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued", "sending", "delivered"]);
 	});
 
 	it("refuses a sync edit of a still-queued durable input and keeps its text and revision", async () => {
@@ -94,7 +93,7 @@ describe("sync queued-input change of a durable input (senpi#4087)", () => {
 
 		expect(harness.session.editQueuedInput(queuedId, "changed")).toBe("conflict");
 		expect(harness.session.getQueuedInputs()).toMatchObject([{ text: "draft", revision: 1 }]);
-		expect(phases(harness, "c-1")).toEqual(["queued"]);
+		expect(await phases(harness, "c-1")).toEqual(["queued"]);
 
 		release();
 		await run;
