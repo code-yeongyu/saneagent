@@ -21,7 +21,7 @@ export interface RevokeMoveOptions {
 	readonly guard?: () => void | Promise<void>;
 }
 
-export class RevokeMismatchError extends Error {
+class RevokeMismatchError extends Error {
 	readonly code = "move_mismatch";
 
 	constructor(moveId: MoveId) {

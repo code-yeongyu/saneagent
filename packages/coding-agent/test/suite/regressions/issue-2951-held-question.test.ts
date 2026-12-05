@@ -79,9 +79,9 @@ it.each(["response", "progress"] as const)(
 			await finished;
 			expect((await prompt).success).toBe(true);
 			expect(
-				SessionManager.open(file)
-					.getEntries()
-					.filter((entry) => entry.type === "custom" && entry.customType === "held-question-finished"),
+				(await SessionManager.open(file).getEntries()).filter(
+					(entry) => entry.type === "custom" && entry.customType === "held-question-finished",
+				),
 			).toMatchObject([{ data: { status: "answered" } }]);
 			expect(process.kill(holder.pid, 0)).toBe(true);
 			expect(await client.request({ type: "set_session_name", sessionId, name: "blocked" })).toMatchObject({

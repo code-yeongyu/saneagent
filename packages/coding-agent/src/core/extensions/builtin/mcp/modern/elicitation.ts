@@ -6,6 +6,13 @@ import { enums, isRecord, type Property, validValue, validateMrtrForm, type Valu
 
 export type MrtrInputResponse = { action: "accept"; content: Record<string, Value> } | { action: "decline" | "cancel" };
 const own = (value: object, key: string) => Object.hasOwn(value, key);
+// Automated RPC replies (thread gateway) may answer yes/no or y/n; anything else is invalid, never false.
+const booleanAnswer = (answer: string) => {
+	const normalized = answer.trim().toLowerCase();
+	if (["true", "yes", "y"].includes(normalized)) return true;
+	if (["false", "no", "n"].includes(normalized)) return false;
+	return undefined;
+};
 const inert = (value: string) =>
 	stripVTControlCharacters(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 
@@ -61,7 +68,7 @@ export async function collectMrtrForm(
 			if (property.type === "boolean") {
 				const chosen = await select(title, ["true", "false"]);
 				if (chosen === undefined) return false;
-				value = chosen === "true";
+				value = booleanAnswer(chosen);
 			} else if (property.type === "array" || enums(property)) {
 				const choices =
 					property.type === "array" && isRecord(property.items) ? enums(property.items) : enums(property);

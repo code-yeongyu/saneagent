@@ -658,9 +658,9 @@ describe("senpi#3811 user Stop pauses the session", () => {
 		await settle(fixture);
 
 		expect(fixture.harness.faux.state.callCount).toBe(1);
-		const notices = fixture.session.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === "session-notice");
+		const notices = (await fixture.session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === "session-notice",
+		);
 		expect(notices).toHaveLength(producers.length + 2);
 		expect(await state(human)).toMatchObject({ paused: true });
 	});

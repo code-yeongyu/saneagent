@@ -3,7 +3,7 @@ import { SessionLifecycleController } from "../../../src/core/session-lifecycle.
 import type { SessionLifecycleEvent } from "../../../src/core/session-lifecycle-types.ts";
 import { SessionManager } from "../../../src/core/session-manager.ts";
 
-it("keeps live custody when writes fail and flushes it before a durable lifecycle publication", () => {
+it("keeps live custody when writes fail and flushes it before a durable lifecycle publication", async () => {
 	const manager = SessionManager.inMemory();
 	const events: SessionLifecycleEvent[] = [];
 	let writable = true;
@@ -47,7 +47,7 @@ it("keeps live custody when writes fail and flushes it before a durable lifecycl
 
 	writable = true;
 	expect(controller.snapshot).toMatchObject({ state: "waiting_children", persisted: true });
-	const entries = manager.getEntries();
+	const entries = await manager.getEntries();
 	const custody = entries.findLastIndex((entry) => entry.type === "custom" && entry.customType === "work-custody");
 	const lifecycle = entries.findLastIndex(
 		(entry) => entry.type === "custom" && entry.customType === "session-lifecycle",

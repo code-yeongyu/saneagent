@@ -208,7 +208,7 @@ export function recordPendingCloseCause(senpiSessionId: string, reason: unknown)
 }
 
 /** Read the pending close cause WITHOUT consuming it (consumed at emit time). */
-export function peekPendingCloseCause(senpiSessionId: string): ContinuityReason | undefined {
+function peekPendingCloseCause(senpiSessionId: string): ContinuityReason | undefined {
 	return pendingCloseCauses.get(senpiSessionId);
 }
 

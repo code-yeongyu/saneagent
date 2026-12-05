@@ -7,6 +7,7 @@ import { ModelConfig } from "../../../model-config.ts";
 import { parseSettingsJson, type Settings, SettingsManager, wasSelfWrite } from "../../../settings-manager.ts";
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "../../types.ts";
 import { type ActiveTarget, groupChangedPaths } from "./change-groups.ts";
+import { CONFIG_FILE_NAMES } from "./config-file-links.ts";
 import { isLoadableExtensionEntry, isScannableExtensionDirectory } from "./extension-watch-scope.ts";
 import { excludeGeneratedExtensionShims } from "./generated-shim-filter.ts";
 import { type ConfigReloadLogger, createConfigReloadLogger } from "./log.ts";
@@ -25,6 +26,7 @@ import {
 	matchesConfigWatchFilter,
 } from "./protocol.ts";
 import { ReloadVetoDeferral } from "./reload-deferral.ts";
+import { queueReload, RELOAD_SLOT_TIMEOUT_MS } from "./reload-queue.ts";
 import {
 	excludeRoutineOnlySettingsChanges,
 	isSettingsPath,
@@ -52,7 +54,6 @@ const VETO_RECHECK_FAST_ATTEMPTS = 5;
 const VETO_RECHECK_MAX_MS = 30_000;
 // A reload that only ever re-triggers itself from the post-reload comparison stops here (#2878).
 const MAX_HANDOFF_RELOADS = 3;
-const CONFIG_FILE_NAMES = ["settings.jsonc", "settings.json", "models.json", "keybindings.json"] as const;
 
 /**
  * The engine applies one predicate to both file gating and directory descent, so
@@ -147,7 +148,7 @@ export interface ConfigReloadExtensionOptions {
  * The optional options are test seams. Production registration uses the default
  * filesystem event source and agent directory.
  */
-export function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExtensionOptions = {}): void {
+function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExtensionOptions = {}): void {
 	const sessionOwned = (() => {
 		try {
 			bindToProviderScope(() => undefined);
@@ -172,6 +173,7 @@ export function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExt
 	let started = false;
 	const watcherClosures: Array<Promise<PromiseSettledResult<void>[]>> = [];
 	let reloadInFlight = false;
+	let reloadScheduled = false;
 	let deferredNoticeShown = false;
 	let unavailableReloadLogged = false;
 	let compactionRecheck: ReturnType<typeof setTimeout> | undefined;
@@ -364,6 +366,9 @@ export function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExt
 			onError: bindSessionScopedCallback((error, path) => {
 				logger.error("watcher_error", { path, message: errorMessage(error) });
 			}),
+			onLinkRefused: bindSessionScopedCallback((path: string, target: string, reason: string) => {
+				logger.warn("config_link_refused", { path, target, reason });
+			}),
 		});
 		refreshSettingsContentSnapshots(settingsContents, agentDir, ctx.cwd);
 		logger.info("watcher_started", { targetCount: activeTargets.length });
@@ -371,6 +376,24 @@ export function configReloadExtension(pi: ExtensionAPI, options: ConfigReloadExt
 	};
 
 	const flushPending = async (): Promise<void> => {
+		if (reloadScheduled || reloadInFlight || pending.size === 0) return;
+		reloadScheduled = true;
+		await queueReload(
+			async () => {
+				try {
+					await reloadPending();
+				} catch (error) {
+					logger.error("watcher_error", { path: "reload", message: errorMessage(error) });
+				} finally {
+					reloadScheduled = false;
+				}
+			},
+			options.clock ?? defaultClock,
+			() => logger.warn("reload_slot_released", { afterMs: RELOAD_SLOT_TIMEOUT_MS }),
+		);
+	};
+
+	const reloadPending = async (): Promise<void> => {
 		const ctx = currentContext;
 		if (!ctx || pending.size === 0 || reloadInFlight) return;
 		if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
@@ -721,7 +744,12 @@ function buildWatchTargets(options: {
 		return settings.watch.keybindings;
 	});
 	if (jsonAllowList.length > 0) {
-		addBuiltin("builtin-global-json", { kind: "dir", path: agentDir, allowList: jsonAllowList });
+		addBuiltin("builtin-global-json", {
+			kind: "dir",
+			path: agentDir,
+			allowList: jsonAllowList,
+			followConfigFileLinks: true,
+		});
 	}
 	if (settings.watch.prompts) {
 		addBuiltinDirectory("builtin-global-prompts", resolve(agentDir, "prompts"));

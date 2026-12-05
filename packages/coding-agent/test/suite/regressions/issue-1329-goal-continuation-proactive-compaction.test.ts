@@ -69,7 +69,7 @@ async function seedIdleSessionAboveThreshold(): Promise<{ harness: Harness; trac
 		content: [{ type: "text", text: "kept prompt" }],
 		timestamp: now - 1_000,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 	const trace: string[] = [];
 	harness.session.subscribe((event) => {

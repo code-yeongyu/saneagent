@@ -235,7 +235,7 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		]);
 		expect(blocks(messages.at(-1)).some((block) => block.text === "NEW QUESTION")).toBe(true);
 		expect(blocks(messages.at(-1)).some((block) => block.type === "image")).toBe(false);
-	}, 60_000);
+	});
 
 	it("one-shot lane: the same native frames through the session store", async () => {
 		const api = await fakeMessagesApi();
@@ -246,7 +246,7 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		expect(result.errorMessage).toBeUndefined();
 		expect(api.requests).toHaveLength(1);
 		expectNativeHistory(api.requests[0] ?? []);
-	}, 60_000);
+	});
 
 	it("a history ending on a tool result keeps the image there and sends only the continue-turn instruction", async () => {
 		const api = await fakeMessagesApi();
@@ -259,7 +259,7 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		const last = blocks(messages.at(-1));
 		expect(last.some((block) => block.text === CONTINUE_TURN_INSTRUCTION)).toBe(true);
 		expect(last.some((block) => block.type === "image")).toBe(false);
-	}, 60_000);
+	});
 
 	it("coldSeedReplay flat keeps the single conversation_history message", async () => {
 		const api = await fakeMessagesApi();
@@ -270,7 +270,7 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		expect(api.requests).toHaveLength(1);
 		expect(api.requests[0]?.map((message) => message.role)).toEqual(["user"]);
 		expect(texts(api.requests[0] ?? [])).toContain("<conversation_history>");
-	}, 60_000);
+	});
 
 	it("a frames seed the API rejects before any output falls back to the flat replay once", async () => {
 		const api = await fakeMessagesApi((messages) => messages.length > 1);
@@ -287,7 +287,7 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		expect(continuityDetails(result)).toEqual([
 			expect.objectContaining({ kind: "flatten", reason: "frames_seed_rejected", replayMode: "flat" }),
 		]);
-	}, 60_000);
+	});
 
 	it("a flat replay that is rejected too ends the turn: no second fallback", async () => {
 		const api = await fakeMessagesApi(() => true);
@@ -301,5 +301,5 @@ describe.runIf(executable !== undefined)("senpi#1977: a cold seed replays the hi
 		expect(framesRequests[0]).toBe(true);
 		expect(framesRequests.slice(framesRequests.indexOf(false))).not.toContain(true);
 		expect(framesRequests).toContain(false);
-	}, 60_000);
+	});
 });

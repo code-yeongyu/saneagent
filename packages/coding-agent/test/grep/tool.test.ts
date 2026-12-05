@@ -204,13 +204,15 @@ describe("grep facade", () => {
 			await corpus.cleanup();
 		}
 	});
-	it("explicit oversized roots inspect only the bounded prefix", async () => {
+	it("explicit large roots are searched in full, a NUL past 4 MiB included (#8025)", async () => {
 		const corpus = await buildCorpus({ git: false });
 		try {
+			const full = await run({ pattern: "needle", path: join(corpus.root, "big.txt") });
+			expect(full.details?.matchCount).toBe(2);
+			expect(full.details?.status).toBe("ok");
 			const result = await run({ pattern: "needle", path: join(corpus.root, "big-late-nul.txt") });
-			expect(result.details?.matchCount).toBe(1);
-			expect(result.details?.scan.skippedBinary).toBe(0);
-			expect(result.details?.scan.prefixSearched).toBe(1);
+			expect(result.details?.matchCount).toBe(0);
+			expect(result.details?.scan.skippedBinary).toBe(1);
 		} finally {
 			await corpus.cleanup();
 		}

@@ -48,7 +48,7 @@ function utf16z(text: string): Uint8Array {
 }
 
 /** A `CREATE_UNICODE_ENVIRONMENT` block: `NAME=value\0` entries, sorted by name as Windows expects, then one more `\0`. */
-export function environmentBlock(env: NodeJS.ProcessEnv): Uint8Array {
+function environmentBlock(env: NodeJS.ProcessEnv): Uint8Array {
 	const entries = Object.entries(withoutInternalEnv(env))
 		.filter((entry): entry is [string, string] => entry[1] !== undefined)
 		.sort(([a], [b]) => (a.toUpperCase() < b.toUpperCase() ? -1 : a.toUpperCase() > b.toUpperCase() ? 1 : 0));

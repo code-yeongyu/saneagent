@@ -9,7 +9,7 @@
 // rewrites bun.lock. These helpers let the regenerator repair the seed before Bun runs and audit
 // the result after it.
 
-export const DEPENDENCY_GROUPS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+const DEPENDENCY_GROUPS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 
 /** bun.lock is JSON with trailing commas; drop the commas that sit outside strings, then parse. */
 export function parseBunLock(text) {
