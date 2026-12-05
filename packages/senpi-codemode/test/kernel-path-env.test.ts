@@ -31,6 +31,9 @@ describe("kernelShellEnv (omo#10894)", () => {
 	let gitBash: string;
 	let inheritedPath: string;
 
+	// The default Git for Windows install lives at `<ProgramFiles>\Git\bin`; root stands in for ProgramFiles.
+	const windowsEnv = (env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ Path: inheritedPath, ...env });
+
 	beforeEach(() => {
 		root = mkdtempSync(join(tmpdir(), "kernel-path-env-"));
 		system32 = join(root, "Windows", "System32");
@@ -47,13 +50,12 @@ describe("kernelShellEnv (omo#10894)", () => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("puts the Git Bash directory first on win32 so a bare bash resolves to Git Bash, not the WSL launcher", () => {
+	it("puts the Git for Windows bin directory first on win32 so a bare bash resolves to Git Bash, not the WSL launcher", () => {
 		expect(windowsWhich("bash", inheritedPath)).toBe(join(system32, "bash.exe"));
 
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => gitBash,
+			env: windowsEnv({ ProgramFiles: root }),
 			withBundledBun: unchangedEnv,
 		});
 
@@ -67,51 +69,89 @@ describe("kernelShellEnv (omo#10894)", () => {
 	it("keeps the Git Bash directory once when PATH already lists it later", () => {
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { PATH: [system32, gitBin.toUpperCase(), gitCmd].join(";") },
-			resolveBash: () => gitBash,
+			env: { PATH: [system32, gitBin.toUpperCase(), gitCmd].join(";"), ProgramFiles: root },
 			withBundledBun: unchangedEnv,
 		});
 
 		expect(entry.PATH?.split(";")).toEqual([gitBin, system32, gitCmd]);
 	});
 
-	it("leaves PATH unchanged on win32 when no Git Bash is found", () => {
+	it("leaves PATH unchanged on win32 when the only bash on PATH is the WSL launcher", () => {
+		const entry = kernelShellEnv({ platform: "win32", env: windowsEnv(), withBundledBun: unchangedEnv });
+
+		expect(entry).toEqual({});
+	});
+
+	it("never names a configured WSL launcher", () => {
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => undefined,
+			env: windowsEnv(),
+			readShellPath: () => join(system32, "bash.exe"),
 			withBundledBun: unchangedEnv,
 		});
 
 		expect(entry).toEqual({});
 	});
 
-	it("never prepends the WSL launcher the bash tool falls back to from PATH", () => {
+	// senpi#3990: the bash tool's last step runs `where bash.exe` synchronously (up to 5 s) and the WSL launcher it
+	// usually finds first was then discarded; the kernel scans PATH itself and skips the launcher.
+	it("finds a bash later on PATH past the WSL launcher without running where", () => {
+		const usrBin = join(root, "msys64", "usr", "bin");
+		const usrBash = fakeExe(usrBin, "bash");
+		fakeExe(usrBin, "sh");
+		fakeExe(usrBin, "find");
+
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => "C:\\Windows\\System32\\bash.exe",
+			env: { Path: [system32, usrBin].join(";") },
 			withBundledBun: unchangedEnv,
 		});
 
-		expect(entry).toEqual({});
+		expect(entry).toEqual({ [KERNEL_BASH_ENV]: usrBash });
 	});
 
-	it("puts the configured shellPath's Git bin first, over the default Git install, through getShellConfig", () => {
+	it("puts the configured shellPath's Git bin first, over SENPI_GIT_BASH_PATH and the default Git install", () => {
 		const portableBin = join(root, "PortableGit", "bin");
 		const portableBash = fakeExe(portableBin, "bash");
 		fakeExe(portableBin, "sh");
+		const overrideBash = fakeExe(join(root, "OverrideGit", "bin"), "bash");
 
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			shellPath: portableBash,
+			env: windowsEnv({ ProgramFiles: root, SENPI_GIT_BASH_PATH: overrideBash }),
+			readShellPath: () => portableBash,
 			withBundledBun: unchangedEnv,
 		});
 
 		expect(entry.Path?.split(";")).toEqual([portableBin, system32, gitCmd]);
 		expect(windowsWhich("bash", entry.Path ?? "")).toBe(portableBash);
 		expect(entry[KERNEL_BASH_ENV]).toBe(portableBash);
+	});
+
+	it("puts SENPI_GIT_BASH_PATH's Git bin first, over the default Git install", () => {
+		const overrideBin = join(root, "OverrideGit", "bin");
+		const overrideBash = fakeExe(overrideBin, "bash");
+		fakeExe(overrideBin, "sh");
+
+		const entry = kernelShellEnv({
+			platform: "win32",
+			env: windowsEnv({ ProgramFiles: root, SENPI_GIT_BASH_PATH: overrideBash }),
+			withBundledBun: unchangedEnv,
+		});
+
+		expect(entry.Path?.split(";")).toEqual([overrideBin, system32, gitCmd]);
+		expect(entry[KERNEL_BASH_ENV]).toBe(overrideBash);
+	});
+
+	it("names nothing when the configured shellPath is missing, as the bash tool refuses it", () => {
+		const entry = kernelShellEnv({
+			platform: "win32",
+			env: windowsEnv({ ProgramFiles: root }),
+			readShellPath: () => join(root, "missing", "bash.exe"),
+			withBundledBun: unchangedEnv,
+		});
+
+		expect(entry).toEqual({});
 	});
 
 	it("leaves PATH unchanged but still names the bash tool's bash when it lives in a usr\\bin with coreutils", () => {
@@ -123,8 +163,8 @@ describe("kernelShellEnv (omo#10894)", () => {
 
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => usrBash,
+			env: windowsEnv(),
+			readShellPath: () => usrBash,
 			withBundledBun: unchangedEnv,
 		});
 
@@ -136,31 +176,36 @@ describe("kernelShellEnv (omo#10894)", () => {
 
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => lone,
+			env: windowsEnv(),
+			readShellPath: () => lone,
 			withBundledBun: unchangedEnv,
 		});
 
 		expect(entry).toEqual({ [KERNEL_BASH_ENV]: lone });
 	});
 
-	it.each(["darwin", "linux"] as const)("leaves PATH unchanged on %s", (platform) => {
-		const entry = kernelShellEnv({
-			platform,
-			env: { PATH: "/usr/bin:/bin" },
-			resolveBash: () => gitBash,
-			withBundledBun: unchangedEnv,
-		});
+	// senpi#3990: shellPath only matters on win32, so the settings files are never read elsewhere.
+	it.each(["darwin", "linux"] as const)(
+		"leaves PATH unchanged on %s and never reads the shellPath setting",
+		(platform) => {
+			const entry = kernelShellEnv({
+				platform,
+				env: { PATH: "/usr/bin:/bin", ProgramFiles: root },
+				readShellPath: () => {
+					throw new Error(`shellPath read on ${platform}`);
+				},
+				withBundledBun: unchangedEnv,
+			});
 
-		expect(entry).toEqual({});
-	});
+			expect(entry).toEqual({});
+		},
+	);
 
 	it("composes with the bundled bun PATH entry", () => {
 		const bunDir = join(root, "senpi-bin");
 		const entry = kernelShellEnv({
 			platform: "win32",
-			env: { Path: inheritedPath },
-			resolveBash: () => gitBash,
+			env: windowsEnv({ ProgramFiles: root }),
 			withBundledBun: (env) => ({ ...env, Path: [bunDir, env.Path].join(";") }),
 		});
 

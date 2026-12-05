@@ -1857,6 +1857,8 @@ class ShellResult(list[str]):
 
 
 _BARE_SHELL_NAMES = frozenset({"bash", "sh", "bash.exe", "sh.exe"})
+# A command line's program: quoted or bare, then nothing or whitespace and the arguments (senpi#3990).
+_COMMAND_LINE_HEAD = re.compile(r'\s*(?:"([^"]*)"|([^\s"]+))((?:\s.*)?)', re.DOTALL)
 # The bash the session's bash tool runs, named by the host on Windows (omo#10894); None runs no differently.
 _kernel_bash: str | None = None
 
@@ -1875,9 +1877,12 @@ def _with_windows_bare_shell(args: Any, resolve: Callable[[str], str | None]) ->
         shell_path = resolve(args[0])
         return args if shell_path is None else [shell_path, *args[1:]]
     if isinstance(args, str):
-        head, sep, rest = args.lstrip().partition(" ")
-        shell_path = resolve(head)
-        return args if shell_path is None else f"{subprocess.list2cmdline([shell_path])}{sep}{rest}"
+        match = _COMMAND_LINE_HEAD.fullmatch(args)
+        if match is None:
+            return args
+        quoted, bare, rest = match.groups()
+        shell_path = resolve(bare if quoted is None else quoted)
+        return args if shell_path is None else f"{subprocess.list2cmdline([shell_path])}{rest}"
     return args
 
 

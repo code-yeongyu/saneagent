@@ -122,7 +122,7 @@ export async function createRuntime(
 	const sessionId = sessionIdFrom(event);
 	const killGuard = readKillGuardSetting(ctx.cwd, ctx.agentDir) === "on";
 	// The bundled bun directory, and on win32 the bash tool's Git Bash ahead of System32's WSL launcher (omo#10894).
-	const shellEnv = kernelShellEnv({ shellPath: sessionShellPath(ctx) });
+	const shellEnv = kernelShellEnv({ readShellPath: () => sessionShellPath(ctx) });
 	// The kill guard's runtime layer (senpi#5349): kernels and their children get the shims first on PATH and
 	// bash's BASH_ENV wrapper, as the bash tool does.
 	const killGuardEnv = killGuard ? activeKillGuardEnvironment({ ...process.env, ...shellEnv }) : {};

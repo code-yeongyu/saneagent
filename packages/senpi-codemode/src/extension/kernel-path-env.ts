@@ -1,14 +1,12 @@
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
-import { type ExtensionContext, getShellConfig, SettingsManager, withBundledBunCommands } from "@code-yeongyu/senpi";
+import { type ExtensionContext, SettingsManager, withBundledBunCommands } from "@code-yeongyu/senpi";
 
 export interface KernelPathEnvOptions {
 	readonly platform?: NodeJS.Platform;
 	readonly env?: NodeJS.ProcessEnv;
-	/** The `shellPath` setting the bash tool passes to `getShellConfig`. */
-	readonly shellPath?: string | undefined;
-	/** Resolves the bash the bash tool would use; undefined when there is none. */
-	readonly resolveBash?: (shellPath: string | undefined) => string | undefined;
+	/** Reads the `shellPath` setting the bash tool uses; called only on win32, the one platform that needs it. */
+	readonly readShellPath?: () => string | undefined;
 	readonly isFile?: (path: string) => boolean;
 	readonly withBundledBun?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 }
@@ -34,16 +32,36 @@ export const KERNEL_BASH_ENV = "SENPI_KERNEL_BASH";
 export function kernelShellEnv(options: KernelPathEnvOptions = {}): Record<string, string> {
 	const base = options.env ?? process.env;
 	const withBun = (options.withBundledBun ?? withBundledBunCommands)(base);
-	const win32 = (options.platform ?? process.platform) === "win32";
-	const resolved = win32 ? (options.resolveBash ?? resolveBashFromShellConfig)(options.shellPath) : undefined;
-	const bash = resolved === undefined || isWslLauncher(resolved) ? undefined : resolved;
-	const env = win32 ? withGitBashFirst(withBun, bash, options.isFile ?? existsSync) : withBun;
+	const isFile = options.isFile ?? existsSync;
+	const bash =
+		(options.platform ?? process.platform) === "win32"
+			? resolveKernelBash(options.readShellPath?.(), base, isFile)
+			: undefined;
+	const env = withGitBashFirst(withBun, bash, isFile);
 	const pathKey = pathKeyOf(env);
 	const value = env[pathKey];
 	return {
 		...(env === base || value === undefined ? {} : { [pathKey]: value }),
 		...(bash === undefined ? {} : { [KERNEL_BASH_ENV]: bash }),
 	};
+}
+
+// The bash tool's win32 order (`getShellConfig`): the `shellPath` setting, then `SENPI_GIT_BASH_PATH`, then the Git for
+// Windows install, then bash.exe on PATH. Its last step runs `where bash.exe` synchronously for up to 5 s, and the
+// WSL launcher it usually finds first is no use here (senpi#3990), so the kernel scans PATH itself and skips the
+// launcher. A configured path that is missing names nothing; the bash tool reports it.
+function resolveKernelBash(
+	shellPath: string | undefined,
+	env: NodeJS.ProcessEnv,
+	isFile: (path: string) => boolean,
+): string | undefined {
+	const usable = (candidate: string) => !isWslLauncher(candidate) && isFile(candidate);
+	const configured = shellPath || env.SENPI_GIT_BASH_PATH;
+	if (configured) return usable(configured) && isBashLike(configured) ? configured : undefined;
+	const installs = [env.ProgramFiles, env["ProgramFiles(x86)"]].flatMap((dir) =>
+		dir ? [inDir(inDir(inDir(dir, "Git"), "bin"), "bash.exe")] : [],
+	);
+	return [...installs, ...pathEntries(env).map((dir) => inDir(dir, "bash.exe"))].find(usable);
 }
 
 // A bare `bash` in a cell resolves through the kernel's PATH, where a default Git for Windows install
@@ -60,9 +78,7 @@ function withGitBashFirst(
 	const dir = win32.dirname(bash);
 	if (!isGitBashBinDir(dir, isFile)) return env;
 	const pathKey = pathKeyOf(env);
-	const rest = (env[pathKey] ?? "")
-		.split(win32.delimiter)
-		.filter((entry) => entry !== "" && sameDir(entry, dir) === false);
+	const rest = pathEntries(env).filter((entry) => sameDir(entry, dir) === false);
 	return { ...env, [pathKey]: [dir, ...rest].join(win32.delimiter) };
 }
 
@@ -70,23 +86,25 @@ const SHELLS = ["bash.exe", "sh.exe"] as const;
 const SYSTEM32_TOOLS = ["find.exe", "sort.exe", "timeout.exe"] as const;
 
 function isGitBashBinDir(dir: string, isFile: (path: string) => boolean): boolean {
-	const file = (name: string) => isFile(`${dir}${dir.includes("/") && !dir.includes("\\") ? "/" : "\\"}${name}`);
+	const file = (name: string) => isFile(inDir(dir, name));
 	return SHELLS.every(file) && !SYSTEM32_TOOLS.some(file);
 }
 
-function resolveBashFromShellConfig(shellPath: string | undefined): string | undefined {
-	try {
-		const config = getShellConfig(shellPath);
-		return config.kind === "bash" || config.kind === "sh" ? config.shell : undefined;
-	} catch {
-		// getShellConfig throws when no bash exists (or a configured path is missing); the bash tool
-		// reports that itself, and the kernel keeps the inherited PATH.
-		return undefined;
-	}
+// The bash tool runs a configured cmd.exe or PowerShell as that shell; only bash-family shells take `-c` here.
+function isBashLike(path: string): boolean {
+	return !/(?:^|[\\/])(?:cmd|powershell|pwsh)(?:\.exe)?$/i.test(path);
 }
 
 function isWslLauncher(path: string): boolean {
-	return /^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$/i.test(path.replace(/\//g, "\\"));
+	return /(?:^|\\)windows\\(?:system32|sysnative)\\bash\.exe$/i.test(path.replace(/\//g, "\\"));
+}
+
+function inDir(dir: string, name: string): string {
+	return `${dir}${dir.includes("/") && !dir.includes("\\") ? "/" : "\\"}${name}`;
+}
+
+function pathEntries(env: NodeJS.ProcessEnv): string[] {
+	return (env[pathKeyOf(env)] ?? "").split(win32.delimiter).filter((entry) => entry !== "");
 }
 
 function sameDir(a: string, b: string): boolean {
