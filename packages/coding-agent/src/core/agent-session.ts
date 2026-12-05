@@ -6591,6 +6591,7 @@ export class AgentSession {
 			text,
 			...(images === undefined || images.length === 0 ? {} : { images }),
 			...((options?.expandPromptTemplates ?? true) ? { prepare: true as const } : {}),
+			...(options?.details === undefined ? {} : { details: options.details }),
 		});
 		if (held.kind === "held") this._runHolds.releaseDirectStops();
 	}
@@ -6602,6 +6603,7 @@ export class AgentSession {
 			revision: 0,
 			text,
 			...(images === undefined || images.length === 0 ? {} : { images }),
+			...(options.details === undefined ? {} : { details: options.details }),
 		});
 	}
 
@@ -9279,7 +9281,13 @@ export class AgentSession {
 	): Promise<void> {
 		if (this._engineTurnHold.held && inputOrigin !== "person") {
 			await this.sendCustomMessage(
-				{ customType: "extension-user-message", content, display: true },
+				{
+					customType: "extension-user-message",
+					content,
+					display: true,
+					// A held ask-user answer keeps its origin marker (senpi#3888 review).
+					...(options?.details === undefined ? {} : { details: options.details }),
+				},
 				{ triggerTurn: true, deliverAs: options?.deliverAs },
 				deferredTurnClaim,
 			);

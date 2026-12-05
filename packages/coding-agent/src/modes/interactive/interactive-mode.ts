@@ -107,6 +107,7 @@ import {
 import { loadAnthropicSubscriptionProviderSettingsFromDisk } from "../../core/extensions/builtin/anthropic-subscription/settings.ts";
 import { formatAccountFailoverNotice } from "./account-failover-notice.ts";
 import {
+	askUserAnswerDetails,
 	askUserAnswerDisplayText,
 	formatUserMessage,
 	showsPartialAnswers,
@@ -4500,6 +4501,8 @@ export class InteractiveMode {
 				),
 				{
 					deliverAs: this.session.isStreaming ? "steer" : "followUp",
+					// The dismissal is an engine answer frame too (senpi#3888 review): same marker as the builtin's frames.
+					details: askUserAnswerDetails(state.request.requestId),
 				},
 			);
 			return;

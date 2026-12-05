@@ -13,6 +13,8 @@ export interface HeldInput {
 	readonly images?: ImageContent[];
 	/** A person's input held before preparation: its commands, skills and templates run when it is delivered. */
 	readonly prepare?: true;
+	/** The held input's own message metadata (senpi#3888: an ask-user answer's origin), carried by the resume turn. */
+	readonly details?: Record<string, unknown>;
 	readonly entryId: string;
 }
 
@@ -36,7 +38,14 @@ export const heldInputHistory: HistoryReducer<SessionEntry[]> = {
 	},
 };
 
-type HeldInputData = { inputId: string; revision: number; text: string; images?: ImageContent[]; prepare?: true };
+type HeldInputData = {
+	inputId: string;
+	revision: number;
+	text: string;
+	images?: ImageContent[];
+	prepare?: true;
+	details?: Record<string, unknown>;
+};
 type SettledInput = { inputId: string; revision: number };
 
 function isHeldInputData(value: unknown): value is HeldInputData {
@@ -47,6 +56,8 @@ function isHeldInputData(value: unknown): value is HeldInputData {
 		typeof data.revision === "number" &&
 		typeof data.text === "string" &&
 		(data.prepare === undefined || data.prepare === true) &&
+		(data.details === undefined ||
+			(typeof data.details === "object" && data.details !== null && !Array.isArray(data.details))) &&
 		(data.images === undefined || (Array.isArray(data.images) && data.images.every(isImageContent)))
 	);
 }

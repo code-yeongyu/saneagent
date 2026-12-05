@@ -212,6 +212,40 @@ describe("senpi#3811 user Stop pauses the session", () => {
 		expect(await state(rpc)).toMatchObject({ paused: true, pausedNoticeCount: 1 });
 	});
 
+	// senpi#3888 review: an ask-user answer a Stop holds keeps its origin marker on the stored extension message.
+	it("keeps an ask-user answer's origin marker when the Stop holds it", async () => {
+		const { fixture, probe } = await pausedFixture();
+		fixtures.push(fixture);
+		const rpc = fixture.bind();
+		await rpc.send({ type: "set_client_info", capabilities: ["interactive_user"] });
+		const prompt = fixture.session.prompt("Work on it");
+		await probe.toolStarted;
+		const stop = rpc.send({ type: "abort", intent: "stop", awaitIdle: true });
+		probe.releaseTool();
+		await Promise.all([prompt, stop]);
+		await settle(fixture);
+		const origin = { origin: "ask-user-answer", requestId: "req-held" };
+
+		probe.api?.sendUserMessage("[Answer to question req-held]\nThe user dismissed the question.", {
+			deliverAs: "followUp",
+			details: origin,
+		});
+		await settle(fixture);
+
+		// The Stop keeps it as a durable notice, the record the resume turn later delivers it from.
+		const notices = (await fixture.harness.sessionManager.getEntries()).flatMap((entry) =>
+			entry.type === "custom" && entry.customType === "session-notice" ? [entry.data] : [],
+		);
+		expect(notices).toContainEqual(
+			expect.objectContaining({
+				message: expect.objectContaining({
+					customType: "extension-user-message",
+					details: expect.objectContaining(origin),
+				}),
+			}),
+		);
+	});
+
 	it("releases the pause on a human prompt and delivers the held notice in that one turn", async () => {
 		const { fixture, probe } = await pausedFixture();
 		fixtures.push(fixture);

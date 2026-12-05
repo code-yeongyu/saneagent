@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import askUserExtension from "../../src/core/extensions/builtin/ask-user/index.ts";
 import type { QuestionRequest, QuestionResponse } from "../../src/core/extensions/types.ts";
+import { startRunResumeTurn } from "../../src/core/run-resume-turn.ts";
 import type { SessionEntry, SessionMessageEntry } from "../../src/core/session-manager.ts";
 import { createHarness, createTestUiContext, getMessageText, type Harness } from "./harness.ts";
 
@@ -121,5 +122,50 @@ describe("async ask-user answer origin", () => {
 			requestId: request.requestId,
 		});
 		expect(frames[1].message).not.toHaveProperty("details");
+	});
+});
+
+// senpi#3888 review: an answer that a hold keeps from starting a turn keeps its origin marker on every held path.
+describe("held ask-user answer origin", () => {
+	const ORIGIN = { origin: "ask-user-answer", requestId: "req-held" };
+
+	it("carries each held input's marker on the one resume message", async () => {
+		const sent: unknown[] = [];
+		const { delivered } = await startRunResumeTurn({
+			heldInputs: () => [
+				{ inputId: "a1", text: "answer", details: ORIGIN },
+				{ inputId: "t1", text: "typed" },
+			],
+			continueInputs: () => [],
+			heldWakes: () => [
+				{
+					source: "extension-user-message",
+					message: {
+						customType: "extension-user-message",
+						content: "held answer",
+						display: true,
+						details: ORIGIN,
+					},
+				},
+			],
+			send: async (message) => {
+				sent.push(message);
+			},
+			turnStarted: async () => "turn-1",
+			idle: async () => {},
+			current: () => true,
+			consume: () => {},
+			sendFailed: () => {},
+		});
+		await delivered;
+
+		expect(sent).toEqual([
+			expect.objectContaining({
+				details: expect.objectContaining({
+					held_input_details: [{ inputId: "a1", details: ORIGIN }],
+					held_user_message_details: [ORIGIN],
+				}),
+			}),
+		]);
 	});
 });

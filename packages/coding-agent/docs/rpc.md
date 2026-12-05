@@ -9220,6 +9220,15 @@ Source files:
 
 The `content` field can be a string or an array of `TextContent`/`ImageContent` blocks.
 
+An optional `details` object carries engine metadata about the message and is never sent to a provider. An
+ask-user answer frame (`[Answer to question <id>]`) the engine sends carries
+`"details": {"origin": "ask-user-answer", "requestId": "<id>"}`, on the message in `entry_appended` and in the
+session file, including the dismissal `/answer skip` sends with nothing answered. Identical text a person typed has no
+`details`, so read the origin from `details`, never from the frame's text (senpi#3888). An answer held by a Stop is
+stored as a `custom` message of type `extension-user-message` with the same `details`; one held for a paused run is
+delivered on that run's resume message, whose `details.held_input_details` lists `{ inputId, details }` per held
+input that had them.
+
 ### AssistantMessage
 
 ```json

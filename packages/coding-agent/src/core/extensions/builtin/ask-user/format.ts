@@ -228,6 +228,14 @@ export function formatModelAnswer(
  * structure, then each of the user's words after its own label block. An answer with no typed
  * words stays the single framed string it always was.
  */
+/**
+ * The marker on every engine-sent ask-user answer frame (senpi#3888): it tells the stored message and the RPC entry
+ * apart from identical text a person typed. One definition for every sender, the builtin and `/answer skip`.
+ */
+export function askUserAnswerDetails(requestId: string): { origin: "ask-user-answer"; requestId: string } {
+	return { origin: "ask-user-answer", requestId };
+}
+
 export function formatUserMessage(
 	response: QuestionResponse,
 	requestId: string,
