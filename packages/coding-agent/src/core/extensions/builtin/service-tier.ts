@@ -65,7 +65,7 @@ export function resolveServiceTierMemoryModel(modelRegistry: ModelRegistry, mode
 }
 
 /** Remembered service tier for this model, normalized onto its base-model key. */
-export function getRememberedServiceTier(
+function getRememberedServiceTier(
 	settingsManager: SettingsManager,
 	modelRegistry: ModelRegistry,
 	model: Model<Api>,

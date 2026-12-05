@@ -371,7 +371,7 @@
        "type": "function",
        "function": {
         "name": "eval",
-        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
         "parameters": {
          "type": "object",
          "properties": {
@@ -972,7 +972,7 @@
        "type": "function",
        "function": {
         "name": "eval",
-        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
         "parameters": {
          "type": "object",
          "properties": {
@@ -1533,7 +1533,7 @@
      "type": "function",
      "function": {
       "name": "eval",
-      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
       "parameters": {
        "type": "object",
        "properties": {
@@ -2060,7 +2060,7 @@
      "type": "function",
      "function": {
       "name": "eval",
-      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: linux x64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
       "parameters": {
        "type": "object",
        "properties": {
@@ -3161,10 +3161,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:12>",
       "phase": "start",
-      "statusMessage": "applying bash timeout"
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3172,10 +3172,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:13>",
       "phase": "end",
-      "statusMessage": "applying bash timeout",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:6>",
       "status": "completed"
      },
@@ -3185,10 +3185,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:14>",
       "phase": "start",
-      "statusMessage": "running terminal"
+      "statusMessage": "checking compaction state"
      },
      {
       "type": "tool_hook_status",
@@ -3196,10 +3196,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:15>",
       "phase": "end",
-      "statusMessage": "running terminal",
+      "statusMessage": "checking compaction state",
       "completedAt": "<ts:events.completedAt:7>",
       "status": "completed"
      },
@@ -3209,10 +3209,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
       "startedAt": "<ts:events.startedAt:16>",
       "phase": "start",
-      "statusMessage": "checking compaction state"
+      "statusMessage": "running qa-extension"
      },
      {
       "type": "tool_hook_status",
@@ -3220,10 +3220,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
       "startedAt": "<ts:events.startedAt:17>",
       "phase": "end",
-      "statusMessage": "checking compaction state",
+      "statusMessage": "running qa-extension",
       "completedAt": "<ts:events.completedAt:8>",
       "status": "completed"
      },
@@ -3233,10 +3233,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
       "startedAt": "<ts:events.startedAt:18>",
       "phase": "start",
-      "statusMessage": "running mcp"
+      "statusMessage": "running block-extension"
      },
      {
       "type": "tool_hook_status",
@@ -3244,59 +3244,11 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
       "startedAt": "<ts:events.startedAt:19>",
       "phase": "end",
-      "statusMessage": "running mcp",
-      "completedAt": "<ts:events.completedAt:9>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PreToolUse:9",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
-      "startedAt": "<ts:events.startedAt:20>",
-      "phase": "start",
-      "statusMessage": "running qa-extension"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PreToolUse:9",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
-      "startedAt": "<ts:events.startedAt:21>",
-      "phase": "end",
-      "statusMessage": "running qa-extension",
-      "completedAt": "<ts:events.completedAt:10>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PreToolUse:10",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
-      "startedAt": "<ts:events.startedAt:22>",
-      "phase": "start",
-      "statusMessage": "running block-extension"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PreToolUse:10",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
-      "startedAt": "<ts:events.startedAt:23>",
-      "phase": "end",
       "statusMessage": "running block-extension",
-      "completedAt": "<ts:events.completedAt:11>",
+      "completedAt": "<ts:events.completedAt:9>",
       "status": "completed"
      },
      {
@@ -3345,14 +3297,51 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:11",
+      "hookRunId": "<id:7>:PreToolUse:9",
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
       "extensionPath": "<builtin:loop-guard>",
-      "startedAt": "<ts:events.startedAt:24>",
+      "startedAt": "<ts:events.startedAt:20>",
       "phase": "start",
       "statusMessage": "running loop-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:7>:PreToolUse:9",
+      "hookName": "PreToolUse",
+      "toolName": "qa",
+      "toolCallId": "<id:7>",
+      "extensionPath": "<builtin:loop-guard>",
+      "startedAt": "<ts:events.startedAt:21>",
+      "phase": "end",
+      "statusMessage": "running loop-guard",
+      "completedAt": "<ts:events.completedAt:10>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:7>:PreToolUse:10",
+      "hookName": "PreToolUse",
+      "toolName": "qa",
+      "toolCallId": "<id:7>",
+      "extensionPath": "<builtin:moved-path-guard>",
+      "startedAt": "<ts:events.startedAt:22>",
+      "phase": "start",
+      "statusMessage": "running moved-path-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:7>:PreToolUse:10",
+      "hookName": "PreToolUse",
+      "toolName": "qa",
+      "toolCallId": "<id:7>",
+      "extensionPath": "<builtin:moved-path-guard>",
+      "startedAt": "<ts:events.startedAt:23>",
+      "phase": "end",
+      "statusMessage": "running moved-path-guard",
+      "completedAt": "<ts:events.completedAt:11>",
+      "status": "completed"
      },
      {
       "type": "tool_hook_status",
@@ -3360,10 +3349,21 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:loop-guard>",
+      "extensionPath": "<builtin:kill-guard>",
+      "startedAt": "<ts:events.startedAt:24>",
+      "phase": "start",
+      "statusMessage": "running kill-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:7>:PreToolUse:11",
+      "hookName": "PreToolUse",
+      "toolName": "qa",
+      "toolCallId": "<id:7>",
+      "extensionPath": "<builtin:kill-guard>",
       "startedAt": "<ts:events.startedAt:25>",
       "phase": "end",
-      "statusMessage": "running loop-guard",
+      "statusMessage": "running kill-guard",
       "completedAt": "<ts:events.completedAt:12>",
       "status": "completed"
      },
@@ -3373,10 +3373,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:moved-path-guard>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:26>",
       "phase": "start",
-      "statusMessage": "running moved-path-guard"
+      "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
@@ -3384,10 +3384,21 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:moved-path-guard>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:27>",
+      "phase": "update",
+      "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs pre trace.log"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:7>:PreToolUse:12",
+      "hookName": "PreToolUse",
+      "toolName": "qa",
+      "toolCallId": "<id:7>",
+      "extensionPath": "<builtin:hooks>",
+      "startedAt": "<ts:events.startedAt:28>",
       "phase": "end",
-      "statusMessage": "running moved-path-guard",
+      "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs pre trace.log",
       "completedAt": "<ts:events.completedAt:13>",
       "status": "completed"
      },
@@ -3397,10 +3408,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:kill-guard>",
-      "startedAt": "<ts:events.startedAt:28>",
+      "extensionPath": "<builtin:permission-system>",
+      "startedAt": "<ts:events.startedAt:29>",
       "phase": "start",
-      "statusMessage": "running kill-guard"
+      "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
@@ -3408,10 +3419,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:kill-guard>",
-      "startedAt": "<ts:events.startedAt:29>",
+      "extensionPath": "<builtin:permission-system>",
+      "startedAt": "<ts:events.startedAt:30>",
       "phase": "end",
-      "statusMessage": "running kill-guard",
+      "statusMessage": "matching project rules",
       "completedAt": "<ts:events.completedAt:14>",
       "status": "completed"
      },
@@ -3421,21 +3432,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:30>",
-      "phase": "start",
-      "statusMessage": "running hooks"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:14",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:31>",
-      "phase": "update",
-      "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs pre trace.log"
+      "phase": "start",
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3443,10 +3443,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:32>",
       "phase": "end",
-      "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs pre trace.log",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:15>",
       "status": "completed"
      },
@@ -3456,10 +3456,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:33>",
       "phase": "start",
-      "statusMessage": "matching project rules"
+      "statusMessage": "checking compaction state"
      },
      {
       "type": "tool_hook_status",
@@ -3467,10 +3467,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:34>",
       "phase": "end",
-      "statusMessage": "matching project rules",
+      "statusMessage": "checking compaction state",
       "completedAt": "<ts:events.completedAt:16>",
       "status": "completed"
      },
@@ -3480,10 +3480,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
       "startedAt": "<ts:events.startedAt:35>",
       "phase": "start",
-      "statusMessage": "applying bash timeout"
+      "statusMessage": "running qa-extension"
      },
      {
       "type": "tool_hook_status",
@@ -3491,10 +3491,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
       "startedAt": "<ts:events.startedAt:36>",
       "phase": "end",
-      "statusMessage": "applying bash timeout",
+      "statusMessage": "running qa-extension",
       "completedAt": "<ts:events.completedAt:17>",
       "status": "completed"
      },
@@ -3504,10 +3504,10 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
       "startedAt": "<ts:events.startedAt:37>",
       "phase": "start",
-      "statusMessage": "running terminal"
+      "statusMessage": "running block-extension"
      },
      {
       "type": "tool_hook_status",
@@ -3515,107 +3515,11 @@
       "hookName": "PreToolUse",
       "toolName": "qa",
       "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
       "startedAt": "<ts:events.startedAt:38>",
       "phase": "end",
-      "statusMessage": "running terminal",
-      "completedAt": "<ts:events.completedAt:18>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:18",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:39>",
-      "phase": "start",
-      "statusMessage": "checking compaction state"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:18",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:40>",
-      "phase": "end",
-      "statusMessage": "checking compaction state",
-      "completedAt": "<ts:events.completedAt:19>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:19",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:41>",
-      "phase": "start",
-      "statusMessage": "running mcp"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:19",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:42>",
-      "phase": "end",
-      "statusMessage": "running mcp",
-      "completedAt": "<ts:events.completedAt:20>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:20",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
-      "startedAt": "<ts:events.startedAt:43>",
-      "phase": "start",
-      "statusMessage": "running qa-extension"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:20",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/qa-extension.mjs",
-      "startedAt": "<ts:events.startedAt:44>",
-      "phase": "end",
-      "statusMessage": "running qa-extension",
-      "completedAt": "<ts:events.completedAt:21>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:21",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
-      "startedAt": "<ts:events.startedAt:45>",
-      "phase": "start",
-      "statusMessage": "running block-extension"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:7>:PreToolUse:21",
-      "hookName": "PreToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:7>",
-      "extensionPath": "<repo>/.agents/skills/senpi-qa/scenarios/fused-equivalence/fixtures/e04/block-extension.mjs",
-      "startedAt": "<ts:events.startedAt:46>",
-      "phase": "end",
       "statusMessage": "running block-extension",
-      "completedAt": "<ts:events.completedAt:22>",
+      "completedAt": "<ts:events.completedAt:18>",
       "status": "blocked"
      },
      {
@@ -3671,157 +3575,85 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:22",
+      "hookRunId": "<id:6>:PostToolUse:18",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:47>",
+      "startedAt": "<ts:events.startedAt:39>",
       "phase": "start",
       "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:22",
+      "hookRunId": "<id:6>:PostToolUse:18",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:48>",
+      "startedAt": "<ts:events.startedAt:40>",
       "phase": "update",
       "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs post trace.log"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:22",
+      "hookRunId": "<id:6>:PostToolUse:18",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:49>",
+      "startedAt": "<ts:events.startedAt:41>",
       "phase": "end",
       "statusMessage": ".senpi/eq-node .senpi/eq-hook.mjs post trace.log",
-      "completedAt": "<ts:events.completedAt:23>",
+      "completedAt": "<ts:events.completedAt:19>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:23",
+      "hookRunId": "<id:6>:PostToolUse:19",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:50>",
+      "startedAt": "<ts:events.startedAt:42>",
       "phase": "start",
       "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:23",
+      "hookRunId": "<id:6>:PostToolUse:19",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:51>",
+      "startedAt": "<ts:events.startedAt:43>",
       "phase": "end",
       "statusMessage": "matching project rules",
-      "completedAt": "<ts:events.completedAt:24>",
+      "completedAt": "<ts:events.completedAt:20>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:24",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:52>",
-      "phase": "start",
-      "statusMessage": "running gpt-apply-patch"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:24",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:53>",
-      "phase": "end",
-      "statusMessage": "running gpt-apply-patch",
-      "completedAt": "<ts:events.completedAt:25>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:25",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:54>",
-      "phase": "start",
-      "statusMessage": "running nested-agents-md"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:25",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:55>",
-      "phase": "end",
-      "statusMessage": "running nested-agents-md",
-      "completedAt": "<ts:events.completedAt:26>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:26",
+      "hookRunId": "<id:6>:PostToolUse:20",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:56>",
+      "startedAt": "<ts:events.startedAt:44>",
       "phase": "start",
       "statusMessage": "running rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:26",
+      "hookRunId": "<id:6>:PostToolUse:20",
       "hookName": "PostToolUse",
       "toolName": "qa",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:57>",
+      "startedAt": "<ts:events.startedAt:45>",
       "phase": "end",
       "statusMessage": "running rules",
-      "completedAt": "<ts:events.completedAt:27>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:27",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:58>",
-      "phase": "start",
-      "statusMessage": "running goal"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:27",
-      "hookName": "PostToolUse",
-      "toolName": "qa",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:59>",
-      "phase": "end",
-      "statusMessage": "running goal",
-      "completedAt": "<ts:events.completedAt:28>",
+      "completedAt": "<ts:events.completedAt:21>",
       "status": "completed"
      },
      {
@@ -5315,6 +5147,10 @@
      },
      "fastMode": false,
      "isStreaming": false,
+     "activity": {
+      "busy": false,
+      "wakeSources": {}
+     },
      "pausedHeldInputCount": 0,
      "runPaused": false,
      "pause": {
@@ -5323,6 +5159,7 @@
      },
      "isCompacting": false,
      "retryAttempt": 0,
+     "streamStartTimeoutMs": 300000,
      "isBashRunning": false,
      "steeringMode": "all",
      "followUpMode": "one-at-a-time",

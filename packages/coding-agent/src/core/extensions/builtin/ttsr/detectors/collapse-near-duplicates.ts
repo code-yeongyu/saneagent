@@ -4,13 +4,13 @@ import { ParagraphNovelty } from "./collapse-novelty.ts";
 import { isAsciiAlphanumeric, isBoxDrawing } from "./collapse-scalars.ts";
 import { normalizeTurnText } from "./repetitive-turns.ts";
 
-export const NEAR_DUPLICATE_MIN_CHARS = 64;
-export const NEAR_DUPLICATE_MIN_WORD_CHARS = 24;
-export const NEAR_DUPLICATE_SIMILARITY = 0.5;
-export const NEAR_DUPLICATE_LOOKBACK = 32;
+const NEAR_DUPLICATE_MIN_CHARS = 64;
+const NEAR_DUPLICATE_MIN_WORD_CHARS = 24;
+const NEAR_DUPLICATE_SIMILARITY = 0.5;
+const NEAR_DUPLICATE_LOOKBACK = 32;
 export const NEAR_DUPLICATE_WINDOW = 12;
 export const NEAR_DUPLICATE_ECHO_THRESHOLD = 8;
-export const NEAR_DUPLICATE_TEXT_RETENTION_MAX = 512;
+const NEAR_DUPLICATE_TEXT_RETENTION_MAX = 512;
 
 const SAMPLE_LENGTH = 80;
 const WORD_PATTERN = /[\p{L}\p{N}#]+/gu;

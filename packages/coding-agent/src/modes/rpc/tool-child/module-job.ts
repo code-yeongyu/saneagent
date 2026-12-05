@@ -23,7 +23,7 @@ export interface ModuleJobArgs {
 	readonly args: unknown;
 }
 
-export function parseModuleJobArgs(value: unknown): ModuleJobArgs {
+function parseModuleJobArgs(value: unknown): ModuleJobArgs {
 	if (typeof value !== "object" || value === null)
 		throw new ToolChildJobError("module_job_invalid", "args must be an object");
 	const modulePath = Reflect.get(value, "modulePath");
@@ -35,7 +35,7 @@ export function parseModuleJobArgs(value: unknown): ModuleJobArgs {
 	return { modulePath, export: exportName, args: Reflect.get(value, "args") };
 }
 
-export function parseModuleRoots(env: NodeJS.ProcessEnv): readonly string[] {
+function parseModuleRoots(env: NodeJS.ProcessEnv): readonly string[] {
 	const raw = env[TOOL_CHILD_MODULE_ROOTS_ENV];
 	if (raw === undefined || raw === "") return [];
 	const parsed: unknown = JSON.parse(raw);
@@ -75,7 +75,7 @@ export function containedModulePath(modulePath: string, roots: readonly string[]
 }
 
 /** How long a cancelled module body may take to settle on its own before its worker is ended. */
-export const MODULE_CANCEL_GRACE_MS = 2_000;
+const MODULE_CANCEL_GRACE_MS = 2_000;
 
 export function createModuleJobHandler(env: NodeJS.ProcessEnv = { ...process.env }) {
 	return async (value: unknown, context: ToolChildJobContext): Promise<unknown> => {

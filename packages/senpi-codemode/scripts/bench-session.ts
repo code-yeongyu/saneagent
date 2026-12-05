@@ -8,6 +8,8 @@ import type { CodemodeMemorySettings } from "../src/config/memory-settings.ts";
 import type { EvalKernel, EvalLanguage } from "../src/tool/types.ts";
 import { BenchAccountingError, instrumentInterpreter, watchExitUsage } from "./bench-accounting.ts";
 import { cpuProbeCell } from "./bench-cells.ts";
+import { measureHooked, type NestedExecutor } from "./bench-hooked-session.ts";
+import type { Measured } from "./bench-measure.ts";
 import { readInterpreterCpuUs } from "./bench-process-cpu.ts";
 
 export interface KernelCpu {
@@ -28,6 +30,7 @@ export interface BenchSession {
 	readonly artifactsDir: string;
 	readonly fixturePath: string;
 	readonly toolCalls: () => number;
+	hooked(run: () => Promise<Measured>): Promise<Measured>;
 	kernel(listener?: (message: KernelToHostMessage) => void): Promise<EvalKernel>;
 	cell(code: string): Promise<CellOutcome>;
 	detach(cellId: string, code: string): Promise<string>;
@@ -38,6 +41,7 @@ export interface BenchSession {
 }
 
 type Modules = {
+	readonly sdk: () => Promise<typeof import("@code-yeongyu/senpi")>;
 	readonly jsKernel: typeof import("../src/kernels/js/context-manager.ts");
 	readonly sessions: typeof import("../src/extension/session-manager.ts");
 	readonly settings: typeof import("../src/config/settings.ts");
@@ -60,7 +64,7 @@ export async function loadTarget(target: string): Promise<Modules> {
 	const cells: Modules["cells"] = await import(url("src/tool/detached-cell-manager.ts"));
 	const fakes: Modules["fakes"] = await import(url("test/eval/fakes.ts"));
 	const jsKernel: Modules["jsKernel"] = await import(url("src/kernels/js/context-manager.ts"));
-	return { sessions, settings, detect, tools, cells, fakes, jsKernel };
+	return { sessions, settings, detect, tools, cells, fakes, jsKernel, sdk: () => import(url("../coding-agent/dist/bundle/index.js")) };
 }
 
 function textResult(text: string): AgentToolResult<unknown> {
@@ -93,9 +97,10 @@ export async function createBenchSession(
 	const fixturePath = join(root, "fixture-1kib.txt");
 	await writeFile(fixturePath, "x".repeat(1023) + "\n");
 	let calls = 0;
+	let nested: NestedExecutor | undefined;
 	const executeTool = async (toolName: string, params: unknown): Promise<AgentToolResult<unknown>> => {
 		calls += 1;
-		return await benchTool(toolName, params);
+		return await (nested ?? benchTool)(toolName, params);
 	};
 	const { defaultCodemodeSettings } = modules.settings;
 	const settings = {
@@ -133,6 +138,16 @@ export async function createBenchSession(
 		artifactsDir,
 		fixturePath,
 		toolCalls: () => calls,
+		async hooked(run) {
+			return measureHooked(await modules.sdk(), root, async (execute) => {
+				nested = execute;
+				try {
+					return await run();
+				} finally {
+					nested = undefined;
+				}
+			});
+		},
 		kernel: async (listener) => await manager.getKernel(language, listener ?? (() => {})),
 		async cell(code) {
 			sequence += 1;

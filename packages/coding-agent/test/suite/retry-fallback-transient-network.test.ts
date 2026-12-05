@@ -15,7 +15,13 @@ async function flakyHarness(harnesses: Harness[], maxRetries: number): Promise<H
 		models: [{ id: "faux-1" }, { id: "faux-2" }],
 		fallbackNow: () => 0,
 		settings: {
-			retry: { enabled: true, baseDelayMs: 1, maxRetries, fallbackChains: { [primary]: [fallback] } },
+			retry: {
+				enabled: true,
+				baseDelayMs: 1,
+				maxRetries,
+				fallbackRevertPolicy: "cooldown-expiry",
+				fallbackChains: { [primary]: [fallback] },
+			},
 		},
 	});
 	harnesses.push(harness);
@@ -68,6 +74,7 @@ describe("senpi#3306 network blips never strand a session on a fallback", () => 
 					enabled: true,
 					baseDelayMs: 1,
 					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
 					fallbackChains: { [primary]: [fallback, "faux/faux-3"] },
 				},
 			},

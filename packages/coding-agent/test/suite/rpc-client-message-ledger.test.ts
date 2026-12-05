@@ -6,10 +6,10 @@ import { handleClientInput } from "../../src/modes/rpc/client-input-handler.ts";
 import type { HarnessOptions } from "./harness.ts";
 import { createIdentityHarness } from "./rpc-client-identity-harness.ts";
 
-const assistantEntries = (fixture: Awaited<ReturnType<typeof createIdentityHarness>>) =>
-	fixture.session.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "message" && entry.message.role === "assistant");
+const assistantEntries = async (fixture: Awaited<ReturnType<typeof createIdentityHarness>>) =>
+	(await fixture.session.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "message" && entry.message.role === "assistant",
+	);
 
 // senpi#2547 review: the admission ledger must survive what the transcript and the wire can hold.
 describe("RPC client admission ledger", () => {
@@ -62,7 +62,7 @@ describe("RPC client admission ledger", () => {
 		// Then
 		expect(repeated).toMatchObject({ success: true, data: { admission: { state: "completed" } } });
 		expect(fresh).toMatchObject({ success: true });
-		expect(assistantEntries(fixture)).toHaveLength(2);
+		expect(await assistantEntries(fixture)).toHaveLength(2);
 	});
 
 	it("keeps a started prompt that a competing run displaced when the host dies before delivering it", async () => {
@@ -122,8 +122,7 @@ describe("RPC client admission ledger", () => {
 		const fixture = await setup();
 		const rpc = fixture.bind();
 		await rpc.send({ type: "steer", message: "cleared before", clientMessageId: "legacy-cleared" });
-		const queued = fixture.session.sessionManager
-			.getEntries()
+		const queued = (await fixture.session.sessionManager.getEntries())
 			.filter((entry) => entry.type === "custom" && entry.customType === CLIENT_ADMISSION_ENTRY)
 			.map((entry) => (entry as { data: Record<string, unknown> }).data)
 			.findLast((record) => record.clientMessageId === "legacy-cleared");

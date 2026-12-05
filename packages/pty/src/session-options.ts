@@ -2,9 +2,9 @@ import process from "node:process";
 import type { PipeFallbackSessionOptions } from "./pipe-fallback.ts";
 import type { TerminalSessionNativeOptions, TerminalSessionOptions } from "./session-types.ts";
 
-export const DEFAULT_COLS = 80;
-export const DEFAULT_ROWS = 24;
-export const DEFAULT_RAW_TAIL_BYTES = 64 * 1024;
+const DEFAULT_COLS = 80;
+const DEFAULT_ROWS = 24;
+const DEFAULT_RAW_TAIL_BYTES = 64 * 1024;
 
 export function normalizeRawTailBytes(value: number | undefined): number {
 	if (value === undefined) return DEFAULT_RAW_TAIL_BYTES;

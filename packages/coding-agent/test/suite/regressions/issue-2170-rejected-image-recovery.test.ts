@@ -86,7 +86,7 @@ describe("senpi#2170 provider-rejected image recovery", () => {
 
 		const sessionFile = harness.sessionManager.getSessionFile();
 		expect(sessionFile).toBeDefined();
-		const reopened = SessionManager.open(sessionFile as string).buildSessionContext().messages;
+		const reopened = (await SessionManager.open(sessionFile as string).buildSessionContext()).messages;
 		const replay = convertToLlm(reopened);
 		expect(imageData({ messages: replay })).toEqual([]);
 		expect(textOf({ messages: replay })).toContain("Image omitted: the provider rejected this image");
