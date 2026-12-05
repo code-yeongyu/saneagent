@@ -8097,7 +8097,12 @@
       "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) retires an idle Python subprocess with 0 user globals and nothing live after 10 minutes, leaving no process behind": "passed",
       "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) keeps a Python subprocess alive when user globals exist, and retires once those globals are deleted": "passed",
       "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) declines Python retirement while a live background thread exists even with 0 user globals": "passed",
-      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs GC and malloc_trim before emitting a Python memory notice so reclaimable garbage suppresses false notices": "passed"
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs GC and malloc_trim before emitting a Python memory notice so reclaimable garbage suppresses false notices": "passed",
+      "test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs trim_idle (GC) when a retire-offer is declined due to user globals, and declines on asyncio tasks, child processes, and @tool": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) treats exit(0) before stdout drains closed as accepted retirement without crash respawn": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) rejects offerRetire cleanly when hardKill fails after accepted closed frame without hanging": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) settles cells queued during an accepted retireIfIdle and coordinates concurrent close cleanly": "passed",
+      "test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell": "passed"
     }
   },
   "unmeasured": []

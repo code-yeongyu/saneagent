@@ -235,13 +235,7 @@ export class PythonKernel {
 		try {
 			const retired = await offer;
 			if (!retired) return false;
-			this.#closed = true;
-			this.#closePromise = Promise.resolve();
-			this.#generation += 1;
-			this.#releaseSession();
-			this.#tools.retire("tools_unavailable", "Python kernel retired while idle");
-			if (this.#transport === transport) this.#transport = null;
-			this.#permission.dispose();
+			if (!this.#closed) await this.close();
 			return true;
 		} finally {
 			if (this.#retireOffer === offer) this.#retireOffer = null;
@@ -258,11 +252,13 @@ export class PythonKernel {
 		this.#tools.retire("tools_unavailable", "Python kernel is closed");
 		this.#settleAllPending("Python kernel closed");
 		const starting = this.#starting;
+		const retireOffer = this.#retireOffer;
 		this.#closePromise = (async () => {
 			await starting?.catch(() => undefined);
 			await this.#retirement?.catch(() => undefined);
 			const transport = this.#transport;
 			if (!transport) {
+				await retireOffer?.catch(() => undefined);
 				this.#permission.dispose();
 				return;
 			}
@@ -272,6 +268,7 @@ export class PythonKernel {
 				if (error instanceof Error) throw this.#recordFailure(error);
 				throw error;
 			}
+			await retireOffer?.catch(() => undefined);
 			if (this.#transport === transport) this.#transport = null;
 			this.#permission.dispose();
 		})();
@@ -410,6 +407,14 @@ export class PythonKernel {
 			onRetirementFailure: (transport, error) => {
 				if (!this.#transport) this.#transport = transport;
 				this.#recoverWhenGone(transport, this.#recordFailure(error));
+			},
+			onLateRetire: (transport) => {
+				if (this.#transport !== transport || this.#closed) return;
+				this.#transport = null;
+				this.#lastMemory = undefined;
+				this.#memory?.processReplaced();
+				this.#tools.retire("tools_unavailable", "Python kernel retired while idle");
+				this.#startNext();
 			},
 			onResult: (transport, result) => this.#onResult(transport, result),
 			onError: (transport, error) => this.#onError(transport, error),

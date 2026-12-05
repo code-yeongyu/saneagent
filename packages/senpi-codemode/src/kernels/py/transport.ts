@@ -60,6 +60,7 @@ export interface PythonTransportOptions {
 	readonly killGuard?: { readonly protectedPids: readonly number[] };
 	readonly startupTimeoutMs: number;
 	readonly startupCeilingMs: number;
+	readonly retireOfferTimeoutMs?: number;
 	readonly readCpuTime?: (pid: number | undefined) => bigint | undefined;
 	readonly killProcessGroup?: KillProcessGroup;
 	readonly onStartupProgress?: (stage: PythonStartupStage) => void;
@@ -70,6 +71,7 @@ export interface PythonTransportOptions {
 	readonly spawnProcess?: KernelSpawnProcess;
 	readonly isOwned: () => boolean;
 	readonly onRetirementFailure: (transport: PythonKernelTransport, error: Error) => void;
+	readonly onLateRetire?: (transport: PythonKernelTransport) => void;
 	readonly onResult: (transport: PythonKernelTransport, result: PythonTransportResult) => void;
 	readonly onError: (transport: PythonKernelTransport, error: Error) => void;
 	readonly onExit: (
@@ -110,10 +112,14 @@ export class PythonKernelTransport {
 	#isGone = false;
 	#pipeErrorTimer: NodeJS.Timeout | null = null;
 	#retireOffer: {
-		readonly settle: (retired: boolean) => void;
+		readonly resolve: (retired: boolean) => void;
+		readonly reject: (error: unknown) => void;
 		readonly timer: NodeJS.Timeout;
 		accepted: boolean;
+		cleanup: Promise<void> | null;
 	} | null = null;
+	#lateRetirePending = false;
+	#lateRetireCleanup: Promise<void> | null = null;
 
 	private constructor(options: PythonTransportOptions, child: KernelChild) {
 		this.#options = options;
@@ -179,6 +185,7 @@ export class PythonKernelTransport {
 	}
 
 	run(input: PythonTransportRunInput): void {
+		this.#lateRetirePending = false;
 		const preludes = input.preludePlan && {
 			install: input.preludePlan.install.map(({ exports, python }) => ({ exports: [...exports], python })),
 			remove: [...input.preludePlan.remove],
@@ -209,7 +216,18 @@ export class PythonKernelTransport {
 	}
 
 	async close(): Promise<void> {
-		if (this.#retireOffer !== null && !this.#retireOffer.accepted) this.#settleRetireOffer(false);
+		this.#lateRetirePending = false;
+		if (this.#lateRetireCleanup !== null) {
+			await this.#lateRetireCleanup;
+			return;
+		}
+		if (this.#retireOffer !== null) {
+			if (this.#retireOffer.accepted) {
+				await (this.#retireOffer.cleanup ?? Promise.resolve());
+				return;
+			}
+			this.#resolveRetireOffer(this.#retireOffer, false);
+		}
 		if (this.#exited || this.#isGone) return;
 		if (this.#retirement) {
 			await this.#retirement;
@@ -233,7 +251,12 @@ export class PythonKernelTransport {
 	}
 
 	retire(): Promise<void> {
-		this.#settleRetireOffer(false);
+		this.#lateRetirePending = false;
+		if (this.#lateRetireCleanup !== null) return this.#lateRetireCleanup;
+		if (this.#retireOffer !== null) {
+			if (this.#retireOffer.accepted) return this.#retireOffer.cleanup ?? Promise.resolve();
+			this.#resolveRetireOffer(this.#retireOffer, false);
+		}
 		if (this.#exited || this.#isGone) return Promise.resolve();
 		if (this.#retirement) return this.#retirement;
 		this.#active = false;
@@ -246,17 +269,35 @@ export class PythonKernelTransport {
 	}
 
 	offerRetire(): Promise<boolean> {
-		if (this.#exited || this.#isGone || !this.#active || this.#retirement !== null || this.#retireOffer !== null) {
+		if (
+			this.#exited ||
+			this.#isGone ||
+			!this.#active ||
+			this.#retirement !== null ||
+			this.#retireOffer !== null ||
+			this.#lateRetirePending
+		) {
 			return Promise.resolve(false);
 		}
 		const pending = Promise.withResolvers<boolean>();
-		const timer = setTimeout(() => this.#settleRetireOffer(false), retireOfferTimeoutMs);
-		timer.unref?.();
-		this.#retireOffer = { settle: pending.resolve, timer, accepted: false };
+		const timeoutMs = this.#options.retireOfferTimeoutMs ?? retireOfferTimeoutMs;
+		const offer = {
+			resolve: pending.resolve,
+			reject: pending.reject,
+			timer: setTimeout(() => {
+				if (this.#retireOffer !== offer || offer.accepted) return;
+				this.#lateRetirePending = true;
+				this.#resolveRetireOffer(offer, false);
+			}, timeoutMs),
+			accepted: false,
+			cleanup: null as Promise<void> | null,
+		};
+		offer.timer.unref?.();
+		this.#retireOffer = offer;
 		try {
 			this.#write({ type: "retire-offer" });
 		} catch {
-			this.#settleRetireOffer(false);
+			this.#resolveRetireOffer(offer, false);
 		}
 		return pending.promise;
 	}
@@ -356,14 +397,24 @@ export class PythonKernelTransport {
 			return;
 		}
 		if (message.type === "retire-declined") {
-			this.#settleRetireOffer(false);
+			this.#lateRetirePending = false;
+			if (this.#retireOffer !== null && !this.#retireOffer.accepted)
+				this.#resolveRetireOffer(this.#retireOffer, false);
 			return;
 		}
 		if (message.type === "closed" && this.#retireOffer !== null) {
-			this.#retireOffer.accepted = true;
-			clearTimeout(this.#retireOffer.timer);
+			const offer = this.#retireOffer;
+			if (offer.accepted) return;
+			offer.accepted = true;
+			clearTimeout(offer.timer);
 			this.#active = false;
-			void this.#finishAcceptedRetire();
+			offer.cleanup = this.#finishAcceptedRetire(offer);
+			return;
+		}
+		if (message.type === "closed" && this.#lateRetirePending) {
+			this.#lateRetirePending = false;
+			this.#active = false;
+			this.#lateRetireCleanup = this.#finishLateRetire();
 			return;
 		}
 		if (message.type === "text") this.#startup?.activity();
@@ -373,20 +424,51 @@ export class PythonKernelTransport {
 		this.#options.onMessage?.(message);
 	}
 
-	async #finishAcceptedRetire(): Promise<void> {
+	async #awaitRetiredChildExit(): Promise<void> {
+		if (this.#exited || this.#isGone) {
+			sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+			return;
+		}
 		const exited = await waitForExit(this.#child, hardKillWaitMs);
 		if (exited) sweepProcessGroup(this.#child, this.#options.killProcessGroup);
 		else await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
-		this.#detachListeners();
-		this.#settleRetireOffer(true);
 	}
 
-	#settleRetireOffer(retired: boolean): void {
-		const offer = this.#retireOffer;
-		if (offer === null) return;
+	async #finishAcceptedRetire(offer: NonNullable<PythonKernelTransport["#retireOffer"]>): Promise<void> {
+		try {
+			await this.#awaitRetiredChildExit();
+			this.#detachListeners();
+			this.#resolveRetireOffer(offer, true);
+		} catch (error) {
+			this.#detachListeners();
+			this.#rejectRetireOffer(offer, error);
+		}
+	}
+
+	async #finishLateRetire(): Promise<void> {
+		try {
+			await this.#awaitRetiredChildExit();
+		} catch (error) {
+			this.#detachListeners();
+			this.#options.onRetirementFailure(this, error instanceof Error ? error : new Error(String(error)));
+			return;
+		}
+		this.#detachListeners();
+		this.#options.onLateRetire?.(this);
+	}
+
+	#resolveRetireOffer(offer: NonNullable<PythonKernelTransport["#retireOffer"]>, retired: boolean): void {
+		if (this.#retireOffer !== offer) return;
 		this.#retireOffer = null;
 		clearTimeout(offer.timer);
-		offer.settle(retired);
+		offer.resolve(retired);
+	}
+
+	#rejectRetireOffer(offer: NonNullable<PythonKernelTransport["#retireOffer"]>, error: unknown): void {
+		if (this.#retireOffer !== offer) return;
+		this.#retireOffer = null;
+		clearTimeout(offer.timer);
+		offer.reject(error);
 	}
 
 	#onExit(code: number | null, signal: string | null): void {
@@ -397,8 +479,27 @@ export class PythonKernelTransport {
 		this.#active = false;
 		const error = new Error(this.#stderrTail.trim() || `Python kernel exited (${code ?? signal ?? "unknown"})`);
 		this.#detachListeners();
+		if (this.#retireOffer !== null) {
+			const offer = this.#retireOffer;
+			if (offer.accepted) return;
+			if (code === 0 && signal === null) {
+				offer.accepted = true;
+				clearTimeout(offer.timer);
+				sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+				this.#resolveRetireOffer(offer, true);
+				return;
+			}
+			this.#resolveRetireOffer(offer, false);
+		}
+		if (this.#lateRetirePending) {
+			this.#lateRetirePending = false;
+			if (code === 0 && signal === null) {
+				sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+				this.#options.onLateRetire?.(this);
+				return;
+			}
+		}
 		if (!active) return;
-		this.#settleRetireOffer(false);
 		if (!this.#settleStartup(error)) this.#options.onExit(this, error, { code, signal });
 	}
 
@@ -406,7 +507,8 @@ export class PythonKernelTransport {
 		if (this.#exited || !this.#active) return;
 		this.#clearPipeErrorTimer();
 		this.#active = false;
-		this.#settleRetireOffer(false);
+		this.#lateRetirePending = false;
+		if (this.#retireOffer !== null && !this.#retireOffer.accepted) this.#resolveRetireOffer(this.#retireOffer, false);
 		if (!this.#settleStartup(error)) this.#options.onError(this, error);
 	}
 

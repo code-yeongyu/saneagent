@@ -210,4 +210,56 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 			expect(cell.memory?.liveBytes ?? 0).toBeLessThan(48 * MIB);
 		},
 	);
+
+	it.runIf(detected.ok)(
+		"runs trim_idle (GC) when a retire-offer is declined due to user globals, and declines on asyncio tasks, child processes, and @tool",
+		async () => {
+			const kernel = await startRealPython();
+			const setup = await kernel.run({
+				cellId: "cyclic-ref",
+				code: [
+					"import weakref, gc",
+					"class _Box:",
+					"    pass",
+					"def _make_cycle():",
+					"    a = _Box()",
+					"    a.self = a",
+					"    return weakref.ref(a)",
+					"gc.disable()",
+					"ref = _make_cycle()",
+					"del _make_cycle, _Box",
+					"ref() is not None",
+				].join("\n"),
+			});
+			expect(setup).toMatchObject({ ok: true, valueRepr: "True" });
+
+			expect(await kernel.retireIfIdle()).toBe(false);
+			const afterTrim = await kernel.run({ cellId: "check-gc", code: "gc.enable(); ref() is None" });
+			expect(afterTrim).toMatchObject({ ok: true, valueRepr: "True" });
+
+			const toolKernel = await startRealPython();
+			const definedTool = await toolKernel.run({
+				cellId: "def-tool",
+				code: "@tool\ndef ping() -> str:\n    return 'pong'\ndel ping",
+			});
+			expect(definedTool.ok).toBe(true);
+			expect(await toolKernel.retireIfIdle()).toBe(false);
+
+			const asyncKernel = await startRealPython();
+			await asyncKernel.run({
+				cellId: "start-asyncio",
+				code: "(__import__('asyncio').get_running_loop().call_later(60, lambda: None)) and None",
+			});
+			expect(await asyncKernel.retireIfIdle()).toBe(false);
+
+			const childKernel = await startRealPython();
+			const spawnChild = await childKernel.run({
+				cellId: "spawn-child",
+				code: "__import__('subprocess').Popen([__import__('sys').executable, '-c', 'import time; time.sleep(10)']) and None",
+			});
+			expect(spawnChild.ok).toBe(true);
+			expect(spawnChild.globalCount).toBe(0);
+			expect(await childKernel.retireIfIdle()).toBe(false);
+		},
+	);
 });
