@@ -464,23 +464,23 @@ describe("collectTurnEndLivenessInput reads the hold ledger (#3863, senpi#3860)"
 		[["inherited_hold"], "inherited_hold"],
 		[["run_fence"], "run_fence"],
 		[["unattended"], "unattended"],
-	] as const)("reports the live hold reason for %j", (kinds, reason) => {
+	] as const)("reports the live hold reason for %j", async (kinds, reason) => {
 		const ctx = ctxWith({
 			engineTurnsHeld: () => true,
 			getPauseState: () => ({ pauseSeq: 1, holds: kinds.map((kind) => ({ kind, key: kind })) }),
 		});
-		expect(evaluateTurnEndLiveness(collectTurnEndLivenessInput(ctx, event, state))).toEqual({
+		expect(evaluateTurnEndLiveness(await collectTurnEndLivenessInput(ctx, event, state))).toEqual({
 			kind: "held",
 			reason,
 		});
 	});
 
-	it("does not turn a fence on one run into a session-wide hold", () => {
+	it("does not turn a fence on one run into a session-wide hold", async () => {
 		const ctx = ctxWith({
 			engineTurnsHeld: () => false,
 			getPauseState: () => ({ pauseSeq: 1, holds: [{ kind: "run_fence", key: "run" }] }),
 		});
-		expect(evaluateTurnEndLiveness(collectTurnEndLivenessInput(ctx, event, state)).kind).toBe("waiting");
+		expect(evaluateTurnEndLiveness(await collectTurnEndLivenessInput(ctx, event, state)).kind).toBe("waiting");
 	});
 });
 
