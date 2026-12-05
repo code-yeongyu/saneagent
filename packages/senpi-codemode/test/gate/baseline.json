@@ -4789,6 +4789,7 @@
       "packages/senpi-codemode/src/kernels/js/host-entries.ts",
       "packages/senpi-codemode/src/kernels/js/inline-worker.ts",
       "packages/senpi-codemode/src/kernels/js/interrupt-bounds.ts",
+      "packages/senpi-codemode/src/kernels/js/js-globals-lifecycle.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-contract.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-memory-bridge.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-memory.ts",
@@ -5027,6 +5028,7 @@
       "packages/senpi-codemode/src/kernels/js/interpose-sqlite.js",
       "packages/senpi-codemode/src/kernels/js/interpose.js",
       "packages/senpi-codemode/src/kernels/js/interrupt-bounds.ts",
+      "packages/senpi-codemode/src/kernels/js/js-globals-lifecycle.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-contract.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-memory-bridge.ts",
       "packages/senpi-codemode/src/kernels/js/kernel-memory.ts",
@@ -8080,7 +8082,17 @@
       "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) still detaches at the 60s foreground window while a longer nested tool call is in flight, then times it out at its deadline": "passed",
       "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) enforces both explicit timeout and default safety deadline on subprocess routeBridgeToolCall": "passed",
       "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) clamps oversized timeouts without 32-bit overflow and honors cooperative grace buffers for grep, bash, and monitor": "passed",
-      "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) drops nested updates a subprocess routeBridgeToolCall receives after its deadline settled it": "passed"
+      "test/nested-tool-timeout.test.ts/nested host tool call deadlines and foreground detach (K5, #6189) drops nested updates a subprocess routeBridgeToolCall receives after its deadline settled it": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) reports user globals (including shadowed bindings) without runtime or __senpi internals": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) names lost globals after a worker-mode crash when globals were defined": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) names lost globals after a process-mode crash when globals were defined": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) names all 3 defined globals on the first result after a forced restart and clears on the next": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) caps named lost globals at 50 and reports both remaining and total counts when more than 50 are lost": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) names lost JS globals once after session reload, host restart, or resume, and stays silent after explicit reset": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) announces lost JS globals once (never twice) when IdleParkingKernel restarts a parked kernel with artifactsDir": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) skips empty-string global names so process-mode result frames stay schema-valid": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed"
     }
   },
   "unmeasured": []

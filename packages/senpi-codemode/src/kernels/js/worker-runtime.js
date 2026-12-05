@@ -45,6 +45,7 @@ export class JsWorkerRuntime {
 	#tools;
 	#killGuard;
 	#promiseTracker = null;
+	#preludeExports = new Set();
 
 	constructor(options) {
 		this.#killGuard = options.killGuard;
@@ -70,6 +71,10 @@ export class JsWorkerRuntime {
 		return this.#shellWaits.size > 0;
 	}
 
+	get preludeExports() {
+		return this.#preludeExports;
+	}
+
 	async run(code, cellId, hooks) {
 		this.#shellWaits.clear();
 		this.#hooks = hooks;
@@ -85,7 +90,16 @@ export class JsWorkerRuntime {
 				({ prelude, code: cellCode } = prepared);
 				if (typeof prepared.sourceFile === "string") sourceName = prepared.sourceFile;
 			}
-			if (prelude) indirectEval(prelude, PRELUDE_SOURCE_URL);
+			if (prelude) {
+				const before = new Set(Object.getOwnPropertyNames(globalThis));
+				indirectEval(prelude, PRELUDE_SOURCE_URL);
+				for (const name of Object.getOwnPropertyNames(globalThis)) {
+					if (!before.has(name)) this.#preludeExports.add(name);
+				}
+				for (const name of [...this.#preludeExports]) {
+					if (!Object.prototype.hasOwnProperty.call(globalThis, name)) this.#preludeExports.delete(name);
+				}
+			}
 			const shadowed = [];
 			const wrapped = wrapUserCode(cellCode, shadowed);
 			const source = bindKernelBun(wrapped.source);
