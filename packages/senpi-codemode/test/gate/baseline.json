@@ -4711,6 +4711,7 @@
       "packages/senpi-codemode/src/bridge/kernel-tools-protocol.ts",
       "packages/senpi-codemode/src/bridge/memory-protocol.ts",
       "packages/senpi-codemode/src/bridge/permission-check.ts",
+      "packages/senpi-codemode/src/bridge/protocol-validation.ts",
       "packages/senpi-codemode/src/bridge/protocol.ts",
       "packages/senpi-codemode/src/bridge/reserved.ts",
       "packages/senpi-codemode/src/bridges/agent-bridge.ts",
@@ -4927,6 +4928,7 @@
       "packages/senpi-codemode/src/bridge/kernel-tools-protocol.ts",
       "packages/senpi-codemode/src/bridge/memory-protocol.ts",
       "packages/senpi-codemode/src/bridge/permission-check.ts",
+      "packages/senpi-codemode/src/bridge/protocol-validation.ts",
       "packages/senpi-codemode/src/bridge/protocol.ts",
       "packages/senpi-codemode/src/bridge/reserved.ts",
       "packages/senpi-codemode/src/bridges/agent-bridge.ts",
@@ -8047,7 +8049,10 @@
       "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) suppresses parenthesized destructuring assignment with leading and trailing comments": "passed",
       "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) suppresses comma sequence whose final sub-expression is an assignment": "passed",
       "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps comma sequence whose final sub-expression is not an assignment": "passed",
-      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps parenthesized comma sequence ending in a non-assignment expression": "passed"
+      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps parenthesized comma sequence ending in a non-assignment expression": "passed",
+      "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) reports the failing field instead of init properties when a result frame fails validation": "passed",
+      "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel settles HTTPError with numeric code immediately and preserves globals across cells": "passed",
+      "test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel ends a cell immediately with a named bridge error on an invalid result frame and keeps globals": "passed"
     }
   },
   "unmeasured": []
