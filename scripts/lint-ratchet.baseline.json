@@ -780,9 +780,8 @@
     "senpi-testing/no-module-mock": 1
   },
   "packages/ai/test/openai-completions-tool-choice.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 55,
     "senpi-testing/no-module-mock": 1,
-    "typescript/no-non-null-assertion": 54
+    "typescript/no-non-null-assertion": 5
   },
   "packages/ai/test/openai-completions-tool-result-images.test.ts": {
     "senpi-testing/no-literal-catalog-lookup": 3
@@ -853,7 +852,6 @@
   },
   "packages/ai/test/openai-responses-reasoning-replay-e2e.test.ts": {
     "senpi-testing/no-flake-masking": 3,
-    "senpi-testing/no-literal-catalog-lookup": 5,
     "typescript/no-explicit-any": 11
   },
   "packages/ai/test/openai-responses-siwc.test.ts": {
@@ -889,12 +887,8 @@
   "packages/ai/test/opengateway-runtime-refresh.test.ts": {
     "senpi-testing/no-literal-catalog-lookup": 2
   },
-  "packages/ai/test/openrouter-cache-control-models.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 1
-  },
   "packages/ai/test/openrouter-cache-write-repro.test.ts": {
     "senpi-testing/no-flake-masking": 2,
-    "senpi-testing/no-literal-catalog-lookup": 1,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/openrouter-images-cache-creation-usage.test.ts": {
@@ -905,10 +899,6 @@
   },
   "packages/ai/test/openrouter-oauth.test.ts": {
     "typescript/no-non-null-assertion": 1
-  },
-  "packages/ai/test/opus-4-7.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 12,
-    "typescript/no-non-null-assertion": 6
   },
   "packages/ai/test/pi-messages.test.ts": {
     "typescript/no-non-null-assertion": 2
@@ -949,7 +939,6 @@
   },
   "packages/ai/test/responseid.test.ts": {
     "senpi-testing/no-flake-masking": 22,
-    "senpi-testing/no-literal-catalog-lookup": 9,
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/responses-stable-prefix.test.ts": {
@@ -970,8 +959,7 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/supports-xhigh.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 23,
-    "typescript/no-non-null-assertion": 8
+    "typescript/no-non-null-assertion": 6
   },
   "packages/ai/test/telemetry-options.test.ts": {
     "typescript/no-non-null-assertion": 2
@@ -1026,9 +1014,7 @@
     "typescript/no-non-null-assertion": 1
   },
   "packages/ai/test/total-tokens.test.ts": {
-    "senpi-testing/no-flake-masking": 74,
-    "senpi-testing/no-literal-catalog-lookup": 33,
-    "typescript/no-non-null-assertion": 1
+    "senpi-testing/no-flake-masking": 74
   },
   "packages/ai/test/unicode-surrogate.test.ts": {
     "senpi-testing/no-flake-masking": 188,
@@ -1036,9 +1022,6 @@
   },
   "packages/ai/test/venice-models.test.ts": {
     "senpi-testing/no-literal-catalog-lookup": 1
-  },
-  "packages/ai/test/warm-prompt-cache.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/xai-completions.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -1052,9 +1035,6 @@
   "packages/ai/test/xiaomi-token-plan-ams-anthropic-empty-signature-smoke.test.ts": {
     "senpi-testing/no-flake-masking": 2,
     "typescript/no-non-null-assertion": 3
-  },
-  "packages/ai/test/zai-coding-plan-models.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 2
   },
   "packages/ai/test/zen.test.ts": {
     "senpi-testing/no-flake-masking": 1,
