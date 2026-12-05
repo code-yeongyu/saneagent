@@ -76,6 +76,7 @@ import type {
 	ExtensionUIContext,
 	ExtensionUIDialogOptions,
 	ExtensionWidgetOptions,
+	PermissionPromptRequest,
 	WorkingIndicatorOptions,
 } from "../../core/extensions/index.ts";
 import { ExtensionRpcRequestNotFoundError, ObservableReadError } from "../../core/extensions/runner.ts";
@@ -343,13 +344,16 @@ export interface RpcConnectionHandler {
 function dialogCall(opts: ExtensionUIDialogOptions | undefined): {
 	toolCallId?: string;
 	parentToolCallId?: string;
+	permissionRequest?: PermissionPromptRequest;
 	audience?: "session";
 } {
 	const audience = opts?.audience === "session" ? { audience: "session" as const } : {};
-	if (opts?.toolCallId === undefined) return audience;
+	const permission = opts?.permissionRequest === undefined ? {} : { permissionRequest: opts.permissionRequest };
+	if (opts?.toolCallId === undefined) return { ...permission, ...audience };
 	return {
 		toolCallId: opts.toolCallId,
 		...(opts.parentToolCallId === undefined ? {} : { parentToolCallId: opts.parentToolCallId }),
+		...permission,
 		...audience,
 	};
 }

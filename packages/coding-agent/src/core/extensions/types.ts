@@ -196,11 +196,38 @@ export interface ExtensionUIDialogOptions {
 	toolCallId?: string;
 	/** Set with `toolCallId` when another tool (for example a codemode script) issued that call. */
 	parentToolCallId?: string;
+	/** A permission prompt's request as fields, sent to RPC clients as is so they never parse the title. */
+	permissionRequest?: PermissionPromptRequest;
 	/**
 	 * `session`: address the dialog to every client attached to the session instead of the connection whose command
 	 * is running, so a prompt raised after that command returned still reaches someone who can answer. RPC field.
 	 */
 	audience?: "session";
+}
+
+/** What a permission prompt asks, as fields (senpi#2710). The prompt's title says the same in prose. */
+export interface PermissionPromptRequest {
+	/** The permission asked for: `read`, `edit`, `bash`, `eval`, `external_directory`, or a tool's own name. */
+	permission: string;
+	/** The patterns this call needs; "Allow once" approves exactly these. */
+	patterns: string[];
+	/** The patterns "Allow always" approves. */
+	always: string[];
+	/** A wider "always" option the prompt offers: its option label and the patterns it approves. */
+	widerAlways?: { label: string; patterns: string[] };
+	/** What the call acts on; `values` is empty when the call did not say. */
+	target: {
+		kind: "file" | "path" | "pattern" | "command" | "query" | "directory" | "tool";
+		values: string[];
+	};
+	/** `bash`: the description the call gave its command. */
+	description?: string;
+	/** `external_directory`: the paths as the call spelled them, before resolving. */
+	requestedPaths?: string[];
+	/** The command or code the call runs (`bash`, `eval`). */
+	preview?: { language: string; text: string };
+	/** The session's other requests pending when this prompt was raised; a "Deny" refuses them too. */
+	pendingRejectCount: number;
 }
 
 /** A guarded private single-line input; callers on older hosts must check capabilities first. */
