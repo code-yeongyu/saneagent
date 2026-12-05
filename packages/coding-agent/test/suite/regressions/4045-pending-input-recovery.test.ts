@@ -77,6 +77,31 @@ describe("senpi#4045: recover uncertain pending input in place", () => {
 		expect(sent).toHaveLength(1);
 	});
 
+	// Review of #4056: the admission landed and the turn ended before enqueue, so its `turn_conflict` cancel is the
+	// uncertain append. Recovery must retire the input, never leave it queued to resurface or be sent twice.
+	it.each(["landed", "not-landed"])("retires a refused admission whose cancel is uncertain (%s)", async (landed) => {
+		const journal = new UncertainJournal();
+		journal.failures = 0;
+		const { inputs } = await setup(journal);
+		const input = { clientMessageId: "refused", text: "steer", mode: "steer" } as const;
+		const sent: string[] = [];
+		let refusalChecks = 0;
+		const refusal = () => (++refusalChecks >= 2 ? new Error("turn conflict") : undefined);
+		journal.failPhase = "removed";
+		journal.failures = 1;
+		journal.landed = landed === "landed";
+
+		await expect(inputs.admit(input, (id) => sent.push(id), refusal)).rejects.toBeInstanceOf(
+			PendingInputAppendUncertainError,
+		);
+		const recovered = await inputs.snapshot(["refused"]);
+
+		expect(sent).toEqual([]);
+		expect(recovered.outcomes[0]).toMatchObject({ projection: { state: "removed" } });
+		await inputs.admit(input, (id) => sent.push(id));
+		expect(sent).toHaveLength(1);
+	});
+
 	it("preserves live handles, revisions, delivery tokens and subscribers during replay", async () => {
 		const journal = new UncertainJournal();
 		journal.failures = 0;
@@ -250,5 +275,42 @@ describe("senpi#4045: recover uncertain pending input in place", () => {
 		expect((await inputs.snapshot(["uncertain"])).outcomes).toMatchObject([
 			{ status: "admitted", projection: { state: "removed" } },
 		]);
+	});
+
+	// Review of #4056: a failed claim whose reservation landed leaves the input `sending` and held by the port. A clear
+	// must remove it too, or a reopen rebinds `sending` to `queued` and resurrects the cleared input.
+	it("a clear removes an input a failed claim still holds, and a reopen does not queue it again", async () => {
+		const journal = new UncertainJournal();
+		journal.failures = 0;
+		const { harness, inputs, admit } = await setup(journal);
+		await admit("held", "cleared before delivery");
+		const message = harness.agent.peekQueuedMessages()[0];
+		if (message === undefined) throw new Error("no native input");
+		journal.failPhase = "sending";
+		journal.landed = true;
+		journal.failures = 1;
+		await expect(
+			inputs.queuedInputPort().claim("followUp", () => {
+				harness.agent.removeQueuedMessage(message);
+				return [message];
+			}),
+		).rejects.toBeInstanceOf(PendingInputAppendUncertainError);
+		expect((await inputs.snapshot(["held"])).outcomes).toMatchObject([
+			{ status: "admitted", projection: { state: "sending" } },
+		]);
+
+		await inputs.recordCleared([]);
+
+		expect((await inputs.snapshot(["held"])).outcomes).toMatchObject([
+			{ status: "admitted", projection: { state: "removed" } },
+		]);
+		const reopened = await PendingInputStore.open({
+			journal,
+			lifetimeId: "reopened",
+			nextQueuedId: () => "q_reopened",
+			uncommittedAttemptsAreUnsent: true,
+		});
+		expect(reopened.current("held")?.phase).toBe("removed");
+		expect(getUserTexts(harness)).not.toContain("cleared before delivery");
 	});
 });

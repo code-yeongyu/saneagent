@@ -179,7 +179,21 @@ export class SessionPendingInputs {
 				enqueue(admitted.handle.queuedId);
 				return result;
 			}
-			await tx.apply(input.clientMessageId, { type: "cancel", cause: "turn_conflict", consumerFenced: true });
+			try {
+				await tx.apply(input.clientMessageId, { type: "cancel", cause: "turn_conflict", consumerFenced: true });
+			} catch (error) {
+				// An uncertain cancel is retired by recovery like an uncertain admission, so the refused input never
+				// stays queued in the journal to resurface on retry or reopen.
+				if (isUncertainAppend(error))
+					this.nativeRecovery = {
+						clientMessageId: input.clientMessageId,
+						finish: (recovered, refuseTurn) => {
+							const stale = recovered.find((entry) => entry.clientMessageId === input.clientMessageId);
+							if (stale?.phase === "queued" && this.clears === clearsAtStart) refuseTurn(input.clientMessageId);
+						},
+					};
+				throw error;
+			}
 			throw refused;
 		});
 	}
@@ -244,23 +258,34 @@ export class SessionPendingInputs {
 
 	/**
 	 * Records an explicit clear (Stop, `clear_queue`, unload with clearQueue) of identified inputs that just left the
-	 * native queue: each still-queued one is removed by `stop`, so a reopen never queues it again.
+	 * native queue: each still-queued one is removed by `stop`, so a reopen never queues it again. Inputs a failed
+	 * claim or release still holds are cleared too, even when their reservation landed (`sending`): no turn consumes
+	 * them, and a reopen would otherwise queue the cleared input again.
 	 */
 	async recordCleared(clientMessageIds: readonly string[]): Promise<void> {
 		this.clears += 1;
-		const ids = [...clientMessageIds, ...(this.nativeRecovery ? [this.nativeRecovery.clientMessageId] : [])];
+		const ids = [
+			...clientMessageIds,
+			...(this.nativeRecovery ? [this.nativeRecovery.clientMessageId] : []),
+			...(this.port?.retainedClientMessageIds() ?? []),
+		];
 		if (this.storeOpening === undefined || ids.length === 0) return;
 		const store = await this.storeOpening;
 		// One record for the whole clear: it lands or not as a unit, never split around a later entry.
 		await store.transaction(async (tx) => {
-			const queued = [...new Set(ids)].filter((clientMessageId) => tx.current(clientMessageId)?.phase === "queued");
-			if (queued.length === 0) return;
+			const held = new Set(this.port?.retainedClientMessageIds() ?? []);
+			const cleared = [...new Set([...ids, ...held])].filter((clientMessageId) => {
+				const phase = tx.current(clientMessageId)?.phase;
+				return phase === "queued" || (phase === "sending" && held.has(clientMessageId));
+			});
+			if (cleared.length === 0) return;
 			await tx.applyAll(
-				queued.map((clientMessageId) => ({
+				cleared.map((clientMessageId) => ({
 					clientMessageId,
 					event: { type: "cancel", cause: "stop", consumerFenced: true },
 				})),
 			);
+			this.port?.dropRetained(new Set(cleared));
 		});
 	}
 

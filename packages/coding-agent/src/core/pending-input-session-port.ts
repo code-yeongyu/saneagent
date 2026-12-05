@@ -16,6 +16,10 @@ export interface SessionQueuedInputPort extends QueuedInputPort {
 	/** Edits a held copy in place, keeping its reservation, so the next claim delivers the edited text. */
 	replaceRetained(message: AgentMessage, next: AgentMessage): boolean;
 	removeRetained(message: AgentMessage): boolean;
+	/** The identified inputs a failed claim or release still holds; no turn consumes them until a later claim. */
+	retainedClientMessageIds(): string[];
+	/** Forgets held copies whose records were just cancelled, so no later claim reserves or cancels them again. */
+	dropRetained(clientMessageIds: ReadonlySet<string>): void;
 }
 
 /**
@@ -131,6 +135,25 @@ export function createSessionQueuedInputPort(options: SessionQueuedInputPortOpti
 			attempts.delete(message);
 			if (token !== undefined) attempts.set(next, token);
 			return true;
+		},
+		retainedClientMessageIds: () =>
+			[...retained.values()].flatMap((entry) =>
+				entry.messages.flatMap((message) => {
+					const clientMessageId = clientMessageIdOf(message);
+					return clientMessageId === undefined ? [] : [clientMessageId];
+				}),
+			),
+		dropRetained: (clientMessageIds) => {
+			for (const [queue, entry] of retained) {
+				const kept = entry.messages.filter((message) => {
+					const clientMessageId = clientMessageIdOf(message);
+					if (clientMessageId === undefined || !clientMessageIds.has(clientMessageId)) return true;
+					attempts.delete(message);
+					return false;
+				});
+				if (kept.length === 0) retained.delete(queue);
+				else entry.messages.splice(0, entry.messages.length, ...kept);
+			}
 		},
 		removeRetained: (message) => {
 			const at = retainedAt(message);
