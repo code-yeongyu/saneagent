@@ -106,7 +106,7 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 					sessionId: `py-idle-empty-${crypto.randomUUID()}`,
 					cwd: process.cwd(),
 					connection: { port: 1, token: "unused" },
-					lifecycle,
+					...lifecycle,
 				});
 			};
 			const first = await ReplaceableKernel.create("py", startPy);
@@ -115,6 +115,7 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 
 			const pidRes = await parked.run({ cellId: "pid-1", code: "__import__('os').getpid()" });
 			expect(pidRes.ok).toBe(true);
+			if (!pidRes.ok) throw new Error(pidRes.error.message);
 			expect(pidRes.globalCount).toBe(0);
 			const pidBefore = Number(pidRes.valueRepr);
 			expect(Number.isInteger(pidBefore)).toBe(true);
@@ -127,6 +128,7 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 
 			const nextRes = await parked.run({ cellId: "pid-2", code: "__import__('os').getpid()" });
 			expect(nextRes.ok).toBe(true);
+			if (!nextRes.ok) throw new Error(nextRes.error.message);
 			expect(nextRes.kernelState).toBe("restarted");
 			const pidAfter = Number(nextRes.valueRepr);
 			expect(pidAfter).not.toBe(pidBefore);
@@ -140,6 +142,7 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 			const kernel = await startRealPython();
 			const first = await kernel.run({ cellId: "set", code: "x = 42; __import__('os').getpid()" });
 			expect(first.ok).toBe(true);
+			if (!first.ok) throw new Error(first.error.message);
 			expect(first.globalCount).toBe(1);
 			const pid = Number(first.valueRepr);
 
@@ -170,6 +173,7 @@ describe("Python idle kernel retirement and GC/trim (K1, #8072)", () => {
 				].join("\n"),
 			});
 			expect(started.ok).toBe(true);
+			if (!started.ok) throw new Error(started.error.message);
 			expect(started.globalCount).toBe(0);
 			const pid = Number(started.valueRepr);
 

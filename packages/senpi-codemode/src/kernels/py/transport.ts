@@ -98,6 +98,14 @@ export function resolvePythonPreludePath(options: PythonPreludePathOptions = {})
 	);
 }
 
+interface PendingRetireOffer {
+	readonly resolve: (retired: boolean) => void;
+	readonly reject: (error: unknown) => void;
+	readonly timer: NodeJS.Timeout;
+	accepted: boolean;
+	cleanup: Promise<void> | null;
+}
+
 export class PythonKernelTransport {
 	readonly #options: PythonTransportOptions;
 	readonly #child: KernelChild;
@@ -111,13 +119,7 @@ export class PythonKernelTransport {
 	#gone: Promise<void> | null = null;
 	#isGone = false;
 	#pipeErrorTimer: NodeJS.Timeout | null = null;
-	#retireOffer: {
-		readonly resolve: (retired: boolean) => void;
-		readonly reject: (error: unknown) => void;
-		readonly timer: NodeJS.Timeout;
-		accepted: boolean;
-		cleanup: Promise<void> | null;
-	} | null = null;
+	#retireOffer: PendingRetireOffer | null = null;
 	#lateRetirePending = false;
 	#lateRetireCleanup: Promise<void> | null = null;
 
@@ -441,7 +443,7 @@ export class PythonKernelTransport {
 		else await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
 	}
 
-	async #finishAcceptedRetire(offer: NonNullable<PythonKernelTransport["#retireOffer"]>): Promise<void> {
+	async #finishAcceptedRetire(offer: PendingRetireOffer): Promise<void> {
 		try {
 			await this.#awaitRetiredChildExit();
 			this.#detachListeners();
@@ -463,14 +465,14 @@ export class PythonKernelTransport {
 		this.#detachListeners();
 	}
 
-	#resolveRetireOffer(offer: NonNullable<PythonKernelTransport["#retireOffer"]>, retired: boolean): void {
+	#resolveRetireOffer(offer: PendingRetireOffer, retired: boolean): void {
 		if (this.#retireOffer !== offer) return;
 		this.#retireOffer = null;
 		clearTimeout(offer.timer);
 		offer.resolve(retired);
 	}
 
-	#rejectRetireOffer(offer: NonNullable<PythonKernelTransport["#retireOffer"]>, error: unknown): void {
+	#rejectRetireOffer(offer: PendingRetireOffer, error: unknown): void {
 		if (this.#retireOffer !== offer) return;
 		this.#retireOffer = null;
 		clearTimeout(offer.timer);
