@@ -5,6 +5,7 @@ import type { BuiltinProvider } from "../src/providers/all.ts";
 import type { Context, Model, ModelThinkingLevel, SimpleStreamOptions } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type CapturedPayload = {
 	reasoning?: { effort?: string };
@@ -86,6 +87,41 @@ function getOpenAICompletionsModel(provider: BuiltinProvider, id: string): Model
 	return model;
 }
 
+// A live catalog id leaves the catalog on regeneration (v2026.10.19-1 dropped deepseek/deepseek-r1), so the DeepSeek
+// cases take any OpenRouter DeepSeek reasoner the catalog marks reasoning-mandatory.
+function getOpenRouterDeepSeekReasoner(): Model<"openai-completions"> {
+	const model = (getModels("openrouter") as Model<"openai-completions">[]).find(
+		(candidate) =>
+			candidate.api === "openai-completions" &&
+			candidate.id.includes("deepseek") &&
+			candidate.reasoning &&
+			candidate.thinkingLevelMap?.off === null &&
+			candidate.compat?.thinkingFormat === "openrouter",
+	);
+	if (!model)
+		throw new Error("the OpenRouter catalog has no reasoning-mandatory DeepSeek model on openai-completions");
+	return model;
+}
+
+// Alibaba Token Plan retires DeepSeek ids too (v2026.11.30 dropped deepseek-v3.2); any of its DeepSeek-format
+// reasoners carries the two-tier high/max ladder.
+function getAlibabaDeepSeekReasoner(): Model<"openai-completions"> {
+	return catalogModel(
+		"alibaba-token-plan",
+		"openai-completions",
+		(model) => model.reasoning && model.compat?.thinkingFormat === "deepseek",
+	);
+}
+
+// The MiMo ladder keys on the `mimo` id token (openai-completions.ts), so any OpenRouter MiMo reasoner exercises it.
+function getOpenRouterMiMoReasoner(): Model<"openai-completions"> {
+	return catalogModel(
+		"openrouter",
+		"openai-completions",
+		(model) => /\bmimo\b/.test(model.id) && model.reasoning && model.compat?.thinkingFormat === "openrouter",
+	);
+}
+
 describe("OpenAI Completions thinking ladder fallbacks", () => {
 	it("infers the GPT-6 Astra ladder for map-less custom models", async () => {
 		const model = {
@@ -110,25 +146,25 @@ describe("OpenAI Completions thinking ladder fallbacks", () => {
 	it.each([
 		{
 			name: "DeepSeek's two-tier ladder on Alibaba Token Plan",
-			model: getOpenAICompletionsModel("alibaba-token-plan", "deepseek-v3.2"),
+			model: getAlibabaDeepSeekReasoner(),
 			reasoning: "minimal" as const,
 			expected: { thinking: { type: "enabled" }, reasoning_effort: "high" },
 		},
 		{
 			name: "DeepSeek's max tier on Alibaba Token Plan",
-			model: getOpenAICompletionsModel("alibaba-token-plan", "deepseek-v3.2"),
+			model: getAlibabaDeepSeekReasoner(),
 			reasoning: "xhigh" as const,
 			expected: { thinking: { type: "enabled" }, reasoning_effort: "max" },
 		},
 		{
 			name: "OpenRouter DeepSeek's high-only fallback ladder",
-			model: withoutCatalogLadder(getOpenAICompletionsModel("openrouter", "deepseek/deepseek-r1")),
+			model: withoutCatalogLadder(getOpenRouterDeepSeekReasoner()),
 			reasoning: "minimal" as const,
 			expected: { reasoning: { effort: "high" } },
 		},
 		{
 			name: "OpenRouter MiMo's minimal-to-low mapping",
-			model: getOpenAICompletionsModel("openrouter", "xiaomi/mimo-v2.5"),
+			model: getOpenRouterMiMoReasoner(),
 			reasoning: "minimal" as const,
 			expected: { reasoning: { effort: "low" } },
 		},
@@ -250,7 +286,7 @@ describe("OpenAI Completions thinking ladder fallbacks", () => {
 	});
 
 	it("does not send OpenRouter's none sentinel to a model the catalog marks reasoning-mandatory", async () => {
-		const model = getOpenAICompletionsModel("openrouter", "deepseek/deepseek-r1");
+		const model = getOpenRouterDeepSeekReasoner();
 
 		const payload = await capturePayload(model);
 

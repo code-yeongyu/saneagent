@@ -48,6 +48,10 @@ describe("OAuthSelectorComponent", () => {
 					getProviderAuthStatus: () => ({ configured: false }),
 					isUsingOAuth: () => false,
 				},
+				modelRegistry: {
+					authStorage: { get: () => undefined },
+					resolveProviderAuth: () => ({ status: { configured: false }, signIn: false }),
+				},
 			},
 		};
 
@@ -71,7 +75,7 @@ describe("OAuthSelectorComponent", () => {
 		]);
 	});
 
-	it("renders an option without compiled auth status as unconfigured", () => {
+	it("renders an option without compiled auth status as not configured", () => {
 		const selector = new OAuthSelectorComponent(
 			"login",
 			[{ id: "google", name: "Google", authType: "api_key", status: undefined }],
@@ -80,7 +84,7 @@ describe("OAuthSelectorComponent", () => {
 		);
 
 		const output = stripAnsi(selector.render(120).join("\n"));
-		expect(output).toContain("unconfigured");
+		expect(output).toContain("not configured");
 		expect(output).not.toContain("✓ configured");
 	});
 
@@ -106,42 +110,20 @@ describe("OAuthSelectorComponent", () => {
 
 		const output = stripAnsi(selector.render(120).join("\n"));
 		expect(output).toContain("✓ env: OPENAI_API_KEY");
-		expect(output).not.toContain("unconfigured");
+		expect(output).not.toContain("not configured");
 	});
 
-	it("shows models.json API key auth as configured", () => {
+	it.each([
+		["local-proxy", "key in models.json"],
+		["op-proxy", "command in models.json"],
+	])("shows %s auth from %s as configured", (id, source) => {
 		const selector = new OAuthSelectorComponent(
 			"login",
-			[
-				{
-					id: "local-proxy",
-					name: "local-proxy",
-					authType: "api_key",
-					status: { type: "api_key", source: "key in models.json" },
-				},
-			],
+			[{ id, name: id, authType: "api_key", status: { type: "api_key", source } }],
 			() => {},
 			() => {},
 		);
 
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("✓ key in models.json");
-	});
-
-	it("shows models.json command auth as configured", () => {
-		const selector = new OAuthSelectorComponent(
-			"login",
-			[
-				{
-					id: "op-proxy",
-					name: "op-proxy",
-					authType: "api_key",
-					status: { type: "api_key", source: "command in models.json" },
-				},
-			],
-			() => {},
-			() => {},
-		);
-
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("✓ command in models.json");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain(`✓ ${source}`);
 	});
 });

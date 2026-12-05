@@ -44,7 +44,7 @@ function wedgedContinuationMessage(): CustomMessage {
 	};
 }
 
-function seedConversation(harness: Harness): void {
+async function seedConversation(harness: Harness): Promise<void> {
 	const now = Date.now();
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -71,7 +71,7 @@ function seedConversation(harness: Harness): void {
 		model: model.id,
 		usage: createUsage(9_500),
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("goal continuation compaction stall regression", () => {
@@ -81,6 +81,109 @@ describe("goal continuation compaction stall regression", () => {
 		while (harnesses.length > 0) {
 			harnesses.pop()?.cleanup();
 		}
+	});
+
+	// senpi#2778: failed feedback must release queued work through normal admission.
+	it("resumes a queued goal continuation when stale extension feedback settles", async () => {
+		let ctxRef: ExtensionContext | undefined;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_start", (_event, ctx) => {
+						ctxRef = ctx;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		await seedConversation(harness);
+		if (!ctxRef) throw new Error("extension context was not captured");
+
+		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
+		harness.setResponses([fauxAssistantMessage("goal resumed after stale summary")]);
+		await harness.session.sendCustomMessage(
+			{ customType: "goal-continuation", content: "Continue the goal.", display: false },
+			{ triggerTurn: true, deliverAs: "followUp" },
+		);
+		expect(harness.session.agent.hasQueuedMessages()).toBe(true);
+		expect(harness.faux.state.callCount).toBe(0);
+
+		ctxRef.endCompaction?.({ reason: "extension", signal, errorMessage: "Compaction did not apply: stale" });
+		ctxRef.endCompaction?.({ reason: "extension", signal, errorMessage: "duplicate stale completion" });
+		await harness.session.waitForSettledSessionWork();
+
+		expect(harness.eventsOfType("continuation_error")).toEqual([]);
+		expect(harness.faux.state.callCount).toBe(1);
+		expect(harness.session.agent.hasQueuedMessages()).toBe(false);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
+	});
+
+	it("retains queued goal work without running it after cancelled extension feedback", async () => {
+		let ctxRef: ExtensionContext | undefined;
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_start", (_event, ctx) => {
+						ctxRef = ctx;
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		await seedConversation(harness);
+		if (!ctxRef) throw new Error("extension context was not captured");
+
+		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
+		harness.setResponses([fauxAssistantMessage("must not run after cancellation")]);
+		await harness.session.sendCustomMessage(
+			{ customType: "goal-continuation", content: "Continue the goal.", display: false },
+			{ triggerTurn: true, deliverAs: "followUp" },
+		);
+		ctxRef.endCompaction?.({ reason: "extension", signal, aborted: true });
+		await harness.session.waitForSettledSessionWork();
+
+		expect(harness.faux.state.callCount).toBe(0);
+		expect(harness.session.agent.hasQueuedMessages()).toBe(true);
+	});
+
+	it("keeps queued goal work when fresh admission still requires a rejected compaction", async () => {
+		let ctxRef: ExtensionContext | undefined;
+		const harness = await createHarness({
+			models: [{ id: "faux-1", contextWindow: 10_000, maxTokens: 1_000 }],
+			settings: { compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 1_000 } },
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_start", (_event, ctx) => {
+						ctxRef = ctx;
+					});
+					pi.on("session_before_compact", () => ({
+						cancel: true,
+						rejectionCause: "cancelled-by-extension",
+						reason: "required compaction remains unavailable",
+					}));
+				},
+			],
+		});
+		harnesses.push(harness);
+		await harness.session.bindExtensions({});
+		await seedConversation(harness);
+		if (!ctxRef) throw new Error("extension context was not captured");
+
+		const signal = ctxRef.beginCompaction?.({ reason: "extension" });
+		harness.setResponses([fauxAssistantMessage("must not bypass hard context admission")]);
+		await harness.session.sendCustomMessage(
+			{ customType: "goal-continuation", content: "Continue the goal.", display: false },
+			{ triggerTurn: true, deliverAs: "followUp" },
+		);
+		ctxRef.endCompaction?.({ reason: "extension", signal, errorMessage: "Compaction did not apply: stale" });
+		await harness.session.waitForSettledSessionWork();
+
+		expect(harness.faux.state.callCount).toBe(0);
+		expect(harness.session.agent.hasQueuedMessages()).toBe(true);
+		expect(harness.eventsOfType("continuation_error")).toHaveLength(1);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
 	});
 
 	it("resumes a custom triggerTurn message queued during extension feedback compaction", async () => {
@@ -98,11 +201,11 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		const preparation = prepareCompaction(
-			harness.sessionManager.getBranch(),
+			await harness.sessionManager.getBranch(),
 			harness.settingsManager.getCompactionSettings(),
 			false,
 		);
@@ -161,7 +264,7 @@ describe("goal continuation compaction stall regression", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedConversation(harness);
+		await seedConversation(harness);
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
 		harness.session.agent.followUp(wedgedContinuationMessage());
@@ -197,7 +300,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
@@ -236,7 +339,7 @@ describe("goal continuation compaction stall regression", () => {
 		});
 		harnesses.push(harness);
 		await harness.session.bindExtensions({});
-		seedConversation(harness);
+		await seedConversation(harness);
 		if (!ctxRef) throw new Error("extension context was not captured");
 
 		harness.setResponses([fauxAssistantMessage("continuation turn ran")]);
@@ -292,7 +395,7 @@ describe("goal continuation compaction stall regression", () => {
 			usage: createUsage(100),
 		};
 		harness.sessionManager.appendMessage(overflowAssistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("must not reach provider")]);
 
 		await expect(

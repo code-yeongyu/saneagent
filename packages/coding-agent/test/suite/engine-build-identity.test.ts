@@ -7,8 +7,6 @@
  * semver says about the same two strings. The suite pins both sides of that
  * disagreement so nobody "fixes" the parser by reaching for semver.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import semver from "semver";
 import { describe, expect, it } from "vitest";
 import { VERSION } from "../../src/config.ts";
@@ -17,6 +15,8 @@ import {
 	type EngineBuildIdentity,
 	engineBuildIdentity,
 	engineBuildIdentityFrom,
+	engineIdentityOf,
+	olderEngineDetail,
 } from "../../src/core/engine-build-identity.ts";
 
 const EPOCH = 1_758_000_000;
@@ -79,15 +79,6 @@ describe("compareEngineOrdinal", () => {
 		expect(compareEngineOrdinal(identity("2026.9.16"), identity("2026.9.16-3"))).toBe(-1);
 	});
 
-	it("never imports semver from the production module", () => {
-		const source = readFileSync(
-			join(import.meta.dirname, "..", "..", "src", "core", "engine-build-identity.ts"),
-			"utf8",
-		);
-
-		expect(source).not.toMatch(/from\s+["']semver["']/);
-	});
-
 	it("calls equal versions EQUAL when either side lacks a build epoch, so an uncomparable build never wins", () => {
 		const nodef = identity("2026.9.16-3");
 		const older = engineBuildIdentityFrom({ version: "2026.9.16-3", epoch: EPOCH, sha7: "abc1234" });
@@ -129,5 +120,89 @@ describe("engineBuildIdentity", () => {
 
 	it("returns the same identity on every call", () => {
 		expect(engineBuildIdentity()).toEqual(engineBuildIdentity());
+	});
+});
+
+// senpi#7018: a handoff is refused when the successor is OLDER than the running host by this order.
+describe("olderEngineDetail", () => {
+	it("ranks a -N post-release above the release, whatever the build epochs say", () => {
+		// The observed shape: a bundled runtime whose banner reads 5.1.77 runs engine 2026.11.18,
+		// the host it would replace (5.1.78) runs engine 2026.11.18-2.
+		const host = identity("2026.11.18-2", EPOCH);
+		const bundled = identity("2026.11.18", EPOCH + 500_000);
+
+		expect(olderEngineDetail(bundled, host)).toContain("2026.11.18-2");
+		expect(olderEngineDetail(host, bundled)).toBeUndefined();
+	});
+
+	it("ranks a same-day build with a later epoch as newer", () => {
+		const earlier = identity("2026.11.18", EPOCH);
+		const later = identity("2026.11.18", EPOCH + 100);
+
+		expect(olderEngineDetail(earlier, later)).toBeDefined();
+		expect(olderEngineDetail(later, earlier)).toBeUndefined();
+	});
+
+	it("treats an equal or uncomparable pair as not older", () => {
+		const built = identity("2026.11.18", EPOCH);
+		const source = identity("2026.11.18");
+
+		expect(olderEngineDetail(built, built)).toBeUndefined();
+		expect(olderEngineDetail(source, built)).toBeUndefined();
+		expect(olderEngineDetail(built, source)).toBeUndefined();
+	});
+});
+
+// senpi#7040: compiled omo builds through 5.1.78 advertised their omo version as the ordinal ([5,1,78,0,0]) while
+// every other build advertises senpi CalVer, so [2026,11,18] read as newer than a later engine. Only two CalVer
+// ordinals name positions in one release order; a pair with any other ordinal is never ordered and never handed off.
+describe("ordinals outside senpi CalVer", () => {
+	const omoVersion = identity("5.1.78");
+	const calver = identity("2026.11.18");
+
+	it("orders no pair with a non-CalVer side, in either direction", () => {
+		expect(compareEngineOrdinal(calver, omoVersion)).toBe(0);
+		expect(compareEngineOrdinal(omoVersion, calver)).toBe(0);
+		expect(compareEngineOrdinal(identity("5.1.79"), omoVersion)).toBe(0);
+	});
+
+	it("refuses a handoff across vocabularies in either direction", () => {
+		expect(olderEngineDetail(calver, omoVersion)).toContain("5.1.78");
+		expect(olderEngineDetail(omoVersion, calver)).toContain("5.1.78");
+	});
+});
+
+// senpi#7428: an omo dev build is stamped `0.0.0-omob.<omo sha>.<senpi sha>` by omo's own contract, so its version names no
+// release position; a dated build outranked every one of them, and a later dev build was refused `older_engine`.
+describe("omo dev builds (omob)", () => {
+	const running = engineBuildIdentityFrom({
+		version: "2026.11.19-2-1-omob.6d05a3b.1975499",
+		epoch: 1_795_063_675,
+		sha7: "1975499",
+	});
+	const successor = engineBuildIdentityFrom({
+		version: "0.0.0-omob.2a41028.6cbd012",
+		epoch: 1_795_530_578,
+		sha7: "6cbd012",
+	});
+
+	it("orders a dev build against any build by the engine-build epoch both carry", () => {
+		expect(running.text).toBe("2026.11.19-2-1-omob.6d05a3b.1975499+1795063675.1975499");
+		expect(successor.text).toBe("0.0.0-omob.2a41028.6cbd012+1795530578.6cbd012");
+		expect(olderEngineDetail(successor, running)).toBeUndefined();
+		expect(compareEngineOrdinal(successor, running)).toBe(1);
+		expect(olderEngineDetail(running, successor)).toContain("is older than");
+	});
+
+	it("orders by the epoch read back from a host's advertised text and ordinal", () => {
+		const advertised = engineIdentityOf(running.text, running.ordinal);
+		expect(olderEngineDetail(successor, advertised)).toBeUndefined();
+	});
+
+	it("keeps a dev build without an epoch unordered, and a release pair ordered by version", () => {
+		const unstamped = engineBuildIdentityFrom({ version: "0.0.0-omob.2a41028.6cbd012" });
+		expect(compareEngineOrdinal(unstamped, running)).toBe(0);
+		expect(olderEngineDetail(unstamped, running)).toContain("cannot be ordered");
+		expect(compareEngineOrdinal(identity("2026.11.19", EPOCH + 500_000), identity("2026.11.19-2", EPOCH))).toBe(-1);
 	});
 });

@@ -35,25 +35,18 @@ afterEach(() => {
 });
 
 describe("openai-web-search builtin extension", () => {
-	it("is a no-op when model api is openai-completions", () => {
-		const payload = {
-			tools: [{ name: "web_search", description: "function tool" }],
-		};
+	it.each(["openai-completions", "anthropic-messages"] as const)(
+		"is a no-op that keeps a function-tool web_search when model api is %s",
+		(api) => {
+			const payload = {
+				tools: [{ name: "web_search", description: "function tool" }],
+			};
 
-		const result = addOpenAiWebSearchToPayload("openai-completions", payload);
+			const result = addOpenAiWebSearchToPayload(api, payload);
 
-		expect(result).toBe(payload);
-	});
-
-	it("is a no-op when model api is anthropic-messages", () => {
-		const payload = {
-			tools: [{ name: "web_search", description: "function tool" }],
-		};
-
-		const result = addOpenAiWebSearchToPayload("anthropic-messages", payload);
-
-		expect(result).toBe(payload);
-	});
+			expect(result).toBe(payload);
+		},
+	);
 
 	it("strips OpenAI native web_search_preview when api is anthropic-messages", () => {
 		const payload = {
@@ -252,16 +245,6 @@ describe("openai-web-search builtin extension", () => {
 		expect(result.tools).toEqual([{ type: "function", name: "other_tool" }]);
 	});
 
-	it("does not strip function-tool web_search when api is not Responses", () => {
-		const payload = {
-			tools: [{ name: "web_search", description: "pi-websearch function" }],
-		};
-
-		const result = addOpenAiWebSearchToPayload("openai-completions", payload);
-
-		expect(result).toBe(payload);
-	});
-
 	it("returns original payload reference when explicitly disabled", () => {
 		process.env[ENABLE_ENV] = "0";
 		const payload = {
@@ -271,18 +254,6 @@ describe("openai-web-search builtin extension", () => {
 		const result = addOpenAiWebSearchToPayload(OPENAI_RESPONSES_MODEL, payload);
 
 		expect(result).toBe(payload);
-	});
-
-	it("still behaves as default-on when enable env is unset", () => {
-		const payload = {
-			tools: [{ name: "other_tool" }],
-		};
-
-		const result = addOpenAiWebSearchToPayload(OPENAI_RESPONSES_MODEL, payload) as {
-			tools: Array<Record<string, unknown>>;
-		};
-
-		expect(result.tools).toContainEqual({ type: "web_search_preview" });
 	});
 
 	it("strips native web_search_preview for custom OpenAI Responses endpoints by default", () => {

@@ -17,10 +17,10 @@ function withCompat(harness: Harness, modelId: string, supportsConfigurationUpda
 	return flagged;
 }
 
-function configurationUpdateEfforts(harness: Harness): string[] {
-	return harness.sessionManager
-		.getBranch()
-		.flatMap((entry) => (entry.type === "configuration_update" ? [entry.reasoning.effort] : []));
+async function configurationUpdateEfforts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getBranch()).flatMap((entry) =>
+		entry.type === "configuration_update" ? [entry.reasoning.effort] : [],
+	);
 }
 
 async function createOpenAIHarness(options: { compactSummary?: string } = {}): Promise<Harness> {
@@ -63,13 +63,13 @@ describe("configuration_update follows the catalog capability flag (senpi#2094)"
 		harnesses.push(harness);
 		await harness.session.setModel(withCompat(harness, "gpt-6-luna", true));
 		harness.session.setThinkingLevel("low");
-		const effortsBefore = configurationUpdateEfforts(harness);
+		const effortsBefore = await configurationUpdateEfforts(harness);
 		const baseline = harness.agent.state.reasoningBaseline;
 		expect(baseline).toBeDefined();
 
 		harness.session.setThinkingLevel("high");
 
-		expect(configurationUpdateEfforts(harness)).toEqual([...effortsBefore, "high"]);
+		expect(await configurationUpdateEfforts(harness)).toEqual([...effortsBefore, "high"]);
 		expect(harness.agent.state.reasoningBaseline).toBe(baseline);
 		expect(harness.agent.state.messages.at(-1)?.role).toBe("configurationUpdate");
 	});
@@ -82,7 +82,7 @@ describe("configuration_update follows the catalog capability flag (senpi#2094)"
 
 		harness.session.setThinkingLevel("high");
 
-		expect(configurationUpdateEfforts(harness)).toEqual([]);
+		expect(await configurationUpdateEfforts(harness)).toEqual([]);
 		expect(harness.agent.state.reasoningBaseline).toBeUndefined();
 	});
 
@@ -111,12 +111,16 @@ describe("configuration_update follows the catalog capability flag (senpi#2094)"
 
 		await harness.session.compact();
 
-		const branch = harness.sessionManager.getBranch();
+		const branch = await harness.sessionManager.getBranch();
 		const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
 		expect(compactionIndex).toBeGreaterThan(-1);
-		const afterCompaction = branch.slice(compactionIndex + 1);
+		// Session lifecycle records are bookkeeping: a manual compaction is session work, so its end writes the settled
+		// record after it (senpi#4120). Only the configuration entries are this test's subject.
+		const afterCompaction = branch
+			.slice(compactionIndex + 1)
+			.filter((entry) => entry.type !== "custom" || entry.customType !== "session-lifecycle");
 		expect(afterCompaction.map((entry) => entry.type)).toEqual(["configuration_update"]);
-		expect(configurationUpdateEfforts(harness).at(-1)).toBe("high");
+		expect((await configurationUpdateEfforts(harness)).at(-1)).toBe("high");
 	});
 
 	it("does not re-append an effort after compaction for an unflagged model", async () => {
@@ -132,7 +136,7 @@ describe("configuration_update follows the catalog capability flag (senpi#2094)"
 
 		await harness.session.compact();
 
-		const branch = harness.sessionManager.getBranch();
+		const branch = await harness.sessionManager.getBranch();
 		const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
 		expect(compactionIndex).toBeGreaterThan(-1);
 		expect(branch.slice(compactionIndex + 1).some((entry) => entry.type === "configuration_update")).toBe(false);

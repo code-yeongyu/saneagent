@@ -3,14 +3,17 @@ import { fileURLToPath } from "node:url";
 import type { KernelMemoryThresholds } from "../../bridge/memory-protocol.ts";
 import {
 	type BridgeConnectionConfig,
-	decodeBridgeFrame,
 	encodeBridgeFrame,
 	type HostToKernelMessage,
 	isKernelToHostMessage,
 	type KernelToHostMessage,
+	parseBridgeJsonLine,
+	validateBridgeMessage,
 } from "../../bridge/protocol.ts";
-import { applySessionEnvironment, type SessionEnvironment } from "../session-env.ts";
+import { applySessionEnvironment, type InheritedEnvironment, type SessionEnvironment } from "../session-env.ts";
 import type { KernelPreludePlan } from "../shared/kernel-prelude-plan.ts";
+import { type AttestKernelSpawn, attestKernelChild } from "../shared/session-spawn-attestation.ts";
+import { readKernelCpuTime } from "../shared/process-cpu.ts";
 import { type CodemodeRuntimeAssetEnvironment, requireCodemodeRuntimeAsset } from "../shared/runtime-asset.ts";
 import {
 	defaultSpawn,
@@ -18,13 +21,15 @@ import {
 	type KernelChild,
 	type KernelSpawnOptions,
 	type KernelSpawnProcess,
+	type KillProcessGroup,
 	numberOrNull,
 	signalOrNull,
 	splitCommand,
 	sweepProcessGroup,
 	waitForExit,
-	withTimeout,
 } from "./process.ts";
+import { PythonStartup, type PythonStartupStage } from "./startup.ts";
+import type { PythonPermissionHost } from "./permission-host.ts";
 
 export type PythonTransportResult = Extract<KernelToHostMessage, { type: "result" }>;
 
@@ -33,9 +38,13 @@ export interface PythonTransportRunInput {
 	readonly code: string;
 	readonly timeoutMs?: number;
 	readonly preludePlan?: KernelPreludePlan;
+	readonly envRoot?: () => string;
+	readonly sourceFile?: string;
+	readonly bridgeCellToken?: string;
 }
 
 export interface PythonTransportOptions {
+	readonly permission?: PythonPermissionHost;
 	readonly interpreterPath: string;
 	readonly sessionId: string;
 	readonly cwd: string;
@@ -43,18 +52,36 @@ export interface PythonTransportOptions {
 	readonly env?: NodeJS.ProcessEnv;
 	/** Per-session PI_* values merged into the interpreter environment at spawn. */
 	readonly sessionEnv?: SessionEnvironment;
+	/** Attests the interpreter process to the session it runs for (senpi#6972). */
+	readonly attestSpawn?: AttestKernelSpawn;
+	/** The host environment kernel children inherit, without the RPC host's supervisor hand-off (senpi#5635); defaults to process.env. */
+	readonly inheritedEnv?: InheritedEnvironment;
+	/** The kill guard (senpi#5349): the host's protected pids; absent = the guard is off for this kernel. */
+	readonly killGuard?: { readonly protectedPids: readonly number[] };
 	readonly startupTimeoutMs: number;
+	readonly startupCeilingMs: number;
+	readonly readCpuTime?: (pid: number | undefined) => bigint | undefined;
+	readonly killProcessGroup?: KillProcessGroup;
+	readonly onStartupProgress?: (stage: PythonStartupStage) => void;
 	readonly memory?: KernelMemoryThresholds;
+	/** Kernel-tool descriptors carry this; a restarted interpreter gets a new one, so old descriptors go stale. */
+	readonly kernelGeneration?: number;
 	readonly onMessage?: (message: KernelToHostMessage) => void;
 	readonly spawnProcess?: KernelSpawnProcess;
 	readonly isOwned: () => boolean;
 	readonly onRetirementFailure: (transport: PythonKernelTransport, error: Error) => void;
 	readonly onResult: (transport: PythonKernelTransport, result: PythonTransportResult) => void;
 	readonly onError: (transport: PythonKernelTransport, error: Error) => void;
-	readonly onExit: (transport: PythonKernelTransport, error: Error) => void;
+	readonly onExit: (
+		transport: PythonKernelTransport,
+		error: Error,
+		exit: { readonly code: number | null; readonly signal: string | null },
+	) => void;
 }
 
 const hardKillWaitMs = 500;
+/** How long a broken control pipe waits for the interpreter's exit, which carries the real cause of the death. */
+const pipeErrorExitWaitMs = 1_000;
 
 export interface PythonPreludePathOptions extends CodemodeRuntimeAssetEnvironment {
 	readonly localPath?: string;
@@ -73,15 +100,33 @@ export class PythonKernelTransport {
 	readonly #child: KernelChild;
 	#stdoutBuffer = "";
 	#stderrTail = "";
-	#settleReady: ((error?: Error) => void) | null = null;
+	#startup: PythonStartup | null = null;
 	#detachChildListeners: (() => void) | null = null;
 	#active = true;
 	#exited = false;
 	#retirement: Promise<void> | null = null;
+	#gone: Promise<void> | null = null;
+	#isGone = false;
+	#pipeErrorTimer: NodeJS.Timeout | null = null;
 
 	private constructor(options: PythonTransportOptions, child: KernelChild) {
 		this.#options = options;
 		this.#child = child;
+	}
+
+	/**
+	 * A retirement that timed out is confirmed only by this: the process really exited after all. The
+	 * watch is attached on demand, so a transport nobody asks this of leaves no listener on its child.
+	 */
+	whenGone(): Promise<void> {
+		if (this.#exited || this.#isGone) return Promise.resolve();
+		this.#gone ??= new Promise<void>((resolve) => {
+			this.#child.once("exit", () => {
+				this.#isGone = true;
+				resolve();
+			});
+		});
+		return this.#gone;
 	}
 
 	static async start(options: PythonTransportOptions): Promise<PythonKernelTransport> {
@@ -92,13 +137,17 @@ export class PythonKernelTransport {
 			args: [...invocation.args, "-u", scriptPath],
 			cwd: options.cwd,
 			env: {
-				...applySessionEnvironment(process.env, options.sessionEnv),
+				...applySessionEnvironment(options.inheritedEnv?.() ?? process.env, options.sessionEnv),
 				...options.env,
 				PYTHONUNBUFFERED: "1",
 				PYTHONIOENCODING: "utf-8",
+				// Present only while the guard is on: it switches the kernel's guard on and feeds its os.kill prefilter.
+				SENPI_KILL_GUARD_PROTECTED:
+					options.killGuard === undefined ? undefined : options.killGuard.protectedPids.join(","),
 			},
 		};
 		const child = (options.spawnProcess ?? defaultSpawn)(spawnOptions);
+		attestKernelChild(options.attestSpawn, child);
 		const transport = new PythonKernelTransport(options, child);
 		try {
 			await transport.#initialize();
@@ -118,12 +167,26 @@ export class PythonKernelTransport {
 		return transport;
 	}
 
+	/** Kernel-tool frames for the runner's control reader (served even while a cell runs). */
+	post(message: HostToKernelMessage): void {
+		if (this.#active && !this.#exited) this.#write(message);
+	}
+
 	run(input: PythonTransportRunInput): void {
 		const preludes = input.preludePlan && {
 			install: input.preludePlan.install.map(({ exports, python }) => ({ exports: [...exports], python })),
 			remove: [...input.preludePlan.remove],
 		};
-		this.#write({ type: "run", cellId: input.cellId, code: input.code, timeoutMs: input.timeoutMs, preludes });
+		this.#write({
+			type: "run",
+			cellId: input.cellId,
+			code: input.code,
+			timeoutMs: input.timeoutMs,
+			preludes,
+			...(input.envRoot === undefined ? {} : { envRoot: input.envRoot() }),
+			...(input.sourceFile === undefined ? {} : { sourceFile: input.sourceFile }),
+			...(input.bridgeCellToken === undefined ? {} : { bridgeCellToken: input.bridgeCellToken }),
+		});
 	}
 
 	interrupt(reason: string): void {
@@ -133,18 +196,20 @@ export class PythonKernelTransport {
 			const message = error instanceof Error ? error.message : String(error);
 			this.#stderrTail = `${this.#stderrTail}Python interrupt frame write failed: ${message}\n`.slice(-4_000);
 		}
+		// Only a started kernel reaches here; the guard keeps that invariant local (senpi#3706).
+		if (this.#child.pid === undefined) return;
 		if (process.platform === "win32") this.#child.kill();
 		else this.#child.kill("SIGINT");
 	}
 
 	async close(): Promise<void> {
-		if (this.#exited) return;
+		if (this.#exited || this.#isGone) return;
 		if (this.#retirement) {
 			await this.#retirement;
 			return;
 		}
 		if (!this.#active) {
-			await hardKill(this.#child, hardKillWaitMs);
+			await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
 			return;
 		}
 		this.#active = false;
@@ -156,15 +221,15 @@ export class PythonKernelTransport {
 		}
 		// hardKill kills the whole group; a graceful leader exit does not, so sweep it
 		// to retire any subprocess the cell left running in the kernel's process group.
-		if (await exited) sweepProcessGroup(this.#child);
-		else await hardKill(this.#child, hardKillWaitMs);
+		if (await exited) sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+		else await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
 	}
 
 	retire(): Promise<void> {
-		if (this.#exited) return Promise.resolve();
+		if (this.#exited || this.#isGone) return Promise.resolve();
 		if (this.#retirement) return this.#retirement;
 		this.#active = false;
-		const retirement = hardKill(this.#child, hardKillWaitMs).finally(() => {
+		const retirement = hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup).finally(() => {
 			this.#detachListeners();
 			if (this.#retirement === retirement) this.#retirement = null;
 		});
@@ -173,9 +238,17 @@ export class PythonKernelTransport {
 	}
 
 	async #initialize(): Promise<void> {
-		const ready = new Promise<void>((resolve, reject) => {
-			this.#settleReady = (error) => (error ? reject(error) : resolve());
+		const pid = this.#child.pid;
+		const startup = new PythonStartup({
+			noProgressMs: this.#options.startupTimeoutMs,
+			ceilingMs: this.#options.startupCeilingMs,
+			failureDetail: () => this.#stderrTail,
+			readCpuTime: () => {
+				if (this.#options.readCpuTime) return this.#options.readCpuTime(pid);
+				return pid === undefined ? undefined : readKernelCpuTime(pid);
+			},
 		});
+		this.#startup = startup;
 		const onStdout = (chunk: unknown) => this.#onStdout(String(chunk));
 		const onStderr = (chunk: unknown) => this.#onStderr(String(chunk));
 		const onError = (error: unknown) => this.#onError(error instanceof Error ? error : new Error(String(error)));
@@ -190,13 +263,30 @@ export class PythonKernelTransport {
 		this.#child.stderr.on("data", onStderr);
 		this.#child.on("error", onError);
 		this.#child.on("exit", onExit);
-		const { sessionId, connection, memory } = this.#options;
-		this.#write({ type: "init", sessionId, connection, ...(memory === undefined ? {} : { memory }) });
-		await withTimeout(ready, this.#options.startupTimeoutMs, "Python kernel did not become ready");
+		// senpi#3016: a frame written while the interpreter is dying fails on the stdin stream (EPIPE), not on the child.
+		// The listener is never detached, so a late write failure is never unhandled. senpi#3612: that failure can be
+		// processed before the child's exit; the exit then reports the death, with its signal.
+		this.#child.stdin.on("error", (error: unknown) =>
+			this.#onPipeError(error instanceof Error ? error : new Error(String(error))),
+		);
+		const { sessionId, connection, memory, kernelGeneration } = this.#options;
+		this.#write(
+			Object.assign(
+				{
+					type: "init",
+					sessionId,
+					connection,
+					...(memory === undefined ? {} : { memory }),
+					...(kernelGeneration === undefined ? {} : { kernelGeneration }),
+				} as const,
+				this.#options.permission ? { permission: this.#options.permission.bootstrap() } : {},
+			),
+		);
+		await startup.ready;
 	}
 
 	#write(message: HostToKernelMessage): void {
-		this.#child.stdin.write(encodeBridgeFrame(message));
+		this.#child.stdin.write(encodeBridgeFrame(this.#options.permission?.frame(message) ?? message));
 	}
 
 	#onStdout(chunk: string): void {
@@ -213,18 +303,35 @@ export class PythonKernelTransport {
 
 	#onStderr(chunk: string): void {
 		if (!this.#active) return;
+		this.#startup?.activity();
 		this.#stderrTail = `${this.#stderrTail}${chunk}`.slice(-4_000);
 		this.#options.onMessage?.({ type: "text", stream: "stderr", data: chunk });
 	}
 
 	#handleLine(line: string): void {
-		const decoded = decodeBridgeFrame(line);
+		const parsed = parseBridgeJsonLine(line);
+		if (!parsed.ok) {
+			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${parsed.error.message}\n` });
+			return;
+		}
+		const decoded = validateBridgeMessage(parsed.value);
 		if (!decoded.ok) {
 			this.#options.onMessage?.({ type: "text", stream: "stderr", data: `${decoded.error.message}\n` });
+			const invalidResult = invalidResultFrame(parsed.value, decoded.error.message);
+			if (invalidResult !== undefined) {
+				this.#options.onResult(this, invalidResult);
+				this.#options.onMessage?.(invalidResult);
+			}
 			return;
 		}
 		if (!isKernelToHostMessage(decoded.message)) return;
 		const message = decoded.message;
+		if (message.type === "status" && message.event.op === "kernel-startup") {
+			const stage = this.#startup?.progress(message);
+			if (stage !== undefined) this.#options.onStartupProgress?.(stage);
+			return;
+		}
+		if (message.type === "text") this.#startup?.activity();
 		if (message.type === "ready") this.#settleStartup();
 		else if (message.type === "init-failed") this.#settleStartup(new Error(message.error.message));
 		else if (message.type === "result") this.#options.onResult(this, message);
@@ -234,18 +341,36 @@ export class PythonKernelTransport {
 	#onExit(code: number | null, signal: string | null): void {
 		if (this.#exited) return;
 		this.#exited = true;
+		this.#clearPipeErrorTimer();
 		const active = this.#active;
 		this.#active = false;
 		const error = new Error(this.#stderrTail.trim() || `Python kernel exited (${code ?? signal ?? "unknown"})`);
 		this.#detachListeners();
 		if (!active) return;
-		if (!this.#settleStartup(error)) this.#options.onExit(this, error);
+		if (!this.#settleStartup(error)) this.#options.onExit(this, error, { code, signal });
 	}
 
 	#onError(error: Error): void {
 		if (this.#exited || !this.#active) return;
+		this.#clearPipeErrorTimer();
 		this.#active = false;
 		if (!this.#settleStartup(error)) this.#options.onError(this, error);
+	}
+
+	/** A broken control pipe means the interpreter is gone or going: its exit, not this error, reports the death. */
+	#onPipeError(error: Error): void {
+		if (this.#exited || !this.#active || this.#pipeErrorTimer !== null) return;
+		this.#pipeErrorTimer = setTimeout(() => {
+			this.#pipeErrorTimer = null;
+			this.#onError(error);
+		}, pipeErrorExitWaitMs);
+		this.#pipeErrorTimer.unref?.();
+	}
+
+	#clearPipeErrorTimer(): void {
+		if (this.#pipeErrorTimer === null) return;
+		clearTimeout(this.#pipeErrorTimer);
+		this.#pipeErrorTimer = null;
 	}
 
 	#detachListeners(): void {
@@ -258,12 +383,22 @@ export class PythonKernelTransport {
 	}
 
 	#settleStartup(error?: Error): boolean {
-		const settle = this.#settleReady;
-		if (!settle) return false;
-		this.#settleReady = null;
-		settle(error);
-		return true;
+		return this.#startup?.settle(error) ?? false;
 	}
+}
+
+function invalidResultFrame(raw: unknown, detail: string): PythonTransportResult | undefined {
+	if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+	if (Reflect.get(raw, "type") !== "result") return undefined;
+	const cellId = Reflect.get(raw, "cellId");
+	if (typeof cellId !== "string" || cellId.length === 0) return undefined;
+	return {
+		type: "result",
+		cellId,
+		ok: false,
+		error: { name: "BridgeProtocolError", code: "invalid_bridge_frame", message: detail },
+		durationMs: 0,
+	};
 }
 
 export function failedPythonResult(cellId: string, message: string, stack?: string): PythonTransportResult {

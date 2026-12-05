@@ -13,12 +13,12 @@ import { describeAskNowNext, getLatestTodoStateFromBranchEntries } from "../todo
 import { didAgentEndCleanly } from "./continuation.ts";
 import { lastAssistantMessage } from "./last-assistant-message.ts";
 import { openTodoTaskContents } from "./todo-gate.ts";
-import type { Goal } from "./types.ts";
+import { type Goal, goalDisplayStatus } from "./types.ts";
 
 export const TODO_OWED_CUSTOM_TYPE = "senpi.todo-owed";
 export const TODO_OWED_REMINDER_EVENT = "todo_owed_reminder";
 export const TODO_OWED_CHAIN_LIMIT = 2;
-export const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
+const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
 
 /** One-shot, non-interactive runs; the same set `terminal/notify.ts` never wakes. */
 const NON_INTERACTIVE_MODES: ReadonlySet<ExtensionMode> = new Set(["print", "json"]);
@@ -32,14 +32,15 @@ export type TodoOwedSuppression =
 	| "non-interactive"
 	| "not-clean"
 	| "length"
-	| "pending-messages"
-	| "active-goal"
-	| "continuation-pending"
 	| "no-open-tasks"
-	| "wake-source"
+	| "waiting"
+	| "goal-stopped"
 	| "ask-user-call"
 	| "question"
 	| "cap";
+
+/** What the backstop did at a turn end: delivered a nudge, hit the chain cap, or stood down for a reason. */
+export type TodoOwedOutcome = "delivered" | "capped" | TodoOwedSuppression;
 
 export type TodoOwedReminderEvent = {
 	sessionId: string;
@@ -47,7 +48,8 @@ export type TodoOwedReminderEvent = {
 	openTasks: number;
 	now: string;
 	next: string;
-	reason: "delivered" | "capped";
+	reason: "delivered" | "capped" | "waiting";
+	sources?: readonly string[];
 };
 
 export type TodoOwedInput = {
@@ -56,13 +58,33 @@ export type TodoOwedInput = {
 	readonly goal: Goal | null;
 	readonly continuationPending: boolean;
 	readonly hasActiveWakeSources: boolean;
+	readonly wakeSourceNames?: readonly string[];
 };
+
+export function collectOnDutySources(input: TodoOwedInput): string[] {
+	const sources: string[] = [];
+	if (input.hasActiveWakeSources) sources.push(...(input.wakeSourceNames ?? ["wake-source"]));
+	// A goal whose continuation stopped will not wake on its own; it is not waiting on anything.
+	if (input.goal && goalDisplayStatus(input.goal) === "active") sources.push("active-goal");
+	if (input.continuationPending) sources.push("continuation-pending");
+	if (input.ctx.hasPendingMessages()) sources.push("pending-messages");
+	return [...new Set(sources)];
+}
 
 export function buildTodoOwedReminder(anchors: { ask: string; now: string; next: string }, final: boolean): string {
 	const prefix = final ? TODO_OWED_SECOND_PREFIX : "";
 	return `<system-reminder>
 ${prefix}The turn ended with open todo work and no question to the user. Ask: ${anchors.ask}. Now: ${anchors.now}. Next: ${anchors.next}. Either continue the next open task now with real tool calls, or mark it done/dropped via the todo tool and tell the user in one sentence why you stopped. Do not restate the plan.
 </system-reminder>`;
+}
+
+/**
+ * The one notice left after the automatic continuations ran out (#10026): what is unfinished, why
+ * the agent stopped (it kept ending turns with work open), and the action that resumes it.
+ */
+export function buildTodoOwedStopNotice(openTasks: number, now: string, continuations: number): string {
+	const tasks = openTasks === 1 ? "1 open todo task" : `${openTasks} open todo tasks`;
+	return `Agent stopped with ${tasks} (Now: ${now}): ${continuations} automatic continuations in a row ended without closing a task. Reply to resume it, or close the work with /todo done or /todo drop.`;
 }
 
 /** True when the last non-empty paragraph of the text ends any sentence with `?`. */
@@ -83,7 +105,7 @@ function assistantText(message: Extract<AgentMessage, { role: "assistant" }> | u
 		.join("\n");
 }
 
-function calledAskUser(messages: readonly AgentMessage[]): boolean {
+export function calledAskUser(messages: readonly AgentMessage[]): boolean {
 	return messages.some(
 		(message) =>
 			message.role === "assistant" &&
@@ -102,8 +124,10 @@ function readTurnEndBackstopSetting(ctx: ExtensionContext): boolean {
  * clause holds except the per-chain cap. Child sessions are untagged today (their header
  * carries no `parentSession`), so they pass the main-session clause and are treated as main.
  */
-export function firstTodoOwedSuppression(input: TodoOwedInput): Exclude<TodoOwedSuppression, "cap"> | undefined {
-	const { ctx, event, goal } = input;
+export async function firstTodoOwedSuppression(
+	input: TodoOwedInput,
+): Promise<Exclude<TodoOwedSuppression, "cap"> | undefined> {
+	const { ctx, event } = input;
 	// Optional call: session managers that predate `getHeader` (and the goal test
 	// harness fakes) expose no parent tag, which reads as "main session" - the same
 	// treatment untagged child sessions get today.
@@ -111,11 +135,11 @@ export function firstTodoOwedSuppression(input: TodoOwedInput): Exclude<TodoOwed
 	if (NON_INTERACTIVE_MODES.has(ctx.mode)) return "non-interactive";
 	if (event.aborted === true || !didAgentEndCleanly(event.messages)) return "not-clean";
 	if (lastAssistantMessage(event.messages)?.stopReason === "length") return "length";
-	if (ctx.hasPendingMessages()) return "pending-messages";
-	if (goal?.status === "active") return "active-goal";
-	if (input.continuationPending) return "continuation-pending";
-	if (openTodoTaskContents(ctx.sessionManager.getBranch()).length === 0) return "no-open-tasks";
-	if (input.hasActiveWakeSources) return "wake-source";
+	if (openTodoTaskContents(await ctx.sessionManager.getBranch()).length === 0) return "no-open-tasks";
+	if (collectOnDutySources(input).length > 0) return "waiting";
+	// A stopped goal already shows its own stop notice and resume action; a todo nudge or a
+	// "waiting" footer on top of it would contradict that notice.
+	if (input.goal?.status === "active" && input.goal.continuationStoppedAt !== undefined) return "goal-stopped";
 	if (calledAskUser(event.messages)) return "ask-user-call";
 	if (endsWithQuestion(assistantText(lastAssistantMessage(event.messages)))) return "question";
 	if (!readTurnEndBackstopSetting(ctx)) return "disabled";
@@ -131,6 +155,10 @@ export class TodoOwedBackstop {
 	readonly #pi: ExtensionAPI;
 	#remindersThisChain = 0;
 	#notifiedThisChain = false;
+	// The open tasks when the last nudge was sent. A turn that closed one of them made progress, so
+	// the cap counts only consecutive continuations that closed nothing (#10026). Adding tasks is not
+	// progress: an agent that only appends work still reaches the cap.
+	#openTasksAtLastNudge: ReadonlySet<string> | undefined;
 	#logger: SessionLogger | undefined;
 
 	constructor(pi: ExtensionAPI) {
@@ -140,29 +168,47 @@ export class TodoOwedBackstop {
 	resetChain(): void {
 		this.#remindersThisChain = 0;
 		this.#notifiedThisChain = false;
+		this.#openTasksAtLastNudge = undefined;
 	}
 
-	afterAgentEnd(input: TodoOwedInput): void {
-		const suppression = firstTodoOwedSuppression(input);
+	async afterAgentEnd(input: TodoOwedInput): Promise<TodoOwedOutcome> {
+		const suppression = await firstTodoOwedSuppression(input);
 		if (suppression !== undefined) {
-			this.#logSuppression(input.ctx, suppression);
-			return;
+			const sources = suppression === "waiting" ? collectOnDutySources(input) : undefined;
+			this.#logSuppression(input.ctx, suppression, sources);
+			if (sources !== undefined) {
+				const { ctx } = input;
+				const branch = await ctx.sessionManager.getBranch();
+				const anchors = describeAskNowNext(getLatestTodoStateFromBranchEntries(branch));
+				ctx.ui.setStatus("todo-waiting", `waiting: ${sources.join(", ")}`);
+				this.#emit({
+					sessionId: ctx.sessionManager.getSessionId(),
+					chainCount: this.#remindersThisChain,
+					openTasks: openTodoTaskContents(branch).length,
+					now: anchors.now,
+					next: anchors.next,
+					reason: "waiting",
+					sources,
+				});
+			}
+			return suppression;
 		}
 		const { ctx } = input;
-		const branch = ctx.sessionManager.getBranch();
-		const openTasks = openTodoTaskContents(branch).length;
+		const branch = await ctx.sessionManager.getBranch();
+		const openTaskContents = openTodoTaskContents(branch);
+		const openTasks = openTaskContents.length;
+		const stillOpen = new Set(openTaskContents);
+		const previous = this.#openTasksAtLastNudge;
+		if (previous !== undefined && [...previous].some((task) => !stillOpen.has(task))) this.resetChain();
 		const anchors = describeAskNowNext(getLatestTodoStateFromBranchEntries(branch));
 		const sessionId = ctx.sessionManager.getSessionId();
 		if (this.#remindersThisChain >= TODO_OWED_CHAIN_LIMIT) {
 			if (this.#notifiedThisChain) {
 				this.#logSuppression(ctx, "cap");
-				return;
+				return "cap";
 			}
 			this.#notifiedThisChain = true;
-			ctx.ui.notify(
-				`Agent stopped with ${openTasks} open todo tasks (Now: ${anchors.now}). Send a message to continue.`,
-				"warning",
-			);
+			ctx.ui.notify(buildTodoOwedStopNotice(openTasks, anchors.now, this.#remindersThisChain), "warning");
 			this.#emit({
 				sessionId,
 				chainCount: this.#remindersThisChain,
@@ -171,9 +217,10 @@ export class TodoOwedBackstop {
 				next: anchors.next,
 				reason: "capped",
 			});
-			return;
+			return "capped";
 		}
 		this.#remindersThisChain += 1;
+		this.#openTasksAtLastNudge = stillOpen;
 		const content = buildTodoOwedReminder(anchors, this.#remindersThisChain === TODO_OWED_CHAIN_LIMIT);
 		this.#pi.sendMessage(
 			{ customType: TODO_OWED_CUSTOM_TYPE, content, display: false },
@@ -187,14 +234,18 @@ export class TodoOwedBackstop {
 			next: anchors.next,
 			reason: "delivered",
 		});
+		return "delivered";
 	}
 
 	#emit(event: TodoOwedReminderEvent): void {
 		this.#pi.events.emit(TODO_OWED_REMINDER_EVENT, event);
 	}
 
-	#logSuppression(ctx: ExtensionContext, reason: TodoOwedSuppression): void {
+	#logSuppression(ctx: ExtensionContext, reason: TodoOwedSuppression, sources?: readonly string[]): void {
 		this.#logger ??= createSessionLogger(ctx.agentDir);
-		this.#logger.debug("todo_owed_backstop_suppressed", { reason });
+		this.#logger.debug("todo_owed_backstop_suppressed", {
+			reason,
+			...(sources === undefined ? {} : { source: sources.join(", ") }),
+		});
 	}
 }

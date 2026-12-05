@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { applyAccountOrder, isSlotBlocked } from "@earendil-works/pi-ai/auth/pool/select";
 
 export const DEFAULT_CURSOR_AFFINITY_KEY = "cursor-cli-oauth-default";
 
@@ -12,6 +13,8 @@ export type CursorAffinityOptions = {
 	affinityKey?: string;
 	sessionId?: string;
 	pinnedAccount?: string;
+	/** The user's account order (senpi#3591): tried after the pin, before HRW. */
+	accountOrder?: readonly string[];
 	now?: number;
 };
 
@@ -29,7 +32,7 @@ export class AllCursorAccountsBlockedError extends Error {
 	}
 }
 
-export function getAffinityKey(options: Pick<CursorAffinityOptions, "affinityKey" | "sessionId">): string {
+function getAffinityKey(options: Pick<CursorAffinityOptions, "affinityKey" | "sessionId">): string {
 	return options.affinityKey ?? options.sessionId ?? DEFAULT_CURSOR_AFFINITY_KEY;
 }
 
@@ -43,10 +46,6 @@ export function rendezvousOrder<T extends CursorAffinityAccountSlot>(key: string
 		.map((account) => ({ account, score: score(key, account.name) }))
 		.sort((left, right) => (right.score > left.score ? 1 : right.score < left.score ? -1 : 0))
 		.map(({ account }) => account);
-}
-
-function isBlocked(account: CursorAffinityAccountSlot, now: number): boolean {
-	return account.blockReason === "auth_error" || (account.blockedUntil !== undefined && account.blockedUntil > now);
 }
 
 /** Clears elapsed temporary blocks while retaining auth failures until the account logs in again. */
@@ -69,8 +68,10 @@ function selectUnblocked<T extends CursorAffinityAccountSlot>(
 		options.pinnedAccount === undefined
 			? undefined
 			: accounts.find((account) => account.name === options.pinnedAccount);
-	if (pinned && !isBlocked(pinned, now)) return pinned;
-	return rendezvousOrder(getAffinityKey(options), accounts).find((account) => !isBlocked(account, now));
+	if (pinned && !isSlotBlocked(pinned, now)) return pinned;
+	return applyAccountOrder(options.accountOrder, rendezvousOrder(getAffinityKey(options), accounts)).find(
+		(account) => !isSlotBlocked(account, now),
+	);
 }
 
 function soonestUnblockAt(accounts: readonly CursorAffinityAccountSlot[], now: number): number | undefined {

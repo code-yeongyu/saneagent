@@ -1,3 +1,184 @@
+## 2026-12-01 - Branch summaries never replay a policy-refused turn (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/branch-summarization.ts`: `prepareBranchEntries` skips every message of a turn a policy refusal ended (`refusedTurnIndexes`).
+
+### Why
+
+- A summary carrying the refused input makes later requests refused again (senpi#7989). Compaction reads the session projection, which already leaves those turns out; branch summaries read raw entries.
+
+### Why an extension could not handle it
+
+- Branch summarization is core compaction mechanics.
+
+### Expected merge conflict zones
+
+- LOW: `prepareBranchEntries` second pass.
+
+## 2026-11-29 - Branch summary collection reads the session asynchronously (senpi#3968)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/branch-summarization.ts`: `collectEntriesForBranchSummary` is async and awaits `getBranch` / `getEntry`, whose results now come with bodies read back from the session file.
+
+### Why
+
+- senpi#3968: session body reads became asynchronous so an opened session holds no entry body.
+
+### Why an extension could not handle it
+
+- The collector reads the session through the core `SessionManager` API whose contract changed.
+
+### Expected merge conflict zones
+
+- LOW: `collectEntriesForBranchSummary`'s signature and its two path reads.
+
+## 2026-10-31 - Weight CJK text in compaction cut-point budgets (senpi#5203, fixes #4617)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: the cut-point keep-budget estimate weights CJK runs instead of counting chars/4, so `keepRecentTokens` keeps about the configured tokens for CJK-heavy sessions.
+
+### Why
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: with chars/4, CJK sessions kept ~3x the configured tokens (#4617).
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: the cut point is chosen inside the compaction core; no extension hook sees the budget accumulation.
+
+### Expected merge conflict zones
+
+- LOW: the token-estimate helpers and the cut-point loop in `compaction.ts`.
+
+## 2026-10-30 - Check compaction values without redundant assertions (senpi#4973)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/utils.ts`: use the existing tool-argument record type for file-operation tracking and conversation serialization.
+- `packages/coding-agent/src/core/compaction/compaction-execution.ts`: check summary details with `satisfies CompactionDetails`.
+
+### Why
+
+- These values already have the required shape. The compiler now checks them without redundant assertions, and the emitted JavaScript is unchanged.
+
+### Why an extension could not handle it
+
+- Extensions cannot change the compile-time checks inside compaction's built-in implementation.
+
+### Expected merge conflict zones
+
+- LOW: the file-operation argument, tool-call serialization alias, and returned summary details.
+
+## 2026-10-22 - Preserve message cut classification across bookkeeping (senpi#3864)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: classifies a projected cut's turn boundary before backing its retained entry index over invisible metadata. Forced recovery advances to the second message cut rather than incrementing the raw entry index.
+
+### Why
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: invisible custom entries (extension notes, and the session-lifecycle records senpi#3864 adds) before a retained user message made the backed-up entry look like a split of the previous turn, retaining the previous assistant and preventing compaction progress. Leading metadata also made the raw-index recovery step choose the first message cut again. The metadata stays retained, but it does not define the message boundary.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: cut classification is core preparation shared by manual, overflow, and retry compaction.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `findProjectedCutPoint` metadata backup and split-turn classification.
+
+## 2026-10-21 - Compaction reads request context instead of query billing (omo#10792)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `calculateContextTokens` prefers the latest request's input-plus-output measurement. An explicit unknown measurement returns zero so transcript estimation supplies context; absent retains the legacy usage contract.
+
+### Why
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: the SDK bills overlapping internal requests cumulatively. Treating the sum as occupied context doubled percentages and triggered false compaction thresholds.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: core mechanics supply the common calculation to session display, RPC, admission, and extension policy; changing only one extension would leave other consumers wrong.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/core/compaction/compaction.ts`, `calculateContextTokens`. Keep the additive request snapshot preference ahead of upstream's legacy fallback.
+
+## 2026-10-11 - Preserve cache-friendly summary hook identity (senpi#3125 delta)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: cache-retaining summaries pass the caller's `onPayload` through unchanged. Only standalone, non-cache-retaining summaries use server-search exclusion.
+
+### Why
+
+- Source-context summaries reuse the main turn's warm prefix, including its tools and include fields; replacing the payload hook breaks that contract.
+
+### Why an extension could not handle it
+
+- Core constructs the summary request options before extension payload hooks run.
+
+### Expected merge conflict zones
+
+- The isolated summarization options and cache retention policy.
+
+## 2026-10-11 - Exclude server search from summaries (senpi#3122 review)
+
+### What changed
+
+- `compaction.ts`: `completeSummarization` wraps the caller's payload hook with request-local server-search exclusion, covering ordinary and branch summaries without changing the next user turn.
+
+### Why
+
+- A summary does not need injected search and has no search-fallback continuation.
+
+### Why an extension could not handle it
+
+- Shared summary options are constructed in core before provider hooks run.
+
+### Expected merge conflict zones
+
+- The isolated summarization options.
+
+## 2026-10-07 - Per-message token estimates cached behind their JSON text (senpi#2525)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `estimateTokens` memoizes per message object in a WeakMap, keyed by a key derived from the message's JSON text (`packages/coding-agent/src/core/compaction/estimate-cache-key.ts`): under Bun its length plus a 128-bit digest, so an entry holds no second copy of the text; elsewhere the exact text. Any in-place change (strings of any length, numbers, booleans, shape, the resident store's token/text swaps) misses the cache and re-estimates; building the key costs less than the estimate it guards (about 4 ms vs 6-8 ms for the previous structural fingerprint on 10k messages). A message marked transient (`markTransientMessage`, a non-enumerable symbol flag: the runner's per-turn clone when a `context` handler is undeclared, and admission's sizing probes) is estimated directly, with no key and no cache entry: a fresh clone never repeats, so caching it only added cost.
+
+### Why
+
+senpi#2525: the per-turn context pipeline re-estimated every message every turn; on the issue's 10k-message transcript the estimators were about 55% of run-loop time. The estimates are pure functions of message content, so a validated cache makes the per-turn cost proportional to what changed.
+
+### Why an extension could not handle it
+
+The estimator is core mechanics shared by the extension pipeline, admission checks, and summarization sizing; memoizing it inside one extension would leave the other callers uncached.
+
+### Expected merge conflict zones
+
+- `compaction.ts`: the `estimateTokens` definition.
+
+## 2026-10-01 - A failed assistant weighs nothing in the keep budget (senpi#2480)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `findCutPoint` and `findProjectedCutPoint` weigh only the messages `keepBudgetWeighted` keeps: `dropFailedAssistantTurns` over the walked range (error/aborted assistants and the tool results only they declared). Those weigh zero; they stay valid cut points. A truncated (`length`) response keeps its weight: it is real content, and the truncated-response retry depends on where it cuts.
+
+### Why
+
+- A failed assistant is never sent to the provider. The second overflow-recovery rung in `agent-session.ts` compacts with `keepRecentTokens: 0`, and walking that budget back from the newest entry stopped on the rejected attempts that followed the overflowing turn, so the kept tail held only the failure and the retry had no turn to answer. Weighing them zero lands the cut on the turn being answered.
+
+### Why an extension could not handle it
+
+- The cut-point walk is core preparation inside `prepareCompaction()`; extensions receive the finished preparation in `session_before_compact` and cannot move where the kept tail starts.
+
+### Expected merge conflict zones
+
+- LOW: the token sum inside the backward walk of `findCutPoint()` and `findProjectedCutPoint()`; keep `keepBudgetTokens` as the weight function if upstream reshapes the loop.
+
 ## 2026-09-30 - Sync with upstream v0.99.1 (6a4af07d6): compaction
 
 ### What changed
@@ -697,3 +878,40 @@ If upstream changes branch summary preparation or adds new branch summary data s
 ### Expected merge conflict zones
 
 - MEDIUM: `generateBranchSummary` option plumbing and the `streamSimple`/`streamFn` call.
+
+## 2026-10-23 - Bound the core summarizer input to the model window (senpi#4032)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `generateSummaryWithUsage`, on the standalone (non cache-friendly) path, bounds the serialized history with the builtin compaction's rule when the request would not fit the window: `boundSummarizationInput` (0.6 of the window, oldest messages first; the newest message is kept if bounding would leave nothing), and on a provider context overflow it retries with `shrinkSummarizationInputForOverflowRetry` under `allowOverflowRetry`, throwing `SummarizationOverflowExhaustedError` when exhausted. A request that already fits is sent unchanged. When bounding or the shrink-retry drops the oldest history, the summarized conversation opens with `<omitted-history messages="N" />`, so the summary records the gap rather than losing it silently; the fit check counts the summarization system prompt and the request wrappers too.
+
+### Why
+
+- The core summarizer summarized every message it compacts in one unbounded request. After an overflow, or for a required pre-prompt compaction, that history is close to the window by construction, so the summary request overflowed the same window and the compaction (and with it overflow recovery) could never succeed.
+
+### Why an extension could not handle it
+
+- The summary request is built and sent inside core `generateSummaryWithUsage`; `session_before_compact` can replace the whole compaction but cannot bound core's own request.
+
+### Expected merge conflict zones
+
+- MEDIUM: `generateSummaryWithUsage` around the prompt build and `completeSummarization` call (now a bounded retry loop), and the `overflow-retry.ts` import.
+
+## 2026-10-23 - Bound the split-turn prefix summary to the model window (senpi#4079)
+
+### What changed
+
+- `packages/coding-agent/src/core/compaction/compaction-execution.ts`: `generateTurnPrefixSummary`, on the standalone (non cache-friendly) path, bounds the turn prefix with `boundSummarizationInput` when the request would not fit the window, retries on a provider context overflow with `shrinkSummarizationInputForOverflowRetry` under `allowOverflowRetry`, and throws `SummarizationOverflowExhaustedError` when exhausted, exactly like the history summary (senpi#4032). The turn's request is always kept; its oldest tool steps go first, and the conversation opens with `<omitted-history messages="N" />` when steps were left out. A request that already fits is sent unchanged. The shared bound changes the history summary of `generateSummaryWithUsage` (senpi#4032) the same way: once the history before the last turn is gone, it prunes that turn's oldest tool steps and keeps its request. When the request alone is over the budget, its text is cut to fit (never dropped), so a giant pasted prompt still compacts.
+- `packages/coding-agent/src/core/compaction/compaction.ts`: `generateSummaryWithUsage` drops its own empty-bound fallback (`summarizedMessages.slice(-1)`), because `boundSummarizationInput` now never returns an empty list; both summary paths rely on the shared helper for that.
+
+### Why
+
+- When the compaction cut lands inside one long turn, the turn's prefix is summarized in its own request, and that request was unbounded. A single turn close to the window made it overflow, so the compaction failed and the next prompt threw `RequiredCompactionError`: such a session could never compact.
+
+### Why an extension could not handle it
+
+- The turn prefix request is built and sent inside core `generateTurnPrefixSummary`; `session_before_compact` can replace the whole compaction but cannot bound core's own request.
+
+### Expected merge conflict zones
+
+- MEDIUM: `generateTurnPrefixSummary` around the prompt build and `completeSummarization` call (now a bounded retry loop), and the `overflow-retry.ts` import.

@@ -36,19 +36,50 @@ host-handoff.ts, host-successor.ts, host-stop.ts, host-probe.ts, host-launch.ts
                           Generation handoff: bring the successor up, drain the predecessor
 host-daemon-paths.ts, host-daemon-state.ts, host-daemon-registration.ts
                           Per-socket daemon directory, pointer pidfile, generations (I3)
+host-pointer-election.ts  An absent pointer goes back to the ONE proven live generation (link, never replace; senpi#1911)
+host-unit-placement.ts    A generation's supervisor in its own `systemd-run --user --scope` unit (Linux, senpi#7099); the unit/cgroup status reports
+host-system-path.ts       darwin: path_helper's /etc/paths + /etc/paths.d entries appended to the host's PATH once at startup (senpi#8027)
 host-launch-spec.ts       `--launch-spec` parse + trust proof; host-daemon-env.ts = env allowlist
 host-runner.ts            The `senpi host` requests -> { payload, exitCode }
+host-session-runner.ts    Short-lived attached clients for `senpi host session`; host-session-ref.ts resolves a
+                          session reference (resuming a parked one), host-session-open.ts `open` (closes it again on a later failure),
+                          host-session-wait.ts the event-driven `wait`, host-session-errors.ts the code-based exit mapping
 host-status.ts, host-process-metrics.ts   status report: identity, sessions, generations, tree
 host-status-rows.ts       status detail: listed session rows, reservations/ claim rows
 host-endpoints.ts, host-status-all.ts     `status --all`: enumerate endpoint dirs (`endpoint_kind` rpc_host | tui), report without pruning
 host-endpoint-liveness.ts `classifyEndpointLiveness`: routable | live_unresponsive | dead; per-kind probe budget (tui 1.5 s)
 tui-socket.ts             Terminal control socket name `t-<16hex>.sock`; a client sends the secret first on every platform
 rpc-session-state.ts      `buildRpcSessionState`: the one wire projection of a session (RPC `get_state`, `open_session`, TUI endpoint)
+client-admissions.ts, client-admission-record.ts
+                          Input receipts (`rpc_client_message_admission`): replay/conflict, queue restore, reopen seal, turn outcome
+effect-ledger.ts, effect-record.ts
+                          `rpc_effect` receipts for abort/set_model (accepted before applied, reopen seal) + one EffectStatus;
+                          effect-commands.ts (handlers), effect-transcript-lookup.ts (`get_effect_status { sessionPath }`), effect-status.ts,
+                          effect-outcome-copy.ts (reason/action copy), effect-crash-point.ts (test-only SIGKILL hook);
+                          session-effect-status.ts (`effect_status` wire record + the pending-transition bus the
+                          status stream delivers after the causing record)
 host-gc.ts, host-gc-evidence.ts           `host gc`: remove dead endpoint dirs on three-part evidence
-host-lifecycle.ts, supervisor-route.ts    Supervisor that owns the public socket + idle exit
+host-gc-pass.ts, host-gc-pass-marker.ts   The budgeted gc pass ensure schedules after returning (`gc-last-run.json`)
+host-ensure-{start,stop,client,types}.ts, host-internal-dir-reaper.ts, host-bind-alias-reaper.ts, host-ensure-liveness.ts   ensureHost's start + readiness gate, the recorded stop path, client identity, options, reapers (hop dirs in the daemon and temp dirs, killed hosts' bind aliases), stall refusal
+host-endpoint-serving.ts, host-ensure-unanswered.ts, host-daemon-log.ts   The bounded serving probe (absent | unserved | held | answered, re-confirmed), the ensure branch for a live-but-silent registered generation, and the daemon log a fresh start keeps (senpi#4769)
+host-internal-hop-guard.ts  A supervised host re-binds its vanished hop entry, or drains when it cannot (senpi#7452)
+host-observers.ts, host-zero-session-trim.ts  Host self-observation: stall watchdog, memory sampler, zero-session + busy-host trim (`host_trimmed`)
+host-lifecycle.ts, supervisor-route.ts    Supervisor that owns the public socket + idle exit (orchestration only)
+host-lifecycle-{launch,proxy,activity,drain,shutdown,scratch,stall-wait}.ts, host-cli-entry.ts, host-supervisor-log.ts
+                          Supervisor argv/child launch (CLI entry resolution), public proxy, idle activity, drain, teardown + child stop,
+                          scratch dir, the bounded wait for a stalled child, the supervisor's stderr log line
+host-child-health.ts      The supervisor's bounded probe of its child; an unresponsive child gets no new clients, the
+                          supervisor answers them (`lifecycle: "unresponsive"`, `host_unresponsive`; oh-my-openagent#14659)
+host-ensure-handoff.ts    The handoffs an ensure performs: an upgrade, and the replacement of an unresponsive generation
+host-stop-intent.ts, host-child-exit.ts, host-crash-record.ts
+                          Stop intent per generation, how a generation's end is read, `crashes.jsonl`
+host-stalled-evidence.ts  Per-generation stall evidence + heartbeat, stop progress; `host_stalled` refusals read it
+loop-lag-threshold.ts     The stall threshold shared by the host's watchdog and every evidence reader (a supervisor leaf)
+host-endpoint-names.ts, host-generation-paths.ts, host-state-json.ts
+                          Endpoint dir/socket names, a generation's file paths, the atomic JSON writer the evidence files use
 host-lifecycle-policy.ts  Cold-start / idle-exit policy resolution + the pure IdleExitDecider
 host-client-occupancy.ts, host-observe-request.ts
-                          Which public clients count for idle exit; `observe: true` reads never do
+                          Which public clients count for idle exit; `observe: true` reads never do, unless they hold the host (`hold_host`)
 rpc-client.ts, rpc-types.ts, custom-capability.ts, event-output-buffer.ts
 changes.md                Fork-specific RPC behavior record
 ```
@@ -67,15 +98,18 @@ changes.md                Fork-specific RPC behavior record
 - Inbound messages over `MAX_RPC_MESSAGE_CHARACTERS` are rejected with a typed error; non-object JSON is rejected.
 - Pending work is rejected on disconnect or child exit; preserve request/response correlation.
 - Child stderr is emitted and embedded raw; treat diagnostics as secret-bearing.
+- Documented lazy boundaries (the root rule allows inline `import()` only at documented ones): `host-reservations.ts` (`claim()`, on the takeover of an unprovable claim) and `host-generations.ts` (the prune of an ended generation's unproven claims) load `core/session-write-fence.ts` on first use, so the lifecycle supervisor, which imports both modules, keeps the fence module and its synchronous read out of its startup graph (`test/supervisor-import-graph.test.ts`).
+- `host-lifecycle-launch.ts` `loadHostChildTrustHandOff` loads `engine-trust/adopted.ts`, then `engine-trust/hand-off.ts` only after an adoption (senpi#6312). A static import of the hand-off measured 179 supervisor modules (95 of them zod) instead of 79; a static import of `host-spawn-environment.ts` reaches the forbidden `@earendil-works/pi-ai` barrel through `host-daemon-env.ts`.
+- `host-lifecycle-launch.ts` loads `mcp-presenter-bootstrap.ts` only when fd 4 is supplied. A static import measured 67 modules (56 after allowed leaves, versus the unchanged ceiling of 55) in `test/supervisor-import-graph.test.ts`. Preserve this opt-in lazy boundary and its terminal catch: bootstrap loss must close only the presenter channel, never the shared supervisor or slot-3 lifetime channel.
 
 ### Shared-daemon invariants (I1-I4)
 
 One host per endpoint; a client may run many endpoints under one agent dir (omo runs one per parent session, the Desktop one per thread, under `rpc/shards/`); every invariant below holds per endpoint, for every surface that touches it - CLI, desktop, task runner:
 
-- **I1** — never terminate, signal or replace a host this process did not start. A mismatch ends in `refuse`, never in a second host bound over somebody else's endpoint. The only carve-outs are `stopHost` against a validated own-writer pidfile with zero foreign attached/retained sessions (or explicit `force`), and a drain, which ends no work.
+- **I1** — never terminate, signal or replace a host this process did not start. A mismatch ends in `refuse`, never in a second host bound over somebody else's endpoint. The only carve-outs are `stopHost` against a validated own-writer pidfile with zero foreign attached/retained sessions (or explicit `force`), a drain, which ends no work, and an ensure facing a generation whose public socket stays `unserved` across the confirmation probe (`host-endpoint-serving.ts`: accepted, then closed, reset or answered only `host_unavailable`) and whose pidfile writer is provably gone (`writerGone`; senpi#4769): nobody is left who may stop it, so the ensure stops it (`replace_unreachable`, `host-ensure-unanswered.ts`). A held or answering socket, or a live or unprovable writer, keeps the refusal. A handoff may also bind over an IDLE host that no registration proves (#2701): that host is never signalled - it drains itself on losing the public entry - and a busy one is refused.
 - **I2** — compatibility is `protocolVersion` + capabilities, never a version-string comparison. An uncomparable `engineOrdinal` is EQUAL, and a handoff needs STRICTLY greater, so an unknown-age build attaches instead of upgrading.
-- **I3** — only the owning generation writes its daemon state; everyone else reads. Clients fail CLOSED (report, or start their own private host) and never edit, unlink or delete another generation's files, socket or pidfile. Layout 2 deliberately writes no flat `host.pid`, which is what makes pre-layout-2 clients fail closed instead of taking the daemon over.
-- **Endpoint removal** — `gcHostEndpoints` (`senpi host gc`) is the ONLY path that removes an endpoint directory (`endpoint.json` included), its socket or its `.next-*`/`.shield-*` siblings, and only on the three-part evidence read INSIDE that socket's ensure lock (`hostEnsureLockTarget`): no live generation pidfile (the pointer's generation included), no live claim owner, a socket that refuses or is absent (successor binds included). It removes siblings, then the socket, then the directory LAST (a failed removal stays listed for the next gc), leaves a directory-typed sibling in place (`skipped`), and records one endpoint's failure as `failed` without stopping the run. It never signals, never runs inside `ensure`/`status`, and never touches a layout-1 flat directory or a directory whose socket nothing names.
+- **I3** — only the owning generation writes its daemon state; everyone else reads. Clients fail CLOSED (report, or start their own private host) and never edit, unlink or delete another generation's files, socket or pidfile. Layout 2 deliberately writes no flat `host.pid`, which is what makes pre-layout-2 clients fail closed instead of taking the daemon over. An ensure may claim `owner.json` only for the matching serving generation, under the endpoint lock and attach hold, and only while unowned or after confirmed owner death. The other cross-writer is the stop intent (`host-stop-intent.ts`): whoever is about to signal a generation writes `generations/<instanceId>/stop-intent.json` into THAT generation's directory first, because the target cannot know who is about to stop it; no code reads or removes another generation's intent, the supervisor layers its own step over an outer intent instead of overwriting it, and a drain writes none. Every caller that SIGKILLs a supervisor writes that generation's terminal record into `crashes.jsonl` BEFORE it releases or clears the registration that holds the intent (senpi#2566). The pointer itself has two non-owner writers: a prune removes it only while it is still the file it read (rename aside, compare, link back), and `electPointer` (`host-pointer-election.ts`) re-creates an ABSENT pointer for the one generation whose own record proves it serves this socket, with `link()` so it never replaces a pointer another writer created (senpi#1911).
+- **Endpoint removal** — `gcEndpoint` (`host-gc.ts`) is the ONLY code that removes an endpoint directory, reached from exactly two entry points on the same evidence: `gcHostEndpoints` (`senpi host gc`) and the budgeted pass `ensureHost` schedules AFTER it returned a host (`host-gc-pass.ts`: detached and unref'd, never awaited by the ensure, outside every lock, at most once per 5 min per agent dir, 1.5 s / 32 endpoints, a fair rotation resumed after the marker's cursor, uncollectable endpoints skipped with a 10 min to 24 h backoff, the ensure's own endpoint never judged). It removes an endpoint directory (`endpoint.json` included), its socket or its `.next-*`/`.shield-*` siblings (and a `.bind-*` directory a crashed bind left, while it holds only that bind's socket), and only on the three-part evidence read INSIDE that socket's ensure lock (`hostEnsureLockTarget`): no live generation pidfile (the pointer's generation included), no live claim owner, a socket that refuses or is absent (successor binds included). It removes siblings, then the socket, then the directory LAST (a failed removal stays listed for the next gc), leaves a directory-typed sibling in place (`skipped`), and records one endpoint's failure as `failed` without stopping the run. It never signals, never runs inside the ensure lock or `status`, and never touches a layout-1 flat directory or a directory whose socket nothing names.
 - **I4** — worker sessions are invisible by default: `kind: "worker"` rows need `include_workers: true`, `context` is published on that listing only, and their `session_closed`/`session_parked` records go to attached connections only.
 - **Endpoint kinds** — a `tui` endpoint (a terminal's control socket, `t-<16hex>.sock`) is owned by its terminal process. `runHostRequest` refuses `ensure`/`handoff`/`stop` against one with `unsupported_endpoint_kind` (exit 3) from `endpoint.json` or the socket name alone, BEFORE any connection; `status --all` sends it `get_protocol_info` + `list_sessions` only and reports `owner`; `gc` reaps a dead one on the same three-part evidence. `alive` is judged from the socket's own `get_protocol_info` answer (`probeHostStatus().answered`), never from the recorded generation the report falls back to.
 - **Wake** — `wake` on a host session has the terminal endpoint's contract: one `WakeScheduler` pass, answered with its `{ admitted }`; no registered drain answers `admitted: []`. A host session's registration binds nothing (the host socket is the endpoint) and is `unsupported_mode` without a public `host_socket`.

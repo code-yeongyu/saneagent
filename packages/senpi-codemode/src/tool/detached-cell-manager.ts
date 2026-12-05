@@ -13,7 +13,7 @@ import type {
 	EvalDetachedCellSnapshot,
 	EvalDetachedCellStatusEntry,
 } from "./detached-cell-contract.ts";
-import { currentDetachedResult, detachedErrorResult, snapshotDetachedCell } from "./detached-cell-snapshot.ts";
+import { cancelledDetachedResult, detachedErrorResult, snapshotDetachedCell } from "./detached-cell-snapshot.ts";
 import {
 	activeDetachedCellReuseError,
 	allowsDetachedCellTransition,
@@ -21,6 +21,8 @@ import {
 } from "./detached-cell-state.ts";
 import { detachedStatusEntries, detachedWakeSourceState } from "./detached-cell-status.ts";
 import { DetachedNotificationQueue } from "./detached-notification-queue.ts";
+import { closestCellId, EvalCellNotFoundError } from "./eval-cell-not-found.ts";
+import { SettlingCells } from "./detached-settling.ts";
 import { createManagedCell, type LiveResultProvider, type ManagedCell } from "./managed-cell.ts";
 import { SettledImageSpill } from "./settled-image-spill.ts";
 import { TerminalSnapshotStore } from "./terminal-snapshot-store.ts";
@@ -36,20 +38,25 @@ export type {
 } from "./detached-cell-contract.ts";
 
 export class EvalDetachedCellManager {
-	readonly #artifactsDir: string | undefined;
 	readonly #onStatusChange: ((entries: readonly EvalDetachedCellStatusEntry[]) => void) | undefined;
 	readonly #onWakeSourceState: ((state: WakeSourceState) => void) | undefined;
 	readonly #cells = new Map<string, ManagedCell>();
+	readonly #interrupting = new Map<string, ManagedCell>();
 	readonly #detached = new Map<string, ManagedCell>();
+	/** Ended cells whose final result is still settling, by id; a new cell under the id supersedes the old one. */
+	readonly #amending = new Map<string, ManagedCell>();
+	readonly #settling = new SettlingCells<ManagedCell>(() => this.#emitWakeSourceState([...this.#detached.values()]));
 	readonly #terminalSnapshots: TerminalSnapshotStore;
 	readonly #notificationQueue: DetachedNotificationQueue;
 	readonly #now: () => number;
 	readonly #hardLimitSeconds: number;
 	readonly #runBudgetSeconds: number;
 	readonly #maxDetachedCells: number;
+	readonly #registerRunJob: EvalDetachedCellManagerOptions["registerRunJob"];
+	/** The release of each detached cell's turn job, dropped once the cell ended. */
+	readonly #runJobs = new Map<string, () => void>();
 
 	constructor(options: EvalDetachedCellManagerOptions = {}) {
-		this.#artifactsDir = options.artifactsDir;
 		this.#onStatusChange = options.onStatusChange;
 		this.#onWakeSourceState = options.onWakeSourceState;
 		this.#notificationQueue = new DetachedNotificationQueue(options.notifier);
@@ -57,6 +64,7 @@ export class EvalDetachedCellManager {
 		this.#hardLimitSeconds = options.hardLimitSeconds ?? DEFAULT_HARD_LIMIT_SECONDS;
 		this.#runBudgetSeconds = options.runBudgetSeconds ?? DEFAULT_RUN_BUDGET_SECONDS;
 		this.#maxDetachedCells = options.maxDetachedCells ?? DEFAULT_MAX_DETACHED_CELLS;
+		this.#registerRunJob = options.registerRunJob;
 		const artifactsDir = options.artifactsDir;
 		this.#terminalSnapshots = new TerminalSnapshotStore({
 			byteBudget: options.retainedResultsBytes ?? DEFAULT_RETAINED_RESULTS_MB * 1024 * 1024,
@@ -82,10 +90,10 @@ export class EvalDetachedCellManager {
 			this.#cells.delete(cellId);
 		}
 		this.#terminalSnapshots.delete(cellId);
+		this.#amending.delete(cellId);
 		const cell = createManagedCell({
 			cellId,
 			input,
-			artifactsDir: this.#artifactsDir,
 			now: this.#now,
 			defaultHardLimitSeconds: this.#hardLimitSeconds,
 			defaultRunBudgetSeconds: this.#runBudgetSeconds,
@@ -140,17 +148,40 @@ export class EvalDetachedCellManager {
 		cell.detached = true;
 		cell.wasDetached = true;
 		this.#detached.set(cell.cellId, cell);
+		const release = this.#registerRunJob?.({
+			kind: "eval_cell",
+			id: cell.cellId,
+			...(cell.input.summary ? { description: cell.input.summary } : {}),
+			stop: () => this.#stopWithTurn(cell),
+		});
+		if (release !== undefined) this.#runJobs.set(cell.cellId, release);
 		this.#emitStatus();
 		return true;
 	}
 
-	complete(cell: ManagedCell, result: AgentToolResult<EvalToolDetails>): boolean {
+	/**
+	 * Ends the cell with `result` now. When `final` is given, the cell's result becomes what it resolves to (the result
+	 * with its written files) and the completion notification waits for it; the state never does.
+	 */
+	complete(
+		cell: ManagedCell,
+		result: AgentToolResult<EvalToolDetails>,
+		final?: Promise<AgentToolResult<EvalToolDetails>>,
+	): boolean {
 		const state =
 			result.details.cells?.[0]?.status === "cancelled"
 				? "cancelled"
 				: result.details.isError === true
 					? "failed"
 					: "completed";
+		if (final !== undefined && allowsDetachedCellTransition(cell.state, state)) {
+			this.#amending.set(cell.cellId, cell);
+			// A settlement that fails keeps the result the cell ended with.
+			cell.finalResult = final.then(
+				(amended) => this.#amend(cell, amended),
+				() => this.#amend(cell, undefined),
+			);
+		}
 		return this.#settle(cell, state, result);
 	}
 
@@ -159,11 +190,41 @@ export class EvalDetachedCellManager {
 	}
 
 	async stop(cellId: string, reason = "Stopped detached eval cell"): Promise<EvalDetachedCellSnapshot> {
-		const live = this.#cells.get(cellId);
+		const live = this.#cells.get(cellId) ?? this.#interrupting.get(cellId);
 		if (live === undefined) return this.#terminal(cellId);
 		if (live.state === "queued") this.#cancelQueued(live, reason);
-		else if (live.detached) await this.#cancel(live, reason);
+		else if (detachedCellIsActive(live.state)) await this.#cancel(live, reason);
+		await live.interruptOutcome?.promise;
 		return this.#snapshot(live);
+	}
+
+	/**
+	 * Stop every detached cell at once, each through {@link stop}, and settle with each cell's outcome in start order.
+	 * `notice` decides what a stopped cell's completion notice does: `next-turn` (a client's background stop) waits for
+	 * the next turn instead of starting one, `wake` delivers it as usual, and `none` (a full session stop,
+	 * oh-my-openagent#14390) queues none, so the stop never wakes the session it just stopped.
+	 */
+	async stopAllDetached(
+		reason: string,
+		{ notice = "next-turn" }: { readonly notice?: "next-turn" | "wake" | "none" } = {},
+	): Promise<readonly { readonly cellId: string; readonly summary?: string; readonly error?: unknown }[]> {
+		const cells = [...this.#detached.values()].sort((a, b) => a.startedAtMs - b.startedAtMs);
+		for (const cell of cells) {
+			if (notice === "next-turn") cell.noticeNextTurn = true;
+			if (notice === "none") cell.notificationQueued = true;
+		}
+		// Dequeue first: interrupting an active run can synchronously start its next waiter.
+		for (const cell of cells) if (cell.state === "queued") this.#cancelQueued(cell, reason);
+		const results = await Promise.allSettled(cells.map(async (cell) => await this.stop(cell.cellId, reason)));
+		if (cells.length === 0) this.#emitWakeSourceState([]);
+		return cells.map((cell, index) => {
+			const result = results[index];
+			return {
+				cellId: cell.cellId,
+				...(cell.input.summary ? { summary: cell.input.summary } : {}),
+				...(result?.status === "rejected" ? { error: result.reason } : {}),
+			};
+		});
 	}
 
 	peek(cellId: string): EvalDetachedCellSnapshot {
@@ -187,21 +248,17 @@ export class EvalDetachedCellManager {
 		return { live: this.liveCells(), recent: this.#terminalSnapshots.list() };
 	}
 
+	/** The cell's final snapshot: once it ended and its result has its written files. */
 	async waitForTerminal(cellId: string): Promise<EvalDetachedCellSnapshot> {
-		const live = this.#cells.get(cellId);
-		return live === undefined ? this.#terminal(cellId) : await live.terminal.promise;
+		const cell = this.#cells.get(cellId) ?? this.#amending.get(cellId);
+		if (cell === undefined) return this.#terminal(cellId);
+		await cell.terminal.promise;
+		await cell.finalResult;
+		return this.#snapshot(cell);
 	}
 
 	async dispose(): Promise<void> {
-		const detached = [...this.#detached.values()];
-		// Dequeue first: interrupting an active run can synchronously start its next waiter.
-		for (const cell of detached) {
-			if (cell.state === "queued") this.#cancelQueued(cell, "Session ended; detached eval cell cancelled");
-		}
-		await Promise.allSettled(
-			detached.map(async (cell) => await this.stop(cell.cellId, "Session ended; detached eval cell cancelled")),
-		);
-		if (detached.length === 0) this.#emitWakeSourceState([]);
+		await this.stopAllDetached("Session ended; detached eval cell cancelled", { notice: "wake" });
 		await this.#notificationQueue.flush();
 		this.#cells.clear();
 		this.#terminalSnapshots.clear();
@@ -230,7 +287,13 @@ export class EvalDetachedCellManager {
 		this.#cells.delete(cell.cellId);
 		this.#refreshTerminalSnapshot(cell);
 		if (cell.wasDetached) {
+			this.#runJobs.get(cell.cellId)?.();
+			this.#runJobs.delete(cell.cellId);
 			this.#detached.delete(cell.cellId);
+			const settling =
+				cell.finalResult === undefined || cell.notificationQueued
+					? undefined
+					: { ready: cell.finalResult, onDelivered: this.#settling.hold(cell) };
 			this.#emitStatus();
 			if (!cell.notificationQueued) {
 				cell.notificationQueued = true;
@@ -239,7 +302,8 @@ export class EvalDetachedCellManager {
 						await cell.interruptOutcome?.promise;
 						return this.#snapshot(cell);
 					},
-					spillPath: cell.spillPath,
+					nextTurn: () => cell.noticeNextTurn,
+					...settling,
 				});
 			}
 		}
@@ -260,16 +324,22 @@ export class EvalDetachedCellManager {
 			return;
 		}
 		if (foreground) {
-			if (this.#settle(cell, "cancelled", currentDetachedResult(cell))) cell.onKill?.(expiry.error);
+			if (this.#settle(cell, "cancelled", cancelledDetachedResult(cell))) cell.onKill?.(expiry.error);
 			return;
 		}
 		await this.#cancel(cell, expiry.error.message);
 	}
 
+	/** Its interrupted turn stops the cell (`interrupt { background: "stop" }`): the notice waits for the next turn. */
+	async #stopWithTurn(cell: ManagedCell): Promise<void> {
+		cell.noticeNextTurn = true;
+		await this.stop(cell.cellId, "Stopped with its interrupted turn");
+	}
+
 	#cancelQueued(cell: ManagedCell, reason: string, error = new Error(reason)): void {
 		const dequeued = cell.kernel?.cancelQueued(cell.cellId, reason) ?? false;
 		cell.stateRetained = true;
-		this.#settle(cell, "cancelled", currentDetachedResult(cell));
+		this.#settle(cell, "cancelled", cancelledDetachedResult(cell));
 		// Acquisition/reset has no queue promise yet; its execution has no interrupt target either.
 		if (!dequeued) cell.onKill?.(error);
 	}
@@ -277,15 +347,25 @@ export class EvalDetachedCellManager {
 	async #cancel(cell: ManagedCell, reason: string): Promise<void> {
 		const outcome = Promise.withResolvers<void>();
 		cell.interruptOutcome = outcome;
+		this.#interrupting.set(cell.cellId, cell);
 		try {
-			if (!this.#settle(cell, "cancelled", currentDetachedResult(cell)) || cell.kernel === undefined) return;
+			if (!this.#settle(cell, "cancelled", cancelledDetachedResult(cell)) || cell.kernel === undefined) return;
 			const handle = await cell.kernel.interrupt(reason, cell.cellId);
 			cell.interruptNote = handle.note;
 			cell.stateRetained = await handle.stateRetained;
 		} finally {
 			outcome.resolve();
+			if (this.#interrupting.get(cell.cellId) === cell) this.#interrupting.delete(cell.cellId);
 			this.#refreshTerminalSnapshot(cell);
 		}
+	}
+
+	#amend(cell: ManagedCell, result: AgentToolResult<EvalToolDetails> | undefined): void {
+		if (this.#amending.get(cell.cellId) !== cell) return;
+		this.#amending.delete(cell.cellId);
+		if (result === undefined) return;
+		cell.terminalResult = result;
+		this.#refreshTerminalSnapshot(cell);
 	}
 
 	#refreshTerminalSnapshot(cell: ManagedCell): void {
@@ -299,7 +379,7 @@ export class EvalDetachedCellManager {
 	}
 
 	#emitWakeSourceState(liveCells: readonly ManagedCell[]): void {
-		this.#onWakeSourceState?.(detachedWakeSourceState(liveCells));
+		this.#onWakeSourceState?.(detachedWakeSourceState([...liveCells, ...this.#settling.values()]));
 	}
 
 	#snapshot(cell: ManagedCell): EvalDetachedCellSnapshot {
@@ -308,7 +388,14 @@ export class EvalDetachedCellManager {
 
 	#terminal(cellId: string): EvalDetachedCellSnapshot {
 		const snapshot = this.#terminalSnapshots.get(cellId);
-		if (snapshot === undefined) throw new Error(`Unknown detached eval cell "${cellId}"`);
+		if (snapshot === undefined) {
+			const known = new Set([
+				...this.#cells.keys(),
+				...this.#interrupting.keys(),
+				...this.#terminalSnapshots.list().map((entry) => entry.cellId),
+			]);
+			throw new EvalCellNotFoundError(cellId, closestCellId(cellId, known));
+		}
 		return snapshot;
 	}
 }

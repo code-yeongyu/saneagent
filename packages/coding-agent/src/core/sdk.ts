@@ -1,5 +1,13 @@
 import { join } from "node:path";
-import { Agent, type AgentMessage, setDefaultStreamFn, type ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { bindPermissionDecision } from "./permission-mode.ts";
+import {
+	Agent,
+	type AgentOptions,
+	type AgentMessage,
+	createInternalAgentChannel,
+	setDefaultStreamFn,
+	type ThinkingLevel,
+} from "@earendil-works/pi-agent-core";
 import type { SimpleStreamOptions, ThinkingSelection } from "@earendil-works/pi-ai";
 import { type Api, type Message, type Model, modelsAreEqual, streamSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "../config.ts";
@@ -7,6 +15,7 @@ import { resolvePath } from "../utils/paths.ts";
 import { AgentSession } from "./agent-session.ts";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.ts";
 import { AuthStorage } from "./auth-storage.ts";
+import type { BrowserEngine } from "./browser-engine.ts";
 import { estimateTokens } from "./compaction/compaction.ts";
 import { createSessionCursorExecBridge } from "./cursor-exec-bridge-session.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
@@ -18,6 +27,7 @@ import type { ExtensionRunner, LoadExtensionsResult, SessionStartEvent, ToolDefi
 import { convertToLlmForTransport, TRANSPORT_IMAGE_BUDGET_BYTES } from "./messages.ts";
 import { ModelRegistry } from "./model-registry.ts";
 import {
+	defaultModelPerProvider,
 	findInitialModel,
 	getModelNarrowingPatterns,
 	type InitialModelProvenance,
@@ -26,11 +36,21 @@ import {
 } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import { mergeProviderAttributionHeaders } from "./provider-attribution.ts";
+import { sessionAffinityStreamOptions } from "./session-affinity-key.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
 import { DefaultResourceLoader } from "./resource-loader.ts";
 import { getDefaultSessionDir, SessionManager } from "./session-manager.ts";
-import { DEFAULT_TOOL_NAMES, SettingsManager } from "./settings-manager.ts";
-import { getSupportedThinkingLevels } from "./thinking-levels.ts";
+import type { ThinkingLevelSource } from "./session-thinking-memory.ts";
+import { SettingsManager } from "./settings-manager.ts";
+import {
+	canStartOn,
+	isAutomaticPick,
+	nextStartableModel,
+	startupRefusalMessage,
+	startupReplacementMessage,
+} from "./startup-model-pick.ts";
+import { clampThinkingSelection, getSupportedThinkingLevels } from "./thinking-levels.ts";
+import { resumeReasoningBaseline } from "./reasoning-baseline.ts";
 import { time } from "./timings.ts";
 import {
 	createBashTool,
@@ -53,7 +73,20 @@ import { getBranchSelection, isVirtualModel } from "./virtual-models.ts";
 // provider-agnostic and does not import pi-ai/compat itself.
 setDefaultStreamFn(streamSimple);
 
+import type { ToolRuntimeKind } from "../cli/tool-runtime.ts";
+import { type ExecutionPipelineWitnessSink, resolveWitnessSink } from "./execution/pipeline-witness-sink.ts";
+
 export interface CreateAgentSessionOptions {
+	/**
+	 * Makes each finished model step durable before the loop acts on it (hosted custody, C6 C.P3). Passed to the Agent
+	 * this function builds; fused and split-local sessions leave it unset.
+	 */
+	commitStep?: AgentOptions["commitStep"];
+	/**
+	 * Where this session's execution-pipeline receipts go (S18b part 3): a sink outside the session, never a session entry.
+	 * Unset: the file `SENPI_EXECUTION_PIPELINE_WITNESS` names (one JSON line per call), else no receipts.
+	 */
+	executionPipelineWitness?: ExecutionPipelineWitnessSink;
 	/** Working directory for project-local discovery. Default: process.cwd() */
 	cwd?: string;
 	/** Global config directory. Default: ~/.pi/agent */
@@ -70,6 +103,8 @@ export interface CreateAgentSessionOptions {
 	model?: Model<any>;
 	/** Provenance for an explicitly supplied initial model. Omit to leave external SDK model selection untouched. */
 	initialModelProvenance?: InitialModelProvenance;
+	/** Internal: this model replaced an automatic startup pick that could not start (senpi#3333). */
+	startupReplacement?: boolean;
 	/** Thinking level. Default: from settings, else 'medium' (clamped to model capabilities) */
 	thinkingLevel?: ThinkingLevel;
 	/** Provenance for a pre-resolved CLI/scoped/legacy selector. */
@@ -129,6 +164,14 @@ export interface CreateAgentSessionOptions {
 	autoTitleSessions?: boolean;
 	/** Where this session's replies render; omitted means `SENPI_PROMPT_SURFACE` decides. */
 	promptSurface?: PromptSurface;
+	/** Browser engine this session's skills drive (`open_session.browserEngine`); omitted means none was chosen. */
+	browserEngine?: BrowserEngine;
+	/** Caller env for this session's tool subprocesses (`open_session.env`, senpi#4381); omitted means none. */
+	sessionEnv?: Readonly<Record<string, string>>;
+	/** The session's grants (`open_session.persona.grants`, senpi#7944); absent is unrestricted. See `ExtensionContext.session`. */
+	grants?: readonly string[];
+	/** Tool runtime for this session (senpi#3566); absent means `in-process`. */
+	toolRuntime?: ToolRuntimeKind;
 }
 
 /** Result from createAgentSession */
@@ -155,6 +198,15 @@ export type {
 	ToolDefinition,
 } from "./extensions/index.ts";
 export type { PromptTemplate } from "./prompt-templates.ts";
+export {
+	bootstrapRuntime,
+	buildToolRegistry,
+	type RuntimeBootstrap,
+	type RuntimeBootstrapOptions,
+	type ToolRegistryBuild,
+	type ToolRegistryInput,
+} from "./runtime/bootstrap.ts";
+import { resolveToolSelection } from "./runtime/active-tools.ts";
 export type { Skill } from "./skills.ts";
 export type { Tool } from "./tools/index.ts";
 
@@ -268,9 +320,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	// Check if session has existing data to restore
-	const existingSession = sessionManager.buildSessionContext();
+	const existingSession = await sessionManager.buildSessionContext();
 	const hasExistingSession = existingSession.messages.length > 0;
-	const hasThinkingEntry = sessionManager.getBranch().some((entry) => entry.type === "thinking_level_change");
+	const hasThinkingEntry = (await sessionManager.getBranch()).some((entry) => entry.type === "thinking_level_change");
 
 	let model = options.model;
 	let initialModelProvenance = options.initialModelProvenance;
@@ -290,7 +342,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	// Assistant messages name the physical model that answered, so a virtual selection is only in
 	// model_change entries. Every physical selection keeps the session context's restore rules
 	// (fallback windows, explicit selections, legacy provider ids).
-	const branchSelection = getBranchSelection(sessionManager.getBranch(), (provider, modelId) =>
+	const branchSelection = getBranchSelection(await sessionManager.getBranch(), (provider, modelId) =>
 		modelRuntime.getModel(provider, modelId),
 	);
 	const branchSelectionModel =
@@ -300,8 +352,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	// If session has data, try to restore model from it
 	if (!model && hasExistingSession && sessionModel) {
+		// Keep the saved reference exactly, signed out or not; the first prompt asks for a login (senpi#4410).
 		const restored = resolveStoredModelReference(sessionModel.provider, sessionModel.modelId, modelRuntime);
-		if (restored && modelRuntime.hasConfiguredAuth(restored.model.provider)) {
+		if (restored) {
 			model = restored.model;
 			initialResolvedThinkingLevel = restored.thinkingLevel;
 			initialThinkingSelection = restored.thinkingSelection;
@@ -346,57 +399,70 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			? { level: options.thinkingLevel, source: "explicit" as const }
 			: undefined) ??
 		initialThinkingSelection;
+	let thinkingLevelSource: ThinkingLevelSource = "explicit";
 
 	// An exact-session thinking entry wins over settings unless a real legacy alias already
 	// selected a level. Old entries have no provenance, including Cursor's synthetic off.
 	if (thinkingLevel === undefined && hasExistingSession && hasThinkingEntry) {
 		thinkingLevel = existingSession.thinkingLevel as ThinkingLevel;
 		thinkingSelection = existingSession.thinkingSelection;
+		thinkingLevelSource = "session";
 	}
 	if (thinkingLevel === undefined && model) {
 		const remembered = settingsManager.getModelThinkingLevel(model.provider, model.id);
 		if (remembered !== undefined) {
 			thinkingLevel = remembered;
 			thinkingSelection = { level: remembered, source: "explicit" };
+			thinkingLevelSource = "global";
 		}
 	}
 	// A model-declared default (senpi#2196) outranks the global setting, which tracks the last level
 	// chosen on any model; it is a default, not a user choice, so it carries no provenance.
 	if (thinkingLevel === undefined && model?.defaultThinkingLevel !== undefined) {
 		thinkingLevel = model.defaultThinkingLevel;
+		thinkingLevelSource = "model-default";
 	}
+	let thinkingFromGlobalDefault = false;
 	if (thinkingLevel === undefined) {
+		thinkingLevelSource = "default";
 		const configuredDefault = settingsManager.getDefaultThinkingLevel();
 		if (configuredDefault !== undefined) {
 			thinkingLevel = configuredDefault;
 			thinkingSelection = { level: configuredDefault, source: "explicit" };
+			thinkingFromGlobalDefault = true;
 		} else {
 			thinkingLevel = DEFAULT_THINKING_LEVEL;
 		}
 	}
 
 	// Clamp to model capabilities without inventing provenance for a defaulted level.
+	const requestedThinkingLevel = thinkingLevel;
 	if (!model) {
 		thinkingLevel = "off";
 	} else {
 		thinkingLevel = clampThinkingLevelToModel(thinkingLevel, model);
 	}
-	if (thinkingSelection) thinkingSelection = { ...thinkingSelection, level: thinkingLevel };
+	if (thinkingLevel !== requestedThinkingLevel && thinkingLevelSource !== "default") thinkingLevelSource = "clamped";
+	// senpi#2395: an explicit request the clamp changed keeps the requested level and the reason. The global
+	// default is a default, not a request, so its clamp records no requested level and shows no warning.
+	thinkingSelection = clampThinkingSelection(
+		thinkingSelection,
+		thinkingFromGlobalDefault ? thinkingLevel : requestedThinkingLevel,
+		thinkingLevel,
+		model,
+	);
 
-	const configuredDefaultToolNames = settingsManager.getDefaultTools();
-	const sessionDefaultToolNames =
-		options.tools === undefined && options.noTools === undefined ? configuredDefaultToolNames : undefined;
-	const allowedToolNames = options.tools ?? (options.noTools === "all" ? [] : undefined);
-	const excludedToolNames = options.excludeTools;
-	const excludedToolNameSet = excludedToolNames ? new Set(excludedToolNames) : undefined;
-	const initialActiveToolNames = (
-		options.tools ?? (options.noTools ? [] : (configuredDefaultToolNames ?? DEFAULT_TOOL_NAMES))
-	).filter((name) => !excludedToolNameSet?.has(name));
+	const {
+		defaultToolNames: sessionDefaultToolNames,
+		allowedToolNames,
+		excludedToolNames,
+		initialActiveToolNames,
+	} = resolveToolSelection(options, settingsManager.getDefaultTools());
 
+	// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 	let agent: Agent;
 	const reasoningBaseline = existingSession.configurationUpdate
-		? (sessionManager.getBranch().find((entry) => entry.type === "thinking_level_change")?.thinkingLevel ??
-			thinkingLevel)
+		? resumeReasoningBaseline(await sessionManager.getBranch())
 		: undefined;
 
 	// Read blockImages per request so a mid-session settings change takes effect.
@@ -409,6 +475,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const sessionGrants = options.grants;
 	// The session (and its tool registry) is constructed after the Agent, so the Cursor exec
 	// bridge and the request-tier resolver below reach it through this late-bound ref.
 	const sessionRef: { current?: AgentSession } = {};
@@ -441,7 +508,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	};
 
+	const internalChannel = createInternalAgentChannel();
 	agent = new Agent({
+		internalChannel,
+		onExecutionPipeline: resolveWitnessSink(options.executionPipelineWitness),
+		...(options.commitStep ? { commitStep: options.commitStep } : {}),
 		initialState: {
 			systemPrompt: "",
 			model,
@@ -478,6 +549,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			);
 			return modelRuntime.streamSimple(model, context, {
 				...options,
+				...sessionAffinityStreamOptions(model, options, settingsManager.getPromptCacheSessionAffinity(), agentDir),
+				cwd,
+				// The session's own policy reaches subprocess-backed providers (the Claude lane, senpi#7944).
+				...(sessionGrants === undefined ? {} : { sessionGrants }),
 				serviceTier,
 				timeoutMs,
 				websocketConnectTimeoutMs,
@@ -486,7 +561,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				transformHeaders: async (requestHeaders) => {
 					const headers = mergeProviderAttributionHeaders(
 						model,
-						settingsManager,
+						sessionRef.current?.attributionPermitted() === true,
 						options?.sessionId,
 						requestHeaders,
 					);
@@ -527,6 +602,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		thinkingBudgets: settingsManager.getThinkingBudgets(),
 		timeoutMs: settingsManager.getAgentStreamIdleTimeoutMs(),
 		streamStartTimeoutMs: settingsManager.getAgentStreamStartTimeoutMs(),
+		streamKeepAliveTimeoutMs: settingsManager.getAgentStreamKeepAliveTimeoutMs(),
 		maxRetryDelayMs: settingsManager.getProviderRetrySettings().maxRetryDelayMs,
 		cursorExecHandlers: (runSignal: AbortSignal) => createSessionCursorExecBridge(sessionRef, () => agent, runSignal),
 	});
@@ -538,14 +614,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	if (hasExistingSession) {
 		agent.state.messages = existingSession.messages;
 		if (!hasThinkingEntry) {
-			sessionManager.appendThinkingLevelChange(thinkingLevel, thinkingSelection);
+			sessionManager.appendThinkingLevelChange(thinkingLevel, thinkingSelection, undefined, model);
 		}
-	} else {
-		// Save initial model and thinking level for new sessions so they can be restored on resume
-		if (model) {
-			sessionManager.appendModelChange(model.provider, model.id);
-		}
-		sessionManager.appendThinkingLevelChange(thinkingLevel, thinkingSelection);
 	}
 
 	const sessionStartEvent = initialModelProvenance
@@ -555,8 +625,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		: options.sessionStartEvent;
 
-	const session = new AgentSession({
+	const session = await AgentSession.create({
 		agent,
+		internalChannel,
 		serviceTier: options.serviceTier,
 		sessionManager,
 		settingsManager,
@@ -570,12 +641,18 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		modelRegistry,
 		initialActiveToolNames,
 		defaultToolNames: sessionDefaultToolNames,
+		usesDefaultTools: options.tools === undefined && options.noTools === undefined,
 		allowedToolNames,
 		excludedToolNames,
 		extensionRunnerRef,
 		sessionStartEvent,
 		autoTitleSessions: options.autoTitleSessions,
 		promptSurface: options.promptSurface,
+		browserEngine: options.browserEngine,
+		sessionEnv: options.sessionEnv,
+		grants: options.grants,
+		initialThinkingLevelSource: thinkingLevelSource,
+		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});
 	const liveContextTokens = hasExistingSession
 		? existingSession.messages.reduce((total, message) => total + estimateTokens(message), 0)
@@ -597,22 +674,68 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 			if (error.projection.liveContextTokens > error.projection.contextWindow) {
 				const plan = planResumeSlice({
-					entries: session.sessionManager.getBranch(),
+					entries: await session.sessionManager.getBranch(),
 					projection: error.projection,
 				});
 				if (!plan) throw error;
-				session.applyResumeSlice(plan);
+				await session.applyResumeSlice(plan);
 			} else {
 				session.admitResumeCompactionRequired(error.projection);
 			}
 		}
 	} catch (error) {
+		// An automatic pick that cannot start moves to the next one that can (senpi#3333). The
+		// candidates are measured against this session's prompt and tools before it is released.
+		const refused = error instanceof ModelUsabilityBudgetError ? error.projection : undefined;
+		const replacement =
+			refused &&
+			model &&
+			!hasExistingSession &&
+			options.model === undefined &&
+			isAutomaticPick(initialModelProvenance)
+				? nextStartableModel(
+						modelRuntime.getAvailableSnapshot(),
+						model,
+						(candidate) => canStartOn(session, candidate),
+						defaultModelPerProvider,
+						modelRuntime,
+					)
+				: undefined;
 		// A refused startup returns no session to its caller, so nothing else would ever
 		// release what the constructed session holds (its shared fallback breaker, writer).
 		session.dispose();
+		if (refused && replacement) {
+			const retried = await createAgentSession({
+				...options,
+				model: replacement,
+				initialModelProvenance,
+				startupReplacement: true,
+			});
+			const note = startupReplacementMessage(replacement, refused);
+			return {
+				...retried,
+				modelFallbackMessage: retried.modelFallbackMessage ? `${retried.modelFallbackMessage}. ${note}` : note,
+			};
+		}
+		if (refused && error instanceof Error && refused.admission === "start") {
+			error.message = `${error.message}\n${startupRefusalMessage(
+				refused,
+				(isAutomaticPick(initialModelProvenance) && options.model === undefined) ||
+					options.startupReplacement === true,
+			)}`;
+		}
 		throw error;
 	}
+	// Save the initial model and thinking level of a new session only once it has been admitted,
+	// so a refused startup pick never lands in the session log (senpi#3333).
+	if (!hasExistingSession) {
+		if (model) {
+			sessionManager.appendModelChange(model.provider, model.id);
+		}
+		sessionManager.appendThinkingLevelChange(thinkingLevel, thinkingSelection, undefined, model);
+	}
 	sessionRef.current = session;
+	bindPermissionDecision(session);
 	const extensionsResult = resourceLoader.getExtensions();
 
 	return {

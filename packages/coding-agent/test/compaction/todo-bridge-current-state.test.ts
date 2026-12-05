@@ -47,8 +47,8 @@ function createSnapshotEntry(todos: unknown[]): CustomEntry {
 function createContext(entries: SessionEntry[], branchEntries: SessionEntry[]): ExtensionContext {
 	return {
 		sessionManager: {
-			getEntries: () => entries,
-			getBranch: () => branchEntries,
+			getEntries: async () => entries,
+			getBranch: async () => branchEntries,
 		} as ExtensionContext["sessionManager"],
 	} as ExtensionContext;
 }
@@ -90,10 +90,10 @@ describe("compaction todo bridge current-state snapshots", () => {
 	);
 
 	describe("Given eighty historical todo-state entries on the active branch", () => {
-		it("Then createTodoSnapshot captures only the latest current phases", () => {
+		it("Then createTodoSnapshot captures only the latest current phases", async () => {
 			const ctx = createContext(historicalEntries, historicalEntries);
 
-			const snapshot = createTodoSnapshot(ctx);
+			const snapshot = await createTodoSnapshot(ctx);
 
 			expect(snapshot.todos).toEqual(latestPhases);
 			expect(containsHistoryEnvelope(snapshot.todos)).toBe(false);
@@ -102,12 +102,12 @@ describe("compaction todo bridge current-state snapshots", () => {
 	});
 
 	describe("Given stale todo history outside an active branch with no current todos", () => {
-		it("Then stale entries do not suppress restoration from a bounded snapshot", () => {
+		it("Then stale entries do not suppress restoration from a bounded snapshot", async () => {
 			const snapshotEntry = createSnapshotEntry(latestPhases);
 			const messages: RestoreMessage[] = [];
 			const ctx = createContext([...historicalEntries, snapshotEntry], [snapshotEntry]);
 
-			restoreTodosIfMissing(createRestoreApi(messages), ctx);
+			await restoreTodosIfMissing(createRestoreApi(messages), ctx);
 
 			expect(messages).toHaveLength(1);
 			expect(messages[0]?.details?.todos).toEqual(latestPhases);
@@ -116,12 +116,12 @@ describe("compaction todo bridge current-state snapshots", () => {
 	});
 
 	describe("Given a legacy snapshot containing raw historical session entries", () => {
-		it("Then restore normalizes it to the latest phases before reinjection", () => {
+		it("Then restore normalizes it to the latest phases before reinjection", async () => {
 			const legacySnapshotEntry = createSnapshotEntry(historicalEntries);
 			const messages: RestoreMessage[] = [];
 			const ctx = createContext([legacySnapshotEntry], [legacySnapshotEntry]);
 
-			restoreTodosIfMissing(createRestoreApi(messages), ctx);
+			await restoreTodosIfMissing(createRestoreApi(messages), ctx);
 
 			expect(messages).toHaveLength(1);
 			expect(messages[0]?.details?.todos).toEqual(latestPhases);

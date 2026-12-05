@@ -9,6 +9,7 @@ import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "../../../types.ts";
+import { getDispatchIdentity, registerDispatchIdentity } from "../../permission-system/dispatch-metadata.ts";
 import type { ToolSearchDocument } from "../../tool-search/engine/document.ts";
 import { deriveMcpRegistrationId } from "../../tool-search/engine/marker.ts";
 import type { ToolSearchService } from "../../tool-search/service.ts";
@@ -87,18 +88,26 @@ export function registerMcpTierBTools(
 	}));
 	const fullDefs = buildMcpToolDefinitions(input.registeredEntries, warn);
 	const fullByName = new Map(fullDefs.map((def) => [def.name, def] as const));
+	const promoted = promotedNamesByRegistrar.get(pi as object) ?? new Set<string>();
+	promotedNamesByRegistrar.set(pi as object, promoted);
 	const gatewayNames: string[] = [];
+	const serverGatewayNames: string[] = [];
 	for (const gateway of input.proxyGateways ?? []) {
 		const tool = createMcpProxyTool(gateway.server, gateway.entries);
 		pi.registerTool(tool);
 		gatewayNames.push(tool.name);
+		serverGatewayNames.push(tool.name);
 	}
 	for (const tool of input.utilityTools ?? []) {
 		pi.registerTool(tool);
 		gatewayNames.push(tool.name);
 	}
 
-	const activeMcpNames = [...mapMcpCatalogNames(input.activeEntries).map(({ name }) => name), ...gatewayNames];
+	const activeMcpNames = [
+		...mapMcpCatalogNames(input.activeEntries).map(({ name }) => name),
+		...fullDefs.filter((def) => input.searchMode && promoted.has(def.name)).map((def) => def.name),
+		...gatewayNames,
+	];
 	const managedNames = new Set([...fullDefs.map((def) => def.name), ...gatewayNames]);
 	const previousManagedNames = managedNamesByRegistrar.get(pi as object) ?? new Set<string>();
 	managedNamesByRegistrar.set(pi as object, managedNames);
@@ -106,11 +115,20 @@ export function registerMcpTierBTools(
 	const stubSwap = input.searchMode && input.settings.stubSwap === true;
 	const stubbed = new Set<string>();
 	const registeredNames = new Set(fullDefs.map((def) => def.name));
-	const catalogNames = new Set(toolSearchService.getCatalog().map((doc) => doc.name));
+	// Per-server MCP names sort by name like shared-catalog members: in direct mode they are not
+	// in the search catalog, and keeping their reference order made the tool list follow
+	// which server finished connecting first (#5289). The fixed utility tools keep their
+	// reference place ahead of them; their position never depended on connect order.
+	const catalogNames = new Set([
+		...toolSearchService.getCatalog().map((doc) => doc.name),
+		...fullDefs.map((def) => def.name),
+		...serverGatewayNames,
+	]);
 
 	const activate = (names: readonly string[]): void => {
 		const known = [...new Set(names.filter((name) => registeredNames.has(name)))];
 		if (known.length === 0) return;
+		for (const name of known) promoted.add(name);
 		if (stubSwap) swapStubsToFull(pi, known, stubbed, fullByName);
 		const current = pi.getActiveTools();
 		pi.setActiveTools(orderActiveSet(unionStable(current, known), current, catalogNames));
@@ -147,8 +165,6 @@ export function registerMcpTierBTools(
 	// stubSwap: every search-mode tool is registered as a tiny stub and kept
 	// active so the tools array is length-stable; direct tools stay full.
 	const directActive = new Set(activeMcpNames);
-	const promoted = promotedNamesByRegistrar.get(pi as object) ?? new Set<string>();
-	promotedNamesByRegistrar.set(pi as object, promoted);
 	const toRegister: McpToolDefinition[] = fullDefs.map((def) => {
 		if (directActive.has(def.name) || promoted.has(def.name)) return def;
 		stubbed.add(def.name);
@@ -212,7 +228,11 @@ export interface McpStubPromotion {
  * array length-stable under stubSwap. Calling it by name promotes the full
  * definition and runs the call in the same turn, so the model never needs a
  * tool_search round trip; without a promotion hook it only points at tool_search. */
-export function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
+function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
+	const parameters = Type.Object({}, { additionalProperties: true });
+	if (promotion !== undefined) {
+		registerDispatchIdentity(parameters, (input) => getDispatchIdentity(promotion.full.parameters, input));
+	}
 	return {
 		name,
 		label: name,
@@ -220,7 +240,7 @@ export function buildMcpStubDefinition(name: string, promotion?: McpStubPromotio
 			promotion === undefined
 				? `Inactive MCP tool. Run tool_search to activate ${name}, then call it on your next turn.`
 				: `Deferred MCP tool. Call ${name} with its real arguments; it activates and runs on this first call (tool_search lists its schema).`,
-		parameters: Type.Object({}, { additionalProperties: true }),
+		parameters,
 		executionMode: "parallel",
 		async execute(toolCallId, params, signal, onUpdate, ctx): Promise<AgentToolResult<McpToolDetails | undefined>> {
 			if (promotion === undefined) {

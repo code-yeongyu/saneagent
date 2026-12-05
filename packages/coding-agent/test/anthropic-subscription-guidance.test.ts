@@ -46,39 +46,12 @@ describe("claude-sdk-oauth auth guidance", () => {
 	});
 });
 
+// The preset-append notice, the full-mode silence, the preset-append conflict sentence and per-session suppression are
+// owned at the real boundary by anthropic-subscription-options.test.ts (buildAnthropicSubscriptionQueryOptions).
 describe("preset-append deprecation guidance", () => {
-	it("emits a notice for preset-append mode", () => {
-		resetPresetAppendDeprecation();
-		const text = presetAppendDeprecationGuidance({ mode: "preset-append", sessionId: "s1" });
-		expect(text).toContain("deprecated");
-		expect(text).toContain("preset-append");
-		expect(text).toContain("full");
-		expect(text).toContain("removed");
-	});
-
-	it("returns undefined for full mode", () => {
-		resetPresetAppendDeprecation();
-		expect(presetAppendDeprecationGuidance({ mode: "full", sessionId: "s1" })).toBeUndefined();
-	});
-
 	it("returns undefined for override mode", () => {
 		resetPresetAppendDeprecation();
 		expect(presetAppendDeprecationGuidance({ mode: "override", sessionId: "s1" })).toBeUndefined();
-	});
-
-	it("emits at most once per session", () => {
-		resetPresetAppendDeprecation();
-		const first = presetAppendDeprecationGuidance({ mode: "preset-append", sessionId: "s1" });
-		const second = presetAppendDeprecationGuidance({ mode: "preset-append", sessionId: "s1" });
-		expect(first).toContain("deprecated");
-		expect(second).toBeUndefined();
-	});
-
-	it("includes the extra sentence when conflict is true", () => {
-		resetPresetAppendDeprecation();
-		const text = presetAppendDeprecationGuidance({ mode: "preset-append", conflict: true, sessionId: "s1" });
-		expect(text).toContain("systemPromptMode");
-		expect(text).toContain("wins");
 	});
 
 	it("emits a conflict warning for full mode when conflict is true", () => {
@@ -103,11 +76,6 @@ describe("preset-append deprecation guidance", () => {
 		const second = presetAppendDeprecationGuidance({ mode: "full", conflict: true, sessionId: "s1" });
 		expect(first).toContain("systemPromptMode");
 		expect(second).toBeUndefined();
-	});
-
-	it("returns undefined for full mode without conflict", () => {
-		resetPresetAppendDeprecation();
-		expect(presetAppendDeprecationGuidance({ mode: "full", sessionId: "s1" })).toBeUndefined();
 	});
 
 	it("reset re-arms the once-per-session guard for a specific session", () => {

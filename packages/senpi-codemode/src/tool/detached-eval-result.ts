@@ -5,6 +5,7 @@ import type {
 	EvalDetachedCellState,
 } from "./detached-cell-manager.ts";
 import { interruptionStateNote } from "./interrupt-note.ts";
+import { type QueuedWait, queuedWaitDetachClause, queuedWaitPhrase } from "./queued-wait.ts";
 import type {
 	EvalCellResult,
 	EvalControlInput,
@@ -36,22 +37,26 @@ export async function executeEvalControl(
 	return createDetachedControlResult(snapshot);
 }
 
-function createEvalListResult(cellManager: EvalDetachedCellManager): AgentToolResult<EvalListDetails> {
+export function listEvalCells(cellManager: EvalDetachedCellManager): EvalListedCell[] {
 	const { live, recent } = cellManager.list();
-	const snapshots = [...live, ...recent];
-	const cells: EvalListedCell[] = snapshots.map((snapshot) => {
+	return [...live, ...recent].map((snapshot) => {
 		const summary = snapshot.result.details.summary;
 		return {
 			cellId: snapshot.cellId,
 			language: snapshot.language,
 			state: snapshot.state,
 			startedAtMs: snapshot.startedAtMs,
-			...(snapshot.queuedBehind === undefined || snapshot.queuedBehind.length === 0
-				? {}
-				: { queuedBehind: [...snapshot.queuedBehind] }),
+			...(snapshot.queuedBehind === undefined ? {} : { queuedBehind: [...snapshot.queuedBehind] }),
+			...(snapshot.waitingFor === undefined ? {} : { waitingFor: snapshot.waitingFor }),
 			...(summary ? { summary } : {}),
 		};
 	});
+}
+
+function createEvalListResult(cellManager: EvalDetachedCellManager): AgentToolResult<EvalListDetails> {
+	const { live, recent } = cellManager.list();
+	const snapshots = [...live, ...recent];
+	const cells = listEvalCells(cellManager);
 	const text = snapshots
 		.map((snapshot, index) => {
 			const cell = cells[index];
@@ -60,7 +65,10 @@ function createEvalListResult(cellManager: EvalDetachedCellManager): AgentToolRe
 				" ",
 			);
 			const elapsed = Math.floor(snapshot.result.details.durationMs / 1000);
-			const queued = cell.queuedBehind === undefined ? "" : ` queued behind ${cell.queuedBehind.join(", ")}`;
+			const queued =
+				cell.queuedBehind === undefined
+					? ""
+					: ` ${queuedPhrase(cell.queuedBehind, cell.language, cell.waitingFor)}`;
 			return `${cell.cellId} ${cell.language} ${cell.state} ${elapsed}s${queued} - ${preview}`;
 		})
 		.join("\n");
@@ -76,11 +84,13 @@ export function resultAfterDetach(
 	otherLiveCells: number,
 ): AgentToolResult<EvalToolDetails> {
 	if (snapshot.state !== "detached" && snapshot.state !== "running") return createDetachedControlResult(snapshot);
-	const predecessors = snapshot.queuedBehind?.join(", ");
+	const queuedBehind = snapshot.queuedBehind;
 	const text =
-		predecessors === undefined
+		queuedBehind === undefined
 			? `Eval cell ${snapshot.cellId} detached and is running in the ${input.language} kernel (${otherLiveCells} other live cells). Completion arrives as a notification; do not re-run it. eval({ action: "peek" | "stop", cell_id }) or eval({ action: "list" }).`
-			: `Eval cell ${snapshot.cellId} is queued behind ${predecessors} in the ${input.language} kernel and detached; it runs after ${predecessors} and completes as one notification. peek/stop/list with eval({ action, cell_id })`;
+			: queuedBehind.length === 0
+				? `Eval cell ${snapshot.cellId} is detached and ${queuedWaitDetachClause(input.language, snapshot.waitingFor)} and completes as one notification. peek/stop/list with eval({ action, cell_id })`
+				: `Eval cell ${snapshot.cellId} is queued behind ${queuedBehind.join(", ")} in the ${input.language} kernel and detached; it runs after ${queuedBehind.join(", ")} and completes as one notification. peek/stop/list with eval({ action, cell_id })`;
 	return {
 		content: [
 			{
@@ -116,6 +126,7 @@ export function resultForDetachedState(
 	state: EvalDetachedCellState,
 	durationMs: number,
 	queuedBehind?: readonly string[],
+	waitingFor?: QueuedWait,
 ): AgentToolResult<EvalToolDetails> {
 	const details = result.details;
 	const cells = details.cells ?? [];
@@ -124,12 +135,13 @@ export function resultForDetachedState(
 			? []
 			: cells.map((cell, index) => {
 					if (index !== 0) return { ...cell };
-					const { queuedBehind: _previousQueue, ...current } = cell;
+					const { queuedBehind: _previousQueue, waitingFor: _previousWait, ...current } = cell;
 					return {
 						...current,
 						durationMs: terminalDuration(cell, state, durationMs),
 						status: state === "detached" && queuedBehind !== undefined ? "queued" : cellStatus(state),
 						...(queuedBehind === undefined ? {} : { queuedBehind }),
+						...(waitingFor === undefined ? {} : { waitingFor }),
 					};
 				});
 	return {
@@ -162,6 +174,12 @@ export function resultForDetachedState(
 			...(details.jsonOutputs === undefined ? {} : { jsonOutputs: structuredClone(details.jsonOutputs) }),
 		},
 	};
+}
+
+function queuedPhrase(queuedBehind: readonly string[], language: string, waitingFor: QueuedWait | undefined): string {
+	return queuedBehind.length === 0
+		? queuedWaitPhrase(language, waitingFor)
+		: `queued behind ${queuedBehind.join(", ")}`;
 }
 
 function textContent(result: AgentToolResult<EvalToolDetails>): string {

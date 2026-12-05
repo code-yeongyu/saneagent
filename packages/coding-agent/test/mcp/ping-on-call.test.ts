@@ -125,6 +125,8 @@ describe("MCP ping-on-call health", () => {
 		await expect(
 			tool.execute("tc-second", { value: "second" }, undefined, undefined, testContext() as ExtensionToolContext),
 		).rejects.toBeInstanceOf(ToolExecError);
+		// One healthy spawn, then the single renewal attempt and no more. The first connect remembered the legacy
+		// era, so the renewal sends initialize unprobed and needs no extra process for the handshake (D-36).
 		expect(readNumberFile(attemptsFile)).toBe(2);
 	});
 

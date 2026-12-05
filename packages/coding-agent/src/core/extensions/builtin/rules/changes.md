@@ -2,6 +2,27 @@
 
 Vendored from [`code-yeongyu/pi-rules`](https://github.com/code-yeongyu/pi-rules) (see `external-versions.json`).
 
+## 2026-11-28 - Rules honour the instruction scope (omo#15455, #7665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/rules/index.ts` and `packages/coding-agent/src/core/extensions/builtin/rules/commands.ts`: copy `ctx.instructionScope` into the engine config on every hook and command.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/types.ts`: `PiRulesConfig.instructionScope?`.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/engine.ts`: with `agentDirOnly`, discovery passes `skipUserHome`; project-root lookups and `widenToRepositoryRoot` receive the scope; the candidate cache key includes `skipUserHome`.
+- `packages/coding-agent/src/core/extensions/builtin/rules/rules/project-root.ts`: `findProjectRoot(startPath, { markers?, scope? })` (was a positional `markers`) and `widenToRepositoryRoot(projectRoot, scope?)` stop where the scope says.
+
+### Why
+
+- The user-home sources (`~/.claude/CLAUDE.md`, `~/.config/opencode/AGENTS.md`, the `~/.pi|.omo|.opencode|.claude` rules directories) reached every session regardless of `--no-context-files`; `~/.claude/CLAUDE.md` is often a link to `~/AGENTS.md` (omo#15455).
+
+### Why an extension could not handle it
+
+- This is the builtin itself.
+
+### Expected merge conflict zones
+
+- MEDIUM: `findProjectRoot` signature (upstream pi-rules positional `markers`); the engine's discovery call sites.
+
 ## 2026-09-24 - Sync with pi-rules 0.2.0 (senpi#2079)
 
 ### What changed
@@ -106,6 +127,8 @@ Vendored rule constants; nothing for an extension to override.
 - `ui/dynamic-border.ts` and `ui/rules-banner.ts`: constructor parameter properties (`private readonly …`) -> explicit fields + constructor assignment (senpi's root tsconfig is `erasableSyntaxOnly`; parameter properties are disallowed).
 - Runtime dep `picomatch` (+ `@types/picomatch`) added to `package.json`.
 - `rules/project-root.ts`: `findProjectRoot` stops the marker walk when `dirname()` stops progressing, fixing an infinite synchronous loop for targets on a different Windows drive than cwd (or UNC shares). Upstreamed as https://github.com/code-yeongyu/pi-rules/pull/19 and released in pi-rules 0.2.0, so this is no longer a divergence.
+- `rules/finder.ts`: `isSameOrChildPath` rejects an absolute `relative()` result via `isAbsolute()` instead of `startsWith("/")`. On Windows, `relative()` between two different drive roots returns an absolute path (`relative("C:\\proj", "D:\\other")` -> `"D:\\other"`) that starts with neither `".."` nor `"/"`, so the containment test accepted it and `getWalkDirectories` walked the other drive — collecting `AGENTS.md` / `CLAUDE.md` / `.claude/rules` from an unrelated drive as *project* rules. Matches the sibling helper in `rules/engine.ts`, which already uses `isAbsolute()`. POSIX behavior is unchanged (`isAbsolute` and `startsWith("/")` agree there). Propose upstream in `code-yeongyu/pi-rules` and drop the adaptation once a release carrying it is re-vendored.
+- `rules/finder.ts`: `getWalkDirectories` ends the upward walk on `relative(projectRoot, currentDirectory) === ""` instead of an exact string compare. Windows drive letters are case-insensitive, so a target under `c:\\workspace\\proj\\src` never matched a `C:\\workspace\\proj` root and the walk continued to `c:\\workspace` and `c:\\`; `findProjectCandidates` collects rules from every walked directory without re-checking containment, so an `AGENTS.md` above the project root was injected as a *project* rule. Same escape as the cross-drive entry above, reached through drive-letter case. `relative()` folds drive-letter case, and on POSIX the two comparisons already agree, so behavior there is unchanged. Propose upstream in `code-yeongyu/pi-rules` and drop the adaptation once a release carrying it is re-vendored.
 - `rules/constants.ts` + `rules/formatter.ts`: `formatStaticBlock` wraps its output in a model-facing `<project_rules>` … `</project_rules>` envelope, and wraps that in opaque region sentinels (`PROJECT_RULES_REGION_START_MARKER` / `..._END_MARKER`). Provider lanes that rebuild the system prompt instead of forwarding senpi's composed one — the `claude-agent-sdk` builtin — need an explicitly bounded region to extract; unbounded, the block is either dropped entirely or read to end-of-string, which swallows the sections extensions registered later (`mcp`) append below it. The sentinels exist because the semantic `<project_rules>` tags cannot identify the block: surrounding prompt content this builtin does not own (context files before it, extensions appending after it) may legitimately contain them and would be extracted instead. Rule headings and bodies keep their text, except that the four marker literals are neutralized to their `&lt;…&gt;` form: a rule quoting a raw sentinel would terminate extraction early and silently drop every rule after it, while a rule quoting a raw semantic tag would corrupt the envelope structure the model reads. An extension cannot express any of this because the block is produced inside this builtin. Propose upstream in `code-yeongyu/pi-rules` and drop the adaptation once a release carrying it is re-vendored.
 - `config.ts` + `index.ts` + `rules/types.ts`: back-port accepted upstream PR [`pi-rules#25`](https://github.com/code-yeongyu/pi-rules/pull/25) before a release is available. The built-in now resolves `PI_RULES_DISABLED`, `PI_RULES_MAX_RULE_CHARS`, and `PI_RULES_MAX_RESULT_CHARS` when its factory runs; integer limits require a whole-string positive safe integer, and the presence-only disable flag composes with the environment baseline instead of overwriting it with its registered `false` default on the first hook. This cannot be supplied by another extension because the engine config and flag synchronization are private to this builtin. pi-rules 0.2.0 contains that merge, so this is no longer a divergence.
 - `rules/formatter.ts`: Senpi's extra semantic envelope, opaque sentinels, headings, absolute source headers, and separators are included in `maxResultChars`. Upstream budgets only rule bodies because it does not carry this Senpi-specific wrapper; without the adjustment, `PI_RULES_MAX_RESULT_CHARS=300` still produced a 547-character static block and a computed 600-character dynamic budget produced 893 characters. The formatter now subtracts observed formatting overhead and re-renders until the complete static or dynamic block fits, returning no empty envelope when the budget cannot hold one valid rule. An extension cannot fix this after the fact because the over-budget block has already been produced and inserted by this builtin.

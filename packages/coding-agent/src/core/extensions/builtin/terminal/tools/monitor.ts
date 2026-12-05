@@ -23,6 +23,7 @@ import {
 	handMonitorSpec,
 	manifestSessionKey,
 } from "./monitor-manifest-binding.ts";
+import { createRpcMonitor, monitorSourceOf } from "./monitor-rpc.ts";
 import {
 	compileFilter,
 	isCreateInput,
@@ -36,18 +37,8 @@ import {
 import { renderMonitorCall } from "./render.ts";
 import { spawnCommandSession } from "./spawn.ts";
 
-export {
-	bindTerminalManifestWriter,
-	MAX_PENDING_MONITOR_SPECS,
-	pendingDurableSpecCount,
-	unbindTerminalManifestWriter,
-} from "./monitor-manifest-binding.ts";
-export {
-	DEFAULT_MONITOR_TIMEOUT_MS,
-	MAX_MONITOR_TIMEOUT_MS,
-	type MonitorInput,
-	monitorSchema,
-} from "./monitor-schema.ts";
+export { bindTerminalManifestWriter, unbindTerminalManifestWriter } from "./monitor-manifest-binding.ts";
+export { type MonitorInput, monitorSchema } from "./monitor-schema.ts";
 
 async function createMonitor(
 	ctx: TerminalToolContext,
@@ -74,7 +65,9 @@ async function createMonitor(
 	if (input.persistent === true && terminalDir !== undefined) {
 		envOverrides[MONITOR_ENV_STATE_DIR] = await ensureMonitorStateDir(terminalDir, monitorId);
 	}
+	const sessionId = manifestSessionKey(ctx);
 	const { id, runtime } = await spawnCommandSession(ctx, {
+		...(sessionId === undefined ? {} : { sessionId }),
 		command: input.command,
 		cols: resolveDimension(undefined, ctx.defaultCols || DEFAULT_COLS),
 		rows: resolveDimension(undefined, ctx.defaultRows || DEFAULT_ROWS),
@@ -92,7 +85,10 @@ async function createMonitor(
 		command: input.command,
 		persistent: input.persistent === true,
 		deadlineMs,
-		// Only persistent command watches are restartable-command durable: those carry the fire budget.
+		...(input.human_input === true ? { humanInput: true } : {}),
+		...(input.wakes_per_hour !== undefined ? { wakesPerHour: input.wakes_per_hour } : {}),
+		// Only persistent command watches are restartable-command durable: those carry the fire window
+		// and the runaway guard, and only they are wake-paced.
 		durabilityClass: input.persistent === true ? "restartable-command" : "ephemeral",
 		// Same deadline the manifest writer persists, so the footer warns off the live record too.
 		...(input.persistent === true ? { expiresAt: Date.now() + DURABLE_MONITOR_EXPIRY_MS } : {}),
@@ -108,6 +104,8 @@ async function createMonitor(
 			description: input.description,
 			command: input.command,
 			filter: input.filter,
+			...(input.human_input === true ? { humanInput: true } : {}),
+			...(input.wakes_per_hour !== undefined ? { wakesPerHour: input.wakes_per_hour } : {}),
 			cwd,
 			persistent: input.persistent === true,
 		},
@@ -132,16 +130,9 @@ export function createMonitorTool(ctx: TerminalToolContext) {
 		name: TERMINAL_MONITOR_TOOL,
 		label: "monitor",
 		description:
-			"Subscribe to a change instead of polling. Pass command XOR path, never both: command watches a PTY session, injecting matching newline-terminated output lines (stderr merged) plus an exit summary; path natively watches one file and fires once, where create (the default) fires only when the file appears after registration, so use event modify for an existing file, and filter is rejected. Returns a bash_id immediately; peek with bash_output, stop with kill_bash.",
+			'Subscribe to a change instead of polling. Pass one source: command watches a PTY session, injecting matching newline-terminated output lines (stderr merged) plus an exit summary; path natively watches one file and fires once, where create (the default) fires only when the file appears after registration, so use event modify for an existing file, and filter is rejected; target (type rpc) watches sessions\' status, effects and content on every RPC host and terminal ("children", "all" or one session). Returns a bash_id immediately; peek with bash_output, stop with kill_bash.',
 		promptSnippet:
 			"Subscribe to a command's output or a file's create/modify event as injected events instead of polling",
-		promptGuidelines: [
-			"Waiting on observable state (CI checks, builds, log patterns, deploys, a file landing) means a monitor, never a foreground sleep/poll loop.",
-			'Waiting for one file to appear or change is the path branch: `monitor({ description, path, event? })` beats wrapping `test -f` in a shell poll loop; a file that already exists needs `event: "modify"`, since `create` only fires on appearance, and registration needs the parent directory to exist already — when the run creates that directory too, use the `command` branch instead.',
-			"Shape the command for the events you need: one-shot gate = `until <cond>; do sleep 1; done; printf 'READY\\n'` with filter ^READY$; stream = `tail -n 0 -F <log> | grep --line-buffered <pat>` with persistent: true, then kill_bash.",
-			'Persistent command watches are re-run after a restart with `SENPI_MONITOR_RESTORED=1`; keep any baseline in `$SENPI_MONITOR_STATE_DIR` so a move during downtime (at most `$SENPI_MONITOR_DOWNTIME_MS` ms) is still reported: `b="$SENPI_MONITOR_STATE_DIR/base"; p=$(cat "$b" 2>/dev/null || git rev-parse origin/main | tee "$b"); while sleep 30; do git fetch -q || true; n=$(git rev-parse origin/main); [ "$n" != "$p" ] && { echo "MOVED $p..$n"; p=$n; echo "$p" > "$b"; }; done`. A watch whose command exits is not restarted, so keep failures inside the loop non-fatal.',
-			"Sleep loops belong INSIDE the monitor command, never in your turn: about to sleep, re-poll bash_output, or foreground-block on a long command means register a monitor and keep working.",
-		],
 		parameters: monitorSchema,
 		renderCall: renderMonitorCall,
 		async execute(
@@ -176,9 +167,31 @@ export function createMonitorTool(ctx: TerminalToolContext) {
 						: `Monitor ${bashId} re-armed.`,
 				);
 			}
+			const source = monitorSourceOf(input);
+			if (typeof source !== "string") return errorResult(source.error);
+			if (input.wakes_per_hour !== undefined && (source !== "command" || input.persistent !== true))
+				return errorResult(
+					"wakes_per_hour applies to persistent command monitors (command with persistent: true); other watches are not wake-paced.",
+				);
+			if (
+				input.wakes_per_hour !== undefined &&
+				(!Number.isInteger(input.wakes_per_hour) || input.wakes_per_hour < 1 || input.wakes_per_hour > 3600)
+			)
+				return errorResult("wakes_per_hour must be an integer from 1 to 3600.");
+			if (source === "rpc") {
+				if (input.human_input === true)
+					return errorResult(
+						"human_input applies to command monitors; an rpc watch reports session status, not a person's text.",
+					);
+				await ctx.ensurePersistence?.();
+				if (input.persistent === true) {
+					const refused = durableAdmissionError(ctx);
+					if (refused) return refused;
+				}
+				return createRpcMonitor(ctx, input);
+			}
 			const fileInput = isFileCreateInput(input);
 			const commandInput = isCreateInput(input);
-			if (fileInput && commandInput) return errorResult("monitor accepts either command or path, not both.");
 			// Every create binds persistence first (lazy lease + recorder: an ephemeral watch with time
 			// left is restorable too), then durable admission runs before either create branch touches
 			// a PTY or the registry.
@@ -189,6 +202,8 @@ export function createMonitorTool(ctx: TerminalToolContext) {
 			}
 			if (fileInput) {
 				if (input.filter !== undefined) return errorResult("Native file monitors do not support filter.");
+				if (input.human_input === true)
+					return errorResult("human_input applies to command monitors; a file watch carries no message text.");
 				if (!ctx.monitorRegistry)
 					return errorResult("Native file monitors require a lifecycle-owned monitor registry.");
 				try {

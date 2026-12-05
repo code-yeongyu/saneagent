@@ -8,16 +8,20 @@
  * environment-scope case, and inheriting the runner's own would make that case meaningless.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { Socket } from "node:net";
 import { join } from "node:path";
-import { probeHost } from "../../src/modes/rpc/host-probe.ts";
 import { stopHost } from "../../src/modes/rpc/host-stop.ts";
 import { reapProcessesUnder, waitForPidGone } from "../helpers/spawned-host-reaper.ts";
+import { waitForWindowsDaemonExit } from "../helpers/windows-daemon-exit.ts";
+import { probeSandboxHost } from "../helpers/rpc-sandbox-host.ts";
 
 const cliEntry = join(import.meta.dirname, "..", "..", "src", "cli.ts");
 const sandboxes: HostCliSandbox[] = [];
+const fixtureChildren = new Map<ReturnType<typeof spawn>, Promise<unknown>>();
 
 export interface HostCliSandbox {
 	readonly root: string;
@@ -26,6 +30,8 @@ export interface HostCliSandbox {
 	readonly specDir: string;
 	/** Short on purpose: `<socket>.next-<gen>` must stay inside the 104-byte sun_path limit. */
 	readonly socket: string;
+	/** Receipts from this sandbox's successful ensure --json starts, independent of identity probes. */
+	readonly ownedPids: Set<number>;
 }
 
 export interface HostCliResult {
@@ -36,29 +42,71 @@ export interface HostCliResult {
 
 export async function hostCliSandbox(label: string): Promise<HostCliSandbox> {
 	const root = await mkdtemp(join(tmpdir(), `hc-${label}-`));
-	const sandbox = { root, agentDir: join(root, "a"), specDir: join(root, "spec"), socket: join(root, "r.sock") };
+	const sandbox = {
+		root,
+		agentDir: join(root, "a"),
+		specDir: join(root, "spec"),
+		socket: join(root, "r.sock"),
+		ownedPids: new Set<number>(),
+	};
 	sandboxes.push(sandbox);
-	await mkdir(sandbox.agentDir, { recursive: true });
-	await mkdir(sandbox.specDir, { recursive: true });
+	// The host refuses a key root writable by group or others, so the fixture owns its mode (senpi#4541).
+	await mkdir(sandbox.agentDir, { recursive: true, mode: 0o700 });
+	await mkdir(sandbox.specDir, { recursive: true, mode: 0o700 });
 	return sandbox;
 }
 
 /**
  * Ends every daemon these cases started, then removes their sandboxes.
  *
- * The stop comes FIRST and is waited for: a supervisor that is SIGKILLed - which is all the argv
- * sweep can do - never removes the private hop directory it created under the temp dir, and nothing
- * else ever will. The sweep stays as the backstop for a daemon no registration can prove.
+ * Windows uses the successful ensure receipt, not a registration identity that CIM may not prove.
+ * Open the owned supervisor/descendant handles before stopping it and await every exit.
+ * POSIX stops through registration first, then reaps sandbox argv/descendants as the backstop.
+ * One failed sandbox never prevents the others from being stopped.
  */
 export async function sweepHostCliSandboxes(): Promise<void> {
+	const errors: unknown[] = [];
 	for (const sandbox of sandboxes.splice(0)) {
-		const stopped = await stopHost({ socket: sandbox.socket, agentDir: sandbox.agentDir, force: true }).catch(
-			() => undefined,
-		);
-		if (stopped?.action === "stopped") await waitForPidGone(stopped.pid, 30_000);
-		await reapProcessesUnder(sandbox.root);
-		await rm(sandbox.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+		try {
+			if (process.platform === "win32") {
+				for (const pid of sandbox.ownedPids) {
+					try {
+						await waitForWindowsDaemonExit(pid, async () => {
+							try {
+								process.kill(pid, "SIGTERM");
+							} catch (error) {
+								if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+							}
+						});
+					} catch (error) {
+						errors.push(error);
+					}
+				}
+			} else {
+				try {
+					const stopped = await stopHost({ socket: sandbox.socket, agentDir: sandbox.agentDir, force: true });
+					if (stopped.action === "stopped" && !(await waitForPidGone(stopped.pid, 30_000)))
+						throw new Error(`host ${stopped.pid} did not exit`);
+				} finally {
+					await reapProcessesUnder(sandbox.root);
+				}
+			}
+			await rm(sandbox.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+		} catch (error) {
+			errors.push(error);
+		}
 	}
+	for (const [child, closed] of fixtureChildren) {
+		try {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+			await closed;
+		} catch (error) {
+			errors.push(error);
+		} finally {
+			fixtureChildren.delete(child);
+		}
+	}
+	if (errors.length > 0) throw new AggregateError(errors, "host CLI sandbox teardown failed");
 }
 
 /** Runs `senpi host <args>` from source and returns what the process said. */
@@ -66,6 +114,7 @@ export function runHostCli(
 	sandbox: HostCliSandbox,
 	args: readonly string[],
 	extraEnv: Readonly<Record<string, string>> = {},
+	presenter?: (socket: Socket) => Promise<void>,
 ): Promise<HostCliResult> {
 	const child = spawn(process.execPath, [cliEntry, "host", ...args, "--socket", sandbox.socket], {
 		env: {
@@ -79,20 +128,45 @@ export function runHostCli(
 			PI_TELEMETRY: "0",
 			...extraEnv,
 		},
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: presenter ? ["ignore", "pipe", "pipe", "ignore", "pipe"] : ["ignore", "pipe", "pipe"],
 	});
+	const bootstrap = child.stdio[4];
+	const enrollment = presenter && bootstrap instanceof Socket ? presenter(bootstrap) : Promise.resolve();
 	let stdout = "";
 	let stderr = "";
-	child.stdout.on("data", (chunk: Buffer) => {
+	child.stdout?.on("data", (chunk: Buffer) => {
 		stdout += chunk.toString("utf8");
 	});
-	child.stderr.on("data", (chunk: Buffer) => {
+	child.stderr?.on("data", (chunk: Buffer) => {
 		stderr += chunk.toString("utf8");
 	});
-	return new Promise((resolve, reject) => {
+	const exited = new Promise<HostCliResult>((resolve, reject) => {
 		child.once("error", reject);
-		child.once("close", (code) => resolve({ exitCode: code ?? -1, stdout, stderr }));
+		child.once("close", (code) => {
+			const result = { exitCode: code ?? -1, stdout, stderr };
+			try {
+				if (args[0] === "ensure" && code === 0) {
+					const json = onlyJsonLine(result);
+					if (json.action === "start") {
+						if (typeof json.pid !== "number" || !Number.isSafeInteger(json.pid) || json.pid <= 0)
+							throw new Error("successful host start did not report an owned pid");
+						sandbox.ownedPids.add(json.pid);
+					}
+				}
+				resolve(result);
+			} catch (error) {
+				reject(error);
+			}
+		});
 	});
+	return Promise.all([exited, enrollment.catch((error: unknown) => error)])
+		.then(([result, error]) => {
+			if (error !== undefined) throw new Error(`${String(error)}\n${result.stderr}`);
+			return result;
+		})
+		.finally(() => {
+			if (bootstrap instanceof Socket) bootstrap.destroy();
+		});
 }
 
 /**
@@ -149,16 +223,21 @@ export async function startFixtureHost(
 		detached: true,
 		stdio: "ignore",
 	});
+	fixtureChildren.set(child, once(child, "close"));
 	if (child.pid === undefined) throw new Error("fixture host did not spawn");
 	child.unref();
-	await awaitAnswer(sandbox.socket);
+	await awaitAnswer(sandbox);
 	return child.pid;
 }
 
-async function awaitAnswer(socket: string, timeoutMs = 20_000): Promise<void> {
+async function awaitAnswer(
+	sandbox: { readonly agentDir: string; readonly socket: string },
+	timeoutMs = 20_000,
+): Promise<void> {
+	const socket = sandbox.socket;
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() <= deadline) {
-		if (await probeHost({ socket, timeoutMs: 1_000 })) return;
+		if (await probeSandboxHost(sandbox, { timeoutMs: 1_000 })) return;
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 	throw new Error(`no host answered on ${socket} within ${timeoutMs}ms`);

@@ -15,7 +15,7 @@ import {
 	openAiRemoteCompactionIdentity,
 } from "./openai-remote-model.ts";
 import type { OpenAiCompactionItem } from "./openai-remote-schema.ts";
-import { runWithRemoteTimeout } from "./openai-remote-timeout.ts";
+import { type RemoteCompactionTimeout, runWithRemoteTimeout } from "./openai-remote-timeout.ts";
 
 type ProviderRequestPreparation = {
 	transformPayload(payload: unknown): Promise<unknown>;
@@ -31,7 +31,7 @@ export type ResponsesV2CompactionResult = CompactionResult<OpenAiRemoteCompactio
 	details: OpenAiRemoteCompactionDetails;
 };
 
-export function withRemoteCompactionV2Header(headers: ProviderHeaders): ProviderHeaders {
+function withRemoteCompactionV2Header(headers: ProviderHeaders): ProviderHeaders {
 	const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === "x-codex-beta-features");
 	const tokens = new Set(
 		(key === undefined ? "" : (headers[key] ?? ""))
@@ -184,6 +184,7 @@ type V2CompactionEvent =
 			modelId: string;
 			reason: string;
 			transport: "responses-v2";
+			timeout?: RemoteCompactionTimeout;
 	  };
 
 export async function attemptOpenAiResponsesV2Compaction(
@@ -191,6 +192,7 @@ export async function attemptOpenAiResponsesV2Compaction(
 		emit?: (event: V2CompactionEvent) => void;
 		requestId: string;
 		timeoutMs: number;
+		describeTimeout: (waitedMs: number) => RemoteCompactionTimeout;
 	},
 ): Promise<ResponsesV2CompactionResult | undefined> {
 	args.emit?.({
@@ -206,7 +208,7 @@ export async function attemptOpenAiResponsesV2Compaction(
 		const result = await runWithRemoteTimeout({
 			signal: args.event.signal,
 			timeoutMs: args.timeoutMs,
-			onTimeout: () =>
+			onTimeout: (waitedMs) =>
 				args.emit?.({
 					version: 1,
 					action: "remote_fallback",
@@ -215,6 +217,7 @@ export async function attemptOpenAiResponsesV2Compaction(
 					modelId: args.model.id,
 					reason: "remote-compaction-timeout",
 					transport: "responses-v2",
+					timeout: args.describeTimeout(waitedMs),
 				}),
 			run: (signal) => runOpenAiResponsesV2Compaction({ ...args, event: { ...args.event, signal } }),
 		});

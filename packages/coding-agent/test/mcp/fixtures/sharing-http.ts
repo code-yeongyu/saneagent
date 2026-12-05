@@ -4,15 +4,27 @@ import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, PingRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+	CallToolRequestSchema,
+	ListResourcesRequestSchema,
+	ListToolsRequestSchema,
+	PingRequestSchema,
+	ReadResourceRequestSchema,
+	SubscribeRequestSchema,
+	type Tool,
+} from "@modelcontextprotocol/sdk/types.js";
 
 /** Real, stateful HTTP/SSE MCP fixture. All changes are explicitly triggered. */
 export async function sharingHttpFixture(port = 0) {
 	const sessions = new Map<string, { server: Server; transport: StreamableHTTPServerTransport }>();
 	let connects = 0;
+	let connections = 0;
 	let toolName = "echo";
+	let toolSchema: Tool["inputSchema"] = { type: "object" };
 	let pings = 0;
+	const subscribed: string[] = [];
 	let entered = 0;
+	const callAuthorizations: string[] = [];
 	let release: (() => void) | undefined;
 	let barrier: Promise<void> | undefined;
 	const callObservers = new Set<() => void>();
@@ -20,6 +32,7 @@ export async function sharingHttpFixture(port = 0) {
 	let listBarrier: Promise<void> | undefined;
 	let listEntered: (() => void) | undefined;
 	let releaseList: (() => void) | undefined;
+	let listFailure: Error | undefined;
 	const sockets = new Set<Socket>();
 	const eventSockets = new Set<Socket>();
 	const http = createServer(async (req, res) => {
@@ -32,9 +45,17 @@ export async function sharingHttpFixture(port = 0) {
 				const chunks: Buffer[] = [];
 				for await (const chunk of req) chunks.push(Buffer.from(chunk));
 				body = JSON.parse(Buffer.concat(chunks).toString());
+				if (typeof body === "object" && body !== null && "method" in body && body.method === "tools/call") {
+					callAuthorizations.push(String(req.headers.authorization ?? ""));
+				}
 			}
 			if (!session && req.method === "POST" && !id) {
-				const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID });
+				const transport = new StreamableHTTPServerTransport({
+					sessionIdGenerator: randomUUID,
+					onsessioninitialized: () => {
+						connects++;
+					},
+				});
 				const server = new Server(
 					{ name: "sharing-fixture", version: "1.0.0" },
 					{ capabilities: { tools: { listChanged: true }, resources: { subscribe: true }, logging: {} } },
@@ -42,7 +63,18 @@ export async function sharingHttpFixture(port = 0) {
 				server.setRequestHandler(ListToolsRequestSchema, async () => {
 					listEntered?.();
 					await listBarrier;
-					return { tools: [{ name: toolName, inputSchema: { type: "object" } }] };
+					if (listFailure !== undefined) throw listFailure;
+					return { tools: [{ name: toolName, inputSchema: toolSchema }] };
+				});
+				server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+					resources: [{ uri: "test://changed", name: "changed" }],
+				}));
+				server.setRequestHandler(ReadResourceRequestSchema, async (request) => ({
+					contents: [{ uri: request.params.uri, text: "changed body" }],
+				}));
+				server.setRequestHandler(SubscribeRequestSchema, async (request) => {
+					subscribed.push(request.params.uri);
+					return {};
 				});
 				server.setRequestHandler(PingRequestSchema, async () => {
 					pings++;
@@ -64,7 +96,6 @@ export async function sharingHttpFixture(port = 0) {
 				});
 				await server.connect(transport);
 				session = { server, transport };
-				connects++;
 			}
 			if (!session) {
 				res.writeHead(404).end();
@@ -77,6 +108,7 @@ export async function sharingHttpFixture(port = 0) {
 		}
 	});
 	http.on("connection", (socket) => {
+		connections++;
 		sockets.add(socket);
 		socket.once("close", () => {
 			sockets.delete(socket);
@@ -91,8 +123,21 @@ export async function sharingHttpFixture(port = 0) {
 		get connects() {
 			return connects;
 		},
+		get connections() {
+			return connections;
+		},
+		/** URIs named by every resources/subscribe the fixture received, in order. */
+		get subscribed(): readonly string[] {
+			return subscribed;
+		},
 		get pings() {
 			return pings;
+		},
+		get calls() {
+			return entered;
+		},
+		get callAuthorizations(): readonly string[] {
+			return callAuthorizations;
 		},
 		setTools(name: string) {
 			toolName = name;
@@ -138,7 +183,8 @@ export async function sharingHttpFixture(port = 0) {
 			await first.server.sendLoggingMessage({ level: "info", data: message });
 		},
 		dropTransports() {
-			http.closeAllConnections();
+			// Bun's closeAllConnections also stops the listener; drop only accepted transports.
+			for (const socket of sockets) socket.destroy();
 		},
 		async endStreams() {
 			for (const { server } of sessions.values()) await server.close();
@@ -160,6 +206,7 @@ export async function sharingHttpFixture(port = 0) {
 			await Promise.all(closed);
 		},
 		holdLists() {
+			listFailure = undefined;
 			listBarrier = new Promise<void>((resolve) => {
 				releaseList = resolve;
 			});
@@ -167,12 +214,14 @@ export async function sharingHttpFixture(port = 0) {
 				listEntered = resolve;
 			});
 		},
-		releaseLists() {
+		releaseLists(error?: Error) {
+			listFailure = error;
 			releaseList?.();
 			listBarrier = undefined;
 		},
-		async changeTools(name: string) {
+		async changeTools(name: string, schema: Tool["inputSchema"] = { type: "object" }) {
 			toolName = name;
+			toolSchema = schema;
 			// One notification from the first physical connection, not one per owner.
 			const first = sessions.values().next().value;
 			if (!first) throw new Error("fixture has no session");

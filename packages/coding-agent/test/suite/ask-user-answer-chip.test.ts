@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Container, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchMouseEvent } from "../../../tui/src/tui.ts";
-import { formatUserMessage } from "../../src/core/extensions/builtin/ask-user/format.ts";
+import { askUserAnswerDisplayText, formatUserMessage } from "../../src/core/extensions/builtin/ask-user/format.ts";
 import type { ExtensionToolContext, QuestionResponse } from "../../src/core/extensions/types.ts";
 import { type SessionEntry, SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
@@ -62,6 +62,7 @@ function replayHost(sessionManager: SessionManager) {
 		},
 		chatContainer: new Container(),
 		pendingTools: new Map(),
+		askUserAnswerHeaders: new WeakMap(),
 		ui: { requestRender: vi.fn() },
 		editor: { addToHistory: vi.fn() },
 		outputPad: 1,
@@ -72,7 +73,12 @@ function replayHost(sessionManager: SessionManager) {
 		addContinuityNotice: vi.fn(),
 		getMarkdownThemeWithSettings: getMarkdownTheme,
 		getMarkdownTransformers: () => [],
-	}) as { chatContainer: Container; renderSessionEntries(entries: SessionEntry[]): void };
+	}) as {
+		chatContainer: Container;
+		sessionEntryItems(entries: SessionEntry[]): unknown[];
+		prepareTranscript(items: unknown[]): Promise<unknown>;
+		renderSessionItems(transcript: unknown): void;
+	};
 	return host;
 }
 
@@ -124,26 +130,18 @@ describe("ask-user answer chips", () => {
 			comment: "Use the existing flow",
 			unanswered: ["q1"],
 		};
-		const component = new UserMessageComponent(
-			formatUserMessage(response, "chip-request", questions),
-			undefined,
-			1,
-			[],
-			["Auth"],
-		);
+		const content = formatUserMessage(response, "chip-request", questions);
+		if (typeof content === "string") throw new Error("a comment leaves the frame block");
+		const component = new UserMessageComponent(askUserAnswerDisplayText(content) ?? "", undefined, 1, [], ["Auth"]);
 		expect(plain(component)).toEqual(['↳ Auth: "Use the existing flow"']);
 	});
 	it.each(["timed_out", "cancelled"] as const)(
 		"renders %s with the retained header and no invented answer",
 		(status) => {
 			const response: QuestionResponse = { status, answers: {}, unanswered: ["q1"] };
-			const component = new UserMessageComponent(
-				formatUserMessage(response, "chip-request", questions),
-				undefined,
-				1,
-				[],
-				["Auth"],
-			);
+			const frame = formatUserMessage(response, "chip-request", questions);
+			if (typeof frame !== "string") throw new Error("an answer without typed words is one framed string");
+			const component = new UserMessageComponent(frame, undefined, 1, [], ["Auth"]);
 			expect(plain(component)).toEqual(["↳ Auth: (no answer)"]);
 		},
 	);
@@ -160,7 +158,7 @@ describe("ask-user answer chips", () => {
 		cleanups.push(() => controller.abort());
 		const response = Promise.withResolvers<QuestionResponse>();
 		const ctx = delivery.context(() => response.promise);
-		const before = delivery.harness.sessionManager.buildSessionContext().messages;
+		const before = (await delivery.harness.sessionManager.buildSessionContext()).messages;
 		const execution = delivery.tool.execute(
 			"chip-request",
 			{ questions, waitForAnswer: false },
@@ -171,19 +169,18 @@ describe("ask-user answer chips", () => {
 		const settled = delivery.settled(ctx, "chip-request");
 		await execution;
 		expect(
-			delivery.harness.sessionManager
-				.getEntries()
+			(await delivery.harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "custom" && entry.customType === "ask-user:question")
 				.map((entry) => (entry.type === "custom" ? entry.data : undefined)),
 		).toEqual([{ requestId: "chip-request", headers: ["Auth"] }]);
-		expect(delivery.harness.sessionManager.buildSessionContext().messages).toEqual(before);
+		expect((await delivery.harness.sessionManager.buildSessionContext()).messages).toEqual(before);
 		response.resolve(answered);
 		await settled;
 		expect(delivery.deliveries).toEqual([{ content: frame, options: { deliverAs: "followUp" } }]);
 	});
-	it.each(["answered", "timed_out"] as const)(
+	it.each(["answered", "timed_out", "comment-submitted"] as const)(
 		"renders a saved %s frame as a chip through session replay",
-		(status) => {
+		async (status) => {
 			const root = mkdtempSync(join(tmpdir(), "ask-user-chip-replay-"));
 			cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 			const writer = SessionManager.create(root, join(root, "sessions"));
@@ -207,7 +204,11 @@ describe("ask-user answer chips", () => {
 				},
 			});
 			const response: QuestionResponse =
-				status === "answered" ? answered : { status, answers: {}, unanswered: ["q1"] };
+				status === "answered"
+					? answered
+					: status === "comment-submitted"
+						? { status, answers: {}, comment: "Use the existing flow", unanswered: ["q1"] }
+						: { status, answers: {}, unanswered: ["q1"] };
 			writer.appendMessage({
 				role: "user",
 				content: formatUserMessage(response, "chip-request", questions),
@@ -217,9 +218,14 @@ describe("ask-user answer chips", () => {
 			if (!path) throw new Error("Missing persisted replay file");
 			const loaded = SessionManager.open(path);
 			const host = replayHost(loaded);
-			host.renderSessionEntries(loaded.getBranch());
+			host.renderSessionItems(await host.prepareTranscript(host.sessionEntryItems(await loaded.getBranch())));
 			const lines = host.chatContainer.render(80).map((line) => stripAnsi(line).trimEnd());
-			expect(lines).toContain(status === "answered" ? "↳ Auth: OAuth" : "↳ Auth: (no answer)");
+			const chip = {
+				answered: "↳ Auth: OAuth",
+				timed_out: "↳ Auth: (no answer)",
+				"comment-submitted": '↳ Auth: "Use the existing flow"',
+			};
+			expect(lines).toContain(chip[status]);
 			expect(lines.some((line) => line.includes("[Answer to question"))).toBe(false);
 		},
 	);

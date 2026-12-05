@@ -7,11 +7,38 @@
  */
 import { chmodSync, readFileSync } from "node:fs";
 import { type FauxResponseStep, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/compat";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { AgentSession } from "../../src/core/agent-session.ts";
+import { SESSION_CONTROL_DELIVERY_TYPE } from "../../src/core/extensions/session-control-types.ts";
 import { gatewayFixture } from "./rpc-release-gateway-fixture.ts";
 import { nextEvent, startReleaseHost } from "./rpc-release-host-support.ts";
 
 const unprivileged = process.platform !== "win32" && process.getuid?.() !== 0;
+
+/** Refuse the transcript entry, not the preceding custody write (which must now succeed for a positive receipt). */
+function refuseNextRun(session: AgentSession, sessionPath: string): void {
+	const manager = session.sessionManager;
+	const append = manager.appendCustomMessageEntry.bind(manager);
+	const write = vi.spyOn(manager, "appendCustomMessageEntry").mockImplementation((...args) => {
+		if (args[0] === SESSION_CONTROL_DELIVERY_TYPE) {
+			write.mockRestore();
+			chmodSync(sessionPath, 0o444);
+		}
+		return append(...args);
+	});
+}
+
+function deliveryCopiesOnDisk(sessionPath: string, marker: string): number {
+	const transcript = readFileSync(sessionPath, "utf8")
+		.split("\n")
+		.filter(Boolean)
+		.filter((line) => {
+			const entry = JSON.parse(line) as { type: string; customType?: string };
+			return entry.type !== "custom" || entry.customType !== "work-custody";
+		})
+		.join("\n");
+	return transcript.split(marker).length - 1;
+}
 
 describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses", () => {
 	it("is settled as failed, does not hold later deliveries, and is redelivered once the file takes writes", async () => {
@@ -25,7 +52,7 @@ describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses"
 			fauxAssistantMessage("redelivered reply"),
 		]);
 		const { sessionId, sessionPath, session } = await host.open("refused-delivery");
-		chmodSync(sessionPath, 0o444);
+		refuseNextRun(session, sessionPath);
 
 		// When: a delivery starts a turn whose entries the file refuses.
 		let settled = nextEvent(session, "agent_settled");
@@ -56,8 +83,7 @@ describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses"
 		// Then: it is admitted, written once, and emitted.
 		expect(redelivered).toMatchObject({ data: { admitted: [{ delivery_id: "refused-1", kind: "started" }] } });
 		await settled;
-		const text = readFileSync(sessionPath, "utf8");
-		expect(text.split("DELIVERY refused-1").length - 1).toBe(1);
+		expect(deliveryCopiesOnDisk(sessionPath, "DELIVERY refused-1")).toBe(1);
 		expect(session.externalAdmission.list()).toEqual({ pending: [], emitted: ["ok-1", "refused-1"] });
 	});
 
@@ -93,21 +119,24 @@ describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses"
 		]);
 		const { sessionId, sessionPath, session } = await host.open("midrun-recovery");
 		const manager = session.sessionManager;
-		const appendMessage = manager.appendMessage.bind(manager);
+		// AgentSession persists its own turn messages through appendOwnedMessage (senpi#2537).
+		const appendOwnedMessage = manager.appendOwnedMessage.bind(manager);
 		let assistantWritten!: () => void;
 		firstAssistantWritten = new Promise((resolve) => {
 			assistantWritten = resolve;
 		});
-		manager.appendMessage = (message) => {
-			const id = appendMessage(message);
+		manager.appendOwnedMessage = (message) => {
+			const id = appendOwnedMessage(message);
 			if (message.role === "assistant") assistantWritten();
 			return id;
 		};
 		session.subscribe((event) => {
 			if (event.type === "transcript_write_failed" && event.role === "custom") chmodSync(sessionPath, 0o644);
 		});
+		// senpi#6245: the retrying sender is an attached client of the session, like every sender of wake.
+		expect(await host.attach(sessionPath, "mid-run")).toMatchObject({ success: true });
 		redeliverMidRun = () => host.send({ type: "wake", id: "w2", sessionId, delivery_ids: ["refused-1"] }, "mid-run");
-		chmodSync(sessionPath, 0o444);
+		refuseNextRun(session, sessionPath);
 
 		// When: the delivery runs, the sender retries it inside that run, and again after the run settled.
 		let settled = nextEvent(session, "agent_settled");
@@ -124,7 +153,7 @@ describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses"
 			midRun: kindOf(midRunWake),
 			afterSettle: kindOf(afterSettle),
 			mostCopiesInContext: Math.max(...contextCopies),
-			onDisk: readFileSync(sessionPath, "utf8").split("DELIVERY refused-1").length - 1,
+			onDisk: deliveryCopiesOnDisk(sessionPath, "DELIVERY refused-1"),
 			ledger: session.externalAdmission.list(),
 		}).toEqual({
 			midRun: "already_admitted",
@@ -141,7 +170,7 @@ describe.skipIf(!unprivileged)("a delivery whose entry the session file refuses"
 		await using host = await startReleaseHost(gateway.extension);
 		host.faux.setResponses([fauxAssistantMessage("seed reply"), fauxAssistantMessage("refused reply")]);
 		const { sessionId, sessionPath, session } = await host.open("refused-loop");
-		chmodSync(sessionPath, 0o444);
+		refuseNextRun(session, sessionPath);
 		const settled = nextEvent(session, "agent_settled");
 		await host.send({ type: "wake", id: "w1", sessionId, delivery_ids: ["refused-1"] });
 		await settled;

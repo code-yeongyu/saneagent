@@ -1,6 +1,10 @@
 import { resolve } from "node:path";
 import { parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
+import { usageLimitReset } from "../credential-pool/reset-time.ts";
+import { isHealthExhaustionFailure } from "./circuit-probes.ts";
 import type { FallbackLogger } from "./log.ts";
+import { usageLimitScope } from "./usage-limit.ts";
+import { fallbackClassificationText } from "./classification-text.ts";
 
 /**
  * Fallback-chain circuit breaker. An entry that fails out of a configured chain
@@ -34,6 +38,10 @@ export interface CircuitOpenRequest {
 	cooldownMs: number;
 	maxCooldownMs: number;
 	retryAfterMs?: number;
+	/** The reset window a usage limit named for itself; when present it alone sets the open. */
+	resetWindowMs?: number;
+	/** The failure is a verdict for every session: the entry is spent (billing, quota, an account limit). A provider-named wait is not. */
+	exhausted?: boolean;
 }
 
 export interface ProbeToken {
@@ -51,6 +59,7 @@ interface SelectorCircuit {
 	cooldownMs: number;
 	maxCooldownMs: number;
 	probe: { owner: string; generation: number } | undefined;
+	exhausted: boolean;
 }
 
 function nonNegativeMs(value: unknown, fallback: number): number {
@@ -75,8 +84,14 @@ export class FallbackCircuitBreaker {
 
 	open(selector: string, request: CircuitOpenRequest): number {
 		const previous = this.circuits.get(selector);
-		const consecutiveOpens = (previous?.consecutiveOpens ?? 0) + 1;
-		const cooldownMs = Math.min(request.cooldownMs * 2 ** (consecutiveOpens - 1), request.maxCooldownMs);
+		// A failure while the circuit is still open (concurrent sessions failing together) belongs to
+		// the same open episode: it takes no backoff step. Only a failure once the open has elapsed, a
+		// failed half-open probe, advances it (senpi#3467).
+		const sameEpisode = previous !== undefined && request.now < previous.openUntil;
+		const consecutiveOpens = (previous?.consecutiveOpens ?? 0) + (sameEpisode ? 0 : 1);
+		const cooldownMs = sameEpisode
+			? previous.cooldownMs
+			: Math.min(request.cooldownMs * 2 ** (consecutiveOpens - 1), request.maxCooldownMs);
 		const retryAfterMs = request.retryAfterMs;
 		const hinted =
 			retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs > 0
@@ -90,10 +105,16 @@ export class FallbackCircuitBreaker {
 		// hint (a weekly window, or a gateway replaying a stale wait) still gets its single
 		// half-open probe once the ceiling elapses, so a recovered entry is re-checked instead
 		// of refused for the whole hint; a failed probe re-opens with the fresh hint (senpi#2446).
-		const openUntil = Math.max(
-			request.now + cooldownMs,
-			Math.min(retryFloorUntil, request.now + request.maxCooldownMs),
-		);
+		// Without a usage-limit reset window, every hint keeps the doubling cooldown as its floor.
+		// A usage limit's own reset window is when that limit recovers, so it sets the open, shorter
+		// or longer than the cooldown, up to the ceiling; it never cuts a Retry-After wait still
+		// running (senpi#3314).
+		const resetWindowMs = request.resetWindowMs;
+		const hintedUntil = Math.min(retryFloorUntil, request.now + request.maxCooldownMs);
+		const openUntil =
+			resetWindowMs !== undefined && Number.isFinite(resetWindowMs) && resetWindowMs > 0
+				? Math.max(request.now + Math.min(resetWindowMs, request.maxCooldownMs), hintedUntil)
+				: Math.max(sameEpisode ? previous.openUntil : request.now + cooldownMs, hintedUntil);
 		this.circuits.set(selector, {
 			openUntil,
 			retryFloorUntil,
@@ -101,6 +122,7 @@ export class FallbackCircuitBreaker {
 			cooldownMs,
 			maxCooldownMs: request.maxCooldownMs,
 			probe: undefined,
+			exhausted: request.exhausted === true || (sameEpisode && previous.exhausted),
 		});
 		return openUntil;
 	}
@@ -151,6 +173,10 @@ export class FallbackCircuitBreaker {
 		return this.circuits.has(selector);
 	}
 
+	isExhausted(selector: string): boolean {
+		return this.circuits.get(selector)?.exhausted === true;
+	}
+
 	sweep(now: number): void {
 		for (const [selector, circuit] of this.circuits) {
 			if (!circuit.probe && now >= circuit.openUntil + circuit.maxCooldownMs) this.circuits.delete(selector);
@@ -171,6 +197,8 @@ export interface FallbackCircuitAccess {
 	/** Whether the breaker holds any state for the selector, i.e. it, not a session cooldown, governs recovery. */
 	governs(selector: string): boolean;
 	isOpen(selector: string, lane?: CircuitLane): boolean;
+	/** Whether the open circuit records a verdict every session should act on: the entry is spent. */
+	isExhausted(selector: string): boolean;
 	admit(selector: string, lane?: CircuitLane): CircuitAdmission;
 	release(token: ProbeToken): void;
 	releaseAll(): void;
@@ -181,6 +209,8 @@ export interface FallbackCircuitAccessDeps {
 	breaker: FallbackCircuitBreaker;
 	owner(): string;
 	now(): number;
+	/** Wall clock for parsing reset times; the open deadline itself stays on `now`. */
+	wallNow?(): number;
 	settings(): ResolvedFallbackCircuitSettings;
 	logger: FallbackLogger;
 }
@@ -192,14 +222,37 @@ export function createFallbackCircuitAccess(deps: FallbackCircuitAccessDeps): Fa
 			if (!enabled()) return;
 			const { cooldownMs, maxCooldownMs } = deps.settings();
 			const now = deps.now();
+			const message = fallbackClassificationText(failure.errorMessage);
 			const retryAfterMs =
-				failure.retryAfterMs ??
-				(failure.errorMessage === undefined ? undefined : parseRetryAfterMsMarker(failure.errorMessage));
+				failure.retryAfterMs ?? (message === undefined ? undefined : parseRetryAfterMsMarker(message));
+			// A usage limit sets the window only with an absolute reset (resets_at, "resets 3pm") or a
+			// relative one at least the base cooldown; "retry in 7s" on a spent quota is pacing, not a
+			// recovery time, and keeps the doubling floor. Reset times are wall-clock; a monotonic clock
+			// drifts from them after sleep.
+			const reset =
+				message !== undefined && usageLimitScope(message) !== undefined
+					? usageLimitReset(message, (deps.wallNow ?? deps.now)())
+					: undefined;
+			const resetWindowMs =
+				reset !== undefined && (reset.kind === "absolute" || reset.ms >= cooldownMs) ? reset.ms : undefined;
 			deps.breaker.sweep(now);
-			const openUntil = deps.breaker.open(selector, { now, cooldownMs, maxCooldownMs, retryAfterMs });
-			deps.logger.info("circuit_opened", { selector, durationMs: openUntil - now, retryAfterMs });
+			// Only a verdict that the entry is spent for everyone (billing, quota, an account usage limit) moves
+			// sessions that never failed on it. A slow request, an overload or a rate limit with a Retry-After is
+			// this session's view: siblings keep their model and find out on their own request (senpi#3467).
+			const exhausted =
+				message !== undefined && (isHealthExhaustionFailure(message) || usageLimitScope(message) === "account");
+			const openUntil = deps.breaker.open(selector, {
+				now,
+				cooldownMs,
+				maxCooldownMs,
+				retryAfterMs,
+				resetWindowMs,
+				exhausted,
+			});
+			deps.logger.info("circuit_opened", { selector, durationMs: openUntil - now, retryAfterMs, resetWindowMs });
 		},
 		governs: (selector) => enabled() && deps.breaker.has(selector),
+		isExhausted: (selector) => enabled() && deps.breaker.isExhausted(selector),
 		isOpen: (selector, lane = "turn") =>
 			enabled() && deps.breaker.isOpen(selector, deps.now(), laneOwner(deps.owner(), lane)),
 		admit: (selector, lane = "turn") =>

@@ -14,6 +14,10 @@ import {
 	supportsNamedToolChoice,
 } from "../../src/core/extensions/builtin/todotools/first-turn.ts";
 import todotoolsExtension from "../../src/core/extensions/builtin/todotools/index.ts";
+import {
+	FULL_TASK_MANAGEMENT_SECTION,
+	TASK_MANAGEMENT_SECTION,
+} from "../../src/core/extensions/builtin/todotools/prompt.ts";
 import type { SessionEntry } from "../../src/core/session-manager.ts";
 import { createHarness, type Harness } from "./harness.ts";
 import { fauxTodotoolsPi, model, TODO_PAYLOAD } from "./todo-first-turn-harness.ts";
@@ -226,6 +230,59 @@ describe("first-turn tool_choice through the faux pi shape", () => {
 	});
 });
 
+// senpi#7101, senpi#7100: a GPT preset and deepseek-v4-1-flash plan after they have read, so the opener is off
+// there unless the user sets it, and a preset whose core owns the todo rules gets no Task_Management block.
+// The older DeepSeek presets keep both.
+describe("first turn under the active prompt preset", () => {
+	it.each<[string, Api, "force" | "remind" | undefined, boolean, unknown]>([
+		["gpt-6.2-astra-ultrafast", "openai-responses", undefined, false, undefined],
+		["gpt-6.2-sol", "openai-responses", undefined, false, undefined],
+		["gpt-6-astra", "openai-responses", undefined, false, undefined],
+		["gpt-5.6", "openai-responses", undefined, false, undefined],
+		["gpt-6.2-astra", "openai-responses", "force", true, { type: "function", name: "todo" }],
+		["gpt-6.2-astra", "openai-responses", "remind", true, undefined],
+		["deepseek-flash", "openai-completions", undefined, false, undefined],
+		["deepseek/deepseek-v4.1-flash-ultrafast", "openai-completions", undefined, false, undefined],
+		["deepseek-flash", "openai-completions", "force", true, { type: "function", function: { name: "todo" } }],
+		[
+			"deepseek-v4-flash-0731",
+			"openai-completions",
+			undefined,
+			true,
+			{ type: "function", function: { name: "todo" } },
+		],
+	])("%s over %s with todo.firstTurnPlan %s", async (id, api, setting, armed, toolChoice) => {
+		// given
+		const target = model(id, api);
+		const faux = fauxTodotoolsPi(tempDirs, setting === undefined ? { model: target } : { model: target, setting });
+
+		// when
+		const start = await faux.startTurn();
+		const payload = await faux.providerRequest(TODO_PAYLOAD, target);
+
+		// then
+		expect(start.message?.customType).toBe(armed ? FIRST_TURN_CUSTOM_TYPE : undefined);
+		expect(payload?.tool_choice).toEqual(toolChoice);
+	});
+
+	it.each<[string, Api, string]>([
+		["gpt-6.2-astra", "openai-responses", "base"],
+		["gpt-6-astra", "openai-responses", `base\n${TASK_MANAGEMENT_SECTION}`],
+		["claude-opus-5", "anthropic-messages", `base\n${FULL_TASK_MANAGEMENT_SECTION}`],
+		["deepseek-flash", "openai-completions", "base"],
+		["deepseek-v4-flash-0731", "openai-completions", `base\n${TASK_MANAGEMENT_SECTION}`],
+	])("the system prompt after %s", async (id, api, expected) => {
+		// given
+		const faux = fauxTodotoolsPi(tempDirs, { model: model(id, api) });
+
+		// when
+		const start = await faux.startTurn();
+
+		// then
+		expect(start.systemPrompt).toBe(expected);
+	});
+});
+
 async function createTuiHarness(): Promise<Harness> {
 	const harness = await createHarness({ extensionFactories: [todotoolsExtension] });
 	harnesses.push(harness);
@@ -233,10 +290,10 @@ async function createTuiHarness(): Promise<Harness> {
 	return harness;
 }
 
-function firstTurnEntries(harness: Harness): SessionEntry[] {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE);
+async function firstTurnEntries(harness: Harness): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE,
+	);
 }
 
 describe("first-turn reminder through the real AgentSession", () => {
@@ -250,7 +307,7 @@ describe("first-turn reminder through the real AgentSession", () => {
 		await harness.session.prompt("also cover the timeout path");
 
 		// then
-		const entries = firstTurnEntries(harness);
+		const entries = await firstTurnEntries(harness);
 		expect(entries).toHaveLength(1);
 		expect(entries[0]?.type === "custom_message" ? entries[0].display : undefined).toBe(false);
 	}, 20_000);
@@ -272,13 +329,13 @@ describe("first-turn reminder through the real AgentSession", () => {
 			{ customType: "test:bootstrap", content: "Greet the user.", display: false },
 			{ triggerTurn: true },
 		);
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// when
 		await harness.session.prompt("add retries to fetchUser");
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 	}, 20_000);
 
 	it("does not arm for a question", async () => {
@@ -290,6 +347,6 @@ describe("first-turn reminder through the real AgentSession", () => {
 		await harness.session.prompt("how does fetchUser retry?");
 
 		// then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 	}, 20_000);
 });

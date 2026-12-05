@@ -1,3 +1,8 @@
+import { assertCellLive } from "./cell-run-context.js";
+import { groupSignalNotice, noticeChildProcessGroupSignals, shellCommandText, signalsProcessGroup } from "./group-signal-notice.js";
+import { createKillGuard, installKillGuardWrappers, isEngineSpawn, renderShellTemplate } from "./worker-kill-guard.js";
+import { annotateShellError } from "./shell-error-detail.js";
+
 const SHELL_CONFIG_METHODS = ["env", "cwd", "nothrow", "throws"];
 const SHELL_READ_METHODS = ["text", "json", "lines", "arrayBuffer", "bytes", "blob"];
 // `true | ( … )` hands every command in the template an empty pipe as stdin. The worker thread shares
@@ -9,8 +14,10 @@ const STDIN_ISOLATION_HEAD = "true | (\n";
 const STDIN_ISOLATION_TAIL = "\n)";
 
 export function installShellCapture(options) {
+	// Created before any wrapper below, so the judge's own reads use the originals (A8).
+	const guard = options.killGuard === undefined ? undefined : createKillGuard(options.killGuard);
 	const bun = globalThis.Bun;
-	if (!isBunRuntime(bun)) return () => {};
+	if (!isBunRuntime(bun)) return guard === undefined ? () => {} : installKillGuardWrappers(guard);
 	const originalShell = bun.$;
 	const originalSpawn = bun.spawn;
 	const originalSpawnSync = typeof bun.spawnSync === "function" ? bun.spawnSync : null;
@@ -23,10 +30,15 @@ export function installShellCapture(options) {
 		// environment view mirrors the bash tool, which always spawns with an explicit env.
 		originalShell.env({ ...process.env });
 	}
-	bun.$ = capturedShell(originalShell, options);
-	bun.spawn = capturedSpawn(originalSpawn, options, pinEnv);
-	if (originalSpawnSync !== null) bun.spawnSync = capturedSpawnSync(originalSpawnSync, pinEnv);
+	bun.$ = capturedShell(originalShell, options, guard, originalShell.escape, pinEnv);
+	bun.spawn = capturedSpawn(originalSpawn, options, pinEnv, guard);
+	if (originalSpawnSync !== null) bun.spawnSync = capturedSpawnSync(originalSpawnSync, pinEnv, guard);
+	const restoreChildProcessNotice = noticeChildProcessGroupSignals(options.emitText, options.isActive);
+	// Outermost, so a refused command never reaches the group-signal notice.
+	const restoreKillGuard = guard === undefined ? () => {} : installKillGuardWrappers(guard);
 	return () => {
+		restoreKillGuard();
+		restoreChildProcessNotice();
 		bun.$ = originalShell;
 		bun.spawn = originalSpawn;
 		if (originalSpawnSync !== null) bun.spawnSync = originalSpawnSync;
@@ -37,13 +49,19 @@ function isBunRuntime(bun) {
 	return bun !== null && typeof bun === "object" && typeof bun.$ === "function" && typeof bun.spawn === "function";
 }
 
-function capturedShell(originalShell, options) {
+function capturedShell(originalShell, options, guard, escape = originalShell.escape, pinEnv = false) {
 	const shell = (strings, ...expressions) => {
+		assertCellLive();
+		const command = renderShellTemplate(strings, expressions, escape);
+		guard?.command(command, "bun");
 		if (!options.isActive()) return originalShell(strings, ...expressions);
+		if (signalsProcessGroup(shellCommandText(strings, expressions))) options.emitText("stderr", groupSignalNotice("Bun.$"));
 		const promise = originalShell(isolateStdin(strings), ...expressions);
-		return captureShellPromise(promise, options.emitText);
+		return captureShellPromise(promise, options, command);
 	};
-	for (const key of Object.keys(originalShell)) shell[key] = originalShell[key];
+	copyShellKeys(shell, originalShell);
+	if (typeof originalShell.Shell === "function")
+		shell.Shell = capturedShellClass(originalShell.Shell, options, guard, escape, pinEnv);
 	for (const method of SHELL_CONFIG_METHODS) {
 		shell[method] = (...args) => {
 			originalShell[method](...args);
@@ -51,6 +69,28 @@ function capturedShell(originalShell, options) {
 		};
 	}
 	return shell;
+}
+
+// Copies the shell's enumerable own keys the wrapper does not already own, as ordinary writable properties. A
+// function's own `name` and `length` are read-only, so assigning them throws in a module: on Bun 1.4.4 the only own
+// enumerable key of a `new Bun.$.Shell()` instance is `name`. The source's flags are not copied either, because
+// `Bun.$.Shell` itself is non-writable there and the wrapper replaces it right after.
+function copyShellKeys(target, source) {
+	for (const key of Object.keys(source)) {
+		if (Object.hasOwn(target, key)) continue;
+		Object.defineProperty(target, key, { value: source[key], writable: true, enumerable: true, configurable: true });
+	}
+}
+
+// `new Bun.$.Shell()` builds an independent `$` with its own env and cwd; each instance is judged and captured
+// exactly like `Bun.$` itself, so it is no way around the kill guard. While pinning, an instance starts from the
+// worker's env view like the global `$` (senpi#5635); a later `.env()` on it still replaces that.
+function capturedShellClass(OriginalShell, options, guard, escape, pinEnv) {
+	return function Shell(...args) {
+		const instance = new OriginalShell(...args);
+		if (pinEnv && typeof instance.env === "function") instance.env({ ...process.env });
+		return capturedShell(instance, options, guard, escape, pinEnv);
+	};
 }
 
 function isolateStdin(strings) {
@@ -65,13 +105,20 @@ function isolateStdin(strings) {
 	return Object.freeze(Object.assign(cooked, { raw: Object.freeze(raw) }));
 }
 
-function captureShellPromise(promise, emitText) {
+function captureShellPromise(promise, options, command) {
 	const prototype = Object.getPrototypeOf(promise);
+	let waiting = false;
+	let settled = false;
+	const finish = () => {
+		settled = true;
+		if (waiting) options.onShellWait?.(promise, false);
+		waiting = false;
+	};
 	let echo = true;
 	const echoOnce = (output) => {
 		if (!echo) return;
 		echo = false;
-		emitShellOutput(output, emitText);
+		emitShellOutput(output, options.emitText);
 	};
 	prototype.quiet.call(promise);
 	promise.quiet = function quiet() {
@@ -85,15 +132,23 @@ function captureShellPromise(promise, emitText) {
 			return prototype[method].apply(this, args);
 		};
 	}
+	// oxlint-disable-next-line unicorn/no-thenable -- This wraps an existing shell promise to record when the cell awaits it.
 	promise.then = function then(onFulfilled, onRejected) {
+		if (!waiting && !settled) {
+			waiting = true;
+			options.onShellWait?.(promise, true);
+		}
 		return prototype.then.call(
 			this,
 			(output) => {
+				finish();
 				echoOnce(output);
 				return onFulfilled ? onFulfilled(output) : output;
 			},
 			(error) => {
+				finish();
 				echoOnce(error);
+				annotateShellError(error, command);
 				if (onRejected) return onRejected(error);
 				throw error;
 			},
@@ -117,37 +172,60 @@ function outputText(value) {
 
 // Bun.spawnSync inherits the OS environ the same way Bun.spawn does, so a cell calling it
 // without an explicit env must get the worker's view pinned too (measured on Bun 1.4.0).
-function capturedSpawnSync(originalSpawnSync, pinEnv) {
+function capturedSpawnSync(originalSpawnSync, pinEnv, guard) {
 	return (...args) => {
+		assertCellLive();
+		judgeSpawn(guard, args[0]);
 		if (!pinEnv) return originalSpawnSync(...args);
 		const [first, second] = args;
 		if (Array.isArray(first)) {
-			const spawnOptions = second === undefined ? {} : second;
-			if (spawnOptions === null || typeof spawnOptions !== "object" || spawnOptions.env !== undefined)
+			const spawnOptions = second ?? {};
+			if (typeof spawnOptions !== "object" || spawnOptions.env != null)
 				return originalSpawnSync(...args);
 			return originalSpawnSync(first, { ...spawnOptions, env: { ...process.env } });
 		}
-		if (first !== null && typeof first === "object" && first.env === undefined)
+		if (first !== null && typeof first === "object" && first.env == null)
 			return originalSpawnSync({ ...first, env: { ...process.env } });
 		return originalSpawnSync(...args);
 	};
 }
 
-function capturedSpawn(originalSpawn, options, pinEnv) {
+function judgeSpawn(guard, first) {
+	const argv = Array.isArray(first) ? first : first?.cmd;
+	if (guard !== undefined && Array.isArray(argv)) guard.argv(argv);
+}
+
+function capturedSpawn(originalSpawn, options, pinEnv, guard) {
 	return (...args) => {
-		if (!options.isActive()) return originalSpawn(...args);
+		// The engine's own process-table reads (senpi#2881) are not the cell's: a released cell does not refuse them and
+		// they are never tracked as its children. The kill guard still judges them.
+		const engine = isEngineSpawn();
+		if (!engine) assertCellLive();
+		judgeSpawn(guard, args[0]);
 		const [first, second] = args;
+		// The pinned environment applies whether or not a cell is running: a spawn from a timer or callback after its cell
+		// settled would otherwise inherit the OS environ, which still holds withheld credentials (senpi#6820).
+		if (engine || !options.isActive()) {
+			if (!pinEnv) return originalSpawn(...args);
+			if (Array.isArray(first)) {
+				const spawnOptions = second ?? {};
+				return spawnOptions.env == null ? originalSpawn(first, { ...spawnOptions, env: { ...process.env } }) : originalSpawn(...args);
+			}
+			return first !== null && typeof first === "object" && first.env == null
+				? originalSpawn({ ...first, env: { ...process.env } })
+				: originalSpawn(...args);
+		}
 		let child;
 		if (Array.isArray(first)) {
-			const spawnOptions = second === undefined ? {} : second;
-			const effective = pinEnv && spawnOptions.env === undefined ? { ...spawnOptions, env: { ...process.env } } : spawnOptions;
+			const spawnOptions = second ?? {};
+			const effective = pinEnv && spawnOptions.env == null ? { ...spawnOptions, env: { ...process.env } } : spawnOptions;
 			child = needsStderrCapture(effective)
 				? drainStderr(originalSpawn(first, { ...effective, stderr: "pipe" }), options.emitText)
 				: effective === spawnOptions
 					? originalSpawn(...args)
 					: originalSpawn(first, effective);
 		} else {
-			const effective = pinEnv && first !== null && typeof first === "object" && first.env === undefined ? { ...first, env: { ...process.env } } : first;
+			const effective = pinEnv && first !== null && typeof first === "object" && first.env == null ? { ...first, env: { ...process.env } } : first;
 			child = needsStderrCapture(effective)
 				? drainStderr(originalSpawn({ ...effective, stderr: "pipe" }), options.emitText)
 				: effective === first

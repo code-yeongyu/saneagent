@@ -47,6 +47,7 @@ export function buildAnsweredResponse(request: QuestionRequest, draft: QuestionD
 	const comment = draft.comment?.trim();
 	return {
 		status: comment ? "comment-submitted" : "answered",
+		resolvedBy: "local_ui",
 		answers: draft.answers ?? {},
 		...(comment ? { comment: draft.comment } : {}),
 		unanswered: unansweredIds(request, draft),
@@ -61,6 +62,7 @@ export function buildCommentResponse(
 ): QuestionResponse {
 	return {
 		status: "comment-submitted",
+		resolvedBy: "local_ui",
 		answers: draft.answers ?? {},
 		comment,
 		unanswered: unansweredIds(request, draft),
@@ -83,7 +85,7 @@ export function buildTimedOutResponse(
 	};
 }
 
-export function renderStatusLine(unanswered: number, countdownLabel: string, pendingCount = 1): string {
+function renderStatusLine(unanswered: number, countdownLabel: string, pendingCount = 1): string {
 	const countdown = countdownLabel === "" ? "" : theme.fg("muted", ` · ${countdownLabel}`);
 	return (
 		theme.fg("accent", theme.bold("?")) +
@@ -95,26 +97,17 @@ export function renderStatusLine(unanswered: number, countdownLabel: string, pen
 	);
 }
 
-export function renderQuestionLine(question: Question): string {
+function renderQuestionLine(question: Question): string {
 	return (
 		INDENT +
 		theme.fg("text", theme.bold(question.header)) +
-		theme.fg("muted", " — ") +
+		theme.fg("muted", " - ") +
 		theme.fg("text", question.question)
 	);
 }
 
-export function renderOptionsLine(question: Question, remaining: number): string {
-	const parts = question.options.map(
-		(option, index) => theme.fg("dim", `${index + 1}`) + theme.fg("muted", ` ${option.label}`),
-	);
-	parts.push(theme.fg("muted", "own answer"));
-	if (remaining > 0) parts.push(theme.fg("muted", `+${remaining} more question${remaining === 1 ? "" : "s"}`));
-	return INDENT + parts.join(theme.fg("muted", " · "));
-}
-
 /** Hint naming every way into the pending question; the shortcut segment follows the effective binding. */
-export function renderAnswerHint(): string {
+function renderAnswerHint(): string {
 	const shortcut = askUserAnswerKeyHint();
 	const keys = shortcut === "" ? "enter" : `enter or ${shortcut}`;
 	return [
@@ -122,6 +115,25 @@ export function renderAnswerHint(): string {
 		theme.fg("dim", "/answer"),
 		theme.fg("muted", "or just type your reply"),
 	].join(theme.fg("muted", " · "));
+}
+
+/**
+ * How to select text while the app owns the mouse: Option on iTerm2, Option on macOS VS Code only with
+ * `terminal.integrated.macOptionClickForcesSelection`, Shift elsewhere (Windows Terminal, Ghostty,
+ * WezTerm, kitty, VS Code on Windows/Linux). Terminal.app documents no drag bypass (Option-drag is its
+ * rectangular selection); its documented way out is Command-R, which toggles Allow Mouse Reporting.
+ * Inside tmux the outer terminal decides and cannot be detected.
+ */
+export function selectionBypassHint(
+	termProgram = process.env.TERM_PROGRAM ?? "",
+	platform: NodeJS.Platform = process.platform,
+): string {
+	if (termProgram === "iTerm.app") return "option+drag";
+	if (termProgram === "Apple_Terminal") return "cmd+r (toggle mouse reporting)";
+	if (termProgram === "vscode" && platform === "darwin")
+		return "option+drag (with terminal.integrated.macOptionClickForcesSelection)";
+	if (termProgram === "tmux") return "shift+drag (option+drag on iTerm2)";
+	return "shift+drag";
 }
 
 export interface AskUserAsyncWidgetOptions {
@@ -241,12 +253,17 @@ export class AskUserAsyncWidget implements Component {
 				theme.fg("muted", `▸ +${this.pendingCount - 1} more · ${keyText("app.question.next")} next question`),
 				"next",
 			);
-		if (this.options.mouseCaptureActive) {
-			const bypass = ["iTerm.app", "Apple_Terminal"].includes(process.env.TERM_PROGRAM ?? "")
-				? "option+drag"
-				: "shift+drag";
-			lines.push(...new Text(theme.fg("muted", `click an option · ${bypass} to select text`), 0, 0).render(width));
-		}
+		const capture = this.options.mouseCaptureActive ? (this.options.tui?.mouseCaptureState() ?? "armed") : "off";
+		if (capture === "armed")
+			lines.push(
+				...new Text(theme.fg("muted", `click an option · ${selectionBypassHint()} to select text`), 0, 0).render(
+					width,
+				),
+			);
+		else if (capture === "yielded")
+			lines.push(
+				...new Text(theme.fg("muted", "wheel scrolls · press any key to click options again"), 0, 0).render(width),
+			);
 		lines.push(...new Text(renderAnswerHint(), 0, 0).render(width));
 		return lines;
 	}

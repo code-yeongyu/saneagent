@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { applyDatedListPrice } from "./dated-list-prices.ts";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { getBaiModels } from "./generate-models-bai.ts";
 import { fetchOpenGatewayModels } from "./generate-models-opengateway.ts";
+import { applyOpenAiInputCap } from "../src/utils/openai-input-cap.ts";
 import { MODEL_SHARD_SUFFIX, importedModelShards, isPrunableModelShard } from "./model-shards.ts";
+import { GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES } from "./github-copilot-thinking-overrides.ts";
 import { getEffortThinkingLevelMap, type ModelsDevReasoningOption } from "./models-dev-reasoning-options.ts";
 import { buildOpenRouterCatalog, type OpenRouterCatalog, type OpenRouterModelListItem } from "./openrouter-catalog.ts";
+import { CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS, OPENAI_PRIORITY_TIER_MODEL_IDS } from "./openai-priority-tier.ts";
 import {
 	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
@@ -34,9 +38,12 @@ import type {
 import {
 	assertExactModelIds,
 	createModelDataManifest,
+	type ModelDataManifest,
 	type ModelDataStructure,
 	MODEL_DATA_MANIFEST_FILE,
 	readModelDataProviderIds,
+	stableGeneratedAt,
+	readModelDataStructure,
 	validateGeneratedModelData,
 	validateModelDataDirectory,
 } from "./model-data.ts";
@@ -52,21 +59,32 @@ const packageRoot = join(__dirname, "..");
 
 function readGeneratorOptions(args: string[]): {
 	strict: boolean;
+	keepLastGoodOpenGateway: boolean;
 	dataOnly: boolean;
 	jsonOnly: boolean;
 	jsonOutputDir: string | undefined;
 	pretty: boolean;
+	providerIds: string[] | undefined;
+	generatedAt: string | undefined;
 } {
 	let strict = false;
+	let keepLastGoodOpenGateway = false;
 	let dataOnly = false;
 	let jsonOnly = false;
 	let jsonOutputDir: string | undefined;
 	let pretty = false;
+	let providerIds: string[] | undefined;
+	let generatedAt: string | undefined;
 
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
 		if (arg === "--strict") {
 			strict = true;
+			continue;
+		}
+		// senpi#4067: release generation keeps the committed OpenGateway catalog when the feed fails.
+		if (arg === "--keep-last-good-opengateway") {
+			keepLastGoodOpenGateway = true;
 			continue;
 		}
 		if (arg === "--data-only") {
@@ -87,12 +105,40 @@ function readGeneratorOptions(args: string[]): {
 			jsonOutputDir = resolve(value);
 			continue;
 		}
+		if (arg === "--providers") {
+			const value = args[++index];
+			if (!value) throw new Error("--providers requires a comma-separated provider list");
+			const values = value.split(",").map((providerId) => providerId.trim());
+			if (values.some((providerId) => providerId.length === 0)) {
+				throw new Error("--providers cannot contain empty provider IDs");
+			}
+			providerIds = Array.from(new Set(values)).sort();
+			if (providerIds.length !== values.length) throw new Error("--providers cannot contain duplicate provider IDs");
+			continue;
+		}
+		if (arg === "--generated-at") {
+			const value = args[++index];
+			if (!value || Number.isNaN(Date.parse(value))) throw new Error("--generated-at requires an ISO timestamp");
+			generatedAt = new Date(value).toISOString();
+			continue;
+		}
 		throw new Error(`Unknown argument: ${arg}`);
 	}
 
 	if (jsonOnly && !jsonOutputDir) throw new Error("--json-only requires --json-output");
 	if (dataOnly && (jsonOnly || jsonOutputDir)) throw new Error("--data-only cannot be combined with JSON catalog output");
-	return { strict, dataOnly, jsonOnly, jsonOutputDir, pretty };
+	if (providerIds && (dataOnly || jsonOnly || jsonOutputDir)) {
+		throw new Error("--providers cannot be combined with --data-only or JSON catalog output");
+	}
+	// A provider-scoped run is a refresh whose failure must stay visible, never a release regeneration.
+	if (providerIds && keepLastGoodOpenGateway) {
+		throw new Error("--keep-last-good-opengateway cannot be combined with --providers");
+	}
+	// Without --strict every OpenGateway failure already keeps the committed catalog, so the flag would be a no-op.
+	if (keepLastGoodOpenGateway && !strict) {
+		throw new Error("--keep-last-good-opengateway requires --strict");
+	}
+	return { strict, keepLastGoodOpenGateway, dataOnly, jsonOnly, jsonOutputDir, pretty, providerIds, generatedAt };
 }
 
 const generatorOptions = readGeneratorOptions(process.argv.slice(2));
@@ -238,6 +284,21 @@ const TOGETHER_TOGGLE_REASONING_LEVEL_MAP = {
 	low: null,
 	medium: null,
 } as const;
+const TOGGLE_ONLY_THINKING_FORMATS = new Set([
+	"deepseek",
+	"qwen",
+	"qwen-chat-template",
+	"string-thinking",
+	"together",
+	"zai",
+]);
+const TOGGLE_ONLY_THINKING_LEVEL_MAP = {
+	minimal: null,
+	low: null,
+	medium: null,
+	xhigh: null,
+	max: null,
+} as const;
 
 const AI_GATEWAY_MODELS_URL = "https://ai-gateway.vercel.sh/v1";
 const AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh";
@@ -301,6 +362,7 @@ const EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_ANTHROPIC_MODELS = new Set([
 	"github-copilot:claude-sonnet-4.5",
 ]);
 const ANTHROPIC_ALLOWED_FALLBACK_MODELS = {
+	"claude-fable-5-2": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-fable-5-1": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-fable-5": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-opus-5-5": ["claude-opus-4-8", "claude-opus-5"],
@@ -370,11 +432,31 @@ const KIMI_K3_THINKING_LEVEL_MAP = {
 	max: "max",
 } as const;
 const KIMI_K3_MAX_TOKENS = 131072;
+// Official Kimi K3 API prices per 1M tokens (platform.kimi.ai/docs/pricing/chat): cache writes bill at the
+// default 5-minute TTL rate, $3 ($6 for the 1-hour TTL); a cache hit bills only the cached-input price.
 const KIMI_K3_COST = {
 	input: 3,
 	output: 15,
 	cacheRead: 0.3,
-	cacheWrite: 0,
+	cacheWrite: 3,
+} as const;
+// Official Moonshot API prices for the K3 series per 1M tokens (platform.kimi.ai/docs/pricing/chat, checked
+// 2026-10-27). Both Moonshot providers bill these USD list prices; models.dev carries a currency-converted
+// price for moonshotai-cn that drifts daily. K3.1 Pro shares K3's request contract
+// (platform.kimi.ai/docs/api/models-overview: "the same parameter constraints as kimi-k3").
+const MOONSHOT_KIMI_K3_SERIES_COSTS: Record<string, Model<Api>["cost"]> = {
+	"kimi-k3": KIMI_K3_COST,
+	"kimi-k3.1-pro": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+	"kimi-k3.1-pro-highspeed": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
+};
+const MOONSHOT_KIMI_K3_SERIES_THINKING_LEVEL_MAP = {
+	off: null,
+	minimal: null,
+	low: "low",
+	medium: null,
+	high: "high",
+	xhigh: null,
+	max: "max",
 } as const;
 const KIMI_CODING_STABLE_MODELS = {
 	"kimi-for-coding": {
@@ -398,6 +480,8 @@ const KIMI_CODING_STABLE_MODELS = {
 // equivalent Moonshot API rates to estimate the value of subscription usage.
 const KIMI_CODING_IMPLIED_COSTS: Record<string, Model<Api>["cost"]> = {
 	k3: KIMI_K3_COST,
+	"k3.1-pro": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 },
+	"k3.1-pro-highspeed": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 },
 	"kimi-for-coding": { input: 0.95, output: 4, cacheRead: 0.19, cacheWrite: 0 },
 	"kimi-for-coding-highspeed": { input: 1.9, output: 8, cacheRead: 0.38, cacheWrite: 0 },
 	"kimi-k2-thinking": { input: 0.6, output: 2.5, cacheRead: 0.15, cacheWrite: 0 },
@@ -423,6 +507,8 @@ const OPENAI_TOOL_SEARCH_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -430,12 +516,17 @@ const OPENAI_TOOL_SEARCH_MODEL_IDS = new Set([
 ]);
 const OPENAI_ADDITIONAL_TOOLS_MODEL_IDS = OPENAI_TOOL_SEARCH_MODEL_IDS;
 const OPENAI_MID_CONVO_SYSTEM_MESSAGE_MODEL_IDS = OPENAI_TOOL_SEARCH_MODEL_IDS;
+// GPT-6.1 Terra is listed for the subscription only, as in upstream pi's Codex rows (#4578); the API-key row
+// keeps its current flags until it is verified separately.
 const CHATGPT_SUBSCRIPTION_ADDITIONAL_TOOLS_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
+	"gpt-6.1-terra",
 	"gpt-6-sol",
 	"gpt-6-luna",
 ]);
@@ -447,43 +538,61 @@ const OPENAI_LONG_CONTEXT_INPUT_THRESHOLD = 272000;
 // The split follows the model, not the gateway: `applyOpenAiInputCap` runs over every provider's
 // GPT-5.x / GPT-6 rows (Azure, Bedrock, Copilot, OpenRouter, Vercel, OpenGateway, OpenCode...)
 // because those gateways forward the same upstream limit. Issue #1422.
-const OPENAI_DOCUMENTED_CONTEXT_WINDOW_INPUT_CAPS: ReadonlyMap<number, number> = new Map([
-	[400000, OPENAI_LONG_CONTEXT_INPUT_THRESHOLD],
-	[1050000, 922000],
-]);
 const OPENAI_MAX_CONTEXT_INPUT_CAP = 922000;
 // Flagship default context windows. OpenAI documents a 1,050,000-token window for every one of
 // these models; the project deliberately ships cost-tier prompt budgets (users widen through model
-// overrides): GPT-5.6 Sol keeps 650,000; GPT-6 Astra keeps 600,000; GPT-6 Sol and GPT-6.1 Sol
-// ship 400,000 (same price tier, developers.openai.com/api/docs/models/gpt-6.1-sol documents the
-// same 1,050,000 window and 922,000 input cap); GPT-6 Luna ships the full 922,000 input cap.
+// overrides): GPT-5.6 Sol keeps 650,000; GPT-6 Astra and GPT-6.2 Astra keep 600,000; GPT-6 Sol,
+// GPT-6.1 Sol and GPT-6.2 Sol ship 400,000 (same price tier, developers.openai.com/api/docs/models/gpt-6.1-sol
+// and gpt-6.2-sol document the same 1,050,000 window and 922,000 input cap); GPT-6 Luna ships the full
+// 922,000 input cap.
 const GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW = 600000;
 const GPT_6_SOL_DEFAULT_CONTEXT_WINDOW = 400000;
+// Live Codex catalog, 2026-10-12T00:15Z: subscription default only; API budgets stay unchanged (#3150).
+// GPT-6.1 Terra ships with the same 500k on the subscription, as upstream pi's Codex list does (#4578).
+// GPT-6.2 Sol takes the same 500k: openai/codex's models.json gives it context_window 500000, as it does 6.1 Sol.
+const CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW = 500000;
 const GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW = OPENAI_MAX_CONTEXT_INPUT_CAP;
 const OPENAI_FLAGSHIP_DEFAULT_CONTEXT_WINDOWS: ReadonlyMap<string, number> = new Map([
 	["gpt-5.6-sol", 650000],
 	["gpt-6-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6.1-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-luna", GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW],
 ]);
 const GPT_56_SOL_DEFAULT_CONTEXT_WINDOW = 650000;
 // Every GPT-6 tier id, in the order a prefixed or suffixed id is matched (gpt-6-astra-fast,
 // openai/gpt-6-sol, openai-gpt-6-luna, openai/gpt-6.1-sol). Venice drops the point-release dot
-// (openai-gpt-61-sol, as it does for openai-gpt-56-sol), so the dotless marker is listed too.
-// Bare "gpt-6" and "gpt-6.1" stay out so an unknown sibling is not stamped with a tier it
-// does not have.
+// (openai-gpt-61-sol, openai-gpt-62-astra, as it does for openai-gpt-56-sol), so the dotless markers
+// are listed too. Bare "gpt-6", "gpt-6.1" and "gpt-6.2" stay out so an unknown sibling is not stamped
+// with a tier it does not have.
 const GPT_6_FAMILY_DEFAULT_CONTEXT_WINDOWS: ReadonlyArray<readonly [marker: string, contextWindow: number]> = [
 	["gpt-6-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-62-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6.1-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-61-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-62-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-luna", GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW],
 ];
 
-/** GPT-6.1 Sol under either id spelling: `gpt-6.1-sol` or Venice's dotless `gpt-61-sol`. */
-function isGpt61SolId(modelId: string): boolean {
-	return modelId.includes("gpt-6.1-sol") || modelId.includes("gpt-61-sol");
+// GPT-6 Astra, GPT-6.1 Sol and both GPT-6.2 tiers document no `none` effort; the dotless entries are
+// Venice's spellings of the point releases.
+const GPT_6_NO_NONE_EFFORT_MARKERS = [
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-61-sol",
+	"gpt-6.2-astra",
+	"gpt-62-astra",
+	"gpt-6.2-sol",
+	"gpt-62-sol",
+];
+
+function isGpt6NoNoneEffortId(modelId: string): boolean {
+	return GPT_6_NO_NONE_EFFORT_MARKERS.some((marker) => modelId.includes(marker));
 }
 
 function gpt6FamilyDefaultContextWindow(modelId: string): number | undefined {
@@ -494,34 +603,14 @@ function isGpt6FamilyId(modelId: string): boolean {
 	return gpt6FamilyDefaultContextWindow(modelId) !== undefined;
 }
 
-function toOpenAiInputCap(contextWindow: number, maxTokens: number): number {
-	if (maxTokens !== 128000) return contextWindow;
-	return OPENAI_DOCUMENTED_CONTEXT_WINDOW_INPUT_CAPS.get(contextWindow) ?? contextWindow;
-}
-
-const OPENAI_GATEWAY_ID_PREFIX = /^(?:[a-z]{2}\.)?(?:global\.)?openai[./]/;
-
-/** GPT-5.x / GPT-6 rows on any provider: the OpenAI input/output split follows the model, not the gateway. */
-function isOpenAiFlagshipFamilyId(id: string): boolean {
-	const bare = id.replace(OPENAI_GATEWAY_ID_PREFIX, "");
-	return /^gpt-(?:5|6)(?:[.-]|$)/.test(bare) && !bare.startsWith("gpt-oss");
-}
-
-function applyOpenAiInputCap(model: Model<Api>): void {
-	if (!isOpenAiFlagshipFamilyId(model.id)) return;
-	// models.dev (and the gateways that mirror it) report gpt-5-pro output as 272000,
-	// a duplicate of the input sub-limit; the documented max output is 128000.
-	if (model.id.replace(OPENAI_GATEWAY_ID_PREFIX, "") === "gpt-5-pro" && model.maxTokens === 272000) {
-		model.maxTokens = 128000;
-	}
-	model.contextWindow = toOpenAiInputCap(model.contextWindow, model.maxTokens);
-}
 const OPENAI_SHORT_CONTEXT_CAPPED_MODEL_IDS = new Set([
 	"gpt-5.4",
 	"gpt-5.5",
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -535,6 +624,8 @@ const OPENAI_LONG_CONTEXT_PRICING_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -568,8 +659,15 @@ function withOpenAiLongContextPricing(cost: Model<Api>["cost"]): Model<Api>["cos
 
 // GPT-6 Sol / Luna list prices (developers.openai.com/api/docs/models/gpt-6-sol, gpt-6-luna).
 // GPT-6.1 Sol (2026-09-29) keeps Sol's input/output rates and halves cached input to 0.10
-// (developers.openai.com/api/docs/models/gpt-6.1-sol).
+// (developers.openai.com/api/docs/models/gpt-6.1-sol). GPT-6.2 Sol (2026-11-17) keeps 6.1 Sol's rates; GPT-6.2
+// Astra lists 8 / 40 with cached input 0.4 and cache writes 10 (developers.openai.com/api/docs/models/gpt-6.2-sol,
+// gpt-6.2-astra).
+// GPT-6.1 Terra list price (models.dev, matches upstream pi). Only the subscription row reads it here;
+// the API row keeps its models.dev metadata.
+const CHATGPT_SUBSCRIPTION_GPT_61_TERRA_COST: ModelCost = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
 const OPENAI_GPT_6_STANDARD_COSTS: Record<string, ModelCost> = {
+	"gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+	"gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"gpt-6.1-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"gpt-6-sol": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
 	"gpt-6-luna": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
@@ -599,46 +697,6 @@ const OPENAI_RESPONSES_NONE_REASONING_MODELS = new Set([
 	"gpt-6-sol",
 	"gpt-6-luna",
 ]);
-// OpenAI models with Priority processing support, per the OpenAI pricing page's
-// Priority table. `-fast` catalog variants are generated for exactly this set.
-const OPENAI_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-	"gpt-5.4",
-	"gpt-5.4-mini",
-	"gpt-5.2",
-	"gpt-5.1",
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-4.1",
-	"gpt-4.1-mini",
-	"gpt-4.1-nano",
-	"gpt-4o",
-	"gpt-4o-2024-05-13",
-	"gpt-4o-mini",
-	"o3",
-	"o4-mini",
-]);
-
-// Codex backend models eligible for Priority-tier -fast variants. Mirrors the
-// OpenAI priority list but restricted to GPT-5.6 reasoning models that ship on
-// the Codex Responses API; older Codex-only SKUs (gpt-5.3-codex-spark) are
-// Priority-ineligible.
-const CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-]);
 const XAI_BUILTIN_EXCLUDED_MODEL_IDS = new Set([
 	"grok-3",
 	"grok-3-fast",
@@ -648,7 +706,27 @@ const XAI_BUILTIN_EXCLUDED_MODEL_IDS = new Set([
 // Documented per-model xAI reasoning specifications. Grok 4.6 exposes low/medium/high/xhigh;
 // the fixed-reasoning Grok 4.20 variant exposes only `high`. Models without an entry fall back
 // to `applyThinkingLevelMetadata()`'s "no verified effort options" defaults.
+// Grok 4.3 and 4.5 are pinned here rather than taken from models.dev: xAI's reasoning guide documents `xhigh` only on
+// grok-4.6 and later (grok-4.5 treats it as `high`), so neither model offers `xhigh` until xAI's API is verified to accept it.
 const XAI_THINKING_LEVEL_MAPS: Record<string, NonNullable<Model<"openai-responses">["thinkingLevelMap"]>> = {
+	"grok-4.3": {
+		off: "none",
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: null,
+		max: null,
+	},
+	"grok-4.5": {
+		off: null,
+		minimal: null,
+		low: "low",
+		medium: "medium",
+		high: "high",
+		xhigh: null,
+		max: null,
+	},
 	"grok-4.6": {
 		off: null,
 		minimal: null,
@@ -701,15 +779,6 @@ const GITHUB_COPILOT_EXTENDED_CONTEXT_MODELS = new Set([
 	"gpt-6-sol",
 ]);
 
-// Checked manually against the authenticated GitHub Copilot /models endpoint on 2026-06-15.
-// Keep this to narrow corrections over models.dev metadata instead of snapshotting Copilot's catalog.
-const GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES = {
-	"claude-opus-4.7": { minimal: "low" },
-	"claude-opus-4.8": { minimal: "low" },
-	"claude-opus-5": { minimal: "low" },
-	"claude-sonnet-4.6": { minimal: "low", max: "max" },
-} satisfies Record<string, NonNullable<Model<Api>["thinkingLevelMap"]>>;
-
 function mergeThinkingLevelMap(model: Model<any>, map: NonNullable<Model<any>["thinkingLevelMap"]>): void {
 	model.thinkingLevelMap = { ...model.thinkingLevelMap, ...map };
 }
@@ -718,6 +787,50 @@ const modelsDevReasoningOptions = new Map<string, ModelsDevReasoningOption[]>();
 
 function getModelKey(model: Pick<Model<Api>, "provider" | "id">): string {
 	return `${model.provider}:${model.id}`;
+}
+
+// OpenGateway enriches `x-ai/<id>` from models.dev too: drop the efforts the xAI pin rejects so both routes agree.
+function withXaiThinkingPin<T extends { reasoning_options?: ModelsDevReasoningOption[] }>(id: string, source: T): T {
+	const pin = XAI_THINKING_LEVEL_MAPS[id.replace(/^x-ai\//, "")];
+	if (!pin || source.reasoning_options === undefined) return source;
+	const allowed = (value: string | null): boolean =>
+		value === null || value === "default" || (value === "none" ? pin.off !== null : pin[value as keyof typeof pin] != null);
+	return {
+		...source,
+		reasoning_options: source.reasoning_options.map((option) =>
+			option.type === "effort" ? { ...option, values: option.values.filter(allowed) } : option,
+		),
+	};
+}
+
+// models.dev marks a model `deprecated` while the provider still serves it. A deprecated row the previous
+// generated catalog already shipped stays, labeled `deprecated: true`, so nobody loses a working model; a
+// deprecated row the catalog did not ship is skipped as before, and a row gone from models.dev drops out.
+const deprecatedUpstreamModels = new Set<string>();
+const previouslyShippedModels = readPreviouslyShippedModelKeys();
+function readPreviouslyShippedModelKeys(): Set<string> {
+	const keys = new Set<string>();
+	const dataDir = join(packageRoot, "src/providers/data");
+	if (!existsSync(dataDir)) return keys;
+	for (const file of readdirSync(dataDir)) {
+		if (!file.endsWith(".json") || file === MODEL_DATA_MANIFEST_FILE) continue;
+		const groups = JSON.parse(readFileSync(join(dataDir, file), "utf8")) as Record<string, Record<string, { id?: unknown; provider?: unknown }>>;
+		for (const rows of Object.values(groups)) {
+			for (const row of Object.values(rows)) {
+				if (typeof row.id === "string" && typeof row.provider === "string") keys.add(`${row.provider}:${row.id}`);
+			}
+		}
+	}
+	return keys;
+}
+function keepDeprecatedUpstream(provider: string, modelId: string): boolean {
+	const key = `${provider}:${modelId}`;
+	if (!previouslyShippedModels.has(key)) return false;
+	deprecatedUpstreamModels.add(key);
+	return true;
+}
+function applyDeprecatedUpstreamMetadata(model: Model<Api>): void {
+	if (deprecatedUpstreamModels.has(`${model.provider}:${model.id}`)) model.deprecated = true;
 }
 
 function recordModelsDevReasoningOptions(provider: string, id: string, sourceModel: ModelsDevModel): void {
@@ -749,6 +862,23 @@ function applyModelsDevReasoningOptionMetadata(model: Model<Api>): void {
 	if (!reasoningOptions || !supportsDirectReasoningEffort(model)) return;
 	const thinkingLevelMap = getEffortThinkingLevelMap(reasoningOptions);
 	if (thinkingLevelMap) mergeThinkingLevelMap(model, thinkingLevelMap);
+}
+
+function applyToggleOnlyThinkingLevelMap(model: Model<Api>): void {
+	if (model.api !== "openai-completions" || !model.reasoning || model.thinkingLevelMap !== undefined) return;
+
+	const compat = model.compat as OpenAICompletionsCompat | undefined;
+	const reasoningOptions = modelsDevReasoningOptions.get(getModelKey(model));
+	if (
+		compat?.supportsReasoningEffort !== false ||
+		compat.thinkingFormat === undefined ||
+		!TOGGLE_ONLY_THINKING_FORMATS.has(compat.thinkingFormat) ||
+		reasoningOptions?.some((option) => option.type === "effort")
+	) {
+		return;
+	}
+
+	model.thinkingLevelMap = { ...TOGGLE_ONLY_THINKING_LEVEL_MAP };
 }
 
 function getTogetherCompat(modelId: string, reasoning: boolean): OpenAICompletionsCompat {
@@ -815,33 +945,41 @@ function supportsAnthropicMidConvoEffort(modelId: string): boolean {
 	const id = modelId.toLowerCase().replace(/^~?anthropic\//, "");
 	return (
 		/^claude-opus-5(?:[.-]5)?(?:-\d{8})?$/.test(id) ||
-		/^claude-sonnet-5[.-]5(?:-\d{8})?$/.test(id) ||
-		/^claude-(?:fable|mythos)-5(?:[.-]1)(?:-\d{8})?$/.test(id)
+		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(id) ||
+		/^claude-(?:fable|mythos)-5[.-][12](?:-\d{8})?$/.test(id)
 	);
 }
 
 // Opus 5.5 and Sonnet 5.5 reject `thinking: {type: "disabled"}` and `{type: "enabled"}` alike (400:
 // `"thinking.type.disabled" is not supported for this model`); only adaptive thinking is accepted.
+// Haiku 5.5 rejects `enabled` too, but its effort docs accept `disabled` at effort `high` or below (400 only
+// at `xhigh` / `max`, and a differing per-message effort while disabled is a 400). Exposing that real
+// thinking-off needs marker handling (senpi#2927), so until then it is held to the adaptive-only contract,
+// whose thinking-off shape (unset + effort `low`) is valid either way.
 function isAnthropicAdaptiveOnlyModel(modelId: string): boolean {
 	return (
 		modelId.includes("fable-5") ||
+		modelId.includes("mythos-5") ||
 		modelId.includes("opus-5-5") ||
 		modelId.includes("opus-5.5") ||
 		modelId.includes("sonnet-5-5") ||
-		modelId.includes("sonnet-5.5")
+		modelId.includes("sonnet-5.5") ||
+		modelId.includes("haiku-5-5") ||
+		modelId.includes("haiku-5.5")
 	);
 }
 
 function supportsAnthropicMidConvoSystemMessages(modelId: string): boolean {
 	return (
 		/^claude-opus-(?:4[.-]8|5(?:[.-]5)?)(?:-\d{8})?$/.test(modelId) ||
-		/^claude-sonnet-5[.-]5(?:-\d{8})?$/.test(modelId) ||
-		/^claude-(?:fable|mythos)-5(?:[.-]1)?(?:-\d{8})?$/.test(modelId)
+		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(modelId) ||
+		/^claude-(?:fable|mythos)-5(?:[.-][12])?(?:-\d{8})?$/.test(modelId)
 	);
 }
 
 function isAnthropicAdaptiveThinkingModel(modelId: string): boolean {
 	return (
+		modelId.includes("mythos-5") ||
 		modelId.includes("opus-4-6") ||
 		modelId.includes("opus-4.6") ||
 		modelId.includes("opus-4-7") ||
@@ -856,7 +994,9 @@ function isAnthropicAdaptiveThinkingModel(modelId: string): boolean {
 		modelId.includes("sonnet.5") ||
 		modelId.includes("opus-5") ||
 		modelId.includes("opus.5") ||
-		modelId.includes("fable-5")
+		modelId.includes("fable-5") ||
+		modelId.includes("haiku-5-5") ||
+		modelId.includes("haiku-5.5")
 	);
 }
 
@@ -870,7 +1010,9 @@ function isAnthropicTemperatureUnsupportedModel(modelId: string): boolean {
 		id.includes("opus-5") ||
 		id.includes("opus.5") ||
 		id.includes("sonnet-5-5") ||
-		id.includes("sonnet-5.5")
+		id.includes("sonnet-5.5") ||
+		id.includes("haiku-5-5") ||
+		id.includes("haiku-5.5")
 	);
 }
 
@@ -893,6 +1035,7 @@ const OPENAI_COMPLETIONS_DEFAULT_COMPAT = {
 	zaiToolStream: false,
 	supportsStrictMode: false,
 	supportsOpenAIGrammarTools: false,
+	mixedStrictTools: true,
 	supportsMidConvoSystemMessages: false,
 	supportsMidConvoToolAdditions: false,
 	sendSessionAffinityHeaders: false,
@@ -1002,6 +1145,7 @@ function detectOpenAICompletionsCompat(model: Model<"openai-completions">): Open
 		zaiToolStream: false,
 		// Preserve built-in behavior as explicit metadata against the conservative runtime default.
 		supportsStrictMode: !isMoonshot && !isTogether && !isCloudflareAiGateway && !isNvidia && !isCerebras,
+		mixedStrictTools: true,
 		supportsOpenAIGrammarTools: false,
 		supportsMidConvoSystemMessages: false,
 		supportsMidConvoToolAdditions: false,
@@ -1138,7 +1282,11 @@ function applyOpenAIGrammarToolCompatMetadata(model: Model<Api>): void {
 function applyOpenAIToolSearchMetadata(model: Model<Api>): void {
 	const isOpenAIResponses = model.provider === "openai" && model.api === "openai-responses";
 	const isChatGptSubscription = model.provider === "chatgpt-subscription" && model.api === "openai-codex-responses";
-	if (!(isOpenAIResponses || isChatGptSubscription) || !OPENAI_TOOL_SEARCH_MODEL_IDS.has(model.id)) return;
+	const supportsToolSearch =
+		(isOpenAIResponses && OPENAI_TOOL_SEARCH_MODEL_IDS.has(model.id)) ||
+		(isChatGptSubscription &&
+			(OPENAI_TOOL_SEARCH_MODEL_IDS.has(model.id) || CHATGPT_SUBSCRIPTION_ADDITIONAL_TOOLS_MODEL_IDS.has(model.id)));
+	if (!supportsToolSearch) return;
 	const supportsAdditionalTools =
 		(isOpenAIResponses && OPENAI_ADDITIONAL_TOOLS_MODEL_IDS.has(model.id)) ||
 		(isChatGptSubscription && CHATGPT_SUBSCRIPTION_ADDITIONAL_TOOLS_MODEL_IDS.has(model.id));
@@ -1157,7 +1305,7 @@ function applyOpenAIToolSearchMetadata(model: Model<Api>): void {
 function applyOpenAICompletionsTranscriptMetadata(model: Model<Api>): void {
 	if (model.api !== "openai-completions") return;
 	const isKimiK3 =
-		(model.provider.startsWith("moonshot") && model.id === "kimi-k3") ||
+		(model.provider.startsWith("moonshot") && Object.hasOwn(MOONSHOT_KIMI_K3_SERIES_COSTS, model.id)) ||
 		(model.provider === "fireworks" && model.id.includes("kimi-k3")) ||
 		((model.provider === "opencode" || model.provider === "opencode-go") && model.id === "kimi-k3");
 	const isMoonshotKimiK2 =
@@ -1189,10 +1337,10 @@ function applyOpenAIResponsesTranscriptMetadata(model: Model<Api>): void {
 	const isChatGptSubscription = model.provider === "chatgpt-subscription" && model.api === "openai-codex-responses";
 	const isProxiedResponses =
 		OPENAI_RESPONSES_PROXY_PROVIDERS.has(model.provider) && model.api === "openai-responses";
-	if (
-		!(isOpenAIResponses || isChatGptSubscription || isProxiedResponses) ||
-		!OPENAI_MID_CONVO_SYSTEM_MESSAGE_MODEL_IDS.has(model.id)
-	) {
+	const supportsMidConvo =
+		OPENAI_MID_CONVO_SYSTEM_MESSAGE_MODEL_IDS.has(model.id) ||
+		(isChatGptSubscription && CHATGPT_SUBSCRIPTION_ADDITIONAL_TOOLS_MODEL_IDS.has(model.id));
+	if (!(isOpenAIResponses || isChatGptSubscription || isProxiedResponses) || !supportsMidConvo) {
 		return;
 	}
 	model.compat = {
@@ -1221,10 +1369,15 @@ function applyOpenAIExplicitPromptCacheMetadata(model: Model<Api>): void {
 // prefix; a new top-level `reasoning.effort` reports `reasoning_effort_changed` and caches 0.
 // The direct API accepts the item on the same GPT-5.6+ family that prices cache writes
 // (measured 2026-09-24 on gpt-6-luna and gpt-5.6-luna). The Codex backend was verified on
-// gpt-6-astra; gpt-6.1-sol joins because openai/codex's models.json flags exactly these two ids
-// `supports_reasoning_effort_updates: true` (gpt-6-sol and gpt-6-luna are not flagged), so the
+// gpt-6-astra; gpt-6.1-sol, gpt-6.2-astra and gpt-6.2-sol join because openai/codex's models.json flags
+// them `supports_reasoning_effort_updates: true` (gpt-6-sol and gpt-6-luna are not flagged), so the
 // ChatGPT subscription lane stays limited to those ids.
-const CHATGPT_SUBSCRIPTION_CONFIGURATION_UPDATE_MODEL_IDS = new Set(["gpt-6-astra", "gpt-6.1-sol"]);
+const CHATGPT_SUBSCRIPTION_CONFIGURATION_UPDATE_MODEL_IDS = new Set([
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+]);
 
 function applyOpenAIConfigurationUpdateMetadata(model: Model<Api>): void {
 	const isOpenAI = model.provider === "openai" && model.api === "openai-responses" && model.cost.cacheWrite > 0;
@@ -1245,6 +1398,10 @@ function applyOpenAIConfigurationUpdateMetadata(model: Model<Api>): void {
 // first-party OpenAI catalogs carry the input cap, so the effective Astra budget
 // changed with the provider that routed the request.
 function applyGpt6ContextWindow(model: Model<Api>): void {
+	if (model.provider === "chatgpt-subscription" && (model.id === "gpt-6.1-sol" || model.id === "gpt-6.2-sol")) {
+		model.contextWindow = CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW;
+		return;
+	}
 	const contextWindow = gpt6FamilyDefaultContextWindow(model.id);
 	if (contextWindow === undefined) return;
 	model.contextWindow = contextWindow;
@@ -1257,10 +1414,10 @@ const GPT_6_THINKING_LEVEL_APIS = new Set<Api>([
 	"openai-completions",
 ]);
 
-// The documented GPT-6 ladder is low/medium/high/xhigh/max with no `minimal`; Astra and GPT-6.1 Sol
-// also omit `none` (GPT-6 guide, Limitations), so `off` stays whatever the provider rules set for
-// GPT-6 Sol and Luna ("none" on the direct OpenAI provider, absent elsewhere) and is forced off for
-// Astra and GPT-6.1 Sol.
+// The documented GPT-6 ladder is low/medium/high/xhigh/max with no `minimal`; Astra, GPT-6.1 Sol, GPT-6.2
+// Astra and GPT-6.2 Sol also omit `none` (GPT-6 guide, Limitations; GPT-6.2 model pages), so `off` stays
+// whatever the provider rules set for GPT-6 Sol and Luna ("none" on the direct OpenAI provider, absent
+// elsewhere) and is forced off for those ids.
 function applyGpt6ThinkingLevels(model: Model<Api>): void {
 	if (!isGpt6FamilyId(model.id) || !GPT_6_THINKING_LEVEL_APIS.has(model.api)) return;
 	mergeThinkingLevelMap(model, {
@@ -1271,7 +1428,7 @@ function applyGpt6ThinkingLevels(model: Model<Api>): void {
 		xhigh: "xhigh",
 		max: "max",
 	});
-	if (model.id.includes("gpt-6-astra") || isGpt61SolId(model.id)) {
+	if (isGpt6NoNoneEffortId(model.id)) {
 		mergeThinkingLevelMap(model, { off: null });
 	}
 }
@@ -1346,14 +1503,16 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 		(model.id === "gpt-6-astra" ||
 			model.id === "gpt-6-sol" ||
 			model.id === "gpt-6-luna" ||
-			model.id === "gpt-6.1-sol") &&
+			model.id === "gpt-6.1-sol" ||
+			model.id === "gpt-6.2-astra" ||
+			model.id === "gpt-6.2-sol") &&
 		(model.api === "openai-responses" ||
 			model.api === "azure-openai-responses" ||
 			model.api === "openai-codex-responses")
 	) {
 		mergeThinkingLevelMap(model, {
-			// GPT-6 Astra and GPT-6.1 Sol reject reasoning.effort "none".
-			off: model.id === "gpt-6-astra" || model.id === "gpt-6.1-sol" ? null : "none",
+			// GPT-6 Astra, GPT-6.1 Sol and both GPT-6.2 tiers reject reasoning.effort "none".
+			off: isGpt6NoNoneEffortId(model.id) ? null : "none",
 			minimal: null,
 			low: "low",
 			medium: "medium",
@@ -1573,6 +1732,28 @@ function normalizeNvidiaModelId(modelId: string): string {
 
 function roundCost(value: number): number {
 	return Number(value.toFixed(6));
+}
+
+// Claude Haiku 5.5 bills the whole request at five times every base rate once the prompt exceeds 100K input
+// tokens, on every route (https://platform.claude.com/docs/en/about-claude/pricing). Catalogs that list it
+// with flat prices (regional Bedrock, batch variants, gateways) take the tier from their own base rates.
+const CLAUDE_HAIKU_55_LONG_CONTEXT_INPUT_THRESHOLD = 100000;
+const CLAUDE_HAIKU_55_BANDED_MAX_TOKENS = 32000;
+
+function withClaudeHaiku55LongContextPricing(cost: ModelCost): ModelCost {
+	if (cost.tiers?.length) return cost;
+	return {
+		...cost,
+		tiers: [
+			{
+				inputTokensAbove: CLAUDE_HAIKU_55_LONG_CONTEXT_INPUT_THRESHOLD,
+				input: roundCost(cost.input * 5),
+				output: roundCost(cost.output * 5),
+				cacheRead: roundCost(cost.cacheRead * 5),
+				cacheWrite: roundCost(cost.cacheWrite * 5),
+			},
+		],
+	};
 }
 
 function getModelsDevCost(cost: ModelsDevModel["cost"]): ModelCost {
@@ -1866,7 +2047,7 @@ function processBasetenModels(provider: ModelsDevProvider | undefined): Model<Ap
 	const models: Model<Api>[] = [];
 
 	for (const [modelId, model] of Object.entries(provider.models)) {
-		if (model.status === "deprecated") continue;
+		if (model.status === "deprecated" && !keepDeprecatedUpstream("baseten", modelId)) continue;
 
 		const reasoning = model.reasoning === true;
 		const reasoningOptions = model.reasoning_options ?? [];
@@ -2135,6 +2316,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(data.anthropic.models)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream("anthropic", modelId)) continue;
 
 				models.push({
 					id: modelId,
@@ -2377,7 +2559,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 					contextWindow: m.limit?.context || 4096,
 					maxTokens: m.limit?.output || 4096,
 				});
-				recordModelsDevReasoningOptions("xai", modelId, m);
+				if (!thinkingLevelMap) recordModelsDevReasoningOptions("xai", modelId, m);
 			}
 		}
 
@@ -2568,7 +2750,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(togetherProvider.models)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
-				if (m.status === "deprecated") continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream("together", modelId)) continue;
 
 				const reasoning = m.reasoning === true;
 				const thinkingLevelMap = getTogetherThinkingLevelMap(modelId, reasoning);
@@ -2602,7 +2784,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(data.venice.models)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
-				if (m.status === "deprecated") continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream("venice", modelId)) continue;
 
 				models.push({
 					id: modelId,
@@ -2634,7 +2816,9 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 		// - null/undefined/@ai-sdk/openai-compatible → openai-completions
 		const opencodeVariants = [
 			{ key: "opencode", provider: "opencode", basePath: "https://opencode.ai/zen" },
-			{ key: "opencode-go", provider: "opencode-go", basePath: "https://opencode.ai/zen/go" },
+			// Go's documented base (https://opencode.ai/docs/go/). The legacy /zen/go keeps the OpenAI and
+			// Anthropic wires but has no native generate-content route (404), senpi#3377.
+			{ key: "opencode-go", provider: "opencode-go", basePath: "https://opencode.ai/inference/go" },
 		] as const;
 
 		for (const variant of opencodeVariants) {
@@ -2643,7 +2827,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(data[variant.key].models)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
-				if (m.status === "deprecated") continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream(variant.provider, modelId)) continue;
 
 				const npm = m.provider?.npm;
 				let api: Api;
@@ -2746,7 +2930,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(data["github-copilot"].models)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
-				if (m.status === "deprecated") continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream("github-copilot", modelId)) continue;
 
 				// Claude 4.x and 5.x models route to Anthropic Messages API
 				const isCopilotClaude = /^claude-(haiku|sonnet|opus|fable)-[45]([.\-]|$)/.test(modelId);
@@ -2912,7 +3096,8 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, m] of Object.entries(moonshotModels[key])) {
 				if (m.tool_call !== true) continue;
 
-				const isKimiK3 = modelId === "kimi-k3";
+				const kimiK3SeriesCost = MOONSHOT_KIMI_K3_SERIES_COSTS[modelId];
+				const isKimiK3 = kimiK3SeriesCost !== undefined;
 				const compat = isKimiK3 ? { ...moonshotCompat } : moonshotCompat;
 				if (isKimiK3) {
 					compat.requiresReasoningContentOnAssistantMessages = true;
@@ -2927,15 +3112,18 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 					baseUrl,
 					reasoning: isKimiK3 || m.reasoning === true,
 					input: m.modalities?.input?.includes("image") ? ["text", "image"] : ["text"],
-					cost: {
-						input: m.cost?.input || (isKimiK3 ? KIMI_K3_COST.input : 0),
-						output: m.cost?.output || (isKimiK3 ? KIMI_K3_COST.output : 0),
-						cacheRead: m.cost?.cache_read || (isKimiK3 ? KIMI_K3_COST.cacheRead : 0),
-						cacheWrite: m.cost?.cache_write || (isKimiK3 ? KIMI_K3_COST.cacheWrite : 0),
-					},
+					cost: kimiK3SeriesCost
+						? { ...kimiK3SeriesCost }
+						: {
+								input: m.cost?.input || 0,
+								output: m.cost?.output || 0,
+								cacheRead: m.cost?.cache_read || 0,
+								cacheWrite: m.cost?.cache_write || 0,
+							},
 					contextWindow: m.limit?.context || 4096,
 					maxTokens: m.limit?.output || 4096,
 					compat,
+					...(isKimiK3 ? { thinkingLevelMap: { ...MOONSHOT_KIMI_K3_SERIES_THINKING_LEVEL_MAP } } : {}),
 				});
 				recordModelsDevReasoningOptions(provider, modelId, m);
 			}
@@ -2976,7 +3164,7 @@ async function loadModelsDevData(): Promise<Model<any>[]> {
 			for (const [modelId, model] of Object.entries(providerModels)) {
 				const m = model as ModelsDevModel;
 				if (m.tool_call !== true) continue;
-				if (m.status === "deprecated") continue;
+				if (m.status === "deprecated" && !keepDeprecatedUpstream(provider, modelId)) continue;
 
 				models.push({
 					id: modelId,
@@ -3213,15 +3401,39 @@ const CLOUDFLARE_WORKERS_AI_CLASSIFIER_MODELS: ClassifierModel<"cloudflare-worke
 // Static OpenAI image models. OpenRouter's image listing stays the only live
 // source; these entries are hand-authored because OpenAI's own API exposes no
 // public image-model catalog to fetch from.
-// Source: platform.openai.com model pages, verified 2026-09-09:
+// Source: platform.openai.com model pages, verified 2026-09-09 (2.6 entries 2026-11-05):
+// https://platform.openai.com/docs/models/gpt-image-2.6-sunburst
+// https://platform.openai.com/docs/models/gpt-image-2.6-flare
 // https://platform.openai.com/docs/models/gpt-image-2.5-sunburst
 // https://platform.openai.com/docs/models/gpt-image-2.5-flare
 // https://platform.openai.com/docs/models/gpt-image-2
-// GPT Image 2/2.5: $5 text input / $8 image input / $30 image output / $1.25
+// GPT Image 2/2.5/2.6: $5 text input / $8 image input / $30 image output / $1.25
 // cache-read per 1M tokens (`imageInput` prices reference and edit inputs).
 // Keep the existing gpt-image-1.5 zero-filled pricing unchanged.
-// GPT Image 2/2.5 accept text generation and reference images via /images/edits.
+// GPT Image 2/2.5/2.6 accept text generation and reference images via /images/edits.
 const OPENAI_IMAGE_MODELS: ImageModel<"openai-images">[] = [
+	{
+		type: "image",
+		id: "gpt-image-2.6-sunburst",
+		name: "GPT Image 2.6 Sunburst",
+		api: "openai-images",
+		provider: "openai",
+		baseUrl: "https://api.openai.com/v1",
+		input: ["text", "image"],
+		output: ["image"],
+		cost: { input: 5, output: 30, cacheRead: 1.25, cacheWrite: 0, imageInput: 8 },
+	},
+	{
+		type: "image",
+		id: "gpt-image-2.6-flare",
+		name: "GPT Image 2.6 Flare",
+		api: "openai-images",
+		provider: "openai",
+		baseUrl: "https://api.openai.com/v1",
+		input: ["text", "image"],
+		output: ["image"],
+		cost: { input: 5, output: 30, cacheRead: 1.25, cacheWrite: 0, imageInput: 8 },
+	},
 	{
 		type: "image",
 		id: "gpt-image-2.5-sunburst",
@@ -3281,8 +3493,8 @@ async function generateModels() {
 	const aiGatewayCatalog = await fetchAiGatewayModels();
 	const radiusModels = await fetchRadiusModels();
 	const openGatewayModels = await fetchOpenGatewayModels(
-		(id, source) => recordModelsDevReasoningOptions("opengateway", id, source),
-		{ strict: generatorOptions.strict },
+		(id, source) => recordModelsDevReasoningOptions("opengateway", id, withXaiThinkingPin(id, source)),
+		{ strict: generatorOptions.strict, keepLastGoodOnFailure: generatorOptions.keepLastGoodOpenGateway },
 	);
 
 	// Combine chat models (models.dev has priority where sources overlap).
@@ -3345,7 +3557,40 @@ async function generateModels() {
 				max: "max",
 			},
 			input: ["text", "image"],
-			cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+			cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+			contextWindow: 1000000,
+			maxTokens: 128000,
+		});
+	}
+
+	// Keep Claude Haiku 5.5 when models.dev omits it. A prompt over 100K input tokens bills the whole
+	// request at the long-context rates.
+	// https://platform.claude.com/docs/en/models/haiku-5-5/overview
+	if (!allModels.some((model) => model.provider === "anthropic" && model.id === "claude-haiku-5-5")) {
+		allModels.push({
+			id: "claude-haiku-5-5",
+			name: "Claude Haiku 5.5",
+			api: "anthropic-messages",
+			provider: "anthropic",
+			baseUrl: "https://api.anthropic.com",
+			reasoning: true,
+			thinkingLevelMap: {
+				off: null,
+				minimal: null,
+				low: "low",
+				medium: "medium",
+				high: "high",
+				xhigh: "xhigh",
+				max: "max",
+			},
+			input: ["text", "image"],
+			cost: {
+				input: 0.1,
+				output: 0.5,
+				cacheRead: 0.01,
+				cacheWrite: 0.125,
+				tiers: [{ inputTokensAbove: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }],
+			},
 			contextWindow: 1000000,
 			maxTokens: 128000,
 		});
@@ -3402,10 +3647,23 @@ async function generateModels() {
 			candidate.contextWindow = 1000000;
 		}
 
-		// models.dev may list Opus 5.5 and Sonnet 5.5 before their effort metadata is complete.
+		if (/haiku-5[.-]5/.test(candidate.id)) {
+			candidate.cost = withClaudeHaiku55LongContextPricing(candidate.cost);
+			// Open at the 100K price band so compaction runs before a prompt crosses into the 5x rates; the
+			// full 1M window with the documented 128K output is an explicit models.json `modelOverrides` opt-in
+			// (oh-my-pi #14903 caps the window the same way; senpi#2916 tracks a first-class opt-in). Output
+			// drops to 32K with it: compaction reserves min(maxTokens, half the window) for output, so 128K would
+			// start emergency pruning at under half of a 100K window.
+			candidate.contextWindow = Math.min(candidate.contextWindow, CLAUDE_HAIKU_55_LONG_CONTEXT_INPUT_THRESHOLD);
+			candidate.maxTokens = Math.min(candidate.maxTokens, CLAUDE_HAIKU_55_BANDED_MAX_TOKENS);
+		}
+
+		// models.dev may list Opus 5.5, Sonnet 5.5 and Haiku 5.5 before their effort metadata is complete.
 		if (
 			(candidate.provider === "anthropic" &&
-				(candidate.id === "claude-opus-5-5" || candidate.id === "claude-sonnet-5-5")) ||
+				(candidate.id === "claude-opus-5-5" ||
+					candidate.id === "claude-sonnet-5-5" ||
+					candidate.id === "claude-haiku-5-5")) ||
 			(candidate.provider === "github-copilot" && candidate.id === "claude-opus-5.5")
 		) {
 			mergeThinkingLevelMap(candidate, {
@@ -3882,7 +4140,11 @@ async function generateModels() {
 			candidate.id.includes("deepseek-v4") &&
 			!QWEN_TOKEN_PLAN_PROVIDER_IDS.has(candidate.provider)
 		) {
-			const preservesNativeReasoningEffort = candidate.provider === "openrouter" || candidate.provider === "opencode";
+			// Venice's request schema is additionalProperties:false and has no `thinking` field, so
+			// DeepSeek's native `thinking: { type }` object 400s every request there (senpi#3308); its
+			// deepseek models take thinking through `reasoning_effort` like OpenRouter and OpenCode.
+			const preservesNativeReasoningEffort =
+				candidate.provider === "openrouter" || candidate.provider === "opencode" || candidate.provider === "venice";
 			candidate.compat = {
 				...candidate.compat,
 				...(preservesNativeReasoningEffort
@@ -3910,7 +4172,8 @@ async function generateModels() {
 	// OpenAI Codex (ChatGPT OAuth) models
 	// NOTE: These are not fetched from models.dev; we keep a small, explicit list to avoid aliases.
 	// Older model limits are based on observed server behavior. GPT-5.6 Luna and Terra follow Codex's 272k
-	// catalog limit (formerly 372k); Sol defaults to 400k. GPT-6 Astra is stamped with the fork's series
+	// catalog limit (formerly 372k); 6.1 Sol defaults to the live Codex catalog's 500k in the final pass.
+	// GPT-6 Sol keeps 400k. GPT-6 Astra is stamped with the fork's series
 	// default by applyGpt6AstraContextWindow in the final metadata pass.
 	const CODEX_BASE_URL = "https://chatgpt.com/backend-api";
 	const CODEX_CONTEXT = 272000;
@@ -3943,6 +4206,30 @@ async function generateModels() {
 			maxTokens: CODEX_MAX_TOKENS,
 		},
 		{
+			id: "gpt-6.2-astra",
+			name: "GPT-6.2 Astra",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			input: ["text", "image"],
+			cost: withOpenAiLongContextPricing(OPENAI_GPT_6_STANDARD_COSTS["gpt-6.2-astra"]),
+			contextWindow: GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
+			id: "gpt-6.2-sol",
+			name: "GPT-6.2 Sol",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			input: ["text", "image"],
+			cost: withOpenAiLongContextPricing(OPENAI_GPT_6_STANDARD_COSTS["gpt-6.2-sol"]),
+			contextWindow: CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
 			id: "gpt-6-astra",
 			name: "GPT-6 Astra",
 			api: "openai-codex-responses",
@@ -3964,8 +4251,30 @@ async function generateModels() {
 			reasoning: true,
 			input: ["text", "image"],
 			cost: withOpenAiLongContextPricing(OPENAI_GPT_6_STANDARD_COSTS["gpt-6.1-sol"]),
-			contextWindow: GPT_6_SOL_DEFAULT_CONTEXT_WINDOW,
+			contextWindow: CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW,
 			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
+			id: "gpt-6.1-terra",
+			name: "GPT-6.1 Terra",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			input: ["text", "image"],
+			cost: withOpenAiLongContextPricing(CHATGPT_SUBSCRIPTION_GPT_61_TERRA_COST),
+			contextWindow: CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW,
+			maxTokens: CODEX_MAX_TOKENS,
+			// Terra accepts reasoning.effort "none" and rejects "minimal" (upstream pi, verified on Codex Oct 2026).
+			thinkingLevelMap: {
+				off: "none",
+				minimal: null,
+				low: "low",
+				medium: "medium",
+				high: "high",
+				xhigh: "xhigh",
+				max: "max",
+			},
 		},
 		{
 			id: "gpt-6-sol",
@@ -4128,11 +4437,13 @@ async function generateModels() {
 	allModels.push(...azureOpenAiModels);
 
 	for (const model of allModels) {
+		applyDeprecatedUpstreamMetadata(model);
 		applyOpenAiInputCap(model);
 		applyOpenAICompletionsCompatMetadata(model);
 		applyAnthropicMessagesCompatMetadata(model);
 		applyModelsDevReasoningOptionMetadata(model);
 		applyThinkingLevelMetadata(model);
+		applyToggleOnlyThinkingLevelMap(model);
 		applyStrictToolCompatMetadata(model);
 		applyOpenAIGrammarToolCompatMetadata(model);
 		applyOpenAIToolSearchMetadata(model);
@@ -4145,6 +4456,7 @@ async function generateModels() {
 		applyBaiReasoningConsistency(model);
 		applyPromptCacheMetadata(model);
 		applyImageInputMetadata(model);
+		applyDatedListPrice(model);
 	}
 	applyAnthropicAllowedFallbackModelMetadata(allModels.filter(isAnthropicFallbackMetadataModel));
 
@@ -4177,6 +4489,24 @@ async function generateModels() {
 		});
 	}
 	allModels.push(...openAiFastVariants, ...codexFastVariants);
+
+	// Subscription-only alias: keep Standard rates; adapters apply Ultrafast pricing at request time.
+	// Clone after metadata application, just like the Priority variants above.
+	const codexUltrafastVariants: Model<Api>[] = [];
+	for (const model of allModels) {
+		if (model.provider !== "chatgpt-subscription" || (model.id !== "gpt-6.1-sol" && model.id !== "gpt-6.2-sol")) {
+			continue;
+		}
+		codexUltrafastVariants.push({
+			...model,
+			id: `${model.id}-ultrafast`,
+			name: `${model.name} Ultrafast`,
+			upstreamModelId: model.id,
+			serviceTier: "ultrafast",
+			defaultThinkingLevel: "xhigh",
+		});
+	}
+	allModels.push(...codexUltrafastVariants);
 
 	// Keep chat and image catalogs separate so one upstream ID can expose both
 	// operations with different API implementations.
@@ -4238,9 +4568,15 @@ async function generateModels() {
 
 	const serializeJson = (value: unknown) => `${JSON.stringify(value, null, generatorOptions.pretty ? 2 : undefined)}\n`;
 	const writeJson = (path: string, value: unknown) => writeFileSync(path, serializeJson(value));
-	const generatedDataProviderIds = generatorOptions.dataOnly
-		? readModelDataProviderIds(packageRoot)
-		: sortedProviderIds;
+	const existingModelDataStructure = generatorOptions.providerIds ? readModelDataStructure(packageRoot) : undefined;
+	const unknownProviderIds =
+		generatorOptions.providerIds?.filter(
+			(providerId) => existingModelDataStructure === undefined || !Object.hasOwn(existingModelDataStructure, providerId),
+		) ?? [];
+	if (unknownProviderIds.length > 0) {
+		throw new Error(`Unknown provider selector: ${unknownProviderIds.join(", ")}`);
+	}
+	const generatedDataProviderIds = generatorOptions.providerIds ?? (generatorOptions.dataOnly ? readModelDataProviderIds(packageRoot) : sortedProviderIds);
 	const missingProviderIds = generatedDataProviderIds.filter((providerId) => !jsonAllProviders[providerId]);
 	if (missingProviderIds.length > 0) {
 		throw new Error(`Cannot hydrate missing providers: ${missingProviderIds.join(", ")}`);
@@ -4248,7 +4584,7 @@ async function generateModels() {
 
 	// Only the ignored internal data is grouped by API for type derivation.
 	const generatedDataProviders: Record<string, Record<string, Record<string, AnyModel>>> = {};
-	const modelDataStructure: ModelDataStructure = {};
+	const modelDataStructure: ModelDataStructure = { ...existingModelDataStructure };
 	for (const providerId of generatedDataProviderIds) {
 		const models = jsonAllProviders[providerId];
 		generatedDataProviders[providerId] = {};
@@ -4268,7 +4604,7 @@ async function generateModels() {
 		}
 	}
 
-	const generatedAt = new Date().toISOString();
+	const generatedAt = generatorOptions.generatedAt ?? new Date().toISOString();
 
 	if (!generatorOptions.jsonOnly) {
 		// Stage and validate all provider values before replacing the current generated data.
@@ -4281,19 +4617,38 @@ async function generateModels() {
 		try {
 			mkdirSync(stagedDataDir, { recursive: true });
 			const fileContents: Record<string, string> = {};
-			for (const providerId of generatedDataProviderIds) {
+			const stagedProviderIds = existingModelDataStructure ? Object.keys(existingModelDataStructure).sort() : generatedDataProviderIds;
+			for (const providerId of stagedProviderIds) {
 				const filename = `${providerId}.json`;
-				const content = serializeJson(generatedDataProviders[providerId]);
+				const content = generatedDataProviders[providerId]
+					? serializeJson(generatedDataProviders[providerId])
+					: readFileSync(join(dataDir, filename), "utf8");
 				fileContents[filename] = content;
 				writeFileSync(join(stagedDataDir, filename), content);
 			}
+
+			// Idempotent timestamp: when the regenerated content (the whole manifest except generatedAt)
+			// equals the committed catalog, keep its generatedAt so a content-unchanged regeneration is
+			// byte-identical and the drift check stays green. An explicit --generatedAt always wins.
+			let stableTs = generatedAt;
+			if (generatorOptions.generatedAt === undefined) {
+				const newManifest = createModelDataManifest(modelDataStructure, fileContents, generatedAt);
+				try {
+					const committedManifestPath = join(packageRoot, "src/providers/data", MODEL_DATA_MANIFEST_FILE);
+					const committedManifest = JSON.parse(readFileSync(committedManifestPath, "utf8")) as ModelDataManifest;
+					stableTs = stableGeneratedAt(newManifest, committedManifest);
+				} catch (error) {
+					// No committed manifest yet, or it is corrupt: fall back to the fresh timestamp.
+					console.warn(`generate-models: no readable committed manifest (${error instanceof Error ? error.message : String(error)}); using the fresh timestamp.`);
+				}
+			}
 			writeJson(
 				join(stagedDataDir, MODEL_DATA_MANIFEST_FILE),
-				createModelDataManifest(modelDataStructure, fileContents, generatedAt),
+				createModelDataManifest(modelDataStructure, fileContents, stableTs),
 			);
 			validateModelDataDirectory(modelDataStructure, stagedDataDir);
 
-			if (!generatorOptions.dataOnly) {
+			if (!generatorOptions.dataOnly && !generatorOptions.providerIds) {
 				const previousShardContents = new Map(
 					readdirSync(providersDir)
 						.filter((entry) => entry.endsWith(".models.ts"))

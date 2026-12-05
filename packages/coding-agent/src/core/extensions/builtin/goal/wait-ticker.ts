@@ -4,7 +4,7 @@ import { isStaleExtensionContextError } from "./stale-context.ts";
 import { formatGoalWaitLabel, type GoalWaitKind, type GoalWaitLabelInput } from "./wait-progress.ts";
 
 /** Footer countdown refresh cadence while a Goal continuation is delayed. */
-export const GOAL_WAIT_TICK_INTERVAL_MS = 1000;
+const GOAL_WAIT_TICK_INTERVAL_MS = 1000;
 export const GOAL_WAIT_STATUS_KEY = "goal-wait";
 
 /** Receives the freshly formatted footer status text (undefined clears the status). */
@@ -50,6 +50,8 @@ export class GoalWaitTicker {
 		this.channelCounts = { ...input.channelCounts };
 		this.lastRenderedStatus = undefined;
 		this.tick();
+		// The immediate render hit a retired ctx and retired the ticker: arm nothing for it.
+		if (this.ctx === undefined) return;
 		if (this.intervalId !== undefined) return;
 		const handle = setInterval(() => this.tick(), GOAL_WAIT_TICK_INTERVAL_MS);
 		handle.unref();

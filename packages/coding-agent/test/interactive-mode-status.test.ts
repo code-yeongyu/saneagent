@@ -15,9 +15,11 @@ import { APP_TITLE } from "../src/config.ts";
 import type { AgentSessionEvent } from "../src/core/agent-session.ts";
 import type { AutocompleteProviderFactory } from "../src/core/extensions/types.ts";
 import { KeybindingsManager } from "../src/core/keybindings.ts";
+import type { QuietStartup } from "../src/core/settings-manager.ts";
+import { warnIfLargeSkillCatalog } from "../src/core/skills-prompt.ts";
 import type { SourceInfo } from "../src/core/source-info.ts";
 import type { AuthSelectorProvider } from "../src/modes/interactive/components/oauth-selector.ts";
-import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
+import { InteractiveMode, showsStartupDetails, showsStartupHeader } from "../src/modes/interactive/interactive-mode.ts";
 import { initTheme, theme } from "../src/modes/interactive/theme/theme.ts";
 import { stripAnsi } from "../src/utils/ansi.ts";
 
@@ -913,11 +915,12 @@ describe("InteractiveMode.showLoadedResources", () => {
 	});
 
 	function createShowLoadedResourcesThis(options: {
-		quietStartup: boolean;
+		quietStartup: QuietStartup;
 		verbose?: boolean;
 		toolOutputExpanded?: boolean;
 		cwd?: string;
 		contextFiles?: Array<{ path: string; content?: string }>;
+		contextDiagnostics?: Array<{ type: "warning"; message: string; path?: string }>;
 		systemPromptSource?: { path: string };
 		appendSystemPromptSources?: Array<{ path: string }>;
 		extensions?: ExtensionFixture[];
@@ -945,7 +948,10 @@ describe("InteractiveMode.showLoadedResources", () => {
 				},
 				resourceLoader: {
 					getPathMetadata: () => new Map(),
-					getAgentsFiles: () => ({ agentsFiles: options.contextFiles ?? [] }),
+					getAgentsFiles: () => ({
+						agentsFiles: options.contextFiles ?? [],
+						diagnostics: options.contextDiagnostics ?? [],
+					}),
 					getSystemPromptSource: () => options.systemPromptSource,
 					getAppendSystemPromptSources: () => options.appendSystemPromptSources ?? [],
 					getSkills: () => ({
@@ -1185,40 +1191,112 @@ describe("InteractiveMode.showLoadedResources", () => {
   @scope/pi-scoped, answer.ts, cli-extension.ts, HazAT/pi-interactive-tools, HazAT/pi-interactive-tools:workflows, local-index, pi-markdown-preview, user-index"`);
 	});
 
-	test("adds more parent folders until local extension labels are unique", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/alpha/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/alpha/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/alpha",
-				}),
-			},
-			{
-				path: "/tmp/beta/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/beta/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/beta",
-				}),
-			},
-			{
-				path: "/tmp/gamma/one/index.ts",
-				sourceInfo: createSourceInfo("/tmp/gamma/one/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/gamma",
-				}),
-			},
-		];
+	type LabelSourceOptions = Parameters<typeof createSourceInfo>[1];
+	type LabelExtension = readonly [path: string, source: string, scope: LabelSourceOptions["scope"], baseDir: string];
+	const local = (dir: string, file: string): LabelExtension => [`${dir}/${file}`, "local", "project", dir];
+	const cli = (dir: string, file: string): LabelExtension => [`${dir}/${file}`, "cli", "temporary", dir];
+	const npmPrimary = (pkgRoot: string, file: string, scope: LabelSourceOptions["scope"]): LabelExtension => [
+		file,
+		"npm:primary-package",
+		scope,
+		pkgRoot,
+	];
+	const posixNpm = "/tmp/project/.pi/npm/node_modules";
+	const windowsNpm = "C:\\Users\\me\\.pi\\agent\\npm\\node_modules";
 
+	test.each<{
+		name: string;
+		extensions: readonly LabelExtension[];
+		origin: LabelSourceOptions["origin"];
+		label: string;
+	}>([
+		{
+			name: "adds more parent folders until local extension labels are unique",
+			extensions: [
+				cli("/tmp/alpha", "one/index.ts"),
+				cli("/tmp/beta", "one/index.ts"),
+				cli("/tmp/gamma", "one/index.ts"),
+			],
+			origin: "top-level",
+			label: "alpha/one, beta/one, gamma/one",
+		},
+		{
+			name: "strips index.ts from local extension label, showing parent dir",
+			extensions: [local("/tmp/extensions", "plan-mode/index.ts")],
+			origin: "top-level",
+			label: "plan-mode",
+		},
+		{
+			name: "strips index.js from local extension label, showing parent dir",
+			extensions: [local("/tmp/extensions", "plan-mode/index.js")],
+			origin: "top-level",
+			label: "plan-mode",
+		},
+		{
+			name: "mixed single-file and subdirectory index.ts extensions strip index.ts",
+			extensions: [
+				local("/tmp/extensions", "single-file-extension.ts"),
+				local("/tmp/extensions", "plan-mode/index.ts"),
+			],
+			origin: "top-level",
+			label: "plan-mode, single-file-extension.ts",
+		},
+		{
+			name: "multiple index.ts with unique parent dirs need no disambiguation",
+			extensions: [local("/tmp/extensions", "foo/index.ts"), local("/tmp/extensions", "bar/index.ts")],
+			origin: "top-level",
+			label: "bar, foo",
+		},
+		{
+			name: "multiple index.ts with same parent dir name disambiguated with grandparent",
+			extensions: [cli("/tmp/alpha", "tools/index.ts"), cli("/tmp/beta", "tools/index.ts")],
+			origin: "top-level",
+			label: "alpha/tools, beta/tools",
+		},
+		{
+			name: "non-index file in subdirectory stays as filename",
+			extensions: [local("/tmp/extensions", "my-ext/main.ts")],
+			origin: "top-level",
+			label: "main.ts",
+		},
+		{
+			name: "package extensions still strip index.ts correctly (regression guard)",
+			extensions: [
+				[
+					`${posixNpm}/pi-markdown-preview/extensions/index.ts`,
+					"npm:pi-markdown-preview",
+					"project",
+					`${posixNpm}/pi-markdown-preview`,
+				],
+			],
+			origin: "package",
+			label: "pi-markdown-preview",
+		},
+		{
+			name: "labels npm sibling extensions relative to the declaring package",
+			extensions: [
+				npmPrimary(`${posixNpm}/primary-package`, `${posixNpm}/primary-package/index.ts`, "project"),
+				npmPrimary(`${posixNpm}/primary-package`, `${posixNpm}/sibling-package/index.ts`, "project"),
+			],
+			origin: "package",
+			label: "primary-package, primary-package:../sibling-package",
+		},
+		{
+			name: "labels Windows npm sibling extensions relative to the declaring package",
+			extensions: [
+				npmPrimary(`${windowsNpm}\\primary-package`, `${windowsNpm}\\primary-package\\index.ts`, "user"),
+				npmPrimary(`${windowsNpm}\\primary-package`, `${windowsNpm}\\sibling-package\\index.ts`, "user"),
+			],
+			origin: "package",
+			label: "primary-package, primary-package:../sibling-package",
+		},
+	])("$name", ({ extensions, origin, label }) => {
 		const fakeThis = createShowLoadedResourcesThis({
 			quietStartup: false,
-			extensions,
+			extensions: extensions.map(([extensionPath, source, scope, baseDir]) => ({
+				path: extensionPath,
+				sourceInfo: createSourceInfo(extensionPath, { source, scope, origin, baseDir }),
+			})),
 			useRealScopeGroups: true,
 		});
 
@@ -1226,309 +1304,7 @@ describe("InteractiveMode.showLoadedResources", () => {
 			force: false,
 		});
 
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  alpha/one, beta/one, gamma/one"`);
-	});
-
-	test("strips index.ts from local extension label, showing parent dir", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/plan-mode/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  plan-mode"`);
-	});
-
-	test("strips index.js from local extension label, showing parent dir", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/plan-mode/index.js",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.js", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  plan-mode"`);
-	});
-
-	test("mixed single-file and subdirectory index.ts extensions strip index.ts", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/single-file-extension.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/single-file-extension.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-			{
-				path: "/tmp/extensions/plan-mode/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/plan-mode/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  plan-mode, single-file-extension.ts"`);
-	});
-
-	test("multiple index.ts with unique parent dirs need no disambiguation", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/foo/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/foo/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-			{
-				path: "/tmp/extensions/bar/index.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/bar/index.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  bar, foo"`);
-	});
-
-	test("multiple index.ts with same parent dir name disambiguated with grandparent", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/alpha/tools/index.ts",
-				sourceInfo: createSourceInfo("/tmp/alpha/tools/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/alpha",
-				}),
-			},
-			{
-				path: "/tmp/beta/tools/index.ts",
-				sourceInfo: createSourceInfo("/tmp/beta/tools/index.ts", {
-					source: "cli",
-					scope: "temporary",
-					origin: "top-level",
-					baseDir: "/tmp/beta",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  alpha/tools, beta/tools"`);
-	});
-
-	test("non-index file in subdirectory stays as filename", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/extensions/my-ext/main.ts",
-				sourceInfo: createSourceInfo("/tmp/extensions/my-ext/main.ts", {
-					source: "local",
-					scope: "project",
-					origin: "top-level",
-					baseDir: "/tmp/extensions",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  main.ts"`);
-	});
-
-	test("package extensions still strip index.ts correctly (regression guard)", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/project/.pi/npm/node_modules/pi-markdown-preview/extensions/index.ts",
-				sourceInfo: createSourceInfo("/tmp/project/.pi/npm/node_modules/pi-markdown-preview/extensions/index.ts", {
-					source: "npm:pi-markdown-preview",
-					scope: "project",
-					origin: "package",
-					baseDir: "/tmp/project/.pi/npm/node_modules/pi-markdown-preview",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  pi-markdown-preview"`);
-	});
-
-	test("labels npm sibling extensions relative to the declaring package", () => {
-		const extensions: ExtensionFixture[] = [
-			{
-				path: "/tmp/project/.pi/npm/node_modules/primary-package/index.ts",
-				sourceInfo: createSourceInfo("/tmp/project/.pi/npm/node_modules/primary-package/index.ts", {
-					source: "npm:primary-package",
-					scope: "project",
-					origin: "package",
-					baseDir: "/tmp/project/.pi/npm/node_modules/primary-package",
-				}),
-			},
-			{
-				path: "/tmp/project/.pi/npm/node_modules/sibling-package/index.ts",
-				sourceInfo: createSourceInfo("/tmp/project/.pi/npm/node_modules/sibling-package/index.ts", {
-					source: "npm:primary-package",
-					scope: "project",
-					origin: "package",
-					baseDir: "/tmp/project/.pi/npm/node_modules/primary-package",
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  primary-package, primary-package:../sibling-package"`);
-	});
-
-	test("labels Windows npm sibling extensions relative to the declaring package", () => {
-		const primaryPath = "C:\\Users\\me\\.pi\\agent\\npm\\node_modules\\primary-package\\index.ts";
-		const siblingPath = "C:\\Users\\me\\.pi\\agent\\npm\\node_modules\\sibling-package\\index.ts";
-		const baseDir = "C:\\Users\\me\\.pi\\agent\\npm\\node_modules\\primary-package";
-		const extensions: ExtensionFixture[] = [
-			{
-				path: primaryPath,
-				sourceInfo: createSourceInfo(primaryPath, {
-					source: "npm:primary-package",
-					scope: "user",
-					origin: "package",
-					baseDir,
-				}),
-			},
-			{
-				path: siblingPath,
-				sourceInfo: createSourceInfo(siblingPath, {
-					source: "npm:primary-package",
-					scope: "user",
-					origin: "package",
-					baseDir,
-				}),
-			},
-		];
-
-		const fakeThis = createShowLoadedResourcesThis({
-			quietStartup: false,
-			extensions,
-			useRealScopeGroups: true,
-		});
-
-		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
-			force: false,
-		});
-
-		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toMatchInlineSnapshot(`
-"[Extensions]
-  primary-package, primary-package:../sibling-package"`);
+		expect(normalizeRenderedOutput(fakeThis.loadedResourcesContainer)).toBe(`[Extensions]\n  ${label}`);
 	});
 
 	test("captures mixed extension layouts in expanded output", () => {
@@ -1635,6 +1411,29 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
 	});
 
+	test("hides resource listing but keeps the startup header with header-only quiet startup", () => {
+		const fakeThis = createShowLoadedResourcesThis({
+			quietStartup: "header",
+			skills: [{ filePath: "/tmp/skill/SKILL.md", name: "commit" }],
+		});
+
+		(InteractiveMode as any).prototype.showLoadedResources.call(fakeThis, {
+			force: false,
+		});
+
+		expect(fakeThis.loadedResourcesContainer.children).toHaveLength(0);
+		expect(showsStartupHeader(false, "header")).toBe(true);
+		expect(showsStartupDetails(false, "header")).toBe(false);
+	});
+
+	test("hides the startup header with full quiet startup unless verbose", () => {
+		expect(showsStartupHeader(false, true)).toBe(false);
+		expect(showsStartupHeader(true, true)).toBe(true);
+		expect(showsStartupDetails(true, "header")).toBe(true);
+		expect(showsStartupHeader(false, false)).toBe(true);
+		expect(showsStartupDetails(false, false)).toBe(true);
+	});
+
 	test("still shows diagnostics on quiet startup when requested", () => {
 		const fakeThis = createShowLoadedResourcesThis({
 			quietStartup: true,
@@ -1651,6 +1450,55 @@ describe("InteractiveMode.showLoadedResources", () => {
 		expect(output).toContain("Skill conflicts");
 		expect(output).toContain(theme.getBgAnsi("customMessageBg"));
 		expect(output).not.toContain("[Skills]");
+	});
+
+	test("shows context size warnings in the resource notices on quiet startup", () => {
+		// Given
+		const fakeThis = createShowLoadedResourcesThis({
+			quietStartup: true,
+			contextDiagnostics: [{ type: "warning", message: "context budget exceeded", path: "/tmp/AGENTS.md" }],
+		});
+		// When
+		Reflect.get(InteractiveMode.prototype, "showLoadedResources").call(fakeThis, {
+			force: false,
+			showDiagnosticsWhenQuiet: true,
+		});
+		// Then
+		expect(renderAll(fakeThis.loadedResourcesContainer)).toContain("Context size limits");
+	});
+
+	test("shows skill budget warnings as size notices rather than skill conflicts", () => {
+		// Given
+		const diagnostics = warnIfLargeSkillCatalog(
+			Array.from({ length: 101 }, (_, index) => ({
+				name: `skill-${index}`,
+				description: "Synthetic QA skill.",
+				filePath: `/skills/skill-${index}/SKILL.md`,
+				baseDir: `/skills/skill-${index}`,
+				disableModelInvocation: false,
+				sourceInfo: {
+					path: `/skills/skill-${index}/SKILL.md`,
+					source: "local",
+					scope: "user",
+					origin: "top-level",
+				},
+			})),
+		);
+		const fakeThis = createShowLoadedResourcesThis({
+			quietStartup: true,
+			toolOutputExpanded: true,
+			skillDiagnostics: diagnostics,
+		});
+		// When
+		Reflect.get(InteractiveMode.prototype, "showLoadedResources").call(fakeThis, {
+			force: false,
+			showDiagnosticsWhenQuiet: true,
+		});
+		// Then
+		const output = renderAll(fakeThis.loadedResourcesContainer);
+		expect(output).toContain("Context size limits");
+		expect(output).not.toContain("Skill conflicts");
+		expect(output).not.toContain("Conflicting or invalid loaded resources");
 	});
 
 	test("formats builtin synthetic extension paths with readable builtin labels", () => {

@@ -1,6 +1,6 @@
 {
 	"name": "@earendil-works/pi-ai",
-	"version": "2026.10.1-2",
+	"version": "2026.12.5",
 	"description": "Unified LLM API with automatic model discovery and provider configuration",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -14,6 +14,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./models": {
+			"types": "./dist/models.d.ts",
+			"import": "./dist/models.js"
 		},
 		"./compat": {
 			"types": "./dist/compat.d.ts",
@@ -30,6 +34,14 @@
 		"./oauth": {
 			"types": "./dist/oauth.d.ts",
 			"import": "./dist/oauth.js"
+		},
+		"./oauth/load": {
+			"types": "./dist/auth/oauth/load.d.ts",
+			"import": "./dist/auth/oauth/load.js"
+		},
+		"./oauth/chatgpt-subscription": {
+			"types": "./dist/auth/oauth/chatgpt-subscription.d.ts",
+			"import": "./dist/auth/oauth/chatgpt-subscription.js"
 		},
 		"./auth/pool/*": {
 			"types": "./dist/auth/pool/*.d.ts",
@@ -76,7 +88,7 @@
 		"check:model-data": "tsx scripts/check-model-data.ts",
 		"build": "tsgo -p tsconfig.build.json && shx chmod +x dist/cli.js && shx rm -rf dist/providers/data && shx cp -r src/providers/data dist/providers/data",
 		"build:offline": "npm run check:model-data && tsc -p tsconfig.build.json && shx chmod +x dist/cli.js && shx rm -rf dist/providers/data && shx cp -r src/providers/data dist/providers/data",
-		"test": "vitest --run",
+		"test": "node ../../scripts/run-tests.mjs vitest --run",
 		"prepublishOnly": "shx rm -rf dist && tsx scripts/generate-models.ts && tsc -p tsconfig.build.json && shx chmod +x dist/cli.js",
 		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
 		"dev:tsc": "tsc -p tsconfig.build.json --watch --preserveWatchOutput"
@@ -84,9 +96,11 @@
 	"dependencies": {
 		"@anthropic-ai/sdk": "0.127.0",
 		"@aws-sdk/client-bedrock-runtime": "3.1136.0",
-		"@earendil-works/pi-telemetry": "^2026.10.1-2",
+		"@earendil-works/pi-realm-registry": "^2026.12.5",
+		"@earendil-works/pi-telemetry": "^2026.12.5",
 		"@google/genai": "2.23.0",
 		"@smithy/node-http-handler": "4.12.1",
+		"google-auth-library": "10.6.2",
 		"http-proxy-agent": "9.1.0",
 		"https-proxy-agent": "9.1.0",
 		"openai": "6.26.0",

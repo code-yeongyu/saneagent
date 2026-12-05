@@ -1,6 +1,6 @@
 {
 	"name": "@earendil-works/pi-client",
-	"version": "2026.10.1-2",
+	"version": "2026.12.5",
 	"description": "Transport-neutral client for remote pi sessions over framed CBOR bytes",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -14,6 +14,10 @@
 			"types": "./dist/unix.d.ts",
 			"import": "./dist/unix.js"
 		},
+		"./materializer-test-kit": {
+			"types": "./dist/materializer-test-kit.d.ts",
+			"import": "./dist/materializer-test-kit.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"sideEffects": false,
@@ -25,7 +29,7 @@
 	"scripts": {
 		"clean": "shx rm -rf dist",
 		"build": "tsc -p tsconfig.build.json",
-		"test": "vitest --run",
+		"test": "bun --bun ../../scripts/run-tests.mjs vitest --run",
 		"typecheck": "tsc -p tsconfig.test.json",
 		"prepublishOnly": "npm run clean && npm run build"
 	},
@@ -48,7 +52,7 @@
 	},
 	"dependencies": {
 		"@earendil-works/chord": "0.99.1",
-		"@earendil-works/pi-protocol": "2026.10.1-2"
+		"@earendil-works/pi-protocol": "2026.12.5"
 	},
 	"devDependencies": {
 		"shx": "0.4.0",

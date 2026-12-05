@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "@earendil-works/pi-tui";
 import chalk from "chalk";
@@ -8,24 +7,32 @@ import { APP_NAME, CONFIG_DIR_NAME, findNodePackageDir, getAgentDir, getPackageD
 import { loadThemeFromPath, type Theme } from "../modes/interactive/theme/theme.ts";
 import { resolveInstallPath } from "../runtime-snapshot/marker.ts";
 import type { ResourceDiagnostic } from "./diagnostics.ts";
-import { ACCEPTED_SHIM_BANNERS, GENERATED_SHIM_BANNER } from "./generated-shim-banner.ts";
+import { GENERATED_SHIM_BANNER, generatedShimTarget } from "./generated-shim-banner.ts";
 
 export type { ResourceCollision, ResourceDiagnostic } from "./diagnostics.ts";
+export { loadProjectContextFiles };
 
 import { canonicalizePath, isLocalPath, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
+import { requiredInternalBuiltins, selectActiveBuiltinIds } from "./builtin-extension-selection.ts";
+import { bundledBuiltinExtensions } from "./bundled-resources.ts";
+import { type ContextFile, loadProjectContextFiles } from "./context-files.ts";
 import { createEventBus, type EventBus } from "./event-bus.ts";
 import {
 	type BuiltinExtensionFactory,
 	builtinExtensions,
-	globalDefaultExtensionFactories,
 	globalDefaultExtensionIds,
 } from "./extensions/builtin/index.ts";
 import type { HostMcpRegistry } from "./extensions/builtin/mcp/host-registry.ts";
+import {
+	type GlobalDefaultExtensionId,
+	getGlobalDefaultExtensionShimPath,
+	namesBuiltin,
+	resolveGeneratedDefaultExtensionFactory,
+} from "./extensions/generated-default-shim.ts";
 import { createMcpExtension } from "./extensions/builtin/mcp/index.ts";
 import { McpService } from "./extensions/builtin/mcp/service.ts";
 import {
-	clearExtensionCache,
 	createExtensionRuntime,
 	type ExtensionFactoryResolver,
 	loadExtensionFromFactory,
@@ -43,15 +50,17 @@ import type {
 	SessionKind,
 } from "./extensions/types.ts";
 import { EMPTY_SESSION_CONTEXT } from "./extensions/types.ts";
-import { findGitPaths } from "./footer-data-provider.ts";
 import { dedupePathsByPackageIdentity, findNearestPackageIdentity } from "./package-identity.ts";
 import { DefaultPackageManager, type PathMetadata, type ResolvedResource } from "./package-manager.ts";
 import type { PromptTemplate } from "./prompt-templates.ts";
 import { loadPromptTemplates } from "./prompt-templates.ts";
 import { memoizeResolvedPaths, resolvedPathsMemoKey } from "./resolved-paths-memo.ts";
 import { SettingsManager } from "./settings-manager.ts";
+import type { SkillProvenance } from "./skill-access.ts";
+import { allowedSkills, narrowSkillAllowList } from "./skill-allow-list.ts";
 import type { Skill } from "./skills.ts";
-import { loadSkills } from "./skills.ts";
+import { ignoredSkillDiagnostics, loadSkills } from "./skills.ts";
+import { warnIfLargeSkillCatalog } from "./skills-prompt.ts";
 import {
 	BUILTIN_PATH_PREFIX,
 	createSourceInfo,
@@ -66,6 +75,8 @@ export interface ResourceExtensionPaths {
 	promptPaths?: Array<{ path: string; metadata: PathMetadata }>;
 	themePaths?: Array<{ path: string; metadata: PathMetadata }>;
 	hookPaths?: Array<{ path: string; metadata: PathMetadata }>;
+	/** Narrows the listed skills to these names (`ResourcesDiscoverResult.skillAllowList`). */
+	skillAllowList?: readonly string[];
 }
 
 export interface ResourceLoaderReloadOptions {
@@ -188,7 +199,7 @@ export interface ResourceLoader {
 	getSkills(): { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 	getPrompts(): { prompts: PromptTemplate[]; diagnostics: ResourceDiagnostic[] };
 	getThemes(): { themes: Theme[]; diagnostics: ResourceDiagnostic[] };
-	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> };
+	getAgentsFiles(): { agentsFiles: ContextFile[]; diagnostics?: ResourceDiagnostic[] };
 	getSystemPrompt(): string | undefined;
 	getSystemPromptSource(): { path: string } | undefined;
 	getAppendSystemPrompt(): string[];
@@ -216,8 +227,6 @@ function resolvePromptInput(input: string | undefined, description: string): str
 }
 
 const GENERATED_GLOBAL_EXTENSION_BANNER = GENERATED_SHIM_BANNER;
-const LEGACY_GENERATED_GLOBAL_EXTENSION_BANNERS = ACCEPTED_SHIM_BANNERS;
-type GlobalDefaultExtensionId = (typeof globalDefaultExtensionIds)[number];
 
 const VENDORED_BUILTIN_EXTENSION_PACKAGES: ReadonlyArray<{ builtinId: string; packageName: string }> = [
 	{ builtinId: "anthropic-bash", packageName: "pi-anthropic-bash" },
@@ -228,52 +237,6 @@ const VENDORED_BUILTIN_EXTENSION_PACKAGES: ReadonlyArray<{ builtinId: string; pa
 	{ builtinId: "todowrite", packageName: "pi-todotools" },
 	{ builtinId: "codemode", packageName: "@code-yeongyu/senpi-codemode" },
 ];
-const moduleRequire = createRequire(import.meta.url);
-
-const bundledBuiltinExtensions: ReadonlyArray<{
-	id: string;
-	resolvePackage: () => string;
-}> = [
-	{
-		id: "codemode",
-		resolvePackage: () =>
-			resolveBundledPackageJson(
-				"@code-yeongyu/senpi-codemode/package.json",
-				"senpi-codemode/package.json",
-				join("node_modules", "@code-yeongyu", "senpi-codemode", "package.json"),
-			),
-	},
-];
-
-function resolveBundledPackageJson(
-	packageSpecifier: string,
-	workspaceRelativePath: string,
-	binaryRelativePath: string,
-): string {
-	const packageRoot = getPackageDir();
-	const runningFromSource = fileURLToPath(import.meta.url).includes(`${sep}src${sep}core${sep}resource-loader.`);
-	const workspacePath = resolve(packageRoot, "..", workspaceRelativePath);
-	if (runningFromSource && existsSync(workspacePath)) {
-		return workspacePath;
-	}
-	const binaryPath = resolve(packageRoot, binaryRelativePath);
-	if (isBunBinary && existsSync(binaryPath)) {
-		return binaryPath;
-	}
-	try {
-		return moduleRequire.resolve(packageSpecifier);
-	} catch (error) {
-		if (existsSync(workspacePath)) {
-			return workspacePath;
-		}
-		throw error;
-	}
-}
-
-function isGeneratedGlobalDefaultExtensionShim(content: string): boolean {
-	return LEGACY_GENERATED_GLOBAL_EXTENSION_BANNERS.some((banner) => content.startsWith(banner));
-}
-
 /**
  * The shim records an absolute path, and `getPackageDir()` derives from
  * `import.meta.url`. A session launched through the npm bin symlink and one
@@ -306,136 +269,31 @@ function getGlobalDefaultExtensionModulePath(extensionId: (typeof globalDefaultE
 	);
 }
 
+// A write-denied agent dir (a sandboxed review child, senpi#6287) is left as it is: a missing default
+// extension shim is not seeded, so that default does not load, and a stale shim keeps loading whatever it
+// points at. Startup survives either way, and each denied write is reported as an extension warning so a
+// permission problem in a normal agent dir is visible; any other error is a real failure.
+function seedWritable(write: () => void, path: string, denied: Array<{ path: string; warning: string }>): boolean {
+	try {
+		write();
+		return true;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EROFS" && code !== "EACCES" && code !== "EPERM") throw error;
+		denied.push({
+			path,
+			warning: `Default extension shim not written (${code}); the extensions directory is not writable, so this default extension is not refreshed.`,
+		});
+		return false;
+	}
+}
+
 function buildGlobalDefaultExtensionShim(modulePath: string): string {
 	return `${GENERATED_GLOBAL_EXTENSION_BANNER}export { default } from ${JSON.stringify(pathToFileURL(modulePath).href)};\n`;
 }
 
-function getGlobalDefaultExtensionShimPath(agentDir: string, extensionId: GlobalDefaultExtensionId): string {
-	return join(agentDir, "extensions", `${extensionId}.js`);
-}
-
-function findGeneratedGlobalDefaultExtensionId(
-	extensionPath: string,
-	agentDir: string,
-): GlobalDefaultExtensionId | undefined {
-	if (resolve(agentDir) !== resolve(getAgentDir())) {
-		return undefined;
-	}
-
-	const resolvedExtensionPath = resolve(extensionPath);
-	for (const extensionId of globalDefaultExtensionIds) {
-		if (resolvedExtensionPath === resolve(getGlobalDefaultExtensionShimPath(agentDir, extensionId))) {
-			return extensionId;
-		}
-	}
-	return undefined;
-}
-
-function resolveGeneratedGlobalDefaultExtensionFactory(
-	extensionPath: string,
-	agentDir: string,
-): ExtensionFactory | undefined {
-	const extensionId = findGeneratedGlobalDefaultExtensionId(extensionPath, agentDir);
-	if (!extensionId) {
-		return undefined;
-	}
-
-	try {
-		const expectedShim = buildGlobalDefaultExtensionShim(getGlobalDefaultExtensionModulePath(extensionId));
-		return readFileSync(extensionPath, "utf-8") === expectedShim
-			? globalDefaultExtensionFactories[extensionId]
-			: undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function loadContextFileFromDir(dir: string): { path: string; content: string } | null {
-	const candidates = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
-	for (const filename of candidates) {
-		const filePath = join(dir, filename);
-		if (existsSync(filePath)) {
-			try {
-				if (!statSync(filePath).isFile()) {
-					continue;
-				}
-				return {
-					path: filePath,
-					content: stripBom(readFileSync(filePath, "utf-8")),
-				};
-			} catch (error) {
-				console.error(chalk.yellow(`Warning: Could not read ${filePath}: ${error}`));
-			}
-		}
-	}
-	return null;
-}
-
-/**
- * The main repo's context file that a nested linked worktree's own copy shadows: both
- * occupy the same logical repository scope, so loading both applies that context twice. Returns
- * undefined when nothing is shadowed, leaving normal ancestor inheritance alone.
- *
- * Returned canonicalized (realpath), because `git worktree add` writes the `.git`
- * file's `gitdir:` target in realpath form while cwd may still be symlinked
- * (macOS `/tmp` -> `/private/tmp`).
- */
-function findShadowedContextFile(cwd: string): string | undefined {
-	const gitPaths = findGitPaths(cwd);
-	if (!gitPaths) return undefined;
-	const commonGitDir = canonicalizePath(gitPaths.commonGitDir);
-	const worktreeRoot = canonicalizePath(gitPaths.repoDir);
-	const mainRepoRoot = dirname(commonGitDir);
-	// False for an ordinary repo, where the two are the same dir, and for a sibling
-	// worktree (`git worktree add ../feat`), whose main repo is not an ancestor.
-	if (!worktreeRoot.startsWith(`${mainRepoRoot}${sep}`)) return undefined;
-	// dirname of the common git dir is the main worktree root only when that dir is
-	// itself checked out from the same repo. In a bare layout (`proj/.bare` +
-	// `proj/main`) it is just the directory holding `.bare`, which tracks nothing; a
-	// submodule's gitdir has no `commondir`, so it lands under `.git/modules`.
-	if (canonicalizePath(join(mainRepoRoot, ".git")) !== commonGitDir) return undefined;
-	const worktreeContextFile = loadContextFileFromDir(worktreeRoot);
-	return worktreeContextFile ? join(mainRepoRoot, basename(worktreeContextFile.path)) : undefined;
-}
-
-export function loadProjectContextFiles(options: {
-	cwd: string;
-	agentDir: string;
-}): Array<{ path: string; content: string }> {
-	const resolvedCwd = resolvePath(options.cwd);
-	const resolvedAgentDir = resolvePath(options.agentDir);
-
-	const contextFiles: Array<{ path: string; content: string }> = [];
-	const seenPaths = new Set<string>();
-
-	const globalContext = loadContextFileFromDir(resolvedAgentDir);
-	if (globalContext) {
-		contextFiles.push(globalContext);
-		seenPaths.add(globalContext.path);
-	}
-
-	const ancestorContextFiles: Array<{ path: string; content: string }> = [];
-
-	const shadowedContextFile = findShadowedContextFile(resolvedCwd);
-	let currentDir = resolvedCwd;
-
-	while (true) {
-		const contextFile = loadContextFileFromDir(currentDir);
-		const isShadowed =
-			shadowedContextFile !== undefined && canonicalizePath(contextFile?.path ?? "") === shadowedContextFile;
-		if (contextFile && !isShadowed && !seenPaths.has(contextFile.path)) {
-			ancestorContextFiles.unshift(contextFile);
-			seenPaths.add(contextFile.path);
-		}
-
-		const parentDir = dirname(currentDir);
-		if (parentDir === currentDir) break;
-		currentDir = parentDir;
-	}
-
-	contextFiles.push(...ancestorContextFiles);
-
-	return contextFiles;
+function pointsToLiveBuiltin(target: string, id: GlobalDefaultExtensionId): boolean {
+	return namesBuiltin(target, id) && statSync(target, { throwIfNoEntry: false })?.isFile() === true;
 }
 
 export interface DefaultResourceLoaderOptions {
@@ -461,6 +319,8 @@ export interface DefaultResourceLoaderOptions {
 	noContextFiles?: boolean;
 	systemPrompt?: string;
 	appendSystemPrompt?: string[];
+	/** Appended after `appendSystemPrompt` as literal text, never read as a file (a session's own persona). */
+	appendSystemPromptText?: string;
 	extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
 	skillsOverride?: (base: { skills: Skill[]; diagnostics: ResourceDiagnostic[] }) => {
 		skills: Skill[];
@@ -474,8 +334,8 @@ export interface DefaultResourceLoaderOptions {
 		themes: Theme[];
 		diagnostics: ResourceDiagnostic[];
 	};
-	agentsFilesOverride?: (base: { agentsFiles: Array<{ path: string; content: string }> }) => {
-		agentsFiles: Array<{ path: string; content: string }>;
+	agentsFilesOverride?: (base: { agentsFiles: ContextFile[] }) => {
+		agentsFiles: ContextFile[];
 	};
 }
 
@@ -502,6 +362,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private noContextFiles: boolean;
 	private systemPromptSource?: string;
 	private appendSystemPromptSource?: string[];
+	private appendSystemPromptText?: string;
 	private extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
 	private skillsOverride?: (base: { skills: Skill[]; diagnostics: ResourceDiagnostic[] }) => {
 		skills: Skill[];
@@ -515,8 +376,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		themes: Theme[];
 		diagnostics: ResourceDiagnostic[];
 	};
-	private agentsFilesOverride?: (base: { agentsFiles: Array<{ path: string; content: string }> }) => {
-		agentsFiles: Array<{ path: string; content: string }>;
+	private agentsFilesOverride?: (base: { agentsFiles: ContextFile[] }) => {
+		agentsFiles: ContextFile[];
 	};
 
 	private extensionsResult: LoadExtensionsResult;
@@ -526,7 +387,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private promptDiagnostics: ResourceDiagnostic[];
 	private themes: Theme[];
 	private themeDiagnostics: ResourceDiagnostic[];
-	private agentsFiles: Array<{ path: string; content: string }>;
+	private agentsFiles: ContextFile[];
+	private contextDiagnostics: ResourceDiagnostic[] = [];
 	private systemPrompt?: string;
 	private systemPromptSourcePath?: string;
 	private appendSystemPrompt: string[];
@@ -543,6 +405,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	private preSessionHookSourcePaths: string[];
 	private loadedHookSources: LoadedHookSources;
 	private loaded: boolean;
+	private deniedSeedWarnings: Array<{ path: string; warning: string }> = [];
 
 	constructor(options: DefaultResourceLoaderOptions) {
 		this.cwd = resolvePath(options.cwd);
@@ -554,7 +417,12 @@ export class DefaultResourceLoader implements ResourceLoader {
 		};
 		this.eventBus = options.eventBus ?? createEventBus();
 		const factories = options.extensionFactories ?? [];
-		this.extensionFactories = factories.filter((input) => !isBuiltinExtension(input));
+		const hostFactories = factories.flatMap((input) =>
+			typeof input !== "function" && input.host ? [{ id: input.name, factory: input.factory }] : [],
+		);
+		this.extensionFactories = factories.filter(
+			(input) => !(typeof input !== "function" && input.host) && !isBuiltinExtension(input),
+		);
 		this.builtinExtensions = new Map(factories.filter(isBuiltinExtension).map((input) => [input.name, input]));
 		this.packageManager = new DefaultPackageManager({
 			cwd: this.cwd,
@@ -579,6 +447,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 								}
 							: extension,
 					);
+		this.builtinExtensionFactories = [...this.builtinExtensionFactories, ...hostFactories];
 		this.noExtensions = options.noExtensions ?? false;
 		this.noSkills = options.noSkills ?? false;
 		this.noPromptTemplates = options.noPromptTemplates ?? false;
@@ -586,6 +455,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.noContextFiles = options.noContextFiles ?? false;
 		this.systemPromptSource = options.systemPrompt;
 		this.appendSystemPromptSource = options.appendSystemPrompt;
+		this.appendSystemPromptText = options.appendSystemPromptText;
 		this.extensionsOverride = options.extensionsOverride;
 		this.skillsOverride = options.skillsOverride;
 		this.promptsOverride = options.promptsOverride;
@@ -603,6 +473,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.appendSystemPrompt = [];
 		this.appendSystemPromptSourcePaths = [];
 		this.lastSkillPaths = [];
+		this.skillAllowList = undefined;
 		this.extensionSkillSourceInfos = new Map();
 		this.extensionPromptSourceInfos = new Map();
 		this.extensionThemeSourceInfos = new Map();
@@ -640,8 +511,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		return { themes: this.themes, diagnostics: this.themeDiagnostics };
 	}
 
-	getAgentsFiles(): { agentsFiles: Array<{ path: string; content: string }> } {
-		return { agentsFiles: this.agentsFiles };
+	getAgentsFiles(): { agentsFiles: ContextFile[]; diagnostics: ResourceDiagnostic[] } {
+		return { agentsFiles: this.agentsFiles, diagnostics: this.contextDiagnostics };
 	}
 
 	getSystemPrompt(): string | undefined {
@@ -680,11 +551,16 @@ export class DefaultResourceLoader implements ResourceLoader {
 			this.extensionThemeSourceInfos.set(entry.path, createSourceInfo(entry.path, entry.metadata));
 		}
 
+		if (paths.skillAllowList !== undefined) {
+			this.skillAllowList = narrowSkillAllowList(this.skillAllowList, paths.skillAllowList);
+		}
 		if (skillPaths.length > 0) {
 			this.lastSkillPaths = this.mergePaths(
 				this.lastSkillPaths,
 				skillPaths.map((entry) => entry.path),
 			);
+		}
+		if (skillPaths.length > 0 || paths.skillAllowList !== undefined) {
 			this.updateSkillsFromPaths(this.lastSkillPaths, this.resourceMetadataByPath);
 		}
 
@@ -725,12 +601,11 @@ export class DefaultResourceLoader implements ResourceLoader {
 		resetTimings("extensions");
 
 		// A re-load of this loader is the signal that disk may have changed - it
-		// discards the extension cache, and it must not read package resolution
-		// through the host memo either (a package's own manifest is not in the key).
+		// must not read package resolution through the host memo (a package's own
+		// manifest is not in the key). The extension module cache needs no clearing:
+		// it drops its generation itself when a compiled source file changes, and
+		// clearing it here compiled an unevictable module graph on every reload.
 		const refresh = this.loaded;
-		if (refresh) {
-			clearExtensionCache();
-		}
 		this.ensureGlobalDefaultExtensions();
 		let preTrustExtensions: LoadExtensionsResult | undefined;
 		if (options?.resolveProjectTrust) {
@@ -746,6 +621,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 			await this.settingsManager.reload();
 		}
 		const { resolvedPaths, cliExtensionPaths } = await this.resolvePackagePaths({ refresh });
+		this.userSkillRoots = [...(resolvedPaths.skillRoots ?? []), ...(cliExtensionPaths.skillRoots ?? [])]
+			.filter((selection) => selection.kind === "user")
+			.map((selection) => selection.selectedRoot);
+		this.ignoredSkillFiles = this.noSkills ? [] : [...(resolvedPaths.ignoredSkills ?? [])];
 		time("packageResolve", "extensions");
 		// Keep package metadata available for later extendResources() passes.
 		this.resourceMetadataByPath = new Map();
@@ -754,6 +633,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.extensionSkillSourceInfos = new Map();
 		this.extensionPromptSourceInfos = new Map();
 		this.extensionThemeSourceInfos = new Map();
+		this.skillAllowList = undefined;
 
 		// Helper to extract enabled paths and store metadata
 		const getEnabledResources = (resources: ResolvedResource[]): ResolvedResource[] => {
@@ -780,8 +660,25 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// itself part of the harness keeps the system scope and root it resolved to.
 		const cliMetadata = (resource: ResolvedResource): PathMetadata =>
 			resource.metadata.scope === "system"
-				? { source: "cli", scope: "system", origin: "top-level", baseDir: resource.metadata.baseDir }
-				: { source: "cli", scope: "temporary", origin: "top-level" };
+				? {
+						source: "cli",
+						scope: "system",
+						origin: "top-level",
+						baseDir: resource.metadata.baseDir,
+						skillProvenance: {
+							kind: "user",
+							selectedRoot: resource.metadata.skillProvenance?.selectedRoot ?? resource.path,
+						},
+					}
+				: {
+						source: "cli",
+						scope: "temporary",
+						origin: "top-level",
+						skillProvenance: {
+							kind: "user",
+							selectedRoot: resource.metadata.skillProvenance?.selectedRoot ?? resource.path,
+						},
+					};
 		for (const resources of [
 			cliExtensionPaths.extensions,
 			cliExtensionPaths.skills,
@@ -824,6 +721,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		const packageWarnings = collectExtensionPackageWarnings(dedupedExtensionPaths, metadataByPath);
 		const extensionsResult = await this.loadFinalExtensionSet(dedupedExtensionPaths, preTrustExtensions);
 		mergeExtensionWarnings(extensionsResult, packageWarnings);
+		mergeExtensionWarnings(extensionsResult, this.deniedSeedWarnings);
 		for (const p of this.additionalExtensionPaths) {
 			if (isLocalPath(p)) {
 				const resolved = this.resolveResourcePath(p);
@@ -889,14 +787,20 @@ export class DefaultResourceLoader implements ResourceLoader {
 
 		const agentsFiles = {
 			agentsFiles: this.noContextFiles
-				? []
+				? Object.assign([], { diagnostics: [] })
 				: loadProjectContextFiles({
 						cwd: this.cwd,
 						agentDir: this.agentDir,
+						...this.settingsManager.getSettings().contextFiles,
+						// senpi#5567: user settings only; a project's settings never redirect the global file.
+						globalPath: this.settingsManager.getGlobalContextFilePath(),
+						// omo#15455: user layer and environment only, like globalPath.
+						instructionScope: this.settingsManager.getInstructionScope(this.agentDir),
 					}),
 		};
 		const resolvedAgentsFiles = this.agentsFilesOverride ? this.agentsFilesOverride(agentsFiles) : agentsFiles;
-		this.agentsFiles = resolvedAgentsFiles.agentsFiles;
+		this.agentsFiles = [...resolvedAgentsFiles.agentsFiles];
+		this.contextDiagnostics = agentsFiles.agentsFiles.diagnostics;
 		time("contextFiles", "extensions");
 
 		// SYSTEM.md / APPEND_SYSTEM.md file discovery was intentionally removed; the explicit
@@ -904,7 +808,8 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.systemPrompt = resolvePromptInput(this.systemPromptSource, "system prompt");
 		this.appendSystemPrompt = (this.appendSystemPromptSource ?? [])
 			.map((source) => resolvePromptInput(source, "append system prompt"))
-			.filter((source): source is string => source !== undefined);
+			.filter((source): source is string => source !== undefined)
+			.concat(this.appendSystemPromptText === undefined ? [] : [this.appendSystemPromptText]);
 		this.systemPromptSourcePath =
 			this.systemPromptSource && existsSync(this.systemPromptSource)
 				? resolvePath(this.systemPromptSource)
@@ -921,27 +826,29 @@ export class DefaultResourceLoader implements ResourceLoader {
 		}
 
 		const extensionsDir = join(this.agentDir, "extensions");
-		mkdirSync(extensionsDir, { recursive: true });
+		this.deniedSeedWarnings = [];
+		if (!seedWritable(() => mkdirSync(extensionsDir, { recursive: true }), extensionsDir, this.deniedSeedWarnings))
+			return;
 
 		for (const extensionId of globalDefaultExtensionIds) {
+			// A compiled binary and the bundle-only npm package have no on-disk builtin module; the shim still names the
+			// builtin's path, which the loader resolves to this process's in-process factory (generated-default-shim.ts).
 			const modulePath = getGlobalDefaultExtensionModulePath(extensionId);
-			if (!existsSync(modulePath)) {
-				continue;
-			}
-
 			const targetPath = getGlobalDefaultExtensionShimPath(this.agentDir, extensionId);
 			const shim = buildGlobalDefaultExtensionShim(modulePath);
 			if (existsSync(targetPath)) {
 				const existing = readFileSync(targetPath, "utf-8");
-				if (existing === shim || !isGeneratedGlobalDefaultExtensionShim(existing)) {
+				if (existing === shim) continue;
+				const target = generatedShimTarget(existing);
+				if (target === undefined || pointsToLiveBuiltin(target, extensionId)) {
 					continue;
 				}
 
-				writeFileSync(targetPath, shim, "utf-8");
+				seedWritable(() => writeFileSync(targetPath, shim, "utf-8"), targetPath, this.deniedSeedWarnings);
 				continue;
 			}
 
-			writeFileSync(targetPath, shim, "utf-8");
+			seedWritable(() => writeFileSync(targetPath, shim, "utf-8"), targetPath, this.deniedSeedWarnings);
 		}
 	}
 
@@ -970,7 +877,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	} {
 		return {
 			factoryResolver: (_extensionPath, resolvedPath) =>
-				resolveGeneratedGlobalDefaultExtensionFactory(resolvedPath, this.agentDir),
+				resolveGeneratedDefaultExtensionFactory(resolvedPath, this.agentDir),
 			...this.extensionSession,
 		};
 	}
@@ -1074,6 +981,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			const extensionsResult = await this.loadExtensionPaths(extensionPaths);
 			const inlineExtensions = await this.loadExtensionFactories(extensionsResult.runtime);
 			extensionsResult.extensions.unshift(...inlineExtensions.extensions);
+			await this.placeRequiredInternalBuiltins(extensionsResult);
 			const replacementWarnings: Array<{ path: string; warning: string }> = [];
 			extensionsResult.extensions = omitReplacedExtensions(extensionsResult.extensions, replacementWarnings);
 			mergeExtensionWarnings(extensionsResult, replacementWarnings);
@@ -1114,18 +1022,81 @@ export class DefaultResourceLoader implements ResourceLoader {
 			.filter((extension): extension is Extension => extension !== undefined);
 		orderedExtensions.unshift(...factoryExtensions);
 
-		const replacementWarnings: Array<{ path: string; warning: string }> = [];
-		const extensionsResult: LoadExtensionsResult = {
-			extensions: omitReplacedExtensions(orderedExtensions, replacementWarnings),
+		const assembled: LoadExtensionsResult = {
+			extensions: orderedExtensions,
 			errors: [...preTrustExtensions.errors, ...remainingExtensions.errors],
 			warnings: [...(preTrustExtensions.warnings ?? []), ...(remainingExtensions.warnings ?? [])],
 			runtime: preTrustExtensions.runtime,
 			eventBus: preTrustExtensions.eventBus ?? remainingExtensions.eventBus ?? this.eventBus,
 		};
+		await this.placeRequiredInternalBuiltins(assembled);
+		const replacementWarnings: Array<{ path: string; warning: string }> = [];
+		const extensionsResult: LoadExtensionsResult = {
+			...assembled,
+			extensions: omitReplacedExtensions(assembled.extensions, replacementWarnings),
+		};
 		mergeExtensionWarnings(extensionsResult, replacementWarnings);
 		this.rebuildExtensionFlagDefaults(extensionsResult);
 		this.addExtensionConflictDiagnostics(extensionsResult);
 		return extensionsResult;
+	}
+
+	/**
+	 * The one place internal builtins enter a final extension set (senpi#1146): whichever group selected the builtins
+	 * that require them (settings, an explicit `builtin:<name>` path, before or after project trust), they load once,
+	 * each right after the leading run of builtins the registry lists before it: behind the guards and policy when
+	 * those lead the set, and ahead of every other extension (a later builtin, a bundled, inline or path extension),
+	 * any of which may re-publish liveness in its session_start. An internal builtin handles no tool call, so one
+	 * placed ahead of a guard (an inline extension leads the plain branch) takes no veto from it.
+	 */
+	private async placeRequiredInternalBuiltins(result: LoadExtensionsResult): Promise<void> {
+		const builtinIdOf = (path: string): string | undefined =>
+			path.startsWith("<builtin:") && path.endsWith(">")
+				? path.slice("<builtin:".length, -1)
+				: path.startsWith(BUILTIN_PATH_PREFIX)
+					? path.slice(BUILTIN_PATH_PREFIX.length)
+					: undefined;
+		const selected = new Set(result.extensions.flatMap((extension) => builtinIdOf(extension.path) ?? []));
+		const internals = requiredInternalBuiltins(this.builtinExtensionFactories, selected);
+		if (internals.length === 0) return;
+		const internalIds = new Set(internals.map((builtin) => builtin.id));
+		const isInternal = (extension: Extension) => internalIds.has(builtinIdOf(extension.path) ?? "");
+		const required: Extension[] = [];
+		for (const builtin of internals) {
+			const path = `<builtin:${builtin.id}>`;
+			const loaded = result.extensions.find((extension) => builtinIdOf(extension.path) === builtin.id);
+			if (loaded) {
+				required.push(loaded);
+				continue;
+			}
+			try {
+				required.push(
+					await loadExtensionFromFactory(
+						builtin.factory,
+						this.cwd,
+						this.eventBus,
+						result.runtime,
+						path,
+						this.extensionSession,
+					),
+				);
+			} catch (error) {
+				result.errors.push({ path, error: error instanceof Error ? error.message : "failed to load extension" });
+			}
+		}
+		const registryIndex = (id: string | undefined): number =>
+			id === undefined ? -1 : this.builtinExtensionFactories.findIndex((builtin) => builtin.id === id);
+		const placed = result.extensions.filter((extension) => !isInternal(extension));
+		for (const internal of required) {
+			const own = registryIndex(builtinIdOf(internal.path));
+			const listedEarlier = (extension: Extension): boolean => {
+				const index = registryIndex(builtinIdOf(extension.path));
+				return index !== -1 && index < own;
+			};
+			const end = placed.findIndex((extension) => !listedEarlier(extension));
+			placed.splice(end === -1 ? placed.length : end, 0, internal);
+		}
+		result.extensions = placed;
 	}
 
 	private addExtensionConflictDiagnostics(extensionsResult: LoadExtensionsResult): void {
@@ -1186,6 +1157,10 @@ export class DefaultResourceLoader implements ResourceLoader {
 		};
 	}
 
+	private userSkillRoots: string[] = [];
+	/** The extensions' skill allow-list for this load; undefined lists every skill. */
+	private skillAllowList: readonly string[] | undefined;
+	private ignoredSkillFiles: string[] = [];
 	private updateSkillsFromPaths(skillPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
 		let skillsResult: { skills: Skill[]; diagnostics: ResourceDiagnostic[] };
 		if (this.noSkills && skillPaths.length === 0) {
@@ -1196,17 +1171,33 @@ export class DefaultResourceLoader implements ResourceLoader {
 				agentDir: this.agentDir,
 				skillPaths,
 				includeDefaults: false,
+				provenanceByPath: new Map<string, SkillProvenance>(
+					skillPaths.map((path) => [
+						path,
+						metadataByPath?.get(path)?.skillProvenance ?? { kind: "user", selectedRoot: path },
+					]),
+				),
+				userSkillRoots: [
+					...this.userSkillRoots,
+					...(this.settingsManager.getGlobalSettings().skills ?? [])
+						.filter((path) => !/^[!+-]/.test(path))
+						.map((path) => resolvePath(path, this.agentDir, { trim: true })),
+				],
 			});
 		}
 		const resolvedSkills = this.skillsOverride ? this.skillsOverride(skillsResult) : skillsResult;
-		this.skills = resolvedSkills.skills.map((skill) => ({
+		this.skills = allowedSkills(resolvedSkills.skills, this.skillAllowList).map((skill) => ({
 			...skill,
 			sourceInfo:
 				this.findSourceInfoForPath(skill.filePath, this.extensionSkillSourceInfos, metadataByPath) ??
 				skill.sourceInfo ??
 				this.getDefaultSourceInfoForPath(skill.filePath),
 		}));
-		this.skillDiagnostics = resolvedSkills.diagnostics;
+		this.skillDiagnostics = [
+			...resolvedSkills.diagnostics,
+			...ignoredSkillDiagnostics(this.ignoredSkillFiles, this.skills),
+			...warnIfLargeSkillCatalog(this.skills),
+		];
 	}
 
 	private updatePromptsFromPaths(promptPaths: string[], metadataByPath?: Map<string, PathMetadata>): void {
@@ -1392,32 +1383,14 @@ export class DefaultResourceLoader implements ResourceLoader {
 	}
 
 	private getActiveBuiltinExtensionIds(): Set<string> {
-		const enabledBuiltinExtensions = this.settingsManager.getEnabledBuiltinExtensions();
-		const enabledBuiltinExtensionSet = enabledBuiltinExtensions ? new Set(enabledBuiltinExtensions) : undefined;
-		const disabledBuiltinExtensions = new Set(this.settingsManager.getDisabledBuiltinExtensions());
-		const activeBuiltinExtensionIds = new Set<string>();
-
-		for (const builtinExtension of this.builtinExtensionFactories) {
-			if (enabledBuiltinExtensionSet && !enabledBuiltinExtensionSet.has(builtinExtension.id)) {
-				continue;
-			}
-			if (disabledBuiltinExtensions.has(builtinExtension.id)) {
-				continue;
-			}
-
-			activeBuiltinExtensionIds.add(builtinExtension.id);
-		}
-		for (const bundledExtension of bundledBuiltinExtensions) {
-			if (enabledBuiltinExtensionSet && !enabledBuiltinExtensionSet.has(bundledExtension.id)) {
-				continue;
-			}
-			if (disabledBuiltinExtensions.has(bundledExtension.id)) {
-				continue;
-			}
-			activeBuiltinExtensionIds.add(bundledExtension.id);
-		}
-
-		return activeBuiltinExtensionIds;
+		return selectActiveBuiltinIds(
+			this.builtinExtensionFactories,
+			bundledBuiltinExtensions.map((extension) => extension.id),
+			{
+				enabled: this.settingsManager.getEnabledBuiltinExtensions(),
+				disabled: this.settingsManager.getDisabledBuiltinExtensions(),
+			},
+		);
 	}
 
 	private getShadowedVendoredBuiltinPackageNames(): Set<string> {
@@ -1689,7 +1662,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 			return false;
 		}
 		try {
-			return isGeneratedGlobalDefaultExtensionShim(readFileSync(shimPath, "utf-8"));
+			return generatedShimTarget(readFileSync(shimPath, "utf-8")) !== undefined;
 		} catch {
 			return false;
 		}

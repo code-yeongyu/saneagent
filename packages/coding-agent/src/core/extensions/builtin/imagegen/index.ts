@@ -1,27 +1,21 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
-import { resolveImageGenAuth } from "./auth.ts";
+import { imageGenAvailability } from "./auth.ts";
+import { imagegenSkillPath } from "./skill-path.ts";
 import { imageGenRegistryOverride } from "./state.ts";
 import { generateImageTool } from "./tool.ts";
 
 const IMAGEGEN_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 let loggedMissingSkill = false;
 
-export const IMAGE_GEN_SECTION = `
-## Image Generation
-
-When image generation tooling is present, read the gpt-image-gen skill before generating.
-Use the image generation tool currently available in this session.
-`;
-
 async function isImageGenActive(ctx: ExtensionContext): Promise<boolean> {
-	const auth = await resolveImageGenAuth({
+	const availability = await imageGenAvailability({
 		modelRegistry: imageGenRegistryOverride() ?? ctx.modelRegistry,
 		sessionId: ctx.sessionManager.getSessionId(),
 	});
-	return auth.kind !== "none";
+	return availability.kind !== "none";
 }
 
 /**
@@ -39,7 +33,7 @@ async function embeddedSkillPath(): Promise<string | undefined> {
 }
 
 async function bundledSkillPath(baseDir: string): Promise<string | undefined> {
-	const skillPath = join(baseDir, "skill", "SKILL.md");
+	const skillPath = imagegenSkillPath(baseDir);
 	if (existsSync(skillPath)) return skillPath;
 	if (baseDir === IMAGEGEN_BASE_DIR) {
 		const embeddedPath = await embeddedSkillPath();
@@ -60,15 +54,6 @@ export function registerImageGenExtension(pi: ExtensionAPI, baseDir = IMAGEGEN_B
 		const skillPath = await bundledSkillPath(baseDir);
 		return skillPath === undefined ? undefined : { skillPaths: [skillPath] };
 	});
-
-	pi.on(
-		"before_agent_start",
-		async (event, ctx) => {
-			if (!(await isImageGenActive(ctx))) return undefined;
-			return { systemPrompt: `${event.systemPrompt}\n${IMAGE_GEN_SECTION}` };
-		},
-		{ previewSafe: true },
-	);
 }
 
 export default function imageGenExtension(pi: ExtensionAPI): void {

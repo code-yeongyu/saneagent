@@ -17,6 +17,9 @@ const CHARS_PER_TOKEN = 4;
 const ESTIMATED_IMAGE_CHARS = 4800;
 
 export function calculateContextTokens(usage: Usage): number {
+	if (usage.contextUsage !== undefined) {
+		return usage.contextUsage === null ? 0 : usage.contextUsage.input + usage.contextUsage.output;
+	}
 	return usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 }
 
@@ -111,7 +114,25 @@ export function estimateContextTokens(context: TranscriptContext | readonly Mess
 	}
 
 	let tokens = 0;
-	for (const message of messages) tokens += estimateMessageTokens(message);
+	let hasSystemMessage = false;
+	let hasDeclaredTools = false;
+	for (const message of messages) {
+		if (message.role === "system") {
+			hasSystemMessage = true;
+			if ((message.toolsAdded?.length ?? 0) > 0) hasDeclaredTools = true;
+		}
+		tokens += estimateMessageTokens(message);
+	}
+	if (!Array.isArray(context)) {
+		const rawSystemPrompt = "systemPrompt" in context ? Reflect.get(context, "systemPrompt") : undefined;
+		if (!hasSystemMessage && typeof rawSystemPrompt === "string" && rawSystemPrompt.length > 0) {
+			tokens += estimateTextTokens(rawSystemPrompt);
+		}
+		const rawTools = "tools" in context ? Reflect.get(context, "tools") : undefined;
+		if (!hasDeclaredTools && Array.isArray(rawTools) && rawTools.length > 0) {
+			tokens += estimateToolsTokens(rawTools);
+		}
+	}
 	return { tokens, usageTokens: 0, trailingTokens: tokens, lastUsageIndex: null };
 }
 

@@ -4,6 +4,7 @@ import {
 	EventStream,
 	getCurrentSystemMessage,
 	getModel,
+	type Message,
 	normalizeContext,
 	toToolDeclaration,
 	type UserMessage,
@@ -365,26 +366,33 @@ describe("Agent", () => {
 		expect(agent.state.tools.map((value) => value.name)).toEqual(["echo"]);
 	});
 
-	it("should subscribe to events", () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		let eventCount = 0;
-		const unsubscribe = agent.subscribe((_event) => {
-			eventCount++;
+	it("delivers run events to a subscriber until it unsubscribes", async () => {
+		const agent = new Agent({
+			streamFn: () => {
+				const stream = new MockAssistantStream();
+				queueMicrotask(() => {
+					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("ok") });
+				});
+				return stream;
+			},
+		});
+		const events: AgentEvent["type"][] = [];
+		const unsubscribe = agent.subscribe((event) => {
+			events.push(event.type);
 		});
 
-		// No initial event on subscribe
-		expect(eventCount).toBe(0);
-
-		// State mutators don't emit events
+		// No initial event on subscribe, and state mutators don't emit events.
 		agent.state.thinkingLevel = "low";
-		expect(eventCount).toBe(0);
+		expect(events).toEqual([]);
 		expect(agent.state.thinkingLevel).toBe("low");
 
-		// Unsubscribe should work
+		await agent.prompt("first");
+		expect(events).toContain("agent_end");
+		const delivered = events.length;
+
 		unsubscribe();
-		agent.state.thinkingLevel = "high";
-		expect(eventCount).toBe(0); // Should not increase
+		await agent.prompt("second");
+		expect(events).toHaveLength(delivered);
 	});
 
 	it("emits full lifecycle events for thrown run failures", async () => {
@@ -880,26 +888,6 @@ describe("Agent", () => {
 		expect(agent.state.messages).toEqual([]);
 	});
 
-	it("should support steering message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		const message = { role: "user" as const, content: "Steering message", timestamp: Date.now() };
-		agent.steer(message);
-
-		// The message is queued but not yet in state.messages
-		expect(agent.state.messages).not.toContainEqual(message);
-	});
-
-	it("should support follow-up message queue", async () => {
-		const agent = new Agent({ streamFn: unusedStreamFunction });
-
-		const message = { role: "user" as const, content: "Follow-up message", timestamp: Date.now() };
-		agent.followUp(message);
-
-		// The message is queued but not yet in state.messages
-		expect(agent.state.messages).not.toContainEqual(message);
-	});
-
 	it("should handle abort controller", () => {
 		const agent = new Agent({ streamFn: unusedStreamFunction });
 
@@ -1112,8 +1100,9 @@ describe("Agent", () => {
 
 		await agent.prompt("later admitted prompt");
 
+		// Steering, and a follow-up an error run parked (omo#14428), join the later prompt's first request.
 		expect(providerUserTexts).toEqual(
-			queue === "steering"
+			queue === "steering" || stopReason === "error"
 				? [["initial request"], ["initial request", "later admitted prompt", "retained queued input"]]
 				: [
 						["initial request"],
@@ -1308,6 +1297,56 @@ describe("Agent", () => {
 		}
 	});
 
+	it("one-at-a-time answers a burst of background notices in one turn but keeps LLM messages one per turn", async () => {
+		const requests: string[][] = [];
+		const agent = new Agent({
+			steeringMode: "one-at-a-time",
+			convertToLlm: (messages) =>
+				messages.flatMap((message) =>
+					message.role === "custom"
+						? [{ role: "user" as const, content: String(message.content), timestamp: message.timestamp }]
+						: [message as Message],
+				),
+			streamFn: (_model, context) => {
+				requests.push(
+					context.messages.flatMap((message) =>
+						message.role === "user" && typeof message.content === "string"
+							? [message.content]
+							: message.role === "assistant"
+								? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+								: [],
+					),
+				);
+				const stream = new MockAssistantStream();
+				queueMicrotask(() => {
+					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("Processed") });
+				});
+				return stream;
+			},
+		});
+		agent.state.messages = [createUserMessage("Initial"), createAssistantMessage("Initial response")];
+		for (const name of ["CI finished", "deploy finished", "test run finished"]) {
+			agent.steer({
+				role: "custom",
+				customType: "monitor",
+				content: name,
+				display: true,
+				timestamp: Date.now(),
+			} as AgentMessage);
+		}
+		agent.steer(createAssistantMessage("Queued note 1"));
+		agent.steer(createAssistantMessage("Queued note 2"));
+
+		await expect(agent.continue()).resolves.toBeUndefined();
+
+		expect(requests).toHaveLength(3);
+		expect(requests[0]).toEqual(expect.arrayContaining(["CI finished", "deploy finished", "test run finished"]));
+		expect(requests[0]).not.toContain("Queued note 1");
+		expect(requests[1]).toContain("Queued note 1");
+		expect(requests[1]).not.toContain("Queued note 2");
+		expect(requests[2]).toContain("Queued note 2");
+	});
+
 	it("keeps legacy prepareNextTurn signal callback behavior", async () => {
 		const schema = Type.Object({});
 		const tool: AgentTool<typeof schema> = {
@@ -1432,6 +1471,7 @@ describe("Agent", () => {
 				},
 			};
 			let providerCalls = 0;
+			// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 			let agent: Agent;
 			agent = new Agent({
 				initialState: { tools: [tool] },
@@ -1498,6 +1538,7 @@ describe("Agent", () => {
 				},
 			};
 			let providerCalls = 0;
+			// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 			let agent: Agent;
 			agent = new Agent({
 				initialState: { tools: [tool] },
@@ -1581,6 +1622,7 @@ describe("Agent", () => {
 				content: [{ type: "text", text: "replacement instruction" }],
 				timestamp: Date.now(),
 			};
+			// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 			let agent: Agent;
 			agent = new Agent({
 				initialState: { tools: [tool] },

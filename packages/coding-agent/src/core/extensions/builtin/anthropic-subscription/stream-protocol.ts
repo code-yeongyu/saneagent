@@ -1,10 +1,5 @@
 import { type Api, type AssistantMessage, calculateCost, type Model } from "@earendil-works/pi-ai";
-import { BUILTIN_SDK_TOOLS, mapSdkToolNameToPi, mapToolArgs, TOOL_EXECUTION_DENIED_MESSAGE } from "./tools.ts";
-
-/** @deprecated Resolve the active Context.tools allowlist through resolveSdkTools(). */
-export const sdkTools = [...BUILTIN_SDK_TOOLS];
-/** @deprecated Use TOOL_EXECUTION_DENIED_MESSAGE from tools.ts. */
-export const toolExecutionDeniedMessage = TOOL_EXECUTION_DENIED_MESSAGE;
+import { mapToolArgs } from "./tools.ts";
 
 export type TextBlock = { type: "text"; text: string; index?: number };
 export type ThinkingBlock = { type: "thinking"; thinking: string; thinkingSignature: string; index?: number };
@@ -31,10 +26,6 @@ export function mapStopReason(reason: string | null | undefined): "stop" | "leng
 	return "stop";
 }
 
-export function mapToolName(name: string): string {
-	return mapSdkToolNameToPi(name);
-}
-
 export function asRecord(value: unknown): Record<string, unknown> {
 	return value !== null && typeof value === "object" && !Array.isArray(value)
 		? (value as Record<string, unknown>)
@@ -45,13 +36,30 @@ export function mapToolArguments(name: string, argumentsValue: Record<string, un
 	return mapToolArgs(name, argumentsValue);
 }
 
-export function updateUsage(model: Model<Api>, output: AssistantMessage, usage: SdkUsage): void {
+export function updateUsage(
+	model: Model<Api>,
+	output: AssistantMessage,
+	usage: SdkUsage,
+	scope: "request-start" | "request-delta" | "query",
+): void {
+	if (scope === "request-start") {
+		output.usage.input = 0;
+		output.usage.output = 0;
+		output.usage.cacheRead = 0;
+		output.usage.cacheWrite = 0;
+	}
 	if (usage.input_tokens != null) output.usage.input = usage.input_tokens;
 	if (usage.output_tokens != null) output.usage.output = usage.output_tokens;
 	if (usage.cache_read_input_tokens != null) output.usage.cacheRead = usage.cache_read_input_tokens;
 	if (usage.cache_creation_input_tokens != null) output.usage.cacheWrite = usage.cache_creation_input_tokens;
 	output.usage.totalTokens =
 		output.usage.input + output.usage.output + output.usage.cacheRead + output.usage.cacheWrite;
+	if (scope !== "query") {
+		output.usage.contextUsage = {
+			input: output.usage.input + output.usage.cacheRead + output.usage.cacheWrite,
+			output: output.usage.output,
+		};
+	}
 	calculateCost(model, output.usage);
 }
 
@@ -63,6 +71,7 @@ export function emptyOutput(model: Model<Api>): AssistantMessage {
 		provider: model.provider,
 		model: model.id,
 		usage: {
+			contextUsage: null,
 			input: 0,
 			output: 0,
 			cacheRead: 0,

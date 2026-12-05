@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import type { JavaScriptInterruptBounds } from "../src/kernels/js/interrupt-boun
 
 const kernelModulePath = fileURLToPath(new URL("../src/kernels/js/context-manager.ts", import.meta.url));
 const bunAvailable = spawnSync("bun", ["--version"], { encoding: "utf8" }).status === 0;
+const realPs = spawnSync("sh", ["-c", "command -v ps"], { encoding: "utf8" }).stdout.trim();
 
 type Result = Extract<KernelToHostMessage, { type: "result" }>;
 
@@ -17,6 +18,7 @@ type DriverReport = {
 	readonly stateRetained: boolean;
 	readonly childAliveAtStop: boolean;
 	readonly childAlive: boolean;
+	readonly grandchildAliveAtStop: boolean;
 	readonly grandchildAlive: boolean;
 	readonly next: Result;
 	readonly note: string | undefined;
@@ -33,6 +35,17 @@ const CHILD_EXIT_POLL_MS = 25;
 const CHILD_EXIT_POLL_ROUNDS = 400;
 const BLOCKED_WORKER_HOLD_SECONDS = 8;
 const DRIVER_TIMEOUT_MS = 90_000;
+// #2881: a loaded host answers the stop's first process-table reads late. The `ps` first on the kernel's PATH holds
+// the first two reads after the stop is requested (the tree snapshot and the own-group lookup) for this long.
+const SLOW_LOOKUP_SECONDS = 1;
+const SLOW_PS_SHIM = [
+	"#!/bin/sh",
+	'if [ -e "$PS_SLOW_DIR/armed" ] && { mkdir "$PS_SLOW_DIR/1" 2>/dev/null || mkdir "$PS_SLOW_DIR/2" 2>/dev/null; }; then',
+	`  sleep ${SLOW_LOOKUP_SECONDS}`,
+	"fi",
+	'exec "$REAL_PS" "$@"',
+	"",
+].join("\n");
 const TEST_TIMEOUT_MS = 120_000;
 
 const SPAWN_CHILD_CELL =
@@ -53,8 +66,24 @@ const SPAWN_TREE_CELL = [
 	'await child.exited; return "exited"',
 ].join(" ");
 
-function driverSource(cell: string, bounds: JavaScriptInterruptBounds): string {
+// #2788: a loop that keeps spawning short children never settles on its own: each killed child lets the loop
+// spawn the next one. A stop must still keep the worker, and the released loop must not spawn again.
+const SPAWN_LOOP_CELL = [
+	"globalThis.childMarker = 1;",
+	'print("MARK=0");',
+	'for (;;) { await Bun.spawn(["sleep", "0.2"]).exited; }',
+].join(" ");
+
+// #2788: a Bun.sleep polling loop stops ticking on Stop instead of running on in the kept worker.
+const SLEEP_LOOP_CELL = [
+	"globalThis.childMarker = 1; globalThis.ticks = 0;",
+	'print("MARK=0");',
+	"for (;;) { await Bun.sleep(10); globalThis.ticks += 1; }",
+].join(" ");
+
+function driverSource(cell: string, bounds: JavaScriptInterruptBounds, nextCode: string): string {
 	return [
+		'import { mkdirSync } from "node:fs";',
 		'import { writeFile } from "node:fs/promises";',
 		`import { JavaScriptKernel } from ${JSON.stringify(kernelModulePath)};`,
 		"const [reportPath] = process.argv.slice(2);",
@@ -74,31 +103,40 @@ function driverSource(cell: string, bounds: JavaScriptInterruptBounds): string {
 		"  },",
 		"});",
 		"const pid = await marker.promise;",
+		'if (process.env.PS_SLOW_DIR) mkdirSync(process.env.PS_SLOW_DIR + "/armed");',
 		'const handle = await kernel.interrupt("kill-child");',
 		"const result = await run;",
 		"const stateRetained = await handle.stateRetained;",
 		// A zombie (defunct) child is terminated, awaiting reap by its owner; treat it as not running.
-		'const isAlive = (target) => { if (target === 0) return false; try { process.kill(target, 0); } catch { return false; } const stat = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(target)]).stdout.toString().trim(); return stat.length > 0 && !stat.startsWith("Z"); };',
+		'const isAlive = (target) => { if (target === 0) return false; try { process.kill(target, 0); } catch { return false; } const stat = Bun.spawnSync([process.env.REAL_PS ?? "ps", "-o", "stat=", "-p", String(target)]).stdout.toString().trim(); return stat.length > 0 && !stat.startsWith("Z"); };',
 		"const childAliveAtStop = isAlive(pid);",
+		"const grandchildAliveAtStop = isAlive(grandchildPid);",
 		`for (let round = 0; round < ${CHILD_EXIT_POLL_ROUNDS} && (isAlive(pid) || isAlive(grandchildPid)); round += 1) await Bun.sleep(${CHILD_EXIT_POLL_MS});`,
 		"const childAlive = isAlive(pid);",
 		"const grandchildAlive = isAlive(grandchildPid);",
 		'for (const target of [pid, grandchildPid]) { if (isAlive(target)) { try { process.kill(target, "SIGKILL"); } catch {} } }',
-		'const next = await kernel.run({ cellId: "after-interrupt", code: "return globalThis.childMarker", timeoutMs: 60_000 });',
+		`const next = await kernel.run({ cellId: "after-interrupt", code: ${JSON.stringify(nextCode)}, timeoutMs: 60_000 });`,
 		"await kernel.close();",
-		'await writeFile(reportPath, JSON.stringify({ result, stateRetained, childAliveAtStop, childAlive, grandchildAlive, next, note: handle.note }), "utf8");',
+		'await writeFile(reportPath, JSON.stringify({ result, stateRetained, childAliveAtStop, childAlive, grandchildAliveAtStop, grandchildAlive, next, note: handle.note }), "utf8");',
 	].join("\n");
 }
 
-async function runInterruptDriver(cell: string, bounds: JavaScriptInterruptBounds): Promise<DriverReport> {
+async function runInterruptDriver(
+	cell: string,
+	bounds: JavaScriptInterruptBounds,
+	nextCode = "return globalThis.childMarker",
+	options: { readonly slowLookups?: boolean } = {},
+): Promise<DriverReport> {
 	const root = await mkdtemp(join(tmpdir(), "senpi-interrupt-bun-"));
 	try {
 		const driverPath = join(root, "driver.ts");
 		const reportPath = join(root, "report.json");
-		await writeFile(driverPath, driverSource(cell, bounds), "utf8");
+		await writeFile(driverPath, driverSource(cell, bounds, nextCode), "utf8");
+		const env = options.slowLookups === true ? await slowLookupEnv(root) : process.env;
 		const run = spawnSync("bun", [driverPath, reportPath], {
 			encoding: "utf8",
 			cwd: root,
+			env,
 			timeout: DRIVER_TIMEOUT_MS,
 		});
 		if (run.status !== 0) throw new Error(`bun driver exited with ${run.status}: ${run.stderr}`);
@@ -106,6 +144,16 @@ async function runInterruptDriver(cell: string, bounds: JavaScriptInterruptBound
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+}
+
+async function slowLookupEnv(root: string): Promise<NodeJS.ProcessEnv> {
+	const bin = join(root, "bin");
+	const slowDir = join(root, "slow");
+	await mkdir(bin);
+	await mkdir(slowDir);
+	await writeFile(join(bin, "ps"), SLOW_PS_SHIM, "utf8");
+	await chmod(join(bin, "ps"), 0o755);
+	return { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, PS_SLOW_DIR: slowDir, REAL_PS: realPs };
 }
 
 describe.skipIf(!bunAvailable)("JavaScript kernel under Bun interrupts a running cell", () => {
@@ -155,14 +203,43 @@ describe.skipIf(!bunAvailable)("JavaScript kernel under Bun interrupts a running
 		TEST_TIMEOUT_MS,
 	);
 
+	it(
+		"Given a cell looping over short Bun.spawn children when interrupted then the worker state survives",
+		async () => {
+			const report = await runInterruptDriver(SPAWN_LOOP_CELL, COOPERATIVE_BOUNDS);
+
+			expect(report.result).toMatchObject({ ok: false, error: { message: expect.stringContaining("kill-child") } });
+			expect(report.stateRetained).toBe(true);
+			expect(report.next).toMatchObject({ ok: true, valueRepr: "1" });
+		},
+		TEST_TIMEOUT_MS,
+	);
+
+	it(
+		"Given a cell polling on Bun.sleep when interrupted then the loop stops and the worker state survives",
+		async () => {
+			const report = await runInterruptDriver(
+				SLEEP_LOOP_CELL,
+				COOPERATIVE_BOUNDS,
+				"const before = globalThis.ticks; await Bun.sleep(200); return [globalThis.childMarker, globalThis.ticks === before]",
+			);
+			expect(report.stateRetained).toBe(true);
+			expect(report.next).toMatchObject({ ok: true, valueRepr: "[1,true]" });
+		},
+		TEST_TIMEOUT_MS,
+	);
+
 	// #1697: interrupt signalled the tracked shell only, leaving its sleep to init.
+	// #2881: the stop's own release killed its slow process-table reads, so neither kill leg found the grandchild.
 	it(
 		"Given a cell awaiting a shell that forked a grandchild when interrupted then the whole tree is gone",
 		async () => {
-			const report = await runInterruptDriver(SPAWN_TREE_CELL, COOPERATIVE_BOUNDS);
+			const report = await runInterruptDriver(SPAWN_TREE_CELL, COOPERATIVE_BOUNDS, undefined, { slowLookups: true });
 
 			expect(report.result).toMatchObject({ ok: false, error: { message: expect.stringContaining("kill-child") } });
 			expect(report.note).toBeUndefined();
+			expect(report.childAliveAtStop).toBe(false);
+			expect(report.grandchildAliveAtStop).toBe(false);
 			expect(report.childAlive).toBe(false);
 			expect(report.grandchildAlive).toBe(false);
 			expect(report.stateRetained).toBe(true);

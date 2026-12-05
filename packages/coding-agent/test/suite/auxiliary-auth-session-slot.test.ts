@@ -18,6 +18,8 @@ import { ModelRuntime } from "../../src/core/model-runtime.ts";
 // session's own turns use (the pin, else the session's rendezvous winner among
 // unblocked accounts), never the flat projection and never a silent switch.
 
+// The pooled sign-in provider these requests run on; its stored OAuth access token is the request key.
+const PROVIDER = "chatgpt-subscription";
 const FAR = 4_102_444_800_000;
 let dir: string;
 let storage: AuthStorage;
@@ -56,7 +58,7 @@ const slot = (tag: string, expires = FAR): Material => ({
 
 async function seed(accounts: Record<string, Material>, extra: { pinned?: string } = {}): Promise<void> {
 	const [first] = Object.values(accounts);
-	await storage.modify("anthropic", async () => ({
+	await storage.modify(PROVIDER, async () => ({
 		type: "oauth",
 		...first,
 		accounts: Object.entries(accounts).map(([name, material]) => ({ name, source: "login", ...material })),
@@ -64,16 +66,20 @@ async function seed(accounts: Record<string, Material>, extra: { pinned?: string
 	}));
 }
 
-function registry(): ModelRegistry {
-	return new ModelRegistry(
-		ModelRuntime.createSync({ credentials: storage, modelsPath: null, agentDir: dir }),
-		storage,
-	);
+async function registry(): Promise<ModelRegistry> {
+	const runtime = await ModelRuntime.create({
+		credentials: storage,
+		modelsPath: null,
+		agentDir: dir,
+		allowModelNetwork: false,
+	});
+	await runtime.refresh({ allowNetwork: false, providers: [PROVIDER] });
+	return new ModelRegistry(runtime, storage);
 }
 
 function model(models: ModelRegistry) {
-	const found = models.find("anthropic", "claude-sonnet-4-5");
-	if (!found) throw new Error("expected the built-in claude-sonnet-4-5 model");
+	const found = models.getAll().find((candidate) => candidate.provider === PROVIDER);
+	if (!found) throw new Error(`expected a built-in ${PROVIDER} model`);
 	return found;
 }
 
@@ -100,7 +106,7 @@ function sessionWinning(wanted: string, names: string[]): string {
 describe("auxiliary auth follows the session's account", () => {
 	it("authenticates as the session's rendezvous winner, not the flat projection", async () => {
 		await seed({ default: slot("first"), "login-2": slot("second") });
-		const models = registry();
+		const models = await registry();
 
 		const auth = await models.getApiKeyAndHeaders(model(models), {
 			sessionId: sessionWinning("login-2", ["default", "login-2"]),
@@ -111,7 +117,7 @@ describe("auxiliary auth follows the session's account", () => {
 
 	it("uses the pinned account for every session", async () => {
 		await seed({ default: slot("first"), "login-2": slot("second") }, { pinned: "login-2" });
-		const models = registry();
+		const models = await registry();
 
 		const auth = await models.getApiKeyAndHeaders(model(models), {
 			sessionId: sessionWinning("default", ["default", "login-2"]),
@@ -122,7 +128,7 @@ describe("auxiliary auth follows the session's account", () => {
 
 	it("reports the session account's own failure instead of switching to another account", async () => {
 		await seed({ default: slot("live"), "login-2": slot("dead", 1) });
-		const models = registry();
+		const models = await registry();
 
 		const auth = await models.getApiKeyAndHeaders(model(models), {
 			sessionId: sessionWinning("login-2", ["default", "login-2"]),
@@ -139,12 +145,13 @@ describe("auxiliary auth follows the session's account", () => {
 				rank(id, ["default", "login-2", "login-3"]) === "login-2" && rank(id, ["default", "login-3"]) === "login-3",
 		);
 		const repository = new CredentialSlotRepository(join(dir, "credential-pool-state.json"));
-		const revision = await repository.storedCredentialRevision("anthropic", "login-2", slot("second"));
-		await repository.mutateSlotState("anthropic", "stored", "login-2", () => ({
-			blockReason: "auth_error",
+		const revision = await repository.storedCredentialRevision(PROVIDER, "login-2", slot("second"));
+		await repository.mutateSlotState(PROVIDER, "stored", "login-2", () => ({
+			// A block the pool honors until the account changes (a bare auth_error is re-probed).
+			blockReason: "account_disabled",
 			credentialRevision: revision,
 		}));
-		const models = registry();
+		const models = await registry();
 
 		const auth = await models.getApiKeyAndHeaders(model(models), { sessionId });
 
@@ -153,7 +160,7 @@ describe("auxiliary auth follows the session's account", () => {
 
 	it("keeps the flat projection when no session is given", async () => {
 		await seed({ default: slot("first"), "login-2": slot("second") });
-		const models = registry();
+		const models = await registry();
 
 		expect(await models.getApiKeyAndHeaders(model(models))).toMatchObject({ ok: true, apiKey: "first-access" });
 	});

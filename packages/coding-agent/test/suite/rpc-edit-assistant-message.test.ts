@@ -82,6 +82,7 @@ function createRuntimeHost(harness: Harness): AgentSessionRuntime {
 		fork: vi.fn(async () => ({ cancelled: true, selectedText: "" })),
 		dispose: vi.fn(async () => {}),
 		setRebindSession: vi.fn(),
+		onBeforeSessionReplace: vi.fn(() => () => {}),
 	} as unknown as AgentSessionRuntime;
 }
 
@@ -131,7 +132,7 @@ describe("RPC edit_assistant_message", () => {
 
 	it("(a) edits the target under its original parent and reports the new leaf", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 
 		const line = await sendEdit({ entryId: a1.id, text: "The answer is 42." });
@@ -143,41 +144,41 @@ describe("RPC edit_assistant_message", () => {
 		expect(data.leafId).toBe(data.entry.id);
 		expect(harness.sessionManager.getLeafId()).toBe(data.entry.id);
 		expect(data.summaryEntryId).toBeUndefined();
-		const original = harness.sessionManager.getEntry(a1.id);
+		const original = await harness.sessionManager.getEntry(a1.id);
 		if (!original || !isAssistantEntry(original)) throw new Error("original entry must survive");
 		expect(getMessageText(original.message)).toBe("The answer is 41.");
 	});
 
 	it("(b) reports unchanged without appending when the text matches", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 		const leafBefore = harness.sessionManager.getLeafId();
-		const countBefore = harness.sessionManager.getEntries().length;
+		const countBefore = (await harness.sessionManager.getEntries()).length;
 
 		const line = await sendEdit({ entryId: a1.id, text: "  The answer is 41.\n" });
 
 		expect(line.success).toBe(true);
 		expect(line.data).toEqual({ outcome: "unchanged", leafId: leafBefore });
-		expect(harness.sessionManager.getEntries().length).toBe(countBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(countBefore);
 	});
 
 	it("(c) rejects a stale expectedLeafId with errorCode stale_leaf and zero writes", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
-		const countBefore = harness.sessionManager.getEntries().length;
+		const countBefore = (await harness.sessionManager.getEntries()).length;
 
 		const line = await sendEdit({ entryId: a1.id, text: "The answer is 42.", expectedLeafId: "leaf-from-elsewhere" });
 
 		expect(line.success).toBe(false);
 		expect(line.errorCode).toBe("stale_leaf");
-		expect(harness.sessionManager.getEntries().length).toBe(countBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(countBefore);
 	});
 
 	it("(d)(e)(f) maps not_assistant, not_found and empty to typed error codes", async () => {
 		const harness = await startConversation();
-		const entries = harness.sessionManager.getEntries();
+		const entries = await harness.sessionManager.getEntries();
 		const [a1] = entries.filter(isAssistantEntry);
 		if (!a1?.parentId) throw new Error("expected a parented assistant entry");
 
@@ -193,7 +194,7 @@ describe("RPC edit_assistant_message", () => {
 
 	it("(g) answers streaming while a response is in flight", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 		let midStream: ResponseLine | undefined;
 		harness.setResponses([
@@ -211,7 +212,7 @@ describe("RPC edit_assistant_message", () => {
 
 	it("(h) two clients sharing one token: exactly one edited, one stale_leaf", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		const token = harness.sessionManager.getLeafId();
 		if (!a1 || !token) throw new Error("expected an assistant entry and a leaf");
 
@@ -222,8 +223,7 @@ describe("RPC edit_assistant_message", () => {
 		expect(first.data?.outcome).toBe("edited");
 		expect(second.success).toBe(false);
 		expect(second.errorCode).toBe("stale_leaf");
-		const edited = harness.sessionManager
-			.getEntries()
+		const edited = (await harness.sessionManager.getEntries())
 			.filter(isAssistantEntry)
 			.map((e) => getMessageText(e.message));
 		expect(edited).toContain("first window");
@@ -232,7 +232,7 @@ describe("RPC edit_assistant_message", () => {
 
 	it("(i) summarize=true parents the edited copy under the summary entry", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 		harness.setResponses([fauxAssistantMessage("Summary of the abandoned branch.")]);
 
@@ -243,7 +243,7 @@ describe("RPC edit_assistant_message", () => {
 		if (data?.outcome !== "edited") throw new Error(`expected edited, got ${JSON.stringify(data)}`);
 		expect(data.summaryEntryId).toBeDefined();
 		expect(data.entry.parentId).toBe(data.summaryEntryId);
-		const summary = harness.sessionManager.getEntry(data.summaryEntryId as string);
+		const summary = await harness.sessionManager.getEntry(data.summaryEntryId as string);
 		expect(summary?.type).toBe("branch_summary");
 	});
 
@@ -271,7 +271,7 @@ describe("RPC edit_assistant_message", () => {
 					line.type === "message_end" && (line.message?.role === "user" || line.message?.role === "assistant"),
 			);
 		expect(persistedEnds.length).toBe(2);
-		const knownIds = new Set(harness.sessionManager.getEntries().map((e) => e.id));
+		const knownIds = new Set((await harness.sessionManager.getEntries()).map((e) => e.id));
 		for (const { line, index } of persistedEnds) {
 			const appended = lines.slice(index + 1).find((candidate) => candidate.type === "entry_appended");
 			if (!appended?.entry) throw new Error(`no entry_appended after message_end(${line.message?.role})`);
@@ -283,7 +283,7 @@ describe("RPC edit_assistant_message", () => {
 
 	it("(l) malformed input is refused before touching the session", async () => {
 		const harness = await startConversation();
-		const countBefore = harness.sessionManager.getEntries().length;
+		const countBefore = (await harness.sessionManager.getEntries()).length;
 
 		const missingText = await sendEdit({ entryId: "x", text: undefined as unknown as string });
 		const emptyId = await sendEdit({ entryId: "", text: "hello" });
@@ -291,12 +291,12 @@ describe("RPC edit_assistant_message", () => {
 		expect(missingText.success).toBe(false);
 		expect(emptyId.success).toBe(false);
 		expect(missingText.errorCode).toBeUndefined();
-		expect(harness.sessionManager.getEntries().length).toBe(countBefore);
+		expect((await harness.sessionManager.getEntries()).length).toBe(countBefore);
 	});
 
 	it("(k) editing an entry that precedes a compaction abandons the compaction entry", async () => {
 		const harness = await startConversation();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 		const compactionId = harness.sessionManager.appendCompaction("compacted", a1.id, 1000);
 		expect(harness.sessionManager.getLeafId()).toBe(compactionId);
@@ -305,9 +305,9 @@ describe("RPC edit_assistant_message", () => {
 
 		expect(line.success).toBe(true);
 		if (line.data?.outcome !== "edited") throw new Error("expected edited");
-		const activeIds = new Set(harness.sessionManager.getBranch(line.data.entry.id).map((e) => e.id));
+		const activeIds = new Set((await harness.sessionManager.getBranch(line.data.entry.id)).map((e) => e.id));
 		expect(activeIds.has(compactionId)).toBe(false);
-		expect(harness.sessionManager.getEntry(compactionId)).toBeDefined();
+		expect(await harness.sessionManager.getEntry(compactionId)).toBeDefined();
 	});
 });
 

@@ -4,8 +4,8 @@ import type { CompactionResult } from "../../src/core/compaction/index.ts";
 import type { ExtensionAPI } from "../../src/core/extensions/index.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
-function createPrecomputedCompaction(harness: Harness, summary: string): CompactionResult {
-	const firstEntry = harness.sessionManager.getEntries()[0];
+async function createPrecomputedCompaction(harness: Harness, summary: string): Promise<CompactionResult> {
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) {
 		throw new Error("Expected at least one session entry");
 	}
@@ -35,7 +35,7 @@ describe("AgentSession applyCompaction", () => {
 		const expectedRevision = harness.session.getMessageRevision();
 
 		await harness.session.prompt("one");
-		const precomputed = createPrecomputedCompaction(harness, "stale summary");
+		const precomputed = await createPrecomputedCompaction(harness, "stale summary");
 
 		// when
 		const result = await harness.session.applyCompaction(precomputed, {
@@ -45,7 +45,9 @@ describe("AgentSession applyCompaction", () => {
 
 		// then
 		expect(result).toEqual({ applied: false, reason: "stale" });
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 	});
 
 	it("applies precomputed compaction when expected revision matches", async () => {
@@ -56,7 +58,7 @@ describe("AgentSession applyCompaction", () => {
 
 		await harness.session.prompt("one");
 		const expectedRevision = harness.session.getMessageRevision();
-		const precomputed = createPrecomputedCompaction(harness, "fresh summary");
+		const precomputed = await createPrecomputedCompaction(harness, "fresh summary");
 
 		// when
 		const result = await harness.session.applyCompaction(precomputed, {
@@ -67,7 +69,9 @@ describe("AgentSession applyCompaction", () => {
 		// then
 		expect(result).toEqual({ applied: true, reason: "ok" });
 		expect(harness.session.messages[0]?.role).toBe("compactionSummary");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 	});
 
 	it("rejects precomputed compaction created before a model switch", async () => {
@@ -82,7 +86,7 @@ describe("AgentSession applyCompaction", () => {
 		harness.setResponses([fauxAssistantMessage("one")]);
 		await harness.session.prompt("one");
 		const expectedRevision = harness.session.getMessageRevision();
-		const precomputed = createPrecomputedCompaction(harness, "stale after model switch");
+		const precomputed = await createPrecomputedCompaction(harness, "stale after model switch");
 		const largeModel = harness.getModel("large");
 		if (!largeModel) {
 			throw new Error("Expected large model");
@@ -98,7 +102,9 @@ describe("AgentSession applyCompaction", () => {
 		// then
 		expect(result).toEqual({ applied: false, reason: "stale" });
 		expect(harness.session.getMessageRevision()).toBeGreaterThan(expectedRevision);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			0,
+		);
 	});
 
 	it("increments message revision monotonically for message and compaction mutations", async () => {
@@ -111,7 +117,7 @@ describe("AgentSession applyCompaction", () => {
 		// when
 		await harness.session.prompt("one");
 		const afterPromptRevision = harness.session.getMessageRevision();
-		const precomputed = createPrecomputedCompaction(harness, "monotonic summary");
+		const precomputed = await createPrecomputedCompaction(harness, "monotonic summary");
 		await harness.session.applyCompaction(precomputed, {
 			reason: "extension",
 			expectedRevision: afterPromptRevision,
@@ -129,8 +135,8 @@ describe("AgentSession applyCompaction", () => {
 		let harness: Harness;
 		const extension = (pi: ExtensionAPI): void => {
 			pi.on("before_agent_start", async (_event, ctx) => {
-				const entries = ctx.sessionManager.getEntries();
-				const firstEntry = entries[0];
+				const entries = await ctx.sessionManager.getEntries();
+				const firstEntry = entries.find((entry) => entry.type === "message");
 				if (!firstEntry || entries.some((entry) => entry.type === "compaction")) {
 					return undefined;
 				}

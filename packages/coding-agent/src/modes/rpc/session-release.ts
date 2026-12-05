@@ -21,8 +21,13 @@
  * Also refused while clients are attached (`attached`, unless `force`) and for a session this host
  * cannot hand over (`release_unsupported`: a worker isolate owns the runtime, or there is no file).
  */
+import { rm } from "node:fs/promises";
 import type { AgentSession } from "../../core/agent-session.ts";
+import { isMoveId, isPlainId, parseMoveId } from "../../core/session-move/bundle.ts";
+import { STATE_ATTEMPT_FIELD } from "../../core/session-move/extension-state.ts";
+import { SessionMovedAwayError } from "../../core/session-move/ownership.ts";
 import { isHandoffBusy } from "./handoff-activity.ts";
+import { sealedForMove, stageMoveRelease } from "./session-release-move.ts";
 import {
 	RPC_ERROR_ATTACHED,
 	RPC_ERROR_HOST_DRAINING,
@@ -65,6 +70,7 @@ export type ReleaseBusySignal =
 	| "bash"
 	| "compaction"
 	| "session_work"
+	| "background"
 	| "activity"
 	| "request";
 
@@ -77,6 +83,8 @@ export interface SessionReleasePort extends ReleaseSettlePort {
 	code(cause: unknown): string;
 	/** Requests for the session in flight on any connection, the release itself not counted. */
 	otherRequests(sessionId: string): number;
+	/** Caller holds are already authorized; force is required only for OTHER attachments. */
+	otherAttachments(sessionId: string): number;
 	/**
 	 * Claims every attachment and tears the session down, sealing it as released. Its claim is taken
 	 * before its first await. `false` when another close already owns the entry.
@@ -91,41 +99,80 @@ interface Releasable {
 }
 
 export async function releaseSession(port: SessionReleasePort, command: ReleaseSessionCommand): Promise<RpcResponse> {
-	if (command.reason !== "takeover") return refusal(command.id, RPC_ERROR_INVALID_RELEASE_REASON);
+	// Export and the receiver's ledger accept only a plain move id; a release under any other id could never finish.
+	const validMove = command.reason === "move" && isMoveId(command.moveId);
+	if (command.reason !== "takeover" && !validMove) return refusal(command.id, RPC_ERROR_INVALID_RELEASE_REASON);
 	if (port.draining()) return refusal(command.id, RPC_ERROR_HOST_DRAINING);
 	const first = releasable(port, command, undefined);
 	if (!("session" in first)) return first;
-	const busy = busySignals(port, command.sessionId, first.session);
+	// The seal records the session's own id, which the bundle and the receiver use as a folder name: a move of a session
+	// whose id is not a plain id is refused here, before anything is interrupted or sealed (never sanitized).
+	if (command.reason === "move" && !isPlainId(first.session.sessionManager.getSessionId())) {
+		return refusal(command.id, RPC_ERROR_RELEASE_UNSUPPORTED, { detail: "session_id_not_plain" });
+	}
+	const busy = busySignals(port, command.sessionId, first.session, true);
 	const interrupted = busy.length > 0;
 	if (interrupted && command.interrupt !== true) {
-		return refusal(command.id, busyCode(busy), { attachments: first.attachments, ...busyData(busy) });
+		return refusal(command.id, busyCode(busy), {
+			attachments: first.attachments,
+			...busyData(busy),
+			...backgroundData(first.session, busy),
+		});
 	}
 	// Admission closes below (for the interrupt, or at the claim). Every answer except a release reopens it
 	// on the session the host keeps, and a throw is answered `release_failed` rather than left unanswered.
 	const admission = first.session.externalAdmission;
 	let dropped = NOTHING_DROPPED;
+	// What a successful move release answers: a refusal hands back only `dropped`, this attempt's take (senpi#6474).
+	let owed = NOTHING_DROPPED;
 	let answer: RpcResponse | undefined;
+	let stagedState: { readonly attempt: string; readonly dir: string } | undefined;
+	let sealed = false;
 	try {
 		if (interrupted) {
 			admission.close(RELEASED_ADMISSION_CLOSED);
-			dropped = takeQueuedInput(first.session);
-			await abortAndSettle(port, command.sessionId, first.session);
+			const taken = takeQueuedInput(first.session);
+			const handedBack = await abortAndSettle(port, command.sessionId, first.session);
+			dropped = { ...taken, deliveries: [...taken.deliveries, ...handedBack] };
+			owed = dropped;
+			// What the clear retired is on disk before `session_released` seals the file (senpi#3549).
+			await first.session.whenQueueClearRecorded();
 		}
 		// A never-written session gets its file here, before the final check: its `session_released` entry
 		// must reach disk, and a header write that fails is this release's failure, never a stray rejection.
 		// A written session awaits nothing, so its claim stays in the same turn as the request that asked.
 		const manager = first.session.sessionManager;
 		if (!manager.isTranscriptFlushed()) await manager.persistHeaderNow();
-		answer = await claimAndRelease(port, command, interrupted, dropped);
+		// A move takes the extensions' out-of-folder state and the input this release took with it (see stageMoveRelease).
+		if (command.reason === "move") {
+			const staged = await stageMoveRelease(first.session, first.sessionPath, parseMoveId(command.moveId), dropped);
+			stagedState = staged.stagedState;
+			owed = staged.owed;
+		}
+		answer = await claimAndRelease(port, command, interrupted, { dropped, owed }, stagedState?.attempt, () => {
+			sealed = true;
+		});
 		return answer;
 	} catch (cause) {
+		if (cause instanceof SessionMovedAwayError) {
+			answer = refusal(command.id, cause.code, {
+				detail: cause.message,
+				...(interrupted ? { interrupted: true, dropped } : {}),
+			});
+			return answer;
+		}
 		answer = refusal(command.id, RPC_ERROR_RELEASE_FAILED, {
 			detail: cause instanceof Error ? cause.message : String(cause),
 			...(interrupted ? { interrupted: true, dropped } : {}),
 		});
 		return answer;
 	} finally {
-		if (answer?.success !== true) admission.reopen();
+		if (answer?.success !== true) {
+			admission.reopen();
+			// A move refused before its seal is abandoned: what its export staged is never bundled, and a retry stages
+			// afresh. Once the seal names this attempt, its folder is the move's state and stays for export.
+			if (stagedState !== undefined && !sealed) await rm(stagedState.dir, { recursive: true, force: true });
+		}
 	}
 }
 
@@ -137,12 +184,17 @@ async function claimAndRelease(
 	port: SessionReleasePort,
 	command: ReleaseSessionCommand,
 	interrupted: boolean,
-	dropped: ReleaseDropped,
+	{ dropped, owed }: { readonly dropped: ReleaseDropped; readonly owed: ReleaseDropped },
+	stateAttempt: string | undefined,
+	onSealed: () => void,
 ): Promise<RpcResponse> {
 	const taken = interrupted ? { interrupted: true, dropped } : undefined;
 	const ready = releasable(port, command, taken);
 	if (!("session" in ready)) return ready;
-	const stillBusy = busySignals(port, command.sessionId, ready.session);
+	// After an interrupt, live background work (terminal jobs, monitors, detached cells) ends with the teardown below and is
+	// named in the answer and the entry; a quiet release refuses it instead (senpi#6499).
+	const stillBusy = busySignals(port, command.sessionId, ready.session, !interrupted);
+	const ended = interrupted ? [...ready.session.activeWakeSources] : [];
 	if (stillBusy.length > 0) {
 		return refusal(command.id, busyCode(stillBusy), {
 			attachments: ready.attachments,
@@ -155,19 +207,34 @@ async function claimAndRelease(
 	// delivery it had not admitted stays with its sender and reaches the next owner.
 	const admission = ready.session.externalAdmission;
 	admission.close(RELEASED_ADMISSION_CLOSED);
-	try {
-		// On disk or not at all: a failed write leaves no entry a later append could chain onto.
-		ready.session.sessionManager.appendCustomEntry(SESSION_RELEASED_ENTRY_TYPE, {
-			reason: command.reason,
-			interrupted,
-			attachments: ready.attachments,
-			host_instance: port.hostInstance ?? null,
-			released_at: new Date().toISOString(),
-		});
-	} catch (cause) {
-		admission.reopen();
-		throw cause;
+	// A release of a session an earlier release of this same move already sealed (senpi#3962's asked-again
+	// release) re-answers it: the seal already on the file stands, and writing a second one would be refused.
+	if (command.reason !== "move" || !sealedForMove(ready.session, command.moveId)) {
+		try {
+			// On disk or not at all: a failed write leaves no entry a later append could chain onto.
+			ready.session.sessionManager.appendCustomEntry(SESSION_RELEASED_ENTRY_TYPE, {
+				reason: command.reason,
+				...(command.reason === "move"
+					? {
+							move_id: command.moveId,
+							// The export bundles only this attempt's staged state: a late write from an earlier one never travels.
+							...(stateAttempt === undefined ? {} : { [STATE_ATTEMPT_FIELD]: stateAttempt }),
+							target: command.target ?? "",
+							session_id: ready.session.sessionManager.getSessionId(),
+						}
+					: {}),
+				interrupted,
+				...(ended.length === 0 ? {} : { ended_background: ended }),
+				attachments: ready.attachments,
+				host_instance: port.hostInstance ?? null,
+				released_at: new Date().toISOString(),
+			});
+		} catch (cause) {
+			admission.reopen();
+			throw cause;
+		}
 	}
+	onSealed();
 	if (!(await port.tearDown(command.sessionId, ready.sessionPath))) {
 		return refusal(command.id, RPC_ERROR_SESSION_CLOSING, taken);
 	}
@@ -176,11 +243,22 @@ async function claimAndRelease(
 		type: "response",
 		command: "release_session",
 		success: true,
-		data: { released: true, session_path: ready.sessionPath, attachments: ready.attachments, dropped },
+		data: {
+			released: true,
+			session_path: ready.sessionPath,
+			attachments: ready.attachments,
+			dropped: owed,
+			...(ended.length === 0 ? {} : { ended: { background: ended } }),
+		},
 	};
 }
 
-function busySignals(port: SessionReleasePort, sessionId: string, session: AgentSession): ReleaseBusySignal[] {
+function busySignals(
+	port: SessionReleasePort,
+	sessionId: string,
+	session: AgentSession,
+	background: boolean,
+): ReleaseBusySignal[] {
 	const activity = session.activitySnapshot;
 	const signals: ReleaseBusySignal[] = [];
 	if (activity.isStreaming) signals.push("turn");
@@ -191,6 +269,8 @@ function busySignals(port: SessionReleasePort, sessionId: string, session: Agent
 	if (activity.isBashRunning) signals.push("bash");
 	if (activity.isCompacting) signals.push("compaction");
 	if (activity.hasSessionWork) signals.push("session_work");
+	// A live wake source is work a teardown ends (senpi#6499): the handoff park lets it resume on reopen, a release does not.
+	if (background && activity.hasActiveWakeSource) signals.push("background");
 	// The handoff park's predicate decides; a source added to it later is not missed here.
 	if (signals.length === 0 && isHandoffBusy(activity)) signals.push("activity");
 	if (port.otherRequests(sessionId) > 0) signals.push("request");
@@ -201,6 +281,14 @@ function busyData(signals: readonly ReleaseBusySignal[]): Readonly<Record<string
 	return signals.includes("queued")
 		? { busy: signals, retry_with: { interrupt: true }, hint: RELEASE_QUEUED_HINT }
 		: { busy: signals };
+}
+
+/** The wake sources a `background` refusal names, so the caller knows what a release would end. */
+function backgroundData(
+	session: AgentSession,
+	signals: readonly ReleaseBusySignal[],
+): Readonly<Record<string, unknown>> {
+	return signals.includes("background") ? { background: [...session.activeWakeSources] } : {};
 }
 
 function busyCode(signals: readonly ReleaseBusySignal[]): string {
@@ -230,8 +318,8 @@ function releasable(
 	if (session === undefined) return refuse(RPC_ERROR_RELEASE_UNSUPPORTED, { detail: "worker_runtime" });
 	const sessionPath = entry.sessionPath ?? session.sessionFile;
 	if (sessionPath === undefined) return refuse(RPC_ERROR_RELEASE_UNSUPPORTED, { detail: "no_session_file" });
-	if (entry.attachments > 0 && command.force !== true)
-		return refuse(RPC_ERROR_ATTACHED, { attachments: entry.attachments });
+	const elsewhere = port.otherAttachments(command.sessionId);
+	if (elsewhere > 0 && command.force !== true) return refuse(RPC_ERROR_ATTACHED, { attachments: elsewhere });
 	return { session, sessionPath, attachments: entry.attachments };
 }
 

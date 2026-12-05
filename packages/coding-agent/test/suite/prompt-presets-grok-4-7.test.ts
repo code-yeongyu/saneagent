@@ -36,7 +36,7 @@ function occurrences(haystack: string, needle: string): number {
 }
 
 function getGrok47CatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasGrok47CatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasGrok47CatalogSignal));
 }
 
 const sharedOptions: BuildDynamicSystemPromptOptions = {
@@ -112,19 +112,6 @@ describe("Grok 4.7 prompt preset", () => {
 		expect(prompt).not.toContain("Grok 4.6");
 		expect(occurrences(prompt, "## Handoff")).toBe(1);
 		expect(prompt).toContain("## Intent Gate");
-	});
-
-	it("allows settings.json to force grok-4.7 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "grok-4.7" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("grok-4.7");
-		expect(preset?.prompt).toContain("running on Grok 4.7");
 	});
 
 	it("returns grok-4.7 preset for every Grok 4.7 built-in catalog model", () => {

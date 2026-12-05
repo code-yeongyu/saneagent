@@ -1,4 +1,4 @@
-import type { ExtensionContext, SessionShutdownEvent, SessionStartEvent } from "../../types.ts";
+import type { ExtensionContext, ExtensionUIContext, SessionShutdownEvent, SessionStartEvent } from "../../types.ts";
 import type { ServerAuthPlan } from "./auth/context.ts";
 import type { McpCachedServerCatalog } from "./catalog-cache.ts";
 import type { ResolvedMcpServer } from "./config-schema.ts";
@@ -71,6 +71,7 @@ export type McpWireStatusServer = {
 	readonly resourceTemplates: readonly McpWireResourceTemplate[];
 	readonly authStatus: McpWireAuthStatus;
 	readonly status?: McpWireServerStatus;
+	readonly lastError?: string;
 };
 
 export type McpWireStatusSnapshot = {
@@ -78,14 +79,17 @@ export type McpWireStatusSnapshot = {
 };
 
 export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted"> & {
+	ui?: ExtensionUIContext;
+	/** False on a context whose host offers no UI: its `ui` never collects a form (print mode, headless hosts). */
+	hasUI?: boolean;
 	mode?: ExtensionContext["mode"];
 	/**
 	 * Session history access, present on the real ExtensionContext. Only
-	 * getEntries is needed (attach-time promotion rehydration); keeping the
-	 * requirement narrow lets tests pass a two-line fake.
+	 * getEntries is required; the real session's reduceHistory lets promotion replay reuse its marker index instead
+	 * of rereading the history. Keeping the requirement narrow lets tests pass a two-line fake.
 	 */
 	sessionManager?: Pick<ExtensionContext["sessionManager"], "getEntries"> &
-		Partial<Pick<ExtensionContext["sessionManager"], "getSessionId">>;
+		Partial<Pick<ExtensionContext["sessionManager"], "getSessionId" | "reduceHistory">>;
 	/**
 	 * Extension-declared MCP servers. Read on every attach so reattach/reload
 	 * paths pick up the current declarations without caching them in the MCP
@@ -97,6 +101,8 @@ export type McpSessionContext = Pick<ExtensionContext, "cwd" | "isProjectTrusted
 		extensionPath: string;
 		registrationCwd: string;
 	}[];
+	/** Whether a loaded extension handles `mcp_servers_change` and connects the registered servers instead. */
+	extensionConnectsMcpServers?: () => boolean;
 };
 
 export interface McpSessionOptions {
@@ -127,6 +133,10 @@ export interface McpServerSnapshot {
 	generation: number | null;
 	pid: number | null;
 	lastError: string | null;
+	/** Why an `invalid` entry never connects (X-7); null otherwise. */
+	problem: string | null;
+	/** Tools the server lists that the latest catalog leaves out because their schema cannot be offered. */
+	skippedTools: string[];
 	uptimeMs: number | null;
 	counters: McpServerCounters;
 }
@@ -147,24 +157,34 @@ export interface McpServerCounters {
 export interface McpStartupCatalogClaim {
 	readonly cachedCatalog: McpCachedServerCatalog | undefined;
 	readonly ownsRegistration: () => boolean;
+	readonly settled: () => Promise<void>;
 }
 
 export interface McpConnectionEntry {
 	readonly key: string;
 	readonly name: string;
 	readonly configHash: string;
+	/** The admitted generation's identity; equals `configHash` for a server that declares no reference (senpi#3858). */
+	readonly generationHash?: string;
+	/** Present when the server declares references: whether a fresh snapshot no longer matches the admitted one. */
+	readonly generationChanged?: () => Promise<boolean>;
 	readonly connection: ServerConnection;
 	readonly logger: McpLogger;
 	readonly createdAtMs: number;
 	readonly counters: McpServerCounters;
 	readonly agentDir?: string;
+	/** The env the connection spawned with; with `agentDir`, its credentials resolve against it (senpi#2986). */
+	readonly env?: Record<string, string | undefined>;
 	readonly artifacts?: McpOutputArtifacts;
 	readonly authPlan?: ServerAuthPlan;
+	readonly isCurrent?: () => boolean;
+	readonly credentialIdentity?: string;
+	readonly credentialsCurrent?: () => boolean;
+	readonly onCredentialsChanged?: () => Promise<void>;
 	cachedCatalog?: McpCachedServerCatalog;
 	cacheRefreshedAfterConnect: boolean;
+	catalogGeneration?: number;
 	startupCatalogClaim?: McpStartupCatalogClaim;
-	/** `mcpRegistrationIdentity` of what the session last registered for this server. */
-	registeredIdentity?: string;
 	/** Full mcp tool names last registered for this server (list_changed diffing). */
 	knownToolNames?: string[];
 	/** Latest `/mcp status` list_changed delta line, e.g. "2 added (inactive), 1 removed". */

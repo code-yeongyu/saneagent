@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { open } from "node:fs/promises";
+import { signalSpawnedChild } from "../../../../utils/child-signal.ts";
 import { cursorAgentEnvironment } from "./environment.ts";
 
 export type CursorCliModelProbeInput = {
@@ -11,7 +12,7 @@ export type CursorCliModelProbeInput = {
 
 export type CursorCliModelProbe = (input: CursorCliModelProbeInput) => Promise<void>;
 
-export class CursorCliModelProbeTimeoutError extends Error {
+class CursorCliModelProbeTimeoutError extends Error {
 	readonly timeoutMs: number;
 
 	constructor(timeoutMs: number) {
@@ -21,7 +22,7 @@ export class CursorCliModelProbeTimeoutError extends Error {
 	}
 }
 
-export class CursorCliModelProbeExitError extends Error {
+class CursorCliModelProbeExitError extends Error {
 	readonly exitCode: number | null;
 	readonly signal: NodeJS.Signals | null;
 
@@ -40,6 +41,8 @@ export const runModelsProbe: CursorCliModelProbe = async ({ executable, stdoutPa
 			const child = spawn(executable, ["models"], {
 				env: cursorAgentEnvironment(home),
 				stdio: ["ignore", output.fd, "ignore"],
+				// senpi#3965: cursor-agent is a console-subsystem exe on Windows.
+				windowsHide: true,
 			});
 			let timedOut = false;
 			let settled = false;
@@ -52,7 +55,7 @@ export const runModelsProbe: CursorCliModelProbe = async ({ executable, stdoutPa
 			};
 			const deadline = setTimeout(() => {
 				timedOut = true;
-				child.kill("SIGKILL");
+				signalSpawnedChild(child, "SIGKILL");
 			}, timeoutMs);
 			child.once("error", (error) => finish(error));
 			child.once("close", (code, signal) => {

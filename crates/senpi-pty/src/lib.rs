@@ -1,4 +1,5 @@
 mod session;
+mod session_input;
 mod session_threads;
 mod signals;
 
@@ -176,6 +177,10 @@ pub fn senpi_pty_abi_sentinel() -> String {
 }
 
 #[cfg(test)]
+mod session_input_pty_tests;
+#[cfg(test)]
+mod session_input_tests;
+#[cfg(test)]
 mod session_tests;
 
 impl NativePtySessionOptions {
@@ -189,9 +194,11 @@ impl NativePtySessionOptions {
             options = options.cwd(PathBuf::from(cwd));
         }
         for (key, value) in self.env.unwrap_or_default() {
-            if let Some(value) = value {
-                options = options.env(key, value);
-            }
+            options = match value {
+                Some(value) => options.env(key, value),
+                // An `undefined` entry unsets the name, including one this process inherited.
+                None => options.env_remove(key),
+            };
         }
         if let Some(timeout_ms) = self.timeout_ms {
             options = options.timeout(Duration::from_millis(u64::from(timeout_ms)));

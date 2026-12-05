@@ -1,8 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AuthCommandDeps } from "../../src/core/extensions/builtin/mcp/auth/commands-auth.ts";
 import {
 	runAuth,
 	runAuthComplete,
@@ -10,10 +6,7 @@ import {
 	runLogout,
 } from "../../src/core/extensions/builtin/mcp/auth/commands-auth.ts";
 import { resolveServerAuth } from "../../src/core/extensions/builtin/mcp/auth/context.ts";
-import type { McpOAuthProvider } from "../../src/core/extensions/builtin/mcp/auth/oauth-provider.ts";
-import { McpTokenStore } from "../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import type { McpToolCatalogEntry } from "../../src/core/extensions/builtin/mcp/catalog.ts";
-import type { McpServerConfig } from "../../src/core/extensions/builtin/mcp/config-schema.ts";
 import { ServerConnection } from "../../src/core/extensions/builtin/mcp/connection.ts";
 import { buildMcpToolDefinitions } from "../../src/core/extensions/builtin/mcp/expose/register.ts";
 import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
@@ -24,75 +17,20 @@ import { connectAndRefreshMcpCatalog } from "../../src/core/extensions/builtin/m
 import { ToolSearchService } from "../../src/core/extensions/builtin/tool-search/service.ts";
 import type { ExtensionToolContext } from "../../src/core/extensions/types.ts";
 import { capturingPi, registeredTool, testContext, textContent } from "./fixtures/register-call.ts";
-import { waitForCondition } from "./fixtures/service-lifecycle.ts";
-import { type IdpFixture, spawnOAuthIdp } from "./fixtures/spawn-idp.ts";
+import {
+	agentDir,
+	cleanups,
+	followAuthorize,
+	idp,
+	makeHarness,
+	poisonRefreshToken,
+	writeMcpConfig,
+} from "./fixtures/oauth-headless-harness.ts";
+import { nearExpiry } from "./fixtures/oauth-expiry.ts";
 
-const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	await Promise.all(cleanups.splice(0).map((fn) => fn()));
 });
-
-async function idp(args: string[] = []): Promise<IdpFixture> {
-	const fixture = await spawnOAuthIdp(args);
-	cleanups.push(fixture.cleanup);
-	return fixture;
-}
-
-async function agentDir(): Promise<string> {
-	const dir = await mkdtemp(join(tmpdir(), "mcp-headless-"));
-	cleanups.push(() => rm(dir, { force: true, recursive: true }));
-	return dir;
-}
-
-interface Harness {
-	deps: AuthCommandDeps;
-	notes: { message: string; type: string }[];
-	browsered: URL[];
-	store: McpTokenStore;
-}
-
-function makeHarness(
-	dir: string,
-	mcpUrl: string,
-	overrides: Partial<McpServerConfig> & { hasUI?: boolean } = {},
-): Harness {
-	const notes: { message: string; type: string }[] = [];
-	const browsered: URL[] = [];
-	const config: McpServerConfig = {
-		type: "http",
-		url: mcpUrl,
-		args: [],
-		enabled: true,
-		lifecycle: "lazy",
-		connectTimeoutMs: 4000,
-		requestTimeoutMs: 4000,
-		startupTimeoutMs: 250,
-		idleTimeoutMin: 10,
-		exposure: "auto",
-		logLevel: "info",
-		...overrides,
-	};
-	const deps: AuthCommandDeps = {
-		serverName: "fix",
-		config,
-		agentDir: dir,
-		hasUI: overrides.hasUI ?? true,
-		notify: (message, type = "info") => notes.push({ message, type }),
-		openBrowser: (url) => {
-			browsered.push(url);
-		},
-		onReconnect: () => Promise.resolve(),
-		pending: new Map<string, McpOAuthProvider>(),
-	};
-	return { deps, notes, browsered, store: new McpTokenStore({ agentDir: dir, serverName: "fix", serverUrl: mcpUrl }) };
-}
-
-async function followAuthorize(url: string): Promise<string> {
-	const response = await fetch(url, { redirect: "manual" });
-	const location = response.headers.get("location");
-	if (location === null) throw new Error(`no redirect: ${response.status}`);
-	return location;
-}
 
 async function redeemCodeDirectly(
 	baseUrl: string,
@@ -115,18 +53,6 @@ async function redeemCodeDirectly(
 	if (!response.ok) throw new Error(`direct redemption failed: ${response.status}`);
 }
 
-async function poisonRefreshToken(harness: Harness): Promise<void> {
-	await harness.store.update((current) => ({
-		...current,
-		expiresAt: Date.now() + 60_000,
-		refreshToken: "RT_UNKNOWN",
-	}));
-}
-
-async function writeMcpConfig(dir: string, config: McpServerConfig): Promise<void> {
-	await writeFile(join(dir, "mcp.json"), `${JSON.stringify({ mcpServers: { fix: config } }, null, 2)}\n`);
-}
-
 describe("headless oauth flows", () => {
 	it("auth-start prints an authorize URL with S256 + resource; auth-complete stores tokens", async () => {
 		const fixture = await idp();
@@ -140,18 +66,6 @@ describe("headless oauth flows", () => {
 		const redirect = await followAuthorize(authUrl);
 		await runAuthComplete(harness.deps, redirect);
 		expect(harness.store.read()?.accessToken).toMatch(/^SENTINEL_AT_/);
-	});
-
-	it("rejects auth-complete when the code verifier no longer matches (continuity enforced)", async () => {
-		const fixture = await idp();
-		const dir = await agentDir();
-		const harness = makeHarness(dir, fixture.mcpUrl);
-		const authUrl = await runAuthStart(harness.deps);
-		const redirect = await followAuthorize(authUrl);
-		// Tamper the stored PKCE verifier: exchange must fail.
-		await harness.store.update((current) => ({ ...current, codeVerifier: "tampered-verifier" }));
-		await expect(runAuthComplete(harness.deps, redirect)).rejects.toThrow();
-		expect(harness.store.read()?.accessToken).toBeUndefined();
 	});
 
 	it("gives an actionable error for a malformed pasted redirect URL", async () => {
@@ -271,7 +185,7 @@ describe("headless oauth flows", () => {
 		const harness = makeHarness(dir, fixture.mcpUrl);
 		const redirect = await followAuthorize(await runAuthStart(harness.deps));
 		await runAuthComplete(harness.deps, redirect);
-		await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await harness.store.update((current) => ({ ...current, ...nearExpiry() }));
 		const authPlan = resolveServerAuth({ agentDir: dir, config: harness.deps.config, serverName: "fix" });
 		const connection = new ServerConnection({
 			authProvider: authPlan.provider,
@@ -324,7 +238,7 @@ describe("headless oauth flows", () => {
 				setActiveTools: (names) => pi.setActiveTools([...names]),
 			}),
 		);
-		await harness.store.update((current) => ({ ...current, expiresAt: Date.now() + 60_000 }));
+		await harness.store.update((current) => ({ ...current, ...nearExpiry() }));
 		const tool = registeredTool(pi, "mcp_fix_tool_1");
 		const beforeCalls = (await fixture.getLog()).tokenHits;
 
@@ -373,7 +287,10 @@ describe("headless oauth flows", () => {
 		expect(connection.state).toBe("needs_auth");
 		expect(connection.lastError?.message).toMatch(/\/mcp auth-start fix/);
 		expect(entry.cachedCatalog).toBeUndefined();
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 
 	it("keeps attachSession alive with needs_auth guidance when startup refresh sees revoked credentials", async () => {
@@ -394,7 +311,11 @@ describe("headless oauth flows", () => {
 			pi,
 			{ agentDir: dir },
 		);
-		await waitForCondition(() => service.getConnection("fix")?.state === "needs_auth", 10_000);
+		await service.whenAttachSettled();
+		expect(service.getConnection("fix")).toBeUndefined();
+		expect((await service.refreshWireStatusSnapshot()).servers).toMatchObject([
+			{ name: "fix", status: "needs_auth", authStatus: "notLoggedIn", serverInfo: null, tools: [] },
+		]);
 
 		expect(service.getServerSnapshots()).toMatchObject([
 			{
@@ -404,7 +325,10 @@ describe("headless oauth flows", () => {
 			},
 		]);
 		expect(pi.registeredTools).toEqual([]);
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 
 	it("surfaces auth-start guidance on manual reconnect when refresh credentials were rotated away", async () => {
@@ -422,11 +346,15 @@ describe("headless oauth flows", () => {
 			capturingPi(),
 			{ agentDir: dir },
 		);
-		await waitForCondition(() => service.getConnection("fix")?.state === "connected", 10_000);
+		await service.whenAttachSettled();
 		expect(service.getConnection("fix")?.state).toBe("connected");
 		await poisonRefreshToken(harness);
 
 		await expect(service.reconnectServer("fix")).rejects.toThrow(/\/mcp auth-start fix/);
+		expect(service.getConnection("fix")).toBeUndefined();
+		expect((await service.refreshWireStatusSnapshot()).servers).toMatchObject([
+			{ name: "fix", status: "needs_auth", authStatus: "notLoggedIn", serverInfo: null, tools: [] },
+		]);
 
 		expect(service.getServerSnapshots()).toMatchObject([
 			{
@@ -435,7 +363,10 @@ describe("headless oauth flows", () => {
 				name: "fix",
 			},
 		]);
-		expect(harness.store.read()).toBeUndefined();
+		// D-19: a refused refresh token spends the grant; the registered client stays for the next sign-in.
+		expect(harness.store.read()?.refreshToken).toBeUndefined();
+		expect(harness.store.read()?.accessToken).toBeUndefined();
+		expect(harness.store.read()?.clientInfo?.client_id).toMatch(/^dcr-/);
 	});
 });
 

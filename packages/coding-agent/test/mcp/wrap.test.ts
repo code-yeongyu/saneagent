@@ -43,10 +43,8 @@ describe("mcp error taxonomy", () => {
 			new ProtocolError("Transport closed before response"),
 			{ code: -32001 },
 			{ status: 404 },
-			{ statusCode: 502 },
 			{ response: { status: 503 } },
 			"transport closed by peer",
-			"HTTP 502 Bad Gateway",
 		];
 
 		for (const input of retriableInputs) {
@@ -60,6 +58,13 @@ describe("mcp error taxonomy", () => {
 			{ code: -32602 },
 			{ status: 401 },
 			{ response: { status: 500 } },
+			// A gateway error or a local timeout can follow a request the server already ran: never resent.
+			{ statusCode: 502 },
+			"HTTP 502 Bad Gateway",
+			{ code: -32001, message: "MCP error -32001: Request timed out", data: { timeout: 60_000 } },
+			new Error("tool failed", {
+				cause: { code: -32001, data: { maxTotalTimeout: 600_000, totalElapsed: 600_000 } },
+			}),
 			new AuthError("401 needs login"),
 			new ToolExecError("tool validation failed"),
 		];
@@ -75,7 +80,10 @@ describe("mcp async source guard", () => {
 		const offenders: string[] = [];
 		for (const file of await collectSourceFiles(mcpSourceRoot)) {
 			const relative = path.relative(mcpSourceRoot, file);
-			if (relative === "wrap.ts") continue;
+			// env-grants-store.ts is vendored byte-for-byte into oh-my-openagent and may not import
+			// senpi internals; its watcher error handler only closes the watcher and its poll only
+			// enqueues reconciliation of a state read that never throws (senpi#3796).
+			if (relative === "wrap.ts" || relative === "env-grants-store.ts") continue;
 			const source = await readFile(file, "utf8");
 			const lines = source.split("\n");
 			lines.forEach((line, index) => {

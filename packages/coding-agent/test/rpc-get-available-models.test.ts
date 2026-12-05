@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { RpcClient } from "../src/modes/rpc/rpc-client.ts";
 import { MOCK_API_KEY, MOCK_PROVIDER, startFakeModelServer } from "./helpers/rpc-fake-model.ts";
 import { hermeticProviderEnv } from "./helpers/rpc-hermetic.ts";
@@ -30,7 +30,26 @@ const syntheticModels = [
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	},
 	{
-		id: "test-xhigh-excluded-model",
+		id: "test-alias-model",
+		api: "anthropic-messages" as const,
+		reasoning: false,
+		contextWindow: 200_000,
+		maxTokens: 4096,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	},
+	{
+		id: "test-alias-model-fast",
+		api: "anthropic-messages" as const,
+		reasoning: false,
+		contextWindow: 200_000,
+		maxTokens: 4096,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		serviceTier: "priority" as const,
+		upstreamModelId: "test-alias-model",
+	},
+	{
+		// An id of the xhigh family: only the explicit null keeps xhigh out of its levels.
+		id: "gpt-5.5",
 		api: "anthropic-messages" as const,
 		reasoning: true,
 		thinkingLevelMap: { xhigh: null },
@@ -44,7 +63,7 @@ describe("get_available_models supported thinking levels", () => {
 	let client: RpcClient;
 	let cleanup: (() => Promise<void>) | undefined;
 
-	beforeEach(async () => {
+	beforeAll(async () => {
 		const fakeModelServer = await startFakeModelServer();
 		const agentDirectory = join(tmpdir(), `senpi-rpc-models-${Date.now()}`);
 		mkdirSync(agentDirectory, { recursive: true });
@@ -89,29 +108,83 @@ describe("get_available_models supported thinking levels", () => {
 		await client.start();
 	});
 
-	afterEach(async () => {
+	afterAll(async () => {
 		await cleanup?.();
 		cleanup = undefined;
 	});
 
-	test("returns the standard levels for a synthetic reasoning model", async () => {
+	test.each([
+		["a synthetic reasoning model", "test-reasoning-model", ["off", "minimal", "low", "medium", "high"]],
+		["a synthetic non-reasoning model", "test-non-reasoning-model", ["off"]],
+		["an xhigh-family model that maps xhigh to null", "gpt-5.5", ["off", "minimal", "low", "medium", "high"]],
+	])("returns the supported levels for %s", async (_label, id, levels) => {
 		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-reasoning-model");
 
-		expect(model?.supportedThinkingLevels).toEqual(["off", "minimal", "low", "medium", "high"]);
+		expect(models.find((candidate) => candidate.id === id)?.supportedThinkingLevels).toEqual(levels);
+	});
+});
+
+// #3666: a models.json alias definition leaves the pairing off the raw Model object, so the reply must
+// carry the tier and upstream id the registry resolved, the same values senpi uses to start the alias.
+describe("get_available_models resolved service tier", () => {
+	let client: RpcClient;
+	let cleanup: (() => Promise<void>) | undefined;
+
+	beforeAll(async () => {
+		const fakeModelServer = await startFakeModelServer();
+		const agentDirectory = join(tmpdir(), `senpi-rpc-models-tier-${Date.now()}`);
+		mkdirSync(agentDirectory, { recursive: true });
+		writeFileSync(
+			join(agentDirectory, "models.json"),
+			`${JSON.stringify({
+				providers: {
+					[MOCK_PROVIDER]: {
+						baseUrl: fakeModelServer.origin,
+						apiKey: MOCK_API_KEY,
+						api: "anthropic-messages",
+						models: syntheticModels.map((model) => ({ ...model, baseUrl: fakeModelServer.origin })),
+					},
+				},
+			})}\n`,
+		);
+		client = new RpcClient({
+			cliPath: join(testDirectory, "..", "src", "cli.ts"),
+			cwd: join(testDirectory, ".."),
+			env: {
+				...hermeticProviderEnv(),
+				ANTHROPIC_API_KEY: MOCK_API_KEY,
+				PI_OFFLINE: "1",
+				SENPI_CODING_AGENT_DIR: agentDirectory,
+			},
+			provider: MOCK_PROVIDER,
+			model: "test-alias-model",
+		});
+		cleanup = async () => {
+			await client.stop();
+			await fakeModelServer.close();
+			rmSync(agentDirectory, { recursive: true, force: true });
+		};
+		await client.start();
 	});
 
-	test("returns off only for a synthetic non-reasoning model", async () => {
-		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-non-reasoning-model");
-
-		expect(model?.supportedThinkingLevels).toEqual(["off"]);
+	afterAll(async () => {
+		await cleanup?.();
+		cleanup = undefined;
 	});
 
-	test("excludes xhigh when a synthetic model explicitly maps it to null", async () => {
+	test("reports the alias's priority tier and upstream id from its models.json definition", async () => {
 		const models = await client.getAvailableModels();
-		const model = models.find((candidate) => candidate.id === "test-xhigh-excluded-model");
+		const alias = models.find((candidate) => candidate.id === "test-alias-model-fast");
 
-		expect(model?.supportedThinkingLevels).not.toContain("xhigh");
+		expect(alias).toMatchObject({ serviceTier: "priority", upstreamModelId: "test-alias-model" });
+	});
+
+	test("reports no tier fields for the base model", async () => {
+		const models = await client.getAvailableModels();
+		const base = models.find((candidate) => candidate.id === "test-alias-model");
+
+		expect(base).toBeDefined();
+		expect(base).not.toHaveProperty("serviceTier");
+		expect(base).not.toHaveProperty("upstreamModelId");
 	});
 });

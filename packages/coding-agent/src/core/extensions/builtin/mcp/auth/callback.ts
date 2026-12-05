@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { oauthErrorHtml, oauthSuccessHtml } from "@earendil-works/pi-ai/utils/oauth-page";
 import type { McpLogger } from "../log.ts";
 import { type McpAsyncErrorSink, safeTimer } from "../wrap.ts";
+import { authorizationDenied } from "./oauth.ts";
 import { OAuthFlowError } from "./oauth-errors.ts";
 
 export interface CallbackServerOptions {
@@ -13,13 +15,17 @@ export interface CallbackServerOptions {
 	path?: string;
 	timeoutMs?: number;
 	logger?: McpLogger;
-	// Single-use CSRF check. Returning false yields a 400 and does NOT complete.
+	// Single-use CSRF check. Returning false yields a 400 and leaves the sign-in waiting for its own answer.
 	validateState: (state: string | undefined) => boolean;
+	// RFC 9207 check of an answer that carries the right state, run before its `error` is believed; throws to refuse.
+	checkIssuer?: (iss: string | undefined) => void;
 }
 
 export interface CallbackResult {
 	code: string;
 	state: string | undefined;
+	// RFC 9207 authorization server identifier, checked before the code is exchanged.
+	iss: string | undefined;
 }
 
 export interface CallbackChannel {
@@ -61,8 +67,6 @@ export async function openCallbackChannel(
 }
 
 const DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
-const SUCCESS_HTML = "<!doctype html><title>senpi</title><p>Authorization complete. You can close this tab.</p>";
-const FAILURE_HTML = "<!doctype html><title>senpi</title><p>Authorization failed. Return to senpi and retry.</p>";
 
 // Lazily-bound 127.0.0.1 listener that exists only for the duration of one
 // OAuth authorization. The handle is unref'd so it never keeps the process
@@ -96,7 +100,8 @@ export class LoopbackCallbackServer {
 		const server = createServer((req, res) => this.#handle(req, res, path));
 		server.unref();
 		this.#server = server;
-		await this.#listen(server, host, this.#options.port ?? 0);
+		// `host` is spelled as in a URL; an IPv6 literal binds without its brackets.
+		await this.#listen(server, host.replace(/^\[(.*)\]$/, "$1"), this.#options.port ?? 0);
 		const address = server.address() as AddressInfo;
 		this.#redirectUrl = `http://${host}:${address.port}${path}`;
 		this.#result = new Promise<CallbackResult>((resolve, reject) => {
@@ -167,19 +172,47 @@ export class LoopbackCallbackServer {
 		const code = url.searchParams.get("code");
 		const state = url.searchParams.get("state") ?? undefined;
 		const error = url.searchParams.get("error");
-		if (error !== null || code === null || state === undefined || !this.#options.validateState(state)) {
-			res.writeHead(400, { "content-type": "text/html" }).end(FAILURE_HTML);
+		const iss = url.searchParams.get("iss") ?? undefined;
+		const refuse = (): void => {
+			res.writeHead(400, { "content-type": "text/html" }).end(
+				oauthErrorHtml("MCP server authorization failed. Return to the app and start the sign-in again."),
+			);
+		};
+		// Spec 2026-07-28 security considerations: an answer with a missing or unknown state is discarded; the sign-in
+		// keeps waiting for the answer that carries its state.
+		if (state === undefined || !this.#options.validateState(state)) {
+			refuse();
+			return;
+		}
+		if (error !== null) {
+			refuse();
+			void this.#fail(this.#refusal(error, url.searchParams.get("error_description"), iss));
+			return;
+		}
+		if (code === null) {
+			refuse();
 			void this.#fail(
 				new OAuthFlowError(
-					"state_mismatch",
-					`MCP server ${this.#options.serverName} authorization state did not match (possible CSRF or a stale/replayed link); restart the auth flow.`,
+					"needs_auth",
+					`MCP server ${this.#options.serverName} authorization response has neither a code nor an error; restart the auth flow.`,
 					{ serverName: this.#options.serverName },
 				),
 			);
 			return;
 		}
-		res.writeHead(200, { "content-type": "text/html" }).end(SUCCESS_HTML);
-		this.#succeed({ code, state });
+		res.writeHead(200, { "content-type": "text/html" }).end(
+			oauthSuccessHtml("MCP server authorization complete. You can close this tab."),
+		);
+		this.#succeed({ code, state, iss });
+	}
+
+	#refusal(error: string, description: string | null, iss: string | undefined): Error {
+		try {
+			this.#options.checkIssuer?.(iss);
+		} catch (issuerError) {
+			return issuerError instanceof Error ? issuerError : new Error(String(issuerError));
+		}
+		return authorizationDenied(this.#options.serverName, error, description);
 	}
 
 	#succeed(result: CallbackResult): void {

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { ModelUsabilityBudgetError } from "../../src/core/extensions/builtin/compaction/model-usability-budget.ts";
+import { ModelSwitchAuthError } from "../../src/core/model-switch-auth-error.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import { buildRpcSessionState } from "../../src/modes/rpc/connection-handler.ts";
 import { createHarness, type Harness } from "./harness.ts";
@@ -97,7 +98,7 @@ describe("rejected model switch", () => {
 	it("#given a target that cannot hold the live context #when the switch is refused #then a rejection entry is appended", async () => {
 		const harness = await oversizedHarness();
 		const target = tooSmall(harness);
-		const before = harness.sessionManager.getBranch().length;
+		const before = (await harness.sessionManager.getBranch()).length;
 
 		const error = await harness.session.setModel(target).then(
 			() => undefined,
@@ -109,7 +110,7 @@ describe("rejected model switch", () => {
 		// The admission is derived from the branch, not hardcoded: this session
 		// carries context, so the refusal is a switch and may name compaction.
 		expect(error.projection.admission).toBe("switch");
-		const appended = harness.sessionManager.getBranch().slice(before);
+		const appended = (await harness.sessionManager.getBranch()).slice(before);
 		const rejection = appended.find((entry) => entry.type === "model_change_rejected");
 		expect(rejection).toMatchObject({
 			type: "model_change_rejected",
@@ -135,7 +136,7 @@ describe("rejected model switch", () => {
 		// The remedy the guard already names must reach the durable record.
 		expect(recorded.detail).toContain("Compact the session");
 		// The record is bookkeeping: it must never become context the model sees.
-		expect(harness.sessionManager.buildSessionContext().messages).toHaveLength(1);
+		expect((await harness.sessionManager.buildSessionContext()).messages).toHaveLength(1);
 	});
 
 	it("#given a refused switch #when subscribers observe the session #then a rejection event carries the same numbers", async () => {
@@ -157,18 +158,18 @@ describe("rejected model switch", () => {
 		await expect(harness.session.setModel(tooSmall(harness))).rejects.toBeInstanceOf(ModelUsabilityBudgetError);
 
 		expect(harness.session.model?.id).toBe(roomy.id);
-		expect(harness.sessionManager.getBranch().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getBranch()).filter((entry) => entry.type === "model_change")).toEqual([]);
 	});
 
 	it("#given a genuinely different admissible target #when the switch succeeds #then it is recorded as a change, not a refusal", async () => {
 		const harness = await oversizedHarness();
 		const spacious = modelOf(harness, "faux-spacious");
 		expect(harness.session.model?.id).toBe("faux-roomy");
-		const before = harness.sessionManager.getBranch().length;
+		const before = (await harness.sessionManager.getBranch()).length;
 
 		await harness.session.setModel(spacious);
 
-		const appended = harness.sessionManager.getBranch().slice(before);
+		const appended = (await harness.sessionManager.getBranch()).slice(before);
 		expect(appended.filter((entry) => entry.type === "model_change_rejected")).toEqual([]);
 		expect(harness.eventsOfType("model_change_rejected")).toEqual([]);
 		expect(appended.find((entry) => entry.type === "model_change")).toMatchObject({ modelId: "faux-spacious" });
@@ -186,7 +187,7 @@ describe("rejected model switch", () => {
 		);
 
 		expect(error).toBeInstanceOf(ModelUsabilityBudgetError);
-		const branch = harness.sessionManager.getBranch();
+		const branch = await harness.sessionManager.getBranch();
 		expect(branch.filter((entry) => entry.type === "model_change")).toEqual([]);
 		const rejections = branch.filter((entry) => entry.type === "model_change_rejected");
 		expect(rejections).toHaveLength(1);
@@ -205,12 +206,12 @@ describe("rejected model switch", () => {
 
 		await expect(harness.session.cycleModel()).rejects.toBeInstanceOf(ModelUsabilityBudgetError);
 
-		const branch = harness.sessionManager.getBranch();
+		const branch = await harness.sessionManager.getBranch();
 		// The refused cycle used to append this entry BEFORE its post-`model_select`
 		// guard, so the session resumed on the refused model (`session-manager.ts`
 		// treats the last `model_change` as the authoritative explicit selection).
 		expect(branch.filter((entry) => entry.type === "model_change")).toEqual([]);
-		expect(harness.sessionManager.buildSessionContext().model?.modelId).not.toBe("target");
+		expect((await harness.sessionManager.buildSessionContext()).model?.modelId).not.toBe("target");
 		expect(harness.settingsManager.getDefaultModel()).not.toBe("target");
 		const rejections = branch.filter((entry) => entry.type === "model_change_rejected");
 		expect(rejections).toHaveLength(1);
@@ -230,18 +231,23 @@ describe("rejected model switch", () => {
 		harnesses.push(harness);
 		const target = modelOf(harness, "faux-spacious");
 
-		await expect(harness.session.setModel(target)).rejects.toThrow(`No API key for ${target.provider}/${target.id}`);
+		const refusal = await harness.session.setModel(target).then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(refusal).toBeInstanceOf(ModelSwitchAuthError);
+		const refusalMessage = (refusal as Error).message;
 
-		const rejections = harness.sessionManager.getBranch().filter((entry) => entry.type === "model_change_rejected");
+		const rejections = (await harness.sessionManager.getBranch()).filter(
+			(entry) => entry.type === "model_change_rejected",
+		);
 		expect(rejections).toHaveLength(1);
 		expect(rejections[0]).toMatchObject({ provider: target.provider, modelId: target.id, reason: "auth" });
-		expect((rejections[0] as unknown as { detail: string }).detail).toBe(
-			`No API key for ${target.provider}/${target.id}`,
-		);
+		expect((rejections[0] as unknown as { detail: string }).detail).toBe(refusalMessage);
 		const observed = harness.eventsOfType("model_change_rejected");
 		expect(observed).toHaveLength(1);
 		expect(observed[0]).toMatchObject({ reason: "auth" });
-		expect(observed[0]?.detail).toBe(`No API key for ${target.provider}/${target.id}`);
+		expect(observed[0]?.detail).toBe(refusalMessage);
 		expect(harness.session.model?.id).toBe("faux-roomy");
 	});
 
@@ -259,9 +265,9 @@ describe("rejected model switch", () => {
 			.filter(Boolean)
 			.map((line) => (JSON.parse(line) as { type: string }).type);
 		expect(persistedTypes).toContain("model_change_rejected");
-		const reloaded = SessionManager.open(sessionFile)
-			.getEntries()
-			.filter((entry) => entry.type === "model_change_rejected");
+		const reloaded = (await SessionManager.open(sessionFile).getEntries()).filter(
+			(entry) => entry.type === "model_change_rejected",
+		);
 		expect(reloaded).toHaveLength(1);
 		expect(reloaded[0]).toMatchObject({ modelId: "faux-small", reason: "context-budget" });
 		expect((reloaded[0] as unknown as { detail: string }).detail).toContain("Compact the session");
@@ -279,17 +285,19 @@ describe("rejected model switch", () => {
 
 		await expect(harness.session.setModel(tooSmall(harness))).rejects.toBeInstanceOf(ModelUsabilityBudgetError);
 
-		expect(harness.sessionManager.getEntries().some((entry) => entry.type === "model_change_rejected")).toBe(true);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "model_change_rejected")).toBe(
+			true,
+		);
 		// A refused switch is auto-appended bookkeeping like `model_change`: it must
 		// not turn every status snapshot of this session into a full entry dump.
-		expect(buildRpcSessionState(harness.session).entries).toBeUndefined();
+		expect((await buildRpcSessionState(harness.session)).entries).toBeUndefined();
 
 		// Real content that is still buffered in memory: since #10000 the first user message itself
 		// flushes the file (and RPC clients then read the entries from disk), so a custom entry is
 		// what stays in memory only.
 		harness.sessionManager.appendCustomEntry("real-content", { n: 1 });
 
-		expect(buildRpcSessionState(harness.session).entries).toBeDefined();
+		expect((await buildRpcSessionState(harness.session)).entries).toBeDefined();
 	});
 
 	it("#given a persisted session with no conversation yet #when a switch is refused #then the record flushes with the first message", async () => {

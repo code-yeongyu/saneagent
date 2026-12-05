@@ -8,13 +8,13 @@
  * read from the JWT itself because the response carries no expires_in.
  */
 
+import { OAuthTokenEndpointError } from "../../utils/oauth-refresh-error.ts";
 import type { OAuthCredential } from "../types.ts";
 
-export const DEVIN_TOKEN_URL = "https://api.devin.ai/auth/cli/token";
-export const DEVIN_API_ENDPOINT = "https://api.devin.ai";
+const DEVIN_TOKEN_URL = "https://api.devin.ai/auth/cli/token";
 
 /** Devin issues long-lived CLI tokens; used when the JWT carries no usable exp. */
-export const DEVIN_FALLBACK_EXPIRY_MS = 31_536_000_000;
+const DEVIN_FALLBACK_EXPIRY_MS = 31_536_000_000;
 
 const TOKEN_EXCHANGE_TIMEOUT_MS = 30_000;
 
@@ -47,7 +47,7 @@ function errorDetail(body: JsonObject): string | undefined {
 }
 
 /** Builds the credential Devin's CLI stores: one token for access and refresh. */
-export function devinCredential(token: string): OAuthCredential {
+function devinCredential(token: string): OAuthCredential {
 	return {
 		type: "oauth",
 		access: token,
@@ -96,7 +96,10 @@ export async function exchangeDevinAuthorizationCode(
 
 	if (!response.ok) {
 		const detail = errorDetail(body);
-		throw new Error(`Devin OAuth token exchange failed (HTTP ${response.status})${detail ? `: ${detail}` : ""}`);
+		throw new OAuthTokenEndpointError(
+			`Devin OAuth token exchange failed (HTTP ${response.status})${detail ? `: ${detail}` : ""}`,
+			response.status,
+		);
 	}
 
 	if (typeof body.token !== "string" || body.token.length === 0) {

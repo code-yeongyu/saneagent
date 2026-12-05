@@ -1,52 +1,37 @@
-import { evaluate } from "../permission-system/evaluate.ts";
-import type { ReplyInput, Request, Ruleset } from "../permission-system/types.ts";
+import { DENIAL_IS_FINAL, type ReplyInput, type Request } from "../permission-system/types.ts";
+
+export interface NoUIOptions {
+	readonly emitEvent: (event: string, data: unknown) => void;
+	/** The `auto` preset is active. */
+	readonly presetBound?: boolean;
+	/** The session's opener declared that nobody answers its prompts (`open_session.context.approvals`, `core/opener-approvals.ts`). */
+	readonly refusedByOpener?: boolean;
+	/** The run asked for a designated answerer and none is connected (senpi#7572, `ctx.ui.capabilities.answerer`). */
+	readonly noAnswerer?: boolean;
+}
 
 /**
- * Handle permission request in no-UI mode (print mode, unbound SDK).
- * Returns ReplyInput to reject, or undefined to allow.
- *
- * Precedence: CLI override > static ruleset > auto-deny
+ * Answers, with no UI to ask (print mode, unbound SDK, a session whose opener declared nobody answers), a request the
+ * permission service is still asking about. The service has already applied every rule and found at least one pattern it
+ * must ask about, so the answer is always a refusal with a reason, never an approval; a configured allow or deny for the
+ * other patterns does not change that.
  */
 export function handleNoUI(
 	request: Request,
-	staticRuleset: Ruleset,
-	cliOverride: Ruleset,
-	emitEvent: (event: string, data: unknown) => void,
-): ReplyInput | undefined {
-	// Emit permission_asked event for logging/telemetry
+	{ emitEvent, presetBound = false, refusedByOpener = false, noAnswerer = false }: NoUIOptions,
+): ReplyInput {
 	emitEvent("permission_asked", request);
-
-	const cliRule = evaluate(request.permission, request.patterns[0], cliOverride);
-	if (cliRule.action === "allow") {
-		emitEvent("permission_replied", { requestID: request.id, sessionID: request.sessionID, reply: "allow" });
-		return undefined;
-	}
-	if (cliRule.action === "deny") {
-		return {
-			requestID: request.id,
-			reply: "reject",
-			message: `Permission denied by CLI flag: ${request.permission}`,
-		};
-	}
-
-	const staticRule = evaluate(request.permission, request.patterns[0], staticRuleset);
-	if (staticRule.action === "allow") {
-		emitEvent("permission_replied", { requestID: request.id, sessionID: request.sessionID, reply: "allow" });
-		return undefined;
-	}
-	if (staticRule.action === "deny") {
-		return {
-			requestID: request.id,
-			reply: "reject",
-			message: `Permission denied by config: ${request.permission}`,
-		};
-	}
-
-	// Still "ask" - auto-deny with helpful message
 	const patternsStr = request.patterns.join(", ");
+	const required = `Permission required for ${request.permission} (${patternsStr})`;
 	return {
 		requestID: request.id,
 		reply: "reject",
-		message: `Permission required for ${request.permission} (${patternsStr}). Use --permission ${request.permission}=allow to override.`,
+		message: noAnswerer
+			? `${required}, and this run's designated answerer is not connected, so nobody can answer the prompt and the call did not run. ${DENIAL_IS_FINAL} The client that opened the run can attach again with its answer key, or close and reopen the run to answer from there.`
+			: refusedByOpener
+				? `${required}, and nobody answers this session's prompts, so the call did not run. ${DENIAL_IS_FINAL} The session that opened this one chose its permission preset; it can open a session with a preset that allows the call.`
+				: presetBound
+					? `${required}, and there is no UI to ask, so the call did not run. ${DENIAL_IS_FINAL} Under the auto preset, allow rules do not widen what it approves; the user can run it interactively or choose another preset.`
+					: `${required}, and there is no UI to ask, so the call did not run. ${DENIAL_IS_FINAL} The user can allow it with --permission ${request.permission}=allow.`,
 	};
 }

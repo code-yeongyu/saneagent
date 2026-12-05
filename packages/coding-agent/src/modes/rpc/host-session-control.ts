@@ -21,7 +21,7 @@ import type {
 	SessionControlWakeReason,
 } from "../../core/extensions/types.ts";
 import type { ControlEndpointHost } from "../../core/session-control-actions.ts";
-import { WakeScheduler, watchInbox } from "../interactive/session-control-wake.ts";
+import { type InboxWatch, WakeScheduler, watchInbox } from "../interactive/session-control-wake.ts";
 
 interface ActiveRegistration {
 	readonly scheduler: WakeScheduler;
@@ -45,30 +45,41 @@ export class HostSessionControl implements ControlEndpointHost {
 		this.releaseActive();
 		if (this.disposed || this.socket === undefined) return { status: "unsupported", reason: "unsupported_mode" };
 		const { session } = this;
+		// Every wake runs a pass, so a failure that repeats is reported once, until a pass succeeds again.
+		let failing: string | undefined;
 		const scheduler = new WakeScheduler(
 			async (event) => {
 				await session.extensionRunner.emit(event);
-				return (await options.drain(event)) ?? { admitted: [] };
+				const result = (await options.drain(event)) ?? { admitted: [] };
+				failing = undefined;
+				return result;
 			},
-			(error) => this.report(`control drain failed: ${errorText(error)}`),
+			(error) => {
+				const reason = errorText(error);
+				if (reason === failing) return;
+				failing = reason;
+				this.report(`control drain failed: ${reason}`);
+			},
 		);
 		const wake = (reason: SessionControlWakeReason): void => void scheduler.request(reason);
 		const unsubscribeIdle = session.subscribe((event) => {
 			if (event.type === "agent_idle") wake("idle");
 		});
 		const unsubscribeEmitted = session.externalAdmission.onEmitted(() => wake("emitted"));
-		let stopInbox: (() => void) | undefined;
+		let inbox: InboxWatch | undefined;
+		// Settles once the released inbox watch no longer writes into the inbox (senpi#7892).
+		let inboxStopped: Promise<void> = Promise.resolve();
 		const registration: ActiveRegistration = {
 			scheduler,
 			release: () => {
 				unsubscribeIdle();
 				unsubscribeEmitted();
-				stopInbox?.();
+				if (inbox !== undefined) inboxStopped = inbox.stop();
 				scheduler.dispose();
 			},
 		};
 		try {
-			stopInbox = await watchInbox(
+			inbox = await watchInbox(
 				options.inboxDir,
 				() => wake("inbox"),
 				(error) => this.report(`control inbox watch failed: ${errorText(error)}`),
@@ -84,13 +95,18 @@ export class HostSessionControl implements ControlEndpointHost {
 		}
 		this.releaseActive();
 		this.active = registration;
-		// Anything that reached the inbox before the watch was armed is picked up by this first pass.
+		// Anything that reached the inbox before this point is picked up by this first pass, and anything
+		// written after it but before the watch was armed (no event for it) by the pass once arming settled.
 		wake("inbox");
+		void inbox.armed.then(() => wake("inbox"));
 		return {
 			status: "registered",
 			socket: this.socket,
+			// Whoever released it (this call, a later registration, or the host's dispose), it resolves once the
+			// inbox watch stopped writing, so the registrant may remove the inbox directory after it.
 			dispose: async () => {
 				if (this.active === registration) this.releaseActive();
+				await inboxStopped;
 			},
 		};
 	}

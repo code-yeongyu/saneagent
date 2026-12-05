@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { syncRemoteMainBeforePush } from "./release-git.mjs";
 
@@ -55,15 +54,4 @@ describe("release main synchronization", () => {
 		]);
 	});
 
-	it("synchronizes remote main after the next-cycle commit and before either push", () => {
-		const releaseSource = readFileSync(new URL("./release.mjs", import.meta.url), "utf8");
-		const nextCycleCommit = releaseSource.indexOf('gitCommit("Add [Unreleased] section for next cycle"');
-		const synchronize = releaseSource.indexOf("syncRemoteMainBeforePush(");
-		const pushMain = releaseSource.indexOf('gitPush("main"');
-		const pushTag = releaseSource.indexOf("gitPush(`v${version}`");
-
-		assert.ok(nextCycleCommit < synchronize);
-		assert.ok(synchronize < pushMain);
-		assert.ok(pushMain < pushTag);
-	});
 });

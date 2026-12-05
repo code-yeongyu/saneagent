@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
+import { redactResolvedReferenceValues } from "../../../config-reference-redaction.ts";
 import type { McpServerConfig } from "./config-schema.ts";
 import { ConnectError } from "./errors.ts";
 import type { McpLogger } from "./log.ts";
 import { redactMcpLogText } from "./log.ts";
 import { loadMcpSdkStdioTransport } from "./sdk.lazy.ts";
 
-export const MCP_STDIO_DIAGNOSTIC_TIMEOUT_MS = 5000;
+const MCP_STDIO_DIAGNOSTIC_TIMEOUT_MS = 5000;
 const MCP_STDIO_DIAGNOSTIC_MAX_BYTES = 2048;
 
 export interface McpStdioDiagnosticOptions {
@@ -45,7 +46,7 @@ function connectErrorFromDiagnostic(
 		diagnostic === null || diagnostic.length === 0
 			? `MCP server ${options.serverName} failed during connect: ${options.cause.message}`
 			: `MCP server ${options.serverName} failed during connect: ${options.cause.message}\n${diagnostic}`;
-	return new ConnectError(message, {
+	return new ConnectError(redactResolvedReferenceValues(message), {
 		cause: options.cause,
 		phase: "connect",
 		retriable: true,
@@ -53,7 +54,7 @@ function connectErrorFromDiagnostic(
 	});
 }
 
-export async function maybeDiagnoseStdioFailure(options: McpStdioDiagnosticOptions): Promise<string | null> {
+async function maybeDiagnoseStdioFailure(options: McpStdioDiagnosticOptions): Promise<string | null> {
 	if (options.config.type !== "stdio") return null;
 	const captured = extractCapturedStderr(options.logger);
 	if (captured.length > 0) return boundDiagnostic(captured);
@@ -121,6 +122,9 @@ function execFileForDiagnostics(
 				killSignal: "SIGKILL",
 				maxBuffer: MCP_STDIO_DIAGNOSTIC_MAX_BYTES * 4,
 				timeout: MCP_STDIO_DIAGNOSTIC_TIMEOUT_MS,
+				// senpi#3965: an MCP server command can be a console-subsystem
+				// exe on Windows; never flash its own console window.
+				windowsHide: true,
 			},
 			(error, stdout, stderr) => {
 				resolve({

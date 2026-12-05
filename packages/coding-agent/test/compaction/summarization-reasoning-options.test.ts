@@ -73,6 +73,7 @@ function createContext(
 	});
 
 	return {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		sessionManager,
@@ -91,7 +92,7 @@ async function captureSummarizationOptions(
 	registrations.push(registration);
 	registration.setResponses([fauxAssistantMessage("summary")]);
 	const context = createContext(registration, thinkingLevelMap);
-	const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+	const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 	if (!snapshot) throw new Error("expected a compaction snapshot");
 	await runExtensionCompaction(context, snapshot);
 	const calls = registration.getCallLog();

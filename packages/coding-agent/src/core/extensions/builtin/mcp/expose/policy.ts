@@ -1,6 +1,6 @@
 import picomatch from "picomatch";
 import type { McpToolCatalogEntry } from "../catalog.ts";
-import type { McpServerConfig, McpSettings } from "../config-schema.ts";
+import type { McpServerDeclaredConfig, McpSettings } from "../config-schema.ts";
 
 export interface McpExposurePolicyResult {
 	readonly activeEntries: McpToolCatalogEntry[];
@@ -17,19 +17,22 @@ const PICOMATCH_OPTIONS = { bash: true, dot: true };
 
 export function computeMcpExposurePolicy(
 	entries: readonly McpToolCatalogEntry[],
-	config: McpServerConfig,
+	config: McpServerDeclaredConfig,
 	settings: McpSettings,
 ): McpExposurePolicyResult {
 	const filteredEntries = stableSort(entries.filter((entry) => passesToolFilters(entry.tool, config)));
 	const directEntries = stableSort(entriesMatchingDirectTools(filteredEntries, config.directTools));
 	if (filteredEntries.length === 0) {
+		const [first] = entries;
 		return {
 			activeEntries: [],
 			filteredEntries,
 			mode: "direct",
 			reason: "explicit",
 			registeredEntries: [],
-			warnings: [`MCP server ${serverName(entries)} has 0 exposed tools after includeTools/excludeTools filters.`],
+			warnings: first
+				? [`MCP server ${first.server} has 0 exposed tools after includeTools/excludeTools filters.`]
+				: [],
 		};
 	}
 
@@ -93,7 +96,7 @@ function directResult(
 	};
 }
 
-function passesToolFilters(toolName: string, config: McpServerConfig): boolean {
+function passesToolFilters(toolName: string, config: McpServerDeclaredConfig): boolean {
 	const include = compileMatchers(config.includeTools);
 	const exclude = compileMatchers(config.excludeTools);
 	const included = include.length === 0 || include.some((isMatch) => isMatch(toolName));
@@ -103,7 +106,7 @@ function passesToolFilters(toolName: string, config: McpServerConfig): boolean {
 
 function entriesMatchingDirectTools(
 	entries: readonly McpToolCatalogEntry[],
-	directTools: McpServerConfig["directTools"],
+	directTools: McpServerDeclaredConfig["directTools"],
 ): McpToolCatalogEntry[] {
 	if (directTools === true) return stableSort(entries);
 	if (!Array.isArray(directTools) || directTools.length === 0) return [];
@@ -127,8 +130,4 @@ function stableSort(entries: readonly McpToolCatalogEntry[]): McpToolCatalogEntr
 	return [...entries].sort(
 		(left, right) => left.server.localeCompare(right.server) || left.tool.localeCompare(right.tool),
 	);
-}
-
-function serverName(entries: readonly McpToolCatalogEntry[]): string {
-	return entries[0]?.server ?? "<unknown>";
 }

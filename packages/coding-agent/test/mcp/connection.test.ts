@@ -82,51 +82,31 @@ describe("ServerConnection state machine", () => {
 		assertProcessDead(pid);
 	});
 
-	it("disposes an in-flight wedged connect before the connect timeout leaks a fixture process", async () => {
-		const root = await tmpRoot("dispose-pending");
-		const pidFile = join(root, "pid.txt");
-		await writeFile(pidFile, "");
-		const connection = createConnection("dispose-pending", root, ["--wedge", "--pid-file", pidFile], {
-			connectTimeoutMs: 60_000,
-		});
-		connections.push(connection);
-		const spawned = waitForPidWrite(pidFile);
-		const disabled = waitForState(connection, "disabled");
+	it.each(["dispose", "disable"] as const)(
+		"%s ends an in-flight wedged connect before the connect timeout leaks a fixture process",
+		async (stop) => {
+			const root = await tmpRoot(`${stop}-pending`);
+			const pidFile = join(root, "pid.txt");
+			await writeFile(pidFile, "");
+			const connection = createConnection(`${stop}-pending`, root, ["--wedge", "--pid-file", pidFile], {
+				connectTimeoutMs: 60_000,
+			});
+			connections.push(connection);
+			const spawned = waitForPidWrite(pidFile);
+			const disabled = waitForState(connection, "disabled");
 
-		const pending = connection.connect();
-		const rejected = expect(pending).rejects.toThrow(/failed during connect|closed|superseded/i);
-		const pid = await spawned;
-		await connection.dispose();
-		const disabledEvent = await disabled;
-		await rejected;
+			const pending = connection.connect();
+			const rejected = expect(pending).rejects.toThrow(/failed during connect|closed|superseded/i);
+			const pid = await spawned;
+			await connection[stop]();
+			const disabledEvent = await disabled;
+			await rejected;
 
-		expect(disabledEvent.previousState).toBe("connecting");
-		expect(connection.state).toBe("disabled");
-		assertProcessDead(pid);
-	});
-
-	it("disables an in-flight wedged connect before the connect timeout leaks a fixture process", async () => {
-		const root = await tmpRoot("disable-pending");
-		const pidFile = join(root, "pid.txt");
-		await writeFile(pidFile, "");
-		const connection = createConnection("disable-pending", root, ["--wedge", "--pid-file", pidFile], {
-			connectTimeoutMs: 60_000,
-		});
-		connections.push(connection);
-		const spawned = waitForPidWrite(pidFile);
-		const disabled = waitForState(connection, "disabled");
-
-		const pending = connection.connect();
-		const rejected = expect(pending).rejects.toThrow(/failed during connect|closed|superseded/i);
-		const pid = await spawned;
-		await connection.disable();
-		const disabledEvent = await disabled;
-		await rejected;
-
-		expect(disabledEvent.previousState).toBe("connecting");
-		expect(connection.state).toBe("disabled");
-		assertProcessDead(pid);
-	});
+			expect(disabledEvent.previousState).toBe("connecting");
+			expect(connection.state).toBe("disabled");
+			assertProcessDead(pid);
+		},
+	);
 
 	it("moves failed connects to degraded and retains the last error for status", async () => {
 		const root = await tmpRoot("failure");
@@ -140,7 +120,9 @@ describe("ServerConnection state machine", () => {
 		expect(connection.state).toBe("degraded");
 		expect(connection.lastError).toBeInstanceOf(Error);
 		expect(connection.lastError?.message).toMatch(/failure|connect|closed|crash|exited/i);
-		expect(await readCounter(counterFile)).toBe(1);
+		// One spawn for the discovery probe, which the exit sends to a fresh process, and one for the legacy
+		// handshake; a crashing server is never retried beyond that (senpi#3304).
+		expect(await readCounter(counterFile)).toBe(2);
 		expect(events.state.map((event) => `${event.previousState}->${event.state}`)).toEqual([
 			"idle->connecting",
 			"connecting->degraded",

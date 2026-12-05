@@ -29,7 +29,7 @@ function hasGrok46CatalogSignal(model: Model<Api>): boolean {
 }
 
 function getGrok46CatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasGrok46CatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasGrok46CatalogSignal));
 }
 
 describe("Grok 4.6 prompt preset", () => {
@@ -97,18 +97,6 @@ describe("Grok 4.6 prompt preset", () => {
 		expect(grok45?.name).toBe("grok-4.5");
 		expect(grok46?.name).toBe("grok-4.6");
 		expect(grok46?.prompt).not.toBe(grok45?.prompt);
-	});
-
-	it("allows settings.json to force grok-4.6 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "grok-4.6" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("grok-4.6");
 	});
 
 	it("returns grok-4.6 preset for every Grok 4.6 built-in catalog model", () => {

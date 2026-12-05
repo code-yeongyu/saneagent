@@ -299,6 +299,33 @@ describe("Classic single-session RPC characterization pins (todo 2)", () => {
 	// Pin (c): exact current unknown-command error response shape (fixture)
 	// -------------------------------------------------------------------------
 
+	describe("(d) compact transport methods (senpi#5748)", () => {
+		// The classic stdio handler has no compact transport: each of the four answers the same typed refusal as the
+		// multi-session host with compact updates off, never "Unknown command".
+		it("answers feature_disabled naming compact_updates for all four", async () => {
+			const { lineHandler, cleanup } = await startClassicRpc();
+			try {
+				for (const type of ["reset_stream", "cancel_attempt", "get_recovery_page", "release_recovery"]) {
+					const id = sendCommand(lineHandler, { type, admissionId: "a", token: "t", streamId: "s" });
+					await vi.waitFor(() => {
+						expect(responseFor(id)).toBeDefined();
+					});
+					expect(responseFor(id), type).toMatchObject({
+						id,
+						type: "response",
+						command: type,
+						success: false,
+						error: "feature_disabled",
+						errorCode: "feature_disabled",
+						errorData: { feature: "compact_updates" },
+					});
+				}
+			} finally {
+				await cleanup();
+			}
+		});
+	});
+
 	describe("(c) unknown-command error response shape", () => {
 		/**
 		 * FIXTURE: the exact classic unknown-command error response shape, captured
@@ -401,8 +428,12 @@ describe("Classic single-session RPC characterization pins (todo 2)", () => {
 				// MUTATION: inject a top-level sessionId key into the first emitted line
 				// at the write boundary (the same array writeRawStdout pushes to).
 				const cleanLines = [...rpcIo.outputLines];
-				const firstRecord = JSON.parse(cleanLines[0]!) as ParsedOutputLine;
-				rpcIo.outputLines[0] = `${JSON.stringify({ ...firstRecord, sessionId: "sess-mutation" })}\n`;
+				const [firstLine = "", ...remainingLines] = cleanLines[0]!.split("\n");
+				const firstRecord = JSON.parse(firstLine) as ParsedOutputLine;
+				rpcIo.outputLines[0] = [
+					JSON.stringify({ ...firstRecord, sessionId: "sess-mutation" }),
+					...remainingLines,
+				].join("\n");
 
 				// The REAL pin assertion must now throw on the mutated captured lines.
 				expect(() => assertNoSessionIdTagging("mutated prompt flow")).toThrow(/sessionId/);
@@ -434,5 +465,79 @@ describe("Classic single-session RPC characterization pins (todo 2)", () => {
 				await cleanup();
 			}
 		});
+	});
+});
+
+const KEY = "not-a-real-key-abcd";
+const CATALOG_HOST_MODELS = "https://api.kimi.com/coding/v1/models";
+const REGIONAL_HOST_MODELS = "https://api.kimi.ai/coding/v1/models";
+
+const REGION_ENV_VARS = ["KIMI_CODE_REGION", "KIMI_CODE_OAUTH_HOST", "KIMI_OAUTH_HOST"] as const;
+
+async function awaitResponse(id: string): Promise<ParsedOutputLine> {
+	let found: ParsedOutputLine | undefined;
+	await vi.waitFor(() => {
+		found = responseFor(id);
+		expect(found).toBeDefined();
+	});
+	if (found === undefined) throw new Error(`no response for ${id}`);
+	return found;
+}
+
+describe("verify_api_key with a region (senpi#5649)", () => {
+	const seen: Array<{ url: string }> = [];
+	let savedEnv: Array<[string, string | undefined]> = [];
+
+	const stubFetch = (async (url: string, init?: RequestInit) => {
+		const headers = (init?.headers ?? {}) as Record<string, string>;
+		const sent = headers["x-api-key"] ?? headers.authorization ?? "";
+		seen.push({ url });
+		return new Response(null, { status: sent.includes(KEY) ? 200 : 401 });
+	}) as unknown as typeof globalThis.fetch;
+
+	beforeEach(() => {
+		setMaxListeners(0, process);
+		setMaxListeners(0, process.stdin);
+		savedEnv = REGION_ENV_VARS.map((name) => [name, process.env[name]]);
+		for (const name of REGION_ENV_VARS) delete process.env[name];
+		seen.length = 0;
+		vi.stubGlobal("fetch", stubFetch);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		for (const [name, value] of savedEnv) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		rpcIo.outputLines = [];
+		rpcIo.lineHandler = undefined;
+	});
+
+	it.each([
+		[
+			"the regional host for a region-tagged verify, key and control alike",
+			"global",
+			true,
+			[REGIONAL_HOST_MODELS, REGIONAL_HOST_MODELS],
+		],
+		["the catalog host without a region", undefined, true, [CATALOG_HOST_MODELS, CATALOG_HOST_MODELS]],
+		["the catalog host for the default region", "mainland-cn", true, [CATALOG_HOST_MODELS, CATALOG_HOST_MODELS]],
+		["no host and fails the command for a region the provider does not offer", "nowhere", false, []],
+	] as const)("probes %s", async (_label, region, success, urls) => {
+		const { lineHandler, cleanup } = await startClassicRpc();
+		try {
+			const id = sendCommand(lineHandler, {
+				type: "verify_api_key",
+				provider: "kimi-coding",
+				key: KEY,
+				...(region === undefined ? {} : { region }),
+			});
+			const response = await awaitResponse(id);
+			expect(response).toMatchObject(success ? { success: true, data: { ok: true } } : { success: false });
+			expect(seen.map((entry) => entry.url)).toEqual(urls);
+		} finally {
+			await cleanup();
+		}
 	});
 });

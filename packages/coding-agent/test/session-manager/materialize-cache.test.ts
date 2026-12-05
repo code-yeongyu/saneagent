@@ -3,10 +3,25 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "../../src/core/session-manager.ts";
-import { ResidentStringStore } from "../../src/core/session-resident-store.ts";
+import { RESIDENT_STRING_PREFIX, ResidentStringStore } from "../../src/core/session-resident-store.ts";
 import { assistantMsg, userMsg } from "../utilities.ts";
 
-describe("SessionManager materialized-view cache", () => {
+// senpi#3968: a read keeps no materialized view between calls. An entry without a resident string is answered as the
+// session holds it (no copy, no materialize call); one with a resident string is materialized for each read, and the
+// session keeps only its token-bearing form.
+const LARGE_TEXT = "x".repeat(64 * 1024);
+
+function strings(value: unknown): string[] {
+	if (typeof value === "string") return [value];
+	if (typeof value !== "object" || value === null) return [];
+	return Object.values(value).flatMap(strings);
+}
+
+function heldEntries(session: SessionManager): unknown {
+	return (session as unknown as { compactEntriesCache: { entries: unknown[] } | null }).compactEntriesCache?.entries;
+}
+
+describe("SessionManager reads keep no materialized view", () => {
 	let materializeSpy: ReturnType<typeof vi.spyOn>;
 
 	beforeEach(() => {
@@ -18,105 +33,109 @@ describe("SessionManager materialized-view cache", () => {
 	});
 
 	describe("getEntries()", () => {
-		it("repeat reads without mutation perform zero extra materialize calls", () => {
+		it("answers token-free entries as held, without a materialize call, in an array that is the caller's", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
-
-			const first = session.getEntries();
-			expect(first).toHaveLength(2);
 			materializeSpy.mockClear();
 
-			const second = session.getEntries();
-			expect(second).toHaveLength(2);
-			expect(second[0].id).toBe(first[0].id);
+			const first = await session.getEntries();
+			const second = await session.getEntries();
+
+			expect(first).toHaveLength(2);
+			expect(second).not.toBe(first);
+			expect(second[0]).toBe(first[0]);
 			expect(materializeSpy).not.toHaveBeenCalled();
 		});
 
-		it("append invalidates the cache", () => {
+		it("materializes a resident string for each read and holds only its token", async () => {
 			const session = SessionManager.inMemory();
-			session.appendMessage(userMsg("hello"));
-			session.getEntries();
+			session.appendMessage(userMsg(LARGE_TEXT));
 			materializeSpy.mockClear();
 
-			session.appendMessage(assistantMsg("hi"));
-			session.getEntries();
-			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
+			expect(JSON.stringify(await session.getEntries())).toContain(LARGE_TEXT);
+			const firstReadCalls = materializeSpy.mock.calls.length;
+			expect(firstReadCalls).toBeGreaterThan(0);
+			expect(JSON.stringify(await session.getEntries())).toContain(LARGE_TEXT);
+			expect(materializeSpy.mock.calls.length).toBeGreaterThan(firstReadCalls);
+
+			const held = strings(heldEntries(session));
+			expect(held.some((text) => text.startsWith(RESIDENT_STRING_PREFIX))).toBe(true);
+			expect(held).not.toContain(LARGE_TEXT);
 		});
 
-		it("setSessionFile invalidates the cache", () => {
+		it("a read reflects an append made before it", async () => {
+			const session = SessionManager.inMemory();
+			session.appendMessage(userMsg("hello"));
+			expect(await session.getEntries()).toHaveLength(1);
+
+			const answerId = session.appendMessage(assistantMsg("hi"));
+			expect((await session.getEntries()).map((entry) => entry.id).at(-1)).toBe(answerId);
+		});
+
+		it("a read after setSessionFile answers the reloaded file", async () => {
 			const dir = mkdtempSync(join(tmpdir(), "sm-materialize-cache-"));
 			try {
 				const session = SessionManager.create(dir, dir);
 				session.appendMessage(userMsg("hello"));
 				session.appendMessage(assistantMsg("hi"));
 				const file = session.getSessionFile()!;
-
-				session.getEntries();
-				materializeSpy.mockClear();
-				session.getEntries();
-				expect(materializeSpy).not.toHaveBeenCalled();
+				const ids = (await session.getEntries()).map((entry) => entry.id);
 
 				session.setSessionFile(file);
-				session.getEntries();
-				expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
+				expect((await session.getEntries()).map((entry) => entry.id)).toEqual(ids);
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}
 		});
 
-		it("newSession invalidates the cache", () => {
+		it("a read after newSession answers the new session only", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
-			session.getEntries();
-			materializeSpy.mockClear();
+			await session.getEntries();
 
 			session.newSession();
-			expect(session.getEntries()).toHaveLength(0);
-			session.appendMessage(userMsg("fresh"));
-			session.getEntries();
-			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
+			expect(await session.getEntries()).toHaveLength(0);
+			const freshId = session.appendMessage(userMsg("fresh"));
+			expect((await session.getEntries()).map((entry) => entry.id)).toEqual([freshId]);
 		});
 	});
 
 	describe("getBranch()", () => {
-		it("repeat no-arg reads without mutation perform zero extra materialize calls", () => {
+		it("answers a token-free branch without a materialize call", async () => {
 			const session = SessionManager.inMemory();
 			session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
-
-			const first = session.getBranch();
-			expect(first).toHaveLength(2);
 			materializeSpy.mockClear();
 
-			const second = session.getBranch();
-			expect(second).toHaveLength(2);
+			expect(await session.getBranch()).toHaveLength(2);
+			expect(await session.getBranch()).toHaveLength(2);
 			expect(materializeSpy).not.toHaveBeenCalled();
 		});
 
-		it("branch() invalidates the no-arg cache", () => {
+		it("follows branch() and later appends", async () => {
 			const session = SessionManager.inMemory();
 			const id1 = session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
-
-			session.getBranch();
-			materializeSpy.mockClear();
+			await session.getBranch();
 
 			session.branch(id1);
-			const branch = session.getBranch();
-			expect(branch).toHaveLength(1);
-			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
+			expect((await session.getBranch()).map((entry) => entry.id)).toEqual([id1]);
+			const answerId = session.appendMessage(assistantMsg("a different answer"));
+			expect((await session.getBranch()).map((entry) => entry.id)).toEqual([id1, answerId]);
 		});
 
-		it("explicit fromId bypasses the cache", () => {
+		it("an explicit fromId walks from that entry, and each read returns the caller's own array", async () => {
 			const session = SessionManager.inMemory();
 			const id1 = session.appendMessage(userMsg("hello"));
 			session.appendMessage(assistantMsg("hi"));
 
-			session.getBranch(id1);
-			materializeSpy.mockClear();
-			session.getBranch(id1);
-			expect(materializeSpy.mock.calls.length).toBeGreaterThan(0);
+			const leafBranch = await session.getBranch();
+			expect(leafBranch).toHaveLength(2);
+			expect((await session.getBranch(id1)).map((entry) => entry.id)).toEqual([id1]);
+			const again = await session.getBranch();
+			expect(again).not.toBe(leafBranch);
+			expect(again).toEqual(leafBranch);
 		});
 	});
 

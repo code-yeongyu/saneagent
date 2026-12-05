@@ -1,6 +1,6 @@
 {
 	"name": "@code-yeongyu/senpi-codemode",
-	"version": "2026.10.1-2",
+	"version": "2026.12.5",
 	"private": true,
 	"description": "Source-only senpi extension package for codemode evaluation tools",
 	"type": "module",
@@ -8,7 +8,8 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./package.json": "./package.json"
+		"./package.json": "./package.json",
+		"./executable-settings.json": "./src/config/executable-settings.json"
 	},
 	"files": [
 		"src",
@@ -17,7 +18,9 @@
 		"LICENSE"
 	],
 	"scripts": {
-		"test": "vitest run test/",
+		"gate": "bun scripts/gate-eval.ts",
+		"bench": "bun scripts/bench-eval.ts",
+		"test": "node ../../scripts/run-tests.mjs vitest run test/",
 		"clean": "node -e \"\"",
 		"build": "node -e \"\""
 	},
@@ -31,14 +34,16 @@
 	},
 	"dependencies": {
 		"@babel/parser": "8.0.4",
-		"@earendil-works/pi-ai": "^2026.10.1-2",
+		"@earendil-works/pi-ai": "^2026.12.5",
+		"@earendil-works/pi-realm-registry": "^2026.12.5",
+		"quickjs-wasi": "3.6.2",
 		"typebox": "1.3.34"
 	},
 	"peerDependencies": {
 		"@code-yeongyu/senpi": "*"
 	},
 	"devDependencies": {
-		"@code-yeongyu/senpi": "2026.10.1-2"
+		"@code-yeongyu/senpi": "2026.12.5"
 	},
 	"keywords": [
 		"senpi",

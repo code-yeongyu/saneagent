@@ -21,17 +21,8 @@ export function runPackageLockRefresh(dryRun, runCommand, log, dryRunLog) {
 	runCommand("node", ["scripts/regenerate-bun-lock-isolated.mjs"]);
 }
 
-export function runGenerateModels(dryRun, runCommand, log, dryRunLog) {
-	if (dryRun) {
-		dryRunLog("npm --prefix packages/ai run generate-models");
-		return;
-	}
-	log("npm --prefix packages/ai run generate-models");
-	runCommand("npm", ["--prefix", "packages/ai", "run", "generate-models"]);
-}
-
-// omo#8700: the catalog just regenerated from the network may carry a Claude id the pinned Claude Code
-// predates. Report it in the release log; the blocking check is the promoted-model regression test.
+// omo#8700: the released catalog may carry a Claude id the pinned Claude Code predates. Report it in the
+// release log; the blocking check is the promoted-model regression test.
 export function runClaudeCodeModelSupportReport(dryRun, runCommand, log, dryRunLog) {
 	if (dryRun) {
 		dryRunLog("node scripts/check-claude-code-model-support.mjs");

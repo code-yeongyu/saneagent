@@ -13,6 +13,7 @@ import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectInstallMethod } from "../config.ts";
+import { runtimeExecArgv } from "../utils/runtime-exec-argv.ts";
 
 export interface OmoLocalWorkerSpawnRequest {
 	agentDir: string;
@@ -25,7 +26,7 @@ export type OmoLocalWorkerSpawnOutcome =
 
 export type OmoLocalSpawnWorker = (request: OmoLocalWorkerSpawnRequest) => OmoLocalWorkerSpawnOutcome;
 
-export function omoLocalUpdateWorkerLogPath(agentDir: string): string {
+function omoLocalUpdateWorkerLogPath(agentDir: string): string {
 	return join(agentDir, "omo-local-update", "worker.log");
 }
 
@@ -37,7 +38,7 @@ function workerCommandArgs(force: boolean): string[] {
 	const modulePath = fileURLToPath(import.meta.url);
 	const extension = modulePath.endsWith(".ts") ? ".ts" : ".js";
 	const cliMainPath = resolve(dirname(modulePath), "..", `cli-main${extension}`);
-	return [...process.execArgv, cliMainPath, ...updateArgs];
+	return [...runtimeExecArgv(), cliMainPath, ...updateArgs];
 }
 
 export const defaultSpawnWorker: OmoLocalSpawnWorker = (request) => {
@@ -50,6 +51,9 @@ export const defaultSpawnWorker: OmoLocalSpawnWorker = (request) => {
 				detached: true,
 				env: process.env,
 				stdio: ["ignore", logFd, logFd],
+				// senpi#3965: bun.exe is a console-subsystem exe; without this the
+				// detached worker flashes an empty "bun" console window on Windows.
+				windowsHide: true,
 			});
 			child.unref();
 			return { ok: true, pid: child.pid, logPath };

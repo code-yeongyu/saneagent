@@ -1,44 +1,83 @@
 from __future__ import annotations
 
 # noqa: SIZE_OK — this dependency-free subprocess prelude must ship as one file.
+import sys
+
+# Emit before importing the stdlib graph: a cold interpreter can still be making
+# progress after the former five-second total startup deadline.
+sys.__stdout__.write('{"type":"status","event":{"op":"kernel-startup","stage":"stdlib-imports"}}\n')
+sys.__stdout__.flush()
+
 import ast
 import asyncio  # noqa: ANYIO_OK — stdlib-only embedded kernel runner.
 import base64
 import codecs
 import contextlib
+import importlib
+import importlib.util
 import gc
 import inspect
 import io
 import json
 import locale
+import math
 import os
 import re
 import signal
 import subprocess
-import sys
 import time
 import traceback
 import types
+import typing
 import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+import contextvars
+import queue
+import threading
+from dataclasses import dataclass, field
+from typing import Iterator
 from threading import Lock, Thread
 from typing import Any, Callable, Union
 from urllib.parse import unquote
+# Resolve the loopback bridge's lazy codec before user authority exists.
+codecs.lookup("idna")
+_permission_path = Path(__file__).with_name("permission_bridge.py")
+_permission_spec = importlib.util.spec_from_file_location(
+    "_senpi_permission_bridge", _permission_path
+)
+if _permission_spec is None or _permission_spec.loader is None:
+    raise RuntimeError("Python permission bridge asset is unavailable")
+_permission_module = importlib.util.module_from_spec(_permission_spec)
+exec(compile(_permission_path.read_bytes(), str(_permission_path), "exec"), _permission_module.__dict__)
+initialize_permissions = _permission_module.initialize
+# The kernel's own signals (parent watch, retirement) keep these originals: the kill guard wraps the cell-visible ones.
+_SIGNAL_PROCESS = os.kill
+_SIGNAL_GROUP = getattr(os, "killpg", None)
+
+sys.__stdout__.write('{"type":"status","event":{"op":"kernel-startup","stage":"runtime-init"}}\n')
+sys.__stdout__.flush()
 
 CONNECTION: dict[str, Any] = {}
 USER_NS: dict[str, Any] = {"__name__": "__main__", "__doc__": None, "__builtins__": __builtins__}
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
 EMIT_LOCK = Lock()
+permission_context = contextvars.ContextVar("senpi_unconfigured_permission", default=None)
 
 # Mirrors src/bridge/reserved.ts; this standalone subprocess asset cannot import TypeScript.
 RESERVED_AGENT_TOOL = "__agent__"
 RESERVED_OUTPUT_TOOL = "__output__"
 RESERVED_SCHEMA_TOOL = "__schema__"
+RESERVED_WAIT_TOOL = "__wait__"
+RESERVED_HANDLE_STATUS_TOOL = "__handle_status__"
+RESERVED_HANDLE_OUTPUT_TOOL = "__handle_output__"
+RESERVED_HANDLE_SEND_TOOL = "__handle_send__"
+RESERVED_HANDLE_CANCEL_TOOL = "__handle_cancel__"
+RESERVED_PACKAGES_INSTALL_TOOL = "__packages_install__"
 TIMEOUT_PAUSE_OP = "timeout-pause"
 TIMEOUT_RESUME_OP = "timeout-resume"
 
@@ -79,11 +118,31 @@ def emit(frame: dict[str, Any]) -> None:
         sys.__stdout__.flush()
 
 
-def bridge_error(exc: BaseException) -> dict[str, str]:
+def bridge_error(exc: BaseException) -> dict[str, Any]:
+    authority = permission_context.get()
+    if (authority and authority.get("active")) or isinstance(exc, KeyboardInterrupt) or getattr(exc, "code", None) == "cell_permission_denied":
+        # Formatting an exception must not issue a second cell-requested read
+        # (linecache opens source files). Keep the real frames without source I/O.
+        frames = [f'  File "{frame.f_code.co_filename}", line {line}, in {frame.f_code.co_name}\n'
+                  for frame, line in traceback.walk_tb(exc.__traceback__)]
+        stack = "Traceback (most recent call last):\n" + "".join(frames) + f"{type(exc).__name__}: {exc}\n"
+    else:
+        stack = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    raw_code = getattr(exc, "code", None)
+    code = None if raw_code is None else str(raw_code)
+    raw_rule = getattr(exc, "permissionRule", None)
+    permission_rule = (
+        raw_rule
+        if isinstance(raw_rule, dict)
+        and all(isinstance(raw_rule.get(k), str) for k in ("permission", "pattern", "layer"))
+        else None
+    )
     return {
         "name": type(exc).__name__,
         "message": str(exc),
-        "stack": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+        "stack": stack,
+        **({"code": code} if code is not None else {}),
+        **({"permissionRule": permission_rule} if permission_rule is not None else {}),
     }
 
 
@@ -139,7 +198,7 @@ def _display_image_dict(value: dict[str, Any]) -> bool:
         return False
     encoded = _image_base64(payload)
     if encoded is None:
-        print(f"[display: image dropped \u2014 `data` must be base64, a data: URL, or bytes; got {type(payload).__name__}]")
+        print(f"[display: image dropped - `data` must be base64, a data: URL, or bytes; got {type(payload).__name__}]")
         return True
     emit({"type": "display", "mimeType": mime_type, "dataBase64": encoded[0]})
     return True
@@ -341,11 +400,27 @@ def write(path: str | Path, content: str) -> Path:
     target = _resolve_helper_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    emit_status("write", path=str(target), chars=len(content))
+    emit_status("write", force=True, path=os.path.abspath(target), chars=len(content))
     return target
 
 
-def bridge_post(path: str, payload: dict[str, Any]) -> Any:
+# The bridge is a loopback call: urllib's default opener would route it through a configured proxy
+# (the environment everywhere, the registry on Windows), which a 127.0.0.1 request must never use.
+_BRIDGE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+# Ordinary bridge calls keep this socket timeout; only `__wait__` passes its own bound (see `_bridge_wait_post`).
+_BRIDGE_SOCKET_TIMEOUT_SECONDS = 60
+_WAIT_SOCKET_GRACE_SECONDS = 30
+
+
+# The host's secret for the run in this context. Every host call carries it, so the host gives the call that run's
+# kernel tools; copied contexts (parallel workers) keep it, plain threads do not, and the host forgets it at settle.
+CURRENT_CELL_TOKEN: contextvars.ContextVar[str | None] = contextvars.ContextVar("senpi_cell_token", default=None)
+
+
+def bridge_post(path: str, payload: dict[str, Any], *, socket_timeout: float | None = _BRIDGE_SOCKET_TIMEOUT_SECONDS) -> Any:
+    cell_token = CURRENT_CELL_TOKEN.get()
+    if path == "/call" and cell_token is not None and "cellToken" not in payload:
+        payload = {**payload, "cellToken": cell_token}
     port = CONNECTION.get("port")
     token = CONNECTION.get("token")
     if not isinstance(port, int) or not isinstance(token, str):
@@ -357,15 +432,20 @@ def bridge_post(path: str, payload: dict[str, Any]) -> Any:
         headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
         method="POST",
     )
+    _guard_host_call(payload)
     emit_status(TIMEOUT_PAUSE_OP, force=True)
     try:
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                response_data = response.read()
-        except urllib.error.HTTPError as exc:
-            response_data = exc.read()
+        with KERNEL_TOOL_TOKEN.parked():
+            try:
+                with _BRIDGE_OPENER.open(request, timeout=socket_timeout) as response:
+                    response_data = response.read()
+            except urllib.error.HTTPError as exc:
+                response_data = exc.read()
     finally:
         emit_status(TIMEOUT_RESUME_OP, force=True)
+    invocation = CURRENT.get()
+    if invocation is not None and invocation.cancelled.is_set():
+        raise Cancelled(CANCELLED_AT_PARK_POINT)
 
     try:
         body = json.loads(response_data.decode("utf-8"))
@@ -377,6 +457,621 @@ def bridge_post(path: str, payload: dict[str, Any]) -> Any:
     if isinstance(error, dict):
         raise PreludeRuntimeError(str(error.get("message", error)), error.get("code"))
     raise PreludeRuntimeError(str(error))
+
+
+# --- Kernel tools (`@tool`): inference, admission token, output routing, registry and serving threads. ---
+# Admission is one interpreter-owner token: the main thread holds it while a cell runs and releases it only inside a
+# host bridge call or while idle; a callback runs only while holding it, so a cell busy in pure computation never yields.
+
+MCP_TOOL_NAME_MAX_LENGTH = 64
+_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+RESERVED_TOOL_NAMES = frozenset({"__agent__", "__output__", "__schema__", "defined", "undefine"})
+_NONE_TYPE = type(None)
+
+
+class KernelToolError(Exception):
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+
+def tool_key(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", name).replace("-", "_")
+
+
+def validate_tool_name(name: Any) -> str:
+    if not isinstance(name, str) or not name:
+        raise KernelToolError("invalid_tool_definition", "@tool name must be a non-empty string")
+    if not _NAME_RE.match(name) or len(name) > MCP_TOOL_NAME_MAX_LENGTH:
+        raise KernelToolError("invalid_tool_definition", f"Kernel tool name must match MCP name grammar: {name}")
+    if tool_key(name) in {tool_key(reserved) for reserved in RESERVED_TOOL_NAMES}:
+        raise KernelToolError("reserved_tool_name", f"Kernel tool name is reserved: {name}")
+    return name
+
+
+def _resolved_hints(fn: Callable[..., Any], params: list[inspect.Parameter]) -> dict[str, Any]:
+    # Only parameters shape the input schema; the return annotation may name a class defined later.
+    def parameters_only() -> None: ...
+
+    parameters_only.__annotations__ = {
+        param.name: param.annotation for param in params if param.annotation is not inspect.Parameter.empty
+    }
+    try:
+        return typing.get_type_hints(parameters_only, globalns=getattr(fn, "__globals__", None), include_extras=True)
+    except Exception as exc:  # noqa: BROAD_EXCEPT_OK — any resolution failure is reported with the annotation that caused it.
+        globalns = getattr(fn, "__globals__", {})
+        for param in params:
+            annotation = getattr(param.annotation, "__forward_arg__", param.annotation)
+            if not isinstance(annotation, str):
+                continue
+            try:
+                eval(annotation, globalns)  # noqa: S307 — the same evaluation get_type_hints performs, one annotation at a time.
+            except Exception as inner:  # noqa: BROAD_EXCEPT_OK — names the annotation that failed.
+                raise KernelToolError(
+                    "invalid_tool_definition",
+                    f"can't resolve the annotation {annotation!r} on parameter {param.name!r} ({inner}); pass schema=",
+                ) from inner
+        raise KernelToolError("invalid_tool_definition", f"can't resolve the type hints ({exc}); pass schema=") from exc
+
+
+def _schema_for(annotation: Any, where: str) -> dict[str, Any]:
+    if annotation is inspect.Parameter.empty or annotation is typing.Any:
+        return {}
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+    if origin is typing.Annotated:
+        schema = _schema_for(args[0], where)
+        description = next((item for item in args[1:] if isinstance(item, str)), None)
+        return {**schema, "description": description} if description is not None else schema
+    if annotation is _NONE_TYPE or annotation is None:
+        return {"type": "null"}
+    if annotation is bool:
+        return {"type": "boolean"}
+    if annotation is int:
+        return {"type": "integer"}
+    if annotation is float:
+        return {"type": "number"}
+    if annotation is str:
+        return {"type": "string"}
+    if annotation is list or annotation is typing.List:
+        return {"type": "array"}
+    if annotation is dict or annotation is typing.Dict:
+        return {"type": "object"}
+    if origin is list:
+        return {"type": "array", "items": _schema_for(args[0], where)} if args else {"type": "array"}
+    if origin is dict:
+        if args and args[0] is not str:
+            raise KernelToolError("invalid_tool_definition", f"{where}: dict keys must be str")
+        return {"type": "object", "additionalProperties": _schema_for(args[1], where)} if args else {"type": "object"}
+    if origin is typing.Literal:
+        if not all(isinstance(value, (str, int, float, bool)) or value is None for value in args):
+            raise KernelToolError("invalid_tool_definition", f"{where}: Literal values must be JSON scalars")
+        return {"enum": list(args)}
+    if origin is typing.Union or origin is getattr(types, "UnionType", None):
+        return {"anyOf": [_schema_for(item, where) for item in args]}
+    raise KernelToolError("invalid_tool_definition", f"{where}: unsupported annotation {annotation!r}; pass schema=")
+
+
+def _json_default(value: Any, where: str) -> Any:
+    if callable(value):
+        raise KernelToolError("invalid_tool_definition", f"{where}: default must be a JSON value, not a callable")
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise KernelToolError("invalid_tool_definition", f"{where}: default must be a JSON value ({exc})") from exc
+    return value
+
+
+def _description(fn: Callable[..., Any], explicit: Any) -> str:
+    if explicit is not None:
+        if not isinstance(explicit, str):
+            raise KernelToolError("invalid_tool_definition", "@tool description must be a string")
+        return explicit
+    doc = inspect.getdoc(fn) or ""
+    return doc.split("\n\n", 1)[0].strip()
+
+
+def _signature(fn: Callable[..., Any]) -> inspect.Signature:
+    # Python 3.14 evaluates annotations lazily; asking for forward references keeps a return type that names
+    # a class defined later from failing here.
+    try:
+        import annotationlib
+
+        return inspect.signature(fn, annotation_format=annotationlib.Format.FORWARDREF)
+    except ImportError:
+        return inspect.signature(fn)
+
+
+def infer_tool(fn: Any, *, name: Any = None, description: Any = None, schema: Any = None) -> dict[str, Any]:
+    if not callable(fn) or not hasattr(fn, "__name__"):
+        raise KernelToolError("invalid_tool_definition", "@tool requires a named function")
+    tool_name = validate_tool_name(fn.__name__ if name is None else name)
+    params = list(_signature(fn).parameters.values())
+    for param in params:
+        if param.kind is inspect.Parameter.POSITIONAL_ONLY:
+            raise KernelToolError("invalid_tool_definition", "positional-only parameters are not supported")
+        if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
+            raise KernelToolError("invalid_tool_definition", f"*args and **kwargs are not supported ({param.name})")
+    names = [param.name for param in params]
+    text = _description(fn, description)
+    if schema is not None:
+        if not isinstance(schema, dict) or schema.get("type") != "object" or not isinstance(schema.get("properties"), dict):
+            raise KernelToolError("invalid_tool_definition", "@tool schema must be a JSON object schema")
+        if sorted(schema["properties"]) != sorted(names):
+            raise KernelToolError("invalid_tool_definition", "@tool schema properties must match parameters")
+        return {"name": tool_name, "description": text, "input_schema": schema, "params": names}
+    hints = _resolved_hints(fn, params)
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for param in params:
+        where = f"parameter {param.name!r}"
+        prop = _schema_for(hints.get(param.name, param.annotation), where)
+        if param.default is inspect.Parameter.empty:
+            required.append(param.name)
+        else:
+            prop = {**prop, "default": _json_default(param.default, where)}
+        properties[param.name] = prop
+    input_schema: dict[str, Any] = {"type": "object", "properties": properties, "additionalProperties": False}
+    if required:
+        input_schema["required"] = required
+    return {"name": tool_name, "description": text, "input_schema": input_schema, "params": names}
+
+
+TOKEN_GROUP: contextvars.ContextVar[int | None] = contextvars.ContextVar("senpi_kernel_token_group", default=None)
+
+
+def _token_key() -> int:
+    group = TOKEN_GROUP.get()
+    return group if group is not None else threading.get_ident()
+
+
+class OwnerToken:
+    """
+    The right to run user code, held by the cell or one kernel tool call at a time. Its key is the thread
+    that acquired it, inherited by that thread's parallel()/pipeline() workers, so a host call from any of
+    them parks the token for the whole group; the group takes it back once its last host call returns.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._owner: int | None = None
+        self._depth = 0
+        self._parked: dict[int, list[int]] = {}
+
+    def acquire(self) -> None:
+        me = _token_key()
+        with self._cond:
+            while self._owner not in (None, me):
+                self._cond.wait()
+            self._owner = me
+            self._depth += 1
+
+    def release(self) -> None:
+        with self._cond:
+            if self._owner != _token_key():
+                return
+            self._depth -= 1
+            if self._depth == 0:
+                self._owner = None
+                self._cond.notify_all()
+
+    @contextlib.contextmanager
+    def parked(self) -> Iterator[None]:
+        me = _token_key()
+        with self._cond:
+            record = self._parked.get(me)
+            if self._owner == me:
+                self._parked[me] = [1, self._depth]
+                self._owner, self._depth = None, 0
+                self._cond.notify_all()
+                mine = True
+            elif record is not None:
+                record[0] += 1
+                mine = True
+            else:
+                mine = False
+        try:
+            yield
+        finally:
+            if mine:
+                with self._cond:
+                    record = self._parked[me]
+                    record[0] -= 1
+                    if record[0] == 0:
+                        while self._owner is not None:
+                            self._cond.wait()
+                        del self._parked[me]
+                        self._owner, self._depth = me, record[1]
+
+
+class ThreadRoutedStream(io.TextIOBase):
+    """sys.stdout / sys.stderr: each writer thread's text goes to the buffer it registered, else the cell's."""
+
+    def __init__(self, stderr: bool) -> None:
+        self._stderr = stderr
+        self._targets: dict[int, io.StringIO] = {}
+        # Followed by the parallel()/pipeline() workers a capturing thread starts (they run in a copy of its context).
+        self._inherited: contextvars.ContextVar[io.StringIO | None] = contextvars.ContextVar(
+            f"senpi_output_{'stderr' if stderr else 'stdout'}", default=None
+        )
+        self.cell_target: io.StringIO | None = None
+
+    def write(self, text: str) -> int:
+        target = self._targets.get(threading.get_ident()) or self._inherited.get() or self.cell_target
+        if target is None:
+            return sys.__stderr__.write(text)
+        return target.write(text)
+
+    def writable(self) -> bool:
+        return True
+
+    @property
+    def encoding(self) -> None:
+        return None
+
+
+@contextlib.contextmanager
+def capture_streams(
+    streams: tuple[ThreadRoutedStream, ThreadRoutedStream],
+    buffers: tuple[io.StringIO, io.StringIO],
+    *,
+    cell: bool,
+) -> Iterator[None]:
+    stdout, stderr = streams
+    out, err = buffers
+    me = threading.get_ident()
+    previous_out, previous_err = stdout._targets.get(me), stderr._targets.get(me)
+    stdout._targets[me], stderr._targets[me] = out, err
+    inherited_out, inherited_err = stdout._inherited.set(out), stderr._inherited.set(err)
+    if cell:
+        stdout.cell_target, stderr.cell_target = out, err
+    try:
+        yield
+    finally:
+        stderr._inherited.reset(inherited_err)
+        stdout._inherited.reset(inherited_out)
+        if previous_err is None:
+            stderr._targets.pop(me, None)
+        else:
+            stderr._targets[me] = previous_err
+        if previous_out is None:
+            stdout._targets.pop(me, None)
+        else:
+            stdout._targets[me] = previous_out
+        if cell:
+            stdout.cell_target, stderr.cell_target = None, None
+
+
+@dataclass
+class _Entry:
+    name: str
+    fn: Callable[..., Any]
+    description: str
+    input_schema: dict[str, Any]
+    params: list[str]
+    revision: int
+
+
+class Registry:
+    def __init__(self, on_change: Callable[[list[str]], None], *, disabled: bool = False) -> None:
+        self._disabled = disabled
+        self._lock = threading.Lock()
+        self._entries: dict[str, _Entry] = {}
+        # Revisions outlive undefine: a redefined name never reuses a revision an old descriptor carries.
+        self._revisions: dict[str, int] = {}
+        self._on_change = on_change
+        self.generation = 1
+
+    def define(self, fn: Any, *, name: Any = None, description: Any = None, schema: Any = None) -> Any:
+        if self._disabled:
+            raise KernelToolError("tools_unavailable", "kernel tools are turned off for this project (kernelTools.enabled is false)")
+        inferred = infer_tool(fn, name=name, description=description, schema=schema)
+        key = tool_key(inferred["name"])
+        with self._lock:
+            existing = self._entries.get(key)
+            if existing is not None and existing.name != inferred["name"]:
+                raise KernelToolError("tool_name_collision", f"Kernel tool name collides: {inferred['name']}")
+            revision = self._revisions.get(key, 0) + 1
+            self._revisions[key] = revision
+            self._entries[key] = _Entry(fn=fn, revision=revision, **inferred)
+            names = sorted(entry.name for entry in self._entries.values())
+        self._on_change(names)
+        return fn
+
+    def undefine(self, name: Any) -> bool:
+        if not isinstance(name, str):
+            return False
+        with self._lock:
+            removed = self._entries.pop(tool_key(name), None) is not None
+            names = sorted(entry.name for entry in self._entries.values())
+        if removed:
+            self._on_change(names)
+        return removed
+
+    def defined(self) -> list[str]:
+        with self._lock:
+            return sorted(entry.name for entry in self._entries.values())
+
+    def describe(self, names: list[str]) -> list[dict[str, Any]]:
+        results = []
+        with self._lock:
+            for name in names:
+                entry = self._entries.get(tool_key(name))
+                if entry is None:
+                    error = {"code": "kernel_tool_missing", "message": f"Kernel tool is not defined: {name}"}
+                    results.append({"name": name, "ok": False, "error": error})
+                    continue
+                descriptor = {"name": entry.name, "description": entry.description, "input_schema": entry.input_schema,
+                              "language": "py", "kernel_generation": self.generation, "definition_revision": entry.revision}
+                results.append({"name": name, "ok": True, "descriptor": descriptor})
+        return results
+
+    def resolve(self, request: dict[str, Any]) -> _Entry:
+        if request.get("kernel_generation") != self.generation:
+            raise KernelToolError("kernel_tool_stale", "Kernel tool descriptor generation is stale")
+        with self._lock:
+            entry = self._entries.get(tool_key(str(request.get("name", ""))))
+        if entry is None:
+            raise KernelToolError("kernel_tool_missing", f"Kernel tool is not defined: {request.get('name')}")
+        if entry.revision != request.get("definition_revision"):
+            raise KernelToolError("kernel_tool_stale", "Kernel tool descriptor revision is stale")
+        return entry
+
+    def is_live(self, entry: _Entry) -> bool:
+        with self._lock:
+            return self._entries.get(tool_key(entry.name)) is entry
+
+
+class Cancelled(BaseException):
+    pass
+
+
+@dataclass
+class Invocation:
+    request_id: str
+    call_id: str
+    scope: Any
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    task: tuple[asyncio.AbstractEventLoop, asyncio.Task[Any]] | None = None
+
+
+CURRENT: contextvars.ContextVar[Invocation | None] = contextvars.ContextVar("senpi_kernel_tool_call", default=None)
+
+
+def host_call_refusal(scope: Any, tool_name: str) -> str | None:
+    tools = scope.get("tools") if isinstance(scope, dict) else None
+    if not isinstance(tools, dict):
+        return None
+    deny, allow = tools.get("deny"), tools.get("allow")
+    if deny is not None and (not isinstance(deny, list) or tool_name in deny):
+        return "deny"
+    if allow is not None and (not isinstance(allow, list) or tool_name not in allow):
+        return "allow"
+    return None
+
+
+def jsonable(value: Any) -> Any:
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError):
+        return repr(value)
+    return value
+
+
+def validate_args(schema: dict[str, Any], args: Any) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        raise KernelToolError("invalid_tool_definition", "kernel tool args must be a JSON object")
+    missing = [key for key in schema.get("required", []) if key not in args]
+    if missing:
+        raise KernelToolError("invalid_tool_definition", f"kernel tool args are missing: {', '.join(missing)}")
+    properties = schema.get("properties", {})
+    unknown = [key for key in args if key not in properties]
+    if unknown:
+        raise KernelToolError("invalid_tool_definition", f"kernel tool args are not parameters: {', '.join(unknown)}")
+    return args
+
+
+def is_coroutine_function(fn: Callable[..., Any]) -> bool:
+    return inspect.iscoroutinefunction(fn)
+
+
+CANCELLED_AT_PARK_POINT = "cancelled: took effect at a host park point"
+CANCELLED_AT_AWAIT = "cancelled: took effect at an await point"
+CANCELLED_BEFORE_START = "cancelled: the call never started"
+CANCELLED_RESULT_DROPPED = "cancelled: the call finished after cancellation; its result was dropped"
+
+
+class KernelToolRunner:
+    """Answers describe from the reader thread and runs each invocation on its own thread under the token."""
+
+    def __init__(
+        self,
+        emit: Callable[[dict[str, Any]], None],
+        token: OwnerToken,
+        registry: Registry,
+        streams: tuple[ThreadRoutedStream, ThreadRoutedStream],
+    ) -> None:
+        self._emit = emit
+        self._token = token
+        self._registry = registry
+        self._streams = streams
+        self._lock = threading.Lock()
+        self._invocations: dict[str, Invocation] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._closed = False
+
+    def handle(self, message: dict[str, Any]) -> bool:
+        kind = message.get("type")
+        if kind == "kernel-tool-describe":
+            names = [str(name) for name in message.get("names", [])]
+            self._emit({"type": "kernel-tool-describe-reply", "requestId": message.get("requestId"), "ok": True,
+                        "results": self._registry.describe(names)})
+            return True
+        if kind == "kernel-tool-invoke":
+            self._start(message)
+            return True
+        if kind == "kernel-tool-cancel":
+            self._cancel(str(message.get("requestId", "")))
+            return True
+        return False
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            pending = list(self._invocations.values())
+        for invocation in pending:
+            invocation.cancelled.set()
+
+    def _start(self, message: dict[str, Any]) -> None:
+        invocation = Invocation(request_id=str(message.get("requestId", "")), call_id=str(message.get("call_id", "")),
+                                scope=message.get("scope"))
+        with self._lock:
+            if self._closed:
+                self._reply_error(invocation, "tools_unavailable", "Python kernel is closing")
+                return
+            self._invocations[invocation.request_id] = invocation
+        thread = threading.Thread(target=self._run, args=(invocation, message), name="senpi-kernel-tool", daemon=True)
+        thread.start()
+
+    def _cancel(self, request_id: str) -> None:
+        with self._lock:
+            invocation = self._invocations.get(request_id)
+        if invocation is None:
+            return
+        invocation.cancelled.set()
+        if invocation.task is not None:
+            loop, task = invocation.task
+            loop.call_soon_threadsafe(task.cancel)
+
+    def _run(self, invocation: Invocation, message: dict[str, Any]) -> None:
+        output = io.StringIO()
+        permission_scope = permission_context.set(message.get("authority"))
+        try:
+            entry = self._registry.resolve(message)
+            args = validate_args(entry.input_schema, message.get("args"))
+            self._token.acquire()
+            try:
+                if invocation.cancelled.is_set():
+                    raise Cancelled(CANCELLED_BEFORE_START)
+                CURRENT.set(invocation)
+                with capture_streams(self._streams, (output, output), cell=False):
+                    value = self._call(invocation, entry.fn, args)
+            finally:
+                CURRENT.set(None)
+                self._token.release()
+            if invocation.cancelled.is_set():
+                raise Cancelled(CANCELLED_RESULT_DROPPED)
+            if not self._registry.is_live(entry):
+                raise KernelToolError("kernel_tool_stale", "Kernel tool descriptor is stale")
+            self._emit({"type": "kernel-tool-invoke-reply", "requestId": invocation.request_id, "ok": True,
+                        "value": jsonable(value), **self._output_field(output)})
+        except Cancelled as exc:
+            self._reply_error(invocation, "kernel_tool_cancelled", str(exc), output)
+        except KernelToolError as exc:
+            self._reply_error(invocation, exc.code, str(exc), output, exc.details)
+        except ParallelError as exc:
+            # A parallel() worker's host denial keeps its code; the message still lists every outcome.
+            cause = exc.__cause__
+            if isinstance(cause, KernelToolError):
+                self._reply_error(invocation, cause.code, str(exc), output, cause.details)
+            else:
+                self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
+                                  stack=bridge_error(exc)["stack"])
+        except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — the invocation boundary serializes the tool's own failure.
+            self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
+                              stack=bridge_error(exc)["stack"])
+        finally:
+            permission_context.reset(permission_scope)
+            with self._lock:
+                self._invocations.pop(invocation.request_id, None)
+
+    def _call(self, invocation: Invocation, fn: Callable[..., Any], args: dict[str, Any]) -> Any:
+        result = fn(**args)
+        if not asyncio.iscoroutine(result) and not isinstance(result, asyncio.Future):
+            return result
+        loop = self._callback_loop()
+        temporary = loop.is_running()
+        if temporary:
+            loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        task = loop.create_task(_awaited(result))
+        invocation.task = (loop, task)
+        try:
+            return loop.run_until_complete(task)
+        except asyncio.CancelledError as exc:
+            raise Cancelled(CANCELLED_AT_AWAIT) from exc
+        except RuntimeError as exc:
+            if "attached to a different loop" in str(exc) or "different event loop" in str(exc):
+                raise KernelToolError(
+                    "kernel_tool_loop_mismatch",
+                    "an awaited object belongs to another event loop (for example the parent cell's); "
+                    "create it inside the tool",
+                ) from exc
+            raise
+        finally:
+            invocation.task = None
+            asyncio.set_event_loop(None)
+            if temporary:
+                loop.close()
+
+    def _callback_loop(self) -> asyncio.AbstractEventLoop:
+        with self._lock:
+            if self._loop is None or self._loop.is_closed():
+                self._loop = asyncio.new_event_loop()
+            return self._loop
+
+    def _output_field(self, output: io.StringIO) -> dict[str, Any]:
+        text = output.getvalue()
+        return {"output": text} if text else {}
+
+    def _reply_error(self, invocation: Invocation, code: str, message: str, output: io.StringIO | None = None,
+                     details: Any = None, stack: str | None = None) -> None:
+        error: dict[str, Any] = {"code": code, "message": message}
+        if details is not None:
+            error["details"] = details
+        if stack is not None:
+            error["stack"] = stack
+        frame: dict[str, Any] = {"type": "kernel-tool-invoke-reply", "requestId": invocation.request_id, "ok": False,
+                                 "error": error}
+        if output is not None:
+            frame.update(self._output_field(output))
+        self._emit(frame)
+
+
+async def _awaited(awaitable: Any) -> Any:
+    return await awaitable
+
+
+KERNEL_TOOL_TOKEN = OwnerToken()
+KERNEL_TOOL_STREAMS = (ThreadRoutedStream(stderr=False), ThreadRoutedStream(stderr=True))
+# kernelTools.enabled is read once, while the prelude loads and before any cell runs, then removed from the
+# environment: rewriting os.environ cannot turn kernel tools back on, and cell subprocesses never see the switch.
+KERNEL_TOOL_REGISTRY = Registry(
+    lambda names: emit({"type": "kernel-tools-defined", "names": names}),
+    disabled=os.environ.pop("SENPI_CODEMODE_KERNEL_TOOLS", None) == "0",
+)
+KERNEL_TOOL_RUNNER = KernelToolRunner(emit, KERNEL_TOOL_TOKEN, KERNEL_TOOL_REGISTRY, KERNEL_TOOL_STREAMS)
+
+
+def _prelude_tool_error(exc: KernelToolError) -> PreludeRuntimeError:
+    return PreludeRuntimeError(f"{exc.code}: {exc}", exc.code)
+
+
+def _guard_host_call(payload: dict[str, Any]) -> None:
+    invocation = CURRENT.get()
+    if invocation is None:
+        return
+    if invocation.cancelled.is_set():
+        raise Cancelled(CANCELLED_AT_PARK_POINT)
+    tool_name = payload.get("toolName")
+    refusal = host_call_refusal(invocation.scope, tool_name) if isinstance(tool_name, str) else None
+    if refusal is not None:
+        raise KernelToolError(
+            "kernel_tool_host_denied",
+            f"Host tool is outside this kernel tool call's scope: {tool_name} ({refusal})",
+            {"tool": tool_name, "call_id": invocation.call_id, "reason": refusal},
+        )
 
 
 class ToolCallable:
@@ -406,6 +1101,21 @@ class ToolCallable:
 
 class ToolProxy:
     __slots__ = ()
+
+    def __call__(self, fn: Any = None, /, *, name: Any = None, description: Any = None, schema: Any = None) -> Any:
+        def register(target: Any) -> Any:
+            try:
+                return KERNEL_TOOL_REGISTRY.define(target, name=name, description=description, schema=schema)
+            except KernelToolError as exc:
+                raise _prelude_tool_error(exc) from None
+
+        return register if fn is None else register(fn)
+
+    def defined(self) -> list[str]:
+        return KERNEL_TOOL_REGISTRY.defined()
+
+    def undefine(self, name: Any) -> bool:
+        return KERNEL_TOOL_REGISTRY.undefine(name)
 
     def __getattr__(self, name: str) -> ToolCallable:
         if name.startswith("_"):
@@ -454,10 +1164,18 @@ class Workpool:
         return _workpool_call({"op": "cancel", "pool_id": self.pool_id})
 
 
-def workpool(agent: dict[str, JsonValue], name: str, *, mode: str | None = None) -> Workpool:
+def workpool(
+    agent: dict[str, JsonValue], name: str, *, mode: str | None = None, tools: list[str] | None = None
+) -> Workpool:
     args: dict[str, JsonValue] = {"op": "create", "agent": agent, "name": name}
     if mode is not None:
         args["mode"] = mode
+    if tools is not None:
+        if not isinstance(tools, (list, tuple)) or not all(isinstance(name, str) for name in tools):
+            raise PreludeRuntimeError(
+                f"workpool(tools=...) takes a list of tool names; got {type(tools).__name__}", "invalid_tools"
+            )
+        args["tools"] = list(tools)
     result = _workpool_call(args)
     details = result.get("details")
     if isinstance(details, dict):
@@ -486,6 +1204,8 @@ def completion(
     if schema is not None:
         options["schema"] = schema
     response = bridge_post("/completion", {"prompt": prompt, "opts": options})
+    if options.get("handle") is True:
+        return handle(response)
     if not isinstance(response, dict):
         return response
     if "value" in response:
@@ -499,6 +1219,27 @@ def tool_schema(name: str | None = None) -> Any:
         "/call",
         {"callId": f"py-{uuid.uuid4()}", "toolName": RESERVED_SCHEMA_TOOL, "args": args},
     )
+
+
+class _Packages:
+    """packages.install(manager, requirements, *, timeout=600): the %pip installer as a call; returns its receipt."""
+
+    __slots__ = ()
+
+    def install(self, manager: str, requirements: Any, *, timeout: float | None = None) -> Any:
+        args: dict[str, Any] = {"manager": manager, "requirements": requirements}
+        if timeout is not None:
+            args["timeout"] = timeout
+        # A long install must not hit the 60 s socket cap; the host bounds it by the timeout (600 s by default).
+        socket_timeout = (600 if timeout is None else float(timeout)) + _WAIT_SOCKET_GRACE_SECONDS
+        return bridge_post(
+            "/call",
+            {"callId": f"py-{uuid.uuid4()}", "toolName": RESERVED_PACKAGES_INSTALL_TOOL, "args": args},
+            socket_timeout=socket_timeout,
+        )
+
+
+packages = _Packages()
 
 
 def output(
@@ -533,8 +1274,11 @@ def agent(
     apply: bool | None = None,
     merge: bool | str | None = None,
     handle: bool = False,
+    tools: list[str] | None = None,
 ) -> Any:
     """Delegate work; isolated/apply/merge need a host that supports isolation, otherwise a warning.
+
+    tools grants the child this kernel's @tool functions by name, as JavaScript's agent(prompt, { tools }) does.
 
     merge accepts "patch"/"branch" or False/True respectively. Unapplied foreground
     changes raise an error with recovery instructions. A handle returns immediately;
@@ -557,6 +1301,10 @@ def agent(
         args["merge"] = merge
     if handle:
         args["handle"] = True
+    if tools is not None:
+        if not isinstance(tools, (list, tuple)) or not all(isinstance(name, str) for name in tools):
+            raise PreludeRuntimeError(f"agent(tools=...) takes a list of tool names; got {type(tools).__name__}", "invalid_tools")
+        args["tools"] = list(tools)
 
     response = bridge_post(
         "/call",
@@ -602,6 +1350,129 @@ def agent(
     return node
 
 
+_HANDLE_KINDS = ("agent", "completion", "workpool")
+_WAIT_MODES = ("all", "any", "settled")
+_HANDLE_USAGE = (
+    "handle() expects an agent(..., handle=True) record, a workpool, a completion handle, "
+    "or a saved {kind, id, run_epoch} reference"
+)
+
+
+def _handle_ref(value: Any) -> dict[str, Any]:
+    if isinstance(value, HandleView):
+        return dict(value.ref)
+    if isinstance(value, Workpool):
+        return {"kind": "workpool", "id": value.pool_id, "run_epoch": 0}
+    if not isinstance(value, dict):
+        raise PreludeTypeError(_HANDLE_USAGE)
+    if isinstance(value.get("pool_id"), str):
+        return {"kind": "workpool", "id": value["pool_id"], "run_epoch": 0}
+    kind = value.get("kind")
+    if kind not in _HANDLE_KINDS:
+        handle_uri = value.get("handle")
+        scheme = handle_uri.split("://", 1)[0] if isinstance(handle_uri, str) else None
+        kind = scheme if scheme in _HANDLE_KINDS else None
+    identity = value.get("id", value.get("task_id"))
+    if kind is None or not isinstance(identity, str) or not identity:
+        raise PreludeTypeError(_HANDLE_USAGE)
+    run_epoch = value.get("run_epoch", 0 if kind == "workpool" else None)
+    if isinstance(run_epoch, bool) or not isinstance(run_epoch, int) or run_epoch < 0:
+        raise PreludeTypeError(f"{_HANDLE_USAGE}; run_epoch must be a non-negative integer")
+    return {"kind": kind, "id": identity, "run_epoch": run_epoch}
+
+
+def _handle_call(tool_name: str, args: dict[str, Any]) -> Any:
+    return bridge_post("/call", {"callId": f"py-{uuid.uuid4()}", "toolName": tool_name, "args": args})
+
+
+def _bridge_wait_post(args: dict[str, Any], timeout: float | None) -> Any:
+    # A long-lived request: no 60 s socket cap. An explicit timeout bounds it (plus grace for the host's
+    # reply); without one only the cell's own end does: SIGINT from the host (cancel, the cell's hard limit,
+    # which the eval timeout can raise) interrupts the blocking read, which closes the socket and so the
+    # host-side subscription.
+    socket_timeout = None if timeout is None else float(timeout) + _WAIT_SOCKET_GRACE_SECONDS
+    return bridge_post(
+        "/call",
+        {"callId": f"py-{uuid.uuid4()}", "toolName": RESERVED_WAIT_TOOL, "args": args},
+        socket_timeout=socket_timeout,
+    )
+
+
+def wait(handles: Any, *, timeout: float | None = None, mode: str = "all") -> Any:
+    """Block until the handles settle; never cancels work. See tool_schema("eval:wait")."""
+    if handles is None:
+        items: list[Any] = []
+    elif isinstance(handles, (list, tuple)):
+        items = list(handles)
+    else:
+        items = [handles]
+    if timeout is not None and (
+        isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0
+    ):
+        raise PreludeValueError("wait() timeout must be a finite number of seconds >= 0")
+    if mode not in _WAIT_MODES:
+        raise PreludeValueError("wait() mode must be 'all', 'any' or 'settled'")
+    args: dict[str, Any] = {"refs": [_handle_ref(item) for item in items], "mode": mode}
+    if timeout is not None:
+        args["timeout"] = timeout
+    return _bridge_wait_post(args, timeout)
+
+
+class HandleControl:
+    """Epoch-fenced control over one handle; every call goes through the host capability."""
+
+    __slots__ = ("_ref",)
+
+    def __init__(self, ref: dict[str, Any]) -> None:
+        self._ref = dict(ref)
+
+    def __repr__(self) -> str:
+        return f"<handle.control {self._ref['kind']}://{self._ref['id']}@{self._ref['run_epoch']}>"
+
+    def status(self) -> Any:
+        return _handle_call(RESERVED_HANDLE_STATUS_TOOL, {"ref": self._ref})
+
+    def output(self, format: str = "raw", offset: int | None = None, limit: int | None = None) -> Any:
+        args: dict[str, Any] = {"ref": self._ref, "format": format}
+        if offset is not None:
+            args["offset"] = offset
+        if limit is not None:
+            args["limit"] = limit
+        return _handle_call(RESERVED_HANDLE_OUTPUT_TOOL, args)
+
+    def send(self, message: str) -> Any:
+        return _handle_call(RESERVED_HANDLE_SEND_TOOL, {"ref": self._ref, "message": str(message)})
+
+    def cancel(self) -> Any:
+        return _handle_call(RESERVED_HANDLE_CANCEL_TOOL, {"ref": self._ref})
+
+    def wait(self, timeout: float | None = None) -> Any:
+        return wait([self._ref], timeout=timeout, mode="all")[0]
+
+
+class HandleView(dict):
+    """The legacy record's fields as a dict, plus `control` and `ref` as attributes (never keys)."""
+
+    __slots__ = ("control", "ref")
+
+    def __init__(self, fields: dict[str, Any], ref: dict[str, Any]) -> None:
+        super().__init__(fields)
+        self.ref = dict(ref)
+        self.control = HandleControl(ref)
+
+
+def handle(value: Any) -> HandleView:
+    """Rich view of an agent record, workpool, completion handle or saved reference; see tool_schema("eval:helpers")."""
+    ref = _handle_ref(value)
+    fields: dict[str, Any] = {}
+    if isinstance(value, dict):
+        fields.update({key: item for key, item in value.items() if not callable(item)})
+    fields.setdefault("id", ref["id"])
+    fields.setdefault("run_epoch", ref["run_epoch"])
+    fields.setdefault("handle", f"{ref['kind']}://{ref['id']}")
+    return HandleView(fields, ref)
+
+
 def _pool_map(items: Iterable[Any], function: Callable[[Any], Any]) -> list[Any]:
     values = list(items)
     if not values:
@@ -615,17 +1486,65 @@ def _pool_map(items: Iterable[Any], function: Callable[[Any], Any]) -> list[Any]
     workers = min(max(1, width), len(values))
     results: list[Any] = [None] * len(values)
     errors: dict[int, BaseException] = {}
+    group = _token_key()
+
+    def submit(pool: ThreadPoolExecutor, value: Any) -> Any:
+        # Each worker runs in a copy of this thread's context: the kernel tool call it serves (scope),
+        # its output buffer, and its token group, so its host calls park this thread's token.
+        context = contextvars.copy_context()
+        context.run(TOKEN_GROUP.set, group)
+        return pool.submit(context.run, function, value)
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(function, value): index for index, value in enumerate(values)}
+        futures = {submit(pool, value): index for index, value in enumerate(values)}
         for future in as_completed(futures):
             index = futures[future]
             try:
                 results[index] = future.result()
-            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — preserve user thunk failures for deterministic re-raise.
+            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — every thunk settles; failures are reported together below.
                 errors[index] = exc
-    if errors:
-        raise errors[min(errors)]
-    return results
+    if not errors:
+        return results
+    # An interrupt or exit is not a thunk outcome: it ends the cell as itself.
+    for index in sorted(errors):
+        if not isinstance(errors[index], Exception):
+            raise errors[index]
+    raise ParallelError([
+        {"status": "rejected", "reason": errors[index]} if index in errors else {"status": "fulfilled", "value": value}
+        for index, value in enumerate(results)
+    ]) from errors[min(errors)]
+
+
+_PARALLEL_PREVIEW_CHARS = 120
+_PARALLEL_FAILURE_CHARS = 2000
+
+
+def _clip(text_value: str, limit: int) -> str:
+    return text_value[:limit] + "…" if len(text_value) > limit else text_value
+
+
+def _parallel_outcome(index: int, result: dict[str, Any]) -> str:
+    if result["status"] == "fulfilled":
+        preview = " ".join(repr(result["value"]).split())
+        return f"[{index}] ok: {_clip(preview, _PARALLEL_PREVIEW_CHARS)}"
+    reason = result["reason"]
+    failure = _clip(f"{type(reason).__name__}: {reason}", _PARALLEL_FAILURE_CHARS)
+    return f"[{index}] failed: " + failure.replace("\n", "\n    ")
+
+
+class ParallelError(Exception):
+    """parallel()/pipeline() outcome when any item failed: `results` keeps every settled item (senpi#8026)."""
+
+    def __init__(self, results: list[dict[str, Any]]) -> None:
+        failed = [result["reason"] for result in results if result["status"] == "rejected"]
+        lines = [f"parallel(): {len(failed)} of {len(results)} thunks failed"]
+        lines.extend(_parallel_outcome(index, result) for index, result in enumerate(results))
+        super().__init__("\n".join(lines))
+        self.results = results
+        # The lowest-index failure's machine code (a permission refusal, a kernel-tool denial) still reaches the host.
+        for name in ("code", "permissionRule", "details"):
+            if getattr(failed[0], name, None) is not None:
+                setattr(self, name, getattr(failed[0], name))
 
 
 def parallel(callables: Iterable[Callable[[], Any]]) -> list[Any]:
@@ -809,8 +1728,14 @@ _LINE_MAGICS: dict[str, Callable[[str], Any]] = {
 }
 
 
+_HOST_MAGICS = frozenset({"pip", "environment"})
+
+
 def _magic(name: str, args: str) -> Any:
     handler = _LINE_MAGICS.get(name)
+    if handler is None and name in _HOST_MAGICS:
+        # The host runs these only as a cell's first code line; anywhere else they reach here.
+        raise PreludeRuntimeError(f"put %{name} on its own cell, then run the code that uses it in the next cell")
     if handler is None:
         raise PreludeRuntimeError(f"Unsupported line magic: %{name}")
     return handler(args)
@@ -983,6 +1908,9 @@ USER_NS.update(
         "workpool": workpool,
         "output": output,
         "tool_schema": tool_schema,
+        "packages": packages,
+        "wait": wait,
+        "handle": handle,
         "__senpi_magic": _magic,
         "__senpi_magic_cell": _magic_cell,
         "__senpi_shell": _shell,
@@ -1121,9 +2049,10 @@ def _footprint_reader() -> Callable[[], tuple[int, bool]] | None:
             if darwin() is not None:
                 return darwin
     if sys.platform.startswith("linux") and os.path.exists("/proc/self/status"):
+        open_status = open
 
         def linux() -> tuple[int, bool] | None:
-            with open("/proc/self/status", encoding="ascii", errors="replace") as status:
+            with open_status("/proc/self/status", encoding="ascii", errors="replace") as status:
                 for line in status:
                     if line.startswith("RssAnon:"):
                         return int(line.split()[1]) * 1024, False
@@ -1299,8 +2228,8 @@ KERNEL_MEMORY = _KernelMemory()
 TLA_FLAG = getattr(ast, "PyCF_ALLOW_TOP_LEVEL_AWAIT", 0x2000)
 
 
-def compile_cell(source: str) -> tuple[Any | None, Any | None]:
-    module = ast.parse(transform_cell(source), mode="exec")
+def compile_cell(source: str, filename: str = "<cell>") -> tuple[Any | None, Any | None]:
+    module = ast.parse(transform_cell(source), filename=filename, mode="exec")
     if not module.body:
         return None, None
     last = module.body[-1]
@@ -1308,13 +2237,13 @@ def compile_cell(source: str) -> tuple[Any | None, Any | None]:
         body = ast.Module(body=module.body[:-1], type_ignores=[])
         expression = ast.Expression(body=last.value)
         ast.copy_location(expression, last)
-        return compile(body, "<cell>", "exec", flags=TLA_FLAG), compile(
+        return compile(body, filename, "exec", flags=TLA_FLAG), compile(
             expression,
-            "<cell>",
+            filename,
             "eval",
             flags=TLA_FLAG,
         )
-    return compile(module, "<cell>", "exec", flags=TLA_FLAG), None
+    return compile(module, filename, "exec", flags=TLA_FLAG), None
 
 
 async def run_code(code: Any, want_value: bool) -> Any:
@@ -1329,6 +2258,12 @@ async def run_code(code: Any, want_value: bool) -> Any:
     return None
 
 
+# Globals a tool prelude installs: the host reinstalls them on a fresh kernel, so they are never reported as lost.
+_PRELUDE_EXPORTS: set[str] = set()
+# The host keeps the newest list so a notice can name what a dead or replaced kernel took with it.
+_REPORTED_GLOBAL_NAMES = 64
+
+
 def apply_preludes(preludes: Any) -> None:
     # Host-computed per cell: globals of tools deactivated since the last cell are dropped,
     # and an active tool's snippet runs only while one of its exports is missing.
@@ -1336,12 +2271,58 @@ def apply_preludes(preludes: Any) -> None:
         return
     for name in preludes.get("remove", []):
         USER_NS.pop(name, None)
+        _PRELUDE_EXPORTS.discard(name)
     for contribution in preludes.get("install", []):
-        if any(name not in USER_NS for name in contribution.get("exports", [])):
+        exports = contribution.get("exports", [])
+        _PRELUDE_EXPORTS.update(exports)
+        if any(name not in USER_NS for name in exports):
             exec(compile(contribution.get("python", ""), "<kernel-prelude>", "exec"), USER_NS)
 
 
-def run_cell(cell_id: str, code: str, preludes: Any = None) -> None:
+def _user_global_names() -> list[str]:
+    return sorted(
+        name
+        for name in list(USER_NS)
+        if name not in _MEMORY_BASELINE and name not in _PRELUDE_EXPORTS and not name.startswith("__")
+    )
+
+
+def _enter_source_file(source_file: str | None) -> Callable[[], None]:
+    # A %load cell runs as its file: __file__ names it and its directory comes first on the import path,
+    # so `from sibling import x` resolves next to the file the way it does when the file runs as a script.
+    # The returned step undoes both when the cell ends, so a later cell never imports from that directory
+    # ahead of the session environment; the file's own sys.path edits stay.
+    if source_file is None:
+        return lambda: None
+    missing = object()
+    previous_file = USER_NS.get("__file__", missing)
+    directory = os.path.dirname(source_file)
+    previous_index = sys.path.index(directory) if directory in sys.path else None
+    with contextlib.suppress(ValueError):
+        sys.path.remove(directory)
+    sys.path.insert(0, directory)
+    importlib.invalidate_caches()
+    USER_NS["__file__"] = source_file
+
+    def restore() -> None:
+        with contextlib.suppress(ValueError):
+            sys.path.remove(directory)
+        if previous_index is not None:
+            sys.path.insert(min(previous_index, len(sys.path)), directory)
+        if previous_file is missing:
+            USER_NS.pop("__file__", None)
+        else:
+            USER_NS["__file__"] = previous_file
+        # Last: it calls every sys.meta_path finder, and user code may have installed one that raises.
+        importlib.invalidate_caches()
+
+    return restore
+
+
+def run_cell(
+    cell_id: str, code: str, preludes: Any = None, source_file: str | None = None, cell_token: str | None = None,
+    authority: Any = None,
+) -> None:
     start = time.monotonic()
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -1349,10 +2330,15 @@ def run_cell(cell_id: str, code: str, preludes: Any = None) -> None:
     # cells) ignores it so a late signal cannot kill the stdin-read loop.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     result: dict[str, Any]
+    leave_source_file: Callable[[], None] = lambda: None
+    cell_scope = CURRENT_CELL_TOKEN.set(cell_token)
+    permission_scope = permission_context.set(authority)
     try:
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        KERNEL_TOOL_TOKEN.acquire()
+        with capture_streams(KERNEL_TOOL_STREAMS, (stdout, stderr), cell=True):
             apply_preludes(preludes)
-            body, expression = compile_cell(code)
+            leave_source_file = _enter_source_file(source_file)
+            body, expression = compile_cell(code, source_file or "<cell>")
             LOOP.run_until_complete(run_code(body, False))
             value = LOOP.run_until_complete(run_code(expression, True))
         text("stdout", stdout.getvalue())
@@ -1376,6 +2362,14 @@ def run_cell(cell_id: str, code: str, preludes: Any = None) -> None:
             "durationMs": elapsed(start),
         }
     finally:
+        # Liveness and revocation first: nothing the cell installed (an import finder, a path hook) can skip them.
+        KERNEL_TOOL_TOKEN.release()
+        CURRENT_CELL_TOKEN.reset(cell_scope)
+        permission_context.reset(permission_scope)
+        try:
+            leave_source_file()
+        except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — user code can break the restore; it must not wedge the kernel.
+            text("stderr", f"[senpi] %load could not fully restore the import path: {exc}\n")
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         memory = KERNEL_MEMORY.after_cell()
@@ -1384,6 +2378,9 @@ def run_cell(cell_id: str, code: str, preludes: Any = None) -> None:
         text("stderr", f"[senpi] kernel memory measurement failed: {exc}\n")
     if memory is not None:
         result["memory"] = memory
+    names = _user_global_names()
+    result["globalCount"] = len(names)
+    result["globalNames"] = names[:_REPORTED_GLOBAL_NAMES]
     emit(result)
 
 
@@ -1391,8 +2388,20 @@ def elapsed(start: float) -> int:
     return max(0, int((time.monotonic() - start) * 1000))
 
 
-def handle(message: dict[str, Any]) -> bool:
-    global CONNECTION
+def _install_kill_guard(port: int, token: str) -> None:
+    # The host exports the protected pids only while the guard is on (`terminal.killGuard`); absent means off.
+    protected = os.environ.get("SENPI_KILL_GUARD_PROTECTED")
+    if protected is None:
+        return
+    # Loaded only when the guard is on, so a kernel without it starts exactly as before.
+    _kill_guard_path = Path(__file__).with_name("kill_guard.py")
+    namespace: dict[str, Any] = {"__builtins__": __builtins__, "__file__": str(_kill_guard_path)}
+    exec(compile(_kill_guard_path.read_bytes(), str(_kill_guard_path), "exec"), namespace)
+    namespace["install"](port, [int(pid) for pid in protected.split(",") if pid.isdigit()], token)
+
+
+def _handle_message(message: dict[str, Any]) -> bool:
+    global CONNECTION, permission_context
     message_type = message.get("type")
     if message_type == "init":
         connection = message.get("connection")
@@ -1400,26 +2409,76 @@ def handle(message: dict[str, Any]) -> bool:
             emit({"type": "init-failed", "error": {"message": "missing bridge connection"}})
             return True
         CONNECTION = connection
+        generation = message.get("kernelGeneration")
+        if isinstance(generation, int) and not isinstance(generation, bool):
+            KERNEL_TOOL_REGISTRY.generation = generation
         KERNEL_MEMORY.configure(message.get("memory"))
+        if KERNEL_MEMORY.thresholds is not None:
+            KERNEL_MEMORY._footprint()
+        if message.get("permission") is not None:
+            permission_context = initialize_permissions(message["permission"], connection["port"], connection["token"])
+        _install_kill_guard(connection["port"], connection["token"])
         emit({"type": "ready"})
         return True
     if message_type == "run":
-        run_cell(str(message.get("cellId", "")), str(message.get("code", "")), message.get("preludes"))
+        env_root = message.get("envRoot")
+        if isinstance(env_root, str):
+            _activate_env_root(env_root)
+        source_file = message.get("sourceFile")
+        token = message.get("bridgeCellToken")
+        run_cell(
+            str(message.get("cellId", "")),
+            str(message.get("code", "")),
+            message.get("preludes"),
+            source_file if isinstance(source_file, str) and source_file else None,
+            token if isinstance(token, str) else None,
+            message.get("authority"),
+        )
         return True
     if message_type == "close":
+        KERNEL_TOOL_RUNNER.close()
         emit({"type": "closed"})
         return False
     return True
 
 
-def _terminate_process_group() -> None:
+_ACTIVE_ENV_ROOT: list[str] = []
+
+
+def _activate_env_root(root: str) -> None:
+    # One environment revision is on the import path at a time: a newer revision already holds every
+    # package of the previous one, so it replaces that entry instead of stacking another.
+    # An empty root means the session's current mode has nothing installed: the previous revision leaves too.
+    wanted = [root] if root else []
+    if _ACTIVE_ENV_ROOT == wanted:
+        return
+    for previous in _ACTIVE_ENV_ROOT:
+        with contextlib.suppress(ValueError):
+            sys.path.remove(previous)
+    _ACTIVE_ENV_ROOT[:] = wanted
+    if root:
+        sys.path.insert(0, root)
+    importlib.invalidate_caches()
+
+
+PARENT_WATCH_MARKER = "[senpi] parent watch:"
+
+
+def _terminate_process_group(reason: str) -> None:
     # The kernel is spawned into its own session (setsid), so its pid is its process
     # group id and a cell's subprocesses inherit that group. Killing the group takes
     # those children down with the kernel instead of orphaning them to init.
+    # The reason goes to the real stderr first: a host that is still alive names it in its restart notice.
     if os.name != "posix":
         return
+    stream = sys.__stderr__
+    if stream is not None:
+        with contextlib.suppress(OSError, ValueError):
+            stream.write(f"{PARENT_WATCH_MARKER} {reason}; stopping the kernel\n")
+            stream.flush()
     with contextlib.suppress(OSError):
-        os.killpg(os.getpgrp(), signal.SIGKILL)
+        if _SIGNAL_GROUP is not None:
+            _SIGNAL_GROUP(os.getpgrp(), signal.SIGKILL)
 
 
 def _watch_parent(initial_ppid: int) -> None:
@@ -1428,8 +2487,9 @@ def _watch_parent(initial_ppid: int) -> None:
     # daemon thread notices the reparenting instead and takes the whole group down.
     while True:
         time.sleep(1.0)
-        if os.getppid() != initial_ppid:
-            _terminate_process_group()
+        current_ppid = os.getppid()
+        if current_ppid != initial_ppid:
+            _terminate_process_group(f"its parent process changed from {initial_ppid} to {current_ppid}")
             return
 
 
@@ -1442,9 +2502,9 @@ def _watch_named_parent(parent_pid: int) -> None:
     while True:
         time.sleep(0.5)
         try:
-            os.kill(parent_pid, 0)
+            _SIGNAL_PROCESS(parent_pid, 0)
         except ProcessLookupError:
-            _terminate_process_group()
+            _terminate_process_group(f"its host process {parent_pid} is gone")
             return
 
 
@@ -1462,21 +2522,61 @@ def _start_parent_watch() -> None:
         ).start()
 
 
-def main() -> None:
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    _start_parent_watch()
-    host_closed = False
+def _read_control(commands: queue.SimpleQueue[tuple[str, Any]]) -> None:
+    # Kernel-tool frames are served here, so a callback can be admitted while the main thread is inside a cell.
     for raw in sys.stdin:
         try:
-            if not handle(json.loads(raw)):
+            message = json.loads(raw)
+        except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — malformed input is reported by the main loop, in order.
+            commands.put(("malformed", exc))
+            continue
+        if isinstance(message, dict) and KERNEL_TOOL_RUNNER.handle(message):
+            continue
+        commands.put(("message", message))
+    commands.put(("eof", None))
+
+
+# CPython collects a child whose Popen handle was dropped only when a later Popen starts, so a kernel that goes idle
+# keeps it as a zombie that pid-liveness checks still read as alive (senpi#7246). subprocess._cleanup waits only on
+# those dropped handles: a handle a cell still holds, and a child from os.fork, os.spawn* or pty.fork, keeps its exit
+# status for its owner. The main thread runs it between messages, never while a cell is executing.
+_DISCARDED_CHILD_REAP_SECONDS = 1.0
+
+
+def _reap_discarded_children() -> None:
+    subprocess._cleanup()
+
+
+def main() -> None:
+    emit_status("kernel-startup", force=True, stage="host-init")
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    _start_parent_watch()
+    sys.stdout, sys.stderr = KERNEL_TOOL_STREAMS
+    commands: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
+    threading.Thread(target=_read_control, args=(commands,), name="senpi-control-reader", daemon=True).start()
+    host_closed = False
+    while True:
+        try:
+            kind, payload = commands.get(timeout=_DISCARDED_CHILD_REAP_SECONDS)
+        except queue.Empty:
+            _reap_discarded_children()
+            continue
+        if kind == "eof":
+            break
+        if kind == "malformed":
+            emit({"type": "init-failed", "error": bridge_error(payload)})
+            continue
+        try:
+            if not _handle_message(payload):
                 host_closed = True
                 break
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — process boundary serializes malformed input and interrupts.
             emit({"type": "init-failed", "error": bridge_error(exc)})
+        _reap_discarded_children()
     # Reaching here without a close frame means the host's pipe hit EOF: it is gone,
     # so retire any subprocess the last cell left running before the interpreter exits.
     if not host_closed:
-        _terminate_process_group()
+        _terminate_process_group("its host closed the control pipe")
 
 
 if __name__ == "__main__":

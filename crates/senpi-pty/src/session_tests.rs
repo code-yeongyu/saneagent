@@ -29,6 +29,27 @@ fn pty_session_streams_raw_bytes_and_exit_code() {
 
 #[cfg(unix)]
 #[test]
+fn pty_session_env_remove_unsets_an_inherited_name() {
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&output);
+    let mut session = PtySession::start(
+        PtySessionOptions::new("sh")
+            .arg("-c")
+            .arg("printf '[%s]' \"${HOME-unset}\"")
+            .env_remove("HOME"),
+        move |chunk| seen.lock().unwrap().extend_from_slice(chunk),
+    )
+    .unwrap();
+
+    session.wait().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.lock().unwrap()).as_ref(),
+        "[unset]"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn pty_session_reports_shell_pid_and_process_group_after_exit() {
     let output = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&output);

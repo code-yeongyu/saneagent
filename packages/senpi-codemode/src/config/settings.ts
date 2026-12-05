@@ -4,7 +4,10 @@ import { join } from "node:path";
 import type { Static } from "typebox";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
+import { type CodemodeFeatureSettings, featureSettingsProperties, pickFeatureSettings } from "./feature-settings.ts";
 import { type CodemodeMemorySettings, memorySettingsSchema, validatedMemorySettings } from "./memory-settings.ts";
+import { DEFAULT_MAX_DETACHED_CELLS } from "./settings-constants.ts";
+import { withoutUnknownTopLevelKeys } from "./unknown-settings.ts";
 
 export const codemodeSettingsSchema = Type.Object(
 	{
@@ -15,6 +18,7 @@ export const codemodeSettingsSchema = Type.Object(
 					js: Type.Optional(Type.Boolean()),
 					rb: Type.Optional(Type.Boolean()),
 					jl: Type.Optional(Type.Boolean()),
+					pyInterpreter: Type.Optional(Type.String({ minLength: 1 })),
 				},
 				{ additionalProperties: false },
 			),
@@ -38,13 +42,18 @@ export const codemodeSettingsSchema = Type.Object(
 			Type.Object(
 				{
 					headBytes: Type.Optional(Type.Number({ minimum: 0 })),
+					tailBytes: Type.Optional(Type.Number({ minimum: 0 })),
 					maxColumns: Type.Optional(Type.Number({ minimum: 0 })),
 				},
 				{ additionalProperties: false },
 			),
 		),
+		// A status source that emits on a timer is a `status*` boolean here: the fused-equivalence cases turn every one
+		// off (.agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs enforces it).
 		statusEvents: Type.Optional(Type.Boolean()),
+		statusTicker: Type.Optional(Type.Boolean()),
 		memory: Type.Optional(memorySettingsSchema),
+		...featureSettingsProperties,
 	},
 	{ additionalProperties: false },
 );
@@ -58,15 +67,18 @@ export interface CodemodeTaskTools {
 
 export interface CodemodeOutputSink {
 	readonly headBytes: number;
+	readonly tailBytes: number;
 	readonly maxColumns: number;
 }
 
-export interface CodemodeSettings {
+export interface CodemodeSettings extends CodemodeFeatureSettings {
 	readonly languages: {
 		readonly py: boolean;
 		readonly js: boolean;
 		readonly rb: boolean;
 		readonly jl: boolean;
+		/** Explicit Python interpreter; unset keeps today's PATH detection. */
+		readonly pyInterpreter?: string;
 	};
 	/** Idle time an interactive call blocks the turn before the cell detaches; capped by the foreground window. */
 	readonly cellTimeoutSeconds: number;
@@ -89,6 +101,8 @@ export interface CodemodeSettings {
 	readonly taskTools?: CodemodeTaskTools;
 	readonly outputSink?: CodemodeOutputSink;
 	readonly statusEvents?: boolean;
+	/** The once-per-second refresh of a detached cell's elapsed label in the footer status (default on). */
+	readonly statusTicker?: boolean;
 	readonly memory?: CodemodeMemorySettings;
 }
 
@@ -97,6 +111,7 @@ export type ResolvedCodemodeSettings = CodemodeSettings & {
 	readonly taskTools: CodemodeTaskTools;
 	readonly outputSink: CodemodeOutputSink;
 	readonly statusEvents: boolean;
+	readonly statusTicker: boolean;
 	readonly memory: CodemodeMemorySettings;
 };
 
@@ -118,8 +133,6 @@ export interface LoadedCodemodeSettings {
  */
 export const DEFAULT_HARD_LIMIT_SECONDS = 1800;
 
-export const HARD_LIMIT_ENVIRONMENT_FLAG = "SENPI_CODEMODE_HARD_LIMIT_SECONDS";
-
 /**
  * Bash parity: `terminal/tools/foreground-window.ts` auto-detaches a still-running bash command to a
  * background session at 60s regardless of its `timeout` kill deadline. An eval cell gets the same
@@ -128,19 +141,12 @@ export const HARD_LIMIT_ENVIRONMENT_FLAG = "SENPI_CODEMODE_HARD_LIMIT_SECONDS";
  */
 export const DEFAULT_FOREGROUND_WINDOW_SECONDS = 60;
 
-export const FOREGROUND_WINDOW_ENVIRONMENT_FLAG = "SENPI_CODEMODE_FOREGROUND_SECONDS";
-
 /**
  * One language kernel runs one cell at a time and a killed JavaScript cell that cannot settle
  * cooperatively restarts its worker, so a runaway cell costs far more than a runaway bash command:
  * five minutes of own execution time is the default before the cell is killed.
  */
 export const DEFAULT_RUN_BUDGET_SECONDS = 300;
-
-export const DEFAULT_MAX_DETACHED_CELLS = 15;
-
-export const RUN_BUDGET_ENVIRONMENT_FLAG = "SENPI_CODEMODE_RUN_BUDGET_SECONDS";
-export const MAX_DETACHED_CELLS_ENVIRONMENT_FLAG = "SENPI_CODEMODE_MAX_DETACHED_CELLS";
 
 // OMP settings-schema.ts:3211-3299 has language/path settings only; eval.ts:427
 // defaults timeout to 30s, and codemode pins concurrency-bridge.ts:30 width to 4.
@@ -163,20 +169,13 @@ export const defaultCodemodeSettings: ResolvedCodemodeSettings = {
 	},
 	outputSink: {
 		headBytes: 20_480,
+		tailBytes: 16_384,
 		maxColumns: 768,
 	},
 	statusEvents: true,
+	statusTicker: true,
 	memory: validatedMemorySettings(undefined).settings,
 };
-
-const languageEnvironmentFlags = {
-	py: "SENPI_CODEMODE_PY",
-	js: "SENPI_CODEMODE_JS",
-	rb: "SENPI_CODEMODE_RB",
-	jl: "SENPI_CODEMODE_JL",
-} as const;
-
-export type Environment = Readonly<Record<string, string | undefined>>;
 
 export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions = {}): Promise<LoadedCodemodeSettings> {
 	const cwd = options.cwd ?? process.cwd();
@@ -193,48 +192,6 @@ export async function loadCodemodeSettings(options: LoadCodemodeSettingsOptions 
 	return { settings: defaultCodemodeSettings, source: null, warnings: [] };
 }
 
-export function resolveEnabledLanguages(
-	settings: CodemodeSettings,
-	env: Environment = process.env,
-): CodemodeSettings["languages"] {
-	return {
-		py: resolveLanguage(settings.languages.py, env[languageEnvironmentFlags.py]),
-		js: resolveLanguage(settings.languages.js, env[languageEnvironmentFlags.js]),
-		rb: resolveLanguage(settings.languages.rb, env[languageEnvironmentFlags.rb]),
-		jl: resolveLanguage(settings.languages.jl, env[languageEnvironmentFlags.jl]),
-	};
-}
-
-/** Environment override wins over the settings file; a non-positive or malformed value is ignored. */
-export function resolveHardLimitSeconds(settings: CodemodeSettings, env: Environment = process.env): number {
-	return positiveSecondsOverride(env[HARD_LIMIT_ENVIRONMENT_FLAG]) ?? settings.hardLimitSeconds;
-}
-
-/** Environment override wins over the settings file; a non-positive or malformed value is ignored. */
-export function resolveForegroundWindowSeconds(settings: CodemodeSettings, env: Environment = process.env): number {
-	return positiveSecondsOverride(env[FOREGROUND_WINDOW_ENVIRONMENT_FLAG]) ?? settings.foregroundWindowSeconds;
-}
-
-/** Environment override wins over the settings file; a non-positive or malformed value is ignored. */
-export function resolveRunBudgetSeconds(settings: CodemodeSettings, env: Environment = process.env): number {
-	return positiveSecondsOverride(env[RUN_BUDGET_ENVIRONMENT_FLAG]) ?? settings.runBudgetSeconds;
-}
-
-/** Uses the same positive-integer environment parsing as the run budget. */
-export function resolveMaxDetachedCells(settings: CodemodeSettings, env: Environment = process.env): number {
-	return (
-		positiveSecondsOverride(env[MAX_DETACHED_CELLS_ENVIRONMENT_FLAG]) ??
-		settings.maxDetachedCells ??
-		DEFAULT_MAX_DETACHED_CELLS
-	);
-}
-
-function positiveSecondsOverride(value: string | undefined): number | undefined {
-	if (value === undefined) return undefined;
-	const parsed = Number.parseInt(value, 10);
-	return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
-}
-
 async function loadSettingsFile(path: string): Promise<LoadedCodemodeSettings> {
 	const raw = await readFile(path, "utf8");
 	let parsed: unknown;
@@ -249,15 +206,21 @@ async function loadSettingsFile(path: string): Promise<LoadedCodemodeSettings> {
 		};
 	}
 
-	if (!Check(codemodeSettingsSchema, parsed)) {
+	const known = withoutUnknownTopLevelKeys(parsed, new Set(Object.keys(codemodeSettingsSchema.properties)), path);
+	const candidate = known.value;
+	if (!Check(codemodeSettingsSchema, candidate)) {
 		return {
 			settings: defaultCodemodeSettings,
 			source: path,
-			warnings: [`Invalid codemode settings in ${path}. Falling back to codemode defaults.`],
+			warnings: [...known.warnings, `Invalid codemode settings in ${path}. Falling back to codemode defaults.`],
 		};
 	}
 
-	return { settings: mergeSettings(parsed), source: path, warnings: validatedMemorySettings(parsed.memory).warnings };
+	return {
+		settings: mergeSettings(candidate),
+		source: path,
+		warnings: [...known.warnings, ...validatedMemorySettings(candidate.memory).warnings],
+	};
 }
 
 function mergeSettings(input: CodemodeSettingsInput): ResolvedCodemodeSettings {
@@ -267,6 +230,7 @@ function mergeSettings(input: CodemodeSettingsInput): ResolvedCodemodeSettings {
 			js: input.languages?.js ?? defaultCodemodeSettings.languages.js,
 			rb: input.languages?.rb ?? defaultCodemodeSettings.languages.rb,
 			jl: input.languages?.jl ?? defaultCodemodeSettings.languages.jl,
+			...(input.languages?.pyInterpreter === undefined ? {} : { pyInterpreter: input.languages.pyInterpreter }),
 		},
 		cellTimeoutSeconds: input.cellTimeoutSeconds ?? defaultCodemodeSettings.cellTimeoutSeconds,
 		foregroundWindowSeconds: input.foregroundWindowSeconds ?? defaultCodemodeSettings.foregroundWindowSeconds,
@@ -280,25 +244,14 @@ function mergeSettings(input: CodemodeSettingsInput): ResolvedCodemodeSettings {
 		},
 		outputSink: {
 			headBytes: input.outputSink?.headBytes ?? defaultCodemodeSettings.outputSink.headBytes,
+			tailBytes: input.outputSink?.tailBytes ?? defaultCodemodeSettings.outputSink.tailBytes,
 			maxColumns: input.outputSink?.maxColumns ?? defaultCodemodeSettings.outputSink.maxColumns,
 		},
 		statusEvents: input.statusEvents ?? defaultCodemodeSettings.statusEvents,
+		statusTicker: input.statusTicker ?? defaultCodemodeSettings.statusTicker,
 		memory: validatedMemorySettings(input.memory).settings,
+		...pickFeatureSettings(input),
 	};
-}
-
-function resolveLanguage(fileSetting: boolean, environmentValue: string | undefined): boolean {
-	if (environmentValue === undefined) return fileSetting;
-	switch (environmentValue.trim().toLowerCase()) {
-		case "0":
-		case "false":
-			return false;
-		case "1":
-		case "true":
-			return true;
-		default:
-			return fileSetting;
-	}
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -309,3 +262,19 @@ async function fileExists(path: string): Promise<boolean> {
 		return false;
 	}
 }
+
+export {
+	DEFAULT_MAX_DETACHED_CELLS,
+	type Environment,
+	FOREGROUND_WINDOW_ENVIRONMENT_FLAG,
+	HARD_LIMIT_ENVIRONMENT_FLAG,
+	MAX_DETACHED_CELLS_ENVIRONMENT_FLAG,
+	RUN_BUDGET_ENVIRONMENT_FLAG,
+} from "./settings-constants.ts";
+export {
+	resolveEnabledLanguages,
+	resolveForegroundWindowSeconds,
+	resolveHardLimitSeconds,
+	resolveMaxDetachedCells,
+	resolveRunBudgetSeconds,
+} from "./settings-overrides.ts";

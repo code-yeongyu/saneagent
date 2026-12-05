@@ -1,94 +1,227 @@
 {
 	"name": "@code-yeongyu/senpi",
-	"version": "2026.10.1-2",
+	"version": "2026.12.5",
 	"description": "Coding agent CLI with read, bash, edit, write tools and session management",
 	"type": "module",
 	"piConfig": {
 		"configDir": ".senpi",
 		"name": "senpi"
 	},
+	"senpiCapabilities": {
+		"configReferenceObjects": 1
+	},
 	"bin": {
 		"pi": "dist/bundle/cli.js",
 		"senpi": "dist/bundle/cli.js"
 	},
-	"main": "./dist/index.js",
+	"main": "./dist/bundle/index.js",
 	"types": "./dist/index.d.ts",
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
+			"import": "./dist/bundle/index.js"
 		},
 		"./bun-runtime": {
 			"types": "./dist/bun/runtime-modules.d.ts",
-			"import": "./dist/bun/runtime-modules.js"
+			"import": "./dist/bundle/bun-runtime.js"
 		},
 		"./rpc-entry": {
-			"import": "./dist/rpc-entry.js"
+			"types": "./dist/rpc-entry.d.ts",
+			"import": "./dist/bundle/rpc-entry.js"
 		},
 		"./client": {
 			"types": "./dist/client/index.d.ts",
-			"import": "./dist/client/index.js"
+			"import": "./dist/bundle/client.js"
+		},
+		"./pending-input": {
+			"types": "./dist/core/pending-input-public.d.ts",
+			"import": "./dist/bundle/pending-input.js"
+		},
+		"./session-worker-data": {
+			"types": "./dist/modes/rpc/session-worker-data.d.ts",
+			"import": "./dist/bundle/session-worker-data.js"
+		},
+		"./private-fds": {
+			"types": "./dist/private-fds.d.ts",
+			"import": "./dist/bundle/private-fds.js"
+		},
+		"./program-resume-startup": {
+			"types": "./dist/program-resume-startup.d.ts",
+			"import": "./dist/bundle/program-resume-startup.js"
+		},
+		"./mcp-env-grants": {
+			"types": "./dist/core/extensions/builtin/mcp/env-grants-store.d.ts",
+			"import": "./dist/bundle/mcp-env-grants.js"
+		},
+		"./prompt-presets": {
+			"types": "./dist/core/extensions/builtin/prompt-preset/public.d.ts",
+			"import": "./dist/bundle/prompt-presets.js"
+		},
+		"./engine-trust": {
+			"types": "./dist/engine-trust/index.d.ts",
+			"import": "./dist/bundle/engine-trust.js"
+		},
+		"./subscription-egress": {
+			"types": "./dist/subscription-egress/index.d.ts",
+			"import": "./dist/bundle/subscription-egress.js"
+		},
+		"./presenter-authority": {
+			"types": "./dist/presenter-authority-slot.d.ts",
+			"import": "./dist/bundle/presenter-authority.js"
+		},
+		"./engine": {
+			"types": "./dist/engine/index.d.ts",
+			"import": "./dist/bundle/engine.js"
+		},
+		"./tools-core": {
+			"types": "./dist/tools-core.d.ts",
+			"import": "./dist/bundle/tools-core.js"
+		},
+		"./cli": {
+			"types": "./dist/cli.d.ts",
+			"import": "./dist/bundle/cli.js"
+		},
+		"./valid-cwd": {
+			"types": "./dist/valid-cwd.d.ts",
+			"import": "./dist/bundle/valid-cwd.js"
+		},
+		"./private-fd-startup-release": {
+			"types": "./dist/private-fd-startup-release.d.ts",
+			"import": "./dist/bundle/private-fd-startup-release.js"
+		},
+		"./session-worker": {
+			"types": "./dist/modes/rpc/session-worker.d.ts",
+			"import": "./dist/bundle/session-worker.js"
+		},
+		"./kill-guard-command": {
+			"types": "./dist/cli/kill-guard-command.d.ts",
+			"import": "./dist/bundle/kill-guard-command.js"
+		},
+		"./kill-guard": {
+			"types": "./dist/core/kill-guard/index.d.ts",
+			"import": "./dist/bundle/kill-guard.js"
+		},
+		"./path-identity-worker": {
+			"types": "./dist/core/extensions/builtin/permission-system/path-identity-worker.d.ts",
+			"import": "./dist/bundle/path-identity-worker.js"
+		},
+		"./host-probe": {
+			"types": "./dist/modes/rpc/host-probe.d.ts",
+			"import": "./dist/bundle/host-probe.js"
+		},
+		"./supervisor-route": {
+			"types": "./dist/modes/rpc/supervisor-route.d.ts",
+			"import": "./dist/bundle/supervisor-route.js"
+		},
+		"./config": {
+			"types": "./dist/config.d.ts",
+			"import": "./dist/bundle/config.js"
+		},
+		"./model-coverage": {
+			"types": "./dist/model-coverage.d.ts",
+			"import": "./dist/bundle/model-coverage.js"
+		},
+		"./mcp": {
+			"types": "./dist/contracts/mcp.d.ts",
+			"import": "./dist/bundle/mcp.js"
+		},
+		"./extension-host": {
+			"types": "./dist/contracts/extension-host.d.ts",
+			"import": "./dist/bundle/extension-host.js"
+		},
+		"./redaction": {
+			"types": "./dist/contracts/redaction.d.ts",
+			"import": "./dist/bundle/redaction.js"
+		},
+		"./rpc-protocol": {
+			"types": "./dist/contracts/rpc-protocol.d.ts",
+			"import": "./dist/bundle/rpc-protocol.js"
+		},
+		"./hook-state": {
+			"types": "./dist/contracts/hook-state.d.ts",
+			"import": "./dist/bundle/hook-state.js"
+		},
+		"./model-config": {
+			"types": "./dist/contracts/model-config.d.ts",
+			"import": "./dist/bundle/model-config.js"
+		},
+		"./credential-accounts": {
+			"types": "./dist/contracts/credential-accounts.d.ts",
+			"import": "./dist/bundle/credential-accounts.js"
+		},
+		"./cli-routing": {
+			"types": "./dist/contracts/cli-routing.d.ts",
+			"import": "./dist/bundle/cli-routing.js"
+		},
+		"./host-launch": {
+			"types": "./dist/contracts/host-launch.d.ts",
+			"import": "./dist/bundle/host-launch.js"
+		},
+		"./host-shutdown-reason": {
+			"types": "./dist/contracts/host-shutdown-reason.d.ts",
+			"import": "./dist/bundle/host-shutdown-reason.js"
+		},
+		"./runtime-manifest.json": {
+			"default": "./dist/bundle/runtime-manifest.json"
 		}
 	},
 	"files": [
-		"dist",
+		"dist/bundle",
+		"dist/**/*.d.ts",
 		"!dist/**/*.map",
 		"!dist/experimental",
 		"!dist/cli/experimental",
+		"dist/modes/interactive/theme/*.json",
+		"dist/modes/interactive/assets/*.png",
+		"dist/core/export-html/template.html",
+		"dist/core/export-html/template.css",
+		"dist/core/export-html/template.js",
+		"dist/core/export-html/vendor",
+		"dist/core/extensions/builtin/imagegen/skill/SKILL.md",
 		"docs",
+		"!docs/images",
 		"examples",
+		"native/socket-secret",
+		"native/prebuilds/*/senpi_grep.*.node",
 		"containerization.md",
 		"CHANGELOG.md"
 	],
 	"scripts": {
+		"check:provider-defaults": "vitest run test/model-resolver.test.ts -t \"default model selection\"",
 		"clean": "shx rm -rf dist",
 		"build": "tsgo -p tsconfig.build.json && npm run copy-assets && shx chmod +x dist/cli.js dist/rpc-entry.js && shx cp dist/cli.js dist/senpi && shx chmod +x dist/senpi && npm run build:bundle",
 		"build:bundle": "node ../../scripts/build-coding-agent-bundle.mjs",
 		"build:unbundled": "tsgo -p tsconfig.build.json && shx chmod +x dist/cli.js dist/rpc-entry.js && npm run copy-assets",
-		"build:binary": "npm --prefix ../tui run build && npm --prefix ../telemetry run build && npm --prefix ../ai run build && npm --prefix ../agent run build && npm --prefix ../protocol run build && npm --prefix ../client run build && npm --prefix ../pty run build && npm run build && node ../../scripts/prepare-bun-compile-assets.mjs && bun build --compile --splitting --compile-autoload-package-json --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --keep-names ./dist/bun/cli.js ./src/modes/rpc/session-worker.ts ./src/utils/image-resize-worker.ts --outfile dist/pi && npm run copy-binary-assets",
+		"build:binary": "npm --prefix ../tui run build && npm --prefix ../telemetry run build && npm --prefix ../ai run build && npm --prefix ../agent run build && npm --prefix ../protocol run build && npm --prefix ../client run build && npm --prefix ../pty run build && npm --prefix ../machine-ops run build && npm run build && node ../../scripts/prepare-bun-compile-assets.mjs && bun build --compile --splitting --compile-autoload-package-json --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --keep-names --external canvas ./dist/bun/cli.js ./src/modes/rpc/session-worker.ts ./src/modes/rpc/loopless-worker.ts ./src/utils/image-resize-worker.ts ./src/core/extensions/builtin/permission-system/path-identity-worker.ts ./src/core/kill-guard/index.ts --outfile dist/pi && npm run copy-binary-assets",
 		"copy-assets": "shx mkdir -p dist/modes/interactive/theme && shx cp src/modes/interactive/theme/*.json dist/modes/interactive/theme/ && shx mkdir -p dist/modes/interactive/assets && shx cp src/modes/interactive/assets/*.png dist/modes/interactive/assets/ && shx mkdir -p dist/core/export-html/vendor && shx cp src/core/export-html/template.html src/core/export-html/template.css src/core/export-html/template.js dist/core/export-html/ && shx cp src/core/export-html/vendor/*.js dist/core/export-html/vendor/ && shx mkdir -p dist/core/extensions/builtin/imagegen/skill && shx cp src/core/extensions/builtin/imagegen/skill/SKILL.md dist/core/extensions/builtin/imagegen/skill/",
-		"copy-binary-assets": "shx cp package.json dist/ && shx cp README.md dist/ && shx cp CHANGELOG.md dist/ && shx mkdir -p dist/theme && shx cp src/modes/interactive/theme/*.json dist/theme/ && shx mkdir -p dist/assets && shx cp src/modes/interactive/assets/*.png dist/assets/ && shx mkdir -p dist/export-html/vendor && shx cp src/core/export-html/template.html src/core/export-html/template.css src/core/export-html/template.js dist/export-html/ && shx cp -r docs dist/ && shx cp -r examples dist/ && node ../../scripts/copy-codemode-sidecar.mjs dist && shx cp ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm dist/ && shx mkdir -p dist/native/darwin dist/native/win32 && shx cp -r ../../packages/tui/native/darwin/prebuilds dist/native/darwin/ && shx cp -r ../../packages/tui/native/win32/prebuilds dist/native/win32/ && shx mkdir -p dist/core/extensions/builtin/imagegen/skill && shx cp src/core/extensions/builtin/imagegen/skill/SKILL.md dist/core/extensions/builtin/imagegen/skill/ && node ../../scripts/copy-pty-native.mjs",
-		"test": "vitest --run",
+		"copy-binary-assets": "shx mkdir -p dist && shx rm -f dist/package.json && shx cp README.md dist/ && shx cp CHANGELOG.md dist/ && shx mkdir -p dist/theme && shx cp src/modes/interactive/theme/*.json dist/theme/ && shx mkdir -p dist/assets && shx cp src/modes/interactive/assets/*.png dist/assets/ && shx mkdir -p dist/export-html/vendor && shx cp src/core/export-html/template.html src/core/export-html/template.css src/core/export-html/template.js dist/export-html/ && shx cp -r docs dist/ && shx cp -r examples dist/ && node ../../scripts/copy-codemode-sidecar.mjs dist && shx cp package.json dist/ && shx cp ../../node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm dist/ && shx mkdir -p dist/native/darwin dist/native/win32 && shx cp -r ../../packages/tui/native/darwin/prebuilds dist/native/darwin/ && shx cp -r ../../packages/tui/native/win32/prebuilds dist/native/win32/ && shx mkdir -p dist/core/extensions/builtin/imagegen/skill && shx cp src/core/extensions/builtin/imagegen/skill/SKILL.md dist/core/extensions/builtin/imagegen/skill/ && node ../../scripts/copy-pty-native.mjs",
+		"test": "node ../../scripts/run-tests.mjs vitest --run",
 		"prepublishOnly": "npm run clean && npm run build",
-		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput",
-		"qa:app-server": "node scripts/qa-app-server/run-all.mjs"
+		"dev": "tsc -p tsconfig.build.json --watch --preserveWatchOutput"
 	},
 	"dependencies": {
+		"@anthropic-ai/claude-agent-sdk": "0.3.321",
+		"@anthropic-ai/sdk": "0.127.0",
+		"@code-yeongyu/senpi-codemode": "^2026.12.5",
+		"@code-yeongyu/senpi-machine-ops": "^2026.12.5",
 		"@earendil-works/chord": "0.99.1",
-		"@earendil-works/pi-agent-core": "^2026.10.1-2",
-		"@earendil-works/pi-ai": "^2026.10.1-2",
-		"@earendil-works/pi-client": "^2026.10.1-2",
-		"@earendil-works/pi-protocol": "^2026.10.1-2",
-		"@earendil-works/pi-tui": "^2026.10.1-2",
+		"@earendil-works/pi-agent-core": "^2026.12.5",
+		"@earendil-works/pi-ai": "^2026.12.5",
+		"@earendil-works/pi-client": "^2026.12.5",
+		"@earendil-works/pi-protocol": "^2026.12.5",
+		"@earendil-works/pi-pty": "^2026.12.5",
+		"@earendil-works/pi-realm-registry": "^2026.12.5",
+		"@earendil-works/pi-tui": "^2026.12.5",
+		"@modelcontextprotocol/sdk": "1.32.1",
 		"@silvia-odwyer/photon-node": "0.3.4",
-		"chalk": "6.0.0",
-		"cross-spawn": "7.0.6",
-		"diff": "9.0.0",
-		"es-module-lexer": "3.0.2",
-		"grok-mermaid": "0.2.3",
-		"highlight.js": "11.12.0",
-		"hosted-git-info": "10.1.1",
+		"ajv": "8.20.0",
 		"ignore": "7.0.9",
 		"jiti": "2.7.0",
-		"minimatch": "10.2.6",
 		"proper-lockfile": "4.1.2",
-		"semver": "7.8.5",
-		"typebox": "1.3.34",
-		"undici": "8.10.2",
-		"yaml": "2.9.1",
-		"@anthropic-ai/claude-agent-sdk": "0.3.285",
-		"@anthropic-ai/sdk": "0.127.0",
-		"@code-yeongyu/senpi-codemode": "^2026.10.1-2",
-		"@earendil-works/pi-pty": "^2026.10.1-2",
-		"@modelcontextprotocol/sdk": "1.30.0",
-		"@mozilla/readability": "0.6.0",
-		"linkedom": "0.18.13",
-		"marked": "18.0.13",
-		"picomatch": "4.0.7",
 		"signal-exit": "3.0.7",
-		"turndown": "7.2.4",
-		"ws": "8.21.3",
-		"zod": "4.6.5"
+		"typebox": "1.3.34",
+		"undici": "8.12.4",
+		"zod": "4.6.7"
 	},
 	"overrides": {
 		"protobufjs": "7.6.5",
@@ -96,20 +229,35 @@
 		"gaxios": {
 			"rimraf": "6.1.3"
 		},
-		"@hono/node-server": "2.1.1"
+		"@hono/node-server": "2.1.8"
 	},
 	"devDependencies": {
+		"@mozilla/readability": "0.6.0",
 		"@types/cross-spawn": "6.0.6",
 		"@types/hosted-git-info": "3.0.5",
 		"@types/node": "26.6.2",
+		"@types/picomatch": "4.0.3",
 		"@types/proper-lockfile": "4.1.4",
 		"@types/semver": "7.8.0",
+		"@types/turndown": "5.0.6",
+		"chalk": "6.0.0",
+		"cross-spawn": "7.0.6",
+		"diff": "9.0.0",
+		"es-module-lexer": "3.0.2",
+		"grok-mermaid": "0.2.3",
+		"highlight.js": "11.12.0",
+		"hosted-git-info": "10.1.1",
+		"linkedom": "0.18.13",
+		"marked": "18.0.13",
+		"minimatch": "11.0.5",
+		"picomatch": "4.0.7",
+		"re2js": "2.8.8",
+		"semver": "7.8.5",
 		"shx": "0.4.0",
+		"turndown": "7.2.4",
 		"typescript": "7.0.2",
 		"vitest": "5.0.1",
-		"@types/picomatch": "4.0.3",
-		"@types/turndown": "5.0.6",
-		"@types/ws": "8.18.1"
+		"yaml": "2.9.1"
 	},
 	"keywords": [
 		"coding-agent",

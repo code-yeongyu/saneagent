@@ -55,6 +55,14 @@ export class FakeKernel implements EvalKernel {
 		deferred.result.resolve(next);
 	}
 
+	/** Rejects the deferred run, as a kernel whose run itself throws (not a cell error result). */
+	failDeferredRun(error: Error): void {
+		const deferred = this.deferredRun;
+		if (!deferred) throw new Error("fake kernel has no deferred run");
+		this.deferredRun = undefined;
+		deferred.result.reject(error);
+	}
+
 	emit(message: KernelToHostMessage): void {
 		this.onMessage?.(message);
 	}
@@ -265,6 +273,8 @@ export function fakeExtensionContext(): ExtensionToolContext {
 	return {
 		tools: [],
 		executeTool: () => Promise.reject(new Error("fakeExtensionContext has no nested tool executor")),
+		reportToolResult: () => Promise.reject(new Error("fakeExtensionContext runs no tool_result handlers")),
+		issuedByModel: true,
 		ui: Object.create(null),
 		mode: "print",
 		hasUI: false,

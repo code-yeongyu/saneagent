@@ -8,7 +8,8 @@ import { ASYNC_QUESTIONS, type AskUserDelivery, createAskUserDelivery } from "./
 const deliveries: AskUserDelivery[] = [];
 afterEach(() => {
 	for (const delivery of deliveries.splice(0)) {
-		for (const entry of getPendingQuestions(delivery.harness.session.sessionManager.getSessionId())) entry.cancel();
+		for (const entry of getPendingQuestions(delivery.harness.session.sessionManager.getSessionId()))
+			entry.cancel("session_closed");
 		delivery.harness.cleanup();
 	}
 	vi.useRealTimers();
@@ -69,9 +70,9 @@ describe("ask-user reload", () => {
 		expect(entry.pending.deadlineAtMs).toBe(deadline);
 		expect(delivery.deliveries).toEqual([]);
 		expect(
-			context.sessionManager
-				.getBranch()
-				.filter((item) => item.type === "custom" && item.customType === "ask-user:question"),
+			(await context.sessionManager.getBranch()).filter(
+				(item) => item.type === "custom" && item.customType === "ask-user:question",
+			),
 		).toHaveLength(1);
 		await vi.advanceTimersByTimeAsync(deadline - Date.now());
 		await expect(entry.completion).resolves.toMatchObject({

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { basename, extname } from "node:path";
-import type { ExtensionAPI, ToolInfo } from "../../types.ts";
+import { contentDigest } from "../../../../utils/content-digest.ts";
+import { extensionLoadKey } from "../../extension-load-key.ts";
+import type { ExtensionAPI, ExtensionContext, ToolInfo } from "../../types.ts";
 import {
 	type Bm25Result,
 	type Bm25SearchOptions,
@@ -10,7 +11,9 @@ import {
 	tokenizeToolText,
 } from "./engine/bm25.ts";
 import type { ToolSearchDocument, ToolSearchSource } from "./engine/document.ts";
-import { deriveExtensionRegistrationId, rehydrate } from "./engine/marker.ts";
+import { activationMarkers } from "./activation-history.ts";
+import { parseActivationMarkers, type ParsedActivationMarker, restoreActivationMarkers } from "./engine/marker.ts";
+import { extensionDocuments } from "./extension-document.ts";
 import { TOOL_SEARCH_TOOL_NAME } from "./tool.ts";
 
 export interface ToolSearchFeederHooks {
@@ -23,6 +26,9 @@ export interface ToolSearchRuntime {
 	getActiveTools(): string[];
 	setActiveTools(names: readonly string[]): void;
 }
+
+type SessionHistory = Pick<ExtensionContext["sessionManager"], "getEntries"> &
+	Partial<Pick<ExtensionContext["sessionManager"], "reduceHistory">>;
 
 type RuntimeApi = Pick<ExtensionAPI, "getActiveTools" | "getAllTools" | "setActiveTools">;
 
@@ -47,6 +53,7 @@ export class ToolSearchService {
 	#historyScannedGeneration = -1;
 	#registerToolSearch: (() => void) | undefined;
 	#removedToolHints: () => Readonly<Record<string, string>> = () => ({});
+	#disposed: { sessionId: string; reason: string } | undefined;
 
 	constructor(runtime: ToolSearchRuntime) {
 		this.#runtime = runtime;
@@ -58,13 +65,33 @@ export class ToolSearchService {
 
 	#nativeInjectionFailure: string | null = null;
 
+	get isDisposed(): boolean {
+		return this.#disposed !== undefined;
+	}
+
+	/** Retire this service with its session or extension generation; every later use throws. */
+	dispose(sessionId: string, reason: string): void {
+		this.#disposed ??= { sessionId, reason };
+		sessionServices.delete(this);
+	}
+
+	#assertLive(): void {
+		if (this.#disposed === undefined) return;
+		const { sessionId, reason } = this.#disposed;
+		throw new Error(
+			`The tool-search service of session ${sessionId} is disposed (${reason}). Resolve the live session's own tool-search service instead of a retained one.`,
+		);
+	}
+
 	/** Record that a native-injected request was rejected; the session consumes it once. */
 	noteNativeInjectionFailure(reason: string): void {
+		this.#assertLive();
 		this.#nativeInjectionFailure = reason;
 	}
 
 	/** Consume the pending native-injection failure, if any (one-shot). */
 	takeNativeInjectionFailure(): string | null {
+		this.#assertLive();
 		const reason = this.#nativeInjectionFailure;
 		this.#nativeInjectionFailure = null;
 		return reason;
@@ -90,6 +117,7 @@ export class ToolSearchService {
 
 	/** Hints for every hidden tool the query names, in query order. */
 	hiddenToolHints(query: string): HiddenToolHint[] {
+		this.#assertLive();
 		const hints = this.#removedToolHints();
 		const byNormalizedName = new Map(
 			Object.entries(hints).map(([name, hint]) => [normalizeToolName(name), { hint, name }]),
@@ -108,10 +136,12 @@ export class ToolSearchService {
 
 	/** Parameter schema of a registered tool, active or not, so a search result can be called by name. */
 	getToolParameters(name: string): unknown {
+		this.#assertLive();
 		return this.#runtime.getAllTools().find((tool) => tool.name === name)?.parameters;
 	}
 
 	beginSession(): void {
+		this.#assertLive();
 		this.#feeds.delete("mcp");
 		this.#registryGeneration += 1;
 		this.#historyScannedGeneration = -1;
@@ -121,6 +151,7 @@ export class ToolSearchService {
 
 	/** Replace one source's catalog generation and activation hook. */
 	feed(source: "mcp", docs: readonly ToolSearchDocument[], hooks: ToolSearchFeederHooks): void {
+		this.#assertLive();
 		const validDocs = docs.filter((doc) => isValidDocument(doc, source));
 		this.#feeds.set(source, { docs: validDocs, hooks });
 		this.#registryGeneration += 1;
@@ -128,6 +159,7 @@ export class ToolSearchService {
 	}
 
 	getCatalog(): ToolSearchDocument[] {
+		this.#assertLive();
 		this.#refreshExtensionDocs();
 		return [...(this.#feeds.get("mcp")?.docs ?? []), ...this.#extensionDocs];
 	}
@@ -136,8 +168,22 @@ export class ToolSearchService {
 		return buildBm25Index(this.getCatalog()).search(query, limit, { precision: DEFAULT_BM25_PRECISION, ...options });
 	}
 
+	/**
+	 * Rank the tools the session routes through eval only (senpi#6886). They are never catalog entries, so no feeder
+	 * can activate them; a model reaches them as `tool.<name>(...)` inside an eval cell.
+	 */
+	searchEvalOnly(query: string, limit = 10, options: Bm25SearchOptions = {}): Bm25Result[] {
+		const catalogNames = new Set(this.getCatalog().map((doc) => doc.name));
+		const evalOnly = this.#runtime
+			.getAllTools()
+			.filter((tool) => tool.evalOnly === true && !catalogNames.has(tool.name));
+		const docs = extensionDocuments(evalOnly);
+		return buildBm25Index(docs).search(query, limit, { precision: DEFAULT_BM25_PRECISION, ...options });
+	}
+
 	/** Route all matches through their owning feeder, even when already active. */
 	activate(matches: readonly Bm25Result[]): string[] {
+		this.#assertLive();
 		const namesBySource = new Map<ToolSearchSource, string[]>();
 		for (const match of matches) {
 			const names = namesBySource.get(match.doc.source) ?? [];
@@ -160,9 +206,29 @@ export class ToolSearchService {
 
 	/** Replay ownership-aware and legacy MCP history once per catalog generation. */
 	maybeRehydrateFromHistory(messages: readonly unknown[]): string[] {
+		// Reading the catalog first may refresh it into a new generation, which must be scanned.
 		const catalog = this.getCatalog();
 		if (this.#historyScannedGeneration === this.#registryGeneration) return [];
 		this.#historyScannedGeneration = this.#registryGeneration;
+		return this.#rehydrate(parseActivationMarkers(messages), catalog);
+	}
+
+	/**
+	 * `maybeRehydrateFromHistory` for a whole session's history (senpi#7600). The session folds its history into the
+	 * promotions it holds and keeps them across extension generations, so a later replay reads only the entries appended
+	 * since instead of the whole file. A reader without the session's fold (a test double) folds its entries once.
+	 */
+	async maybeRehydrateFromSessionHistory(history: SessionHistory): Promise<string[]> {
+		const catalog = this.getCatalog();
+		if (catalog.length === 0 || this.#historyScannedGeneration === this.#registryGeneration) return [];
+		this.#historyScannedGeneration = this.#registryGeneration;
+		const promotions = history.reduceHistory
+			? await history.reduceHistory(activationMarkers)
+			: (await history.getEntries()).reduce(activationMarkers.add, activationMarkers.initial());
+		return this.#rehydrate(promotions.values(), catalog);
+	}
+
+	#rehydrate(markers: Iterable<ParsedActivationMarker>, catalog: ToolSearchDocument[]): string[] {
 		const docsByName = new Map(
 			catalog.map((doc) => [
 				doc.name,
@@ -174,19 +240,15 @@ export class ToolSearchService {
 				},
 			]),
 		);
-		const restored = rehydrate(messages, docsByName);
+		const restored = restoreActivationMarkers(markers, docsByName);
 		if (restored.length > 0) this.#activateNames(restored, catalog);
 		return restored;
 	}
 
 	#refreshExtensionDocs(): void {
-		const docs = this.#runtime
-			.getAllTools()
-			.filter((tool) => tool.exposure === "search" && tool.allowLazyActivation)
-			.map(extensionDocument)
-			.filter((doc): doc is ToolSearchDocument => doc !== undefined)
-			.sort((left, right) => left.name.localeCompare(right.name));
-		const fingerprint = JSON.stringify(docs);
+		const lazy = this.#runtime.getAllTools().filter((tool) => tool.exposure === "search" && tool.allowLazyActivation);
+		const docs = extensionDocuments(lazy).sort((left, right) => left.name.localeCompare(right.name));
+		const fingerprint = contentDigest(docs);
 		if (fingerprint === this.#extensionFingerprint) return;
 		this.#extensionDocs = docs;
 		this.#extensionFingerprint = fingerprint;
@@ -231,58 +293,67 @@ export class ToolSearchService {
 	}
 }
 
-function extensionDocument(tool: ToolInfo): ToolSearchDocument | undefined {
-	if (tool.name.length === 0) return undefined;
-	const ownerLabel = extensionOwnerLabel(tool);
-	const registrationId = deriveExtensionRegistrationId(tool.sourceInfo, tool.name);
-	if (registrationId.length === 0) return undefined;
-	return {
-		name: tool.name,
-		label: tool.label,
-		aliases: [],
-		description: tool.description,
-		searchText: tool.searchText,
-		keywords: tool.searchKeywords,
-		source: "extension",
-		group: tool.searchGroup ?? ownerLabel,
-		ownerLabel,
-		registrationId,
-	};
-}
-
-function extensionOwnerLabel(tool: ToolInfo): string {
-	const fileName = basename(tool.sourceInfo.path);
-	const extension = extname(fileName);
-	return extension.length === 0 ? fileName : fileName.slice(0, -extension.length);
-}
-
 function isValidDocument(doc: ToolSearchDocument, source: ToolSearchSource): boolean {
 	return doc.source === source && doc.name.length > 0 && doc.registrationId.length > 0;
 }
 
 const scopedService = new AsyncLocalStorage<ToolSearchService>();
-let service: ToolSearchService | null = null;
+let servicesByExtensionLoad = new WeakMap<object, ToolSearchService>();
+const sessionServices = new Set<ToolSearchService>();
+let sessionlessService: ToolSearchService | null = null;
 
 /** Make a session-owned service visible to later builtins loaded in the same provider scope. */
 export function installScopedToolSearchService(value: ToolSearchService): void {
 	scopedService.enterWith(value);
 }
 
+/** Own `value` as the tool-search service of the extension load that created `pi`. */
+export function registerToolSearchServiceForExtensionLoad(pi: ExtensionAPI, value: ToolSearchService): void {
+	const load = extensionLoadKey(pi);
+	if (load !== undefined) servicesByExtensionLoad.set(load, value);
+}
+
+/** The tool-search service owned by the extension load that created `pi`. */
+export function getToolSearchServiceForExtension(pi: object): ToolSearchService | undefined {
+	const load = extensionLoadKey(pi);
+	return load === undefined ? undefined : servicesByExtensionLoad.get(load);
+}
+
+/** A session takes the service its extension load (keyed by that load's runtime) created. */
+export function adoptToolSearchServiceForSession(extensionLoad: object): ToolSearchService | undefined {
+	const value = servicesByExtensionLoad.get(extensionLoad);
+	if (value !== undefined) sessionServices.add(value);
+	return value;
+}
+
+/**
+ * Resolve a service for a caller that holds no session: the provider scope's service, else the
+ * only live session's service. With several live sessions there is no right answer, so it throws.
+ * With none, a standalone service serves session-free callers.
+ */
 export function getToolSearchService(runtime?: ToolSearchRuntime): ToolSearchService {
 	const scoped = scopedService.getStore();
 	if (scoped !== undefined) {
 		if (runtime !== undefined) scoped.bindRuntime(runtime);
 		return scoped;
 	}
-	if (service === null) {
-		if (runtime === undefined) throw new Error("ToolSearchService runtime is not bound");
-		service = new ToolSearchService(runtime);
-	} else if (runtime !== undefined) {
-		service.bindRuntime(runtime);
+	if (sessionServices.size === 1) return [...sessionServices][0];
+	if (sessionServices.size > 1) {
+		throw new Error(
+			`getToolSearchService() cannot choose between ${sessionServices.size} live sessions; resolve the service through the session that owns it`,
+		);
 	}
-	return service;
+	if (sessionlessService === null) {
+		if (runtime === undefined) throw new Error("ToolSearchService runtime is not bound");
+		sessionlessService = new ToolSearchService(runtime);
+	} else if (runtime !== undefined) {
+		sessionlessService.bindRuntime(runtime);
+	}
+	return sessionlessService;
 }
 
 export function resetToolSearchServiceForTests(): void {
-	service = null;
+	sessionlessService = null;
+	sessionServices.clear();
+	servicesByExtensionLoad = new WeakMap();
 }

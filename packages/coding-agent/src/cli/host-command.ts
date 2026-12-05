@@ -21,56 +21,38 @@
  * (`host-daemon-env.ts`), never this process's whole environment.
  */
 import { writeSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { APP_NAME, getAgentDir } from "../config.ts";
-import { envValue } from "../core/brand.ts";
-import type { ShardKind } from "../modes/rpc/host-daemon-paths.ts";
-import type { HostDecisionPolicy } from "../modes/rpc/host-decision.ts";
-import {
-	DEFAULT_HOST_LAUNCH_SPEC,
-	HostLaunchSpecError,
-	loadHostLaunchSpec,
-	type ResolvedHostLaunchSpec,
-} from "../modes/rpc/host-launch-spec.ts";
+import { APP_NAME } from "../config.ts";
+import { type HostOperation, runHostOperation } from "../engine/host.ts";
 import {
 	HOST_EXIT_ERROR,
+	HOST_EXIT_FALLBACK,
+	HOST_EXIT_OK,
+	HOST_EXIT_REFUSED,
 	HOST_EXIT_USAGE,
-	type HostRequest,
-	type HostTarget,
-	runHostRequest,
 } from "../modes/rpc/host-runner.ts";
+import { type ParsedHostArgs, parseHostArgs } from "./host-command-args.ts";
+import { emit } from "./host-emit.ts";
 
-const SUBCOMMANDS = ["ensure", "status", "stop", "handoff", "shard-path", "gc"] as const;
-type HostSubcommand = (typeof SUBCOMMANDS)[number];
-
-const POLICIES = ["upgrade", "fallback", "never"] as const;
+export { parseHostArgs } from "./host-command-args.ts";
 
 const USAGE = `usage: ${APP_NAME} host <ensure|status|stop|handoff|shard-path|gc> [options]
 
   ensure      [--launch-spec <file>] [--policy upgrade|fallback|never] [--socket <path>]
   status      [--include-workers] [--all] [--socket <path>]   (--all: every endpoint, ignores --socket)
-  stop        [--drain] [--force] [--socket <path>]
-  handoff     [--launch-spec <file>] [--socket <path>]
+  stop        [--drain [--instance <id>] [--wait-ms <n>] [--if-idle]] [--force] [--expected-generation <json>] [--socket <path>]
+              (--if-idle requires --drain and --instance; busy or attached generations refuse)
+  handoff     [--launch-spec <file>] [--socket <path>] [--allow-downgrade]
+              [--when idle --operation <id> --if-instance <id> --if-generation <n> --target-build <sha256:...>]
+              (--when idle: the running host hands over to THIS runtime at its next safe idle point)
+              (a host on a newer engine is refused older_engine unless --allow-downgrade)
   shard-path  --kind <p|i> --owner <id> [--root <dir>] [--json]   (no host contact)
   gc          [--agent-dir <dir>] [--json]   (removes provably dead endpoints only; ignores --socket)
+  session     <open|close|model|prompt|steer|abort|read|state|list|wait> [...]   (see "senpi host session")
 
+  --rpc-key-root <dir>   endpoint credentials only; keeps this client's profile
+  --mcp-presenter-enforcement   ensure/handoff deployment opt-in; default off for a new host
+  --mcp-presenter-fd 4   ensure/handoff private enrollment channel; never enrolls on reuse
   --json   the answer is one JSON line on stdout (always, except shard-path's bare path)`;
-
-interface ParsedHostArgs {
-	readonly subcommand: HostSubcommand;
-	readonly specPath?: string;
-	readonly policy: HostDecisionPolicy;
-	readonly socket?: string;
-	readonly includeWorkers: boolean;
-	readonly all: boolean;
-	readonly drain: boolean;
-	readonly force: boolean;
-	readonly json: boolean;
-	readonly kind?: ShardKind;
-	readonly owner?: string;
-	readonly root?: string;
-	readonly agentDir?: string;
-}
 
 /**
  * Runs one `host` invocation and returns the exit code it means, having written its single JSON
@@ -82,145 +64,81 @@ export async function runHostCommand(args: readonly string[]): Promise<number> {
 		process.stderr.write(`${parsed}\n${USAGE}\n`);
 		return HOST_EXIT_USAGE;
 	}
-	try {
-		const outcome = await runHostRequest(await hostRequest(parsed));
-		if (parsed.subcommand === "shard-path" && !parsed.json) writeSync(1, `${String(outcome.payload.socket)}\n`);
-		else emit(outcome.payload);
-		return outcome.exitCode;
-	} catch (error: unknown) {
-		if (error instanceof HostLaunchSpecError) {
-			emit({ action: "error", reason: error.reason, detail: error.detail });
+	const result = await runHostOperation(hostOperation(parsed), {
+		...(parsed.socket !== undefined && { socket: parsed.socket }),
+		...(parsed.keyRoot !== undefined && { keyRoot: parsed.keyRoot }),
+		...(parsed.presenterBootstrapFd !== undefined && { presenterBootstrapFd: parsed.presenterBootstrapFd }),
+		...(parsed.mcpPresenterEnforcement !== undefined && { mcpPresenterEnforcement: parsed.mcpPresenterEnforcement }),
+	});
+	const payload = result.kind === "ok" ? result.value.payload : result.error.details?.payload;
+	const line = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+	if (parsed.subcommand === "shard-path" && !parsed.json && result.kind === "ok")
+		writeSync(1, `${String(line.socket)}\n`);
+	else emit(line);
+	return exitCode(result);
+}
+
+function exitCode(result: Awaited<ReturnType<typeof runHostOperation>>): number {
+	if (result.kind === "ok") return result.value.outcome === "fallback" ? HOST_EXIT_FALLBACK : HOST_EXIT_OK;
+	switch (result.error.code) {
+		case "refused":
+			return HOST_EXIT_REFUSED;
+		case "usage":
 			return HOST_EXIT_USAGE;
-		}
-		emit({ action: "error", reason: "host_error", detail: error instanceof Error ? error.message : String(error) });
-		return HOST_EXIT_ERROR;
+		case "failed":
+			return HOST_EXIT_ERROR;
 	}
 }
 
-async function hostRequest(parsed: ParsedHostArgs): Promise<HostRequest> {
-	const agentDir = getAgentDir();
-	const target: HostTarget = { socket: resolveHostSocket(parsed.socket, agentDir), agentDir };
+function hostOperation(parsed: ParsedHostArgs): HostOperation {
 	switch (parsed.subcommand) {
 		case "ensure":
-			return { action: "ensure", target, spec: await launchSpec(parsed.specPath), policy: parsed.policy };
+			return {
+				operation: "ensure",
+				policy: parsed.policy,
+				...(parsed.specPath !== undefined && { launch_spec: parsed.specPath }),
+			};
 		case "status":
-			return { action: "status", target, includeWorkers: parsed.includeWorkers, all: parsed.all };
+			return { operation: "status", include_workers: parsed.includeWorkers, all: parsed.all };
 		case "stop":
-			return { action: "stop", target, drain: parsed.drain, force: parsed.force };
+			return {
+				operation: "stop",
+				drain: parsed.drain,
+				...(parsed.ifIdle && { if_idle: true }),
+				force: parsed.force,
+				immediate: parsed.immediate,
+				...(parsed.expectedGeneration !== undefined && { expected_generation: parsed.expectedGeneration }),
+				...(parsed.instanceId !== undefined && { instance: parsed.instanceId }),
+				...(parsed.waitMs !== undefined && { wait_ms: parsed.waitMs }),
+			};
 		case "handoff":
-			return { action: "handoff", target, spec: await launchSpec(parsed.specPath) };
+			return {
+				operation: "handoff",
+				...(parsed.specPath !== undefined && { launch_spec: parsed.specPath }),
+				...(parsed.allowDowngrade === true && { allow_downgrade: true }),
+				...(parsed.handover !== undefined && {
+					when: {
+						idle: {
+							operation: parsed.handover.operationId,
+							if_instance: parsed.handover.ifInstanceId,
+							if_generation: parsed.handover.ifGeneration,
+							target_build: parsed.handover.targetRuntimeBuildId,
+						},
+					},
+				}),
+			};
 		case "shard-path":
 			return {
-				action: "shard_path",
+				operation: "shard_path",
 				kind: parsed.kind ?? "p",
 				owner: parsed.owner ?? "",
-				root: resolve(parsed.root ?? join(agentDir, "rpc", "shards")),
+				...(parsed.root !== undefined && { root: parsed.root }),
 			};
 		case "gc":
-			return { action: "gc", agentDir: resolve(parsed.agentDir ?? agentDir) };
-		default:
-			return assertNever(parsed.subcommand);
-	}
-}
-
-function launchSpec(specPath: string | undefined): Promise<ResolvedHostLaunchSpec> | ResolvedHostLaunchSpec {
-	return specPath === undefined ? DEFAULT_HOST_LAUNCH_SPEC : loadHostLaunchSpec(specPath);
-}
-
-/** The endpoint this client would reach: the one it was given, the branded override, or the default. */
-function resolveHostSocket(explicit: string | undefined, agentDir: string): string {
-	return explicit ?? envValue("RPC_SOCKET") ?? resolve(agentDir, "rpc", "rpc.sock");
-}
-
-/** Parses the command line, or answers with the message that says why it could not. */
-export function parseHostArgs(args: readonly string[]): ParsedHostArgs | string {
-	const [subcommand, ...rest] = args;
-	if (subcommand === undefined || !isSubcommand(subcommand)) {
-		return `Error: unknown host command "${subcommand ?? ""}".`;
-	}
-	let specPath: string | undefined;
-	let policy: HostDecisionPolicy = "upgrade";
-	let socket: string | undefined;
-	let includeWorkers = false;
-	let all = false;
-	let drain = false;
-	let force = false;
-	let json = false;
-	let kind: ShardKind | undefined;
-	let owner: string | undefined;
-	let root: string | undefined;
-	let agentDir: string | undefined;
-	for (let index = 0; index < rest.length; index++) {
-		const flag = rest[index];
-		const value = rest[index + 1];
-		if (flag === "--json") {
-			json = true;
-		} else if (flag === "--include-workers") {
-			includeWorkers = true;
-		} else if (flag === "--all" && subcommand === "status") {
-			all = true;
-		} else if (flag === "--kind" && subcommand === "shard-path" && (value === "p" || value === "i")) {
-			kind = value;
-			index++;
-		} else if (flag === "--owner" && subcommand === "shard-path" && value !== undefined) {
-			owner = value;
-			index++;
-		} else if (flag === "--root" && subcommand === "shard-path" && value !== undefined) {
-			root = value;
-			index++;
-		} else if (flag === "--agent-dir" && subcommand === "gc" && value !== undefined) {
-			agentDir = value;
-			index++;
-		} else if (flag === "--drain") {
-			drain = true;
-		} else if (flag === "--force") {
-			force = true;
-		} else if (flag === "--launch-spec" && value !== undefined) {
-			specPath = value;
-			index++;
-		} else if (flag === "--socket" && value !== undefined) {
-			socket = value;
-			index++;
-		} else if (flag === "--policy" && value !== undefined && isPolicy(value)) {
-			policy = value;
-			index++;
-		} else {
-			return `Error: unknown option "${flag}" for "${APP_NAME} host ${subcommand}".`;
+			return { operation: "gc", ...(parsed.agentDir !== undefined && { agent_dir: parsed.agentDir }) };
+		default: {
+			const exhaustive: never = parsed.subcommand;
+			return exhaustive;
 		}
 	}
-	if (subcommand === "shard-path" && (kind === undefined || owner === undefined)) {
-		return `Error: "${APP_NAME} host shard-path" needs --kind <p|i> and --owner <id>.`;
-	}
-	return {
-		subcommand,
-		...(specPath !== undefined && { specPath }),
-		policy,
-		...(socket !== undefined && { socket }),
-		includeWorkers,
-		all,
-		drain,
-		force,
-		json,
-		...(kind !== undefined && { kind }),
-		...(owner !== undefined && { owner }),
-		...(root !== undefined && { root }),
-		...(agentDir !== undefined && { agentDir }),
-	};
-}
-
-/** One line, synchronously, so an exit cannot truncate the answer the caller is parsing. */
-function emit(payload: Record<string, unknown>): void {
-	writeSync(1, `${JSON.stringify(payload)}\n`);
-}
-
-function isSubcommand(value: string): value is HostSubcommand {
-	return SUBCOMMANDS.includes(value as HostSubcommand);
-}
-
-function isPolicy(value: string): value is HostDecisionPolicy {
-	return POLICIES.includes(value as HostDecisionPolicy);
-}
-
-function assertNever(value: never): never {
-	throw new Error(`unreachable host subcommand: ${JSON.stringify(value)}`);
 }

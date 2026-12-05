@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { imageContentId } from "../src/core/image-elision-placeholder.ts";
 import { IMAGE_ELISION_PLACEHOLDER } from "../src/core/messages.ts";
 import { createHarness, type Harness } from "./suite/harness.ts";
 
@@ -60,7 +61,7 @@ describe("transport image budget (main loop)", () => {
 			timestamp: 1,
 		};
 		harness.sessionManager.appendMessage(seededMessage);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("done")]);
 
 		await harness.session.prompt("continue");
@@ -71,11 +72,14 @@ describe("transport image budget (main loop)", () => {
 		const transported = findSeededMessage(callLog[0].context.messages);
 		expect(transported?.content).toEqual([
 			{ type: "text", text: "seed-note" },
-			{ type: "text", text: IMAGE_ELISION_PLACEHOLDER },
+			{
+				type: "text",
+				text: `${IMAGE_ELISION_PLACEHOLDER} (image ids: ${imageContentId("A".repeat(60))}, ${imageContentId("B".repeat(60))})`,
+			},
 			image("C".repeat(60)),
 		]);
 
-		const persisted = findSeededMessage(harness.sessionManager.buildSessionContext().messages);
+		const persisted = findSeededMessage((await harness.sessionManager.buildSessionContext()).messages);
 		expect(persisted?.content).toEqual(seededMessage.content);
 	});
 
@@ -90,7 +94,7 @@ describe("transport image budget (main loop)", () => {
 			timestamp: 1,
 		};
 		harness.sessionManager.appendMessage(seededMessage);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("done")]);
 
 		await harness.session.prompt("continue");

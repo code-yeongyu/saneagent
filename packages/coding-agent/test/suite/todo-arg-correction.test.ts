@@ -3,7 +3,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type JsonObject, type Tool, validateToolArguments } from "@earendil-works/pi-ai";
+import { runToolCall } from "@earendil-works/pi-agent-core";
+import { type AssistantMessage, type JsonObject, type Tool, validateToolArguments } from "@earendil-works/pi-ai";
 import type { Static } from "typebox";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,6 +21,7 @@ import type {
 	ExtensionToolContext,
 	ToolDefinition,
 } from "../../src/core/extensions/types.ts";
+import { wrapToolDefinition } from "../../src/core/tools/tool-definition-wrapper.ts";
 
 type TodoParams = Static<typeof TODO_PARAMS_SCHEMA>;
 type RegisteredTodoTool = ToolDefinition<typeof TODO_PARAMS_SCHEMA, TodoToolDetails, unknown>;
@@ -298,9 +300,31 @@ describe("todo argument correction fixture replay", () => {
 		const error = await executeError(captured.tool, { op: "done", task: "task-12" }, captured.context);
 
 		expect(error.message).toContain(
-			'Task "task-12" not found. Tasks are referenced by content, not by IDs — pass the task\'s full text from the previous result.',
+			'Task "task-12" not found. Tasks are referenced by content, not by IDs: pass the task\'s full text from the previous result.',
 		);
 		expect(captured.getCurrentPhases()).toEqual(initialPhases);
 		expect(captured.getAppendCalls()).toBe(0);
+	});
+});
+
+// senpi#2648: the todo schema is deliberately left open. Kimi K3 sends the op-named alias
+// `{ op: "append", append: [...] }` (fx12), which execute() corrects into an append; a closed schema
+// (`additionalProperties: false`) would reject it at validation, before that correction runs.
+// This replays fx12 through the agent loop's own prepare -> validate -> execute path.
+describe("todo op-named alias through the agent loop's tool-call path (fx12)", () => {
+	it("validates and appends the aliased items, as the session's tool path runs it", async () => {
+		const fixture = fixtures.find((candidate) => candidate.id === "fx12");
+		if (!fixture?.starting_state) throw new Error("Expected fx12 with a starting state");
+		const harness = captureTodoTool(fixture.starting_state);
+		const tool = wrapToolDefinition(harness.tool, () => harness.context as ExtensionToolContext);
+		const assistantMessage = { role: "assistant", content: [], timestamp: 0 } as unknown as AssistantMessage;
+
+		const outcome = await runToolCall(
+			{ type: "toolCall", id: "fx12", name: "todo", arguments: fixture.raw_args as JsonObject },
+			{ tools: [tool], assistantMessage, context: { messages: [] } },
+		);
+
+		expect(outcome.isError).toBe(false);
+		expect(harness.getCurrentPhases()).toEqual(expectedAliasedAppendState(fixture.starting_state, fixture.raw_args));
 	});
 });

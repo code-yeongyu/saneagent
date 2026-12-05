@@ -2,6 +2,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import modelFallbackExtension from "../../src/core/extensions/builtin/model-fallback/index.ts";
 import { renderFallbackState } from "../../src/core/extensions/builtin/model-fallback/ui.ts";
+import { registerFallbackModels } from "./fallback-provider-fixture.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
 const primary = "faux/faux-1";
@@ -92,56 +93,39 @@ describe("model fallback host wiring", () => {
 		}
 	});
 
-	it("exposes refusal pin state and badge semantics through the live menu accessor", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1" }, { id: "faux-2" }],
-			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
+	for (const [policy, pinned] of [
+		["cooldown-expiry", true],
+		[undefined, false],
+	] as const) {
+		it(`shows a billing fallback as ${pinned ? "pinned" : "unpinned"} in the live status under the ${policy ?? "default"} revert policy (senpi#7989)`, async () => {
+			const harness = await createHarness({
+				models: [{ id: "faux-1" }, { id: "faux-2" }],
+				settings: {
+					retry: {
+						enabled: true,
+						maxRetries: 0,
+						baseDelayMs: 1,
+						fallbackChains: { [primary]: ["faux-spare/faux-2"] },
+						...(policy === undefined ? {} : { fallbackRevertPolicy: policy }),
+					},
+				},
+			});
+			harnesses.push(harness);
+			registerFallbackModels(harness, "faux-spare", ["faux-2"]);
+			harness.setResponses([
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: billingError }),
+				fauxAssistantMessage("recovered"),
+			]);
+			await harness.session.prompt("create a billing fallback");
+			const context = harness.getExtensionRunner().createCommandContext();
+			expect({
+				pinned: context.sessionSettings.getFallbackStatus()?.pinned,
+				badge: renderFallbackState(context, harness.settingsManager.getRetryFallbackSettings()).includes(
+					"(pinned)",
+				),
+			}).toEqual({ pinned, badge: pinned });
 		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: "refusal", stopDetails: { type: "refusal" } }),
-			fauxAssistantMessage("recovered"),
-		]);
-		await harness.session.prompt("create a refusal fallback");
-		const context = harness.getExtensionRunner().createCommandContext();
-		expect(context.sessionSettings.getFallbackStatus()?.pinned).toBe(true);
-		expect(renderFallbackState(context, harness.settingsManager.getRetryFallbackSettings())).toContain("(pinned)");
-
-		expect(
-			(
-				harness.session as unknown as { _retryFallback: { notifyCompactionApplied(): boolean } }
-			)._retryFallback.notifyCompactionApplied(),
-		).toBe(true);
-		expect(context.sessionSettings.getFallbackStatus()?.pinned).toBe(false);
-		expect(renderFallbackState(context, harness.settingsManager.getRetryFallbackSettings())).not.toContain(
-			"(pinned)",
-		);
-	});
-
-	it("keeps billing pins in the live status and badge after compaction", async () => {
-		const harness = await createHarness({
-			models: [{ id: "faux-1" }, { id: "faux-2" }],
-			settings: {
-				retry: { enabled: true, maxRetries: 0, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
-			},
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("", { stopReason: "error", errorMessage: billingError }),
-			fauxAssistantMessage("recovered"),
-		]);
-		await harness.session.prompt("create a billing fallback");
-		const context = harness.getExtensionRunner().createCommandContext();
-		expect(context.sessionSettings.getFallbackStatus()?.pinned).toBe(true);
-		expect(renderFallbackState(context, harness.settingsManager.getRetryFallbackSettings())).toContain("(pinned)");
-		expect(
-			(
-				harness.session as unknown as { _retryFallback: { notifyCompactionApplied(): boolean } }
-			)._retryFallback.notifyCompactionApplied(),
-		).toBe(false);
-		expect(context.sessionSettings.getFallbackStatus()?.pinned).toBe(true);
-		expect(renderFallbackState(context, harness.settingsManager.getRetryFallbackSettings())).toContain("(pinned)");
-	});
+	}
 
 	it("exposes active retry state through the live menu accessor", async () => {
 		const harness = await createHarness({

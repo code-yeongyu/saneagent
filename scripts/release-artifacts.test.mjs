@@ -39,7 +39,7 @@ describe("release package-lock refresh", () => {
 });
 
 describe("release Claude Code model-support report (omo#8700)", () => {
-	it("reports the regenerated catalog against the pinned Claude Code without failing the release on catalog-only gaps", () => {
+	it("reports the released catalog against the pinned Claude Code without failing the release on catalog-only gaps", () => {
 		const commands = [];
 		runClaudeCodeModelSupportReport(
 			false,

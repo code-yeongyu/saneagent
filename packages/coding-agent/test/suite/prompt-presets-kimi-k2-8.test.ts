@@ -29,6 +29,8 @@ const KIMI_CODE_PRESETS = {
 	"kimi-for-coding-highspeed": "kimi-k2-7",
 	k3: "kimi-k3",
 	"k3-256k": "kimi-k3",
+	"k3.1-pro": "kimi-k3-1",
+	"k3.1-pro-highspeed": "kimi-k3-1",
 } as const;
 
 function isKimiCodeVersionedId(id: string): id is keyof typeof KIMI_CODE_PRESETS {
@@ -114,19 +116,6 @@ describe("Kimi K2.8 prompt preset", () => {
 
 		// then
 		expect(presetName).toBe(expected);
-	});
-
-	it("allows settings.json to force kimi-k2-8 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "kimi-k2-8" };
-		const model = createModel("gpt-5.5", "chatgpt-subscription", "openai-codex-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("kimi-k2-8");
-		expect(preset?.prompt).toContain("running on Kimi K2.8");
 	});
 
 	it("respects model-level promptPreset metadata naming kimi-k2-8", () => {

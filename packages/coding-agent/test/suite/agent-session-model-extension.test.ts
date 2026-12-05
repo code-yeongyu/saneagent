@@ -9,10 +9,11 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { ModelSwitchAuthError } from "../../src/core/model-switch-auth-error.ts";
 import type { BuildSystemPromptOptions, ExtensionAPI } from "../../src/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
-function seedBelowThresholdCompactionContext(harness: Harness): void {
+async function seedBelowThresholdCompactionContext(harness: Harness): Promise<void> {
 	const timestamp = Date.now() - 1_000;
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -35,7 +36,7 @@ function seedBelowThresholdCompactionContext(harness: Harness): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("AgentSession model and extension characterization", () => {
@@ -50,6 +51,7 @@ describe("AgentSession model and extension characterization", () => {
 	it("setModel preserves its model-selection persistence and lifecycle contract", async () => {
 		const modelEvents: string[] = [];
 		const harness = await createHarness({
+			settings: { defaultThinkingLevel: "low" },
 			models: [
 				{ id: "faux-1", name: "One", reasoning: true },
 				{ id: "faux-2", name: "Two", reasoning: true },
@@ -74,11 +76,10 @@ describe("AgentSession model and extension characterization", () => {
 		expect(harness.session.thinkingLevel).toBe("high");
 		expect(harness.settingsManager.getDefaultProvider()).toBe(nextModel.provider);
 		expect(harness.settingsManager.getDefaultModel()).toBe(nextModel.id);
-		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("high");
+		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("low");
 		expect(modelEvents).toEqual(["faux-1->faux-2:set"]);
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => `${entry.provider}/${entry.modelId}`),
 		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
@@ -297,9 +298,7 @@ describe("AgentSession model and extension characterization", () => {
 		});
 		harnesses.push(harness);
 
-		await expect(harness.session.setModel(harness.getModel("faux-2")!)).rejects.toThrow(
-			`No API key for ${harness.getModel().provider}/faux-2`,
-		);
+		await expect(harness.session.setModel(harness.getModel("faux-2")!)).rejects.toBeInstanceOf(ModelSwitchAuthError);
 	});
 
 	it("allows extension tool_call handlers to block tool execution", async () => {
@@ -630,7 +629,7 @@ describe("AgentSession model and extension characterization", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedBelowThresholdCompactionContext(harness);
+		await seedBelowThresholdCompactionContext(harness);
 		harness.setResponses([fauxAssistantMessage("provider must not receive the oversized request")]);
 
 		const error = await scenario.admit(harness, oversized).then(

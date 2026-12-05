@@ -1,4 +1,5 @@
 import { calculateCost, clampThinkingLevel } from "../models.ts";
+import { readProviderDiagnostic } from "../provider-diagnostic.ts";
 import type {
 	AssistantMessage,
 	Message,
@@ -18,6 +19,8 @@ import { shortHash } from "../utils/hash.ts";
 import { headersToRecord } from "../utils/headers.ts";
 import { parseStreamingJson } from "../utils/json-parse.ts";
 import { getPiUserAgent } from "../utils/pi-user-agent.ts";
+import { attachProviderDiagnostic } from "../utils/provider-diagnostic-carrier.ts";
+import { classifyProviderFailure } from "../utils/provider-diagnostic-vocabulary.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
 import { getCurrentTools, resolveTranscript } from "../utils/transcript.ts";
@@ -126,7 +129,7 @@ export const stream: StreamFunction<"mistral-conversations", MistralOptions> = (
 	context: TranscriptContext,
 	options?: MistralOptions,
 ): AssistantMessageEventStream => {
-	const stream = new AssistantMessageEventStream();
+	const stream = new AssistantMessageEventStream({ captureBlocks: true });
 	const normalizedContext = resolveTranscript(context, model.compat?.supportsMidConvoSystemMessages);
 
 	(async () => {
@@ -180,6 +183,8 @@ export const stream: StreamFunction<"mistral-conversations", MistralOptions> = (
 				delete (block as { partialArgs?: string }).partialArgs;
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
+			const providerDiagnostic = output.stopReason === "error" ? readProviderDiagnostic(error) : undefined;
+			if (providerDiagnostic !== undefined) output.providerDiagnostic = providerDiagnostic;
 			output.errorMessage = formatMistralError(error);
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
@@ -326,7 +331,10 @@ async function requestMistralStream(
 
 	if (!response.ok) {
 		const body = await response.text();
-		throw new MistralHttpError(response.status, body, response.statusText);
+		throw attachProviderDiagnostic(
+			new MistralHttpError(response.status, body, response.statusText),
+			classifyProviderFailure({ status: response.status, code: undefined }),
+		);
 	}
 	if (!response.body) {
 		throw new Error("Mistral response has no body");
@@ -802,6 +810,23 @@ function stripSymbolKeys(value: unknown): unknown {
 	return value;
 }
 
+/**
+ * Consecutive user turns become one user message, as the OpenAI Chat converter does for
+ * non-OpenAI endpoints: a word message rebuilt after tool results (senpi#2920) is often followed
+ * by a steer or the next prompt, and Mistral's role-order validation is not documented to accept
+ * two user messages in a row.
+ */
+function appendUserMessage(result: MistralChatMessage[], content: string | MistralContentChunk[]): void {
+	const previous = result[result.length - 1];
+	if (previous?.role !== "user") {
+		result.push({ role: "user", content });
+		return;
+	}
+	const chunks = (value: string | MistralContentChunk[] | undefined): MistralContentChunk[] =>
+		typeof value === "string" ? [{ type: "text", text: value }] : (value ?? []);
+	previous.content = [...chunks(previous.content), ...chunks(content)];
+}
+
 function toChatMessages(messages: Message[], supportsImages: boolean): MistralChatMessage[] {
 	const result: MistralChatMessage[] = [];
 
@@ -815,7 +840,7 @@ function toChatMessages(messages: Message[], supportsImages: boolean): MistralCh
 
 		if (msg.role === "user") {
 			if (typeof msg.content === "string") {
-				result.push({ role: "user", content: sanitizeSurrogates(msg.content) });
+				appendUserMessage(result, sanitizeSurrogates(msg.content));
 				continue;
 			}
 			const hadImages = msg.content.some((item) => item.type === "image");
@@ -826,11 +851,11 @@ function toChatMessages(messages: Message[], supportsImages: boolean): MistralCh
 					return { type: "image_url", imageUrl: `data:${item.mimeType};base64,${item.data}` };
 				});
 			if (content.length > 0) {
-				result.push({ role: "user", content });
+				appendUserMessage(result, content);
 				continue;
 			}
 			if (hadImages && !supportsImages) {
-				result.push({ role: "user", content: "(image omitted: model does not support images)" });
+				appendUserMessage(result, "(image omitted: model does not support images)");
 			}
 			continue;
 		}

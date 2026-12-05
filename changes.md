@@ -1,5 +1,452 @@
 # changes — senpi-monorepo root
 
+## 2026-12-01 - CI blocks a direct PostHog sink (senpi#7932)
+
+### What changed
+
+- `package.json`: `check:posthog` runs `scripts/check-posthog-sinks.mjs` and its test, and `npm run check` runs it. The check fails on a PostHog SDK import, ingest host or endpoint, or project key in tracked source; its allowlist is empty.
+
+### Why
+
+- Product events reach PostHog only through the omo collector (code-yeongyu/oh-my-openagent#15976). Senpi has no PostHog sink today; the check keeps it that way.
+
+### Why an extension could not handle it
+
+- It is a repository CI check, not runtime behaviour.
+
+### Expected merge conflict zones
+
+- LOW: `package.json` `scripts.check`.
+
+## 2026-11-30 - The native PTY adapter hands an unset env name to the addon as `null` (senpi#7901)
+
+### What changed
+
+- `packages/pty/src/session-native.ts`: `getNativeSessionFactory` passes the addon an env whose `undefined` entries are `null`, since napi skips an `undefined` property and the name would never reach `env_remove`.
+- The checked-in `packages/pty/native/prebuilds/darwin-arm64/senpi_pty.darwin-arm64.node` is NOT changed here: only CI-built prebuilds may land, so until that binary is refreshed from this crate source a darwin-arm64 checkout (and the standalone darwin-arm64 archive, which `scripts/build-binaries.sh` builds from it) still ignores the `null`; npm releases stage CI-built prebuilds and carry the fix.
+
+### Why
+
+- Without both, the native PTY backend cannot withhold a name the engine process inherited, so engine-only names reached native PTY bash sessions.
+
+### Why an extension could not handle it
+
+- The PTY facade and its native addon are packages, not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: `packages/pty/src/session-native.ts` (the two factory returns in `getNativeSessionFactory`).
+
+## 2026-11-29 - The root workspace declares zod for its script tests (senpi#7792)
+
+### What changed
+
+- `package.json` `devDependencies`: adds `zod` 4.6.7, the version the lockfiles already resolve. `package-lock.json` and `bun.lock` gain only that root entry.
+- `knip.jsonc`: the eight root-workspace ignores for script files that import undeclared `zod` are removed.
+
+### Why
+
+- `scripts/` belongs to the root workspace, and ten script files import `zod` there. Two of them, added with the global default extension tests, had no ignore, so `npm run knip:check` failed on `main` (senpi#7792). Declaring the dependency fixes all ten instead of adding two more ignores.
+
+### Why an extension could not handle it
+
+- This is the repository's own manifest and static check configuration.
+
+### Expected merge conflict zones
+
+- LOW: the last lines of the root `package.json` `devDependencies` block; the lockfiles regenerate on any conflict.
+
+## 2026-11-13 - The root test script runs coding-agent alongside the other workspaces (senpi#6649)
+
+### What changed
+
+- `package.json`: root `test` is `npm run test:scripts && node scripts/run-workspaces.mjs --if-present --alongside packages/coding-agent test`; the new `test:serial` keeps the previous strictly sequential command (`... run-workspaces.mjs --if-present test`) as the reference run.
+
+### Why
+
+- A local whole-suite run took about 59 minutes on 8 cores, and the other workspaces' roughly 500 s ran while no coding-agent test ran. Running them next to coding-agent uses the cores coding-agent's own pool leaves idle (senpi#6646).
+
+### Why an extension could not handle it
+
+- The root `test` script is repository tooling, not runtime behavior; no extension hook runs the test suite.
+
+### Expected merge conflict zones
+
+- LOW: the `test` / `test:serial` lines of the root `package.json` `scripts` block.
+
+## 2026-11-15 - Vitest resolves the pi-agent-core read-folders subpath from source (senpi#6740)
+
+### What changed
+
+- `vitest.base.ts`: `agentReadFolders` source path and the `@earendil-works/pi-agent-core/read-folders` alias.
+
+### Why
+
+- The new subpath is imported by coding-agent source that tests load.
+
+### Why an extension could not handle it
+
+- Root test resolution is repository infrastructure.
+
+### Expected merge conflict zones
+
+- LOW: the `workspaceSourcePaths` list and the alias list.
+
+## 2026-11-13 - The hono and @hono/node-server overrides move past their npm audit advisories (senpi#6624)
+
+### What changed
+
+- `package.json` `overrides`: `hono` 4.13.11 -> 4.13.18 and `@hono/node-server` 2.1.3 -> 2.1.8. The lockfiles (`package-lock.json`, `bun.lock`) are regenerated to match.
+
+### Why
+
+- hono <=4.13.15 carries GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-3gg2-335m-rxc6 (low), GHSA-46wx-v44x-9hh2 and GHSA-4h7h-rv7c-7m2v (first fixes in 4.13.16). 4.13.17 additionally sits inside four medium advisories published in the hono repository's own security advisories on 2026-11-11 and named in the v4.13.18 release notes: GHSA-h25j-2p75-qj33 (>=4.13.16 <=4.13.17; mount forwards a wrong path with a custom getPath), GHSA-74fm-fwc7-3fwp (>=4.13.11 <=4.13.17; serveStatic with allowPercentInPath decodes twice), GHSA-39q9-qp46-w8xg (>=4.12.16 <=4.13.17; bodyLimit keeps every transfer chunk) and GHSA-92p4-j3wq-jmqx (>=4.5.1 <=4.13.17; validator skips on Content-Type parameter formatting). All four are patched in 4.13.18, which is past `min-release-age=2` (published 2026-11-11T08:54:02Z). These ids are not yet in the GitHub global advisory database, so `npm audit` is silent on 4.13.17 today; the same database lag turned GHSA-4m76-xfj5-7975 red 11 days after its repo publication, so the scheduled audit would flag 4.13.17 within days. `@hono/node-server` <2.1.6 carries GHSA-qv5m-9pm6-hqp3 and GHSA-jpvv-r467-5p4w (fixed in 2.1.6), and >=2.1.3 <2.1.7 carries GHSA-fj57-4f93-cfw6 (serveStatic with allowPercentInPath decodes the path twice; published in the node-server repository's advisories on 2026-11-11), so the floor is 2.1.7+ and the override takes 2.1.8. Both were flagged by the scheduled npm audit workflow; the overrides pinned the vulnerable versions exactly, so `npm audit fix` could not move them.
+
+### Why an extension could not handle it
+
+- Dependency resolution for the monorepo is set by the root manifest.
+
+### Expected merge conflict zones
+
+- LOW: the two override lines in `package.json`; the lockfiles regenerate on any conflict.
+
+## 2026-11-12 - Root overrides pin the MCP SDK's zod to 4.6.7 in every lockfile (senpi#6497)
+
+### What changed
+
+- Root `package.json` `overrides`: `@modelcontextprotocol/sdk` takes `zod` 4.6.7. `package-lock.json` is refreshed under that override (`npm update zod --package-lock-only`, which `npm install --package-lock-only` alone did not apply to an existing lockfile): zod 4.6.7 is the hoisted root copy, `@anthropic-ai/sandbox-runtime` keeps its 3.25.76 nested, and the knip and coding-agent nested copies dedupe into the root. `bun.lock` already had this layout; `packages/coding-agent/install-lock/package-lock.json` is regenerated from the root lockfile.
+
+### Why
+
+- `npm ci` (CI shards, the standalone binaries' `scripts/build-binaries.sh`) and the npm release install resolve the MCP SDK's `zod/v4` through this lockfile; with the root copy at 3.25.76 every one of them reached a 4.0.0 core. The refreshed lockfile gives npm and bun installs the same zod for the MCP SDK, so the esbuild bundle, the `bun build --compile` binaries and a developer's `npm ci` tree all carry one 4.6.7.
+
+### Why an extension could not handle it
+
+- Install resolution is repo-level.
+
+### Expected merge conflict zones
+
+- LOW: the root `overrides` block; the `node_modules/zod` entries in `package-lock.json`.
+
+## 2026-11-11 - Workspace wiring for the realm-registry helper and the realm census check (omo#12965)
+
+### What changed
+
+- `package.json`: adds `check:realm-census` and runs it at the end of `check`.
+- `tsconfig.json`, `vitest.base.ts`: map `@earendil-works/pi-realm-registry` to its source for type checks and tests.
+- `packages/realm-registry/tsconfig.build.json` (new): the build configuration of the helper package, the same shape as the other leaf packages'.
+
+### Why
+
+- The helper is a new workspace package every engine package imports, and the census has to run wherever `bun run check` runs.
+
+### Why an extension could not handle it
+
+- Root build and check configuration is not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `check` script chain in `package.json` and the alias lists.
+
+## 2026-11-11 - The node-forge override moves to 1.4.3 (senpi#6402)
+
+### What changed
+
+- `package.json` `overrides`: node-forge 1.4.2 -> 1.4.3 for both `@earendil-works/gondolin` and `@anthropic-ai/sandbox-runtime`. The lockfiles are regenerated to match.
+
+### Why
+
+- node-forge <=1.4.2 carries GHSA-6889-vf6x-f3g5, GHSA-w4xr-hqv8-ch44, GHSA-6cv4-p8m7-4r25 and GHSA-j8rw-jp99-435v, all patched in 1.4.3 (published 2026-11-04, past `min-release-age=2`). npm reported no fix only because the override pinned 1.4.2 exactly.
+
+### Why an extension could not handle it
+
+- Dependency resolution for the monorepo is set by the root manifest.
+
+### Expected merge conflict zones
+
+- LOW: the two node-forge lines in the `overrides` block; the lockfiles regenerate on any conflict.
+
+## 2026-11-11 - Root overrides move to the patched qs, fast-uri, ip-address, express-rate-limit and body-parser (senpi#6395)
+
+### What changed
+
+- `package.json` `overrides`: qs 6.16.0 -> 6.16.2, fast-uri 3.1.8 -> 3.1.9, ip-address 10.7.2 -> 10.7.6, express-rate-limit 8.7.0 -> 8.7.3, and a new body-parser 2.4.0 override. `package-lock.json`, `bun.lock` and `packages/coding-agent/install-lock` are regenerated to match.
+
+### Why
+
+- `npm audit --omit=dev --audit-level=moderate` failed on main (GHSA-27r3-jxmh-p828, GHSA-6pq8-jhm2-2vcw, four fast-uri advisories, GHSA-rxp7-6hxx-x8q5). The overrides pinned the vulnerable versions exactly, so `npm audit fix` could not move them. Each target is the smallest fixed version inside its current major that the repo's `min-release-age=2` allows (express-rate-limit 8.7.4 is too new; 8.7.3 is enough, because it was flagged only via ip-address).
+
+### Why an extension could not handle it
+
+- Dependency resolution for the whole monorepo is set by the root manifest and its lockfiles.
+
+### Expected merge conflict zones
+
+- LOW: the `overrides` block in `package.json`; the lockfiles regenerate on any conflict.
+
+## 2026-11-09 - The sqlite-bun package carries the complete bun:sqlite declaration (senpi#6255)
+
+### What changed
+
+- `packages/session-backends/sqlite-bun/src/bun-sqlite.d.ts`: the `bun:sqlite` `Database` class is now declared here, exactly once, with the full surface the workspace uses (constructor, `exec`/`close`, `prepare`, `query`, `transaction`); the file previously only merged in the query/transaction members. `prepare` is carried over from the declaration this move replaces, which upstream's endpoint-reservation store uses.
+- `packages/session-backends/sqlite-bun/src/index.ts`: references `./bun-sqlite.d.ts` so the ambient declaration ships with the package entry point and a standalone consumer type-checks an import of the package.
+
+### Why
+
+- The class lived in `packages/coding-agent/src/modes/rpc/bun-sqlite.d.ts`, which is not part of the published tarball, so a temp project installing only the packed tarball (+ TypeScript) failed with `TS2307: Cannot find module 'bun:sqlite'` from the package's own sources (senpi#5996).
+
+### Why an extension could not handle it
+
+- The declaration is a compile-time property of the published package's own sources; no extension event sees it.
+
+### Expected merge conflict zones
+
+- LOW: `bun-sqlite.d.ts` (the single `bun:sqlite` declaration) and the `/// <reference>` line in `src/index.ts`.
+
+## 2026-11-10 - Remove stale OAuth export audit entries (senpi#2861)
+
+### What changed
+
+- `knip.jsonc`: remove the obsolete `oauth-provider.ts` mapping for `freezeGrantAttribution` and `tokenExpiresAt`, together with its associated comment.
+
+### Why
+
+- `knip.jsonc`: the OAuth helper extraction removed these exports from the provider, so retaining their old unused-export entries fails the existing audit.
+
+### Why an extension could not handle it
+
+- `knip.jsonc`: the export audit is repository tooling outside the extension runtime.
+
+### Expected merge conflict zones
+
+- LOW: the removed OAuth provider mapping and its comment in `knip.jsonc`.
+
+## 2026-11-03 - Type checking and vitest resolve the machine-ops workspace from source (senpi#5592)
+
+### What changed
+
+- `tsconfig.json`: paths for `@code-yeongyu/senpi-machine-ops`, `/in-process-holder` and `/conformance` to the package sources.
+- `vitest.base.ts`: the same three aliases, so every package's tests load the sources.
+
+### Why
+
+- A remote machine executor and the agent's own tools must share one implementation of file and process operations, their limits and their permission checks. The shared layer is the new engine-free workspace package `packages/machine-ops` (`@code-yeongyu/senpi-machine-ops`), which imports nothing from `packages/agent` or `packages/coding-agent`.
+
+### Why an extension could not handle it
+
+- Root type-check and test resolution are repository infrastructure.
+
+### Expected merge conflict zones
+
+- LOW: the `paths` block in `tsconfig.json`; `workspaceSourcePaths` and the alias list in `vitest.base.ts`.
+
+## 2026-11-01 - Fixed node-forge and undici in the sandbox and gondolin example extensions (part of senpi#4820)
+
+### What changed
+
+- `package.json` `overrides`: `@earendil-works/gondolin` now pins `node-forge` 1.4.2 beside `undici` 6.29.1 (was 6.28.1), and a new `@anthropic-ai/sandbox-runtime` entry pins `node-forge` 1.4.2. `package-lock.json`, `bun.lock` and the two examples' own `package-lock.json` files resolve node-forge 1.4.2 and gondolin's undici 6.29.1.
+
+### Why
+
+- The private `pi-extension-sandbox` and `pi-extension-gondolin` workspaces pulled node-forge 1.4.0 (GHSA-86w9-cpqp-85rv and eleven more) and undici 6.28.1 (eight advisories), which the root `npm audit --omit=dev` counts in the scheduled audit job. Both parents accept the fixed releases (node-forge `^1.4.0` / `^1.3.3`, undici `^6.21.0`).
+
+### Why an extension could not handle it
+
+- Dependency overrides are root workspace configuration outside the extension runtime.
+
+### Expected merge conflict zones
+
+- LOW: the `@earendil-works/gondolin` and `@anthropic-ai/sandbox-runtime` entries in the root `overrides` block, and the lockfile hunks for node-forge and gondolin's nested undici.
+
+## 2026-11-03 - Format with bun fmt instead of oxfmt (senpi#5573)
+
+### What changed
+
+- `package.json`: `fmt` and `fmt:check` run `node scripts/bun-fmt.mjs` (`bun fmt --no-script`, with `--check` for the gate) in place of `oxfmt`; the `oxfmt` devDependency is removed.
+
+### Why
+
+- Bun 1.4.4, already pinned in CI, formats with the same `.oxfmtrc.json` and produced byte-identical output on all 7,965 files, 2.4x faster (senpi#5572).
+
+### Why an extension could not handle it
+
+- Repository scripts and dev dependencies are not extension surfaces.
+
+### Expected merge conflict zones
+
+- LOW: the `fmt` / `fmt:check` script lines and the devDependencies block of the root `package.json`.
+
+## 2026-10-31 - Drop findSlot from knip's pre-existing unused exports (part of senpi#4600)
+
+### What changed
+
+- `knip.jsonc`: `findSlot` leaves the `preprocessorOptions.preExistingExports` entry for `packages/ai/src/auth/pool/slots.ts` and its comment; the other four names stay.
+
+### Why
+
+- Since senpi#4603, `packages/coding-agent/src/core/credential-account-unblock.ts` imports `findSlot`, so knip no longer reports it and `scripts/knip-preexisting-exports.test.mjs` failed on main.
+
+### Why an extension could not handle it
+
+- The knip configuration is repository tooling outside the extension runtime.
+
+### Expected merge conflict zones
+
+- LOW: the `packages/ai/src/auth/pool/slots.ts` line and its comment in `knip.jsonc`.
+
+## 2026-10-29 - Use Bun for no-emit type checking (senpi#4770)
+
+### What changed
+
+- The root `check` script runs `bun check --no-script --all -p` for `tsconfig.json` and `scripts/tsconfig.json`.
+
+### Why
+
+- Use the pinned Bun checker while preserving the checked projects and type-error failures. `--no-script` prevents dispatching the root `check` script recursively.
+
+### Why an extension could not handle it
+
+- Repository validation runs outside the extension runtime.
+
+### Expected merge conflict zones
+
+- LOW: the two type-check commands in the root `package.json` `check` script.
+
+## 2026-10-27 - knip dead-code check (senpi#4421)
+
+### What changed
+
+- `package.json`: a new `knip:check` script runs `knip`, and `knip` is pinned exactly at 6.43.0 in `devDependencies`. `package-lock.json` and `bun.lock` were refreshed through `bun run refresh-lock`.
+- `knip.jsonc`: new config. The `types`/`nsTypes` rules are off. Run-by-path scripts get an explicit `entry`, including every `.agents/skills/senpi-qa/scripts/**` driver, and each workspace has its own config. Findings already on main are scoped ignores, each with a `pre-existing at origin main aceb1cc1d9` reason.
+- `knip.jsonc` with `scripts/knip-preexisting-exports.ts`: no unused export is ignored file-wide on our own files. The 1262 pre-existing unused exports in 717 files are listed by (file, export) under `preprocessorOptions.preExistingExports`, each with its reason, and the `preprocessor` drops only those pairs, so a new unused export in the same file still fails `knip:check`. File-wide `"exports"` remains only for the generated protobuf-es files, with a comment saying so; the vendored pi-codemode `runtime/prelude-source.ts` carries senpi changes and no byte pin, so its two exports are named like any other file's. The preprocessor is a byte-identical copy of sisyphuslabs/omo-relay-daemon's (daemon main 757e46e0b6, from daemon#123); `scripts/knip-preexisting-exports.test.mjs` pins its sha256, unit-tests it, and fails when a listed export is no longer reported.
+- `knip.jsonc`: knip export-checks an entry only when it comes from a workspace's `entry` list in a workspace with `includeEntryExports`; a file it resolves only from a package.json script, a CI workflow `run:` line or a tool config stays unchecked. All 11 workspaces with an `entry` list now set `includeEntryExports`, the files knip resolves that no `entry` glob covered (vitest setup and reporter files, the tui `--import` setup) are listed by name, and named lines a glob in the same list already matched are gone (knip's resolved entry set is identical without them). Existing exports this surfaces are listed by name like every other pre-existing unused export (below);
+- `scripts/knip-entry-exports.test.mjs` with `scripts/knip-entry-table.test-support.mjs` and `scripts/knip-probe.test-support.mjs`: the probe table is knip's own resolved entry list (one programmatic knip run that records every file knip adds as an entry and how), not a parser of our own. A coarse scan of package.json scripts and workflow lines can only add: a file it sees run by path that knip does not list as an entry fails the test by name. The test then appends one unused export to every table file in a temp copy (used only through its real path, since macOS `tmpdir()` is a symlink), runs knip once with the exact `knip.jsonc` CI runs, and fails when any probe goes unreported outside the files knip's own ignore matcher covers.
+- `scripts/check-knip-export-coverage.mjs`: knip export coverage never shrinks. It probes every source file in a temp copy, runs knip with this tree's `knip.jsonc` and with the base branch's (or the branch's first `knip.jsonc` when the base has none), and fails naming every file the base export-checked that this config does not.
+
+### Why
+
+- oxlint catches unused variables inside a file. It cannot see a file nothing imports, an export nobody consumes, or a dependency nothing uses (senpi#4419).
+
+### Why an extension could not handle it
+
+- Repository tooling that runs before any agent code exists.
+
+### Expected merge conflict zones
+
+- LOW: the root `scripts` and `devDependencies` blocks in `package.json`. Upstream pi-mono has no knip, so on a sync keep `knip:check` and the pin.
+
+## 2026-10-22 - Replace Biome with oxlint and oxfmt (senpi#3976)
+
+### What changed
+
+- `biome.json`: removed. `.oxlintrc.json` and `.oxfmtrc.json` take over, scoped to the same 6,393 files through negated ignore patterns; the tab/3/120 layout carries over through `oxfmt --migrate=biome`.
+- `package.json`: `check` runs `npm run lint` (`oxlint --deny-warnings`), `npm run fmt:check` (`oxfmt --check`) and `npm run lint:ratchet` in place of `biome check --error-on-warnings .`; `check:fix` runs `npm run fmt` and `oxlint --fix` first. `@biomejs/biome` is replaced by exact pins of `oxlint` 1.89.0, `oxfmt` 0.74.0 and `oxc-parser` 0.148.0. Every type-aware rule is set off in `.oxlintrc.json` (lint runs without `--type-aware`, so an enabled one would be skipped silently).
+
+### Why
+
+- Sisyphus Labs moved every repository to the oxc toolchain (approved 2026-10-20). The per-file ratchet stops new `any`, `@ts-` comments and non-null assertions while the existing ones are rewritten later.
+
+### Why an extension could not handle it
+
+- The lint and format toolchain runs before any agent code exists.
+
+### Expected merge conflict zones
+
+- The `check` script chain and root `devDependencies` in `package.json`. Upstream pi-mono still uses Biome: on a sync, keep this repository's oxc scripts and pins and do not restore `biome.json`.
+
+
+## 2026-10-22 - hono and @hono/node-server overrides for GHSA-5r4p-p66f-jhc7 and GHSA-rmxm-3fg6-px4f
+
+### What changed
+
+- `package.json`: the root `overrides` block moves `hono` from 4.13.8 to 4.13.11 and `@hono/node-server` from 2.1.1 to 2.1.3; `package-lock.json`, `bun.lock` and the coding-agent install lock resolve both versions.
+
+### Why
+
+- GHSA-5r4p-p66f-jhc7 (`hono`) and GHSA-rmxm-3fg6-px4f (`@hono/node-server`), both moderate: `serveStatic` decoded the request path twice, so middleware guarding static paths could be bypassed. `hono` and `@hono/node-server` each ship a `serveStatic`, and both arrive through the `@modelcontextprotocol/sdk` subtree the fork does not declare, so both pins move.
+
+### Why an extension could not handle it
+
+- Dependency resolution is read by the package manager before any extension is loaded.
+
+### Expected merge conflict zones
+
+- The root `overrides` block in `package.json` and the matching lockfile entries, if another override bump lands first.
+
+## 2026-10-21 - Quarantine the agent dir for every test process (senpi#3867)
+
+### What changed
+
+- `packages/coding-agent/vitest.config.ts`, `packages/senpi-codemode/vitest.config.ts`: each calls `quarantineVitestAgentDir()` (fork-only `scripts/vitest-agent-dir-quarantine.mjs`) before its config is built. A Vitest run that `scripts/run-tests.mjs` did not already quarantine (the codemode gate calls Vitest directly) gets a temp `SENPI_CODING_AGENT_DIR` under `tmpdir()`. Every inherited `*_CODING_AGENT_DIR` lane is dropped, `SENPI_TEST_AGENT_DIR_GUARD=1` arms the guard for that process tree, and the dir is removed on exit. `scripts/run-tests.mjs` applies the same helper (fork-only `scripts/test-agent-dir.mjs`) to each run's owned temp root. The shared `vitest.base.ts` is untouched, because the evals configs import it and must read the real agent dir.
+
+### Why
+
+- senpi#3867: `getAgentDir()` throws in a senpi test run when it resolves the real agent dir. Kernels, compiled binaries and other children that tests spawn inherited no quarantined dir, so they resolved, and could write, the real one.
+
+### Why an extension could not handle it
+
+- Test-process environment is fixed before any agent code or extension loads.
+
+### Expected merge conflict zones
+
+- The import block and the line before `export default mergeConfig(` in both `vitest.config.ts` files.
+
+## 2026-10-17 - Pin TypeScript type roots to the repository (senpi#3482)
+
+### What changed
+
+- `tsconfig.base.json`: `typeRoots` is pinned to the repository's own `node_modules/@types` and `node_modules`, next to the existing `types: ["node"]`.
+
+### Why
+
+- With only `types`, TypeScript also looks for `@types` packages in every ancestor directory, so a checkout below a folder with its own `node_modules/@types/node` (for example `~/node_modules`) could typecheck against that copy instead of the repository's. The type roots resolve relative to this file, so every package config that extends it reads types only from the checkout.
+
+### Why an extension could not handle it
+
+- The TypeScript project configuration is read by the compiler before any agent code exists.
+
+### Expected merge conflict zones
+
+- The `compilerOptions` block of `tsconfig.base.json`. Keep `typeRoots` next to `types` when upstream changes either.
+
+## 2026-10-10 - Isolate test-process temp directories (senpi#3064)
+
+### What changed
+
+- `package.json`: script tests run under the temp-owning test launcher.
+- `packages/agent/package.json`, `packages/ai/package.json`, `packages/chord/package.json`, `packages/client/package.json`, `packages/coding-agent/package.json`, `packages/evals/package.json`, `packages/protocol/package.json`, `packages/pty/package.json`, `packages/senpi-codemode/package.json`, `packages/server/package.json`, `packages/session-backends/sqlite-node/package.json`, `packages/telemetry/package.json`, `packages/tui/package.json`: package test commands retain their arguments while launching under private temporary storage.
+- `.github/workflows/ci.yml`, `.github/workflows/releasability.yml`: direct Vitest/Bun test invocations use the same launcher and enable its post-exit temp leak guard.
+
+### Why
+
+- The launcher must set TMPDIR before Vitest constructs its core transform-copy cache, and CI must exercise the same cleanup contract as local package tests.
+
+### Why an extension could not handle it
+
+- Package scripts and CI workflows execute before any agent extension is loaded.
+
+### Expected merge conflict zones
+
+- Test scripts and CI commands. Preserve the selected runtime, reporters, shards and forwarded arguments when merging.
+
+## 2026-10-04 - Biome skips the vendored pi codemode runtime (codemode plan node 18, part 1)
+
+### What changed
+
+- `biome.json`: `packages/senpi-codemode/src/kernels/sandbox/vendor/**` and `packages/senpi-codemode/test/sandbox/vendor/**` are excluded from formatting and lint.
+
+### Why
+
+- Those files are upstream's source and test, kept byte-identical (apart from an attribution header) so their provenance stays checkable against the release and a future sync re-applies only the marked local blocks. Formatting them would rewrite every line.
+
+### Why an extension could not handle it
+
+- This is repository tooling configuration.
+
+### Expected merge conflict zones
+
+- LOW: the `files.includes` list in `biome.json`.
+
 ## 2026-09-30 - Sync with upstream v0.99.1 (6a4af07d6): paths divergent from the new pin
 
 ### What changed
@@ -878,3 +1325,42 @@ Every remaining audited production path with no nearer tracker than the root:
 - HIGH: root `package.json` `scripts`, `devDependencies`, `overrides` and `engines` whenever upstream bumps tooling or adds a `check:*` step.
 - MEDIUM: `tsconfig.json` `paths` when upstream adds a workspace or subpath export; `vitest.base.ts` alias list for the same reason.
 - LOW: `packages/chord/package.json` and `packages/telemetry/package.json` version lines on every upstream release; `packages/chord/src/types.ts` re-wraps whenever upstream edits those conditional types.
+
+## 2026-10-02 - Upstream durable package not taken (upstream v1.0.0 sync)
+
+### What changed
+
+- `packages/durable/src/harness/agent.ts`
+- `packages/durable/src/harness/compaction.ts`
+- `packages/durable/src/harness/define.ts`
+- `packages/durable/src/harness/events.ts`
+- `packages/durable/src/harness/inbox.ts`
+- `packages/durable/src/harness/json.ts`
+- `packages/durable/src/harness/output.ts`
+- `packages/durable/src/harness/task-graph.ts`
+- `packages/durable/src/harness/tool.ts`
+- `packages/durable/src/harness/usage.ts`
+- `packages/durable/src/harness/view.ts`
+- `packages/durable/src/tools/bash.ts`
+- `packages/durable/src/tools/edit.ts`
+- `packages/durable/src/tools/env.ts`
+- `packages/durable/src/tools/file-mutation-queue.ts`
+- `packages/durable/src/tools/image.ts`
+- `packages/durable/src/tools/index.ts`
+- `packages/durable/src/tools/read.ts`
+- `packages/durable/src/tools/write.ts`
+- `packages/durable/src/truncate.ts`
+
+None of these upstream paths exist in the fork. Upstream moved the agent harness out of `packages/agent` into a new `packages/durable` package (7fd478a2e); git records these files as rename destinations of the harness the fork keeps. The fork keeps its harness in `packages/agent/src/harness/**` byte-identical to the previous fork state, and `packages/durable` stays on `.github/agent/upstream-exclusions.txt`.
+
+### Why
+
+The fork's session runtime, compaction, task and eval surfaces are built on its own harness; adopting the durable package would rewrite those surfaces and remove fork behaviour. Real fixes upstream makes in these files are ported into the kept harness instead (see the fork-owned trees rule in `.github/agent/merge-driver.md`).
+
+### Why an extension could not handle it
+
+This is a package-level choice about which source tree ships; extensions cannot replace the agent harness.
+
+### Expected merge conflict zones
+
+Every upstream change under `packages/durable/src/**` appears as a deleted-by-us path; resolve by keeping it absent and porting real fixes into `packages/agent/src/harness/**`.

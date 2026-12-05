@@ -46,8 +46,10 @@ async function fixture(mode: Mode, metadata = false) {
 		createExtensionUIContext: () => undefined,
 		chatContainer: { clear: vi.fn() },
 		editor: { getText: () => "", setText: vi.fn() },
+		readInitialMessages: vi.fn(async () => undefined),
 		renderInitialMessages: vi.fn(),
 		showStatus: vi.fn(),
+		setExtensionStatus: vi.fn(),
 		flushCompactionQueue: vi.fn(async () => {}),
 		setupAutocompleteProvider: vi.fn(),
 		setupExtensionShortcuts: vi.fn(),
@@ -83,7 +85,7 @@ async function fixture(mode: Mode, metadata = false) {
 	const assistant = manager.appendMessage(fauxAssistantMessage("one"));
 	const user = manager.appendMessage({ role: "user", content: "second", timestamp: 2 });
 	const leaf = manager.appendMessage(fauxAssistantMessage("two"));
-	harness.agent.state.messages = manager.buildSessionContext().messages;
+	harness.agent.state.messages = (await manager.buildSessionContext()).messages;
 	return {
 		harness,
 		manager,
@@ -105,16 +107,16 @@ describe.each<Mode>(["rpc", "print", "interactive"])("%s extension context", (mo
 		const result = await ctx.editUserMessage(user, "  revised second  ", options);
 		expect(edit).toHaveBeenCalledExactlyOnceWith(user, "  revised second  ", options);
 		expect(result.cancelled).toBe(false);
-		const entry = manager.getEntry(result.entryId!);
+		const entry = await manager.getEntry(result.entryId!);
 		expect(entry).toMatchObject({ type: "message", parentId: assistant, message: { role: "user" } });
 		if (entry?.type !== "message") throw new Error("expected edited message");
 		expect(getMessageText(entry.message)).toBe("revised second");
-		expect(manager.getEntry(manager.getLeafId()!)).toMatchObject({ type: "custom", parentId: entry.id });
+		expect(await manager.getEntry(manager.getLeafId()!)).toMatchObject({ type: "custom", parentId: entry.id });
 		expect(manager.getLeafId()).not.toBe(entry.id);
-		expect(manager.getEntry(user)).toBeDefined();
+		expect(await manager.getEntry(user)).toBeDefined();
 		if (mode === "interactive") expect(ui.renderInitialMessages).toHaveBeenCalledOnce();
 		await ctx.navigateTree({ entryId: entry.id, expectedLeafId: manager.getLeafId()!, summarize: false });
-		expect(manager.getEntry(manager.getLeafId()!)).toMatchObject({ type: "custom", parentId: assistant });
+		expect(await manager.getEntry(manager.getLeafId()!)).toMatchObject({ type: "custom", parentId: assistant });
 	});
 
 	it.each<UserEditReason>(["not-found", "not-user", "empty", "stale-leaf"])(
@@ -217,9 +219,9 @@ describe("RpcClient user edits and navigation", () => {
 			expect(manager.getLeafId()).toBe(user);
 			expect(harness.session.messages.map(getMessageText)).toEqual(["first", "one", "second"]);
 			if (metadata) {
-				const appended = manager.getEntries().at(-1)!;
+				const appended = (await manager.getEntries()).at(-1)!;
 				expect(appended).toMatchObject({ type: "custom", parentId: user, customType: "edit-test-metadata" });
-				expect(manager.getBranch()).not.toContainEqual(appended);
+				expect(await manager.getBranch()).not.toContainEqual(appended);
 			}
 		},
 	);

@@ -1,6 +1,6 @@
 {
 	"name": "@earendil-works/pi-protocol",
-	"version": "2026.10.1-2",
+	"version": "2026.12.5",
 	"description": "Transport-neutral CBOR protocol for remote pi sessions",
 	"type": "module",
 	"main": "./dist/index.js",
@@ -18,7 +18,7 @@
 	"scripts": {
 		"clean": "shx rm -rf dist",
 		"build": "tsc -p tsconfig.build.json",
-		"test": "vitest --run",
+		"test": "bun --bun ../../scripts/run-tests.mjs vitest --run",
 		"prepublishOnly": "npm run clean && npm run build"
 	},
 	"keywords": [

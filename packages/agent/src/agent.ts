@@ -6,6 +6,7 @@ import {
 	readProviderDiagnostic,
 	type SimpleStreamOptions,
 	sanitizeProviderDiagnostic,
+	sanitizeProviderErrorMessage,
 	type TextContent,
 	type ThinkingBudgets,
 	type TranscriptContext,
@@ -17,6 +18,13 @@ import {
 	runAgentLoopContinue,
 } from "./agent-loop.ts";
 import { ProviderRetryWatchdogAbortError } from "./assistant-terminal-state.ts";
+import {
+	dispatchInternalAgent,
+	type InternalAgentChannel,
+	type InternalLoopConfig,
+	internalLoopSink,
+} from "./internal-events.ts";
+import { isLocalFailure, localFailurePort } from "./local-failure.ts";
 import { getDefaultStreamFn } from "./stream-fn.ts";
 import type {
 	AfterToolCallContext,
@@ -99,6 +107,7 @@ function createMutableAgentState(initialState?: AgentInitialState): MutableAgent
 
 	return {
 		systemPrompt: initialState?.systemPrompt ?? "",
+		systemPromptStablePrefix: initialState?.systemPromptStablePrefix,
 		model: initialState?.model ?? DEFAULT_MODEL,
 		thinkingLevel: initialState?.thinkingLevel ?? "off",
 		reasoningBaseline: initialState?.reasoningBaseline,
@@ -125,6 +134,8 @@ function createMutableAgentState(initialState?: AgentInitialState): MutableAgent
 
 /** Options for constructing an {@link Agent}. */
 export interface AgentOptions {
+	/** @internal Construction-time channel for senpi's session layer only. */
+	internalChannel?: InternalAgentChannel;
 	initialState?: AgentInitialState;
 	convertToLlm?: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
@@ -146,18 +157,50 @@ export interface AgentOptions {
 	) => Promise<AgentLoopTurnUpdate | undefined> | AgentLoopTurnUpdate | undefined;
 	steeringMode?: QueueMode;
 	followUpMode?: QueueMode;
+	/** Lets the owner of queued input commit its consumption before the loop sends it (senpi#3549). */
+	queuedInputPort?: QueuedInputPort;
 	sessionId?: string;
 	thinkingBudgets?: ThinkingBudgets;
 	transport?: Transport;
 	timeoutMs?: number;
 	streamStartTimeoutMs?: number;
+	streamKeepAliveTimeoutMs?: number;
 	maxRetryDelayMs?: number;
 	toolExecution?: ToolExecutionMode;
+	toolHost?: AgentLoopConfig["toolHost"];
+	batchStoreFactory?: AgentLoopConfig["batchStoreFactory"];
+	afterToolFreeze?: AgentLoopConfig["afterToolFreeze"];
+	executionScope?: AgentLoopConfig["executionScope"];
+	/** Makes each finished model step durable before the loop acts on it (hosted custody, C6 C.P3); unset on fused and split-local. */
+	commitStep?: AgentLoopConfig["commitStep"];
+	onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
 	removedToolHints?: Record<string, string>;
 	resolveUnknownToolCall?: AgentLoopConfig["resolveUnknownToolCall"];
 	abortServerSideFallback?: boolean;
 	/** Cursor exec-channel tool handlers; see {@link AgentLoopConfig.cursorExecHandlers}. */
 	cursorExecHandlers?: AgentLoopConfig["cursorExecHandlers"];
+}
+
+/**
+ * Claimed messages going back to their queue. Both answers are false once a clear landed after the claim:
+ * `restorable` asks before anything is recorded, `restore` puts the messages back only while that still holds.
+ */
+export interface QueuedGiveBack {
+	restorable(): boolean;
+	restore(): boolean;
+}
+
+/** The owner side of the steering and follow-up queues; every drain, restore and consumption goes through it. */
+export interface QueuedInputPort {
+	/** Runs `drain` (the native queue's drain) under the owner's gate and returns what it may hand to a turn. */
+	claim(queue: "steering" | "followUp", drain: () => AgentMessage[]): Promise<AgentMessage[]>;
+	/** Gives claimed messages back under the owner's gate; a clear that landed after the claim wins. */
+	release(queue: "steering" | "followUp", messages: AgentMessage[], giveBack: QueuedGiveBack): Promise<void>;
+	/**
+	 * Called with drained queued messages before any of them enters the context or a provider request.
+	 * Resolve once their consumption is durable; a rejection restores them and fails this attempt.
+	 */
+	commitConsumption(queue: "steering" | "followUp", messages: AgentMessage[]): Promise<void>;
 }
 
 export interface AgentContinuationOptions {
@@ -167,6 +210,13 @@ export interface AgentContinuationOptions {
 	timeoutMs?: number;
 	/** Override the provider stream-start timeout for the continuation's first provider request only. */
 	streamStartTimeoutMs?: number;
+}
+
+const LLM_ROLES: ReadonlySet<string> = new Set(["user", "assistant", "toolResult", "system"]);
+
+/** A queued message with an app-defined role (monitor, task or background-command notices). */
+function isBackgroundNotice(message: AgentMessage): boolean {
+	return !LLM_ROLES.has(message.role);
 }
 
 class PendingMessageQueue {
@@ -190,10 +240,24 @@ class PendingMessageQueue {
 		return this.clearGeneration;
 	}
 
+	/**
+	 * `one-at-a-time` gives each queued LLM message (user, assistant, tool result, system) its own
+	 * drain. Background notices (custom roles, such as monitor or task events) queued back to back
+	 * are one batch: a burst of events is answered by one turn instead of one turn per event.
+	 */
 	peek(): AgentMessage[] {
 		if (this.mode === "all") return this.messages.slice();
 		const first = this.messages[0];
-		return first ? [first] : [];
+		if (!first) return [];
+		if (!isBackgroundNotice(first)) return [first];
+		let end = 1;
+		while (end < this.messages.length && isBackgroundNotice(this.messages[end]!)) end++;
+		return this.messages.slice(0, end);
+	}
+
+	/** Every queued message, whatever the drain mode. */
+	all(): AgentMessage[] {
+		return this.messages.slice();
 	}
 
 	drain(): AgentMessage[] {
@@ -204,6 +268,22 @@ class PendingMessageQueue {
 
 	prepend(messages: AgentMessage[]): void {
 		this.messages = [...messages, ...this.messages];
+	}
+
+	/** Remove this exact message object; false when it is no longer queued (already drained). */
+	remove(message: AgentMessage): boolean {
+		const index = this.messages.indexOf(message);
+		if (index === -1) return false;
+		this.messages.splice(index, 1);
+		return true;
+	}
+
+	/** Swap this exact message object for another in place; false when it is no longer queued. */
+	replace(message: AgentMessage, next: AgentMessage): boolean {
+		const index = this.messages.indexOf(message);
+		if (index === -1) return false;
+		this.messages[index] = next;
+		return true;
 	}
 
 	clear(): void {
@@ -226,10 +306,13 @@ type ActiveRun = {
  * and exposes queueing APIs for steering and follow-up messages.
  */
 export class Agent {
+	readonly #internalChannel: InternalAgentChannel | undefined;
 	private _state: MutableAgentState;
 	private readonly listeners = new Set<(event: AgentEvent, signal: AbortSignal) => Promise<void> | void>();
 	private readonly steeringQueue: PendingMessageQueue;
 	private readonly followUpQueue: PendingMessageQueue;
+	/** The last run ended in a provider error with follow-ups queued: the next run takes them at its first turn. */
+	private followUpsParked = false;
 
 	public convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	public transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
@@ -247,6 +330,7 @@ export class Agent {
 		signal?: AbortSignal,
 	) => Promise<AfterToolCallResult | undefined>;
 	public finishTurn?: FinishTurn;
+	public queuedInputPort?: QueuedInputPort;
 	public prepareRequest?: PrepareRequest;
 	public prepareNextTurn?: (
 		signal?: AbortSignal,
@@ -265,10 +349,20 @@ export class Agent {
 	public timeoutMs?: number;
 	/** Optional bound on the wait for the first provider stream event. */
 	public streamStartTimeoutMs?: number;
+	/** Optional bound on how long keep-alives alone may hold a provider request without content. */
+	public streamKeepAliveTimeoutMs?: number;
+	private readonly transportActivityListeners = new Set<() => void>();
 	/** Optional cap for provider-requested retry delays. */
 	public maxRetryDelayMs?: number;
 	/** Tool execution strategy for assistant messages that contain multiple tool calls. */
 	public toolExecution: ToolExecutionMode;
+	public toolHost?: AgentLoopConfig["toolHost"];
+	public batchStoreFactory?: AgentLoopConfig["batchStoreFactory"];
+	public afterToolFreeze?: AgentLoopConfig["afterToolFreeze"];
+	public executionScope: NonNullable<AgentLoopConfig["executionScope"]>;
+	private readonly commitStep?: AgentLoopConfig["commitStep"];
+	public getExecutionScope?: () => NonNullable<AgentLoopConfig["executionScope"]>;
+	public onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
 	/** Migration guidance returned when a removed tool name is called. */
 	public removedToolHints: Record<string, string>;
 	/** Optional call-time resolver for tools absent from the request context. */
@@ -289,6 +383,7 @@ export class Agent {
 	constructor(options: AgentOptions) {
 		// Older compiled consumers may omit options or streamFn even though the current API requires them.
 		const runtimeOptions: Partial<AgentOptions> = options ?? {};
+		this.#internalChannel = runtimeOptions.internalChannel;
 		this._state = createMutableAgentState(runtimeOptions.initialState);
 		this.convertToLlm = runtimeOptions.convertToLlm ?? defaultConvertToLlm;
 		this.transformContext = runtimeOptions.transformContext;
@@ -300,6 +395,7 @@ export class Agent {
 		this.beforeToolCall = runtimeOptions.beforeToolCall;
 		this.afterToolCall = runtimeOptions.afterToolCall;
 		this.finishTurn = runtimeOptions.finishTurn;
+		this.queuedInputPort = runtimeOptions.queuedInputPort;
 		this.prepareRequest = runtimeOptions.prepareRequest;
 		this.prepareNextTurn = runtimeOptions.prepareNextTurn;
 		this.prepareNextTurnWithContext = runtimeOptions.prepareNextTurnWithContext;
@@ -310,8 +406,15 @@ export class Agent {
 		this.transport = runtimeOptions.transport ?? "auto";
 		this.timeoutMs = runtimeOptions.timeoutMs;
 		this.streamStartTimeoutMs = runtimeOptions.streamStartTimeoutMs;
+		this.streamKeepAliveTimeoutMs = runtimeOptions.streamKeepAliveTimeoutMs;
 		this.maxRetryDelayMs = runtimeOptions.maxRetryDelayMs;
 		this.toolExecution = runtimeOptions.toolExecution ?? "parallel";
+		this.toolHost = runtimeOptions.toolHost;
+		this.batchStoreFactory = runtimeOptions.batchStoreFactory;
+		this.afterToolFreeze = runtimeOptions.afterToolFreeze;
+		this.executionScope = runtimeOptions.executionScope ?? { id: crypto.randomUUID(), root: "" };
+		this.commitStep = runtimeOptions.commitStep;
+		this.onExecutionPipeline = runtimeOptions.onExecutionPipeline;
 		this.removedToolHints = runtimeOptions.removedToolHints ?? {};
 		this.resolveUnknownToolCall = runtimeOptions.resolveUnknownToolCall;
 		this.abortServerSideFallback = runtimeOptions.abortServerSideFallback;
@@ -328,6 +431,16 @@ export class Agent {
 	 * `agent_end` is the final emitted event for a run, but the agent does not
 	 * become idle until all awaited listeners for that event have settled.
 	 */
+	/**
+	 * Bytes the provider reports for the active request (SSE pings, keep-alive comments), before or between assistant
+	 * events. A caller that bounds a request's wait (the session retry watchdog) reads these as liveness. Returns the
+	 * unsubscribe.
+	 */
+	onTransportActivity(listener: () => void): () => void {
+		this.transportActivityListeners.add(listener);
+		return () => this.transportActivityListeners.delete(listener);
+	}
+
 	subscribe(listener: (event: AgentEvent, signal: AbortSignal) => Promise<void> | void): () => void {
 		this.listeners.add(listener);
 		return () => this.listeners.delete(listener);
@@ -370,6 +483,16 @@ export class Agent {
 		this.followUpQueue.enqueue(message);
 	}
 
+	/** Remove one queued steering or follow-up message by identity; false once it was drained into a turn. */
+	removeQueuedMessage(message: AgentMessage): boolean {
+		return this.steeringQueue.remove(message) || this.followUpQueue.remove(message);
+	}
+
+	/** Replace one queued message by identity, keeping its place; false once it was drained into a turn. */
+	replaceQueuedMessage(message: AgentMessage, next: AgentMessage): boolean {
+		return this.steeringQueue.replace(message, next) || this.followUpQueue.replace(message, next);
+	}
+
 	/** Remove all queued steering messages. */
 	clearSteeringQueue(): void {
 		this.steeringQueue.clear();
@@ -391,8 +514,10 @@ export class Agent {
 		return this.steeringQueue.hasItems() || this.followUpQueue.hasItems();
 	}
 
-	/** Preview the messages selected for the next turn without consuming them. */
-	peekQueuedMessages(): AgentMessage[] {
+	/** Preview next-turn messages, or both queues with { all: true }, without consuming them. */
+	peekQueuedMessages(options?: { all?: boolean }): AgentMessage[] {
+		// `all` is every queued message: in `one-at-a-time` mode a queue's next drain is only its head (omo#14428).
+		if (options?.all) return [...this.steeringQueue.all(), ...this.followUpQueue.all()];
 		const steering = this.steeringQueue.peek();
 		return steering.length > 0 ? steering : this.followUpQueue.peek();
 	}
@@ -475,9 +600,8 @@ export class Agent {
 			return;
 		}
 
-		const queuedSteering = this.steeringQueue.drain();
-		if (queuedSteering.length > 0) {
-			await this.runPromptMessages(queuedSteering, {
+		if (this.steeringQueue.hasItems()) {
+			await this.runQueuedMessages("steering", {
 				skipInitialSteeringPoll: true,
 				initialRequestTimeoutMs: options.timeoutMs,
 				initialRequestStreamStartTimeoutMs: options.streamStartTimeoutMs,
@@ -485,9 +609,8 @@ export class Agent {
 			return;
 		}
 
-		const queuedFollowUps = this.followUpQueue.drain();
-		if (queuedFollowUps.length > 0) {
-			await this.runPromptMessages(queuedFollowUps, {
+		if (this.followUpQueue.hasItems()) {
+			await this.runQueuedMessages("followUp", {
 				initialRequestTimeoutMs: options.timeoutMs,
 				initialRequestStreamStartTimeoutMs: options.streamStartTimeoutMs,
 			});
@@ -513,9 +636,8 @@ export class Agent {
 		}
 
 		if (lastMessage.role === "assistant") {
-			const queuedSteering = this.steeringQueue.drain();
-			if (queuedSteering.length > 0) {
-				await this.runPromptMessages(queuedSteering, {
+			if (this.steeringQueue.hasItems()) {
+				await this.runQueuedMessages("steering", {
 					skipInitialSteeringPoll: true,
 					initialRequestTimeoutMs: options.timeoutMs,
 					initialRequestStreamStartTimeoutMs: options.streamStartTimeoutMs,
@@ -523,9 +645,8 @@ export class Agent {
 				return;
 			}
 
-			const queuedFollowUps = this.followUpQueue.drain();
-			if (queuedFollowUps.length > 0) {
-				await this.runPromptMessages(queuedFollowUps, {
+			if (this.followUpQueue.hasItems()) {
+				await this.runQueuedMessages("followUp", {
 					initialRequestTimeoutMs: options.timeoutMs,
 					initialRequestStreamStartTimeoutMs: options.streamStartTimeoutMs,
 				});
@@ -569,12 +690,81 @@ export class Agent {
 			await runAgentLoop(
 				messages,
 				this.createContextSnapshot(),
+				// A run started from new input takes follow-ups an error-ended run parked; a retry or other continuation
+				// leaves them for that run (omo#14428).
+				this.createLoopConfig({ ...options, takeParkedFollowUps: true }),
+				(event) => this.processEvents(event),
+				signal,
+				this.streamFunction,
+			);
+		});
+	}
+
+	/**
+	 * Starts a run from one queue. Without a port the queue is drained now, as before; with one, the drain is
+	 * claimed and its consumption committed inside the run, before any of it reaches the context.
+	 */
+	private async runQueuedMessages(
+		queue: "steering" | "followUp",
+		options: Parameters<Agent["runPromptMessages"]>[1],
+	): Promise<void> {
+		const pendingQueue = queue === "steering" ? this.steeringQueue : this.followUpQueue;
+		const port = this.queuedInputPort;
+		// This run starts from the queue itself, so it takes the parked input in the queue's own drain order.
+		this.followUpsParked = false;
+		if (!port) {
+			await this.runPromptMessages(pendingQueue.drain(), options);
+			return;
+		}
+		await this.runWithLifecycle(async (signal) => {
+			const messages = await this.takeQueuedMessages(queue);
+			if (messages.length === 0) return;
+			await runAgentLoop(
+				messages,
+				this.createContextSnapshot(),
 				this.createLoopConfig(options),
 				(event) => this.processEvents(event),
 				signal,
 				this.streamFunction,
 			);
 		});
+	}
+
+	/**
+	 * Takes one queue's messages for a run: a plain drain without a port; with one, a claim whose consumption is
+	 * committed before the caller puts anything into the context, released again if that commit fails.
+	 */
+	private async takeQueuedMessages(queue: "steering" | "followUp"): Promise<AgentMessage[]> {
+		const pendingQueue = queue === "steering" ? this.steeringQueue : this.followUpQueue;
+		const port = this.queuedInputPort && localFailurePort(this.queuedInputPort);
+		if (!port) return pendingQueue.drain();
+		let generation = pendingQueue.getClearGeneration();
+		const messages = await port.claim(queue, () => {
+			generation = pendingQueue.getClearGeneration();
+			return pendingQueue.drain();
+		});
+		if (messages.length === 0) return messages;
+		try {
+			await port.commitConsumption(queue, messages);
+		} catch (error) {
+			await port.release(queue, messages, this.giveBack(queue, messages, generation));
+			throw error;
+		}
+		return messages;
+	}
+
+	/** The one give-back every queue exit uses: a clear since `generation` (read at the claim) wins. */
+	private giveBack(queue: "steering" | "followUp", messages: AgentMessage[], generation: number): QueuedGiveBack {
+		const pendingQueue = queue === "steering" ? this.steeringQueue : this.followUpQueue;
+		const restorable = () => pendingQueue.getClearGeneration() === generation;
+		return {
+			restorable,
+			restore: () => {
+				if (!restorable()) return false;
+				pendingQueue.prepend(messages);
+				return true;
+			},
+		};
 	}
 
 	private async runContinuation(options: AgentContinuationOptions = {}): Promise<void> {
@@ -596,6 +786,9 @@ export class Agent {
 	private createContextSnapshot(): AgentContext {
 		return {
 			systemPrompt: this._state.systemPrompt,
+			...(this._state.systemPromptStablePrefix === undefined
+				? {}
+				: { systemPromptStablePrefix: this._state.systemPromptStablePrefix }),
 			messages: this._state.messages.slice(),
 			tools: this._state.tools.slice(),
 			...(this._state.declaredTools ? { declaredTools: this._state.declaredTools.slice() } : {}),
@@ -607,14 +800,21 @@ export class Agent {
 			skipInitialSteeringPoll?: boolean;
 			initialRequestTimeoutMs?: number;
 			initialRequestStreamStartTimeoutMs?: number;
+			takeParkedFollowUps?: boolean;
 		} = {},
-	): AgentLoopConfig {
+	): InternalLoopConfig {
 		let skipInitialSteeringPoll = options.skipInitialSteeringPoll === true;
+		const takeFollowUpsAtStart = options.takeParkedFollowUps === true && this.followUpsParked;
+		if (takeFollowUpsAtStart) this.followUpsParked = false;
 		let steeringQueueGeneration = this.steeringQueue.getClearGeneration();
 		let followUpQueueGeneration = this.followUpQueue.getClearGeneration();
 		const finishTurn = this.finishTurn;
+		const queuedInputPort = this.queuedInputPort && localFailurePort(this.queuedInputPort);
+		const giveBack = (queue: "steering" | "followUp", messages: AgentMessage[]): QueuedGiveBack =>
+			this.giveBack(queue, messages, queue === "steering" ? steeringQueueGeneration : followUpQueueGeneration);
 		const reasoning = (this._state.reasoningBaseline as ThinkingLevel | undefined) ?? this._state.thinkingLevel;
 		return {
+			...internalLoopSink(this.#internalChannel),
 			model: this._state.model,
 			reasoning: reasoning === "off" ? undefined : reasoning,
 			thinkingSelection: this._state.thinkingSelection,
@@ -626,12 +826,22 @@ export class Agent {
 			thinkingBudgets: this.thinkingBudgets,
 			timeoutMs: this.timeoutMs,
 			streamStartTimeoutMs: this.streamStartTimeoutMs,
+			streamKeepAliveTimeoutMs: this.streamKeepAliveTimeoutMs,
+			onTransportActivity: () => {
+				for (const listener of this.transportActivityListeners) listener();
+			},
 			initialRequestTimeoutMs: options.initialRequestTimeoutMs,
 			initialRequestStreamStartTimeoutMs: options.initialRequestStreamStartTimeoutMs,
 			maxRetryDelayMs: this.maxRetryDelayMs,
 			abortServerSideFallback: this.abortServerSideFallback,
 			cursorExecHandlers: this.cursorExecHandlers,
 			toolExecution: this.toolExecution,
+			toolHost: this.toolHost,
+			batchStoreFactory: this.batchStoreFactory,
+			afterToolFreeze: this.afterToolFreeze,
+			executionScope: this.getExecutionScope?.() ?? this.executionScope,
+			...(this.commitStep ? { commitStep: this.commitStep } : {}),
+			onExecutionPipeline: this.onExecutionPipeline,
 			removedToolHints: this.removedToolHints,
 			resolveUnknownToolCall: this.resolveUnknownToolCall,
 			beforeToolCall: this.beforeToolCall,
@@ -663,21 +873,26 @@ export class Agent {
 					skipInitialSteeringPoll = false;
 					return [];
 				}
-				steeringQueueGeneration = this.steeringQueue.getClearGeneration();
-				return this.steeringQueue.drain();
+				const drain = () => {
+					steeringQueueGeneration = this.steeringQueue.getClearGeneration();
+					return this.steeringQueue.drain();
+				};
+				return queuedInputPort ? queuedInputPort.claim("steering", drain) : drain();
 			},
+			takeFollowUpsAtStart,
 			getFollowUpMessages: async () => {
-				followUpQueueGeneration = this.followUpQueue.getClearGeneration();
-				return this.followUpQueue.drain();
+				const drain = () => {
+					followUpQueueGeneration = this.followUpQueue.getClearGeneration();
+					return this.followUpQueue.drain();
+				};
+				return queuedInputPort ? queuedInputPort.claim("followUp", drain) : drain();
 			},
-			restorePendingMessages: (queue, messages) => {
-				if (queue === "steering") {
-					if (this.steeringQueue.getClearGeneration() !== steeringQueueGeneration) return;
-					this.steeringQueue.prepend(messages);
-					return;
-				}
-				if (this.followUpQueue.getClearGeneration() !== followUpQueueGeneration) return;
-				this.followUpQueue.prepend(messages);
+			commitQueuedConsumption: queuedInputPort
+				? (queue, messages) => queuedInputPort.commitConsumption(queue, messages)
+				: undefined,
+			restorePendingMessages: async (queue, messages) => {
+				if (queuedInputPort) await queuedInputPort.release(queue, messages, giveBack(queue, messages));
+				else giveBack(queue, messages).restore();
 			},
 		};
 	}
@@ -712,11 +927,24 @@ export class Agent {
 			) {
 				await this.runQueuedMessagesAfterAgentEnd(abortController.signal);
 			}
+			// Follow-ups an error-ended run parked join the next run's first turn boundary, so their entries are
+			// written even when that run's provider request fails too (omo#14428). A suppressed drain only hands this
+			// run's post-run decision to its owner (a retry, a compaction, agent_before_settle); the mark affects only
+			// the next run, so it holds either way.
+			this.followUpsParked =
+				!abortController.signal.aborted &&
+				this.followUpQueue.hasItems() &&
+				this.lastAssistantStopReason() === "error";
 		} catch (error) {
 			await this.handleRunFailure(error, abortController.signal.aborted);
 		} finally {
 			this.finishRun();
 		}
+	}
+
+	private lastAssistantStopReason(): string | undefined {
+		const lastMessage = this._state.messages.at(-1);
+		return lastMessage?.role === "assistant" ? lastMessage.stopReason : undefined;
 	}
 
 	private canDrainQueuedMessagesAfterRun(): boolean {
@@ -728,7 +956,7 @@ export class Agent {
 	}
 
 	private async runQueuedMessagesAfterAgentEnd(signal: AbortSignal): Promise<void> {
-		const queuedSteering = this.steeringQueue.drain();
+		const queuedSteering = this.steeringQueue.hasItems() ? await this.takeQueuedMessages("steering") : [];
 		if (queuedSteering.length > 0) {
 			await runAgentLoop(
 				queuedSteering,
@@ -741,7 +969,7 @@ export class Agent {
 			return;
 		}
 
-		const queuedFollowUps = this.followUpQueue.drain();
+		const queuedFollowUps = this.followUpQueue.hasItems() ? await this.takeQueuedMessages("followUp") : [];
 		if (queuedFollowUps.length === 0) {
 			return;
 		}
@@ -769,8 +997,11 @@ export class Agent {
 			errorMessage: error instanceof Error ? error.message : String(error),
 			...(providerDiagnostic === undefined ? {} : { providerDiagnostic }),
 			...(error instanceof ProviderRetryWatchdogAbortError ? { abortSource: "provider" as const } : {}),
+			...(!aborted && isLocalFailure(error) ? { failureSource: "local" as const } : {}),
 			timestamp: Date.now(),
 		} satisfies AgentMessage;
+		// A thrown provider error never passed the stream boundary: classify and redact it the same way (senpi#4282).
+		sanitizeProviderErrorMessage(failureMessage);
 		await this.processEvents({ type: "message_start", message: failureMessage });
 		await this.processEvents({ type: "message_end", message: failureMessage });
 		await this.processEvents({ type: "turn_end", message: failureMessage, toolResults: [] });
@@ -837,6 +1068,8 @@ export class Agent {
 		if (!signal) {
 			throw new Error("Agent listener invoked outside active run");
 		}
+		const internal = dispatchInternalAgent(this.#internalChannel, { event });
+		if (internal) await internal;
 		for (const listener of this.listeners) {
 			await listener(event, signal);
 		}

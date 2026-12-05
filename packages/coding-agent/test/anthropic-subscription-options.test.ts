@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Context, Model } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { claudeCodeMaxContextTokens } from "../src/core/extensions/builtin/anthropic-subscription/context-window.ts";
 import { resetPresetAppendDeprecation } from "../src/core/extensions/builtin/anthropic-subscription/guidance.ts";
 import {
 	type AnthropicSubscriptionAuthLane,
@@ -96,6 +97,7 @@ describe("Claude SDK OAuth provider settings", () => {
 			systemPromptMode: "append",
 			systemPromptFile: "",
 			resumeMode: "yes",
+			compactionOwner: "claude",
 		});
 		expect(loadAnthropicSubscriptionProviderSettings(settings, {})).toEqual({});
 	});
@@ -107,9 +109,11 @@ describe("Claude SDK OAuth provider settings", () => {
 		["tokenInjection", "SENPI_CLAUDE_SDK_OAUTH_TOKEN_INJECTION", "ambient", "config-dir", "oauth-slots", "bad"],
 		["settingSources", "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES", ["user"], ["project"], "local,user", "bad"],
 		["pinnedAccount", "SENPI_CLAUDE_SDK_OAUTH_PINNED_ACCOUNT", "global", "project", "env", ""],
+		["compactionOwner", "SENPI_CLAUDE_SDK_OAUTH_COMPACTION_OWNER", "sdk", "senpi", "sdk", "bad"],
+		["claudeAiConnectors", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS", true, false, "true", "bad"],
 	] as const)("applies env > project > global > default for %s", (key, envName, global, project, env, invalid) => {
 		const manager = layeredSettings({ [key]: global }, { [key]: project });
-		const expectedEnv = key === "settingSources" ? ["local", "user"] : env;
+		const expectedEnv = key === "settingSources" ? ["local", "user"] : key === "claudeAiConnectors" ? true : env;
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: env })[key]).toEqual(expectedEnv);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: invalid })[key]).toEqual(project);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, {})[key]).toEqual(project);
@@ -215,10 +219,37 @@ describe("preset-append deprecation warning in buildAnthropicSubscriptionQueryOp
 });
 
 describe("Claude SDK OAuth query options", () => {
-	it("pins native auto-compaction when provider settings omit compaction preferences", () => {
-		const queryOptions = optionsFor({});
+	// One compaction owner per session: senpi owns by default, so native auto-compact is pinned off
+	// (overriding the user's global Claude Code preference) and back on only for the `sdk` opt-out.
+	it("pins native auto-compaction off by default and on for the sdk compaction owner", () => {
+		expect(optionsFor({}).settings).toEqual({ autoCompactEnabled: false, disableClaudeAiConnectors: true });
+		expect(optionsFor({ compactionOwner: "senpi" }).settings).toEqual({
+			autoCompactEnabled: false,
+			disableClaudeAiConnectors: true,
+		});
+		expect(optionsFor({ compactionOwner: "sdk" }).settings).toEqual({
+			autoCompactEnabled: true,
+			disableClaudeAiConnectors: true,
+		});
+		expect(optionsFor({ claudeAiConnectors: true }).settings).toEqual({ autoCompactEnabled: false });
+	});
 
-		expect(queryOptions.settings).toEqual({ autoCompactEnabled: true });
+	// Claude Code's per-turn token reminder rewrites the prompt each turn and defeats prompt-cache reuse.
+	it("turns Claude Code's total-tokens reminder and compaction off, at senpi's window, only while senpi owns compaction", () => {
+		expect(optionsFor({}).env).toEqual({
+			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+			ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+			CLAUDE_CODE_TOTAL_TOKENS_REMINDER: "off",
+			CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(claudeCodeMaxContextTokens(model().contextWindow)),
+			DISABLE_COMPACT: "1",
+		});
+		expect(optionsFor({ compactionOwner: "sdk" }).env).toEqual({
+			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+			ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+		});
+		expect(optionsFor({ compactionOwner: "sdk", claudeAiConnectors: true }).env).toEqual({
+			CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "16384",
+		});
 	});
 
 	it("keeps preset-append as the Claude Code preset with the three extracted blocks joined", () => {

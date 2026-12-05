@@ -67,7 +67,9 @@ async function runCellUnderBunWithOpenStdin(code: string): Promise<DriverRun> {
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 			stderr += chunk;
 		});
-		const [status] = (await once(child, "exit")) as [number | null];
+		const exitEvent = await once(child, "exit");
+		const status = exitEvent[0];
+		if (typeof status !== "number" && status !== null) throw new Error(`unexpected exit event: ${String(status)}`);
 		if (status !== 0) throw new Error(`bun driver exited with ${status}: ${stderr}`);
 		const report: DriverReport = JSON.parse(await readFile(reportPath, "utf8"));
 		return { stdout, stderr, report };
@@ -102,6 +104,49 @@ describe.skipIf(!bunAvailable)("JavaScript kernel under Bun keeps child output o
 		expect(run.report.result).toMatchObject({ ok: true, valueRepr: '"TEXT_MARKER"' });
 		expect(run.stdout).not.toContain("TEXT_MARKER");
 		expect(textOf(run.report.messages, "stdout")).toBe("");
+	});
+
+	// senpi#8026: a failed `Bun.$` cell carries the command, the exit code and a bounded output tail.
+	it("Given a cell whose `Bun.$` exits non-zero when it fails then the error names the command, exit code and stderr", async () => {
+		const run = await runCellUnderBun("await Bun.$`sh -c 'printf SHELL_FAIL_ERR >&2; exit 3'`.text()");
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			expect(run.report.result.error.message.split("\n")).toEqual([
+				"Failed with exit code 3",
+				"command: sh -c 'printf SHELL_FAIL_ERR >&2; exit 3'",
+				"stderr: SHELL_FAIL_ERR",
+			]);
+		}
+	});
+
+	it("Given a failing `Bun.$` with no stderr and long stdout when it fails then the error keeps a bounded stdout tail", async () => {
+		const run = await runCellUnderBun("await Bun.$`sh -c 'seq 1 5000; exit 2'`.quiet()");
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			const message = run.report.result.error.message;
+			expect(message).toContain("Failed with exit code 2");
+			expect(message).toMatch(/stdout:\n\[last \d+ of \d+ chars\]\n4981\n/);
+			expect(message).toContain("\n5000");
+			expect(message).not.toContain("\n4980\n");
+			expect(message.length).toBeLessThan(2_600);
+		}
+	});
+
+	it("Given parallel() with a finished thunk and a failing `Bun.$` when it fails then both outcomes are reported", async () => {
+		const run = await runCellUnderBun(
+			"await parallel([() => Bun.$`echo first-thunk-finished`.text(), () => Bun.$`definitely-not-a-command-zz --flag`.text()])",
+		);
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			const message = run.report.result.error.message;
+			expect(message).toContain('[0] ok: "first-thunk-finished\\n"');
+			expect(message).toContain("[1] failed: ShellError: Failed with exit code 1");
+			expect(message).toContain("command: definitely-not-a-command-zz --flag");
+			expect(message).toContain("command not found");
+		}
 	});
 
 	it("Given a cell spawning a child with the default stderr when it runs then the child's stderr stays off fd 2", async () => {
@@ -139,7 +184,7 @@ describe.skipIf(!bunAvailable)("JavaScript kernel under Bun keeps the host stdin
 
 	it("Given stdin isolation when the cell redirects its own stdin from a Response then that input still reaches the command", async () => {
 		const run = await runCellUnderBunWithOpenStdin(
-			// biome-ignore lint/suspicious/noTemplateCurlyInString: the placeholder belongs to the cell's own Bun.$ template
+			// oxlint-disable-next-line eslint/no-template-curly-in-string -- the placeholder belongs to the cell's own Bun.$ template
 			'return await Bun.$`cat < ${new Response("own-input")}`.text()',
 		);
 

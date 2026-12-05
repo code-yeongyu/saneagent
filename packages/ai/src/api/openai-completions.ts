@@ -65,9 +65,10 @@ import {
 } from "../utils/provider-diagnostic-sources.ts";
 import { getProviderEnvValue } from "../utils/provider-env.ts";
 import { retryProviderStreamRequest } from "../utils/provider-retry.ts";
+import { reportedCount } from "../utils/reported-count.ts";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
-import { sendWithForcedToolChoiceFallback } from "../utils/tool-choice-fallback.ts";
+import { primeStreamUntilContent, sendWithForcedToolChoiceFallback } from "../utils/tool-choice-fallback.ts";
 import {
 	normalizeToolParametersForMoonshot,
 	normalizeToolParametersForOpenAICompat,
@@ -79,6 +80,7 @@ import {
 	resolveTranscriptTools,
 	type TranscriptContext,
 } from "../utils/transcript.ts";
+import { withTransportActivity } from "../utils/transport-activity-fetch.ts";
 import {
 	appendGrammarToolInputJsonDelta,
 	createGrammarToolInputProperties,
@@ -297,6 +299,21 @@ function isForcedOpenAICompletionsToolChoice(
 	return toolChoice !== undefined && toolChoice !== "auto" && toolChoice !== "none";
 }
 
+/** A chunk that carries model output or a finish: text, reasoning, a tool call, or a finish_reason. */
+function chatChunkHasContent(chunk: unknown): boolean {
+	if (!isRecord(chunk) || !Array.isArray(chunk.choices)) return false;
+	return chunk.choices.some((choice: unknown) => {
+		if (!isRecord(choice)) return false;
+		if (typeof choice.finish_reason === "string" && choice.finish_reason.length > 0) return true;
+		const delta = choice.delta;
+		if (!isRecord(delta)) return false;
+		if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0) return true;
+		return ["content", "reasoning_content", "reasoning", "reasoning_text"].some(
+			(field) => typeof delta[field] === "string" && (delta[field] as string).length > 0,
+		);
+	});
+}
+
 function isReasoningDetailObject(detail: unknown): detail is Record<string, unknown> {
 	return typeof detail === "object" && detail !== null && !Array.isArray(detail);
 }
@@ -406,6 +423,20 @@ function parseLegacyEncryptedReasoningDetail(
 	}
 }
 
+/**
+ * Replays a thought signature that an OpenAI-compatible proxy returned in a tool call's
+ * `provider_specific_fields` (LiteLLM serving Gemini) on the same field, so the replayed call
+ * keeps it even though its id is normalized. A legacy encrypted reasoning detail sharing the
+ * `thoughtSignature` slot travels through `reasoning_details` instead.
+ */
+function withProviderThoughtSignature<TCall extends ChatCompletionMessageToolCall>(
+	call: TCall,
+	thoughtSignature: string | undefined,
+): TCall {
+	if (!thoughtSignature || parseLegacyEncryptedReasoningDetail(thoughtSignature) !== undefined) return call;
+	return { ...call, provider_specific_fields: { thought_signature: thoughtSignature } };
+}
+
 function fillMissingCommonReasoningDetailFields(
 	target: OpenAIReasoningDetailBase,
 	source: OpenAIReasoningDetail,
@@ -511,7 +542,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 	context: TranscriptContext,
 	options?: OpenAICompletionsOptions,
 ): AssistantMessageEventStream => {
-	const stream = new AssistantMessageEventStream();
+	const stream = new AssistantMessageEventStream({ captureBlocks: true });
 	const normalizedContext = resolveTranscript(context, getCompat(model).supportsMidConvoSystemMessages);
 
 	(async () => {
@@ -535,10 +566,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 
 		// `reasoning_details` are replay metadata, not user-visible stream deltas.
 		// Keep them in memory during streaming and serialize once when the block is finalized.
-		let streamedReasoningDetails: OpenAIReasoningDetail[] | undefined;
+		const streamedReasoningDetails = new Map<ThinkingContent, OpenAIReasoningDetail[]>();
 		const applyStreamedReasoningDetails = (block: ThinkingContent): void => {
-			if (streamedReasoningDetails !== undefined) {
-				block.thinkingSignature = JSON.stringify(streamedReasoningDetails);
+			const details = streamedReasoningDetails.get(block);
+			if (details !== undefined) {
+				block.thinkingSignature = JSON.stringify(details);
+				streamedReasoningDetails.delete(block);
 			}
 		};
 
@@ -556,7 +589,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				normalizedContext,
 				clientAuth.apiKey,
 				clientAuth.headers,
-				options?.fetch,
+				withTransportActivity(options?.fetch, options?.onTransportActivity),
 				cacheSessionId,
 				compat,
 			);
@@ -600,7 +633,13 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					params,
 					acceptsForcedToolChoice: compat.supportsForcedToolChoice !== false,
 					isForced: isForcedOpenAICompletionsToolChoice,
-					send: createStream,
+					// A keepalive gateway answers 200 and refuses a forced choice in-band (senpi#2801): a forced
+					// request is read up to its first content so that refusal can still be retried.
+					send: async (sentParams) => {
+						const created = await createStream(sentParams);
+						if (!isForcedOpenAICompletionsToolChoice(sentParams.tool_choice)) return created;
+						return { ...created, data: await primeStreamUntilContent(created.data, chatChunkHasContent) };
+					},
 				});
 				params = sent.params;
 				return sent.result;
@@ -633,6 +672,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				type?: string;
 				function?: { name?: string; arguments?: string };
 				custom?: { name?: string; input?: string };
+				provider_specific_fields?: { thought_signature?: unknown };
 			};
 
 			let textBlock: TextContent | null = null;
@@ -829,17 +869,25 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				for (const block of blocks) {
 					const contentIndex = getContentIndex(block);
 					if (block.type === "text") {
-						stream.push({ type: "text_start", contentIndex, partial: output });
+						stream.push({ type: "text_start", contentIndex, partial: output }, { offset: 0 });
 						for (const delta of deferredTextDeltas) {
 							stream.push({ type: "text_delta", contentIndex, delta, partial: output });
 						}
 					} else if (block.type === "thinking") {
-						stream.push({ type: "thinking_start", contentIndex, partial: output });
+						stream.push({ type: "thinking_start", contentIndex, partial: output }, { offset: 0 });
 						for (const delta of deferredThinkingDeltas) {
 							stream.push({ type: "thinking_delta", contentIndex, delta, partial: output });
 						}
 					} else {
-						stream.push({ type: "toolcall_start", contentIndex, partial: output });
+						const rawArgumentPrefix = (deferredToolCallDeltas.get(block) ?? []).join("");
+						stream.push(
+							{ type: "toolcall_start", contentIndex, partial: output },
+							{
+								rawArgumentPrefix,
+								parsedThrough: rawArgumentPrefix.length,
+								offset: 0,
+							},
+						);
 						for (const delta of deferredToolCallDeltas.get(block) ?? []) {
 							stream.push({ type: "toolcall_delta", contentIndex, delta, partial: output });
 						}
@@ -953,6 +1001,10 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 							if (!block.name && name) {
 								block.name = name;
 							}
+							const thoughtSignature = toolCall.provider_specific_fields?.thought_signature;
+							if (typeof thoughtSignature === "string" && thoughtSignature.length > 0) {
+								block.thoughtSignature = thoughtSignature;
+							}
 
 							let delta = "";
 							if (toolCall.function?.arguments) {
@@ -983,11 +1035,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						for (const detail of reasoningDetails) {
 							if (!isOpenAIReasoningDetail(detail)) continue;
 							const block = ensureThinkingBlock("");
-							const preservedDetails = parseOpenAIReasoningDetails(block.thinkingSignature) ?? [];
+							let preservedDetails = streamedReasoningDetails.get(block);
+							if (!preservedDetails) {
+								preservedDetails = [];
+								streamedReasoningDetails.set(block, preservedDetails);
+							}
 							appendOpenAIReasoningDetail(preservedDetails, detail);
-							// Keep provider replay data in the existing signature slot. OpenRouter
-							// requires the complete reasoning_details sequence in its original order.
-							block.thinkingSignature = JSON.stringify(preservedDetails);
 						}
 					}
 				}
@@ -1772,23 +1825,29 @@ export function convertMessages(
 				assistantMsg.tool_calls = toolCalls.map((tc): ChatCompletionMessageToolCall => {
 					const customInputProperty = options?.grammarToolInputProperties?.get(tc.name);
 					if (customInputProperty !== undefined) {
-						return {
-							id: tc.id,
-							type: "custom",
-							custom: {
-								name: tc.name,
-								input: sanitizeSurrogates(getGrammarToolInput(tc.name, tc.arguments, customInputProperty)),
+						return withProviderThoughtSignature(
+							{
+								id: tc.id,
+								type: "custom",
+								custom: {
+									name: tc.name,
+									input: sanitizeSurrogates(getGrammarToolInput(tc.name, tc.arguments, customInputProperty)),
+								},
 							},
-						};
+							tc.thoughtSignature,
+						);
 					}
-					return {
-						id: tc.id,
-						type: "function",
-						function: {
-							name: tc.name,
-							arguments: JSON.stringify(tc.arguments),
+					return withProviderThoughtSignature(
+						{
+							id: tc.id,
+							type: "function",
+							function: {
+								name: tc.name,
+								arguments: JSON.stringify(tc.arguments),
+							},
 						},
-					};
+						tc.thoughtSignature,
+					);
 				});
 			}
 			if (preservedReasoningDetails) {
@@ -1910,7 +1969,34 @@ function convertTools(
 	tools: Tool[],
 	compat: ResolvedOpenAICompletionsCompat,
 ): OpenAI.Chat.Completions.ChatCompletionTool[] {
-	return tools.map((tool) => {
+	const strictByTool = tools.map((tool) =>
+		tool.freeform || resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools)
+			? undefined
+			: resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false),
+	);
+	if (compat.mixedStrictTools === false) {
+		const nonStrictTool = tools.find(
+			(tool, index) =>
+				!tool.freeform &&
+				!resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools) &&
+				strictByTool[index] !== true,
+		);
+		if (nonStrictTool) {
+			const requiredTool = tools.find(
+				(tool) =>
+					tool.constrainedSampling &&
+					tool.constrainedSampling.type === "json_schema" &&
+					tool.constrainedSampling.strict === "require",
+			);
+			if (requiredTool) {
+				throw new Error(
+					`Tool "${requiredTool.name}" requires JSON-schema constrained sampling, but tool "${nonStrictTool.name}" cannot be strict and this provider rejects mixed strict and non-strict tools.`,
+				);
+			}
+			strictByTool.fill(undefined);
+		}
+	}
+	return tools.map((tool, index) => {
 		const grammar = resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools);
 		if (grammar) {
 			return {
@@ -1932,7 +2018,7 @@ function convertTools(
 			throw new Error("Freeform tools cannot be sent to OpenAI Chat Completions; use Responses API");
 		}
 
-		const strict = resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false);
+		const strict = strictByTool[index];
 		const schemaParameters = getJsonSchemaToolParameters(tool, strict) as Record<string, unknown>;
 		const normalizedParameters =
 			compat.toolSchemaFlavor === "moonshot-mfjs"
@@ -2011,12 +2097,13 @@ function parseChunkUsage(
 	const input = Math.max(0, promptTokens - cacheReadTokens - cacheWriteTokens);
 	// OpenAI completion_tokens already includes reasoning_tokens.
 	const outputTokens = rawUsage.completion_tokens || 0;
+	const reasoning = reportedCount(rawUsage.completion_tokens_details?.reasoning_tokens);
 	const usage: AssistantMessage["usage"] = {
 		input,
 		output: outputTokens,
 		cacheRead: cacheReadTokens,
 		cacheWrite: cacheWriteTokens,
-		reasoning: rawUsage.completion_tokens_details?.reasoning_tokens || 0,
+		...(reasoning === undefined ? {} : { reasoning }),
 		totalTokens: input + outputTokens + cacheReadTokens + cacheWriteTokens,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 	};

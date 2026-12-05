@@ -25,9 +25,9 @@ import {
 /** Minimum known-good cursor-agent version; below it senpi warns once per session but never blocks. */
 export const CURSOR_CLI_MINIMUM_KNOWN_GOOD_VERSION = "2026.08.11";
 /** This lane always authenticates through per-account sandboxed HOME file stores. */
-export const CURSOR_CLI_STATUS_LANE = "file-store";
+const CURSOR_CLI_STATUS_LANE = "file-store";
 /** senpi never delegates compaction on this lane, so it is always the context owner. */
-export const CURSOR_CLI_STATUS_CONTEXT_OWNER = "senpi";
+const CURSOR_CLI_STATUS_CONTEXT_OWNER = "senpi";
 /** The native Cursor provider id; the recommended default when both providers are configured. */
 export const NATIVE_CURSOR_PROVIDER_ID = "cursor";
 
@@ -78,14 +78,14 @@ function isUsableOAuthCredential(value: Credential | undefined): boolean {
 	return value !== undefined && value.type === "oauth" && typeof value.access === "string" && value.access.length > 0;
 }
 
-export function parseCursorCliVersion(version: string): { year: number; month: number; day: number } | undefined {
+function parseCursorCliVersion(version: string): { year: number; month: number; day: number } | undefined {
 	const match = /^v?(\d{1,4})\.(\d{1,2})\.(\d{1,2})/.exec(version.trim());
 	if (!match) return undefined;
 	return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
 }
 
 /** Compares two `YYYY.MM.DD[-suffix]` version strings; undefined when either cannot be parsed. */
-export function compareCursorCliVersions(version: string, floor: string): number | undefined {
+function compareCursorCliVersions(version: string, floor: string): number | undefined {
 	const parsed = parseCursorCliVersion(version);
 	const baseline = parseCursorCliVersion(floor);
 	if (parsed === undefined || baseline === undefined) return undefined;
@@ -132,6 +132,7 @@ export async function collectCursorCliStatus(deps: CursorCliStatusDeps): Promise
 			selectedAccount = selectAccount(accounts, {
 				sessionId: deps.sessionId,
 				pinnedAccount,
+				...(credential.order === undefined ? {} : { accountOrder: credential.order }),
 				now: now(),
 			}).name;
 		} catch {
@@ -253,7 +254,7 @@ export type CursorCliDroppedReporter = (description: string, reason: string) => 
  * "stale extension generation after reload". The context carries no liveness
  * flag, so a retired generation is only observable by probing a getter.
  */
-export function isCursorCliContextRetired(ctx: ExtensionContext): boolean {
+function isCursorCliContextRetired(ctx: ExtensionContext): boolean {
 	try {
 		ctx.isIdle();
 		return false;
@@ -442,7 +443,7 @@ export class CursorCliChildRegistry {
 }
 
 /** Shared registry; child pids are process-wide resources, so one registry serves every generation. */
-export const cursorCliChildRegistry = new CursorCliChildRegistry();
+const cursorCliChildRegistry = new CursorCliChildRegistry();
 
 /** Spawns one cursor-agent run through the transport and registers it for shutdown teardown. */
 export function spawnCursorCliTracked(

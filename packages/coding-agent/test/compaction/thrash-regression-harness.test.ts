@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import compactionExtension, { getPromptContextWindow } from "../../src/core/extensions/builtin/compaction/index.ts";
+import { flushCompactionLogs } from "../../src/core/extensions/builtin/compaction/log.ts";
 import {
 	computeEffectiveThreshold,
 	resolveEffectiveReserveTokens,
@@ -23,7 +24,8 @@ afterEach(() => {
 	for (const harness of harnesses.splice(0)) harness.cleanup();
 });
 
-function logEvents(harness: Harness): Array<{ event: string }> {
+async function logEvents(harness: Harness): Promise<Array<{ event: string }>> {
+	await flushCompactionLogs();
 	const candidates = [
 		join(harness.tempDir, "logs", "compaction.log"),
 		join(harness.tempDir, "agent", "logs", "compaction.log"),
@@ -98,18 +100,18 @@ async function runLongSession(
 			model: harness.getModel().id,
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 	const summary = deferred<ReturnType<typeof fauxAssistantMessage>>();
 	harness.setResponses([() => summary.promise, fauxAssistantMessage("normal response")]);
 	const runner = harness.getExtensionRunner();
-	// Idle speculation is gated on a PERSISTENT extension mode (idle.ts: tui/rpc/app-server).
+	// Idle speculation is gated on a PERSISTENT extension mode (idle.ts: tui/rpc).
 	// The suite harness leaves the runner at its "print" default, where agent_end can never
 	// reach startSpeculativeCompaction - which made any invalidation bound vacuous. Pin a
 	// real interactive mode so the speculative lifecycle actually runs.
 	runner.setUIContext(undefined, "tui");
-	if ((harness.session.getContextUsage()?.tokens ?? 0) < threshold - lead)
-		throw new Error(`usage too low: ${harness.session.getContextUsage()?.tokens}`);
+	if (((await harness.session.getContextUsage())?.tokens ?? 0) < threshold - lead)
+		throw new Error(`usage too low: ${(await harness.session.getContextUsage())?.tokens}`);
 	const turn = runner.emit({ type: "agent_end", messages: [] });
 	for (let churnTurn = 0; churnTurn < 36; churnTurn++) {
 		for (let event = 0; event < 9; event++) await runner.emitContext([]);
@@ -119,7 +121,7 @@ async function runLongSession(
 	// the whole churn. Without this, the invalidation bound is vacuous (0 <= 0 + 2
 	// passes with no speculative lifecycle at all). Asserted BEFORE the event count so
 	// a missing speculative lifecycle fails on its own cause, not on arithmetic.
-	const midChurn = logEvents(harness);
+	const midChurn = await logEvents(harness);
 	expect(count(midChurn, "speculative_started")).toBeGreaterThanOrEqual(1);
 	// A storm would invalidate on every one of the 324 churn context events; the shipped
 	// contract invalidates only on real lifecycle events.
@@ -137,7 +139,7 @@ async function runLongSession(
 	summary.resolve(fauxAssistantMessage("deterministic speculative summary"));
 	await turn;
 	await harness.session.prompt(`cross the threshold ${"prompt ".repeat(20_000)}`);
-	const firstEntry = harness.sessionManager.getEntries()[0];
+	const firstEntry = (await harness.sessionManager.getEntries())[0];
 	if (!firstEntry) throw new Error("missing session entry");
 	const applied = await harness.session.applyCompaction(
 		{ summary: "real applied summary", firstKeptEntryId: firstEntry.id, tokensBefore: seedTokens },
@@ -147,7 +149,7 @@ async function runLongSession(
 
 	if (!runner.isActive || !runner.hasHandlers("before_agent_start"))
 		throw new Error("real compaction extension is inactive");
-	const events = logEvents(harness);
+	const events = await logEvents(harness);
 	return { harness, events, contextEvents };
 }
 
@@ -176,7 +178,7 @@ describe("production-shaped compaction thrash regression", () => {
 		expect(thresholdTokens - lead).toBeLessThan(thresholdTokens);
 		expect(thresholdTokens).toBeLessThan(contextWindow - reserve);
 		expect(contextEvents).toBe(36 * 9 + 2);
-		expect(harness.sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "compaction")).toBe(true);
 	});
 
 	it("orders speculation, threshold and emergency points for every shipped window", async () => {
@@ -228,8 +230,8 @@ describe("production-shaped compaction thrash regression", () => {
 			provider: harness.getModel().provider,
 			model: harness.getModel().id,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
-		expect(harness.session.getContextUsage()?.contextWindow).toBe(contextWindow);
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+		expect((await harness.session.getContextUsage())?.contextWindow).toBe(contextWindow);
 		// estimateTotalTokens scales with content length here, so size the payload
 		// directly in the (95K, 190K) band and make it PRUNABLE (tool results are what
 		// hardLimitEmergencyPrune can drop).
@@ -252,7 +254,7 @@ describe("production-shaped compaction thrash regression", () => {
 			},
 		];
 		await harness.getExtensionRunner().emitContext(bandMessages);
-		const events = logEvents(harness);
+		const events = await logEvents(harness);
 		expect(count(events, "emergency_prune")).toBeGreaterThanOrEqual(1);
 	});
 });

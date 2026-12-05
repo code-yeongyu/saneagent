@@ -1,5 +1,7 @@
 import { detectLiteralBearerWarnings, resolveServerAuth } from "./auth/context.ts";
-import type { McpServerConfig } from "./config-schema.ts";
+import { OAuthFlowError } from "./auth/oauth-errors.ts";
+import { type McpConfigGeneration, mcpConnectionIdentity, mcpGenerationRenewal } from "./config-generation.ts";
+import type { McpServerDeclaredConfig } from "./config-schema.ts";
 import { ServerConnection } from "./connection.ts";
 import type { McpElicitationUiProvider } from "./elicitation.ts";
 import type { McpOutputArtifacts } from "./guard/output-guard.ts";
@@ -7,10 +9,12 @@ import { markMcpConnectionNeedsAuth } from "./health.ts";
 import { type HostMcpRegistry, shareable } from "./host-registry.ts";
 import { configureMcpConnectionLifecycle, disposeMcpConnectionLifecycle } from "./idle.ts";
 import { createMcpLogger } from "./log.ts";
+import { getProjectMcpAuthority } from "./project-skill-policy.ts";
 import { configureMcpReconnect, disposeMcpReconnect } from "./reconnect.ts";
 import type { McpConnectionEntry, McpSessionOptions } from "./service-types.ts";
 import { SharedMcpLease } from "./shared-lease.ts";
 import { connectAndRefreshMcpCatalog } from "./startup-race.ts";
+import type { McpShutdownMode } from "./transport.ts";
 
 interface SessionConnectionOptions {
 	readonly registry: HostMcpRegistry;
@@ -19,16 +23,24 @@ interface SessionConnectionOptions {
 	readonly key: string;
 	readonly name: string;
 	readonly configHash: string;
-	readonly config: McpServerConfig;
+	readonly generation: McpConfigGeneration;
+	readonly declared: McpServerDeclaredConfig;
 	readonly session: McpSessionOptions;
+	readonly elicitationEnabled: boolean;
 	readonly cwd: string;
 	readonly ui: McpElicitationUiProvider;
 	readonly artifacts: McpOutputArtifacts;
 	readonly shouldReconnect: (entry: McpConnectionEntry) => boolean;
+	readonly credentialIdentity?: string;
+	readonly credentialsCurrent?: () => boolean;
+	readonly onCredentialsChanged?: () => Promise<void>;
 }
 
 export function createMcpSessionConnection(options: SessionConnectionOptions): McpConnectionEntry {
-	const { config, session, name, key, registry } = options;
+	const { session, name, key, registry } = options;
+	const config = options.generation.config;
+	// The project authority is keyed by the declared config object; the generation snapshot is a new object.
+	const projectPolicy = getProjectMcpAuthority(options.declared);
 	const logger = createMcpLogger(name, { logDir: session.logDir });
 	const authPlan = resolveServerAuth({
 		agentDir: session.agentDir,
@@ -37,31 +49,53 @@ export function createMcpSessionConnection(options: SessionConnectionOptions): M
 		logger,
 		serverName: name,
 	});
-	for (const warning of detectLiteralBearerWarnings(name, config)) logger.warn(warning);
+	for (const warning of detectLiteralBearerWarnings(name, options.declared)) logger.warn(warning);
+	const rekey = () => {
+		options
+			.onCredentialsChanged?.()
+			.catch((error: unknown) => logger.warn("Failed to re-key MCP connection", { error }));
+	};
+	const renewal = mcpGenerationRenewal(
+		{ serverName: name, declared: options.declared, env: session.env, agentDir: session.agentDir },
+		options.generation.configHash,
+		rekey,
+	);
 	const connectionOptions = {
+		projectPolicy,
+		credentialIdentity: options.credentialIdentity,
+		credentialsCurrent: options.credentialsCurrent,
 		authProvider: authPlan.provider,
 		config,
-		env: session.env,
+		env: projectPolicy?.initial.env ?? session.env,
 		elicitationUiProvider: options.ui,
+		elicitationEnabled: options.elicitationEnabled,
 		logger,
 		serverName: name,
+		...(renewal === undefined ? {} : { resolveConfig: renewal.resolveConfig, onGenerationChanged: rekey }),
 	};
 	const connection =
 		options.share && session.agentDir !== undefined && shareable(config, options.cwd)
 			? registry.attachShared(key, options.owner, {
 					...connectionOptions,
 					agentDir: session.agentDir,
-					configHash: options.configHash,
+					configHash: mcpConnectionIdentity(options.configHash, options.generation.configHash),
 				})
 			: registry.attach(key, options.owner, () => new ServerConnection(connectionOptions));
 	const entry: McpConnectionEntry = {
 		agentDir: session.agentDir,
+		env: session.env,
 		artifacts: options.artifacts,
 		authPlan,
 		cacheRefreshedAfterConnect: false,
+		isCurrent: () => options.shouldReconnect(entry),
+		credentialIdentity: options.credentialIdentity,
+		credentialsCurrent: options.credentialsCurrent,
+		onCredentialsChanged: options.onCredentialsChanged,
 		key,
 		name,
 		configHash: options.configHash,
+		generationHash: mcpConnectionIdentity(options.configHash, options.generation.configHash),
+		...(renewal === undefined ? {} : { generationChanged: renewal.changed }),
 		connection,
 		logger,
 		createdAtMs: Date.now(),
@@ -76,8 +110,26 @@ export function createMcpSessionConnection(options: SessionConnectionOptions): M
 			entry.counters.reconnectCount += 1;
 			entry.cacheRefreshedAfterConnect = false;
 			try {
-				await entry.authPlan?.refresh?.ensureFresh();
+				const refresh = entry.authPlan?.refresh;
+				// senpi#6538: a connection built on a saved sign-in (it has a grant identity) that now finds none saved
+				// (another refresh met a rotated grant and cleared it) is needs_auth now, not a token-less connect whose
+				// outcome races the credentials re-key. A server that never had a sign-in still connects token-less:
+				// an autodetected OAuth server may not require auth, and one that does answers needs_auth itself.
+				if (
+					refresh !== undefined &&
+					entry.credentialIdentity !== undefined &&
+					(await refresh.ensureFresh()) === undefined
+				) {
+					throw new OAuthFlowError(
+						"needs_auth",
+						`MCP server ${name} has no saved sign-in; re-authentication required.`,
+						{
+							serverName: name,
+						},
+					);
+				}
 			} catch (error) {
+				if (entry.connection.state === "disabled") return;
 				const authError = markMcpConnectionNeedsAuth(entry.connection, error);
 				if (authError !== undefined) {
 					entry.logger.warn(authError.message);
@@ -85,8 +137,16 @@ export function createMcpSessionConnection(options: SessionConnectionOptions): M
 				}
 				throw error;
 			}
-			await entry.connection.renew();
-			await connectAndRefreshMcpCatalog(entry, config);
+			try {
+				await entry.connection.renew();
+				await connectAndRefreshMcpCatalog(entry, config);
+			} catch (error) {
+				// senpi#6538: a token-less connect to a server that requires sign-in answers Unauthorized; name the way back.
+				const authError = markMcpConnectionNeedsAuth(entry.connection, error);
+				if (authError === undefined) throw error;
+				entry.logger.warn(authError.message);
+				throw authError;
+			}
 		},
 		shouldReconnect: () => options.shouldReconnect(entry),
 	});
@@ -97,10 +157,11 @@ export async function disposeEntryConnection(
 	entry: McpConnectionEntry,
 	registry: HostMcpRegistry,
 	owner: object,
+	mode: McpShutdownMode = "graceful",
 ): Promise<void> {
 	entry.disposeListChanged?.();
 	entry.disposeWireStatus?.();
 	disposeMcpReconnect(entry.connection);
 	disposeMcpConnectionLifecycle(entry.connection);
-	await registry.detach(entry.key, owner);
+	await registry.detach(entry.key, owner, mode);
 }

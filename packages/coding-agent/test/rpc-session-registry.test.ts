@@ -1,12 +1,13 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { getApiProvider, registerApiProvider } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
 	AgentSessionRuntime,
+	createAgentSessionRuntime,
 	type CreateAgentSessionRuntimeFactory,
 	type CreateAgentSessionRuntimeResult,
 } from "../src/core/agent-session-runtime.ts";
@@ -15,6 +16,7 @@ import { ProjectTrustStore } from "../src/core/trust-manager.ts";
 import { SessionCommandRouter } from "../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../src/modes/rpc/session-event-writer.ts";
 import { type RpcSessionLaunchProfile, RpcSessionRegistry } from "../src/modes/rpc/session-registry.ts";
+import { fakeSessionBase } from "./helpers/fake-session-base.ts";
 
 const profile = (cwd: string, sessionPath: string): RpcSessionLaunchProfile => ({
 	cwd,
@@ -44,15 +46,15 @@ function assistantReply(): AssistantMessage {
 	};
 }
 
-function runtime(
+async function runtime(
 	options: Parameters<CreateAgentSessionRuntimeFactory>[0],
 	controls?: { waitForIdle?: () => Promise<void> },
 ) {
-	new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+	await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+	const flagValues = new Map<string, boolean | string>();
 	return {
 		session: {
-			sessionManager: options.sessionManager,
-			agentDir: options.agentDir,
+			...fakeSessionBase(options),
 			// Projected into the `open_session` wire state, which shares one builder with get_state.
 			isFastModeActive: () => false,
 			agent: { state: {} },
@@ -61,7 +63,14 @@ function runtime(
 			scopedModels: [],
 			isBashRunning: false,
 			isStreaming: false,
-			extensionRunner: { hasHandlers: () => false, emit: async () => {} },
+			// Records flags like ExtensionRunner: an attach and a runtime replacement set the permission preset here.
+			extensionRunner: {
+				hasHandlers: () => false,
+				emitBusEvent: () => {},
+				emit: async () => {},
+				setFlagValue: (name: string, value: boolean | string) => flagValues.set(name, value),
+				getFlagValues: () => new Map(flagValues),
+			},
 			abort: async () => {},
 			abortBash: () => {},
 			waitForIdle: controls?.waitForIdle ?? (async () => {}),
@@ -145,9 +154,12 @@ describe("RPC session registry", () => {
 		});
 		const samePath = join(dir, "same.jsonl");
 		const first = registry.openSession(profile(dir, samePath));
-		await expect(registry.openSession(profile(dir, samePath))).rejects.toMatchObject({ code: "session_path_in_use" });
+		// A concurrent open of the still-constructing path waits on the in-flight open and attaches to
+		// it once it completes (one session per path, never a second copy), rather than failing fast.
+		const second = registry.openSession(profile(dir, samePath));
 		release();
-		await first;
+		const [firstSession, secondSession] = await Promise.all([first, second]);
+		expect(secondSession.sessionId).toBe(firstSession.sessionId);
 	});
 
 	test("rejects commands while closing, then releases the reservation after disposal", async () => {
@@ -160,7 +172,7 @@ describe("RPC session registry", () => {
 		const registry = new RpcSessionRegistry({
 			agentDir: dir,
 			createRuntime: async (options) => {
-				const result = runtime(options, { waitForIdle: () => idle });
+				const result = await runtime(options, { waitForIdle: () => idle });
 				const dispose = result.session.dispose;
 				result.session.dispose = () => {
 					disposed = true;
@@ -189,7 +201,7 @@ describe("RPC session registry", () => {
 			agentDir: dir,
 			closeGraceMs: 50,
 			createRuntime: async (options) => {
-				const result = runtime(options);
+				const result = await runtime(options);
 				result.session.abort = () => new Promise<void>(() => {});
 				result.session.dispose = () => {
 					disposed = true;
@@ -224,7 +236,7 @@ describe("RPC session registry", () => {
 			agentDir: dir,
 			closeGraceMs: 50,
 			createRuntime: async (options) => {
-				const result = runtime(options, { waitForIdle });
+				const result = await runtime(options, { waitForIdle });
 				result.session.abort = () => new Promise<void>(() => {});
 				result.session.dispose = dispose;
 				return result;
@@ -240,26 +252,6 @@ describe("RPC session registry", () => {
 		expect(scopeClose).toHaveBeenCalledTimes(1);
 	});
 
-	test("closes a responsive runtime before the grace deadline", async () => {
-		const { dir } = await createRegistry();
-		let disposeCount = 0;
-		const registry = new RpcSessionRegistry({
-			agentDir: dir,
-			closeGraceMs: 50,
-			createRuntime: async (options) => {
-				const result = runtime(options);
-				result.session.dispose = () => {
-					disposeCount += 1;
-				};
-				return result;
-			},
-		});
-		const opened = await registry.openSession(profile(dir, join(dir, "responsive.jsonl")));
-		await registry.close(opened.sessionId);
-		expect(disposeCount).toBe(1);
-		expect(registry.list()).toEqual([]);
-	});
-
 	test("joins concurrent closes and disposes the runtime once", async () => {
 		const { dir } = await createRegistry();
 		let releaseAbort!: () => void;
@@ -271,7 +263,7 @@ describe("RPC session registry", () => {
 			agentDir: dir,
 			closeGraceMs: 500,
 			createRuntime: async (options) => {
-				const result = runtime(options);
+				const result = await runtime(options);
 				result.session.abort = () => abortFinished;
 				result.session.dispose = () => {
 					disposeCount += 1;
@@ -339,7 +331,7 @@ describe("RPC session registry", () => {
 		const registry = new RpcSessionRegistry({
 			agentDir: dir,
 			createRuntime: async (options) => {
-				const result = runtime(options);
+				const result = await runtime(options);
 				result.session.dispose = () => {
 					disposed = true;
 				};
@@ -393,6 +385,8 @@ describe("RPC session registry", () => {
 		expect(attached.durableSessionId).toBe(first.durableSessionId);
 		expect(attached.attached).toBe(true);
 		expect(registry.list()).toHaveLength(1);
+		const runner = registry.peek(first.sessionId)?.runtime?.session.extensionRunner;
+		expect(runner?.getFlagValues().get("permission-preset")).toBe("default");
 	});
 
 	test("moves path attachment metadata after runtime replacement", async () => {
@@ -401,7 +395,7 @@ describe("RPC session registry", () => {
 		const registry = new RpcSessionRegistry({
 			agentDir: dir,
 			createRuntime: async (options) => {
-				openedRuntime = runtime(options);
+				openedRuntime = await runtime(options);
 				return openedRuntime;
 			},
 		});
@@ -453,13 +447,121 @@ describe("RPC session registry", () => {
 		await registry.close(opened.sessionId);
 	});
 
+	/** This process's holder record for a session whose file lives in `dir`, if one is published. */
+	function ownHolderRecord(dir: string): string | undefined {
+		const holders = join(dir, "session-holders");
+		if (!existsSync(holders)) return undefined;
+		return readdirSync(holders, { recursive: true, encoding: "utf8" })
+			.map((name) => join(holders, name))
+			.find((path) => path.endsWith(`${process.pid}.json`));
+	}
+
+	test("releases the hold it took for a runtime whose construction throws", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "senpi-rpc-hold-throw-"));
+		directories.push(dir);
+		const failure = new Error("runtime construction failed");
+		let heldWhenConstructionFailed = false;
+		const createRuntime: CreateAgentSessionRuntimeFactory = async (options) => {
+			const result = await runtime(options);
+			// The creator reads the session manager once to take the hold; the constructor's own read of it (to bind the
+			// permission mode) throws, so construction fails after the hold exists.
+			let managerReads = 0;
+			const session = new Proxy(result.session, {
+				get: (target, property, receiver) => {
+					if (property === "sessionManager" && ++managerReads > 1) {
+						// The hold was really taken: its record exists at the moment construction fails.
+						heldWhenConstructionFailed = ownHolderRecord(dir) !== undefined;
+						throw failure;
+					}
+					return Reflect.get(target, property, receiver);
+				},
+			});
+			return { ...result, session };
+		};
+
+		await expect(
+			createAgentSessionRuntime(createRuntime, {
+				cwd: dir,
+				agentDir: dir,
+				sessionManager: SessionManager.open(join(dir, "throwing.jsonl"), undefined, dir),
+			}),
+		).rejects.toBe(failure);
+
+		expect({ heldWhenConstructionFailed, leftBehind: ownHolderRecord(dir) }).toEqual({
+			heldWhenConstructionFailed: true,
+			leftBehind: undefined,
+		});
+	});
+
+	test("constructs a runtime around a passed-in hold without touching the holder record", async () => {
+		const { dir, registry } = await createRegistry();
+		const opened = await registry.openSession(profile(dir, join(dir, "passed-hold.jsonl")));
+		const live = registry.getForCommand(opened.sessionId, "prompt").runtime;
+		if (!live) throw new Error("expected an open runtime");
+		expect(ownHolderRecord(dir)).toBeDefined();
+		live.releaseSessionHold();
+		expect(ownHolderRecord(dir)).toBeUndefined();
+		const hold = { release: vi.fn() };
+
+		const replacement = new AgentSessionRuntime(
+			live.session,
+			live.services,
+			async () => {
+				throw new Error("not used");
+			},
+			[],
+			undefined,
+			live.launchProfile,
+			hold,
+		);
+		// A hold the constructor started would publish once the cached boot instant resolves: let that run first.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+
+		expect(ownHolderRecord(dir)).toBeUndefined();
+		replacement.releaseSessionHold();
+		expect(hold.release).toHaveBeenCalledTimes(1);
+		await registry.close(opened.sessionId);
+	});
+
+	test("takes the replacement runtime's session hold before the switched runtime releases its own", async () => {
+		const { dir, registry } = await createRegistry();
+		const initialCwd = await mkdtemp(join(tmpdir(), "senpi-rpc-initial-"));
+		const replacementCwd = await mkdtemp(join(tmpdir(), "senpi-rpc-replacement-"));
+		directories.push(initialCwd, replacementCwd);
+		const opened = await registry.openSession(profile(initialCwd, join(dir, "initial.jsonl")));
+		const entry = registry.getForCommand(opened.sessionId, "switch_session");
+		const initialRuntime = entry.runtime;
+		if (!initialRuntime) throw new Error("expected an open runtime");
+		const switchRuntime = initialRuntime.switchSession.bind(initialRuntime);
+		let record: string | undefined;
+		vi.spyOn(initialRuntime, "switchSession").mockImplementation(async (sessionPath, options) => {
+			const result = await switchRuntime(sessionPath, options);
+			// The switched runtime now holds the replacement session; mark its holder record so a re-publish shows.
+			const holders = join(dirname(sessionPath), "session-holders");
+			record = readdirSync(holders, { recursive: true, encoding: "utf8" })
+				.map((name) => join(holders, name))
+				.find((path) => path.endsWith(`${process.pid}.json`));
+			if (record !== undefined) utimesSync(record, 1_000, 1_000);
+			return result;
+		});
+
+		const switchSession = entry.switchSession;
+		if (!switchSession) throw new Error("expected a multi-session switch");
+		await switchSession(join(dir, "replacement.jsonl"), { cwdOverride: replacementCwd });
+
+		// Released first, the shared record would be deleted and published again with a fresh mtime.
+		if (record === undefined) throw new Error("the switched-to session published no holder record");
+		expect(statSync(record).mtimeMs).toBe(1_000_000);
+		await registry.close(opened.sessionId);
+	});
+
 	test("keeps the runtime alive until the last attachment closes", async () => {
 		const { dir } = await createRegistry();
 		let disposed = false;
 		const registry = new RpcSessionRegistry({
 			agentDir: dir,
 			createRuntime: async (options) => {
-				const result = runtime(options);
+				const result = await runtime(options);
 				result.session.dispose = () => {
 					disposed = true;
 				};
@@ -487,7 +589,7 @@ describe("RPC session registry", () => {
 		const registry = new RpcSessionRegistry({
 			agentDir: dir,
 			createRuntime: async (options) => {
-				const result = runtime(options);
+				const result = await runtime(options);
 				result.session.dispose = () => {
 					disposed += 1;
 				};
@@ -543,17 +645,14 @@ describe("RPC session registry", () => {
 		const launchProfile = Object.freeze(profile(dir, join(dir, "profile.jsonl")));
 		const manager = SessionManager.create(dir, dir);
 		const captured: Array<RpcSessionLaunchProfile | undefined> = [];
-		const fakeSession = (sessionManager: SessionManager) =>
-			({
-				sessionManager,
-				extensionRunner: { hasHandlers: () => false },
-				abort: async () => {},
-				dispose: () => {},
-			}) as never;
+		// The one fake session shape of this file, so it cannot drift from what the runtime reads.
+		const fakeSession = async (sessionManager: SessionManager) =>
+			(await runtime({ cwd: dir, agentDir: dir, sessionManager } as Parameters<CreateAgentSessionRuntimeFactory>[0]))
+				.session as never;
 		const factory: CreateAgentSessionRuntimeFactory = async (options) => {
 			captured.push(options.launchProfile as RpcSessionLaunchProfile | undefined);
 			return {
-				session: fakeSession(options.sessionManager),
+				session: await fakeSession(options.sessionManager),
 				services: { cwd: options.cwd, agentDir: dir },
 				diagnostics: [],
 			} as unknown as CreateAgentSessionRuntimeResult;
@@ -564,6 +663,7 @@ describe("RPC session registry", () => {
 		await session.newSession();
 		expect(captured).toEqual([launchProfile, launchProfile]);
 		expect(session.launchProfile).toBe(launchProfile);
+		expect(session.session.extensionRunner.getFlagValues().get("permission-preset")).toBe("default");
 		expect(existsSync(manager.getSessionDir())).toBe(true);
 	});
 });

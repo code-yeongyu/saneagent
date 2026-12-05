@@ -215,6 +215,7 @@ async function performGeneration<TContext extends object | undefined>(
 					return drive.gate.admit(() =>
 						lane.models.streamSimple(prepared.model, aiContext, {
 							...options,
+							...(lane.session.metadata.cwd === undefined ? {} : { cwd: lane.session.metadata.cwd }),
 							sessionId: `${lane.session.metadata.id}:${lane.name}`,
 							signal: admitted.abortSignal,
 							telemetryContext: getTelemetryContext(admitted),
@@ -231,7 +232,7 @@ async function performGeneration<TContext extends object | undefined>(
 }
 
 /** Advance one durable assistant retry wait according to this pass's local wait policy. */
-export async function runRetryWait<TContext extends object | undefined>(
+async function runRetryWait<TContext extends object | undefined>(
 	lane: Lane<TContext>,
 	drive: Drive,
 	generation: AssistantRetryWaitOperation,

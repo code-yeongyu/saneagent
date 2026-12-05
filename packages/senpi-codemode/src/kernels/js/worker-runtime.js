@@ -1,16 +1,23 @@
 // allow: SIZE_OK — private runtime state and installed globals must stay in one worker module.
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createCellRequire, createRequire } from "./worker-require.js";
+import { createFileHelpers } from "./worker-file-helpers.js";
 import { inspect } from "node:util";
 import { encodeDisplayImage, resolveDisplayOps } from "./display-image.js";
-import { terminateProcessTrees } from "./process-tree.js";
+import { redactImageValue } from "./image-payload-guard.js";
+import { terminateProcessGroups, terminateProcessTrees } from "./process-tree.js";
 import { awaitMaybePromise, indirectEval, wrapUserCode } from "./worker-indirect-eval.js";
+import { installScopeHelper } from "./worker-scope.js";
+import { INJECTED_GROUP } from "./worker-cwd.js";
 import { installShellCapture } from "./worker-shell-capture.js";
 import { bindKernelBun } from "./worker-webview.js";
 import { createWorkpool } from "./workpool.js";
+import { createHandleHelpers } from "./handles.js";
 import { inKernelToolInvoke } from "./kernel-tools-context.js";
 import { kernelToolError } from "./kernel-tools-errors.js";
 import { createKernelToolRegistry, createToolNamespace } from "./kernel-tools-registry.js";
+import { settleParallel } from "./parallel-settle.js";
+import { createCellPromiseTracker, isPromiseLike, markPromiseNoticed, markValuePromisesNoticed, promisePlaceholder } from "./promise-tracker.js";
 
 const PREPARED_CELL_PREFIX = "/*senpi:prepared-cell*/";
 // One stable source URL for the loader/contribution prelude: a per-cell URL makes
@@ -20,74 +27,136 @@ const PRELUDE_SOURCE_URL = "senpi:kernel-prelude";
 // How long a child gets to honour SIGTERM before SIGKILL. Short, because the
 // cell has already produced its value and the caller is waiting on settle.
 const CHILD_TERMINATION_GRACE_MS = 1_000;
-const INTERNAL_URL = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/iu;
 
 export class JsWorkerRuntime {
-	#cwd;
 	#parallelPoolWidth;
-	#localRoots;
+	#files;
 	#env = new Map();
 	#hooks = null;
 	#pendingDisplays = [];
 	#children = new Set();
+	// Groups the worker created for cell children (senpi#2995). A group outlives its leader, so a grandchild re-parented
+	// to init is still found through it at retirement (senpi#3020).
+	#ownedGroups = new Map();
+	#childrenStopping;
+	#shellWaits = new Set();
 	#onChildEvent;
+	#onShellWaitChange;
 	#tools;
+	#killGuard;
+	#promiseTracker = null;
+	#preludeExports = new Set();
 
 	constructor(options) {
-		this.#cwd = options.cwd;
+		this.#killGuard = options.killGuard;
 		this.#parallelPoolWidth = options.parallelPoolWidth;
 		this.#onChildEvent = typeof options.onChildEvent === "function" ? options.onChildEvent : null;
-		this.#localRoots = { ...(options.localRoots ?? {}) };
-		if (options.artifactsDir && !this.#localRoots.local) this.#localRoots.local = join(options.artifactsDir, "local");
+		this.#onShellWaitChange = options.onShellWaitChange;
+		this.#files = createFileHelpers(options, (event) => this.#emitStatus(event));
 		this.#tools = createKernelToolRegistry({
 			generation: options.kernelGeneration ?? 1,
 			hostToolNames: options.hostToolNames ?? [],
 			foreignLanguageNames: options.foreignLanguageNames ?? [],
+			disabled: options.kernelToolsDisabled === true,
 		});
 		this.#installGlobals();
+		if (options.scopeHelper === true) installScopeHelper({ callTool: (name, args) => this.#callTool(name, args), emitStatus: (event) => this.#emitStatus(event) });
 	}
 
 	get kernelTools() {
 		return this.#tools;
 	}
 
+	get shellWaitActive() {
+		return this.#shellWaits.size > 0;
+	}
+
+	get preludeExports() {
+		return this.#preludeExports;
+	}
+
 	async run(code, cellId, hooks) {
+		this.#shellWaits.clear();
 		this.#hooks = hooks;
+		const promiseTracker = createCellPromiseTracker();
+		this.#promiseTracker = promiseTracker;
 		try {
 			let prelude = "";
 			let cellCode = code;
+			let sourceName = cellId;
 			if (code.startsWith(PREPARED_CELL_PREFIX)) {
 				const prepared = JSON.parse(code.slice(PREPARED_CELL_PREFIX.length));
 				if (!isPlainObject(prepared) || typeof prepared.prelude !== "string" || typeof prepared.code !== "string") throw new Error("Invalid prepared JavaScript cell payload");
 				({ prelude, code: cellCode } = prepared);
+				if (typeof prepared.sourceFile === "string") sourceName = prepared.sourceFile;
 			}
-			if (prelude) indirectEval(prelude, PRELUDE_SOURCE_URL);
-			const value = await awaitMaybePromise(indirectEval(bindKernelBun(wrapUserCode(cellCode)), cellId));
+			if (prelude) {
+				const before = new Set(Object.getOwnPropertyNames(globalThis));
+				indirectEval(prelude, PRELUDE_SOURCE_URL);
+				for (const name of Object.getOwnPropertyNames(globalThis)) {
+					if (!before.has(name)) this.#preludeExports.add(name);
+				}
+				for (const name of [...this.#preludeExports]) {
+					if (!Object.prototype.hasOwnProperty.call(globalThis, name)) this.#preludeExports.delete(name);
+				}
+			}
+			const shadowed = [];
+			const wrapped = wrapUserCode(cellCode, shadowed);
+			const source = bindKernelBun(wrapped.source);
+			if (shadowed.length > 0) this.#emitText("stderr", shadowNote(shadowed));
+			let pending;
+			try {
+				pending = indirectEval(source, sourceName);
+			} catch (error) {
+				// User code runs inside an async function: its exceptions reject the promise instead.
+				if (error instanceof SyntaxError) error.code = "js_cell_parse_error";
+				throw error;
+			}
+			const value = await awaitMaybePromise(pending);
 			await this.#drainPendingDisplays();
-			return value;
+			markValuePromisesNoticed(value);
+			const unawaitedNotice = promiseTracker.finishCellNotice();
+			if (unawaitedNotice !== undefined) this.#emitText("stderr", unawaitedNotice);
+			return { value, autoDisplay: wrapped.autoDisplay };
 		} finally {
-			this.#pendingDisplays = [];
-			// A child still running here has lost its only owner: the cell that
-			// spawned it is over, nothing will await it again, and it would be
-			// reparented to init. Retire it the way timeout and abort cleanup
-			// already do, unless the cell asked for a detached process.
-			await this.#terminateChildren();
-			this.#hooks = null;
+			// A released run finishing late must not clear the state of the cell running now.
+			if (this.#hooks === hooks) {
+				this.#promiseTracker = null;
+				await this.release();
+			}
 		}
+	}
+
+	/** Ends the current run's ownership now: its displays, its hooks, and (unless detached) its child processes. */
+	async release() {
+		const hooks = this.#hooks;
+		this.#pendingDisplays = [];
+		// A child still running here has lost its only owner: the cell that
+		// spawned it is over, nothing will await it again, and it would be
+		// reparented to init. Retire it the way timeout and abort cleanup
+		// already do, unless the cell asked for a detached process.
+		await Promise.all([this.#childrenStopping, this.#terminateChildren()]);
+		this.#childrenStopping = undefined;
+		if (this.#hooks === hooks) this.#hooks = null;
 	}
 
 	interrupt() {
 		// The tree snapshot, SIGTERM, and SIGKILL escalation run on their own so
 		// the caller's interrupt latency stays that of the acknowledgement.
-		void this.#terminateChildren();
+		this.#childrenStopping = this.#terminateChildren();
 	}
 
 	#trackChild(child, spawnOptions) {
 		if (child === null || typeof child !== "object" || typeof child.kill !== "function") return;
 		// `detached: true` is the cell saying it wants the process to outlive it.
-		if (isPlainObject(spawnOptions) && spawnOptions.detached === true) return;
+		const groupInjected = (globalThis[INJECTED_GROUP] ?? 0) > 0;
+		if (isPlainObject(spawnOptions) && spawnOptions.detached === true && !groupInjected) return;
 		this.#children.add(child);
 		const pid = Number.isInteger(child.pid) && child.pid > 0 ? child.pid : null;
+		// Bun.spawn children get their group from worker-cwd.js without the injection marker, so every tracked child is
+		// recorded; a child that is not a group leader names no group, and signalling it later finds nothing.
+		const ownGroupLeader = !(isPlainObject(spawnOptions) && spawnOptions.detached === false);
+		if (pid !== null && process.platform !== "win32" && ownGroupLeader) this.#ownedGroups.set(pid, child);
 		// The host keeps its own copy of live pids: if this worker is terminated
 		// while blocked, only the host can still retire them.
 		if (pid !== null) this.#onChildEvent?.({ pid, state: "spawned" });
@@ -101,10 +170,20 @@ export class JsWorkerRuntime {
 	#terminateChildren() {
 		const children = [...this.#children].filter(child => child.exitCode === null && child.signalCode === null);
 		this.#children.clear();
-		if (children.length === 0) return undefined;
+		// A leader that already exited leaves its group id reserved only while the group has members; if that pid now
+		// names a live process, it was reused by someone else and the group is not ours to signal (senpi#3020 review).
+		const groups = [...this.#ownedGroups].map(([pgid, child]) => ({
+			pgid,
+			leaderExited: child.exitCode !== null || child.signalCode !== null,
+		}));
+		this.#ownedGroups.clear();
+		if (children.length === 0 && groups.length === 0) return undefined;
 		const roots = children.map(child => child.pid).filter(pid => Number.isInteger(pid) && pid > 0);
 		const settled = Promise.allSettled(children.map(child => (child.exited instanceof Promise ? child.exited : Promise.resolve())));
-		return terminateProcessTrees(roots, { graceMs: CHILD_TERMINATION_GRACE_MS, settled });
+		return Promise.all([
+			roots.length > 0 ? terminateProcessTrees(roots, { graceMs: CHILD_TERMINATION_GRACE_MS, settled }) : undefined,
+			terminateProcessGroups(groups, { graceMs: CHILD_TERMINATION_GRACE_MS }),
+		]);
 	}
 
 	async #drainPendingDisplays() {
@@ -116,25 +195,54 @@ export class JsWorkerRuntime {
 	}
 
 	#installGlobals() {
-		globalThis.print = (...values) => this.#emitText("stdout", `${values.map(formatValue).join(" ")}\n`);
+		const logStream = (stream, values) => {
+			this.#emitText(stream, `${values.map(formatValue).join(" ")}\n`);
+			const notice = this.#promiseTracker?.formatLoggedNotice(values);
+			if (notice !== undefined) this.#emitText("stderr", notice);
+		};
+		globalThis.print = (...values) => logStream("stdout", values);
 		globalThis.display = value => this.#display(value);
 		globalThis.log = message => this.#hooks?.emit({ type: "log", message: String(message) });
 		globalThis.phase = title => this.#hooks?.emit({ type: "phase", title: String(title) });
 		globalThis.env = (key, value) => this.#envHelper(key, value);
-		globalThis.read = async (path, options, ...rest) => await this.#read(path, helperOptions("read", options, rest));
-		globalThis.write = async (path, content) => await this.#write(path, content);
-		globalThis.output = async (...args) => await this.#output(args);
-		globalThis.tool_schema = async name => await this.#toolSchema(name);
-		globalThis.agent = async (prompt, options, ...rest) => await this.#agent(prompt, options, rest);
+		globalThis.read = (path, options, ...rest) =>
+			this.#trackAsyncHelper("read", () => this.#files.read(path, helperOptions("read", options, rest)));
+		globalThis.write = (path, content) => this.#trackAsyncHelper("write", () => this.#files.write(path, content));
+		globalThis.output = (...args) => this.#trackAsyncHelper("output", () => this.#output(args));
+		globalThis.tool_schema = name => this.#trackAsyncHelper("tool_schema", () => this.#toolSchema(name));
+		globalThis.agent = (prompt, options, ...rest) => this.#trackAsyncHelper("agent", () => this.#agent(prompt, options, rest));
 		globalThis.workpool = (agent, name, options) => createWorkpool((toolName, args) => this.#callTool(toolName, args), agent, name, options);
-		globalThis.parallel = async thunks => await this.#parallel(thunks);
-		globalThis.pipeline = async (items, ...stages) => await this.#pipeline(items, stages);
-		globalThis.completion = async (prompt, opts) => await this.#callTool("completion", { prompt, opts });
+		globalThis.parallel = thunks => this.#trackAsyncHelper("parallel", () => this.#parallel(thunks));
+		globalThis.pipeline = (items, ...stages) => this.#trackAsyncHelper("pipeline", () => this.#pipeline(items, stages));
+		const handles = createHandleHelpers(async (toolName, args) => await this.#callTool(toolName, args));
+		globalThis.completion = (prompt, opts) =>
+			this.#trackAsyncHelper("completion", async () => {
+				const value = await this.#callTool("completion", { prompt, opts });
+				// The host answers a {handle: true} request with a saved reference; the cell gets the control view.
+				return isPlainObject(opts) && opts.handle === true ? handles.handle(value) : value;
+			});
+		globalThis.wait = (list, options) => this.#trackAsyncHelper("wait", () => handles.wait(list, options));
+		// The `%bun add` / `%npm add` installer as a call: same environment, receipt, cancellation and codes (senpi row 38).
+		globalThis.packages = Object.freeze({
+			install: (manager, requirements, options = {}) =>
+				this.#trackAsyncHelper("packages.install", () => {
+					if (!isPlainObject(options)) throw new TypeError("packages.install(): options must be an object, e.g. { timeout: 120 }");
+					return this.#callTool("__packages_install__", {
+						manager,
+						requirements,
+						...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+					});
+				}),
+		});
+		globalThis.handle = value => handles.handle(value);
 		globalThis.tool = createToolNamespace(
 			(fn, metadata) => this.#tools.define(fn, metadata),
-			async (name, args) => await this.#callTool(name, args),
+			(name, args) => this.#trackAsyncHelper(`tool.${name}`, () => this.#callTool(name, args)),
+			{ defined: () => this.#tools.defined(), undefine: (name) => this.#tools.undefine(name) },
 		);
 		globalThis.tools = globalThis.tool;
+		globalThis.require = createCellRequire(() => globalThis.__senpi_module_context__ ?? { cwdUrl: pathToFileURL(`${process.cwd()}/`).href });
+		globalThis.createRequire = createRequire;
 		const originalLog = console.log.bind(console);
 		const originalError = console.error.bind(console);
 		const originalStdoutWrite = process.stdout.write;
@@ -152,12 +260,18 @@ export class JsWorkerRuntime {
 		};
 		process.stdout.write = routeWrite(process.stdout, originalStdoutWrite, "stdout");
 		process.stderr.write = routeWrite(process.stderr, originalStderrWrite, "stderr");
-		console.log = (...values) => this.#emitText("stdout", `${values.map(formatValue).join(" ")}\n`);
-		console.error = (...values) => this.#emitText("stderr", `${values.map(formatValue).join(" ")}\n`);
+		console.log = (...values) => logStream("stdout", values);
+		console.error = (...values) => logStream("stderr", values);
 		const restoreShellCapture = installShellCapture({
 			isActive: () => this.#hooks !== null,
 			emitText: (stream, data) => this.#emitText(stream, data),
 			onChild: (child, spawnOptions) => this.#trackChild(child, spawnOptions),
+			...(this.#killGuard === undefined ? {} : { killGuard: this.#killGuard }),
+			onShellWait: (promise, waiting) => {
+				if (waiting) this.#shellWaits.add(promise);
+				else this.#shellWaits.delete(promise);
+				this.#onShellWaitChange?.();
+			},
 		});
 		globalThis.__senpi_restore_console__ = () => {
 			console.log = originalLog;
@@ -176,7 +290,23 @@ export class JsWorkerRuntime {
 		this.#hooks?.emit({ type: "status", event });
 	}
 
+	#trackAsyncHelper(helperName, run) {
+		if (this.#promiseTracker !== null) return this.#promiseTracker.track(helperName, run);
+		try {
+			return Promise.resolve(run());
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+
 	#display(value) {
+		if (isPromiseLike(value)) {
+			const notice = this.#promiseTracker
+				? this.#promiseTracker.formatDisplayNotice(value)
+				: "[eval] display() received an un-awaited Promise; use `display(await ...)` instead.\n";
+			this.#emitText("stderr", notice);
+			return;
+		}
 		if (value && typeof value === "object") {
 			if (value.type === "markdown" && typeof value.text === "string") {
 				this.#hooks?.emit({ type: "display", mimeType: "text/markdown", dataBase64: encodeBase64(value.text) });
@@ -185,10 +315,23 @@ export class JsWorkerRuntime {
 			const ops = resolveDisplayOps(value);
 			if (ops !== undefined) return this.#applyDisplayOps(ops);
 			try {
-				this.#hooks?.emit({ type: "display", mimeType: "application/json", dataBase64: encodeBase64(JSON.stringify(value)) });
+				const seenPromises = [];
+				const serialized = JSON.stringify(redactImageValue(value), (_key, entry) => {
+					if (!isPromiseLike(entry)) return entry;
+					seenPromises.push(entry);
+					return promisePlaceholder(entry);
+				});
+				for (const entry of seenPromises) markPromiseNoticed(entry);
+				this.#hooks?.emit({ type: "display", mimeType: "application/json", dataBase64: encodeBase64(serialized) });
+				if (seenPromises.length > 0) {
+					const notice = this.#promiseTracker?.formatLoggedNotice(seenPromises);
+					if (notice !== undefined) this.#emitText("stderr", notice);
+				}
 			} catch (error) {
 				if (!(error instanceof TypeError)) throw error;
-				this.#emitText("stdout", `${inspect(value, { colors: false, depth: 5 })}\n`);
+				this.#emitText("stdout", `${inspect(redactImageValue(value), { colors: false, depth: 5 })}\n`);
+				const notice = this.#promiseTracker?.formatLoggedNotice([value]);
+				if (notice !== undefined) this.#emitText("stderr", notice);
 			}
 			return;
 		}
@@ -224,53 +367,6 @@ export class JsWorkerRuntime {
 		const result = this.#env.get(name) ?? process.env[name];
 		this.#emitStatus({ op: "env", key: name, value: result, action: "get" });
 		return result;
-	}
-
-	async #read(rawPath, options) {
-		const path = this.#resolvePath(String(rawPath), "read");
-		const info = await stat(path);
-		if (info.isDirectory()) throw new Error(`Directory paths are not supported by read(): ${path}`);
-		let text = await readFile(path, "utf8");
-		const offset = typeof options.offset === "number" ? options.offset : 1;
-		const limit = typeof options.limit === "number" ? options.limit : undefined;
-		if (offset > 1 || limit !== undefined) {
-			const lines = text.split(/\r?\n/u);
-			const start = Math.max(0, offset - 1);
-			text = lines.slice(start, limit === undefined ? undefined : start + limit).join("\n");
-		}
-		this.#emitStatus({ op: "read", path, bytes: info.size, chars: text.length });
-		return text;
-	}
-
-	async #write(rawPath, content) {
-		const path = this.#resolvePath(String(rawPath), "write");
-		const data = await writeData(content);
-		await mkdir(dirname(path), { recursive: true });
-		await writeFile(path, data);
-		this.#emitStatus({ op: "write", path, bytes: typeof data === "string" ? Buffer.byteLength(data) : data.byteLength });
-		return path;
-	}
-
-	#resolvePath(rawPath, operation) {
-		const match = INTERNAL_URL.exec(rawPath);
-		if (!match) return isAbsolute(rawPath) ? normalize(rawPath) : resolve(this.#cwd, rawPath);
-		const scheme = match[1].toLowerCase();
-		const root = this.#localRoots[scheme];
-		if (!root) throw new Error(`Protocol paths are not supported by ${operation}(): ${rawPath}`);
-		let relative;
-		try {
-			relative = decodeURIComponent(match[2].replaceAll("\\", "/"));
-		} catch (error) {
-			if (error instanceof URIError) throw new Error(`Invalid URL encoding in ${scheme}:// path: ${rawPath}`);
-			throw error;
-		}
-		if (isAbsolute(relative) || relative.split("/").includes("..")) {
-			throw new Error(`Path traversal is not allowed in ${scheme}:// URLs: ${rawPath}`);
-		}
-		const rootPath = resolve(root);
-		const path = resolve(rootPath, relative);
-		if (path !== rootPath && !path.startsWith(`${rootPath}${sep}`)) throw new Error(`${scheme}:// path escapes its root`);
-		return path;
 	}
 
 	async #output(args) {
@@ -356,36 +452,8 @@ export class JsWorkerRuntime {
 	}
 
 	async #parallel(thunks) {
-		const list = Array.from(thunks ?? []);
-		if (list.length === 0) return [];
-		const configuredWidth = Number.isFinite(this.#parallelPoolWidth) ? Math.trunc(this.#parallelPoolWidth) : 1;
-		const workerCount = Math.min(Math.max(1, configuredWidth), list.length);
-		const results = new Array(list.length);
-		let next = 0;
-		let firstError;
-		let firstErrorIndex = list.length;
-		let hasError = false;
-		const worker = async () => {
-			while (true) {
-				const index = next;
-				next += 1;
-				if (index >= list.length) return;
-				try {
-					const thunk = list[index];
-					if (typeof thunk !== "function") throw new TypeError("parallel() expects an iterable of functions");
-					results[index] = await thunk(index);
-				} catch (error) {
-					if (!hasError || index < firstErrorIndex) {
-						hasError = true;
-						firstErrorIndex = index;
-						firstError = error;
-					}
-				}
-			}
-		};
-		await Promise.all(Array.from({ length: workerCount }, worker));
-		if (hasError) throw firstError;
-		return results;
+		const width = Number.isFinite(this.#parallelPoolWidth) ? Math.trunc(this.#parallelPoolWidth) : 1;
+		return await settleParallel(thunks, width);
 	}
 
 	async #pipeline(items, stages) {
@@ -396,6 +464,12 @@ export class JsWorkerRuntime {
 		}
 		return current;
 	}
+}
+
+function shadowNote(names) {
+	const list = names.map((name) => `\`${name}\``).join(", ");
+	const restore = names.map((name) => `delete ${name}`).join("; ");
+	return `Note: ${list} ${names.length === 1 ? "shadows a kernel or platform global" : "shadow kernel or platform globals"} in your later cells; the kernel and imported libraries keep the original. \`${restore}\` restores ${names.length === 1 ? "it" : "them"}.\n`;
 }
 
 function isPlainObject(value) {
@@ -425,14 +499,6 @@ function reservedTool(globalName, helperName) {
 	return value;
 }
 
-async function writeData(value) {
-	if (typeof value === "string" || value instanceof Uint8Array) return value;
-	if (value instanceof Blob) return new Uint8Array(await value.arrayBuffer());
-	if (value instanceof ArrayBuffer) return new Uint8Array(value);
-	if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-	throw new TypeError("write() expects string, Blob, ArrayBuffer, or TypedArray data");
-}
-
 function chunkToString(chunk, encoding) {
 	if (typeof chunk === "string") return chunk;
 	if (chunk instanceof Uint8Array) return Buffer.from(chunk).toString(encoding ?? "utf8");
@@ -444,5 +510,6 @@ function encodeBase64(value) {
 }
 
 function formatValue(value) {
-	return typeof value === "string" ? value : inspect(value, { colors: false, depth: 5 });
+	const sanitized = redactImageValue(value);
+	return typeof sanitized === "string" ? sanitized : inspect(sanitized, { colors: false, depth: 5 });
 }

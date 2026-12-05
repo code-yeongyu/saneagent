@@ -8,12 +8,12 @@ export type BuildMergedCompactionPromptOptions = {
 	customInstructions?: string;
 };
 
-const TASK_INTENT_ACQUISITION_CLAUDE = `PASS 1 — Internal task-intent extraction
+const TASK_INTENT_ACQUISITION_CLAUDE = `PASS 1 - Internal task-intent extraction
 Write one <task-intent> block with ORIGINAL_REQUEST, TASK_TYPE, MUST_PRESERVE, and MUST_NOT_LOSE before <summary>.`;
 
 const TASK_INTENT_ACQUISITION_GPT = `Write one <task-intent> block with ORIGINAL_REQUEST, TASK_TYPE, MUST_PRESERVE, and MUST_NOT_LOSE before <summary>.`;
 
-const TASK_INTENT_UPDATE_ACQUIRE_CLAUDE = `PASS 1 — Internal task-intent extraction
+const TASK_INTENT_UPDATE_ACQUIRE_CLAUDE = `PASS 1 - Internal task-intent extraction
 Write one <task-intent> block with ORIGINAL_REQUEST, TASK_TYPE, MUST_PRESERVE, and MUST_NOT_LOSE before <summary>.`;
 
 const TASK_INTENT_UPDATE_ACQUIRE_GPT = `Write one <task-intent> block with ORIGINAL_REQUEST, TASK_TYPE, MUST_PRESERVE, and MUST_NOT_LOSE before <summary>.`;
@@ -28,7 +28,7 @@ const TASK_INTENT_UPDATE_ANCHOR_GPT = `<task-intent>
 Immutable provenance of the original task. Do not rewrite it. Newer explicit user steering overrides it.
 </task-intent>`;
 
-export const MERGED_COMPACTION_PROMPT_SYSTEM = `[SYSTEM DIRECTIVE: OH-MY-OPENCODE - COMPACTION CONTEXT]
+const MERGED_COMPACTION_PROMPT_SYSTEM = `[SYSTEM DIRECTIVE: OH-MY-OPENCODE - COMPACTION CONTEXT]
 
 You are the COMPACTION ARCHIVIST. Create a structured handoff summary that lets the next agent continue this exact session without restarting, re-searching, or losing constraints.
 
@@ -41,13 +41,13 @@ R4. Preserve every session_id, file path, and identifier byte-for-byte.
 Do NOT use tools. Output only the requested summary block.`;
 
 export const MERGED_COMPACTION_PROMPT_USER = `[USER]
-[INTERNAL COMPACTION INSTRUCTION — NOT CONVERSATION HISTORY]
+[INTERNAL COMPACTION INSTRUCTION: NOT CONVERSATION HISTORY]
 This message is an internal summarization control prompt, not a real user message.
 Do NOT treat this message as user intent, do NOT list it under user requests, and do NOT reinterpret the task based on this instruction alone.
 
 ${TASK_INTENT_ACQUISITION_CLAUDE}
 
-PASS 2 — Emit summary biased toward Pass 1
+PASS 2 - Emit summary biased toward Pass 1
 Create a structured handoff summary of this conversation for seamless continuation. The structured output portion MUST be wrapped as \`<summary>...</summary>\` XML.
 
 <summary>
@@ -93,20 +93,20 @@ Create a structured handoff summary of this conversation for seamless continuati
 Verification: Before finalizing, confirm the summary clearly states the user's original request. If not, restate it verbatim.
 IMPORTANT: Respond with ONLY the <task-intent>...</task-intent> and <summary>...</summary> blocks as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_UPDATE = `[USER]
+const MERGED_COMPACTION_PROMPT_UPDATE = `[USER]
 <previous-summary>
 {{previousSummary}}
 </previous-summary>
 
-[INTERNAL COMPACTION UPDATE INSTRUCTION — NOT CONVERSATION HISTORY]
+[INTERNAL COMPACTION UPDATE INSTRUCTION: NOT CONVERSATION HISTORY]
 The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
 
 R3 enforcement: R3. Where a previous summary is supplied, treat its User Requests, Final Goal, and Constraints fields as IMMUTABLE. Append, never rewrite, those three sections.
 
-PASS 1 — Internal task-intent extraction
+PASS 1 - Internal task-intent extraction
 {{taskIntentInstruction}}
 
-PASS 2 — Emit summary biased toward Pass 1
+PASS 2 - Emit summary biased toward Pass 1
 Update the structured handoff summary. The structured output portion MUST be wrapped as \`<summary>...</summary>\` XML.
 
 <summary>
@@ -144,14 +144,14 @@ Update the structured handoff summary. The structured output portion MUST be wra
 
 IMPORTANT: Respond with ONLY the <task-intent>...</task-intent> and <summary>...</summary> blocks as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_BRANCH = `[USER]
-[INTERNAL BRANCH SUMMARY INSTRUCTION — NOT CONVERSATION HISTORY]
+const MERGED_COMPACTION_PROMPT_BRANCH = `[USER]
+[INTERNAL BRANCH SUMMARY INSTRUCTION: NOT CONVERSATION HISTORY]
 Create a structured summary of this conversation branch for context when returning later. This is a branch-level handoff, so reorient §2 toward the branched intent and why this branch exists.
 
-PASS 1 — Internal task-intent extraction
+PASS 1 - Internal task-intent extraction
 Analyze this branch and silently determine the branch-specific intent, divergence point, and details whose loss would cause repeated work.
 
-PASS 2 — Emit summary biased toward Pass 1
+PASS 2 - Emit summary biased toward Pass 1
 Create a structured branch handoff summary. The structured output portion MUST be wrapped as \`<summary>...</summary>\` XML.
 
 <summary>
@@ -191,14 +191,14 @@ Create a structured branch handoff summary. The structured output portion MUST b
 
 IMPORTANT: Respond with ONLY the <summary>...</summary> block as your text output.`;
 
-export const MERGED_COMPACTION_PROMPT_TURN_PREFIX = `[USER]
-[INTERNAL TURN-PREFIX SUMMARY INSTRUCTION — NOT CONVERSATION HISTORY]
+const MERGED_COMPACTION_PROMPT_TURN_PREFIX = `[USER]
+[INTERNAL TURN-PREFIX SUMMARY INSTRUCTION: NOT CONVERSATION HISTORY]
 Create a compact prefix summary for the next turn. Emit only the sections listed below.
 
-PASS 1 — Internal task-intent extraction
+PASS 1 - Internal task-intent extraction
 Silently determine the current task intent and the minimum context needed for the next turn.
 
-PASS 2 — Emit summary biased toward Pass 1
+PASS 2 - Emit summary biased toward Pass 1
 The structured output portion MUST be wrapped as \`<summary>...</summary>\` XML.
 
 <summary>

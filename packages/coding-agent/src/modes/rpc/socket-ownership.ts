@@ -10,8 +10,12 @@
  * capture the bound entry's filesystem identity (dev + ino) at listen time and
  * unlink only while the path still stat-matches that identity.
  */
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { dirname } from "node:path";
+import { holdersNamingEntry, socketHoldersByIdentity } from "./socket-holders-by-identity.ts";
+import { resolveSocketTransportAddress } from "./socket-transport.ts";
 
 /** Filesystem identity of one bound socket path entry. */
 export interface SocketFileIdentity {
@@ -31,7 +35,7 @@ export const PUBLIC_SOCKET_IDENTITY_FILE = "public-socket.owner";
 export type EndpointOwnership = "held" | "replaced" | "absent" | "unknown";
 
 /** Default bound on waiting for a supervisor to publish its ownership token. */
-export const SOCKET_IDENTITY_WAIT_MS = 30_000;
+const SOCKET_IDENTITY_WAIT_MS = 30_000;
 
 /**
  * `sun_path` is 104 bytes INCLUDING its terminator on macOS, so a bindable path fits in 103.
@@ -42,6 +46,18 @@ export const SOCKET_IDENTITY_WAIT_MS = 30_000;
 export const MAX_SOCKET_PATH_BYTES = 103;
 
 /**
+ * `<socket>.bind-<hex>`: the private 0700 directory a host binds its socket in (as `BIND_SCRATCH_SOCKET`) before
+ * publishing it at `<socket>` with `link(2)` (#5319). Named after the socket so `host gc` can reclaim one a crash left.
+ */
+export const BIND_SCRATCH_INFIX = ".bind-";
+export const BIND_SCRATCH_SOCKET = "s";
+
+/** A bind directory's name, for any socket it was made beside (the public one, or a successor's `.next-<gen>`). */
+export function isBindScratchName(name: string): boolean {
+	return /\.bind-[0-9a-f]{12}$/.test(name);
+}
+
+/**
  * Where a successor generation binds before it owns the public name. It never binds the live
  * public path: that path belongs to the running host until the successor is proven to work.
  */
@@ -49,14 +65,107 @@ export function generationBindPath(publicSocket: string, generation: number): st
 	return `${publicSocket}.next-${generation}`;
 }
 
+/** `<dev>:<ino>` as the ensure captured it; anything else is no identity at all, never a guess. */
+export function parseSocketIdentity(value: string): SocketFileIdentity | undefined {
+	const match = /^(\d+):(\d+)$/.exec(value);
+	return match ? { dev: Number(match[1]), ino: Number(match[2]) } : undefined;
+}
+
 function sameSocketIdentity(a: SocketFileIdentity, b: SocketFileIdentity): boolean {
 	return a.dev === b.dev && a.ino === b.ino;
 }
 
-/** Reads the current identity of a socket path entry; `undefined` once absent. */
+/**
+ * What one failed connect says about the process behind a socket entry. Only a refusal can mean
+ * "nobody": on Linux a full backlog answers EAGAIN, so ECONNREFUSED is proof of absence there,
+ * but macOS (and the BSDs) refuse a live listener whose backlog is full, so a refusal there needs
+ * a second witness. ENOENT means the entry is gone; every other error is a live owner (I1).
+ */
+export type ConnectVerdict = "live" | "dead" | "gone" | "confirm-holder";
+
+export function classifyConnectError(code: string | undefined, platform: NodeJS.Platform): ConnectVerdict {
+	if (code === "ENOENT") return "gone";
+	if (code === "ECONNREFUSED") return platform === "linux" ? "dead" : "confirm-holder";
+	return "live";
+}
+
+/** Whether any process holds the entry open: the proven holders' pids, none, or unknown. */
+export type SocketHolders = (socketPath: string) => Promise<readonly number[] | undefined>;
+
+const HOLDER_PROBE_TIMEOUT_MS = 5_000;
+
+/**
+ * `lsof -- <path>` matches a unix socket by the name it was bound at. An entry published with `link(2)` (nlink > 1)
+ * is bound elsewhere (#5319), so a path lookup that finds nobody falls back to matching by inode. Either way a pid
+ * counts only when a socket name lsof lists for it resolves to the entry now (senpi#7927).
+ */
+export const lsofSocketHolders: SocketHolders = async (socketPath) => {
+	const entry = await lstat(socketPath).catch(() => undefined);
+	if (entry === undefined) return [];
+	const byPath = await lsofHoldersByPath(socketPath, entry);
+	if (byPath === undefined || byPath.length > 0) return byPath;
+	return entry.nlink > 1 ? socketHoldersByIdentity(entry) : byPath;
+};
+
+function lsofHoldersByPath(socketPath: string, entry: SocketFileIdentity): Promise<readonly number[] | undefined> {
+	return new Promise((resolve) => {
+		execFile("lsof", ["-F", "pn", "--", socketPath], { timeout: HOLDER_PROBE_TIMEOUT_MS }, (error, stdout) => {
+			// lsof exits 1 with no output when nothing holds the file; anything else proves nothing.
+			const exitCode: unknown = error === null ? undefined : Reflect.get(error, "code");
+			if (error !== null && exitCode !== 1) return resolve(undefined);
+			resolve(holdersNamingEntry(String(stdout), entry));
+		});
+	});
+}
+
+const CONNECT_PROBE_TIMEOUT_MS = 2_000;
+
+/** One connect to the entry: `connected`, or the error code it failed with (`timeout` when it hung). */
+function connectOnce(
+	socketPath: string,
+): Promise<{ readonly connected: true } | { readonly code: string | undefined }> {
+	return new Promise((resolve) => {
+		const socket = createConnection(resolveSocketTransportAddress(socketPath, process.platform));
+		const settle = (value: { readonly connected: true } | { readonly code: string | undefined }): void => {
+			socket.destroy();
+			resolve(value);
+		};
+		socket.setTimeout(CONNECT_PROBE_TIMEOUT_MS, () => settle({ code: "timeout" }));
+		socket.once("connect", () => settle({ connected: true }));
+		socket.once("error", (cause: NodeJS.ErrnoException) => settle({ code: cause.code }));
+	});
+}
+
+/** Whether a live process stands behind a socket entry, and the evidence for the answer. */
+export interface ListenerState {
+	readonly verdict: "live" | "dead" | "gone";
+	readonly evidence: string;
+}
+
+export async function socketEntryListenerState(
+	socketPath: string,
+	platform: NodeJS.Platform = process.platform,
+	holders: SocketHolders = lsofSocketHolders,
+): Promise<ListenerState> {
+	const attempt = await connectOnce(socketPath);
+	if ("connected" in attempt) return { verdict: "live", evidence: "accepting connections" };
+	const verdict = classifyConnectError(attempt.code, platform);
+	if (verdict !== "confirm-holder") return { verdict, evidence: `connect ${attempt.code ?? "failed"}` };
+	const pids = await holders(socketPath);
+	if (pids === undefined) return { verdict: "live", evidence: "connect ECONNREFUSED, holders unknown" };
+	if (pids.length > 0)
+		return { verdict: "live", evidence: `connect ECONNREFUSED, held open by pid ${pids.join(",")}` };
+	return { verdict: "dead", evidence: "connect ECONNREFUSED, held by nobody" };
+}
+
+/**
+ * Reads the current identity of the entry AT a socket path; `undefined` once absent. Read with `lstat`: a symlink
+ * is never followed and answers with its own identity, which can never match a bound socket's, so every
+ * ownership check reads it as somebody else's entry rather than as the socket it names.
+ */
 export async function statSocketIdentity(socketPath: string): Promise<SocketFileIdentity | undefined> {
 	try {
-		const { dev, ino } = await stat(socketPath);
+		const { dev, ino } = await lstat(socketPath);
 		return { dev, ino };
 	} catch (cause) {
 		if (isNodeErrorCode(cause, "ENOENT")) return undefined;
@@ -250,4 +359,25 @@ function errorMessage(cause: unknown): string {
 
 function isNodeErrorCode(cause: unknown, code: string): boolean {
 	return cause instanceof Error && "code" in cause && cause.code === code;
+}
+
+/**
+ * Takes the public name over with a rename, once - and only while - that name still refers to the
+ * entry this handoff was decided against. A socket that changed underneath belongs to another
+ * process now: replacing it would unlink an endpoint this generation cannot prove it owns, so the
+ * successor aborts instead and leaves both the intruder's socket and its own bind entry alone.
+ */
+export async function adoptPublicSocket(
+	bindSocket: string,
+	publicSocket: string,
+	expected: SocketFileIdentity | undefined,
+): Promise<void> {
+	if (expected === undefined) throw new Error(`${publicSocket}: a generation launch must name the entry it replaces`);
+	const current = await statSocketIdentity(publicSocket);
+	if (current === undefined || current.dev !== expected.dev || current.ino !== expected.ino) {
+		throw new Error(`${publicSocket}: owned by another socket entry now; refusing to replace it`);
+	}
+	// rename(2) is atomic for readers of the path: every connect either reaches the old entry or
+	// this one, never nothing. The inode this supervisor bound simply answers to a second name.
+	await rename(bindSocket, publicSocket);
 }

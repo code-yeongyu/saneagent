@@ -40,11 +40,17 @@ function memoizeLoader<T>(load: () => Promise<T>): () => Promise<T> {
 /** `Client` — the MCP client class, built once per transport connection. */
 export const loadMcpSdkClient = memoizeLoader(() => import("@modelcontextprotocol/sdk/client/index.js"));
 
+/** Compatibility parser for final caller schemas at the modern request boundary. */
+export const loadMcpSdkZodCompat = memoizeLoader(() => import("@modelcontextprotocol/sdk/server/zod-compat.js"));
+
 /** `StdioClientTransport` + `getDefaultEnvironment` — stdio servers and the stdio diagnostic rerun. */
 export const loadMcpSdkStdioTransport = memoizeLoader(() => import("@modelcontextprotocol/sdk/client/stdio.js"));
 
-/** Protocol schemas (currently only the elicitation request schema). */
+/** SDK-owned protocol schemas for elicitation and modern request results. */
 export const loadMcpSdkTypes = memoizeLoader(() => import("@modelcontextprotocol/sdk/types.js"));
+
+/** SDK-owned request defaults, loaded only by negotiated modern operations. */
+export const loadMcpSdkProtocol = memoizeLoader(() => import("@modelcontextprotocol/sdk/shared/protocol.js"));
 
 let authModule: SdkAuthModule | undefined;
 
@@ -53,6 +59,22 @@ export const loadMcpSdkAuth = memoizeLoader(async (): Promise<SdkAuthModule> => 
 	const module = await import("@modelcontextprotocol/sdk/client/auth.js");
 	authModule = module;
 	return module;
+});
+
+/** Protected resource metadata schema, RFC 8707 resource rules and origin-bound fetch for senpi's own discovery. */
+export const loadMcpSdkResourceDiscovery = memoizeLoader(async () => {
+	const [schemas, resources, transport] = await Promise.all([
+		import("@modelcontextprotocol/sdk/shared/auth.js"),
+		import("@modelcontextprotocol/sdk/shared/auth-utils.js"),
+		import("@modelcontextprotocol/sdk/shared/transport.js"),
+	]);
+	return {
+		OAuthProtectedResourceMetadataSchema: schemas.OAuthProtectedResourceMetadataSchema,
+		OAuthMetadataSchema: schemas.OAuthMetadataSchema,
+		checkResourceAllowed: resources.checkResourceAllowed,
+		resourceUrlFromServerUrl: resources.resourceUrlFromServerUrl,
+		fetchWithinOrigin: transport.fetchWithinOrigin,
+	};
 });
 
 /**
@@ -74,6 +96,15 @@ export const loadMcpSdkStreamableHttpTransport = memoizeLoader(async () => {
  * evaluated, and every path that can produce one awaits a loader above first.
  * The class carries no distinguishing `name`, so identity is the only check.
  */
+/**
+ * Whether the SDK's HTTP transport gave up reopening its server-to-client stream. SDK 1.32.1 reports that
+ * only as `Maximum reconnection attempts (N) exceeded.` (client/streamableHttp.js), so the message prefix
+ * is the one signal; `test/mcp/http-stream-reconnect.test.ts` pins it against the real transport.
+ */
+export function isMcpSdkReconnectExhausted(error: unknown): boolean {
+	return error instanceof Error && error.message.startsWith("Maximum reconnection attempts");
+}
+
 export function isMcpSdkUnauthorizedError(error: unknown): boolean {
 	return authModule !== undefined && error instanceof authModule.UnauthorizedError;
 }

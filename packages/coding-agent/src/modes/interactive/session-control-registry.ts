@@ -5,15 +5,23 @@
  * Registration runs under the endpoint's ensure lock (the lock `host gc` takes) and writes the
  * generation record BEFORE `endpoint.json`: a reader that can see the endpoint can always see a
  * live generation behind it, so the endpoint is never judged `dead` while it is being registered.
- * A TUI endpoint has nothing to reattach to, so a clean exit removes its whole directory.
+ * The same locked step writes the session record (`tui-session.json`, senpi#2680): after an unclean
+ * exit it is the only thing that names the session the terminal held, read by `host status --all`
+ * under a pid + processStartTime guard. The directory is named by a socket built from a fresh
+ * instance id, so it never holds an earlier generation and the registration skips the
+ * dead-generation prune a host's directory needs. A TUI endpoint has nothing to reattach to, so a
+ * clean exit removes its whole directory.
  */
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { chmod, lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { createDaemonDirectories, createHostDaemonPaths, type HostDaemonPaths } from "../rpc/host-daemon-paths.ts";
 import { thisProcessStartTime, writeHostRegistration } from "../rpc/host-daemon-registration.ts";
 import { acquireHostEnsureLock } from "../rpc/host-ensure-lock.ts";
+import { type TuiEndpointSession, writeTuiSessionRecord } from "../rpc/host-tui-session-record.ts";
 import { MAX_SOCKET_PATH_BYTES } from "../rpc/socket-ownership.ts";
 import { socketSecretPath } from "../rpc/socket-transport.ts";
 import { tuiSocketName } from "../rpc/tui-socket.ts";
@@ -25,16 +33,24 @@ const REGISTRY_LOCK_WAIT_MS = 5_000;
  * `<agentDir>/rpc/tui/t-<16hex>.sock`, or - when the agent directory is too deep for `sun_path` -
  * the same name under `/tmp/senpi-rpc-<sha256(agentDir)[:8]>/tui/`. The fallback root is
  * predictable, so it is used only when it is a real directory owned by this user with no group or
- * other access; anything else fails the registration instead of binding into it.
+ * other access; anything else fails the registration instead of binding into it. On win32 the path is only the
+ * logical address (the listener binds a named pipe hashed from it), so it never moves (senpi#4267).
  */
 export async function resolveTuiSocket(agentDir: string, instanceId: string): Promise<string> {
 	const name = tuiSocketName(instanceId);
 	const primary = join(agentDir, "rpc", "tui", name);
-	if (Buffer.byteLength(primary) <= MAX_SOCKET_PATH_BYTES) {
+	if (process.platform === "win32" || Buffer.byteLength(primary) <= MAX_SOCKET_PATH_BYTES) {
 		await makePrivateDirectory(dirname(primary));
 		return primary;
 	}
-	const root = join("/tmp", `senpi-rpc-${createHash("sha256").update(agentDir).digest("hex").slice(0, 8)}`);
+	const fallbackName = `senpi-rpc-${createHash("sha256").update(agentDir).digest("hex").slice(0, 8)}`;
+	const scopedRoot = join(tmpdir(), fallbackName);
+	// Test launchers supply a short owned TMPDIR. A normal user's long macOS temp path
+	// still needs the original short system fallback to fit sun_path.
+	const root =
+		Buffer.byteLength(join(scopedRoot, "tui", name)) <= MAX_SOCKET_PATH_BYTES
+			? scopedRoot
+			: join("/tmp", fallbackName);
 	const tuiRoot = join(root, "tui");
 	await makePrivateDirectory(tuiRoot);
 	for (const directory of [root, tuiRoot]) await assertPrivateDirectory(directory);
@@ -67,18 +83,31 @@ export async function registerTuiEndpoint(options: {
 	readonly agentDir: string;
 	readonly socket: string;
 	readonly instanceId: string;
+	/** The session the terminal holds, recorded for readers after an unclean exit (senpi#2680). */
+	readonly session?: TuiEndpointSession;
 }): Promise<TuiRegistryEntry> {
 	const paths = createHostDaemonPaths({ socket: options.socket, agentDir: options.agentDir });
 	const release = await acquireHostEnsureLock(options.socket, REGISTRY_LOCK_WAIT_MS);
 	try {
-		await writeHostRegistration(paths, {
-			record: { pid: process.pid, processStartTime: await thisProcessStartTime() },
-			socket: options.socket,
-			instanceId: options.instanceId,
-			generation: 0,
-			launchProfileId: "tui",
-		});
+		await writeHostRegistration(
+			paths,
+			{
+				record: { pid: process.pid, processStartTime: await thisProcessStartTime() },
+				socket: options.socket,
+				instanceId: options.instanceId,
+				generation: 0,
+				launchProfileId: "tui",
+				build: engineBuildIdentity(),
+			},
+			{ fresh: true },
+		);
 		await createDaemonDirectories(paths, { kind: "tui" });
+		if (options.session !== undefined) {
+			await writeTuiSessionRecord(paths, options.session, {
+				pid: process.pid,
+				processStartTime: await thisProcessStartTime(),
+			});
+		}
 	} finally {
 		await release();
 	}

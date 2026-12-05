@@ -1,10 +1,6 @@
-import { accountLabel } from "@earendil-works/pi-ai/auth/pool/slots";
-import {
-	type CredentialAccountSummary,
-	getCredentialAccounts,
-	pinCredentialAccount,
-	removeCredentialAccount,
-} from "../../../credential-accounts.ts";
+import { resetCredentialAccount } from "../../../credential-account-reset.ts";
+import { describeCredentialAccount } from "../../../credential-account-status.ts";
+import { getCredentialAccounts, pinCredentialAccount, removeCredentialAccount } from "../../../credential-accounts.ts";
 import type { ExtensionAPI, ExtensionCommandContext } from "../../types.ts";
 import { accountDisplayNameCommand } from "../account-display-name.ts";
 
@@ -14,22 +10,16 @@ function parseArgs(rawArgs: string): string[] {
 
 function usage(ctx: ExtensionCommandContext): void {
 	ctx.ui.notify(
-		"Usage: /account <provider> [list | pin <id> | unpin | remove <id> | rename <id> <display name...> | clear-name <id>]",
+		"Usage: /account <provider> [list | pin <id> | unpin | reset <id> | remove <id> | rename <id> <display name...> | clear-name <id>]",
 		"error",
 	);
-}
-
-function statusOf(account: CredentialAccountSummary): string {
-	const states = [accountLabel(account), account.source, account.blocked ? "blocked" : "available"];
-	if (account.pinned) states.push("pinned");
-	return states.join(" | ");
 }
 
 async function showAccounts(ctx: ExtensionCommandContext, provider: string): Promise<void> {
 	const accounts = await getCredentialAccounts(ctx.modelRegistry.authStorage, provider);
 	const lines = [`Credential accounts for ${provider}:`];
 	if (accounts.length === 0) lines.push("  (none)");
-	for (const account of accounts) lines.push(`  ${statusOf(account)}`);
+	for (const account of accounts) lines.push(`  ${describeCredentialAccount(account)}`);
 	ctx.ui.notify(lines.join("\n"), "info");
 }
 
@@ -44,7 +34,7 @@ export default function accountExtension(pi: ExtensionAPI): void {
 		description: "List and manage credential accounts for any provider.",
 		requiresArguments: true,
 		argumentHint:
-			"<provider> [list | pin <id> | unpin | remove <id> | rename <id> <display name...> | clear-name <id>]",
+			"<provider> [list | pin <id> | unpin | reset <id> | remove <id> | rename <id> <display name...> | clear-name <id>]",
 		handler: async (rawArgs, ctx) => {
 			const args = parseArgs(rawArgs);
 			const provider = args[0];
@@ -69,9 +59,17 @@ export default function accountExtension(pi: ExtensionAPI): void {
 					ctx.ui.notify(`Unpinned ${provider} account.`, "info");
 					return;
 				}
+				if (action === "reset" && args[2] !== undefined) {
+					await resetCredentialAccount(ctx.modelRegistry.authStorage, provider, args[2]);
+					ctx.ui.notify(
+						`Cleared the cooldown on ${provider} account '${args[2]}'; the next request tries it again.`,
+						"info",
+					);
+					return;
+				}
 				if (action === "remove" && args[2] !== undefined) {
-					await removeCredentialAccount(ctx.modelRegistry.authStorage, provider, args[2]);
-					ctx.ui.notify(`Removed ${provider} account '${args[2]}'.`, "info");
+					const { notice } = await removeCredentialAccount(ctx.modelRegistry.authStorage, provider, args[2]);
+					ctx.ui.notify(notice ?? `Removed ${provider} account '${args[2]}'.`, notice ? "warning" : "info");
 					return;
 				}
 				usage(ctx);

@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { convertMessages } from "../src/api/openai-completions.ts";
-import { getModel, normalizeContext, stream, streamSimple } from "../src/compat.ts";
+import { getModel, getModels, normalizeContext, stream, streamSimple } from "../src/compat.ts";
 import type { AssistantMessage, Model, SimpleStreamOptions, Tool, ToolResultMessage } from "../src/types.ts";
 import { clearForcedToolChoiceRefusals } from "../src/utils/tool-choice-fallback.ts";
 
@@ -16,11 +16,16 @@ type MockChunk = null | {
 	};
 };
 
+/** A stream event the fake gateway sends, or an error it raises in-band after answering 200. */
+type MockStreamStep = MockChunk | { readonly inBandError: string };
+
 interface OpenAIMockState {
 	lastParams: unknown | undefined;
 	calls: unknown[];
 	createErrors: Error[];
 	chunks: MockChunk[] | undefined;
+	/** One script per create call, consumed in order; falls back to `chunks`. */
+	streamScripts: MockStreamStep[][];
 }
 
 const mockState = vi.hoisted<OpenAIMockState>(() => ({
@@ -28,6 +33,7 @@ const mockState = vi.hoisted<OpenAIMockState>(() => ({
 	calls: [],
 	createErrors: [],
 	chunks: undefined,
+	streamScripts: [],
 }));
 
 vi.mock("openai", () => {
@@ -38,8 +44,16 @@ vi.mock("openai", () => {
 					mockState.lastParams = params;
 					mockState.calls.push(params);
 					const createError = mockState.createErrors.shift();
+					const script = mockState.streamScripts.shift();
 					const stream = {
 						async *[Symbol.asyncIterator]() {
+							if (script !== undefined) {
+								for (const step of script) {
+									if (step !== null && "inBandError" in step) throw new Error(step.inBandError);
+									yield step;
+								}
+								return;
+							}
 							const chunks = mockState.chunks ?? [
 								{
 									choices: [{ delta: {}, finish_reason: "stop" }],
@@ -202,6 +216,95 @@ describe("openai-completions forced tool_choice refusal memory (senpi#2218)", ()
 		expect(response.stopReason).toBe("stop");
 		expect(mockState.calls).toHaveLength(1);
 		expect(recordAt(mockState.calls, 0).tool_choice).toBeUndefined();
+	});
+});
+
+// senpi#2648 (reported in oh-my-openagent#9507): a strict-schema gateway refuses the forced tool's
+// schema, naming that tool by its tools index. The first-turn todo force must degrade to auto.
+const STRICT_SCHEMA_REFUSAL =
+	'400 {"code":null,"message":"<provider>: tools.1.custom: For \'object\' type, \'additionalProperties\' must be explicitly set to false","param":null,"type":"invalid_request_error"}';
+
+function streamTodoBehindPing(model: Model<"openai-completions">, toolChoice?: unknown) {
+	return stream(
+		model,
+		{
+			messages: [{ role: "user", content: "Plan the work", timestamp: Date.now() }],
+			tools: [
+				{ name: "ping", description: "Ping tool", parameters: Type.Object({ value: Type.String() }) },
+				{ name: "todo", description: "Todo tool", parameters: Type.Object({ op: Type.String() }) },
+			],
+		},
+		{ apiKey: "test", ...(toolChoice === undefined ? {} : { toolChoice: toolChoice as typeof FORCED_TODO }) },
+	).result();
+}
+
+describe("openai-completions refusal that names the forced tool (senpi#2648)", () => {
+	const gateway: Model<"openai-completions"> = {
+		...localOpenAICompletionsModel,
+		id: "group/auto-claude",
+		name: "Gateway group",
+	};
+
+	beforeEach(() => {
+		clearForcedToolChoiceRefusals();
+		mockState.calls.length = 0;
+		mockState.createErrors.length = 0;
+		mockState.chunks = undefined;
+	});
+
+	it("retries once without the forced choice when the 400 names the forced tool's index, and the turn succeeds", async () => {
+		mockState.createErrors.push(new HttpStatusError(400, STRICT_SCHEMA_REFUSAL));
+
+		const response = await streamTodoBehindPing(gateway, FORCED_TODO);
+
+		expect(response.stopReason).toBe("stop");
+		expect(mockState.calls.map((_, index) => recordAt(mockState.calls, index).tool_choice)).toEqual([
+			FORCED_TODO,
+			undefined,
+		]);
+	});
+
+	it("retries once when the 400 names the forced tool by its quoted name", async () => {
+		mockState.createErrors.push(
+			new HttpStatusError(400, "400 Invalid schema for function 'todo': object properties must be closed"),
+		);
+
+		const response = await streamTodoBehindPing(gateway, FORCED_TODO);
+
+		expect(response.stopReason).toBe("stop");
+		expect(mockState.calls).toHaveLength(2);
+	});
+
+	it("does not retry a 400 that names a different tool", async () => {
+		mockState.createErrors.push(
+			new HttpStatusError(
+				400,
+				"400 tools.0.custom: For 'object' type, 'additionalProperties' must be explicitly set to false",
+			),
+		);
+
+		const response = await streamTodoBehindPing(gateway, FORCED_TODO);
+
+		expect(response.stopReason).toBe("error");
+		expect(mockState.calls).toHaveLength(1);
+	});
+
+	it("does not retry an unrelated 400 on a forced request", async () => {
+		mockState.createErrors.push(new HttpStatusError(400, "400 messages.0.content: field required"));
+
+		const response = await streamTodoBehindPing(gateway, FORCED_TODO);
+
+		expect(response.stopReason).toBe("error");
+		expect(mockState.calls).toHaveLength(1);
+	});
+
+	it("does not retry a 400 naming the tool when nothing was forced", async () => {
+		mockState.createErrors.push(new HttpStatusError(400, STRICT_SCHEMA_REFUSAL));
+
+		const response = await streamTodoBehindPing(gateway);
+
+		expect(response.stopReason).toBe("error");
+		expect(mockState.calls).toHaveLength(1);
 	});
 });
 
@@ -441,6 +544,83 @@ describe("openai-completions tool_choice", () => {
 		const functionTool = params.tools?.[0]?.function;
 		expect(functionTool?.strict).toBe(true);
 		expect(functionTool?.parameters?.required).toEqual(["required", "optional"]);
+	});
+
+	// Regression coverage for senpi#4821: strictness is a request-level capability.
+	it.each([false, true, undefined])(
+		"honors mixedStrictTools=%s for mixed prefer schemas",
+		async (mixedStrictTools) => {
+			const model = {
+				...localOpenAICompletionsModel,
+				id: "mixed-strict",
+				name: "Mixed strict",
+				compat: { supportsStrictMode: true, mixedStrictTools },
+			};
+			const tools: Tool[] = [
+				{
+					name: "strict_capable",
+					description: "Strict-capable tool",
+					parameters: Type.Object({ value: Type.Optional(Type.String()) }),
+					constrainedSampling: { type: "json_schema", strict: "prefer" },
+				},
+				{
+					name: "incompatible",
+					description: "Tool with an unsupported strict schema",
+					parameters: Type.Object({ value: Type.Unsafe({ oneOf: [{ type: "string" }, { type: "number" }] }) }),
+					constrainedSampling: { type: "json_schema", strict: "prefer" },
+				},
+			];
+			const result = await streamSimple(
+				model,
+				{ messages: [{ role: "user", content: "Use the tools", timestamp: 0 }], tools },
+				{ apiKey: "test" },
+			).result();
+			expect(result.stopReason).toBe("stop");
+			const params = mockState.lastParams as {
+				tools: Array<{ function: { strict: boolean; parameters: { required?: string[] } } }>;
+			};
+			expect(params.tools.map((tool) => tool.function.strict)).toEqual([mixedStrictTools !== false, false]);
+			expect(params.tools[0].function.parameters.required ?? []).toEqual(
+				mixedStrictTools === false ? [] : ["value"],
+			);
+			expect(tools[0].parameters).not.toHaveProperty("required");
+		},
+	);
+
+	it("rejects a required strict tool with an incompatible sibling before sending", async () => {
+		const resultStream = streamSimple(
+			{
+				...localOpenAICompletionsModel,
+				id: "mixed-strict",
+				name: "Mixed strict",
+				compat: { supportsStrictMode: true, mixedStrictTools: false },
+			},
+			{
+				messages: [{ role: "user", content: "Use the tools", timestamp: 0 }],
+				tools: [
+					{
+						name: "required_strict",
+						description: "Requires strict sampling",
+						parameters: Type.Object({ value: Type.String() }),
+						constrainedSampling: { type: "json_schema", strict: "require" },
+					},
+					{
+						name: "ordinary",
+						description: "Non-strict tool",
+						parameters: Type.Object({}),
+					},
+				],
+			},
+			{ apiKey: "test" },
+		);
+		const events = [];
+		for await (const event of resultStream) events.push(event);
+		const result = await resultStream.result();
+		expect(result.stopReason).toBe("error");
+		expect(events.at(-1)?.type).toBe("error");
+		expect(result.errorMessage).toContain("required_strict");
+		expect(result.errorMessage).toContain("ordinary");
+		expect(mockState.calls).toHaveLength(0);
 	});
 
 	it("maps Groq Qwen reasoning levels to default reasoning_effort", async () => {
@@ -1505,7 +1685,7 @@ describe("openai-completions tool_choice", () => {
 		const providers = ["xiaomi", "xiaomi-token-plan-cn", "xiaomi-token-plan-ams", "xiaomi-token-plan-sgp"] as const;
 
 		for (const provider of providers) {
-			const model = getModel(provider, "mimo-v2.5-pro")!;
+			const model = getModel(provider, "mimo-v2.6-pro")!;
 			expect(model.compat?.requiresReasoningContentOnAssistantMessages).toBe(true);
 			expect(model.compat?.thinkingFormat).toBe("deepseek");
 			expect(model.compat?.supportsDisabledThinking).toBe(false);
@@ -1527,12 +1707,12 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("replays Xiaomi MiMo assistant tool calls with empty reasoning_content when thinking is missing", async () => {
-		const model = getModel("xiaomi", "mimo-v2.5-pro")!;
+		const model = getModel("xiaomi", "mimo-v2.6-pro")!;
 		const assistantMessage: AssistantMessage = {
 			role: "assistant",
 			api: "openai-completions",
 			provider: "xiaomi",
-			model: "mimo-v2.5-pro",
+			model: "mimo-v2.6-pro",
 			content: [{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "README.md" } }],
 			usage: {
 				input: 0,
@@ -2041,7 +2221,19 @@ describe("openai-completions tool_choice", () => {
 	});
 
 	it("uses OpenRouter reasoning object instead of reasoning_effort", async () => {
-		const model = getModel("openrouter", "deepseek/deepseek-r1")!;
+		// Any OpenRouter chat model with the OpenRouter reasoning format: a pinned live id leaves the catalog on regeneration.
+		const model = getModels("openrouter").find(
+			(candidate) =>
+				candidate.api === "openai-completions" &&
+				candidate.reasoning &&
+				candidate.compat !== undefined &&
+				"thinkingFormat" in candidate.compat &&
+				candidate.compat.thinkingFormat === "openrouter",
+		);
+		if (!model)
+			throw new Error(
+				"the OpenRouter catalog has no openai-completions reasoning model with the openrouter thinking format",
+			);
 		let payload: unknown;
 
 		await streamSimple(
@@ -2232,5 +2424,98 @@ describe("openai-completions tool_choice", () => {
 		).result();
 
 		expect((payload ?? mockState.lastParams) as { reasoning?: unknown }).not.toHaveProperty("reasoning");
+	});
+});
+
+describe("openai-completions forced tool_choice refused inside a 200 stream (senpi#2801)", () => {
+	const gateway: Model<"openai-completions"> = { ...localOpenAICompletionsModel, id: "kimi-k3", name: "Kimi K3" };
+	const THINKING_REFUSAL = "tool_choice 'specified' is incompatible with thinking enabled";
+	const keepalive: MockStreamStep = { id: "chatcmpl-gateway-keepalive", choices: [] };
+	const answer = (text: string): MockStreamStep[] => [
+		{ id: "chatcmpl-1", choices: [{ delta: { content: text }, finish_reason: null }] },
+		{
+			id: "chatcmpl-1",
+			choices: [{ delta: {}, finish_reason: "stop" }],
+			usage: {
+				prompt_tokens: 1,
+				completion_tokens: 1,
+				prompt_tokens_details: { cached_tokens: 0 },
+				completion_tokens_details: { reasoning_tokens: 0 },
+			},
+		},
+	];
+	const toolChoices = () => mockState.calls.map((_, index) => recordAt(mockState.calls, index).tool_choice);
+	const text = (message: AssistantMessage) =>
+		message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("");
+
+	beforeEach(() => {
+		clearForcedToolChoiceRefusals();
+		mockState.calls.length = 0;
+		mockState.createErrors.length = 0;
+		mockState.chunks = undefined;
+		mockState.streamScripts.length = 0;
+	});
+
+	it("#given a gateway that answers 200 and then refuses the forced choice in-band #when the forced request streams #then it is retried once without tool_choice and the turn completes", async () => {
+		mockState.streamScripts.push([keepalive, { inBandError: THINKING_REFUSAL }], answer("planned"));
+
+		const result = await streamForcedTodo(gateway);
+
+		expect(result.stopReason).toBe("stop");
+		expect(text(result)).toBe("planned");
+		expect(toolChoices()).toEqual([FORCED_TODO, undefined]);
+	});
+
+	it("#given a thinking-blamed in-band refusal that was retried #when the next forced request goes out #then it still forces, since the refusal depends on thinking", async () => {
+		mockState.streamScripts.push([{ inBandError: THINKING_REFUSAL }], answer("planned"), answer("again"));
+
+		await streamForcedTodo(gateway);
+		const next = await streamForcedTodo(gateway);
+
+		expect(next.stopReason).toBe("stop");
+		expect(toolChoices()).toEqual([FORCED_TODO, undefined, FORCED_TODO]);
+	});
+
+	it("#given the refusal arrives after content has streamed #when the forced request streams #then it is not retried and nothing is sent twice", async () => {
+		mockState.streamScripts.push(
+			[
+				{ id: "chatcmpl-1", choices: [{ delta: { content: "partial" }, finish_reason: null }] },
+				{ inBandError: THINKING_REFUSAL },
+			],
+			answer("must not be used"),
+		);
+
+		const result = await streamForcedTodo(gateway);
+
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage).toContain("incompatible with thinking enabled");
+		expect(toolChoices()).toEqual([FORCED_TODO]);
+	});
+
+	it("#given the retry is refused in-band too #when the forced request streams #then the error surfaces once after exactly one retry", async () => {
+		mockState.streamScripts.push(
+			[{ inBandError: THINKING_REFUSAL }],
+			[{ inBandError: THINKING_REFUSAL }],
+			answer("unused"),
+		);
+
+		const result = await streamForcedTodo(gateway);
+
+		expect(result.stopReason).toBe("error");
+		expect(result.errorMessage?.match(/incompatible with thinking enabled/g)).toHaveLength(1);
+		expect(toolChoices()).toEqual([FORCED_TODO, undefined]);
+	});
+
+	it("#given a request that forced no tool #when the gateway refuses in-band #then it fails as before with no retry", async () => {
+		mockState.streamScripts.push([{ inBandError: THINKING_REFUSAL }], answer("unused"));
+
+		const result = await stream(
+			gateway,
+			{ messages: [{ role: "user", content: "Hi", timestamp: Date.now() }] },
+			{ apiKey: "test" },
+		).result();
+
+		expect(result.stopReason).toBe("error");
+		expect(mockState.calls).toHaveLength(1);
 	});
 });

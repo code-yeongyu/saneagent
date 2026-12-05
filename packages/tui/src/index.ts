@@ -52,6 +52,7 @@ export { Box } from "./components/box.ts";
 export { CancellableLoader } from "./components/cancellable-loader.ts";
 export {
 	Editor,
+	type EditorKeywordHighlight,
 	type EditorOptions,
 	type EditorTheme,
 } from "./components/editor.ts";
@@ -155,7 +156,14 @@ export { type EditorPasteState, expandPasteMarkers } from "./paste-markers.ts";
 // Input buffering for batch splitting
 export { StdinBuffer, type StdinBufferEventMap, type StdinBufferOptions } from "./stdin-buffer.ts";
 // Terminal interface and implementations
-export { type CursorPosition, ProcessTerminal, type ProcessTerminalOptions, type Terminal } from "./terminal.ts";
+export {
+	type CursorPosition,
+	isAppleTerminalSession,
+	isWarpWslSession,
+	ProcessTerminal,
+	type ProcessTerminalOptions,
+	type Terminal,
+} from "./terminal.ts";
 // Terminal colors
 export {
 	parseTerminalColorSchemeReport,
@@ -205,26 +213,48 @@ export {
 	wrapTmuxPassthrough,
 } from "./terminal-image.ts";
 export { sanitizeTerminalLabel, shortenImagePath } from "./terminal-text.ts";
+export { copyLineSources } from "./selection-source.ts";
+export {
+	encodeProgramStatus,
+	type ProgramStatus,
+	type ProgramStatusKind,
+	type ProgramStatusState,
+} from "./program-status.ts";
+export { encodeProgramResume, isProgramResumeToken, type ProgramResumeReport } from "./program-resume.ts";
 export {
 	type Component,
+	CompositeRevision,
 	Container,
 	CURSOR_MARKER,
+	claimFrameRow,
 	compositeTuiLine,
+	currentRenderRevision,
+	dispatchMouseEvent,
 	type Focusable,
+	type FrameLineBytesTotals,
+	frameLineBytesTotals,
+	frameMode,
+	frameScrollbackRows,
 	isFocusable,
 	isViewportTUI,
+	joinLineArrays,
+	mainScreenHistoryLines,
+	nextRenderRevision,
 	type OverlayAnchor,
 	type OverlayBounds,
 	type OverlayHandle,
 	type OverlayMargin,
 	type OverlayOptions,
 	type OverlayUnfocusOptions,
+	renderAtFrameRow,
+	resetMainScreenHistoryLines,
 	type SizeValue,
 	TUI,
 	type TuiInputListener,
 	type TuiInputListenerResult,
 	type TuiMode,
 	type TuiMouseButton,
+	type TuiMouseDispatchResult,
 	type TuiMouseEvent,
 	type TuiMouseEventResult,
 	type TuiMouseEventType,

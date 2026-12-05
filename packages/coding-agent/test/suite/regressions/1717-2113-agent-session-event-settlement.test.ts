@@ -48,8 +48,7 @@ describe("regressions #1717/#2113: agent session event settlement", () => {
 		]);
 		await harness.session.prompt("run tools");
 
-		const branchMessages = harness.sessionManager
-			.getBranch()
+		const branchMessages = (await harness.sessionManager.getBranch())
 			.filter((entry) => entry.type === "message")
 			.map((entry) => entry.message);
 		expect(branchMessages.map((message) => message.role)).toEqual([
@@ -65,16 +64,16 @@ describe("regressions #1717/#2113: agent session event settlement", () => {
 	});
 
 	it("runs tool_call handlers after the assistant tool-use message is settled in the session", async () => {
+		// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 		let harness: Harness;
 		const branchRolesAtToolCall: string[][] = [];
 		harness = await createHarness({
 			tools: [createEchoTool()],
 			extensionFactories: [
 				(pi) => {
-					pi.on("tool_call", () => {
+					pi.on("tool_call", async () => {
 						branchRolesAtToolCall.push(
-							harness.sessionManager
-								.getBranch()
+							(await harness.sessionManager.getBranch())
 								.filter((entry) => entry.type === "message")
 								.map((entry) => entry.message.role),
 						);

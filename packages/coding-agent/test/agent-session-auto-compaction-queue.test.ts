@@ -82,7 +82,7 @@ describe("AgentSession auto-compaction queue resume", () => {
 			stopReason: "stop",
 			timestamp: now - 500,
 		});
-		session.agent.state.messages = sessionManager.buildSessionContext().messages;
+		session.agent.state.messages = (await sessionManager.buildSessionContext()).messages;
 		session.agent.streamFunction = (summaryModel) => {
 			const stream = createAssistantMessageEventStream();
 			void Promise.resolve().then(() => {
@@ -177,13 +177,14 @@ describe("AgentSession auto-compaction queue resume", () => {
 
 		await checkCompaction(overflowMessage);
 		await checkCompaction({ ...overflowMessage, timestamp: Date.now() + 1 });
+		await checkCompaction({ ...overflowMessage, timestamp: Date.now() + 2 });
 
-		expect(runAutoCompactionSpy).toHaveBeenCalledTimes(1);
+		expect(runAutoCompactionSpy).toHaveBeenCalledTimes(2);
 		expect(events).toContainEqual({
 			type: "compaction_end",
 			reason: "overflow",
 			errorMessage:
-				"Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.",
+				"Context overflow recovery failed after two compact-and-retry attempts. Try reducing context or switching to a larger-context model.",
 		});
 	});
 
@@ -215,7 +216,7 @@ describe("AgentSession auto-compaction queue resume", () => {
 		});
 		sessionManager.appendMessage(staleAssistant);
 
-		const firstKeptEntryId = sessionManager.getEntries()[0]!.id;
+		const firstKeptEntryId = (await sessionManager.getEntries())[0]!.id;
 		sessionManager.appendCompaction("summary", firstKeptEntryId, staleAssistant.usage.totalTokens, undefined, false);
 
 		sessionManager.appendMessage({
@@ -395,7 +396,7 @@ describe("AgentSession auto-compaction queue resume", () => {
 			timestamp: preCompactionTimestamp - 1000,
 		});
 		sessionManager.appendMessage(keptAssistant);
-		const firstKeptEntryId = sessionManager.getEntries()[0]!.id;
+		const firstKeptEntryId = (await sessionManager.getEntries())[0]!.id;
 		sessionManager.appendCompaction("summary", firstKeptEntryId, keptAssistant.usage.totalTokens, undefined, false);
 
 		// Post-compaction error message

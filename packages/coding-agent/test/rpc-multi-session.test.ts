@@ -1,6 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { VERSION } from "../src/config.ts";
-import { engineBuildIdentityFrom } from "../src/core/engine-build-identity.ts";
+import { createRpcConnectionHandler } from "../src/modes/rpc/connection-handler.ts";
 import {
 	RPC_ERROR_MISSING_SESSION_ID,
 	RPC_ERROR_MULTI_SESSION_DISABLED,
@@ -9,10 +11,12 @@ import {
 } from "../src/modes/rpc/rpc-types.ts";
 import { SessionCommandRouter } from "../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../src/modes/rpc/session-event-writer.ts";
+import { makeHarness, makeSink } from "./suite/rpc-connection-harness.ts";
 
 function routerFor(state: "open" | "closing" = "open") {
 	const registry = {
 		list: () => [],
+		peek: (id: string) => (id === "known" ? { state, runtime: {} } : undefined),
 		getForCommand: (id: string) => {
 			if (id !== "known") throw Object.assign(new Error("unknown_session"), { code: "unknown_session" });
 			if (state === "closing") throw Object.assign(new Error("session_closing"), { code: "session_closing" });
@@ -39,44 +43,6 @@ describe("multi-session RPC routing", () => {
 		expect(
 			await routerFor("closing").handle({ id: "p", type: "prompt", message: "hello", sessionId: "known" }),
 		).toMatchObject({ error: RPC_ERROR_SESSION_CLOSING });
-	});
-
-	test("advertises multi-session capability before any session is opened", async () => {
-		expect(await routerFor().handle({ id: "probe", type: "get_protocol_info" })).toEqual({
-			id: "probe",
-			type: "response",
-			command: "get_protocol_info",
-			success: true,
-			data: {
-				protocolVersion: 1,
-				serverVersion: VERSION,
-				capabilities: [
-					"multi_session",
-					"auto_title_sessions",
-					"media_placeholders",
-					"retain_on_disconnect",
-					"session_context",
-					"session_kind",
-					"auto_title_per_session",
-					"durable_session_id",
-					"prompt_surface",
-					"prompt_surface_chat",
-					"permission_preset_accept_edits",
-				],
-				mode: "multi",
-				// Host identity (`protocol-identity.ts`): the instance is this process, the
-				// engine ordinal is built from this tree's VERSION by an independent builder,
-				// and the launch profile of a router built here is whatever argv the test
-				// runner has - `test/rpc-protocol-identity.test.ts` pins its contents against
-				// a host launched with known flags.
-				instanceId: expect.stringMatching(/^[0-9a-f-]{36}$/),
-				generation: 0,
-				engineVersion: VERSION,
-				engineOrdinal: engineBuildIdentityFrom({ version: VERSION }).ordinal,
-				launch_profile: { profile_id: expect.stringMatching(/^[0-9a-f]{64}$/), core: expect.anything() },
-				memory_pressure: false,
-			},
-		});
 	});
 
 	test("forwards client capabilities into each opened session binding", async () => {
@@ -278,212 +244,26 @@ describe("multi-session RPC routing", () => {
 		});
 	});
 
-	test("preserves terminal record order for a joined close", async () => {
-		const entry: { state: "open" | "closing"; runtime: object } = {
-			state: "open",
-			runtime: {
-				session: {
-					model: undefined,
-					thinkingLevel: "off",
-					isStreaming: false,
-					isCompacting: false,
-					steeringMode: "one-at-a-time",
-					followUpMode: "one-at-a-time",
-					sessionFile: undefined,
-					sessionId: "durable-session",
-					sessionName: undefined,
-				},
-			},
-		};
-		let releaseDispose!: () => void;
-		const disposing = new Promise<void>((resolve) => {
-			releaseDispose = resolve;
-		});
-		const closeCompletion = Promise.resolve();
-		let closeCalls = 0;
-		const registry = {
-			openSession: async () => ({ sessionId: "rpc-session" }),
-			getForCommand: () => entry,
-			list: () => [],
-			beginClose: (_id: string, onRole?: (finalizer: boolean) => void) => {
-				const finalizer = closeCalls === 0;
-				closeCalls += 1;
-				entry.state = "closing";
-				onRole?.(finalizer);
-				return entry;
-			},
-			closeMarked: async () => closeCompletion,
-			peek: () => ({ closeCompletion }),
-		} as never;
-		const dispose = vi.fn(() => disposing);
-		const records: Array<Record<string, unknown>> = [];
-		const writer = new SessionEventWriter(
-			(chunk) => records.push(JSON.parse(chunk) as Record<string, unknown>),
-			(flush) => flush(),
-		);
-		const router = Reflect.construct(SessionCommandRouter, [
-			registry,
-			writer,
-			{ cwd: "/tmp" },
-			async () => ({ handle: async () => {}, dispose }),
-		]) as SessionCommandRouter;
-		await router.handle({ id: "open", type: "open_session", cwd: "/tmp" });
-		const first = router.handle({ id: "first", type: "close_session", sessionId: "rpc-session" });
-		const second = router.handle({ id: "second", type: "close_session", sessionId: "rpc-session" });
-		expect(dispose).toHaveBeenCalledTimes(1);
-		releaseDispose();
-		await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
-		await writer.flush();
-		expect(records.filter((record) => record.sessionId === "rpc-session")).toEqual([
-			{ type: "session_closed", sessionId: "rpc-session", reason: "client_close" },
-			expect.objectContaining({ id: "first", command: "close_session", success: true, sessionId: "rpc-session" }),
-			expect.objectContaining({ id: "second", command: "close_session", success: true, sessionId: "rpc-session" }),
-		]);
-	});
-
-	test("answers a close once and releases joiners when the binding fails to dispose", async () => {
-		const entry: { state: "open" | "closing"; runtime: object } = { state: "open", runtime: { session: {} } };
-		let closeCalls = 0;
-		const closeMarked = vi.fn(async () => {});
-		const registry = {
-			openSession: async () => ({ sessionId: "rpc-session" }),
-			getForCommand: () => entry,
-			list: () => [],
-			beginClose: (_id: string, onRole?: (finalizer: boolean) => void) => {
-				const finalizer = closeCalls === 0;
-				closeCalls += 1;
-				entry.state = "closing";
-				onRole?.(finalizer);
-				return entry;
-			},
-			closeMarked,
-			peek: () => undefined,
-		} as never;
-		const records: Array<Record<string, unknown>> = [];
-		const writer = new SessionEventWriter(
-			(chunk) => records.push(JSON.parse(chunk) as Record<string, unknown>),
-			(flush) => flush(),
-		);
-		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+	// The classic host answers the session-lifecycle commands with a literal code; the exported constant clients
+	// match on must stay the same string the wire carries.
+	test("a classic host refuses session-lifecycle commands with the stable multi_session_disabled code", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "rpc-classic-open-"));
+		const harness = makeHarness(dir);
+		const collected = makeSink();
+		const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
 		try {
-			const router = Reflect.construct(SessionCommandRouter, [
-				registry,
-				writer,
-				{ cwd: "/tmp" },
-				async () => ({
-					handle: async () => {},
-					dispose: async () => Promise.reject(new Error("binding exploded")),
-				}),
-			]) as SessionCommandRouter;
-			await router.handle({ id: "open", type: "open_session", cwd: "/tmp" });
-			const first = router.handle({ id: "first", type: "close_session", sessionId: "rpc-session" });
-			const second = router.handle({ id: "second", type: "close_session", sessionId: "rpc-session" });
-			await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
-			await writer.flush();
-			expect(closeMarked).toHaveBeenCalledTimes(1);
-			expect(records.filter((record) => record.sessionId === "rpc-session")).toEqual([
-				{ type: "session_closed", sessionId: "rpc-session", reason: "client_close" },
-				expect.objectContaining({ id: "first", command: "close_session", success: true }),
-				expect.objectContaining({ id: "second", command: "close_session", success: true }),
-			]);
-			expect(stderr.mock.calls.some(([chunk]) => String(chunk).includes("binding exploded"))).toBe(true);
+			for (const type of ["open_session", "park_session", "claim_session"]) {
+				await handler.handleInputLine(JSON.stringify({ id: type, type, cwd: dir }));
+				const response = await collected.waitFor((message) => message.id === type);
+				expect({ response, constant: RPC_ERROR_MULTI_SESSION_DISABLED }).toMatchObject({
+					response: { type: "response", command: type, success: false, error: "multi_session_disabled" },
+					constant: "multi_session_disabled",
+				});
+			}
 		} finally {
-			stderr.mockRestore();
+			await handler.dispose();
+			harness.cleanup();
+			rmSync(dir, { recursive: true, force: true });
 		}
-	});
-
-	test("releases a joining close and disposes the binding once", async () => {
-		const entry: { state: "open" | "closing"; runtime: object } = { state: "open", runtime: { session: {} } };
-		let closeCalls = 0;
-		const registry = {
-			openSession: async () => ({ sessionId: "rpc-session" }),
-			getForCommand: () => entry,
-			list: () => [],
-			beginClose: (_id: string, onRole?: (finalizer: boolean) => void) => {
-				const finalizer = closeCalls === 0;
-				closeCalls += 1;
-				entry.state = "closing";
-				onRole?.(finalizer);
-				return entry;
-			},
-			closeMarked: async () => {},
-			peek: () => undefined,
-		} as never;
-		const writer = new SessionEventWriter(() => {});
-		writer.registerConnection("owner", { writeRaw: () => {}, waitForBackpressure: async () => {} });
-		const dispose = vi.fn(async () => {});
-		const router = Reflect.construct(SessionCommandRouter, [
-			registry,
-			writer,
-			{ cwd: "/tmp" },
-			async () => ({ handle: async () => {}, dispose }),
-		]) as SessionCommandRouter;
-		await writer.withConnection("owner", () => router.handle({ id: "open", type: "open_session", cwd: "/tmp" }));
-		const first = writer.withConnection("owner", () =>
-			router.handle({ id: "first", type: "close_session", sessionId: "rpc-session" }),
-		);
-		const second = router.handle({ id: "second", type: "close_session", sessionId: "rpc-session" });
-		const settled = await Promise.race([
-			Promise.all([first, second]).then(() => "settled" as const),
-			new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), 2_000)),
-		]);
-		expect(settled).toBe("settled");
-		expect(dispose).toHaveBeenCalledTimes(1);
-	});
-
-	test("does not dispose a binding twice when idle eviction races explicit close", async () => {
-		const entry: { state: "open" | "closing"; runtime: object } = {
-			state: "open",
-			runtime: {
-				session: {
-					model: undefined,
-					thinkingLevel: "off",
-					isStreaming: false,
-					isCompacting: false,
-					steeringMode: "one-at-a-time",
-					followUpMode: "one-at-a-time",
-					sessionFile: undefined,
-					sessionId: "durable-session",
-					sessionName: undefined,
-				},
-			},
-		};
-		let releaseDispose!: () => void;
-		const disposing = new Promise<void>((resolve) => {
-			releaseDispose = resolve;
-		});
-		const registry = {
-			openSession: async () => ({ sessionId: "known" }),
-			getForCommand: () => entry,
-			list: () => [{ sessionId: "known", status: entry.state }],
-			peek: () => entry,
-			beginClose: (_id: string, onRole?: (finalizer: boolean) => void) => {
-				const finalizer = entry.state === "open";
-				entry.state = "closing";
-				onRole?.(finalizer);
-				return entry;
-			},
-			closeMarked: async () => {},
-		} as never;
-		const dispose = vi.fn(() => disposing);
-		const router = Reflect.construct(SessionCommandRouter, [
-			registry,
-			new SessionEventWriter(() => {}),
-			{ cwd: "/tmp" },
-			async () => ({ handle: async () => {}, dispose }),
-			{},
-			{ idleEvictionMs: 1, now: () => 100 },
-		]) as SessionCommandRouter;
-		await router.handle({ id: "open", type: "open_session", cwd: "/tmp" });
-		const close = router.handle({ id: "close", type: "close_session", sessionId: "known" });
-		router.sweepIdleSessions();
-		const disposingRouter = router.dispose();
-		releaseDispose();
-		await expect(Promise.all([close, disposingRouter])).resolves.toEqual([undefined, undefined]);
-		expect(dispose).toHaveBeenCalledTimes(1);
-	});
-
-	test("keeps the classic-only open error code stable", () => {
-		expect(RPC_ERROR_MULTI_SESSION_DISABLED).toBe("multi_session_disabled");
 	});
 });

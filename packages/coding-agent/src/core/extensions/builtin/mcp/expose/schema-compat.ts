@@ -1,5 +1,7 @@
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import { type ImageContent, type TextContent, registerToolArgumentValidator } from "@earendil-works/pi-ai";
+import type { ValidateFunction } from "ajv";
 import { type TSchema, Type } from "typebox";
+import { compileModernSchema, McpToolSchemaError } from "../modern/tool-schema.ts";
 import { buildMcpToolNames, type McpToolNameEntry } from "./naming.ts";
 import { collectAllPages, type McpListPage, type McpPaginationResult } from "./pagination.ts";
 
@@ -42,20 +44,63 @@ export type McpMappedToolResult =
 	| { ok: false; error: { message: string; content: McpMappedContentBlock[] } };
 
 const PERMISSIVE_OBJECT_SCHEMA = { type: "object", properties: {} } as const;
+/** Above this serialized size structuredContent is appended without comparing it to the text blocks. */
+const MAX_STRUCTURED_COMPARE_LENGTH = 1024 * 1024;
 
-export function convertJsonSchemaToTypeBox(schema: unknown): SchemaConversionResult {
-	const warnings: string[] = [];
-	const resolved = resolveRefs(stripTopLevelSchemaKeys(schema), schema, new Set<string>(), warnings);
-	if (warnings.length > 0) {
-		return { schema: Type.Unsafe<unknown>({ ...PERMISSIVE_OBJECT_SCHEMA }), warnings };
+export function convertJsonSchemaToTypeBox(
+	schema: unknown,
+	modern = false,
+	onSchemaProblem?: (error: McpToolSchemaError) => void,
+): SchemaConversionResult {
+	if (modern && (typeof schema === "boolean" || isRecord(schema))) {
+		let compiled: ValidateFunction | undefined;
+		const validate: { (value: unknown): boolean; errors?: ValidateFunction["errors"] } = (value) => {
+			// Compiled on first use (senpi#5402); a schema that cannot compile is reported once by the caller.
+			try {
+				compiled ??= compileModernSchema(schema);
+			} catch (error) {
+				if (error instanceof McpToolSchemaError) onSchemaProblem?.(error);
+				throw error;
+			}
+			const valid = compiled(value);
+			validate.errors = compiled.errors;
+			return valid;
+		};
+		// TypeBox/tool APIs require an object container. allOf preserves the exact
+		// boolean constraint; provider-specific object adaptation happens in pi-ai.
+		const parameters = Type.Unsafe<unknown>(
+			typeof schema === "boolean" ? { allOf: [schema] } : structuredClone(schema),
+		);
+		registerToolArgumentValidator(parameters, validate);
+		return { schema: parameters, warnings: [] };
 	}
-	if (!isRecord(resolved)) {
+	if (!isRecord(schema)) {
 		return {
 			schema: Type.Unsafe<unknown>({ ...PERMISSIVE_OBJECT_SCHEMA }),
 			warnings: ["MCP schema is not an object; using permissive object schema."],
 		};
 	}
-	return { schema: Type.Unsafe<unknown>(resolved), warnings };
+	const unresolved = findUnresolvedRef(schema);
+	if (unresolved !== undefined) {
+		throw new McpToolSchemaError(
+			"MCP_SCHEMA_UNRESOLVED_REF",
+			`MCP schema $ref ${JSON.stringify(unresolved)} is not a resolvable local reference.`,
+		);
+	}
+	// Local and recursive refs are ordinary JSON Schema: they and their $defs pass through unchanged.
+	const { $schema: _dialect, ...withoutDialect } = schema;
+	return { schema: Type.Unsafe<unknown>(stripNullTypesInRecord(withoutDialect)), warnings: [] };
+}
+
+/** Why a legacy tool schema cannot be offered, or undefined when it can. */
+export function legacyToolSchemaProblem(schema: unknown): McpToolSchemaError | undefined {
+	const unresolved = isRecord(schema) ? findUnresolvedRef(schema) : undefined;
+	return unresolved === undefined
+		? undefined
+		: new McpToolSchemaError(
+				"MCP_SCHEMA_UNRESOLVED_REF",
+				`MCP schema $ref ${JSON.stringify(unresolved)} is not a resolvable local reference.`,
+			);
 }
 
 export function prepareOutputSchemaRetry(schema: unknown): OutputSchemaRetryResult {
@@ -86,12 +131,49 @@ function mapMcpContent(result: McpToolResultLike): McpMappedContentBlock[] {
 		content.push(mapContentBlock(block));
 	}
 	if (result.structuredContent !== undefined) {
-		content.push({ type: "text", text: stringifyJson(result.structuredContent) });
+		const serialized = stringifyJson(result.structuredContent);
+		// Servers SHOULD mirror structuredContent in a text block; add it only when no text block already carries it.
+		if (
+			serialized.length > MAX_STRUCTURED_COMPARE_LENGTH ||
+			!content.some((block) => block.type === "text" && textCarriesValue(block.text, result.structuredContent))
+		) {
+			content.push({ type: "text", text: serialized });
+		}
 	}
 	if (content.length === 0) {
 		content.push({ type: "text", text: "(empty result)" });
 	}
 	return content;
+}
+
+function textCarriesValue(text: string, value: unknown): boolean {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return false;
+	}
+	return jsonEqual(parsed, value);
+}
+
+/** Deep JSON equality; object key order is ignored, numbers compare by value. */
+function jsonEqual(left: unknown, right: unknown): boolean {
+	if (Array.isArray(left) || Array.isArray(right)) {
+		return (
+			Array.isArray(left) &&
+			Array.isArray(right) &&
+			left.length === right.length &&
+			left.every((entry, index) => jsonEqual(entry, right[index]))
+		);
+	}
+	if (isRecord(left) && isRecord(right)) {
+		const keys = Object.keys(left);
+		return (
+			keys.length === Object.keys(right).length &&
+			keys.every((key) => hasOwn(right, key) && jsonEqual(left[key], right[key]))
+		);
+	}
+	return left === right;
 }
 
 function mapContentBlock(block: McpContentBlock): McpMappedContentBlock {
@@ -124,42 +206,40 @@ function contentToErrorMessage(content: readonly McpMappedContentBlock[]): strin
 	return firstText?.text.trim() || "MCP tool returned an error result.";
 }
 
-function stripTopLevelSchemaKeys(schema: unknown): unknown {
-	if (!isRecord(schema)) return schema;
-	const result = { ...schema };
-	delete result.$schema;
-	delete result.additionalProperties;
-	return result;
+function stripNullTypes(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(stripNullTypes);
+	return isRecord(value) ? stripNullTypesInRecord(value) : value;
 }
 
-function resolveRefs(value: unknown, root: unknown, seenRefs: Set<string>, warnings: string[]): unknown {
-	if (Array.isArray(value)) {
-		return value.map((entry) => resolveRefs(entry, root, seenRefs, warnings));
-	}
-	if (!isRecord(value)) return value;
-
-	if (typeof value.$ref === "string") {
-		const ref = value.$ref;
-		const resolved = resolveLocalRef(root, ref);
-		if (resolved === undefined || seenRefs.has(ref)) {
-			warnings.push(`MCP schema contains unresolvable $ref '${ref}'; using permissive object schema.`);
-			return { ...PERMISSIVE_OBJECT_SCHEMA };
-		}
-		const nextSeenRefs = new Set(seenRefs);
-		nextSeenRefs.add(ref);
-		return resolveRefs(resolved, root, nextSeenRefs, warnings);
-	}
-
+function stripNullTypesInRecord(value: Record<string, unknown>): Record<string, unknown> {
 	const result: Record<string, unknown> = {};
 	for (const [key, child] of Object.entries(value)) {
 		if (key === "type" && child === null) continue;
-		result[key] = resolveRefs(child, root, seenRefs, warnings);
+		result[key] = stripNullTypes(child);
 	}
 	return result;
 }
 
-function resolveLocalRef(root: unknown, ref: string): unknown {
-	if (!ref.startsWith("#/")) return undefined;
+/** The first `$ref` that is not local (`#`, `#/pointer`, `#anchor`) or does not resolve inside `root`. */
+function findUnresolvedRef(root: Record<string, unknown>): string | undefined {
+	const pending: unknown[] = [root];
+	while (pending.length > 0) {
+		const value = pending.pop();
+		if (Array.isArray(value)) {
+			pending.push(...value);
+			continue;
+		}
+		if (!isRecord(value)) continue;
+		if (typeof value.$ref === "string" && resolveLocalRef(root, value.$ref) === undefined) return value.$ref;
+		pending.push(...Object.values(value));
+	}
+	return undefined;
+}
+
+function resolveLocalRef(root: Record<string, unknown>, ref: string): unknown {
+	if (ref === "#") return root;
+	if (!ref.startsWith("#")) return undefined;
+	if (!ref.startsWith("#/")) return findAnchor(root, ref.slice(1));
 	let current: unknown = root;
 	for (const part of ref
 		.slice(2)
@@ -169,6 +249,19 @@ function resolveLocalRef(root: unknown, ref: string): unknown {
 		current = current[part];
 	}
 	return current;
+}
+
+function findAnchor(root: Record<string, unknown>, anchor: string): unknown {
+	const pending: unknown[] = [root];
+	while (pending.length > 0) {
+		const value = pending.pop();
+		if (Array.isArray(value)) pending.push(...value);
+		else if (isRecord(value)) {
+			if (value.$anchor === anchor) return value;
+			pending.push(...Object.values(value));
+		}
+	}
+	return undefined;
 }
 
 function stringifyJson(value: unknown): string {

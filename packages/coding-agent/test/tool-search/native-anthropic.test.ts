@@ -254,7 +254,7 @@ describe("todo 9 generalized catalog injection", () => {
 			await harness.session.prompt("call the deferred weather tool");
 
 			expect(harness.session.getActiveToolNames()).toContain("weather_forecast");
-			expect(JSON.stringify(harness.sessionManager.getEntries())).toContain("forecast:Seoul");
+			expect(JSON.stringify(await harness.sessionManager.getEntries())).toContain("forecast:Seoul");
 			if (process.env.TOOL_SEARCH_NATIVE_QA === "1") {
 				const payload = addAnthropicNativeToolSearch(
 					"anthropic-messages",
@@ -285,9 +285,9 @@ describe("todo 9 generalized catalog injection", () => {
 					JSON.stringify({
 						payloadTools: (payload as { tools: unknown[] }).tools,
 						resolvedActiveTools: harness.session.getActiveToolNames(),
-						toolResult: harness.sessionManager
-							.getEntries()
-							.find((entry) => entry.type === "message" && entry.message.role === "toolResult"),
+						toolResult: (await harness.sessionManager.getEntries()).find(
+							(entry) => entry.type === "message" && entry.message.role === "toolResult",
+						),
 					}),
 				);
 			}
@@ -411,7 +411,15 @@ describe("todo33 anthropic native: M5 co-residence with web-search + cache tail 
 			],
 		};
 		// anthropic-web-search injects its native web_search tool.
-		const withWeb = addAnthropicWebSearchToPayload("anthropic-messages", base);
+		const withWeb = addAnthropicWebSearchToPayload(
+			{
+				api: "anthropic-messages",
+				provider: "anthropic",
+				baseUrl: "https://api.anthropic.com",
+				compat: { supportsWebSearch: true },
+			},
+			base,
+		);
 		// Our adapter runs LAST (mcp builtin pinned last) and sees the final payload.
 		const final = addAnthropicNativeToolSearch("anthropic-messages", withWeb, CONFIG);
 

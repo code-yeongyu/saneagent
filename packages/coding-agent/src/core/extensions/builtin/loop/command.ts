@@ -49,7 +49,7 @@ function formatExpiry(expiresAt: number | undefined): string {
 }
 
 /** Fixed-loop confirmation: id, cron, effective cadence, rounding notice, expiry, stop command. */
-export function formatFixedLoopConfirmation(outcome: LoopCreateOk, requestedRaw: string): string {
+function formatFixedLoopConfirmation(outcome: LoopCreateOk, requestedRaw: string): string {
 	const cadence = outcome.effectiveCadence ?? "on schedule";
 	const parenthetical =
 		outcome.roundingNotice === undefined ? `every ${cadence}` : `every ${cadence}; requested ${requestedRaw}`;
@@ -62,7 +62,7 @@ export function formatFixedLoopConfirmation(outcome: LoopCreateOk, requestedRaw:
 }
 
 /** Dynamic-loop confirmation, including the supersession line when one replaced another. */
-export function formatDynamicLoopConfirmation(outcome: LoopCreateOk): string {
+function formatDynamicLoopConfirmation(outcome: LoopCreateOk): string {
 	const lines = [
 		`Loop ${outcome.loopId} started in dynamic mode: the model paces each iteration with \`schedule_wakeup\`.`,
 	];
@@ -74,7 +74,7 @@ export function formatDynamicLoopConfirmation(outcome: LoopCreateOk): string {
 }
 
 /** Bare-invocation confirmation; the mode comes from the entry the controller created. */
-export function formatBareLoopConfirmation(outcome: LoopCreateOk, entry: CronEntry | undefined): string {
+function formatBareLoopConfirmation(outcome: LoopCreateOk, entry: CronEntry | undefined): string {
 	const mode = entry?.kind === "fixed" ? `fixed, every ${entry.effectiveInterval.human}` : "dynamic pacing";
 	const lines = [`Loop ${outcome.loopId} started (${mode}).`];
 	lines.push(`It expires automatically at ${formatExpiry(outcome.expiresAt)} (7 days).`);
@@ -96,7 +96,7 @@ function describeLoopEntry(entry: CronEntry): string {
  * The `/loop status` listing: the live status line (countdown + stop affordance) plus
  * one row per active loop.
  */
-export function formatLoopStatusListing(statusLine: string | undefined, state: LoopState): string {
+function formatLoopStatusListing(statusLine: string | undefined, state: LoopState): string {
 	const active = Object.values(state.entries).filter((entry) => entry.phase !== "ended");
 	if (active.length === 0) return "No active loops.";
 	const lines = statusLine === undefined ? [] : [statusLine];

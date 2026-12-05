@@ -1,5 +1,6 @@
 import type { MonitorRegistry } from "../monitor-registry.ts";
 import type { MonitorRegistration, TerminalManifestWriter } from "../terminal-manifest.ts";
+import type { TerminalManifestRpcCheckpoint } from "../terminal-manifest-model.ts";
 import { errorResult, type TerminalToolContext, type TerminalToolResult } from "./context.ts";
 
 const manifestWriters = new Map<string, TerminalManifestWriter>();
@@ -9,7 +10,7 @@ const manifestWriters = new Map<string, TerminalManifestWriter>();
  * registered is lost to timing. Bounded: past the cap the oldest spec is dropped.
  */
 const pendingSpecs = new Map<string, MonitorRegistration[]>();
-export const MAX_PENDING_MONITOR_SPECS = 32;
+const MAX_PENDING_MONITOR_SPECS = 32;
 
 /** Bind the session's manifest writer so monitor tool calls can hand it specs captured at the call site. */
 export function bindTerminalManifestWriter(sessionId: string, writer: TerminalManifestWriter): void {
@@ -23,7 +24,7 @@ export function unbindTerminalManifestWriter(sessionId: string): void {
 	manifestWriters.delete(sessionId);
 }
 
-export function pendingDurableSpecCount(sessionId: string): number {
+function pendingDurableSpecCount(sessionId: string): number {
 	let count = 0;
 	for (const registration of pendingSpecs.get(sessionId) ?? []) if (registration.spec.persistent) count += 1;
 	return count;
@@ -65,6 +66,16 @@ export function handFileCheckpoint(
 	const writer = sessionKey === undefined ? undefined : manifestWriters.get(sessionKey);
 	const checkpoint = registry.fileCheckpoint(runtimeId);
 	if (writer && checkpoint) writer.scheduleCheckpoint(monitorId, checkpoint);
+}
+
+/** Persist an rpc watch's view (host generations, session statuses) through the session's writer. */
+export function handRpcCheckpoint(
+	sessionKey: string | undefined,
+	monitorId: string,
+	checkpoint: TerminalManifestRpcCheckpoint,
+): void {
+	const writer = sessionKey === undefined ? undefined : manifestWriters.get(sessionKey);
+	writer?.scheduleRpcCheckpoint(monitorId, checkpoint);
 }
 
 /**

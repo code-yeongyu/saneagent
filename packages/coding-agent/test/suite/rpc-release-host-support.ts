@@ -4,6 +4,7 @@
  * queues), so an extension's drain, the agent-level queue and the teardown window all run the code
  * the daemon runs. Sessions are opened retained and then detached, as `omo daemon adopt` finds them.
  */
+import type { RouterContext } from "../../src/modes/rpc/session-router-context.ts";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ import type { ExtensionFactory } from "../../src/core/extensions/types.ts";
 import { ModelRuntime } from "../../src/core/model-runtime.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import type { RpcCommand } from "../../src/modes/rpc/rpc-types.ts";
+import { createHostDaemonPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { SessionCommandRouter } from "../../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../../src/modes/rpc/session-event-writer.ts";
 import { RpcSessionRegistry } from "../../src/modes/rpc/session-registry.ts";
@@ -39,7 +41,16 @@ export const heldTurn: FauxResponseStep = (_context, options) =>
 		else options?.signal?.addEventListener("abort", settle, { once: true });
 	});
 
-export async function startReleaseHost(extension: ExtensionFactory) {
+export interface ReleaseHostOptions {
+	/** Advertised by the connection that opens each session, as a desktop's `set_client_info` would. */
+	readonly capabilities?: readonly string[];
+	/** Every record, with the connection whose socket received it (`undefined`: the host's default output). */
+	readonly onRecord?: (record: WireRecord, connection: string | undefined) => void;
+	/** Keep the endpoint's handover-parked record in its daemon directory, as a daemon does (senpi#3282). */
+	readonly handoverParked?: boolean;
+}
+
+export async function startReleaseHost(extension: ExtensionFactory, options: ReleaseHostOptions = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "senpi-release-host-"));
 	const cwd = join(dir, "cwd");
 	await mkdir(cwd);
@@ -83,18 +94,28 @@ export async function startReleaseHost(extension: ExtensionFactory) {
 	const registry = new RpcSessionRegistry({ agentDir, createRuntime, closeGraceMs: 2_000 });
 	const records: WireRecord[] = [];
 	const answerWaiters = new Map<string, (record: WireRecord) => void>();
-	const receive = (line: string): void => {
+	const receive = (line: string, connection?: string): void => {
 		const record = JSON.parse(line) as WireRecord;
 		records.push(record);
+		options.onRecord?.(record, connection);
 		if (record.type === "response" && typeof record.id === "string") answerWaiters.get(record.id)?.(record);
 	};
 	const writer = new SessionEventWriter(receive);
-	// Session-scoped commands need no attachment: this connection sends them, like a gateway client.
-	writer.registerConnection("driver", { writeRaw: receive, waitForBackpressure: async () => {} });
-	const router = new SessionCommandRouter(registry, writer, {
-		cwd,
-		hostContext: { host_socket: join(dir, "host.sock"), host_instance: "release-test-host" },
+	const sink = (connection: string) => ({
+		writeRaw: (line: string) => receive(line, connection),
+		waitForBackpressure: async () => {},
 	});
+	writer.registerConnection("driver", sink("driver"));
+	const socket = join(dir, "host.sock");
+	const daemonDir = createHostDaemonPaths({ socket, agentDir }).dir;
+	const router = new SessionCommandRouter(
+		registry,
+		writer,
+		{ cwd, hostContext: { host_socket: socket, host_instance: "release-test-host" } },
+		undefined,
+		undefined,
+		options.handoverParked === true ? { handoverParkedDir: daemonDir } : undefined,
+	);
 	let serial = 0;
 
 	const connections = new Set(["driver"]);
@@ -102,7 +123,7 @@ export async function startReleaseHost(extension: ExtensionFactory) {
 	const send = async (command: RpcCommand & { id: string }, connection = "driver"): Promise<WireRecord> => {
 		if (!connections.has(connection)) {
 			connections.add(connection);
-			writer.registerConnection(connection, { writeRaw: receive, waitForBackpressure: async () => {} });
+			writer.registerConnection(connection, sink(connection));
 		}
 		const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(command.id, resolve));
 		const direct = await writer.withConnection(connection, () => router.handle(command));
@@ -116,9 +137,19 @@ export async function startReleaseHost(extension: ExtensionFactory) {
 		faux,
 		router,
 		send,
+		agentDir,
+		socket,
+		daemonDir,
 		async open(name: string): Promise<OpenedSession> {
 			const connection = `open-${name}`;
-			writer.registerConnection(connection, { writeRaw: receive, waitForBackpressure: async () => {} });
+			writer.registerConnection(connection, sink(connection));
+			connections.add(connection);
+			if (options.capabilities !== undefined) {
+				const capabilities = [...options.capabilities];
+				await writer.withConnection(connection, () =>
+					router.handle({ type: "set_client_info", id: `caps-${name}`, width: 80, capabilities }),
+				);
+			}
 			const id = `open-${++serial}`;
 			const sessionPath = join(dir, `${name}.jsonl`);
 			await writer.withConnection(connection, () =>
@@ -130,17 +161,41 @@ export async function startReleaseHost(extension: ExtensionFactory) {
 			const sessionId = data?.sessionId;
 			const session = sessionId === undefined ? undefined : registry.peek(sessionId)?.runtime?.session;
 			if (sessionId === undefined || session === undefined) throw new Error(`open failed: ${JSON.stringify(reply)}`);
-			// `agent_settled` ends every run (after its extension handlers); `agent_idle` may be skipped.
+			// `agent_settled` ends every run, but reaches subscribers before its extension handlers finish (omo#11419),
+			// so the seed prompt call can still be open then: wait for it to return, as a release would count it busy.
+			// senpi#6245: the driver is an attached client of every session it drives, like a real caller.
+			await send({ type: "open_session", id: `driver-${serial}`, cwd, sessionPath, retain_on_disconnect: true });
 			const settled = nextEvent(session, "agent_settled");
 			await send({ type: "prompt", id: `seed-${serial}`, sessionId, message: "seed the transcript" });
 			await settled;
+			const bindings = (Reflect.get(router, "context") as RouterContext).bindings;
+			const pending = () => bindings.get(sessionId)?.pendingPrompts?.() ?? [];
+			for (let calls = pending(); calls.length > 0; calls = pending()) await Promise.allSettled(calls);
+			connections.delete(connection);
 			writer.unregisterConnection(connection);
 			await router.releaseConnection(connection);
 			return { sessionId, sessionPath: data?.state?.sessionFile ?? sessionPath, session };
 		},
-		async attach(sessionPath: string): Promise<WireRecord> {
-			const connection = `attach-${++serial}`;
-			writer.registerConnection(connection, { writeRaw: receive, waitForBackpressure: async () => {} });
+		/** Attaches `connection` (a fresh one by default); `send(command, connection)` then speaks as that client. */
+		async attach(
+			sessionPath: string,
+			connection = `attach-${serial + 1}`,
+			capabilities?: readonly string[],
+		): Promise<WireRecord> {
+			++serial;
+			if (!connections.has(connection)) {
+				connections.add(connection);
+				writer.registerConnection(connection, sink(connection));
+			}
+			if (capabilities !== undefined)
+				await writer.withConnection(connection, () =>
+					router.handle({
+						type: "set_client_info",
+						id: `caps-${connection}`,
+						width: 80,
+						capabilities: [...capabilities],
+					}),
+				);
 			const id = `attach-${serial}`;
 			const answered = new Promise<WireRecord>((resolve) => answerWaiters.set(id, resolve));
 			await writer.withConnection(connection, () =>
@@ -150,6 +205,10 @@ export async function startReleaseHost(extension: ExtensionFactory) {
 			const answer = records.find((record) => record.id === id) ?? (await answered);
 			answerWaiters.delete(id);
 			return answer;
+		},
+		/** The seeding driver lets go of `sessionId`, so the clients a test attaches are its only holders. */
+		async letGo(sessionId: string): Promise<WireRecord> {
+			return send({ type: "release_attachment", id: `driver-release-${++serial}`, sessionId });
 		},
 		release(sessionId: string, fields: { interrupt?: boolean } = {}): Promise<WireRecord> {
 			return send({ type: "release_session", id: `release-${++serial}`, sessionId, reason: "takeover", ...fields });
@@ -171,18 +230,16 @@ export function nextEvent(session: AgentSession, type: string): Promise<void> {
 	});
 }
 
-export function afterReleased(sessionPath: string): string[] | null {
-	const kinds = SessionManager.open(sessionPath)
-		.getEntries()
-		.map((entry) =>
-			entry.type === "custom"
-				? `custom:${entry.customType}`
-				: entry.type === "custom_message"
-					? `custom_message:${entry.customType}`
-					: entry.type === "message"
-						? `message:${entry.message.role}`
-						: entry.type,
-		);
+export async function afterReleased(sessionPath: string): Promise<string[] | null> {
+	const kinds = (await SessionManager.open(sessionPath).getEntries()).map((entry) =>
+		entry.type === "custom"
+			? `custom:${entry.customType}`
+			: entry.type === "custom_message"
+				? `custom_message:${entry.customType}`
+				: entry.type === "message"
+					? `message:${entry.message.role}`
+					: entry.type,
+	);
 	const index = kinds.indexOf(`custom:${SESSION_RELEASED_ENTRY_TYPE}`);
 	return index === -1 ? null : kinds.slice(index + 1);
 }

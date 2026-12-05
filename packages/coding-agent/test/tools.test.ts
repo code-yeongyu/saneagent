@@ -12,7 +12,7 @@ import {
 	createLocalBashOperations,
 } from "../src/core/tools/bash.ts";
 import { createEditToolDefinition } from "../src/core/tools/edit.ts";
-import { computeEditsDiff } from "../src/core/tools/edit-diff.ts";
+import { computeEditsDiff } from "../src/core/tools/edit-preview.ts";
 import { createFindToolDefinition } from "../src/core/tools/find.ts";
 import { createGrepToolDefinition } from "../src/core/tools/grep.ts";
 import { createLsToolDefinition } from "../src/core/tools/ls.ts";
@@ -519,6 +519,7 @@ describe("Coding Agent Tools", () => {
 
 			const empty = await bashTool.execute("test-call-9c", { command: "true" });
 			expect(getTextOutput(empty)).toBe("(no output)");
+			expect(empty.content).toEqual([{ type: "text", text: "(no output)", audience: "model" }]);
 			expect(empty.structuredContent).toMatchObject({ output: "", truncated: false });
 		});
 

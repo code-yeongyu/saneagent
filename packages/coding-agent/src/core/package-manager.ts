@@ -12,7 +12,9 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
+import { signalSpawnedChild } from "../utils/child-signal.ts";
 import { stripBom } from "../utils/text.ts";
+import { projectAgentsSkillDirs } from "./trust-manager.ts";
 
 function getEnv(): NodeJS.ProcessEnv {
 	if (process.platform !== "linux" || Object.keys(process.env).length > 0) {
@@ -46,6 +48,7 @@ import { envValue } from "./brand.ts";
 import { isStdoutTakenOver } from "./output-guard.ts";
 import { readPiManifest } from "./pi-manifest.ts";
 import type { PackageSource, SettingsManager } from "./settings-manager.ts";
+import { insideSkillRoot, type SkillProvenance, skillProjectRoot } from "./skill-access.ts";
 import { collectAutoSkillEntries, collectSkillEntries } from "./skill-discovery.ts";
 import { BUILTIN_PATH_PREFIX, type SourceScope } from "./source-info.ts";
 
@@ -73,6 +76,7 @@ export interface PathMetadata {
 	origin: "package" | "top-level";
 	baseDir?: string;
 	packageRoot?: string;
+	skillProvenance?: SkillProvenance;
 }
 
 export interface ResolvedResource {
@@ -82,6 +86,9 @@ export interface ResolvedResource {
 }
 
 export interface ResolvedPaths {
+	skillRoots?: readonly SkillProvenance[];
+	/** SKILL.md files of auto-discovered skill folders that an ignore file hid (senpi#5060). */
+	ignoredSkills?: readonly string[];
 	extensions: ResolvedResource[];
 	skills: ResolvedResource[];
 	prompts: ResolvedResource[];
@@ -178,6 +185,7 @@ interface ResourceAccumulator {
 	prompts: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	themes: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	hooks: Map<string, { metadata: PathMetadata; enabled: boolean }>;
+	ignoredSkills: Set<string>;
 }
 
 /**
@@ -371,39 +379,9 @@ function collectFiles(
 	return files;
 }
 
-function findGitRepoRoot(startDir: string): string | null {
-	let dir = resolve(startDir);
-	while (true) {
-		if (existsSync(join(dir, ".git"))) {
-			return dir;
-		}
-		const parent = dirname(dir);
-		if (parent === dir) {
-			return null;
-		}
-		dir = parent;
-	}
-}
-
-function collectAncestorAgentsSkillDirs(startDir: string): string[] {
-	const skillDirs: string[] = [];
-	const resolvedStartDir = resolve(startDir);
-	const gitRepoRoot = findGitRepoRoot(resolvedStartDir);
-
-	let dir = resolvedStartDir;
-	while (true) {
-		skillDirs.push(join(dir, ".agents", "skills"));
-		if (gitRepoRoot && dir === gitRepoRoot) {
-			break;
-		}
-		const parent = dirname(dir);
-		if (parent === dir) {
-			break;
-		}
-		dir = parent;
-	}
-
-	return skillDirs;
+function collectAncestorAgentsSkillDirs(startDir: string, stopAt?: string): string[] {
+	// The same walk the trust check uses: home and above are never project skills (#3420 review).
+	return projectAgentsSkillDirs(startDir, stopAt);
 }
 
 function collectAutoPromptEntries(dir: string): string[] {
@@ -568,9 +546,9 @@ function collectAutoExtensionEntries(dir: string): string[] {
  * Collect resource files from a directory based on resource type.
  * Extensions use smart discovery (index.ts in subdirs), others use recursive collection.
  */
-function collectResourceFiles(dir: string, resourceType: ResourceType): string[] {
+function collectResourceFiles(dir: string, resourceType: ResourceType, provenance?: SkillProvenance): string[] {
 	if (resourceType === "skills") {
-		return collectSkillEntries(dir, "pi");
+		return collectSkillEntries(dir, "pi", undefined, undefined, { provenance });
 	}
 	if (resourceType === "extensions") {
 		return collectAutoExtensionEntries(dir);
@@ -2137,6 +2115,7 @@ export class DefaultPackageManager implements PackageManager {
 		filter: PackageFilter | undefined,
 		metadata: PathMetadata,
 	): boolean {
+		metadata = this.selectSkillRoot(packageRoot, metadata, "project-auto");
 		const manifest = readPiManifest(join(packageRoot, "package.json"));
 		// Only a package the command line supplied (temporary scope) may declare itself part of the harness;
 		// an installed user/project package keeps its scope so it cannot hide from the trust surface.
@@ -2178,7 +2157,7 @@ export class DefaultPackageManager implements PackageManager {
 			const dir = join(packageRoot, resourceType);
 			if (existsSync(dir)) {
 				// Collect all files from the directory (all enabled by default)
-				const files = collectResourceFiles(dir, resourceType);
+				const files = collectResourceFiles(dir, resourceType, metadata.skillProvenance);
 				for (const f of files) {
 					this.addResource(this.getTargetMap(accumulator, resourceType), f, metadata, true);
 				}
@@ -2203,7 +2182,7 @@ export class DefaultPackageManager implements PackageManager {
 		const dir = join(packageRoot, resourceType);
 		if (existsSync(dir)) {
 			// Collect all files from the directory (all enabled by default)
-			const files = collectResourceFiles(dir, resourceType);
+			const files = collectResourceFiles(dir, resourceType, metadata.skillProvenance);
 			for (const f of files) {
 				this.addResource(target, f, metadata, true);
 			}
@@ -2217,7 +2196,7 @@ export class DefaultPackageManager implements PackageManager {
 		target: Map<string, { metadata: PathMetadata; enabled: boolean }>,
 		metadata: PathMetadata,
 	): void {
-		const { allFiles } = this.collectManifestFiles(packageRoot, resourceType);
+		const { allFiles } = this.collectManifestFiles(packageRoot, resourceType, metadata.skillProvenance);
 
 		if (userPatterns.length === 0) {
 			// Empty array explicitly disables all resources of this type
@@ -2247,7 +2226,7 @@ export class DefaultPackageManager implements PackageManager {
 			return;
 		}
 
-		const { allFiles } = this.collectManifestFiles(packageRoot, resourceType);
+		const { allFiles } = this.collectManifestFiles(packageRoot, resourceType, metadata.skillProvenance);
 		const enabledByUser = applyAutoloadDisabledPatterns(allFiles, userPatterns, packageRoot);
 		for (const [filePath, enabled] of enabledByUser) {
 			this.addResource(target, filePath, metadata, enabled);
@@ -2262,11 +2241,12 @@ export class DefaultPackageManager implements PackageManager {
 	private collectManifestFiles(
 		packageRoot: string,
 		resourceType: ResourceType,
+		provenance?: SkillProvenance,
 	): { allFiles: string[]; enabledByManifest: Set<string> } {
 		const manifest = readPiManifest(join(packageRoot, "package.json"));
 		const entries = manifest?.[resourceType];
 		if (entries && entries.length > 0) {
-			const allFiles = this.collectFilesFromManifestEntries(entries, packageRoot, resourceType);
+			const allFiles = this.collectFilesFromManifestEntries(entries, packageRoot, resourceType, provenance);
 			const manifestPatterns = entries.filter(isOverridePattern);
 			const enabledByManifest =
 				manifestPatterns.length > 0 ? applyPatterns(allFiles, manifestPatterns, packageRoot) : new Set(allFiles);
@@ -2277,7 +2257,7 @@ export class DefaultPackageManager implements PackageManager {
 		if (!existsSync(conventionDir)) {
 			return { allFiles: [], enabledByManifest: new Set() };
 		}
-		const allFiles = collectResourceFiles(conventionDir, resourceType);
+		const allFiles = collectResourceFiles(conventionDir, resourceType, provenance);
 		return { allFiles, enabledByManifest: new Set(allFiles) };
 	}
 
@@ -2290,7 +2270,7 @@ export class DefaultPackageManager implements PackageManager {
 	): void {
 		if (!entries) return;
 
-		const allFiles = this.collectFilesFromManifestEntries(entries, root, resourceType);
+		const allFiles = this.collectFilesFromManifestEntries(entries, root, resourceType, metadata.skillProvenance);
 		const patterns = entries.filter(isOverridePattern);
 		const enabledPaths = applyPatterns(allFiles, patterns, root);
 
@@ -2301,7 +2281,12 @@ export class DefaultPackageManager implements PackageManager {
 		}
 	}
 
-	private collectFilesFromManifestEntries(entries: string[], root: string, resourceType: ResourceType): string[] {
+	private collectFilesFromManifestEntries(
+		entries: string[],
+		root: string,
+		resourceType: ResourceType,
+		provenance?: SkillProvenance,
+	): string[] {
 		const sourceEntries = entries.filter((entry) => !isOverridePattern(entry));
 		const resolved = sourceEntries.flatMap((entry) => {
 			if (!hasGlobPattern(entry)) {
@@ -2310,7 +2295,7 @@ export class DefaultPackageManager implements PackageManager {
 
 			return expandPackageGlob(entry, root);
 		});
-		return this.collectFilesFromPaths(resolved, resourceType);
+		return this.collectFilesFromPaths(resolved, resourceType, provenance);
 	}
 
 	private resolveLocalEntries(
@@ -2325,14 +2310,21 @@ export class DefaultPackageManager implements PackageManager {
 		// Collect all files from plain entries (non-pattern entries)
 		const { plain, patterns } = splitPatterns(entries);
 		const resolvedPlain = plain.map((p) => this.resolvePathFromBase(p, baseDir));
-		const allFiles = this.collectFilesFromPaths(resolvedPlain, resourceType);
+		const metadataByFile = new Map<string, PathMetadata>();
+		const allFiles = resolvedPlain.flatMap((path) => {
+			const selected =
+				resourceType === "skills" ? this.selectSkillRoot(path, metadata, "project-selected") : metadata;
+			const files = this.collectFilesFromPaths([path], resourceType, selected.skillProvenance);
+			for (const file of files) metadataByFile.set(file, selected);
+			return files;
+		});
 
 		// Determine which files are enabled based on patterns
 		const enabledPaths = applyPatterns(allFiles, patterns, baseDir);
 
 		// Add all files with their enabled state
 		for (const f of allFiles) {
-			this.addResource(target, f, metadata, enabledPaths.has(f));
+			this.addResource(target, f, metadataByFile.get(f) ?? metadata, enabledPaths.has(f));
 		}
 	}
 
@@ -2395,8 +2387,10 @@ export class DefaultPackageManager implements PackageManager {
 		};
 		const userAgentsSkillsDir = join(getHomeDir(), ".agents", "skills");
 		const projectTrusted = this.settingsManager.isProjectTrusted();
+		// omo#15455: under agentDirOnly the user's ~/.agents/skills stays out; stopAt bounds the ancestor walk.
+		const instructionScope = this.settingsManager.getInstructionScope(this.agentDir);
 		const projectAgentsSkillDirs = projectTrusted
-			? collectAncestorAgentsSkillDirs(this.cwd).filter((dir) => resolve(dir) !== resolve(userAgentsSkillsDir))
+			? collectAncestorAgentsSkillDirs(this.cwd, instructionScope.stopAt)
 			: [];
 
 		const addResources = (
@@ -2412,6 +2406,25 @@ export class DefaultPackageManager implements PackageManager {
 				this.addResource(target, path, metadata, enabled);
 			}
 		};
+		const addSkills = (
+			root: string,
+			mode: "pi" | "agents",
+			metadata: PathMetadata,
+			overrides: string[],
+			base: string,
+		) => {
+			const selected = this.selectSkillRoot(root, metadata, "project-auto");
+			addResources(
+				"skills",
+				collectAutoSkillEntries(root, mode, {
+					provenance: selected.skillProvenance,
+					onIgnoredSkill: (skillFile) => accumulator.ignoredSkills.add(skillFile),
+				}),
+				selected,
+				overrides,
+				base,
+			);
+		};
 
 		if (projectTrusted) {
 			// Project extensions from .pi/
@@ -2424,13 +2437,7 @@ export class DefaultPackageManager implements PackageManager {
 			);
 
 			// Project skills from .pi/
-			addResources(
-				"skills",
-				collectAutoSkillEntries(projectDirs.skills, "pi"),
-				projectMetadata,
-				projectOverrides.skills,
-				projectBaseDir,
-			);
+			addSkills(projectDirs.skills, "pi", projectMetadata, projectOverrides.skills, projectBaseDir);
 		}
 
 		// Project skills from .agents/ (each with its own baseDir)
@@ -2440,13 +2447,7 @@ export class DefaultPackageManager implements PackageManager {
 				...projectMetadata,
 				baseDir: agentsBaseDir,
 			};
-			addResources(
-				"skills",
-				collectAutoSkillEntries(agentsSkillsDir, "agents"),
-				agentsMetadata,
-				projectOverrides.skills,
-				agentsBaseDir,
-			);
+			addSkills(agentsSkillsDir, "agents", agentsMetadata, projectOverrides.skills, agentsBaseDir);
 		}
 
 		if (projectTrusted) {
@@ -2486,9 +2487,9 @@ export class DefaultPackageManager implements PackageManager {
 				projectOverrides.extensions,
 				legacyProjectBaseDir,
 			);
-			addResources(
-				"skills",
-				collectAutoSkillEntries(legacyProjectDirs.skills, "pi"),
+			addSkills(
+				legacyProjectDirs.skills,
+				"pi",
 				legacyProjectMetadata,
 				projectOverrides.skills,
 				legacyProjectBaseDir,
@@ -2526,13 +2527,7 @@ export class DefaultPackageManager implements PackageManager {
 		);
 
 		// User skills from ~/.pi/agent/
-		addResources(
-			"skills",
-			collectAutoSkillEntries(userDirs.skills, "pi"),
-			userMetadata,
-			userOverrides.skills,
-			globalBaseDir,
-		);
+		addSkills(userDirs.skills, "pi", userMetadata, userOverrides.skills, globalBaseDir);
 
 		// User skills from ~/.agents/ (with its own baseDir)
 		const userAgentsBaseDir = dirname(userAgentsSkillsDir);
@@ -2540,13 +2535,9 @@ export class DefaultPackageManager implements PackageManager {
 			...userMetadata,
 			baseDir: userAgentsBaseDir,
 		};
-		addResources(
-			"skills",
-			collectAutoSkillEntries(userAgentsSkillsDir, "agents"),
-			userAgentsMetadata,
-			userOverrides.skills,
-			userAgentsBaseDir,
-		);
+		if (!instructionScope.agentDirOnly) {
+			addSkills(userAgentsSkillsDir, "agents", userAgentsMetadata, userOverrides.skills, userAgentsBaseDir);
+		}
 
 		addResources(
 			"prompts",
@@ -2571,7 +2562,36 @@ export class DefaultPackageManager implements PackageManager {
 		);
 	}
 
-	private collectFilesFromPaths(paths: string[], resourceType: ResourceType): string[] {
+	private selectSkillRoot(
+		root: string,
+		metadata: PathMetadata,
+		kind: "project-auto" | "project-selected",
+	): PathMetadata {
+		const repositoryRoot = skillProjectRoot(this.cwd);
+		// Outside a git repository, ancestor `.agents/skills` roots above cwd are auto-discovered too;
+		// each is contained by the directory that owns it, so its own files load while links out of it
+		// are still refused (senpi#3796).
+		const spelled = resolve(root);
+		const owner = dirname(dirname(spelled));
+		const ancestorSkillsDir =
+			basename(spelled) === "skills" &&
+			[".agents", ".senpi", ".pi"].includes(basename(dirname(spelled))) &&
+			insideSkillRoot(resolve(this.cwd), owner);
+		const projectRoot =
+			kind === "project-auto" && ancestorSkillsDir && !insideSkillRoot(spelled, repositoryRoot)
+				? owner
+				: repositoryRoot;
+		return {
+			...metadata,
+			skillProvenance: {
+				kind: metadata.scope === "project" ? kind : "user",
+				selectedRoot: root,
+				projectRoot,
+			},
+		};
+	}
+
+	private collectFilesFromPaths(paths: string[], resourceType: ResourceType, provenance?: SkillProvenance): string[] {
 		const files: string[] = [];
 		for (const p of paths) {
 			if (!existsSync(p)) continue;
@@ -2581,7 +2601,7 @@ export class DefaultPackageManager implements PackageManager {
 				if (stats.isFile()) {
 					files.push(p);
 				} else if (stats.isDirectory()) {
-					files.push(...collectResourceFiles(p, resourceType));
+					files.push(...collectResourceFiles(p, resourceType, provenance));
 				}
 			} catch {
 				// Ignore errors
@@ -2629,6 +2649,7 @@ export class DefaultPackageManager implements PackageManager {
 			prompts: new Map(),
 			themes: new Map(),
 			hooks: new Map(),
+			ignoredSkills: new Set(),
 		};
 	}
 
@@ -2652,12 +2673,26 @@ export class DefaultPackageManager implements PackageManager {
 			});
 		};
 
+		// Every enabled skill under a root carries the same provenance tuple; emit each
+		// (kind, selectedRoot, projectRoot) once so no consumer re-walks a root per skill (senpi#4215).
+		const seenSkillRoots = new Set<string>();
+		const skillRoots = [...accumulator.skills.values()].flatMap((entry) => {
+			const provenance = entry.metadata.skillProvenance;
+			if (!entry.enabled || provenance === undefined) return [];
+			const key = `${provenance.kind}\0${provenance.selectedRoot}\0${provenance.projectRoot ?? ""}`;
+			if (seenSkillRoots.has(key)) return [];
+			seenSkillRoots.add(key);
+			return [provenance];
+		});
+
 		return {
+			skillRoots,
 			extensions: mapToResolved(accumulator.extensions),
 			skills: mapToResolved(accumulator.skills),
 			prompts: mapToResolved(accumulator.prompts),
 			themes: mapToResolved(accumulator.themes),
 			hooks: mapToResolved(accumulator.hooks),
+			ignoredSkills: [...accumulator.ignoredSkills].sort(),
 		};
 	}
 
@@ -2700,7 +2735,7 @@ export class DefaultPackageManager implements PackageManager {
 				typeof options?.timeoutMs === "number"
 					? setTimeout(() => {
 							timedOut = true;
-							child.kill();
+							signalSpawnedChild(child);
 						}, options.timeoutMs)
 					: undefined;
 

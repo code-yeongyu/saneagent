@@ -8,8 +8,13 @@ import { legacyProviderIdRejection } from "@earendil-works/pi-ai";
 import chalk from "chalk";
 import { APP_NAME, CONFIG_DIR_NAME, ENV_AGENT_DIR, ENV_SESSION_DIR } from "../config.ts";
 import type { ExtensionFlag } from "../core/extensions/types.ts";
+import type { SpawnedBy } from "../core/session-lifecycle-types.ts";
+import { isSpawnedBy } from "../core/session-spawned-by.ts";
 import type { TuiMode } from "../core/settings-manager.ts";
+import { applyAttachArgs } from "./attach-args.ts";
+import { applyEngineModeArgs } from "./engine-mode-args.ts";
 import { isGrokNeoEnabled } from "./grok-neo-gate.ts";
+import { isToolRuntimeKind, type ToolRuntimeKind } from "./tool-runtime.ts";
 
 export type Mode = "text" | "json" | "rpc";
 
@@ -28,7 +33,9 @@ export interface Args {
 	name?: string;
 	noSession?: boolean;
 	session?: string;
+	attach?: string;
 	sessionId?: string;
+	spawnedBy?: SpawnedBy;
 	fork?: string;
 	rebind?: string;
 	sessionDir?: string;
@@ -50,6 +57,7 @@ export interface Args {
 	noThemes?: boolean;
 	noContextFiles?: boolean;
 	listModels?: string | true;
+	printPromptSizes?: boolean;
 	listTips?: boolean;
 	offline?: boolean;
 	tuiMode?: TuiMode;
@@ -59,6 +67,12 @@ export interface Args {
 	grokNeo?: boolean;
 	/** Serve independently routed plain-RPC sessions over one host. */
 	multiSession?: boolean;
+	/** Start the engine as a hand: loopless tool execution for a remote loop on `<agentDir>/rpc/hand.sock`. */
+	hand?: boolean;
+	/** Start the headless engine: the machine-owned multi-session host on `<agentDir>/rpc/headless.sock`. */
+	headless?: boolean;
+	presenterBootstrapFd?: number;
+	mcpPresenterEnforcement?: boolean;
 	/**
 	 * Opt non-interactive app modes (notably RPC) into engine-side session auto-titling.
 	 * Deprecated for shared hosts: prefer per-session `open_session.auto_title`.
@@ -68,8 +82,12 @@ export interface Args {
 	listen?: string;
 	/** Explicit session runtime for a multi-session host; `resolveSessionRuntime` owns the default. */
 	sessionRuntime?: SessionRuntimeKind;
+	/** Explicit tool runtime; `resolveToolRuntime` owns the default and the env fallback. */
+	toolRuntime?: ToolRuntimeKind;
 	messages: string[];
 	fileArgs: string[];
+	/** A bare `-` argument: read stdin to EOF even when a prompt argument is given. */
+	readStdin?: boolean;
 	/** Unknown flags (potentially extension flags) - map of flag name to value */
 	unknownFlags: Map<string, boolean | string>;
 	diagnostics: Array<{ type: "warning" | "error"; message: string }>;
@@ -81,7 +99,7 @@ const SESSION_RUNTIMES = ["in-process", "worker"] as const;
 export type SessionRuntimeKind = (typeof SESSION_RUNTIMES)[number];
 
 export function isSessionRuntimeKind(value: string): value is SessionRuntimeKind {
-	return SESSION_RUNTIMES.includes(value as SessionRuntimeKind);
+	return SESSION_RUNTIMES.some((runtime) => runtime === value);
 }
 
 /**
@@ -91,15 +109,18 @@ export function isSessionRuntimeKind(value: string): value is SessionRuntimeKind
  * hosts and embedders keep the worker runtime unchanged. An explicit
  * `--session-runtime` always wins over both defaults.
  */
-export function resolveSessionRuntime(parsed: Pick<Args, "sessionRuntime" | "listen">): SessionRuntimeKind {
+export function resolveSessionRuntime(
+	parsed: Pick<Args, "sessionRuntime" | "listen" | "headless">,
+): SessionRuntimeKind {
 	if (parsed.sessionRuntime) return parsed.sessionRuntime;
+	if (parsed.headless && parsed.listen === undefined) return "in-process";
 	return parsed.listen !== undefined && parsed.listen !== "stdio://" ? "in-process" : "worker";
 }
 
 const VALID_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 export function isValidThinkingLevel(level: string): level is ThinkingLevel {
-	return VALID_THINKING_LEVELS.includes(level as ThinkingLevel);
+	return VALID_THINKING_LEVELS.some((candidate) => candidate === level);
 }
 
 export function normalizeSessionName(value: string): string | undefined {
@@ -107,7 +128,10 @@ export function normalizeSessionName(value: string): string | undefined {
 	return name.length > 0 ? name : undefined;
 }
 
-export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } = {}): Args {
+export function parseArgs(
+	args: string[],
+	options: { grokNeoEnabled?: boolean; booleanExtensionFlags?: ReadonlySet<string> } = {},
+): Args {
 	const grokNeoEnabled = options.grokNeoEnabled ?? isGrokNeoEnabled();
 	const result: Args = {
 		messages: [],
@@ -116,6 +140,15 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 		diagnostics: [],
 	};
 
+	if (args[0] === "app-server") {
+		result.diagnostics.push({
+			type: "error",
+			message: `The app-server command has been removed. Use "${APP_NAME} --mode rpc" for process integration.`,
+		});
+		return result;
+	}
+
+	let hasRetiredCommand = false;
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 
@@ -180,6 +213,25 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 			result.session = args[++i];
 		} else if (arg === "--session-id" && i + 1 < args.length) {
 			result.sessionId = args[++i];
+		} else if (arg === "--spawned-by") {
+			const value = args[i + 1];
+			if (value === undefined || value.startsWith("-")) {
+				result.diagnostics.push({ type: "error", message: "--spawned-by requires a JSON object" });
+			} else {
+				i++;
+				try {
+					const ancestry: unknown = JSON.parse(value);
+					if (isSpawnedBy(ancestry)) result.spawnedBy = ancestry;
+					else
+						result.diagnostics.push({
+							type: "error",
+							message: "--spawned-by requires non-empty parentSessionId, rootSessionId, and taskId strings",
+						});
+				} catch (error: unknown) {
+					if (!(error instanceof SyntaxError)) throw error;
+					result.diagnostics.push({ type: "error", message: "--spawned-by must be valid JSON" });
+				}
+			}
 		} else if (arg === "--fork" && i + 1 < args.length) {
 			result.fork = args[++i];
 		} else if (arg === "--rebind" && i + 1 < args.length) {
@@ -251,6 +303,8 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 			result.noThemes = true;
 		} else if (arg === "--no-context-files" || arg === "-nc") {
 			result.noContextFiles = true;
+		} else if (arg === "--print-prompt-sizes") {
+			result.printPromptSizes = true;
 		} else if (arg === "--list-models") {
 			// Check if next arg is a search pattern (not a flag or file arg)
 			if (i + 1 < args.length && !args[i + 1].startsWith("-") && !args[i + 1].startsWith("@")) {
@@ -286,6 +340,15 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 			result.grokNeo = true;
 		} else if (arg === "--multi-session") {
 			result.multiSession = true;
+		} else if (arg === "--hand") {
+			result.hand = true;
+		} else if (arg === "--headless") {
+			result.headless = true;
+		} else if (arg === "--mcp-presenter-fd") {
+			if (args[++i] === "4") result.presenterBootstrapFd = 4;
+			else result.diagnostics.push({ type: "error", message: "Invalid presenter bootstrap descriptor" });
+		} else if (arg === "--mcp-presenter-enforcement") {
+			result.mcpPresenterEnforcement = true;
 		} else if (arg === "--auto-title-sessions") {
 			result.autoTitleSessions = true;
 		} else if (arg === "--session-runtime") {
@@ -293,7 +356,12 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 			if (value !== undefined && !value.startsWith("--")) i++;
 			if (value !== undefined && isSessionRuntimeKind(value)) result.sessionRuntime = value;
 			else result.diagnostics.push({ type: "error", message: "--session-runtime must be in-process or worker" });
-		} else if (arg === "--listen" && result.mode === "rpc") {
+		} else if (arg === "--tool-runtime") {
+			const value = args[i + 1];
+			if (value !== undefined && !value.startsWith("--")) i++;
+			if (value !== undefined && isToolRuntimeKind(value)) result.toolRuntime = value;
+			else result.diagnostics.push({ type: "error", message: "--tool-runtime must be in-process or child" });
+		} else if (arg === "--listen" && (result.mode === "rpc" || result.hand || result.headless)) {
 			const value = args[i + 1];
 			if (value === undefined || value.startsWith("--")) {
 				result.diagnostics.push({ type: "error", message: "--listen requires a value" });
@@ -311,20 +379,38 @@ export function parseArgs(args: string[], options: { grokNeoEnabled?: boolean } 
 			} else {
 				const flagName = arg.slice(2);
 				const next = args[i + 1];
-				if (next !== undefined && !next.startsWith("-") && !next.startsWith("@")) {
+				if (
+					!options.booleanExtensionFlags?.has(flagName) &&
+					next !== undefined &&
+					!next.startsWith("-") &&
+					!next.startsWith("@")
+				) {
 					result.unknownFlags.set(flagName, next);
 					i++;
 				} else {
 					result.unknownFlags.set(flagName, true);
 				}
 			}
+		} else if (arg === "-") {
+			result.readStdin = true;
 		} else if (arg.startsWith("-") && !arg.startsWith("--")) {
 			result.diagnostics.push({ type: "error", message: `Unknown option: ${arg}` });
 		} else if (!arg.startsWith("-")) {
+			if (result.messages.length === 0 && arg === "app-server") hasRetiredCommand = true;
 			result.messages.push(arg);
 		}
 	}
 
+	if (hasRetiredCommand && result.mode === undefined && !result.print) {
+		result.messages = [];
+		result.diagnostics.push({
+			type: "error",
+			message: `The app-server command has been removed. Use "${APP_NAME} --mode rpc" for process integration.`,
+		});
+	}
+
+	applyAttachArgs(result);
+	applyEngineModeArgs(result);
 	return result;
 }
 
@@ -358,10 +444,6 @@ ${chalk.bold("Commands:")}
                                  Open TUI to enable/disable package resources (Tab switches scope)
   ${APP_NAME} models discover <provider>
                                  Add an OpenAI-compatible provider's /models listing to models.json
-  ${APP_NAME} app-server [--listen <url>] [--extension <path>]...
-                                 Serve agent sessions over the Codex app-server protocol
-  ${APP_NAME} app-server daemon <start|stop|status|restart> [--listen <url>] [--extension <path>]...
-                                 Manage the app-server daemon
   ${APP_NAME} host <ensure|status|stop|handoff|shard-path|gc> [--launch-spec <file>]
                                  Get, inspect or end the shared RPC daemon (one JSON line per call)
   ${APP_NAME} schedule <list|cancel|run> [--watch] [--exec <command>]
@@ -370,17 +452,21 @@ ${chalk.bold("Commands:")}
   ${APP_NAME} <command> --help          Show help for install/remove/uninstall/update/list/config/auth
 
 ${chalk.bold("Options:")}
-  --provider <name>              Provider name (default: google)
+  --provider <name>              Provider to search for --model (requires --model)
   --model <pattern>              Model pattern or ID (supports "provider/id" and optional ":<thinking>")
   --api-key <key>                API key (defaults to env vars)
   --system-prompt <text>         System prompt (default: coding assistant prompt)
   --append-system-prompt <text>  Append text or file contents to the system prompt (can be used multiple times)
   --mode <mode>                  Output mode: text (default), json, or rpc
   --print, -p                    Non-interactive mode: process prompt and exit
+  -                              Wait for stdin to close and prepend it to the prompt (a silent stdin pipe is otherwise skipped after 2 s when a prompt argument is given)
   --continue, -c                 Continue previous session
   --resume, -r                   Select a session to resume
   --session <path|id>            Use specific session file or partial UUID
+  --attach <address>             Attach the TUI to an RPC endpoint (requires --session <ref>)
   --session-id <id>              Use exact project session ID, creating it if missing
+  --spawned-by <json>            Fresh session ancestry: parentSessionId, rootSessionId, taskId
+                                 Ignored with a warning when resuming or forking
   --fork <path|id>               Fork specific session file or partial UUID into a new session
   --rebind <path|id>             Move a session from a moved or re-cloned repository into this directory and continue it
   --session-dir <dir>            Directory for session storage and lookup
@@ -407,6 +493,8 @@ ${chalk.bold("Options:")}
   --no-context-files, -nc        Disable AGENTS.md and CLAUDE.md discovery and loading
   --export <file>                Export session file to HTML and exit
   --list-models [search]         List available models (with optional fuzzy search)
+  --print-prompt-sizes           Print first-turn sizes as JSON with zero model calls; MCP attach is skipped
+                                 (servers listed); third-party session_start hooks still run (named)
   --list-tips                    List all tips as JSON
   --verbose                      Force verbose startup (overrides quietStartup setting)
   --tui-mode <mode>              TUI mode: regular (default) or fullscreen
@@ -416,6 +504,9 @@ ${chalk.bold("Options:")}
 ${grokNeoOptionsText}  --multi-session               Serve multiple routed RPC sessions
   --listen <address>            RPC listener: stdio://, unix://, unix:///path, or a socket path
   --session-runtime <kind>      Multi-session host runtime: in-process (socket default) or worker
+  --tool-runtime <kind>         Where heavy tool work runs: in-process (default) or child
+  --hand                        Start as a hand: run tool calls for a remote loop on <agent dir>/rpc/hand.sock
+  --headless                    Start the headless engine: a machine-owned session host on <agent dir>/rpc/headless.sock
   --auto-title-sessions         Auto-generate session titles outside interactive mode (deprecated for hosts; prefer open_session.auto_title)
   --help, -h                     Show this help
   --version, -v                  Show version number
@@ -484,14 +575,10 @@ ${chalk.bold("Examples:")}
   ${APP_NAME} --export ~/${CONFIG_DIR_NAME}/agent/sessions/--path--/session.jsonl
   ${APP_NAME} --export session.jsonl output.html
 
-  # Start Codex app-server protocol scaffolding
-  ${APP_NAME} app-server --listen stdio://
-  ${APP_NAME} app-server --listen ws://127.0.0.1:18991
-
 ${chalk.bold("Environment Variables:")}
   ANTHROPIC_AUTH_TOKEN             - Anthropic bearer auth token
   ANTHROPIC_API_KEY                - Anthropic Claude API key
-  ANTHROPIC_OAUTH_TOKEN            - Anthropic OAuth token (alternative to API key)
+  ANTHROPIC_OAUTH_TOKEN            - Anthropic token read like ANTHROPIC_API_KEY (Claude OAuth tokens are refused; use anthropic-subscription)
   ANT_LING_API_KEY                 - Ant Ling API key
   OPENAI_API_KEY                   - OpenAI GPT API key
   OLLAMA_API_KEY                   - Ollama Cloud API key
@@ -544,7 +631,8 @@ ${chalk.bold("Environment Variables:")}
   PI_RULES_MAX_RULE_CHARS          - Per-rule formatted payload character cap (default: 12000)
   PI_RULES_MAX_RESULT_CHARS        - Complete static/dynamic block character cap (default: 40000)
   PI_TELEMETRY                     - Override install telemetry when set to 1/true/yes or 0/false/no
-  PI_SHARE_VIEWER_URL              - Base URL for /share command (default: https://pi.dev/session/)
+  PI_SHARE_VIEWER_URL              - Opt-in viewer base URL for /share (default: none, gist link only)
+  PI_DISABLE_SHARE                 - Set to 1 to turn /share off
 
 ${chalk.bold("Built-in Tool Names:")}
   read       - Read file contents

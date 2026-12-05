@@ -12,8 +12,8 @@ import { createHarness, type Harness } from "./harness.ts";
 
 const spillFiles = () => readdirSync(tmpdir()).filter((file) => file.startsWith("pi-bash-") && file.endsWith(".log"));
 
-function getEntryTypes(harness: Harness): string[] {
-	return harness.sessionManager.getEntries().map((entry) => entry.type);
+async function getEntryTypes(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries()).map((entry) => entry.type);
 }
 
 interface ControlledBashInvocation {
@@ -56,7 +56,7 @@ describe("AgentSession bash and persistence characterization", () => {
 
 		expect(harness.session.hasPendingBashMessages).toBe(false);
 		expect(harness.session.messages[harness.session.messages.length - 1]?.role).toBe("bashExecution");
-		expect(getEntryTypes(harness)).toContain("message");
+		expect(await getEntryTypes(harness)).toContain("message");
 	});
 
 	it("defers bash results while streaming and flushes them before the next prompt", async () => {
@@ -116,7 +116,7 @@ describe("AgentSession bash and persistence characterization", () => {
 
 		expect(harness.session.hasPendingBashMessages).toBe(false);
 		expect(harness.session.messages.some((message) => message.role === "bashExecution")).toBe(true);
-		expect(getEntryTypes(harness).filter((type) => type === "message").length).toBeGreaterThan(0);
+		expect((await getEntryTypes(harness)).filter((type) => type === "message").length).toBeGreaterThan(0);
 	});
 
 	it("executes bash commands and records the result", async () => {
@@ -228,7 +228,10 @@ describe("AgentSession bash and persistence characterization", () => {
 		});
 		await harness.session.prompt("start");
 
-		const entries = harness.sessionManager.getEntries();
+		// Design 4.4 adds lifecycle records without changing conversation entry order.
+		const entries = (await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type !== "custom" || entry.customType !== "session-lifecycle",
+		);
 		expect(entries.map((entry) => entry.type)).toEqual([
 			"custom_message",
 			"message",
@@ -284,7 +287,9 @@ describe("AgentSession bash and persistence characterization", () => {
 		await harness.session.abort();
 		await promptPromise;
 
-		const lastEntry = harness.sessionManager.getEntries()[harness.sessionManager.getEntries().length - 1];
+		const lastEntry = (await harness.sessionManager.getEntries()).findLast(
+			(entry) => entry.type !== "custom" || entry.customType !== "session-lifecycle",
+		);
 		expect(lastEntry?.type).toBe("message");
 		if (lastEntry?.type === "message") {
 			expect(lastEntry.message.role).toBe("assistant");

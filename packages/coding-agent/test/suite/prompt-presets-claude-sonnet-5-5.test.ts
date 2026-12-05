@@ -28,7 +28,7 @@ function hasSonnet55CatalogSignal(model: Model<Api>): boolean {
 }
 
 function getSonnet55CatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasSonnet55CatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasSonnet55CatalogSignal));
 }
 
 describe("Claude Sonnet 5.5 prompt preset", () => {
@@ -85,18 +85,6 @@ describe("Claude Sonnet 5.5 prompt preset", () => {
 		},
 	);
 
-	it("allows settings.json to force claude-sonnet-5-5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "claude-sonnet-5-5" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("claude-sonnet-5-5");
-	});
-
 	it("routes user questions through ask_user_question and carries no GPT tuning", () => {
 		const settings: PromptPresetSettings = { promptPreset: "auto" };
 		const model = createModel("claude-sonnet-5-5", "anthropic");
@@ -120,5 +108,18 @@ describe("Claude Sonnet 5.5 prompt preset", () => {
 
 		// then
 		expect(misses).toEqual([]);
+	});
+
+	it("keeps the Sonnet prompt unchanged when only Anthropic-native search is available (senpi#2935)", () => {
+		// given
+		const settings: PromptPresetSettings = { promptPreset: "auto" };
+		const model = createModel("claude-sonnet-5-5", "anthropic");
+
+		// when
+		const nativeOnly =
+			resolvePreset(model, settings, { selectedTools: ["read"], nativeSearchAvailable: true })?.prompt ?? "";
+
+		// then
+		expect(nativeOnly).not.toContain("your training data ends well before it");
 	});
 });

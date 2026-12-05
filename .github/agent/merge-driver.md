@@ -4,7 +4,7 @@
 
 - Preserve every released fork CalVer section byte-for-byte in package `CHANGELOG.md` files.
 - Preserve exactly one top-level `[Unreleased]` section per package. Translate adopted upstream release notes into
-  that section; never insert upstream SemVer headings into the fork's released history.
+  package changelog blocks in `changes/unreleased/<pr>.md`; never insert upstream SemVer headings into released history.
 - Treat generated dependency locks as integrity artifacts: every external npm entry must retain its `resolved`
   tarball URL and `integrity` hash, and generators must produce identical hashes on consecutive runs.
 
@@ -41,6 +41,17 @@ anything else: run `git rm -rq --ignore-unmatch $(cat .github/agent/upstream-exc
 re-check the list against the new upstream tree. Every path on it is an upstream feature the
 fork rejected on record; a new upstream path that belongs to a listed feature is added to the
 list together with its dated `changes.md` exclusion block.
+
+#### Fork-owned trees (upstream removed them)
+
+Upstream deleted the agent harness and its companions on 2026-10-01 (7fd478a2e) and moved that
+code into its own durable package, which the fork does not take. Every path listed in
+`.github/agent/fork-owned-trees.txt` stays exactly as **ours** after a merge: restore any path
+on that list from the fork side and never accept an upstream deletion or rewrite of it.
+The cost of keeping them is a manual port at every sync: diff upstream's
+`packages/durable/src/{tools,env,truncate.ts,harness/compaction.ts,storage}` from the previous
+pin to the new one, and port each real fix into the kept copy as its own commit with a test that
+fails without it.
 
 ### 2. Resolve conflicts (fork-aware)
 
@@ -134,8 +145,10 @@ merge commit, or add a follow-up commit `sync: record upstream pin <short-sha>`.
 
 ### 4. Audit the changelog
 
-Run `/cl` by following `.github/agent/commands/cl.md`. Add missing `## [Unreleased]` entries
-to the affected packages' `CHANGELOG.md` files. Commit changelog updates as
+Run `/cl` by following `.github/agent/commands/cl.md`. Add missing entries as affected-package
+`CHANGELOG.md` blocks in `changes/unreleased/<pr>.md`, not directly in `[Unreleased]`.
+Convert any direct additions with `node scripts/sync-changes-fragments.mjs from-diff --base origin/main --pr <n>`.
+Commit the fragment as
 `docs(changelog): audit upstream <short-sha>`.
 
 ### 5. Hands-on QA

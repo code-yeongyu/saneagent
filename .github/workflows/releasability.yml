@@ -5,6 +5,9 @@ on:
     - cron: '0 3 * * *'
   workflow_dispatch:
 
+env:
+  SENPI_TEST_TEMP_GUARD: "1"
+
 permissions:
   contents: read
 
@@ -37,9 +40,9 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.4"
 
-      # `npm run check` is read-only (#1443): its biome invocation reports format
+      # `npm run check` is read-only (#1443): its `oxfmt --check` step reports format
       # drift instead of silently rewriting it, so the gate can fail here.
       - name: Check
         run: npm run check
@@ -56,7 +59,9 @@ jobs:
   model-catalog-regen:
     name: Model catalog regeneration
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Regen, the static checks, a workspace build and the ai + coding-agent suites run in one job so
+    # every step sees the same regenerated catalog (a second regen could differ).
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,6 +71,12 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+
+      # check:bun-lock resolves bun.lock in an isolated island (same as ci.yml's check job).
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
 
       - name: Install system dependencies
         run: |
@@ -78,23 +89,61 @@ jobs:
         run: npm ci --ignore-scripts
 
       # Same invocation scripts/release.mjs and scripts/local-release.mjs use.
-      # Needs network: the generator queries provider model APIs with --strict.
+      # Needs network: the generator queries provider model APIs with --strict. Like the release, it keeps
+      # the committed OpenGateway catalog on a feed break (a warning annotation); the OpenGateway catalog
+      # refresh workflow is the job that fails on it (senpi#4067).
       - name: Regenerate model catalog
-        run: npm --prefix packages/ai run generate-models
+        run: npm --prefix packages/ai run generate-models -- --keep-last-good-opengateway
 
-      # #698: regeneration removed a model and the drift only surfaced at
-      # release time. Fail the moment the committed catalog goes stale.
-      - name: Fail on generated drift
-        run: git diff --exit-code packages/ai/src/models.generated.ts
+      # #698: regeneration removed a model and the drift only surfaced at release time. Drift is
+      # recorded here and reported as an advisory warning after the checks below, which run on the
+      # regenerated catalog either way (senpi#2584: a drift step that stopped the job hid every later check).
+      - name: Record generated drift
+        id: drift
+        continue-on-error: true
+        run: git diff --exit-code --stat packages/ai/src/models.generated.ts packages/ai/src/providers/data
 
       # omo#8700: a regenerated Claude id the pinned Claude Code predates 400s on
       # anthropic-subscription until @anthropic-ai/claude-agent-sdk is bumped.
       - name: Catalog Claude ids known to the pinned Claude Code
         run: node scripts/check-claude-code-model-support.mjs --strict
 
-      # A removed model breaks typecheck where code/tests still reference it.
-      - name: Typecheck against regenerated catalog
-        run: npx tsc --noEmit
+      # The release's own order on the regenerated catalog (scripts/release.mjs): check, build,
+      # then the test gate. A removed model breaks typecheck or a test where code still names it.
+      - name: Static checks against regenerated catalog
+        run: npm run check
+
+      - name: Build workspace against regenerated catalog
+        run: npm run build
+
+      - name: Snapshot OS temp before tests
+        id: test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+
+      - name: Test ai against regenerated catalog
+        working-directory: packages/ai
+        env:
+          CI: '1'
+        run: node ../../scripts/run-tests.mjs vitest run
+
+      - name: Test coding-agent against regenerated catalog
+        working-directory: packages/coding-agent
+        timeout-minutes: 75
+        env:
+          CI: '1'
+        run: node ../../scripts/run-tests.mjs vitest run
+
+      # Drift alone is advisory. Provider listings and prices move within hours, so a catalog
+      # committed before this job starts is often stale by the time its tests finish (2026-10-13:
+      # three data PRs and two blocked release cuts in one day). The release does not ship the committed catalog: scripts/release.mjs
+      # regenerates it, commits any change to main and waits for that commit's CI before tagging.
+      # What blocks a release is a regenerated catalog that breaks the checks, build or tests above.
+      - name: Report generated drift
+        if: steps.drift.outcome == 'failure'
+        run: |
+          echo "::warning::The committed model catalog is stale: regeneration changed it (diff below). The release regenerates and commits it before tagging."
+          git diff packages/ai/src/models.generated.ts packages/ai/src/providers/data | head -n 400
 
       - name: Workflow summary
         if: always()
@@ -103,7 +152,23 @@ jobs:
           {
             echo "## Model catalog regeneration"
             echo "- Status: ${{ job.status }}"
+            if [ "${{ steps.drift.outcome }}" = "failure" ]; then
+              echo "- Generated drift: present (advisory; the release regenerates and commits the catalog before tagging)"
+              echo "<details><summary>Changed catalog files</summary>"
+              echo
+              echo '```'
+              git diff --stat packages/ai/src/models.generated.ts packages/ai/src/providers/data
+              echo '```'
+              echo "</details>"
+            else
+              echo "- Generated drift: none"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check OS temp after tests
+        if: always() && steps.test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
+
 
   local-release-coherence:
     name: Local release coherence

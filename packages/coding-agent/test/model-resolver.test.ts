@@ -10,6 +10,7 @@ import {
 	resolveModelScope,
 	resolveModelScopeWithDiagnostics,
 } from "../src/core/model-resolver.ts";
+import { providersMissingDefault } from "./helpers/provider-defaults-check.ts";
 
 // Mock models for testing
 const mockModels: Model<"anthropic-messages">[] = [
@@ -94,44 +95,31 @@ describe("parseModelPattern", () => {
 	});
 
 	describe("patterns with valid thinking levels", () => {
-		test("sonnet:high returns sonnet with high thinking level", () => {
-			const result = parseModelPattern("sonnet:high", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
-			expect(result.thinkingLevel).toBe("high");
+		test.each([
+			...["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => [
+				`sonnet:${level}`,
+				"claude-sonnet-4-5",
+				level,
+			]),
+			["gpt-4o:medium", "gpt-4o", "medium"],
+		])("%s returns %s with its thinking level", (pattern, modelId, level) => {
+			const result = parseModelPattern(pattern, allModels);
+			expect(result.model?.id).toBe(modelId);
+			expect(result.thinkingLevel).toBe(level);
 			expect(result.warning).toBeUndefined();
-		});
-
-		test("gpt-4o:medium returns gpt-4o with medium thinking level", () => {
-			const result = parseModelPattern("gpt-4o:medium", allModels);
-			expect(result.model?.id).toBe("gpt-4o");
-			expect(result.thinkingLevel).toBe("medium");
-			expect(result.warning).toBeUndefined();
-		});
-
-		test("all valid thinking levels work", () => {
-			for (const level of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
-				const result = parseModelPattern(`sonnet:${level}`, allModels);
-				expect(result.model?.id).toBe("claude-sonnet-4-5");
-				expect(result.thinkingLevel).toBe(level);
-				expect(result.warning).toBeUndefined();
-			}
 		});
 	});
 
 	describe("patterns with invalid thinking levels", () => {
-		test("sonnet:random returns sonnet with undefined thinking level and warning", () => {
-			const result = parseModelPattern("sonnet:random", allModels);
-			expect(result.model?.id).toBe("claude-sonnet-4-5");
+		test.each([
+			["sonnet:random", "claude-sonnet-4-5", "random"],
+			["gpt-4o:invalid", "gpt-4o", "invalid"],
+		])("%s returns %s with undefined thinking level and warning", (pattern, modelId, suffix) => {
+			const result = parseModelPattern(pattern, allModels);
+			expect(result.model?.id).toBe(modelId);
 			expect(result.thinkingLevel).toBeUndefined();
 			expect(result.warning).toContain("Invalid thinking level");
-			expect(result.warning).toContain("random");
-		});
-
-		test("gpt-4o:invalid returns gpt-4o with undefined thinking level and warning", () => {
-			const result = parseModelPattern("gpt-4o:invalid", allModels);
-			expect(result.model?.id).toBe("gpt-4o");
-			expect(result.thinkingLevel).toBeUndefined();
-			expect(result.warning).toContain("Invalid thinking level");
+			expect(result.warning).toContain(suffix);
 		});
 	});
 
@@ -696,9 +684,14 @@ describe("resolveCliModel", () => {
 });
 
 describe("default model selection", () => {
+	test("anthropic defaults track current models", () => {
+		expect(defaultModelPerProvider.anthropic).toBe("claude-opus-5-5");
+		expect(defaultModelPerProvider["anthropic-subscription"]).toBe("claude-opus-5-5");
+	});
+
 	test("openai defaults track current models", () => {
-		expect(defaultModelPerProvider.openai).toBe("gpt-6.1-sol");
-		expect(defaultModelPerProvider["chatgpt-subscription"]).toBe("gpt-6.1-sol");
+		expect(defaultModelPerProvider.openai).toBe("gpt-6.2-sol");
+		expect(defaultModelPerProvider["chatgpt-subscription"]).toBe("gpt-6.2-sol");
 	});
 
 	test("zai, minimax, cerebras, and ant-ling defaults track current models", () => {
@@ -711,19 +704,28 @@ describe("default model selection", () => {
 	});
 
 	test("every bundled provider default resolves in its catalog", () => {
-		for (const provider of Object.keys(defaultModelPerProvider)) {
-			// radius/ollama are dynamic catalogs; cursor is authentication-only until
-			// its chat protocol is ported.
-			if (provider === "radius" || provider === "ollama" || provider === "cursor") continue;
-			const defaultModelId = defaultModelPerProvider[provider];
+		const missing = providersMissingDefault(defaultModelPerProvider, (provider) => {
 			// The anthropic-subscription builtin extension serves the bundled anthropic catalog.
 			const catalogProvider = provider === "anthropic-subscription" ? "anthropic" : provider;
 			// `KnownProvider` deliberately retains the legacy `openai-codex` id, which is no longer a
 			// catalog key, so the catalog lookup takes its own narrower parameter type.
-			const modelIds = getModels(catalogProvider as Parameters<typeof getModels>[0]).map((model) => model.id);
-			expect(modelIds.length, `${provider} should expose a bundled catalog`).toBeGreaterThan(0);
-			expect(modelIds, `${provider} should include its default ${defaultModelId}`).toContain(defaultModelId);
-		}
+			return getModels(catalogProvider as Parameters<typeof getModels>[0]).map((model) => model.id);
+		});
+		expect(missing, "built-in defaults missing from their bundled catalog").toEqual([]);
+	});
+
+	// The release prepare runs this group as `check:provider-defaults`; both tests call the same check.
+	test("a default dropped from a regenerated catalog as deprecated is named by provider", () => {
+		// models.dev marked mimo-v2.5-pro deprecated, so a regenerated xiaomi catalog keeps only these ids.
+		const regenerated: Record<string, readonly string[]> = {
+			xiaomi: ["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.6-pro-ultraspeed"],
+		};
+		expect(providersMissingDefault({ xiaomi: "mimo-v2.5-pro" }, (provider) => regenerated[provider] ?? [])).toEqual([
+			"xiaomi: mimo-v2.5-pro (catalog has 3 models)",
+		]);
+		expect(
+			providersMissingDefault({ xiaomi: defaultModelPerProvider.xiaomi }, (provider) => regenerated[provider] ?? []),
+		).toEqual([]);
 	});
 
 	test("built-in chat providers have defaults in their generated catalogs", () => {
@@ -741,8 +743,22 @@ describe("default model selection", () => {
 		}
 	});
 
+	test("kimi defaults pick kimi k3.1 pro where the provider serves it", () => {
+		expect(defaultModelPerProvider.moonshotai).toBe("kimi-k3.1-pro");
+		expect(defaultModelPerProvider["moonshotai-cn"]).toBe("kimi-k3.1-pro");
+		expect(defaultModelPerProvider["opencode-go"]).toBe("kimi-k3.1-pro");
+		expect(defaultModelPerProvider.opengateway).toBe("moonshotai/kimi-k3.1-pro");
+		// Fireworks and Together list no K3.1 Pro yet, so they stay on K3.
+		expect(defaultModelPerProvider.fireworks).toBe("accounts/fireworks/models/kimi-k3");
+		expect(defaultModelPerProvider.together).toBe("moonshotai/Kimi-K3");
+	});
+
 	test("ai-gateway default tracks current model", () => {
 		expect(defaultModelPerProvider["vercel-ai-gateway"]).toBe("zai/glm-5.1");
+	});
+
+	test("amazon-bedrock default tracks current model", () => {
+		expect(defaultModelPerProvider["amazon-bedrock"]).toBe("us.anthropic.claude-opus-5-5");
 	});
 
 	test("ollama defaults to its current coding model", () => {

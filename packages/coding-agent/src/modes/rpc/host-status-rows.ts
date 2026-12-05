@@ -12,6 +12,13 @@ import type { HostDaemonDirectory } from "./host-daemon-paths.ts";
 import type { HostGenerationRow } from "./host-generations.ts";
 import { claimOwnerIsLive, readSessionPathClaims } from "./host-reservations.ts";
 
+/** The per-session heap split a host published on its listing (senpi#1960); zeros when none was published. */
+export interface HostSessionRowMemory {
+	readonly main_heap_mb: number;
+	readonly kernel_heap_mb: number;
+	readonly kernel_count: number;
+}
+
 /** One session the host listed, with the canonical path a client matches it by. */
 export interface HostSessionRow {
 	readonly id: string;
@@ -22,6 +29,8 @@ export interface HostSessionRow {
 	readonly attachments: number;
 	/** The labels published on a worker listing; `null` when the host published none. */
 	readonly context: Readonly<Record<string, string>> | null;
+	/** The heap split the host published; `{0,0,0}` for a pre-field host. */
+	readonly memory: HostSessionRowMemory;
 }
 
 /** One session-path claim, whichever generation of the endpoint wrote it. */
@@ -36,8 +45,11 @@ export interface HostPathClaimRow {
 	readonly live: boolean;
 }
 
-export function parseSessionRows(reply: unknown): readonly HostSessionRow[] {
-	if (!isRecord(reply) || !Array.isArray(reply.sessions)) return [];
+const BYTES_PER_MB = 1024 * 1024;
+
+/** The rows of a `list_sessions` reply; `undefined` when the reply lists nothing (no answer, or a refusal), never `[]`. */
+export function parseSessionRows(reply: unknown): readonly HostSessionRow[] | undefined {
+	if (!isRecord(reply) || !Array.isArray(reply.sessions)) return undefined;
 	return reply.sessions.flatMap((entry: unknown) => {
 		if (!isRecord(entry)) return [];
 		return [
@@ -49,9 +61,23 @@ export function parseSessionRows(reply: unknown): readonly HostSessionRow[] {
 				name: typeof entry.name === "string" ? entry.name : null,
 				attachments: typeof entry.attachments === "number" ? entry.attachments : 0,
 				context: stringRecord(entry.context),
+				memory: parseRowMemory(entry.memory),
 			},
 		];
 	});
+}
+
+/** The wire block `{ main_heap_bytes, kernel_heap_bytes, kernel_count }` as megabytes; zeros when absent. */
+function parseRowMemory(value: unknown): HostSessionRowMemory {
+	if (!isRecord(value)) return { main_heap_mb: 0, kernel_heap_mb: 0, kernel_count: 0 };
+	const toMb = (bytes: unknown): number =>
+		typeof bytes === "number" && Number.isFinite(bytes) ? Math.round(bytes / BYTES_PER_MB) : 0;
+	const count = value.kernel_count;
+	return {
+		main_heap_mb: toMb(value.main_heap_bytes),
+		kernel_heap_mb: toMb(value.kernel_heap_bytes),
+		kernel_count: typeof count === "number" && Number.isFinite(count) ? count : 0,
+	};
 }
 
 export async function readClaimRows(

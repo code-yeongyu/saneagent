@@ -9,6 +9,7 @@ import type { AgentMessage, StreamFn, ThinkingLevel } from "@earendil-works/pi-a
 import {
 	dropFailedAssistantTurns,
 	getCurrentSystemMessage,
+	isContextOverflow,
 	normalizeContext,
 	type RetryCallbacks,
 	type RetryPolicy,
@@ -28,7 +29,14 @@ import type {
 } from "@earendil-works/pi-ai/compat";
 import { streamSimple } from "@earendil-works/pi-ai/compat";
 import { estimateContextTokens as estimateProviderContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import {
+	allowOverflowRetry,
+	boundSummarizationInput,
+	SummarizationOverflowExhaustedError,
+	shrinkSummarizationInputForOverflowRetry,
+} from "../extensions/builtin/compaction/overflow-retry.ts";
 import { resolveEffectiveReserveTokens } from "../extensions/builtin/compaction/policy.ts";
+import { withoutServerSearch } from "../extensions/builtin/server-search-fallback.ts";
 import { convertToLlm, isContextExcludedCustomMessage } from "../messages.ts";
 import {
 	buildSessionProjection,
@@ -39,6 +47,7 @@ import {
 	sessionEntryToContextMessages,
 } from "../session-manager.ts";
 import type { CompactionSettings as BaseCompactionSettings } from "./compaction-settings.ts";
+import { estimateCacheKey, isTransientMessage, serializeForEstimate } from "./estimate-cache-key.ts";
 
 export type CompactionSettings = BaseCompactionSettings & {
 	/** Optional "provider/model" override for the compaction summarization model. */
@@ -227,9 +236,12 @@ export interface CacheFriendlySummaryOptions {
 
 /**
  * Calculate total context tokens from usage.
- * Uses the native totalTokens field when available, falls back to computing from components.
+ * Prefer request context over cumulative billing; unknown context is estimated from messages.
  */
 export function calculateContextTokens(usage: Usage): number {
+	if (usage.contextUsage !== undefined) {
+		return usage.contextUsage === null ? 0 : usage.contextUsage.input + usage.contextUsage.output;
+	}
 	return usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
 }
 
@@ -410,6 +422,42 @@ function weightedChars(text: string): number {
 	return chars;
 }
 
+/**
+ * CJK density correction for cut-point budgets (senpi#4617), mirroring the
+ * wire estimate in `extensions/builtin/compaction/overflow-retry.ts`: CJK
+ * text tokenizes far denser than the chars/4 prose heuristic (roughly one
+ * token per 1.5 Korean characters, not four), so the shared estimator
+ * undercounts it by ~3x. Kept local rather than imported so this module
+ * does not widen its existing import cycle with overflow-retry.
+ */
+const CJK_RUN_RE = /[\u1100-\u11FF\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{2FA1F}]+/gu;
+const CJK_CHAR_WEIGHT = 3;
+
+function cjkExtraChars(text: string): number {
+	let extra = 0;
+	for (const match of text.matchAll(CJK_RUN_RE)) {
+		extra += match[0].length * (CJK_CHAR_WEIGHT - 1);
+	}
+	return extra;
+}
+
+/**
+ * Token estimate used only by the cut-point walks (`findCutPoint` and
+ * `findProjectedCutPoint`, via `keepBudgetTokens`): the shared chars/4
+ * estimate plus the CJK correction over the message's serialized form, so
+ * every content field counts, exactly as the summarizer input sizing does.
+ * Deliberately not `estimateTokens` itself: context usage and compaction
+ * thresholds keep the established heuristic, and only the keep budget —
+ * the quantity the issue shows diverging from wire tokens — gets the
+ * correction.
+ */
+function estimateCutPointTokens(message: AgentMessage): number {
+	const base = estimateTokens(message);
+	const serialized = serializeForEstimate(message);
+	if (serialized === undefined) return base;
+	return base + Math.ceil(cjkExtraChars(serialized) / 4);
+}
+
 function estimateTextAndImageContentChars(content: string | readonly (TextContent | ImageContent)[]): number {
 	if (typeof content === "string") {
 		return weightedChars(content);
@@ -429,8 +477,32 @@ function estimateTextAndImageContentChars(content: string | readonly (TextConten
 /**
  * Estimate token count for a message using chars/4 heuristic.
  * This is conservative (overestimates tokens).
+ *
+ * Cached per message object (senpi#2525): a message whose JSON is unchanged returns the memoized
+ * value instead of re-scanning every content block. Reuse is validated by the message's JSON text,
+ * never by identity alone, so any in-place change (including the resident store's token/text swaps)
+ * re-estimates.
  */
 export function estimateTokens(message: AgentMessage): number {
+	if (isTransientMessage(message)) return computeEstimateTokens(message);
+	const serialized = serializeForEstimate(message);
+	if (serialized === undefined) return computeEstimateTokens(message);
+	const key = estimateCacheKey(serialized);
+	const cached = tokenEstimateCache.get(message);
+	if (cached !== undefined && cached.key === key) return cached.tokens;
+	const tokens = computeEstimateTokens(message);
+	tokenEstimateCache.set(message, { key, tokens });
+	return tokens;
+}
+
+interface TokenEstimateCacheEntry {
+	readonly key: string;
+	readonly tokens: number;
+}
+
+const tokenEstimateCache = new WeakMap<AgentMessage, TokenEstimateCacheEntry>();
+
+function computeEstimateTokens(message: AgentMessage): number {
 	let chars = 0;
 
 	switch (message.role) {
@@ -495,6 +567,22 @@ function isCutPointMessage(message: AgentMessage): boolean {
 			return false;
 	}
 	return false;
+}
+
+/**
+ * The messages of a cut-point walk that weigh in its keep budget. A failed turn is
+ * never sent (`dropFailedAssistantTurns` removes error/aborted assistants and the
+ * tool results only they declared), so it may not absorb the budget: a tiny budget
+ * walked back from the newest entry must reach the turn being answered instead of
+ * stopping on the rejected attempts that followed it. A truncated (`length`)
+ * response is real content and keeps its weight.
+ */
+function keepBudgetWeighted(messages: readonly AgentMessage[]): Set<AgentMessage> {
+	return new Set(dropFailedAssistantTurns(messages));
+}
+
+function keepBudgetTokens(messages: readonly AgentMessage[], weighted: ReadonlySet<AgentMessage>): number {
+	return messages.reduce((sum, message) => (weighted.has(message) ? sum + estimateCutPointTokens(message) : sum), 0);
 }
 
 function isTurnStartMessage(message: AgentMessage): boolean {
@@ -597,13 +685,13 @@ export function findCutPoint(
 	// Walk backwards from newest, accumulating estimated message sizes
 	let accumulatedTokens = 0;
 	let cutIndex = cutPoints[0]; // Default: keep from first message (not header)
+	const entryMessages = entries.map((entry, index) =>
+		index >= startIndex && index < endIndex ? contextMessagesForCompactionEntry(entry) : [],
+	);
+	const weighted = keepBudgetWeighted(entryMessages.flat());
 
 	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const entry = entries[i];
-		const messageTokens = contextMessagesForCompactionEntry(entry).reduce(
-			(sum, message) => sum + estimateTokens(message),
-			0,
-		);
+		const messageTokens = keepBudgetTokens(entryMessages[i] ?? [], weighted);
 		if (messageTokens === 0) continue;
 		accumulatedTokens += messageTokens;
 
@@ -784,6 +872,7 @@ export async function completeSummarization(
 	// opt into short retention for an exact provider-context prefix.
 	const isolatedOptions: SimpleStreamOptions = {
 		...options,
+		onPayload: withoutServerSearch(options.onPayload, options.cacheRetention),
 		cacheRetention: options.cacheRetention ?? "none",
 		affinitySessionId: options.affinitySessionId ?? options.sessionId,
 		sessionId: uuidv7(),
@@ -957,6 +1046,8 @@ export function cacheFriendlyContextFits(model: Model<any>, context: TranscriptC
 	);
 }
 
+const SUMMARY_PROMPT_WRAPPERS = "<conversation>\n\n</conversation>\n\n<previous-summary>\n\n</previous-summary>\n\n";
+
 /** Generate or update a conversation summary and return its provider usage. */
 export async function generateSummaryWithUsage(
 	currentMessages: AgentMessage[],
@@ -1007,39 +1098,72 @@ export async function generateSummaryWithUsage(
 		if (customInstructions) basePrompt = `${basePrompt}\n\nAdditional focus: ${customInstructions}`;
 	}
 
-	let promptText = "";
-	if (!sourceContext) {
-		const llmMessages = convertToLlm(transformedSource.messages);
-		const conversationText = serializeConversation(llmMessages);
-		promptText = `<conversation>\n${conversationText}\n</conversation>\n\n`;
-		if (transformedSource.previousSummary) {
-			promptText += `<previous-summary>\n${transformedSource.previousSummary}\n</previous-summary>\n\n`;
-		}
+	// The serialized history is bounded to the window with the builtin compaction's rule (senpi#4032): a history
+	// that is close to the window by construction (an overflow, a required pre-prompt compaction) must not make the
+	// summary request overflow the same window, or the compaction - and with it overflow recovery - never succeeds.
+	const boundsHistory = !sourceContext && model.contextWindow > 0;
+	const promptTokens = Math.ceil(
+		`${SUMMARIZATION_SYSTEM_PROMPT}${basePrompt}${transformedSource.previousSummary ?? ""}${SUMMARY_PROMPT_WRAPPERS}`
+			.length / 4,
+	);
+	// Measured on what is sent (serialization already truncates long tool results), so a fitting request is unchanged.
+	const serializedFits = (messages: AgentMessage[]): boolean =>
+		Math.ceil(serializeConversation(convertToLlm(messages)).length / 4) + promptTokens + maxTokens <=
+		model.contextWindow;
+	let summarizedMessages = transformedSource.messages;
+	if (boundsHistory && !serializedFits(summarizedMessages)) {
+		summarizedMessages = boundSummarizationInput(summarizedMessages, model.contextWindow, promptTokens);
 	}
-	promptText += basePrompt;
+	const overflowStartedAt = Date.now();
+	let overflowAttempts = 0;
+	let response: AssistantMessage;
+	while (true) {
+		let promptText = "";
+		if (!sourceContext) {
+			const llmMessages = convertToLlm(summarizedMessages);
+			const conversationText = serializeConversation(llmMessages);
+			// Bounding drops the oldest history from the summary for good: say so in the request, so the summary records
+			// the gap instead of silently losing it.
+			const omitted = transformedSource.messages.length - summarizedMessages.length;
+			const omittedNote = omitted > 0 ? `<omitted-history messages="${omitted}" />\n` : "";
+			promptText = `<conversation>\n${omittedNote}${conversationText}\n</conversation>\n\n`;
+			if (transformedSource.previousSummary) {
+				promptText += `<previous-summary>\n${transformedSource.previousSummary}\n</previous-summary>\n\n`;
+			}
+		}
+		promptText += basePrompt;
 
-	const completionOptions = createSummarizationOptions(
-		model,
-		maxTokens,
-		apiKey,
-		headers,
-		env,
-		signal,
-		thinkingLevel,
-		extraBody,
-		sessionId,
-		sourceContext ? cacheFriendly?.requestOptions : undefined,
-		sourceContext ? "short" : undefined,
-	);
-	const response = await completeSummarization(
-		model,
-		buildSummarizationContext(promptText, sourceContext),
-		completionOptions,
-		streamFn,
-		retry,
-		callbacks,
-		summarizationMaxDurationMs,
-	);
+		const completionOptions = createSummarizationOptions(
+			model,
+			maxTokens,
+			apiKey,
+			headers,
+			env,
+			signal,
+			thinkingLevel,
+			extraBody,
+			sessionId,
+			sourceContext ? cacheFriendly?.requestOptions : undefined,
+			sourceContext ? "short" : undefined,
+		);
+		response = await completeSummarization(
+			model,
+			buildSummarizationContext(promptText, sourceContext),
+			completionOptions,
+			streamFn,
+			retry,
+			callbacks,
+			summarizationMaxDurationMs,
+		);
+		if (!boundsHistory || !isContextOverflow(response, model.contextWindow)) break;
+		overflowAttempts += 1;
+		const elapsedMs = Date.now() - overflowStartedAt;
+		const shrunk = allowOverflowRetry(overflowAttempts, elapsedMs)
+			? shrinkSummarizationInputForOverflowRetry(summarizedMessages, model.contextWindow, promptTokens)
+			: undefined;
+		if (shrunk === undefined) throw new SummarizationOverflowExhaustedError(overflowAttempts, elapsedMs);
+		summarizedMessages = shrunk;
+	}
 
 	const failure = getSummarizationFailure(response, "Summarization");
 	if (failure) throw new Error(failure);
@@ -1121,8 +1245,9 @@ function findProjectedCutPoint(
 	let accumulatedTokens = 0;
 	let exceededBudget = false;
 	let cutIndex = cutPoints[0];
+	const weighted = keepBudgetWeighted(entries.slice(startIndex, endIndex).flatMap((entry) => entry.messages));
 	for (let i = endIndex - 1; i >= startIndex; i--) {
-		const messageTokens = entries[i].messages.reduce((sum, message) => sum + estimateTokens(message), 0);
+		const messageTokens = keepBudgetTokens(entries[i].messages, weighted);
 		if (messageTokens === 0) continue;
 		accumulatedTokens += messageTokens;
 		if (accumulatedTokens >= keepRecentTokens) {
@@ -1159,13 +1284,13 @@ function findProjectedCutPoint(
 		);
 	if (isRecoveryOmissionSuffix) cutIndex++;
 
+	const startsTurn = isProjectedTurnStart(entries[cutIndex]);
+	const turnStartIndex = startsTurn ? -1 : findProjectedTurnStartIndex(entries, cutIndex, startIndex);
 	while (cutIndex > startIndex) {
 		const previous = entries[cutIndex - 1];
 		if (previous.sourceEntry.type === "compaction" || previous.messages.length > 0) break;
 		cutIndex--;
 	}
-	const startsTurn = isProjectedTurnStart(entries[cutIndex]);
-	const turnStartIndex = startsTurn ? -1 : findProjectedTurnStartIndex(entries, cutIndex, startIndex);
 	return {
 		firstKeptEntryIndex: cutIndex,
 		turnStartIndex,
@@ -1204,7 +1329,7 @@ export function prepareCompaction(
 	let cutPoint = findProjectedCutPoint(projectedEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
 
 	if (forceProgress && cutPoint.firstKeptEntryIndex === boundaryStart) {
-		const nextCutPoint = findProjectedValidCutPoints(projectedEntries, boundaryStart + 1, boundaryEnd)[0];
+		const nextCutPoint = findProjectedValidCutPoints(projectedEntries, boundaryStart, boundaryEnd)[1];
 		if (nextCutPoint !== undefined) {
 			const turnStartIndex = findProjectedTurnStartIndex(projectedEntries, nextCutPoint, boundaryStart);
 			cutPoint = {

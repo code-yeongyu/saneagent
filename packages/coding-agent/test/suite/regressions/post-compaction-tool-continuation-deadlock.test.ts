@@ -76,8 +76,8 @@ function createOverflowResponse(harness: Harness, options: { timestamp?: number 
 	};
 }
 
-function getPersistedAssistantTexts(harness: Harness): string[] {
-	return harness.sessionManager.getEntries().flatMap((entry) => {
+async function getPersistedAssistantTexts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type !== "message" || entry.message.role !== "assistant") {
 			return [];
 		}
@@ -85,8 +85,8 @@ function getPersistedAssistantTexts(harness: Harness): string[] {
 	});
 }
 
-function getPersistedAssistantErrorMessages(harness: Harness): string[] {
-	return harness.sessionManager.getEntries().flatMap((entry) => {
+async function getPersistedAssistantErrorMessages(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type !== "message" || entry.message.role !== "assistant" || !entry.message.errorMessage) {
 			return [];
 		}
@@ -131,7 +131,9 @@ describe("post-compaction tool continuation regression", () => {
 		expect(harness.faux.state.callCount).toBe(4);
 		expect(toolRuns).toEqual(["after-compaction"]);
 		expect(getUserTexts(harness)).toEqual(["initial overflow prompt"]);
-		const compactionEntries = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		const compactionEntries = (await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "compaction",
+		);
 		expect(compactionEntries).toHaveLength(1);
 		expect(compactionEntries.map((entry) => entry.summary)).toEqual(["overflow recovery summary"]);
 		expect(
@@ -141,7 +143,7 @@ describe("post-compaction tool continuation regression", () => {
 				willRetry: event.willRetry,
 			})),
 		).toEqual([{ reason: "overflow", aborted: false, willRetry: true }]);
-		expect(getPersistedAssistantTexts(harness)).toContain("recovered after tool");
+		expect(await getPersistedAssistantTexts(harness)).toContain("recovered after tool");
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(settledBeforeRecovery + 1);
 	});
 
@@ -175,7 +177,7 @@ describe("post-compaction tool continuation regression", () => {
 		expect(toolRuns).toEqual(["automatic-follow-up"]);
 		expect(harness.faux.state.callCount).toBe(3);
 		expect(getUserTexts(harness)).toEqual(["initial prompt", "automatic continuation"]);
-		expect(getPersistedAssistantTexts(harness)).toContain("automatic continuation complete");
+		expect(await getPersistedAssistantTexts(harness)).toContain("automatic continuation complete");
 	});
 
 	it("settles and releases session work when a deferred queued continuation cannot start", async () => {
@@ -220,11 +222,11 @@ describe("post-compaction tool continuation regression", () => {
 		expect(await settleWithin(nextPrompt, 500)).toBe("settled");
 		expect(harness.faux.state.callCount).toBe(2);
 		expect(getUserTexts(harness)).toEqual(["initial prompt", "next prompt"]);
-		expect(getPersistedAssistantTexts(harness)).toContain("next prompt answer");
+		expect(await getPersistedAssistantTexts(harness)).toContain("next prompt answer");
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(settledBeforePrompt + 2);
 	});
 
-	it("caps a repeated overflow after one compact-and-retry attempt", async () => {
+	it("caps a repeated overflow after two compact-and-retry attempts, the second summary-only", async () => {
 		const toolRuns: string[] = [];
 		const harness = await createOverflowHarness(toolRuns);
 		harnesses.push(harness);
@@ -232,17 +234,23 @@ describe("post-compaction tool continuation regression", () => {
 			fauxAssistantMessage("seed response"),
 			createOverflowResponse(harness),
 			() => createOverflowResponse(harness, { timestamp: Date.now() + 60_000 }),
+			() => createOverflowResponse(harness, { timestamp: Date.now() + 120_000 }),
 		]);
 
 		await harness.session.prompt("seed prompt");
 		const settledBeforeRecovery = harness.eventsOfType("agent_settled").length;
-		const prompt = harness.session.prompt("overflow twice");
+		const prompt = harness.session.prompt("overflow three times");
 
 		expect(await settleWithin(prompt, 500)).toBe("settled");
 		expect(toolRuns).toEqual([]);
-		expect(harness.faux.state.callCount).toBe(3);
-		expect(harness.eventsOfType("compaction_start")).toHaveLength(1);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		// keepRecentTokens 1 means rung 1 already keeps only the overflowing turn, so rung 2
+		// has nothing older to summarize: it folds the turn itself into the summary and
+		// retries from the summary alone; a third rejection ends the turn.
+		expect(harness.faux.state.callCount).toBe(4);
+		expect(harness.eventsOfType("compaction_start")).toHaveLength(2);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			2,
+		);
 		expect(
 			harness.eventsOfType("compaction_end").map((event) => ({
 				accepted: event.accepted,
@@ -251,15 +259,16 @@ describe("post-compaction tool continuation regression", () => {
 			})),
 		).toEqual([
 			{ accepted: true, errorMessage: undefined, willRetry: true },
+			{ accepted: true, errorMessage: undefined, willRetry: true },
 			{
 				accepted: undefined,
 				errorMessage: expect.stringMatching(
-					/^Context overflow recovery failed after one compact-and-retry attempt/,
+					/^Context overflow recovery failed after two compact-and-retry attempts/,
 				),
 				willRetry: false,
 			},
 		]);
-		expect(getPersistedAssistantErrorMessages(harness)).toHaveLength(2);
+		expect(await getPersistedAssistantErrorMessages(harness)).toHaveLength(3);
 		expect(harness.eventsOfType("agent_settled")).toHaveLength(settledBeforeRecovery + 1);
 	});
 });

@@ -1,54 +1,51 @@
 import { join } from "node:path";
-import { type ExtensionContext, readProcessFootprint } from "@code-yeongyu/senpi";
+import type { ExtensionContext } from "@code-yeongyu/senpi";
+import {
+	attestSessionSpawn,
+	decideKillGuardRequest,
+	KILL_GUARD_MODULE_URL,
+	killGuardProtectedPids,
+	readProcessFootprint,
+} from "@code-yeongyu/senpi";
 import { type BridgeServerHandle, startBridgeServer } from "../bridge/http-server.ts";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
-import { isReservedToolName, runReservedTool } from "../bridges/reserved-dispatch.ts";
-import type { EvalSchemaToolInfo } from "../bridges/schema-bridge.ts";
 import type { CompletionRequest, CompletionResult } from "../completion/handler.ts";
+import { resolveJsCells, resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
 import { resolveKernelMemoryThresholds } from "../config/memory-settings.ts";
-import { type CodemodeSettings, defaultCodemodeSettings } from "../config/settings.ts";
 import { collectOrphanedChildren } from "../host-sdk.ts";
-import type { InterpreterAvailability } from "../interpreters/detect.ts";
-import { JuliaKernel } from "../kernels/jl/kernel.ts";
 import { JavaScriptKernel } from "../kernels/js/context-manager.ts";
-import { PythonKernel } from "../kernels/py/kernel.ts";
-import { RubyKernel } from "../kernels/rb/kernel.ts";
+import type { KernelToolsCapability, KernelToolsDescribeResult } from "../kernels/js/kernel-tools-types.ts";
 import type { SessionEnvironment } from "../kernels/session-env.ts";
-import { marshalToolResult } from "../tool/image.ts";
-import type { EvalKernel, EvalKernelManager, EvalLanguage, ExecuteTool } from "../tool/types.ts";
+import type { KernelLifecycle } from "../kernels/shared/kernel-death.ts";
+import type { CellToolUpdateSink } from "../tool/nested-tool-output.ts";
+import type { EvalKernel, EvalLanguage } from "../tool/types.ts";
+import { type BridgeDispatchContext, dispatchBridgeCompletion } from "./bridge-dispatch.ts";
+import { type BridgeToolCallRequest, routeBridgeToolCall } from "./bridge-tool-call.ts";
+import { CellKernelTools } from "./cell-kernel-tools.ts";
+import { CellToolUpdates } from "./cell-tool-updates.ts";
+import { parkWhenIdle } from "./idle-parking-kernel.ts";
+import { KernelGlobalsLedger } from "./kernel-globals-ledger.ts";
+import {
+	javaScriptKernelMemory,
+	SessionKernelRegistrations,
+	type StartedKernel,
+	startSubprocessKernel,
+} from "./kernel-registration.ts";
+import type { RegisteredKernelSource } from "./kernel-registry.ts";
+import { ReplaceableKernel } from "./kernel-replacement.ts";
+import { assertSessionCwdAvailable, assertSessionCwdAvailableSync } from "./session-cwd.ts";
+import type {
+	BridgeEndpoint,
+	CodemodeSessionManager,
+	CreateCodemodeSessionManagerOptions,
+} from "./session-manager-contract.ts";
 
-export interface CodemodeSessionManager extends EvalKernelManager {
-	dispose(): Promise<void>;
-	complete(request: CompletionRequest, ctx: ExtensionContext): Promise<CompletionResult>;
-	setContext?(ctx: ExtensionContext): void;
-	bridgeEndpoint?(): BridgeEndpoint;
-}
-
-export interface BridgeEndpoint {
-	readonly port: number;
-	readonly token: string;
-}
-
-export interface EvalExecutionTracker {
-	assertEvalExecutionAllowed(): void;
-	trackEvalExecution<Result>(execution: Promise<Result>, controller: AbortController): Promise<Result>;
-}
-
-export interface CreateCodemodeSessionManagerOptions {
-	readonly sessionId: string;
-	readonly cwd: string;
-	readonly settings: CodemodeSettings;
-	readonly availability: InterpreterAvailability;
-	/** Session-scoped roots exposed to kernel helpers such as local://. */
-	readonly localRoots?: Readonly<Record<string, string>>;
-	/** Session-adjacent directory used for persisted eval artifacts. */
-	readonly artifactsDir?: string;
-	/** Per-session PI_* values exposed to every kernel and the children it spawns. */
-	readonly sessionEnv?: SessionEnvironment;
-	readonly executeTool: ExecuteTool;
-	readonly listTools?: () => readonly EvalSchemaToolInfo[];
-	readonly complete: (request: CompletionRequest, ctx: ExtensionContext) => Promise<CompletionResult>;
-}
+export type {
+	BridgeEndpoint,
+	CodemodeSessionManager,
+	CreateCodemodeSessionManagerOptions,
+	EvalExecutionTracker,
+} from "./session-manager-contract.ts";
 
 export async function createCodemodeSessionManager(
 	options: CreateCodemodeSessionManagerOptions,
@@ -78,48 +75,61 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	readonly #options: CreateCodemodeSessionManagerOptions;
 	#bridge: BridgeServerHandle | undefined;
 	#kernels = new Map<EvalLanguage, EvalKernel>();
+	readonly #registrations: SessionKernelRegistrations;
 	#kernelCreations = new Map<EvalLanguage, Promise<EvalKernel>>();
 	#onMessageRefs = new Map<EvalLanguage, (message: KernelToHostMessage) => void>();
+	/** One per language for the manager's life, so an idle-park restart never re-announces an earlier generation. */
+	readonly #ledgers = new Map<EvalLanguage, Promise<KernelGlobalsLedger>>();
+	readonly #cellKernelTools = new CellKernelTools();
+	readonly #cellToolUpdates = new CellToolUpdates();
 	#context: ExtensionContext | undefined;
 	#generation = 0;
 	#disposePromise: Promise<void> | undefined;
 
 	constructor(options: CreateCodemodeSessionManagerOptions) {
 		this.#options = options;
+		this.#registrations = new SessionKernelRegistrations(options.ownerSessionId ?? options.sessionId);
 	}
 
 	async start(): Promise<void> {
+		const manager = this;
+		const dispatch: BridgeDispatchContext = {
+			get context() {
+				return manager.#context;
+			},
+			contextFor: (signal) => this.#contextFor(signal),
+			requireContext: () => this.#requireContext(),
+		};
 		this.#bridge = await startBridgeServer({
 			onCall: async (request) => await this.#call(request),
 			onEmit: async () => undefined,
-			onCompletion: async (request) =>
-				this.#options.complete({ prompt: request.prompt, opts: request.opts }, this.#contextFor(request.signal)),
+			onCompletion: async (request) => await dispatchBridgeCompletion(this.#options, request, dispatch),
+			...(this.#options.killGuard === true
+				? {
+						onKillGuardCheck: (request: unknown) =>
+							decideKillGuardRequest(request, { agentPid: process.pid, agentPpid: process.ppid }),
+					}
+				: {}),
 		});
 	}
 
-	// Subprocess kernels (py/rb/jl) reach the host only through this route, so every reply
-	// must match the in-process JS path in tool/cell-handler.ts: reserved helper names dispatch
-	// through runReservedTool (forwarding them made agent() fail with "Unknown tool __agent__"),
-	// and ordinary tool results are marshalled to { text, images, details, hasError } — the raw
-	// { content } shape left python cells unable to reach tool.read image blocks.
-	async #call(request: { toolName: string; args: unknown; callId: string; signal: AbortSignal }): Promise<unknown> {
-		if (!isReservedToolName(request.toolName)) {
-			return marshalToolResult(
-				await this.#options.executeTool(request.toolName, request.args, { signal: request.signal }),
-			);
-		}
-		const taskTools = this.#options.settings.taskTools ?? defaultCodemodeSettings.taskTools;
-		return await runReservedTool(request.toolName, {
-			callId: request.callId,
-			args: request.args,
-			executeTool: this.#options.executeTool,
-			taskToolName: taskTools.task,
-			taskOutputToolName: taskTools.output,
-			listTools: this.#options.listTools,
-			signal: request.signal,
-			emitStatus: () => {},
-			marshalToolResult,
-		});
+	async #call(request: BridgeToolCallRequest): Promise<unknown> {
+		return await this.#cellKernelTools.run(request.cellToken, () =>
+			routeBridgeToolCall(
+				this.#options,
+				request,
+				this.#context?.evalHandleHost,
+				this.#cellToolUpdates.sinkFor(request.cellToken),
+			),
+		);
+	}
+
+	bindCellKernelTools(token: string, capability: KernelToolsCapability): () => void {
+		return this.#cellKernelTools.bind(token, capability);
+	}
+
+	bindCellToolUpdates(token: string, sink: CellToolUpdateSink): () => void {
+		return this.#cellToolUpdates.bind(token, sink);
 	}
 
 	async getKernel(language: EvalLanguage, onMessage: (message: KernelToHostMessage) => void): Promise<EvalKernel> {
@@ -130,7 +140,10 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		// to the current cell, not the one that first created the kernel.
 		this.#onMessageRefs.set(language, onMessage);
 		const existing = this.#kernels.get(language);
-		if (existing) return existing;
+		if (existing) {
+			assertSessionCwdAvailableSync(this.#options.cwd);
+			return existing;
+		}
 		const pending = this.#kernelCreations.get(language);
 		if (pending) return await pending;
 		// A bound method, never a closure in this frame: the dispatcher outlives every
@@ -183,6 +196,7 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		const kernels = [...this.#kernels.values()];
 		const bridge = this.#bridge;
 		this.#kernels.clear();
+		this.#registrations.clear();
 		this.#onMessageRefs.clear();
 		this.#bridge = undefined;
 		this.#context = undefined;
@@ -204,16 +218,68 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		onMessage: (message: KernelToHostMessage) => void,
 		generation: number,
 	): Promise<EvalKernel> {
-		const kernel = await this.#createKernel(language, onMessage);
+		await assertSessionCwdAvailable(this.#options.cwd);
+		const started = await this.#startLanguageKernel(language, onMessage);
+		const resolvedKernel = parkWhenIdle(
+			language,
+			this.#options.settings.memory?.idleParkMinutes,
+			started.kernel,
+			async () => {
+				const restarted = await this.#startLanguageKernel(language, onMessage);
+				if (generation !== this.#generation) {
+					await restarted.kernel.close();
+					throw new CodemodeSessionDisposedError();
+				}
+				this.#registrations.register(language, restarted.memory);
+				return restarted.kernel;
+			},
+			() => this.#registrations.unregister(language),
+		);
 		if (generation !== this.#generation) {
-			await kernel.close();
+			await resolvedKernel.close();
 			throw new CodemodeSessionDisposedError();
 		}
-		this.#kernels.set(language, kernel);
-		return kernel;
+		this.#kernels.set(language, resolvedKernel);
+		this.#registrations.register(language, started.memory);
+		// The directory can vanish while the interpreter starts; every caller sharing this creation
+		// must see that, not only the next one. The kernel stays stored and dispose still closes it.
+		await assertSessionCwdAvailable(this.#options.cwd);
+		// A dispose that started during the check above already owns this stored kernel.
+		if (generation !== this.#generation) throw new CodemodeSessionDisposedError();
+		return resolvedKernel;
 	}
 
-	async #createKernel(language: EvalLanguage, onMessage: (message: KernelToHostMessage) => void): Promise<EvalKernel> {
+	// py/rb/jl instances can die; the session holds one replaceable kernel per language so every
+	// cell that kept a reference to it survives the death (JS heals its own worker).
+	async #startLanguageKernel(
+		language: EvalLanguage,
+		onMessage: (message: KernelToHostMessage) => void,
+	): Promise<{ readonly kernel: EvalKernel; readonly memory: RegisteredKernelSource | undefined }> {
+		if (language === "js") return await this.#createKernel(language, onMessage);
+		let memory: RegisteredKernelSource | undefined;
+		let ledger = this.#ledgers.get(language);
+		if (ledger === undefined) {
+			ledger = KernelGlobalsLedger.open(this.#options.artifactsDir, language);
+			this.#ledgers.set(language, ledger);
+		}
+		const options = { ledger: await ledger };
+		const kernel = await ReplaceableKernel.create(
+			language,
+			async (lifecycle) => {
+				const created = await this.#createKernel(language, onMessage, lifecycle);
+				memory ??= created.memory;
+				return created.kernel;
+			},
+			options,
+		);
+		return { kernel, memory };
+	}
+
+	async #createKernel(
+		language: EvalLanguage,
+		onMessage: (message: KernelToHostMessage) => void,
+		lifecycle: KernelLifecycle = {},
+	): Promise<StartedKernel> {
 		const bridge = this.#bridge;
 		if (!bridge) throw new Error("codemode bridge server is not running");
 		const configuredPoolWidth = this.#options.settings.parallelPoolWidth;
@@ -224,20 +290,42 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		const localRoots =
 			this.#options.localRoots ??
 			(this.#options.artifactsDir ? { local: join(this.#options.artifactsDir, "local") } : undefined);
+		// senpi#6972: the kernels attest their processes to the session id the host gave them, never one a cell sets.
+		const attestedSessionId = this.#options.sessionEnv?.PI_SESSION_ID;
+		const attestation =
+			attestedSessionId === undefined
+				? {}
+				: { attestSpawn: (pid: number) => attestSessionSpawn(attestedSessionId, pid) };
 		if (language === "js") {
-			return new JavaScriptKernel({
+			const memoryThresholds = resolveKernelMemoryThresholds(this.#options.settings.memory);
+			const processIsolation = resolveJsIsolation(this.#options.settings) === "process";
+			const jsCells = resolveJsCells(this.#options.settings);
+			const kernel = new JavaScriptKernel({
 				sessionId: this.#options.sessionId,
 				cwd: this.#options.cwd,
 				parallelPoolWidth,
 				onMessage,
 				hostToolNames: () => this.#options.listTools?.().map((tool) => tool.name) ?? [],
 				foreignLanguageNames: () => this.#foreignKernelToolNames(),
-				memory: resolveKernelMemoryThresholds(this.#options.settings.memory),
+				memory: memoryThresholds,
 				collectOrphanedChildren,
+				...attestation,
+				...(processIsolation ? { isolation: "process" as const } : {}),
+				...(processIsolation && memoryThresholds !== undefined
+					? { processMemory: { thresholds: memoryThresholds, readFootprint: readProcessFootprint } }
+					: {}),
+				...(resolveKernelToolsEnabled(this.#options.settings) ? {} : { kernelToolsEnabled: false }),
+				...(jsCells.typescript ? { typescriptCells: true } : {}),
+				...(jsCells.scope ? { scopeHelper: true } : {}),
 				...(this.#options.sessionEnv ? { sessionEnv: this.#options.sessionEnv } : {}),
+				...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
+				...(this.#options.killGuard === true
+					? { killGuard: { moduleUrl: KILL_GUARD_MODULE_URL, agentPid: process.pid } }
+					: {}),
 				...(localRoots ? { localRoots: { ...localRoots } } : {}),
 				...(this.#options.artifactsDir ? { artifactsDir: this.#options.artifactsDir } : {}),
 			});
+			return { kernel, memory: javaScriptKernelMemory(kernel) };
 		}
 		const detected = this.#options.availability[language].detected;
 		if (!detected.ok) throw new Error(`No ${language} interpreter is available`);
@@ -248,19 +336,36 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			...(localRoots ? { localRoots: { ...localRoots } } : {}),
 			...(this.#options.artifactsDir ? { artifactsDir: this.#options.artifactsDir } : {}),
 		};
+		// The Python prelude reads this when a cell defines an @tool; only a disabled setting adds it.
+		const sessionEnv: SessionEnvironment | undefined = resolveKernelToolsEnabled(this.#options.settings)
+			? this.#options.sessionEnv
+			: { ...this.#options.sessionEnv, SENPI_CODEMODE_KERNEL_TOOLS: "0" };
 		const shared = {
 			sessionId: this.#options.sessionId,
 			cwd: this.#options.cwd,
-			...(this.#options.sessionEnv ? { sessionEnv: this.#options.sessionEnv } : {}),
+			...(sessionEnv ? { sessionEnv } : {}),
+			...attestation,
+			...(this.#options.inheritedEnv ? { inheritedEnv: this.#options.inheritedEnv } : {}),
+			...(this.#options.killGuard === true ? { killGuard: { protectedPids: killGuardProtectedPids() } } : {}),
 			connection,
 			onMessage,
+			...lifecycle,
 		};
 		const memory = resolveKernelMemoryThresholds(this.#options.settings.memory);
-		if (language === "py") return await PythonKernel.start({ ...shared, interpreterPath: detected.path, memory });
-		// rb/jl runners report no memory: the host reads the interpreter footprint for the ceiling only.
-		const hostMeasured = { thresholds: memory, readFootprint: readProcessFootprint };
-		if (language === "rb") return RubyKernel.start({ ...shared, command: detected.path, memory: hostMeasured });
-		return JuliaKernel.start({ ...shared, command: detected.path, memory: hostMeasured });
+		return await startSubprocessKernel({
+			language,
+			interpreterPath: detected.path,
+			memory,
+			shared,
+			peerKernelToolsDescribe: (names) => this.#javaScriptKernelToolsDescribe(names),
+		});
+	}
+
+	/** Only an already running JavaScript kernel can define a colliding name; none is started for this. */
+	#javaScriptKernelToolsDescribe(names: readonly string[]): Promise<KernelToolsDescribeResult> | undefined {
+		const js = this.#kernels.get("js");
+		if (!js || typeof js.describeKernelTools !== "function") return undefined;
+		return js.describeKernelTools(names);
 	}
 
 	#foreignKernelToolNames(): string[] {
@@ -272,9 +377,14 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		return names;
 	}
 
-	#contextFor(signal: AbortSignal): ExtensionContext {
+	#requireContext(): ExtensionContext {
 		const ctx = this.#context;
 		if (!ctx) throw new CodemodeContextUnavailableError();
+		return ctx;
+	}
+
+	#contextFor(signal: AbortSignal): ExtensionContext {
+		const ctx = this.#requireContext();
 		return { ...ctx, signal: ctx.signal ? AbortSignal.any([ctx.signal, signal]) : signal };
 	}
 }

@@ -1,8 +1,8 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import { type Static, Type } from "typebox";
 
-export const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
-export const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
+const DEFAULT_MONITOR_TIMEOUT_MS = 300_000;
+const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
 
 /**
  * One flat object schema, no top-level union: several provider payload paths
@@ -13,8 +13,30 @@ export const MAX_MONITOR_TIMEOUT_MS = 3_600_000;
 export const monitorSchema = Type.Object({
 	action: Type.Optional(
 		StringEnum(["create", "rearm"] as const, {
-			description: "Defaults to create. rearm resumes a monitor paused by the wake budget.",
+			description: "Defaults to create. rearm resumes a monitor paused by the wake budget or the runaway guard.",
 		}),
+	),
+	type: Type.Optional(
+		StringEnum(["command", "path", "rpc"] as const, {
+			description:
+				"Create: which source to watch; inferred when omitted (command -> command, path -> path, target -> rpc).",
+		}),
+	),
+	target: Type.Optional(
+		Type.String({
+			minLength: 1,
+			description:
+				'Create, rpc branch: "children" (sessions this one spawned, including ones spawned later), "all" (every session on every host and terminal of this user) or one session id, path or st_ task id; a session on another device is <device>/<session> (e.g. "laptop/abc123").',
+		}),
+	),
+	events: Type.Optional(
+		Type.Union([Type.Literal("all"), Type.Array(Type.String({ minLength: 1 }))], {
+			description:
+				'Rpc branch: record kinds to report, any RPC record type; default ["session_status"] (children: plus "effect_status"); "all" reports every kind, streaming collapsed to one line per 2 s.',
+		}),
+	),
+	exclude: Type.Optional(
+		Type.Array(Type.String({ minLength: 1 }), { description: 'Rpc branch with events "all": record kinds to drop.' }),
 	),
 	description: Type.Optional(
 		Type.String({
@@ -42,7 +64,9 @@ export const monitorSchema = Type.Object({
 		}),
 	),
 	filter: Type.Optional(
-		Type.String({ description: "Only PTY output lines matching this regex become monitor events." }),
+		Type.String({
+			description: "Only lines matching this regex become monitor events (command output lines, rpc event lines).",
+		}),
 	),
 	timeout_ms: Type.Optional(
 		Type.Number({
@@ -59,6 +83,20 @@ export const monitorSchema = Type.Object({
 	),
 	bash_id: Type.Optional(
 		Type.String({ description: "Rearm: paused monitor id (mon_ or bash_id) to resume; omit for all paused." }),
+	),
+	wakes_per_hour: Type.Optional(
+		Type.Integer({
+			minimum: 1,
+			maximum: 3600,
+			description:
+				"Persistent command branch only: average wakes an hour for this watch (default: terminal.monitorWakesPerHour, 12). Lines matched between wakes are batched into the next one, never dropped; raise it for a chat bridge that needs quicker replies.",
+		}),
+	),
+	human_input: Type.Optional(
+		Type.Boolean({
+			description:
+				"Command branch only: set true when each output line is a message a person wrote (a chat or inbox bridge). Its deliveries then count as new user input, so a running goal keeps going; leave unset for machine status.",
+		}),
 	),
 });
 export type MonitorInput = Static<typeof monitorSchema>;

@@ -1,3 +1,5 @@
+import { mayHoldActivationMarker } from "./marker-candidates.ts";
+
 export const TOOL_SEARCH_ACTIVATION_MARKER_V2 = "[tool_search:activated:v2]";
 export const LEGACY_TOOL_SEARCH_ACTIVATION_MARKER = "[tool_search:activated]";
 
@@ -26,7 +28,7 @@ export type RegistrationIdentityInput =
  * supply this value: it binds an activation marker to the canonical owner and
  * tool name selected by the current registry generation.
  */
-export function deriveRegistrationId(input: RegistrationIdentityInput): string {
+function deriveRegistrationId(input: RegistrationIdentityInput): string {
 	if (input.source === "mcp") return `mcp\0${input.server}\0${input.name}`;
 	return `${input.sourceInfo.resolvedPath ?? input.sourceInfo.path}\0${input.name}`;
 }
@@ -51,6 +53,7 @@ export function emitActivationMarker(activations: readonly ToolActivationIdentit
 export function parseActivationMarkers(messages: readonly unknown[]): ParsedActivationMarker[] {
 	const markers: ParsedActivationMarker[] = [];
 	for (const message of messages) {
+		if (!mayHoldActivationMarker(message)) continue;
 		let blob: string;
 		try {
 			blob = JSON.stringify(message) ?? "";
@@ -74,18 +77,18 @@ export function parseActivationMarkers(messages: readonly unknown[]): ParsedActi
 }
 
 /**
- * Restore valid activation history against the current winning registry docs.
+ * Restore parsed activation markers against the current winning registry docs.
  *
  * This pure scan is intended to run ONCE per registry generation. The owning
  * service is responsible for generation-level memoization; callers must not
  * continuously reapply history after each active-tool update.
  */
-export function rehydrate(
-	messages: readonly unknown[],
+export function restoreActivationMarkers(
+	markers: Iterable<ParsedActivationMarker>,
 	currentDocsByName: ReadonlyMap<string, RehydratableToolSearchDocument>,
 ): string[] {
 	const restored = new Set<string>();
-	for (const marker of parseActivationMarkers(messages)) {
+	for (const marker of markers) {
 		if (marker.version === 2) {
 			for (const activation of marker.activations) {
 				const current = currentDocsByName.get(activation.name);

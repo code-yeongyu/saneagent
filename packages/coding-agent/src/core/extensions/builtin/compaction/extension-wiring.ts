@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ContextUsage, ExtensionContext, MessageEndEvent, SessionBeforeCompactEvent } from "../../types.ts";
+import type {
+	ContextUsage,
+	ExtensionContext,
+	MessageEndEvent,
+	SessionBeforeCompactEvent,
+	UpdateCompactionOptions,
+} from "../../types.ts";
 import * as checkpointState from "./checkpoint-state.ts";
+import { formatRemoteCompactionTimeoutNotice, type RemoteCompactionTimeout } from "./openai-remote-timeout.ts";
 import { resolveEffectiveReserveTokens } from "./policy.ts";
 import type { SpeculativeCompactionResult, SpeculativeCompactionSnapshot } from "./speculative.ts";
 
@@ -56,8 +63,8 @@ export function requiresDeterministicCompactionFallback(
 	return usage.tokens >= usage.contextWindow - reserveTokens;
 }
 
-export function recentCheckpoint(ctx: ExtensionContext): checkpointState.AgentCheckpoint | null {
-	const checkpoint = checkpointState.getLatestCheckpoint(ctx);
+export async function recentCheckpoint(ctx: ExtensionContext): Promise<checkpointState.AgentCheckpoint | null> {
+	const checkpoint = await checkpointState.getLatestCheckpoint(ctx);
 	if (!checkpoint?.timestamp) return null;
 	return Date.now() - checkpoint.timestamp <= 60_000 ? checkpoint : null;
 }
@@ -88,6 +95,23 @@ export function endCompactionFeedback(
 	}
 }
 
+/**
+ * A remote attempt that ran out of its budget is never silent (senpi#2434): the TUI gets a warning
+ * and the compaction status event (what RPC clients such as the desktop render) carries the same
+ * text, naming the wait, the context size, and the step that runs next.
+ */
+export function reportRemoteCompactionTimeout(
+	ctx: ExtensionContext,
+	reason: UpdateCompactionOptions["reason"],
+	signal: AbortSignal | undefined,
+	event: { action: string; timeout?: RemoteCompactionTimeout },
+): void {
+	if (!event.timeout) return;
+	const notice = formatRemoteCompactionTimeoutNotice(event.timeout);
+	ctx.ui.notify(notice, "warning");
+	ctx.updateCompaction?.({ reason, signal, text: notice });
+}
+
 export function linkAbortSignal(source: AbortSignal | undefined, target: AbortController): () => void {
 	if (!source) return () => {};
 	if (source.aborted) {
@@ -99,19 +123,19 @@ export function linkAbortSignal(source: AbortSignal | undefined, target: AbortCo
 	return () => source.removeEventListener("abort", abort);
 }
 
-export function createBlockingRemoteCompactionEvent(
+export async function createBlockingRemoteCompactionEvent(
 	ctx: ExtensionContext,
 	snapshot: SpeculativeCompactionSnapshot,
 	customInstructions: string,
 	signal: AbortSignal,
-): SessionBeforeCompactEvent {
+): Promise<SessionBeforeCompactEvent> {
 	return {
 		type: "session_before_compact",
 		reason: "extension",
 		willRetry: false,
 		requestId: randomUUID(),
 		preparation: snapshot.preparation,
-		branchEntries: ctx.sessionManager.getBranch(),
+		branchEntries: await ctx.sessionManager.getBranch(),
 		customInstructions,
 		signal,
 	};

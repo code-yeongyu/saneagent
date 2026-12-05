@@ -11,6 +11,7 @@
  * session JWT.
  */
 
+import { OAuthTokenEndpointError } from "../../utils/oauth-refresh-error.ts";
 import type { OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
 import { generatePKCE } from "./pkce.ts";
 
@@ -116,7 +117,7 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
-export function buildCursorLoginUrl(challenge: string, uuid: string): string {
+function buildCursorLoginUrl(challenge: string, uuid: string): string {
 	const url = new URL(CURSOR_LOGIN_URL);
 	url.searchParams.set("challenge", challenge);
 	url.searchParams.set("uuid", uuid);
@@ -229,13 +230,16 @@ async function refreshCursorCredential(credential: OAuthCredential, signal: Abor
 			signal,
 		});
 	} catch (error) {
-		if (signal.aborted) throw new Error("Cursor token refresh cancelled");
+		if (signal.aborted) throw new Error("Cursor token refresh cancelled", { cause: signal.reason });
 		throw error;
 	}
 
 	const body = await readJsonBody(response);
 	if (!response.ok) {
-		throw new Error(`Cursor token refresh failed (${describeFailure(response.status, body)})`);
+		throw new OAuthTokenEndpointError(
+			`Cursor token refresh failed (${describeFailure(response.status, body)})`,
+			response.status,
+		);
 	}
 
 	const access = requiredString(body ?? {}, "accessToken");

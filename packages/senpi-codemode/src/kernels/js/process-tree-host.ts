@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { killWindowsTree, listWindowsRows } from "./windows-tree-kill-host.ts";
 
 // Host-side twin of worker-runtime's `process-tree.js`. The worker file must stay plain
 // JavaScript (a Node worker thread spawned from a `.js` entry has no TypeScript loader), and
@@ -22,7 +23,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 	return typeof value === "object" && value !== null;
 }
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, 0);
@@ -32,7 +33,7 @@ export function isProcessAlive(pid: number): boolean {
 	}
 }
 
-export function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
+function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, signal);
@@ -51,7 +52,7 @@ function ps(args: readonly string[]): Promise<string> {
 	});
 }
 
-export async function readProcessTable(): Promise<Map<number, number[]>> {
+async function readProcessTable(): Promise<Map<number, number[]>> {
 	const children = new Map<number, number[]>();
 	if (process.platform === "win32") return children;
 	const stdout = await ps(["-axo", "pid=,ppid="]);
@@ -67,7 +68,7 @@ export async function readProcessTable(): Promise<Map<number, number[]>> {
 	return children;
 }
 
-export function collectDescendants(table: ReadonlyMap<number, readonly number[]>, roots: readonly number[]): number[] {
+function collectDescendants(table: ReadonlyMap<number, readonly number[]>, roots: readonly number[]): number[] {
 	const seen = new Set<number>(roots);
 	const queue = [...roots];
 	const descendants: number[] = [];
@@ -84,7 +85,7 @@ export function collectDescendants(table: ReadonlyMap<number, readonly number[]>
 	return descendants;
 }
 
-export function ownedRoots(
+function ownedRoots(
 	table: ReadonlyMap<number, readonly number[]>,
 	parentPid: number,
 	roots: readonly number[],
@@ -100,7 +101,7 @@ function sleep(ms: number): Promise<void> {
 /**
  * Retire whole process trees: snapshot the descendants first (a parent that dies before the
  * snapshot would reparent them to init), SIGTERM everything, wait `graceMs` for the pids to
- * disappear, then SIGKILL whatever is left. On Windows `taskkill /T /F` does the walk and the kill.
+ * disappear, then SIGKILL whatever is left. On Windows the checked tree is killed by pid (`windows-tree-kill.js`).
  */
 export async function terminateProcessTrees(
 	roots: readonly number[],
@@ -109,7 +110,8 @@ export async function terminateProcessTrees(
 	const liveRoots = roots.filter(isProcessAlive);
 	if (liveRoots.length === 0) return;
 	if (process.platform === "win32") {
-		for (const pid of liveRoots) await taskkillTree(pid);
+		const listing = listWindowsRows();
+		for (const pid of liveRoots) await killWindowsTree(pid, listing);
 		return;
 	}
 	const table = await readProcessTable();
@@ -149,10 +151,4 @@ async function withoutZombies(pids: number[]): Promise<number[]> {
 		if (typeof stat === "string" && stat.startsWith("Z")) zombies.add(Number(pidText));
 	}
 	return pids.filter((pid) => !zombies.has(pid));
-}
-
-function taskkillTree(pid: number): Promise<void> {
-	return new Promise((resolve) => {
-		execFile("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true }, () => resolve());
-	});
 }

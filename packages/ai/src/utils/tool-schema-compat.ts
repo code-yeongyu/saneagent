@@ -4,6 +4,11 @@
  * subset that rejects a sibling `type` keyword on schemas that also declare
  * `anyOf` / `oneOf` / `allOf`. This helper removes that redundancy while
  * preserving the schema's semantics.
+ *
+ * This is provider wire adaptation, not an MCP schema conversion or argument
+ * validator. MCP supplies its full schema (boolean roots use the equivalent
+ * allOf container); the original schema and model arguments are never rewritten.
+ * Root-union conversion below is explicitly lossy for object-only providers.
  */
 
 export type ToolSchemaFlavor = "moonshot-mfjs";
@@ -157,14 +162,49 @@ function mergeRootObjectUnion(
 		]),
 	];
 
+	// A union's merged root drops each branch's own required names; keep them visible to the model (#5138).
+	const hints =
+		selected === "allOf"
+			? []
+			: objectBranches.flatMap((branch, index) => {
+					const own = [...(branchRequiredSets[index] ?? [])].filter((name) => !required.includes(name));
+					return own.length === 0 ? [] : [`REQUIRED for ${describeBranch(branch, index)}: ${own.join(", ")}.`];
+				});
+	const description =
+		hints.length === 0
+			? undefined
+			: [typeof schema.description === "string" ? schema.description : "", ...hints].filter(Boolean).join(" ");
+
 	const rest = { ...schema };
 	for (const key of combiner ? [combiner] : ["anyOf", "oneOf"]) delete rest[key];
 	return {
 		...rest,
+		...(description === undefined ? {} : { description }),
 		type: "object",
 		properties,
 		...(required.length > 0 ? { required } : {}),
 	};
+}
+
+/** Names a union branch by its first literal-valued property (`action=run`), else by position. */
+function describeBranch(branch: Record<string, unknown>, index: number): string {
+	if (isJsonObject(branch.properties)) {
+		for (const [name, propertySchema] of Object.entries(branch.properties)) {
+			const values = literalValues(propertySchema);
+			if (values.length > 0) return `${name}=${values.join("|")}`;
+		}
+	}
+	return `option ${index + 1}`;
+}
+
+function literalValues(schema: unknown): string[] {
+	if (!isJsonObject(schema)) return [];
+	if (Object.hasOwn(schema, "const")) return [String(schema.const)];
+	if (Array.isArray(schema.enum)) return schema.enum.map(String);
+	const branches = schema.anyOf;
+	if (!Array.isArray(branches)) return [];
+	const values = branches.map((branch) => literalValues(branch));
+	return values.every((value) => value.length === 1) ? values.flat() : [];
 }
 
 function normalizeNode(node: unknown, isRoot = false): unknown {
@@ -225,19 +265,22 @@ export function normalizeToolParametersForOpenAICompat(schema: Record<string, un
 /**
  * Guarantee the wire shape every OpenAI-compatible backend requires for tool
  * parameters: a root object schema. A root union of object shapes is merged into
- * one object schema; a root that merely lost its `type` gets it restored.
+ * one object schema and a root that already declares a `type` is returned as-is.
+ * Every other root without a `type` gets `type: "object"`: a `$ref` root, a root
+ * `allOf`, and an `anyOf`/`oneOf` union that cannot merge because a branch is not
+ * an object shape. Any combiner is kept beside the added type.
  *
- * A root whose branches are not object shapes is left alone: forcing
- * `type: "object"` onto a scalar union would assert something the schema
- * contradicts, which is worse than the missing keyword. Tool parameters are
- * objects in practice, so this only guards against corrupting an exotic schema.
+ * DeepSeek and gateways forwarding to it reject a typeless root outright
+ * (`schema must be a JSON Schema of 'type: "object"', got 'type: null'`, #3245).
+ * The cost: for a union with no object branch the wire schema becomes stricter
+ * than the source (`type: "object"` beside `anyOf: [string, number]` is
+ * unsatisfiable). That is accepted because tool arguments are always JSON objects
+ * and are validated locally against the original, unnormalized schema.
  */
 function ensureRootObjectSchema(schema: Record<string, unknown>): Record<string, unknown> {
 	const merged = mergeRootObjectUnion(schema);
 	if (merged) return merged;
 	if (schema.type !== undefined) return schema;
-	const hasCombiner = COMBINER_KEYS.some((key) => Array.isArray(schema[key]));
-	if (hasCombiner) return schema;
 	return { ...schema, type: "object" };
 }
 
@@ -260,16 +303,26 @@ export function resolveRootObjectSchema(schema: Record<string, unknown>): Record
 	return mergeRootObjectUnion(structuredClone(schema)) ?? schema;
 }
 
-/** Bedrock Converse rejects root combiners, including allOf, even with an object type (#1947). */
+/**
+ * Bedrock Converse (and Devin's Cascade, senpi#3119) rejects root combiners, including allOf, even
+ * with an object type (#1947). Tool arguments are always a JSON object, so a root branch that cannot
+ * be one (`{ type: "null" }`, a boolean schema, a scalar type) never matches a call: it is dropped
+ * so the object branches still merge, and a combiner left with no branch is removed.
+ */
 export function normalizeToolParametersForBedrock(schema: Record<string, unknown>): Record<string, unknown> {
 	let normalized = structuredClone(schema);
 	for (const combiner of COMBINER_KEYS) {
 		const branches = normalized[combiner];
-		if (Array.isArray(branches)) {
-			normalized[combiner] = branches.map((branch) =>
-				isJsonObject(branch) ? normalizeToolParametersForBedrock(branch) : branch,
-			);
+		if (!Array.isArray(branches)) continue;
+		const objectBranches = branches.filter(
+			(branch): branch is Record<string, unknown> =>
+				isJsonObject(branch) && (branch.type === undefined || branch.type === "object"),
+		);
+		if (objectBranches.length === 0) {
+			delete normalized[combiner];
+			continue;
 		}
+		normalized[combiner] = objectBranches.map((branch) => normalizeToolParametersForBedrock(branch));
 		normalized = mergeRootObjectUnion(normalized, combiner) ?? normalized;
 	}
 	return { type: "object", ...normalized };

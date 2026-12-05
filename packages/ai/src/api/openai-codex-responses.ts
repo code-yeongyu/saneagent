@@ -6,6 +6,7 @@ import type {
 	ResponseInput,
 	ResponseStreamEvent,
 } from "openai/resources/responses/responses.js";
+import { readProviderDiagnostic } from "../provider-diagnostic.ts";
 import { getWireIdentity } from "../wire-identity.ts";
 
 type ProcessWithOsBuiltinModule = typeof process & {
@@ -39,6 +40,10 @@ import type {
 import { combineAbortSignals } from "../utils/abort-signals.ts";
 import { extractChatGptSubscriptionAccountId } from "../utils/chatgpt-subscription-auth.ts";
 import {
+	isSharedSubscriptionItemLimitMessage,
+	sharedSubscriptionItemLimitMessage,
+} from "./subscription-sharing-items.ts";
+import {
 	appendAssistantMessageDiagnostic,
 	createAssistantMessageDiagnostic,
 	formatThrownValue,
@@ -47,10 +52,13 @@ import { formatProviderError, normalizeProviderError } from "../utils/error-body
 import { AssistantMessageEventStream } from "../utils/event-stream.ts";
 import { headersToRecord } from "../utils/headers.ts";
 import { resolveHttpProxyUrlForTarget } from "../utils/node-http-proxy.ts";
+import { attachProviderDiagnostic } from "../utils/provider-diagnostic-carrier.ts";
+import { transportProviderDiagnosticFromError } from "../utils/provider-diagnostic-sources.ts";
 import { appendRetryAfterMsMarker, extract429RetryAfterMs } from "../utils/retry-hint.ts";
 import { getSystemMessageText } from "../utils/text.ts";
 import { getDeclaredTools, getInitialSystemMessage, normalizeContext, resolveTranscript } from "../utils/transcript.ts";
 import { uuidv7 } from "../utils/uuid.ts";
+import { describeChatGptUsageLimitEvent, describeChatGptUsageLimitResponse } from "./chatgpt-usage-limit.ts";
 import { createGrammarToolInputProperties } from "./constrained-sampling.ts";
 import {
 	type ChatGptSubscriptionWebSocketDebugStats,
@@ -60,15 +68,25 @@ import {
 	isWebSocketSseFallbackActive,
 	recordWebSocketFailure,
 	recordWebSocketSseFallback,
+	recordWebSocketSuccess,
 } from "./openai-codex-responses/fallback-state.ts";
+import {
+	codexEventProviderDiagnostic,
+	codexHttpProviderDiagnostic,
+} from "./openai-codex-responses/provider-diagnostic.ts";
 import { buildCodexReasoning, type CodexReasoningSummaryInput } from "./openai-codex-responses/reasoning.ts";
-import { applyChatGptSubscriptionCacheAffinityHeaders, clampOpenAIPromptCacheKey } from "./openai-prompt-cache.ts";
+import {
+	applyChatGptSubscriptionCacheAffinityHeaders,
+	clampOpenAIPromptCacheKey,
+	deriveOpenAIPromptCacheKey,
+} from "./openai-prompt-cache.ts";
 import {
 	convertResponsesMessages,
 	convertResponsesTools,
 	processResponsesStream,
 	resolveResponsesDeferredToolsMode,
 	resolveResponsesToolPlacement,
+	ULTRAFAST_DOCUMENTED_MODEL_IDS,
 } from "./openai-responses-shared.ts";
 import {
 	applyExtraBody,
@@ -251,7 +269,7 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 	context: TranscriptContext,
 	options?: OpenAICodexResponsesOptions,
 ): AssistantMessageEventStream => {
-	const stream = new AssistantMessageEventStream();
+	const stream = new AssistantMessageEventStream({ captureBlocks: true });
 	const normalizedContext = resolveTranscript(context, model.compat?.supportsMidConvoSystemMessages);
 
 	(async () => {
@@ -286,7 +304,7 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			);
 			const cacheSessionId = options?.cacheRetention === "none" ? undefined : options?.sessionId;
 			const codexSessionId = clampOpenAIPromptCacheKey(cacheSessionId);
-			let body = buildRequestBody(model, normalizedContext, options, codexSessionId, grammarToolInputProperties);
+			let body = buildRequestBody(model, normalizedContext, options, grammarToolInputProperties);
 			const nextBody = await options?.onPayload?.(body, model);
 			if (nextBody !== undefined) {
 				body = nextBody as RequestBody;
@@ -352,6 +370,7 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							throw new Error("Request was aborted");
 						}
 						assertSuccessfulOutput(output);
+						recordWebSocketSuccess(cacheSessionId);
 						stream.push({
 							type: "done",
 							reason: output.stopReason,
@@ -374,17 +393,18 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						if (aborted || (isCodexNonTransportError(error) && !connectionLimitBeforeStart)) {
 							throw error;
 						}
+						const phase = websocketStarted ? "after_message_stream_start" : "before_message_stream_start";
 						appendAssistantMessageDiagnostic(
 							output,
 							createAssistantMessageDiagnostic("provider_transport_failure", error, {
 								configuredTransport: transport,
 								...(websocketStarted ? {} : { fallbackTransport: "sse" }),
 								eventsEmitted: websocketStarted,
-								phase: websocketStarted ? "after_message_stream_start" : "before_message_stream_start",
+								phase,
 								requestBytes: new TextEncoder().encode(bodyJson).byteLength,
 							}),
 						);
-						recordWebSocketFailure(cacheSessionId, error);
+						recordWebSocketFailure(cacheSessionId, error, phase);
 						if (websocketStarted) {
 							throw error;
 						}
@@ -465,8 +485,11 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 						status: response.status,
 						statusText: response.statusText,
 					});
-					const info = await parseErrorResponse(fakeResponse);
+					const info = await parseErrorResponse(fakeResponse, response.headers);
 					let errorMessage = info.friendlyMessage || info.message;
+					if (fakeResponse.status === 400 && isSharedSubscriptionItemLimitMessage(errorMessage)) {
+						errorMessage = sharedSubscriptionItemLimitMessage(model.provider, errorMessage);
+					}
 					if (response.status === 429) {
 						const hintMs = extract429RetryAfterMs({
 							status: response.status,
@@ -477,7 +500,10 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 							errorMessage = appendRetryAfterMsMarker(errorMessage, hintMs);
 						}
 					}
-					throw new Error(errorMessage);
+					throw attachProviderDiagnostic(
+						new Error(errorMessage),
+						codexHttpProviderDiagnostic(response.status, errorText),
+					);
 				} catch (error) {
 					if (error instanceof Error) {
 						if (error.name === "AbortError" || error.message === "Request was aborted") {
@@ -511,7 +537,7 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 				startEmitted = true;
 				stream.push({ type: "start", partial: output });
 			}
-			await processStream(response, output, stream, model, grammarToolInputProperties, options);
+			await processStream(response, output, stream, model, grammarToolInputProperties, options, body.service_tier);
 
 			if (options?.signal?.aborted) {
 				throw new Error("Request was aborted");
@@ -528,6 +554,11 @@ export const stream: StreamFunction<"openai-codex-responses", OpenAICodexRespons
 			}
 			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
 			output.errorMessage = formatProviderError(normalizeProviderError(error));
+			const providerDiagnostic =
+				output.stopReason === "error"
+					? (readProviderDiagnostic(error) ?? transportProviderDiagnosticFromError(error))
+					: undefined;
+			if (providerDiagnostic !== undefined) output.providerDiagnostic = providerDiagnostic;
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
 		}
@@ -573,7 +604,6 @@ function buildRequestBody(
 	model: Model<"openai-codex-responses">,
 	context: TranscriptContext,
 	options: OpenAICodexResponsesOptions | undefined,
-	cacheSessionId: string | undefined,
 	grammarToolInputProperties: ReadonlyMap<string, string> = createGrammarToolInputProperties(
 		getDeclaredTools(context.messages),
 		model.compat?.supportsOpenAIGrammarTools ?? false,
@@ -618,7 +648,7 @@ function buildRequestBody(
 		input: messages,
 		text: { verbosity: options?.textVerbosity || "low" },
 		include: ["reasoning.encrypted_content"],
-		prompt_cache_key: cacheSessionId,
+		prompt_cache_key: options?.cacheRetention === "none" ? undefined : deriveOpenAIPromptCacheKey(model.id, context),
 		tool_choice: options?.toolChoice ?? "auto",
 		parallel_tool_calls: true,
 	};
@@ -653,19 +683,20 @@ function buildRequestBody(
 }
 
 function getServiceTierCostMultiplier(
-	model: Pick<Model<"openai-codex-responses">, "id">,
+	model: Pick<Model<"openai-codex-responses">, "id" | "upstreamModelId">,
 	serviceTier: ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast" | undefined,
 ): number {
+	// This lane spends a ChatGPT plan's included usage, which OpenAI meters at 2.5x Standard for
+	// Fast and 8x for GPT-6 Astra / GPT-6.1 Sol Ultrafast (https://developers.openai.com/codex/pricing).
+	// The 2x / 6x figures are the purchased-credit and API rates; the openai-responses lane keeps those.
 	switch (serviceTier) {
 		case "ultrafast":
-			// OpenAI publishes an Ultrafast price for GPT-6 Astra only: 6x Standard on every
-			// token class and context tier. Any other model keeps its base rate.
-			return model.id === "gpt-6-astra" ? 6 : 1;
+			return ULTRAFAST_DOCUMENTED_MODEL_IDS.has(model.upstreamModelId ?? model.id) ? 8 : 1;
 		case "flex":
 			return 0.5;
 		case "priority":
 		case "fast":
-			return model.id === "gpt-5.5" ? 2.5 : 2;
+			return 2.5;
 		default:
 			return 1;
 	}
@@ -674,7 +705,7 @@ function getServiceTierCostMultiplier(
 function applyServiceTierPricing(
 	usage: Usage,
 	serviceTier: ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast" | undefined,
-	model: Pick<Model<"openai-codex-responses">, "id">,
+	model: Pick<Model<"openai-codex-responses">, "id" | "upstreamModelId">,
 ) {
 	const multiplier = getServiceTierCostMultiplier(model, serviceTier);
 	if (multiplier === 1) return;
@@ -686,20 +717,23 @@ function applyServiceTierPricing(
 	usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cacheRead + usage.cost.cacheWrite;
 }
 
+/**
+ * The tier a Codex turn was served at. The backend echoes `service_tier:
+ * "default"` or `"auto"` on turns it serves at the sent tier, so a `default`,
+ * `auto` or absent echo carries no information and, like an absent one,
+ * resolves to the tier that was sent. Any other echo (`flex`, `priority`,
+ * `fast`, `ultrafast`, `scale`) is authoritative. The echo cannot reveal a
+ * genuine downgrade, so a downgraded turn is recorded at the sent tier.
+ * Port of the oh-my-pi v18.8.1 fix (204b8f3); senpi#2890.
+ */
 function resolveCodexServiceTier(
 	responseServiceTier: ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast" | undefined,
 	requestServiceTier: ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast" | undefined,
 ): ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast" | undefined {
-	if (
-		responseServiceTier === "default" &&
-		(requestServiceTier === "flex" ||
-			requestServiceTier === "priority" ||
-			requestServiceTier === "fast" ||
-			requestServiceTier === "ultrafast")
-	) {
+	if (responseServiceTier === undefined || responseServiceTier === "default" || responseServiceTier === "auto") {
 		return requestServiceTier;
 	}
-	return responseServiceTier ?? requestServiceTier;
+	return responseServiceTier;
 }
 
 function resolveCodexUrl(baseUrl?: string): string {
@@ -728,14 +762,23 @@ async function processStream(
 	model: Model<"openai-codex-responses">,
 	grammarToolInputProperties: ReadonlyMap<string, string>,
 	options?: OpenAICodexResponsesOptions,
+	// The tier the request body actually carried after `onPayload` (senpi#2890):
+	// a payload hook such as `/fast` may set `service_tier` without it ever
+	// appearing in `options.serviceTier`, and pricing must fall back to it.
+	sentServiceTier?: ResponseCreateParamsStreaming["service_tier"] | "fast" | "ultrafast",
 ): Promise<void> {
 	await processResponsesStream(
-		mapCodexEvents(parseSSE(response, options?.signal), output, model, options?.onProviderStreamEvent),
+		mapCodexEvents(
+			parseSSE(response, options?.signal, options?.onTransportActivity),
+			output,
+			model,
+			options?.onProviderStreamEvent,
+		),
 		output,
 		stream,
 		model,
 		{
-			serviceTier: options?.serviceTier,
+			serviceTier: sentServiceTier,
 			grammarToolInputProperties,
 			resolveServiceTier: resolveCodexServiceTier,
 			applyServiceTierPricing: (usage, serviceTier) => applyServiceTierPricing(usage, serviceTier, model),
@@ -844,26 +887,38 @@ async function* mapCodexEvents(
 		if (type === "error") {
 			const code = getCodexEventErrorCode(event);
 			const message = getCodexEventErrorMessage(event);
-			let errorText = `Codex error: ${message || code || JSON.stringify(event)}`;
+			let errorText =
+				describeChatGptUsageLimitEvent(event) ?? `Codex error: ${message || code || JSON.stringify(event)}`;
+			if (isSharedSubscriptionItemLimitMessage(errorText)) {
+				errorText = sharedSubscriptionItemLimitMessage(model.provider, errorText);
+			}
 			const hintMs = extract429RetryAfterMs({ bodyText: JSON.stringify(event) });
 			if (hintMs !== undefined) {
 				errorText = appendRetryAfterMsMarker(errorText, hintMs);
 			}
-			throw new CodexApiError(errorText, {
-				code: code || undefined,
-				payload: event,
-			});
+			throw attachProviderDiagnostic(
+				new CodexApiError(errorText, { code: code || undefined, payload: event }),
+				codexEventProviderDiagnostic(event),
+			);
 		}
 
 		if (type === "response.failed") {
 			const code = getCodexEventErrorCode(event);
 			const message = getCodexEventErrorMessage(event);
-			let errorText = message || "Codex response failed";
+			let errorText =
+				describeChatGptUsageLimitEvent({ ...event, error: getCodexEventError(event) }) ??
+				(message || "Codex response failed");
+			if (isSharedSubscriptionItemLimitMessage(errorText)) {
+				errorText = sharedSubscriptionItemLimitMessage(model.provider, errorText);
+			}
 			const hintMs = extract429RetryAfterMs({ bodyText: JSON.stringify(event) });
 			if (hintMs !== undefined) {
 				errorText = appendRetryAfterMsMarker(errorText, hintMs);
 			}
-			throw new CodexApiError(errorText, { code, payload: event });
+			throw attachProviderDiagnostic(
+				new CodexApiError(errorText, { code, payload: event }),
+				codexEventProviderDiagnostic(event),
+			);
 		}
 
 		if (type === "response.done" || type === "response.completed" || type === "response.incomplete") {
@@ -892,7 +947,11 @@ function normalizeCodexStatus(status: unknown): CodexResponseStatus | undefined 
 // SSE Parsing
 // ============================================================================
 
-async function* parseSSE(response: Response, signal?: AbortSignal): AsyncGenerator<Record<string, unknown>> {
+async function* parseSSE(
+	response: Response,
+	signal?: AbortSignal,
+	onActivity?: () => void,
+): AsyncGenerator<Record<string, unknown>> {
 	if (!response.body) return;
 
 	const reader = response.body.getReader();
@@ -912,6 +971,7 @@ async function* parseSSE(response: Response, signal?: AbortSignal): AsyncGenerat
 			if (signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
+			if (!done && value.byteLength > 0) onActivity?.();
 			buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
 			// Treat EOF as terminating the residual SSE frame.
 			if (done && buffer.trim()) buffer += "\n\n";
@@ -1631,7 +1691,10 @@ async function processWebSocketStream(
 					stream,
 					model,
 					{
-						serviceTier: options?.serviceTier,
+						// Price against the tier the frame just sent (senpi#2890, port of
+						// oh-my-pi v18.8.1 6428580): `onPayload` may rewrite `service_tier`,
+						// and the requested option no longer describes what went out.
+						serviceTier: requestBody.service_tier,
 						grammarToolInputProperties,
 						resolveServiceTier: resolveCodexServiceTier,
 						applyServiceTierPricing: (usage, serviceTier) => applyServiceTierPricing(usage, serviceTier, model),
@@ -1688,26 +1751,19 @@ async function processWebSocketStream(
 // Error Handling
 // ============================================================================
 
-async function parseErrorResponse(response: Response): Promise<{ message: string; friendlyMessage?: string }> {
+async function parseErrorResponse(
+	response: Response,
+	headers: Headers,
+): Promise<{ message: string; friendlyMessage?: string }> {
 	const raw = await response.text();
 	let message = raw || response.statusText || "Request failed";
 	let friendlyMessage: string | undefined;
 
 	try {
-		const parsed = JSON.parse(raw) as {
-			error?: { code?: string; type?: string; message?: string; plan_type?: string; resets_at?: number };
-		};
-		const err = parsed?.error;
+		const parsed: unknown = JSON.parse(raw);
+		friendlyMessage = describeChatGptUsageLimitResponse(response.status, parsed, headers);
+		const err = (parsed as { error?: { message?: string } } | null)?.error;
 		if (err) {
-			const code = err.code || err.type || "";
-			if (/usage_limit_reached|usage_not_included|rate_limit_exceeded/i.test(code) || response.status === 429) {
-				const plan = err.plan_type ? ` (${err.plan_type.toLowerCase()} plan)` : "";
-				const mins = err.resets_at
-					? Math.max(0, Math.round((err.resets_at * 1000 - Date.now()) / 60000))
-					: undefined;
-				const when = mins !== undefined ? ` Try again in ~${mins} min.` : "";
-				friendlyMessage = `You have hit your ChatGPT usage limit${plan}.${when}`.trim();
-			}
 			message = err.message || friendlyMessage || message;
 		}
 	} catch {}

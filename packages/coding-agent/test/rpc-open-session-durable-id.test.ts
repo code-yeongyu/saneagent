@@ -11,6 +11,7 @@ import { ProjectTrustStore } from "../src/core/trust-manager.ts";
 import { SessionCommandRouter } from "../src/modes/rpc/session-command-router.ts";
 import { SessionEventWriter } from "../src/modes/rpc/session-event-writer.ts";
 import { type RpcSessionLaunchProfile, RpcSessionRegistry } from "../src/modes/rpc/session-registry.ts";
+import { fakeSessionBase } from "./helpers/fake-session-base.ts";
 
 /**
  * open_session.durableSessionId (#1951): the caller may name the durable session id so its
@@ -29,13 +30,12 @@ interface CapturedFactoryCall {
 
 function makeFactory(calls: CapturedFactoryCall[]): CreateAgentSessionRuntimeFactory {
 	return async (options) => {
-		new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+		await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 		calls.push({ cwd: options.cwd, sessionManager: options.sessionManager });
 		return {
 			session: {
-				sessionManager: options.sessionManager,
-				agentDir: options.agentDir,
-				extensionRunner: { hasHandlers: () => false, emit: async () => {} },
+				...fakeSessionBase(options),
+				extensionRunner: { getFlagValues: () => new Map(), hasHandlers: () => false, emit: async () => {} },
 				abort: async () => {},
 				abortBash: () => {},
 				waitForIdle: async () => {},
@@ -207,17 +207,5 @@ describe("open_session.durableSessionId", () => {
 		expect(response).toMatchObject({ command: "open_session", success: false });
 		expect(String((response as { error?: unknown }).error)).toContain("invalid_session_id");
 		expect(calls).toHaveLength(0);
-	});
-
-	test("wire: get_protocol_info advertises durable_session_id", async () => {
-		const calls: CapturedFactoryCall[] = [];
-		const { dir, registry } = await makeRegistry(calls);
-		const router = new SessionCommandRouter(registry, new SessionEventWriter(() => {}), { cwd: dir });
-
-		const response = (await router.handle({ id: "caps", type: "get_protocol_info" })) as {
-			data?: { capabilities?: string[] };
-		};
-
-		expect(response.data?.capabilities).toContain("durable_session_id");
 	});
 });

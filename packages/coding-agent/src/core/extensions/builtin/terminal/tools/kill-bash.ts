@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import { removeMonitorStateDir, terminalStateDir } from "../monitor-state-dir.ts";
 import { TERMINAL_KILL_TOOL } from "../shared.ts";
+import { stopAllTerminalWork } from "../stop-all.ts";
 import {
 	errorResult,
 	resolveTerminalId,
@@ -9,7 +10,7 @@ import {
 	textResult,
 } from "./context.ts";
 
-export const killBashSchema = Type.Object({
+const killBashSchema = Type.Object({
 	bash_id: Type.Optional(Type.String({ description: "Session id to tree-kill." })),
 	all: Type.Optional(Type.Boolean({ description: "Tree-kill every live background session." })),
 });
@@ -32,17 +33,14 @@ export function createKillBashTool(ctx: TerminalToolContext) {
 					await removeMonitorStateDir(terminalDir, monitorId);
 			};
 			if (input.all) {
-				const terminalCount = ctx.manager.size;
-				const monitorIds = (ctx.monitorRegistry?.snapshot() ?? []).map((entry) => entry.monitorId);
-				const fileCount = (await ctx.monitorRegistry?.stopAllFiles()) ?? 0;
-				await ctx.manager.teardown();
-				for (const monitorId of monitorIds) await dropStateDir(monitorId);
-				return textResult(`Killed ${terminalCount + fileCount} session(s).`);
+				const { killed, failed } = await stopAllTerminalWork(ctx);
+				const leftovers = failed.map((item) => `- ${item.id}: ${item.reason}`);
+				return textResult([`Killed ${killed} session(s).`, ...leftovers].join("\n"));
 			}
 			if (!input.bash_id) return errorResult("Provide `bash_id` or set `all:true`.");
 			const sessionId = resolveTerminalId(ctx.manager, input.bash_id);
 			const monitorId = input.bash_id.startsWith("mon_") ? input.bash_id : ctx.manager.monitorIdOf?.(sessionId);
-			if (await ctx.monitorRegistry?.stopFile(sessionId)) {
+			if ((await ctx.monitorRegistry?.stopFile(sessionId)) || ctx.monitorRegistry?.stopRpc(sessionId)) {
 				await dropStateDir(monitorId);
 				return textResult(`Killed ${input.bash_id}.`);
 			}

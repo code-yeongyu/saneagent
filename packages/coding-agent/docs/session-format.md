@@ -88,6 +88,13 @@ interface UserMessage {
   content: string | (TextContent | ImageContent)[];
   timestamp: number;  // Unix ms
 }
+```
+
+A `message` entry holding a user message the session admitted through `prompt`, `steer` or `followUp` (including an extension's `sendUserMessage`) also carries `inputSource` on the entry itself: `"interactive"`, `"rpc"` or `"extension"`, the same value the message's `input` event reported. It is stored on the entry and never on the message, so it is not part of any provider request. Queued input restored after a host restart keeps the source its durable record carries. Input whose record has no source, input requeued by a session move, and edited input have no `inputSource`; treat an absent value as unknown origin, never as typed input.
+
+**Call keys (senpi#5374).** Every `toolCall` part of an assistant `message` entry carries `runtimeItemKey`, the opaque key of its call: `blk:<messageId>:<contentIndex>` for a block, or `exe:<uuid>` for a call whose execution started before its block streamed. A `toolResult` `message` entry carries `runtimeItemKey` on the entry itself when its `toolCallId` names exactly one toolCall part of the latest assistant entry before it that no earlier result closed. Every other toolResult entry carries `callUnknown: true` instead and no key: an id that assistant message holds on more than one part, a call an earlier result already closed, or an id with no keyed part. It never carries a guessed key, and an entry written since senpi#5374 never carries neither. Both are session-file data only: loading takes them out of the entries into a side table, so they never reach an in-memory message, a provider request or a legacy RPC answer, and every rewrite of the file (migration, branch) writes them back. A key is a string written once, never derived again from a stored id: a branch, a fork, a compaction, a migration and an export copy each key as it is, so no two toolCall parts of one session share a key, and a later message gets a fresh `messageId`. A reload reuses each persisted key. Sessions written before senpi#5374 have neither field and load unchanged with no migration; nothing mints a key for their parts, at load or on a rewrite, and a result appended to such a session for one of those calls carries `callUnknown: true`. A reader that does not know the fields ignores them: every session reader since v0.12.14 parses a line with plain `JSON.parse`.
+
+```typescript
 
 interface AssistantMessage {
   role: "assistant";
@@ -221,6 +228,37 @@ For sessions with a parent (created via `/fork`, `/clone`, or `newSession({ pare
 {"type":"session","version":3,"id":"uuid","timestamp":"2024-12-03T14:00:00.000Z","cwd":"/path/to/project","parentSession":"/path/to/original/session.jsonl"}
 ```
 
+Execution children additionally store `spawnedBy: { parentSessionId, rootSessionId,
+taskId }` in their header. Only `spawnedBy` establishes lifecycle role `child`;
+an ordinary fork with `parentSession` remains a root.
+
+Lifecycle persistence uses custom entries on the session that owes the work:
+
+- `session-lifecycle`: the wire snapshot plus session identity, sealed-epoch and
+  revision high-water marks, open synthetic attention occurrences, consuming run
+  identity, and any unsealed self-settle intent. It is appended before publication.
+- `work-custody`: obligation identity/key/kind and `open`, `queued`, `consumed`,
+  `settled`, `held`, `cancelled`, or `passive` state. Queued records retain a delivery
+  ticket and payload; consumed records name the run and transcript entry; held
+  records name the durable notice. The custom message itself carries `details.ticketId`.
+- `child-lifecycle`: the runner's latest task report, fenced by `runEpoch` and
+  `generation`, persisted before changing the parent's lifecycle.
+
+- `interrupted-run`: `{ ticketId, runId, status: "INTERRUPTED", reason: "host_restart", at }`,
+  appended on restore for a delivery its run had consumed when the host stopped. Each
+  tool call of that run without a result also gets a synthetic `toolResult` with
+  `isError: true` and `details.interrupted.reason: "host_restart"`; the tool is not re-run.
+
+These records are durable even before a first conversation message; a file that holds
+only them (and setup entries) is still discarded when the session closes unused. Reopening
+holds the restore barrier until producers rehydrate and custody recovery completes. A
+restored wake source whose producer does not publish again by then is retired.
+A delivery that leaves the queue unconsumed (cleared, or left queued by an abort for the
+person's next turn) is cancelled or turns passive, so it is never redelivered.
+Consumed but interrupted work is not redelivered; it requires human continuation
+(or remains held unattended). Unsealed self-settle requests are invalidated on
+restart, while a sealed decision and completion identity remain unchanged.
+
 ### SessionMessageEntry
 
 A message in the conversation. The `message` field contains an `AgentMessage`.
@@ -236,8 +274,10 @@ A message in the conversation. The `message` field contains an `AgentMessage`.
 Emitted when the user switches models mid-session. The latest entry is the selected model, which may be a [virtual model](virtual-models.md); assistant messages then name the physical model that answered.
 
 ```json
-{"type":"model_change","id":"d4e5f6g7","parentId":"c3d4e5f6","timestamp":"2024-12-03T14:05:00.000Z","provider":"openai","modelId":"gpt-4o"}
+{"type":"model_change","id":"d4e5f6g7","parentId":"c3d4e5f6","timestamp":"2024-12-03T14:05:00.000Z","provider":"openai","modelId":"gpt-4o","originalProvider":"anthropic","originalModelId":"claude-sonnet-4-5","source":"picker","actor":"model-selector"}
 ```
+
+`source` says what made the switch: `command` (a typed `/model`), `picker` (the model or favorites picker), `cycle` (the favorites cycle key), `control` (a terminal's control endpoint), `rpc` (RPC `set_model`, `cycle_model` and `set_fast_mode`; `actor` names the latter two), `app-server` (retained for historical entries from the retired compatibility mode), `extension` (`actor` is the extension path), `provider-login`, `fallback`, `fallback-revert`, `held-switch` (a switch held until compaction made room; `actor` names what first asked for it), `restore`, or `sdk` (an SDK caller that named none). `actor` says who issued it where that is known. `duringTurn: true` marks a switch that landed while a turn was streaming; the terminal shows those as a transcript row. Entries written before these fields existed omit them. A `thinking_level_change` written because a switch re-applied the model's level carries the same `triggerSource` and `triggerActor`.
 
 ### ThinkingLevelChangeEntry
 
@@ -295,9 +335,30 @@ Extension state persistence. Does NOT participate in LLM context.
 {"type":"custom","id":"h8i9j0k1","parentId":"g7h8i9j0","timestamp":"2024-12-03T14:20:00.000Z","customType":"my-extension","data":{"count":42}}
 ```
 
+Optional field: `startupBookkeeping: true` marks an entry its extension wrote at session start without any user action (`pi.appendEntry(customType, data, { startupBookkeeping: true })`). A session file this process created that holds only setup entries and such marked entries is removed when the session closes without a conversation; an unmarked custom entry keeps the file.
+
 Use `customType` to identify your extension's entries on reload. Interactive mode can render custom entries via `pi.registerEntryRenderer(customType, renderer)`, but they still do not participate in LLM context.
 
 [Virtual model](virtual-models.md) router state is stored as custom entries with `customType` `pi.virtual-model-state` and `data` `{ provider, modelId, state }`.
+
+#### Goal and engine self-stop entries
+
+These custom entries are persisted in the session and delivered to RPC clients as `entry_appended`. They do not enter model context. Existing `engine-turn-limit`, `ttsr-loop-stopped`, and notices remain unchanged.
+
+- `goal-continuation-stopped`: `data` is `{ goalId: string, reason: "stale" | "repetition" | "cap" | "no-progress" | "length-exhausted" | "context-overflow", consecutiveContinuations: number, unattendedContinuations: number, noProgressContinuations: number, at: number }`. `no-progress` (omo#10280) replaced `unattended`, which older sessions may still contain; `unattendedContinuations` counts deliveries since the last human input and no longer stops anything. Every active-goal denial except `not-eligible` and `single-flight` records one decision, not one entry per evaluation probe. Blocking guards still block; stale leaves the goal active but commits the remaining measured time and closes its measurement window. An accepted user message or `/goal resume` resets the stop and continuation streak and opens accounting again. The stop entry remains historical; a subsequent continuation can stop again.
+- `engine-paused`: `data` is `{ reason: "repetition" | "goal-repeat" | "cap-per-message" | "cap-per-minute" | "goal-stale", rule?: string, customType?: string, count?: number, at: number }`. The engine limit maps `per-user-input` to `cap-per-message` (`count` is `sinceUserInput`) and `tool-free-rate` to `cap-per-minute` (`count` is `toolFreeInWindow`). TTSR uses `repetition` and names the rule when it refuses another correction or its one-shot repetitive-turns correction reaches final idle without another turn starting. Goal output repetition uses `goal-repeat`; stale uses `goal-stale`, with the consecutive-continuation count and `customType: "goal-continuation"`.
+
+`at` is Unix epoch milliseconds. Consumers can use these entries instead of parsing notice wording, and replay them from session history after reopen.
+
+Stale-stopped goals stay stopped when reopened. A notice at the stale stop and on each session open tells the user to send a message or run `/goal resume` to continue; rendering and extension reloads do not repeat the notice.
+
+Goal usage measures work while the goal's accounting window is open. Non-user-input turns, including extension `sendUserMessage` and `sendMessage({ triggerTurn: true })` deliveries, add neither tokens nor time to a stale-stopped goal, just as later turns do not accrue usage for a user-paused or completed goal. The same turns count assistant input/output tokens and elapsed time while the goal is active with an open window. Usage is display-only; it does not impose a budget limit.
+
+The footer shows `Goal stopped: no progress (send a message or /goal resume)` without a pursuit timer, and `/goal` identifies the stop while retaining committed usage totals. The persisted goal keeps `status: "active"` plus `continuationStoppedAt` so accepted input and `/goal resume` retain their existing behavior. Goal-tool snapshots instead report `status: "paused"` and include `continuationStoppedAt` for the stopped label; their cards use the paused glyph and styling. Active, user-paused, blocked, and completed goals otherwise retain their displays.
+
+In the persisted goal state, `lastStartedAt` is the last usage checkpoint, in Unix epoch seconds, not the start of the entire run. Clients displaying live elapsed time use committed `timeUsedSeconds` plus the nonnegative time since `lastStartedAt`. When `lastStartedAt` is absent, including after a stale stop, display only committed `timeUsedSeconds`.
+
+Model-facing goal tool JSON additionally includes `continuation: { status: "stale_stopped", message: string }` for a stale-stopped goal. The message explains that progress was stale and the goal resumes when the user sends a message or runs `/goal resume`. This object is absent for ordinary active, user-paused, and completed goals; it is not part of the stored goal or UI snapshot.
 
 ### CustomMessageEntry
 
@@ -432,35 +493,42 @@ Key methods for working with sessions programmatically.
 ### Instance Methods - Session Management
 - `newSession(options?)` - Start a new session (options: `{ id?: string, parentSession?: string }`)
 - `setSessionFile(path)` - Switch to a different session file
-- `createBranchedSession(leafId)` - Extract branch to new session file
+- `createBranchedSession(leafId)` - Extract branch to new session file (async)
 
 ### Instance Methods - Appending (all return entry ID)
-- `appendMessage(message)` - Add message
+- `appendMessage(message)` - Add message (the session history keeps its own JSON copy)
+- `appendOwnedMessage(message)` - Add a message the session's own agent produced: the history keeps a shallow copy sharing the message's content (falls back to the JSON copy for a message with a resident string or a non-JSON value)
 - `appendThinkingLevelChange(level)` - Record thinking change
 - `appendModelChange(provider, modelId)` - Record model change
 - `appendCompaction(summary, firstKeptEntryId, tokensBefore, details?, fromHook?, usage?)` - Add compaction; pass `null` as `firstKeptEntryId` to retain no earlier entries
 - `appendContextEdit(targetId, replacement)` - Omit (`null`) or replace one entry's message in future model context without changing raw history
-- `appendCustomEntry(customType, data?)` - Extension state (not in context)
+- `appendCustomEntry(customType, data?, options?)` - Extension state (not in context); `options.startupBookkeeping` marks startup bookkeeping
 - `appendSessionInfo(name)` - Set session display name
 - `appendCustomMessageEntry(customType, content, display, details?)` - Extension message (in context)
 - `appendLabelChange(targetId, label)` - Set/clear label
 
+### Reading entries
+
+An opened session keeps entry bodies in its file, not in memory. Every method that can return an entry body is async, takes an optional `{ signal?: AbortSignal }` as its last argument, and resolves to a snapshot of the history as of the call. A read pending when the session is disposed rejects with `SessionDisposedError`; a body the file no longer holds rejects with `SessionTranscriptUnreadableError` (with `entryId`). `entries({ branch?, signal? })` streams the history (or root to `branch`) one entry at a time. See [Extensions](extensions.md#ctxsessionmanager) for the full table and migration notes.
+
 ### Instance Methods - Tree Navigation
 - `getLeafId()` - Current position
-- `getLeafEntry()` - Get current leaf entry
-- `getEntry(id)` - Get entry by ID
-- `getBranch(fromId?)` - Walk from entry to root
-- `getTree()` - Get full tree structure
-- `getChildren(parentId)` - Get direct children
+- `getLeafEntry()` - Get current leaf entry (async)
+- `getEntry(id)` - Get entry by ID (async)
+- `getBranch(fromId?)` - Walk from entry to root (async)
+- `getTree()` - Get full tree structure (async)
+- `getChildren(parentId)` - Get direct children (async)
 - `getLabel(id)` - Get label for entry
 - `branch(entryId)` - Move leaf to earlier entry
 - `resetLeaf()` - Reset leaf to null (before any entries)
 - `branchWithSummary(entryId, summary, details?, fromHook?, usage?)` - Branch with context summary; `entryId` may be `null` to branch from the root
 
 ### Instance Methods - Context & Info
-- `buildContextEntries()` - Get active branch entries with compaction applied
-- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM
-- `getEntries()` - All entries (excluding header)
+- `buildContextEntries()` - Get active branch entries with compaction applied (async)
+- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM (async)
+- `getEntries()` - All entries (excluding header) (async)
+- `entries({ branch?, signal? })` - Stream entries one at a time (async iterator)
+- `getEntryCount()` - Number of entries (excluding header), without reading bodies
 - `getHeader()` - Session header metadata
 - `getSessionName()` - Get display name from latest session_info entry
 - `getCwd()` - Working directory

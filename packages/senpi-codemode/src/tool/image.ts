@@ -4,6 +4,7 @@ import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import type { TruncationMeta } from "../output/output-meta.ts";
 import {
 	artifactNotice,
+	DEFAULT_EVAL_TAIL_BYTES,
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	OutputSink,
@@ -11,18 +12,12 @@ import {
 	TailBuffer,
 	truncateTail,
 } from "../output/streaming-output.ts";
+import { sanitizeDisplayJson } from "./display-json-bounds.ts";
+import { MAX_DISPLAY_TEXT_BYTES } from "./display-json-size.ts";
 import { type EvalImageContent, type EvalImageResizer, resizeEvalImage } from "./image-resize.ts";
 
-export {
-	type EvalImageContent,
-	type EvalImageResizeResult,
-	type EvalImageResizer,
-	resizeEvalImage,
-	webpExclusionForModel,
-} from "./image-resize.ts";
+export { type EvalImageContent, type EvalImageResizeResult, type EvalImageResizer } from "./image-resize.ts";
 export { marshalToolResult, toolResultIsError } from "./tool-result-marshal.ts";
-
-const MAX_DISPLAY_TEXT_BYTES = 8_000;
 
 // Per-cell display caps: display payloads are retained for the whole result lifetime, so an unbounded
 // burst pins base64 originals plus resized copies on the session heap (#1695).
@@ -30,9 +25,32 @@ const MAX_DISPLAY_IMAGES_PER_CELL = 8;
 const MAX_DISPLAY_IMAGE_BYTES_PER_CELL = 24 * 1024 * 1024;
 const MAX_JSON_OUTPUTS_PER_CELL = 64;
 
+// Base64 of the signatures of the formats providers accept inline (PNG, JPEG except JPEG-LS, GIF,
+// "RIFF....WEBP"). Signatures start at byte 0, so their encodings are prefixes.
+const IMAGE_SIGNATURES: ReadonlyArray<readonly [string, RegExp]> = [
+	["image/png", /^iVBORw0KGg/],
+	["image/jpeg", /^[/]9j[/](?!9)/],
+	["image/gif", /^R0lGOD[dl]h/],
+	["image/webp", /^UklG.{8}RUJQ/],
+];
+
+// Providers reject the whole request on a bad image, and a kept image block is resent on every later turn,
+// so invalid data is dropped with a reason instead. The detected type wins over the declared one.
+function validateDisplayImage(dataBase64: string): { data: string; mimeType: string } | { reason: string } {
+	const data = dataBase64.replace(/\s+/g, "");
+	if (data.length === 0 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+		return { reason: "the image data is not valid base64 (truncated or corrupted?)" };
+	}
+	const head = data.slice(0, 16);
+	const signature = IMAGE_SIGNATURES.find(([, pattern]) => pattern.test(head));
+	if (signature === undefined) return { reason: "the image data is not a PNG, JPEG, GIF, or WebP image" };
+	return { data, mimeType: signature[0] };
+}
+
 export interface EvalOutputOptions {
 	readonly artifactPath?: string;
 	readonly headBytes: number;
+	readonly tailBytes?: number;
 	readonly maxColumns: number;
 	readonly model: ExtensionContext["model"];
 	readonly imageResizer?: EvalImageResizer;
@@ -47,6 +65,7 @@ export interface EvalOutputResult {
 	readonly truncated: boolean;
 	readonly notice?: string;
 	readonly meta?: TruncationMeta;
+	readonly displayError?: string;
 }
 
 type DisplayMessage = Extract<KernelToHostMessage, { type: "display" }>;
@@ -61,6 +80,7 @@ class DisplayPayloadError extends Error {
 
 export class EvalOutputCollector {
 	readonly #options: EvalOutputOptions;
+	readonly #tailBytes: number;
 	readonly #sink: OutputSink;
 	readonly #aggregateTail = new TailBuffer(DEFAULT_MAX_BYTES * 2);
 	readonly #cellTail = new TailBuffer(DEFAULT_MAX_BYTES * 2);
@@ -72,12 +92,15 @@ export class EvalOutputCollector {
 	#jsonOutputsElided = 0;
 	#hasMarkdown = false;
 	#imagesProcessed = false;
+	#displayError: string | undefined;
 
 	constructor(options: EvalOutputOptions) {
 		this.#options = options;
+		this.#tailBytes = Math.max(0, Math.floor(options.tailBytes ?? DEFAULT_EVAL_TAIL_BYTES));
 		this.#sink = new OutputSink({
 			artifactPath: options.artifactPath,
 			headBytes: options.headBytes,
+			spillThreshold: this.#tailBytes,
 			maxColumns: options.maxColumns,
 			onChunk: (chunk) => {
 				this.#aggregateTail.append(chunk);
@@ -98,6 +121,12 @@ export class EvalOutputCollector {
 
 	display(message: DisplayMessage): void {
 		if (message.mimeType.startsWith("image/")) {
+			const image = validateDisplayImage(message.dataBase64);
+			if ("reason" in image) {
+				this.#sink.push(`[display: image dropped - ${image.reason}]\n`);
+				this.#displayError ??= image.reason;
+				return;
+			}
 			if (
 				this.#displayImages.length >= MAX_DISPLAY_IMAGES_PER_CELL ||
 				this.#displayImageBytes + message.dataBase64.length > MAX_DISPLAY_IMAGE_BYTES_PER_CELL
@@ -105,8 +134,8 @@ export class EvalOutputCollector {
 				this.#displayImagesElided++;
 				return;
 			}
-			this.#displayImages.push({ type: "image", mimeType: message.mimeType, data: message.dataBase64 });
-			this.#displayImageBytes += message.dataBase64.length;
+			this.#displayImages.push({ type: "image", mimeType: image.mimeType, data: image.data });
+			this.#displayImageBytes += image.data.length;
 			return;
 		}
 		const text = Buffer.from(message.dataBase64, "base64").toString("utf8");
@@ -122,7 +151,7 @@ export class EvalOutputCollector {
 				if (error instanceof SyntaxError) throw new DisplayPayloadError(message.mimeType, error);
 				throw error;
 			}
-			this.#jsonOutputs.push(value);
+			this.#jsonOutputs.push(sanitizeDisplayJson(value));
 			this.#sink.push(`display[${this.#jsonOutputs.length}]:\n${formatDisplayJson(value)}\n`);
 			return;
 		}
@@ -147,7 +176,7 @@ export class EvalOutputCollector {
 			);
 		}
 		const summary = await this.#finalSummary();
-		const meta = truncationMetaFromSummary(summary, this.#options.maxColumns);
+		const meta = truncationMetaFromSummary(summary, this.#options.maxColumns, this.#tailBytes);
 		const notice = summary.artifactId === undefined ? undefined : artifactNotice(summary.artifactId);
 		return {
 			output: summary.output.trimEnd(),
@@ -157,6 +186,7 @@ export class EvalOutputCollector {
 			truncated: summary.truncated,
 			...(notice === undefined ? {} : { notice }),
 			...(meta === undefined ? {} : { meta }),
+			...(this.#displayError === undefined ? {} : { displayError: this.#displayError }),
 		};
 	}
 
@@ -170,6 +200,11 @@ export class EvalOutputCollector {
 		const resize = this.#options.imageResizer ?? resizeEvalImage;
 		for (const source of this.#displayImages) {
 			const resized = await resize(source, this.#options.model);
+			if (resized.droppedReason !== undefined) {
+				this.#sink.push(`[display: image dropped - ${resized.droppedReason}]\n`);
+				this.#displayError ??= resized.droppedReason;
+				continue;
+			}
 			this.#images.push(resized.image);
 			const description = resized.dimensionNote ?? `[${resized.image.mimeType}]`;
 			this.#sink.push(`display image ${this.#images.length}: ${description}\n`);
@@ -211,7 +246,11 @@ function formatDisplayJson(value: unknown): string {
 	return `${text.slice(0, MAX_DISPLAY_TEXT_BYTES)}\n[…${text.length - MAX_DISPLAY_TEXT_BYTES}ch elided…]`;
 }
 
-function truncationMetaFromSummary(summary: OutputSummary, maxColumns: number): TruncationMeta | undefined {
+function truncationMetaFromSummary(
+	summary: OutputSummary,
+	maxColumns: number,
+	tailBytes: number,
+): TruncationMeta | undefined {
 	if (!summary.truncated) return undefined;
 	const artifact = summary.artifactId === undefined ? {} : { artifactId: summary.artifactId };
 	if (summary.elidedBytes !== undefined && summary.elidedBytes > 0) {
@@ -238,15 +277,11 @@ function truncationMetaFromSummary(summary: OutputSummary, maxColumns: number): 
 	const droppedBytes = Math.max(0, summary.totalBytes - summary.outputBytes);
 	const clampedLines = summary.columnTruncatedLines ?? 0;
 	const columnOnly = clampedLines > 0 && (summary.columnDroppedBytes ?? 0) >= droppedBytes;
-	const byteCapped = summary.totalBytes - (summary.columnDroppedBytes ?? 0) > DEFAULT_MAX_BYTES;
+	const byteCapped = summary.totalBytes - (summary.columnDroppedBytes ?? 0) > tailBytes;
 	return {
 		direction: "tail",
 		truncatedBy: columnOnly ? "columns" : byteCapped ? "bytes" : "lines",
-		...(columnOnly
-			? { maxColumns, columnTruncatedLines: clampedLines }
-			: byteCapped
-				? { maxBytes: DEFAULT_MAX_BYTES }
-				: {}),
+		...(columnOnly ? { maxColumns, columnTruncatedLines: clampedLines } : byteCapped ? { maxBytes: tailBytes } : {}),
 		totalLines: summary.totalLines,
 		totalBytes: summary.totalBytes,
 		outputLines: summary.outputLines,

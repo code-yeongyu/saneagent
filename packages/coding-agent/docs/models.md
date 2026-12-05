@@ -142,6 +142,10 @@ Set `api` at provider level (default for all models) or model level (override pe
 | `authHeader` | Set `true` to add `Authorization: Bearer <apiKey>` automatically |
 | `models` | Array of model configurations |
 | `modelOverrides` | Per-model overrides for built-in or extension-registered models on this provider |
+| `whitelist` | Model ids to keep; every other model of the provider is removed (see [Hiding Providers and Models](#hiding-providers-and-models)) |
+| `blacklist` | Model ids to remove from the provider |
+| `hideFreeModels` | Set `true` to remove every model of the provider whose input and output cost are both `0` |
+| `disabled` | Set `true` to remove the whole provider |
 
 For providers with `models`, non-built-in provider configs need `baseUrl` and an `api` value at either provider or model level. `apiKey` is not required to load the file: models become available when auth is configured through `/login`/`auth.json`, CLI `--api-key`, or provider `apiKey`. If no auth is configured, the models load but stay unavailable in `/model` and `--list-models`.
 
@@ -169,6 +173,20 @@ The `apiKey` and `headers` fields support command execution, environment interpo
   ```json
   "apiKey": "sk-..."
   ```
+- **Reference object:** an object instead of a string reads the value from a file or variable on every request, so no second plaintext copy of the secret exists:
+  ```json
+  "apiKey": { "$file": "~/.creds/provider-key" }
+  "headers": { "X-Org": { "$env": "ORG_ID" }, "Authorization": { "$concat": ["Bearer ", { "$file": "./token" }] } }
+  ```
+  `$file` takes an absolute path, a `~/` path in your home directory, or a path relative to this `models.json`; `$env` takes a valid environment variable name; `$concat` joins strings with `$file` and `$env` objects, one level deep. References work in a provider's `apiKey` and `headers`, each model's `headers`, `modelOverrides.*.headers`, and `credentials.slots.*.value`; `baseUrl` and other URL fields refuse them. The file must be a regular file owned by you or root, not writable by group or others, with no directory above it writable by another user, and at most 64 KiB of UTF-8 text. A missing or unreadable file, or an unset or empty variable, fails the request with a named error such as `providers.my-provider.apiKey: configuration reference missing`, and no request is sent. The resolved text is used as is: it never runs as a command and never expands `$VAR`.
+
+  The same objects work in `auth.json` for an API key's `key` and for each pooled account's `key`; a request for one account resolves only that account. Provider values supplied by an extension cannot use references. Setup tools check for `"senpiCapabilities": { "configReferenceObjects": 1 }` in the engine's `package.json` before writing these objects.
+
+  A broken reference in `credentials.slots.*.value` skips only that slot with a diagnostic naming its field and failure reason, never its value. Healthy slots remain usable; if every slot is broken, the request fails with a named reference error.
+
+  Every resolved value is treated as sensitive for the process lifetime and redacted from outbound text, including non-secret values such as paths and values from earlier rotations. Values shorter than four characters are not redacted. If you also use references for MCP servers, put secrets in `env.*` or `headers`, not `args[]`, because resolved arguments are visible in the process list.
+
+  Differences from OpenCode: references are JSON objects rather than `{file:...}`/`{env:...}` text, a variable's value is never re-scanned for another reference, and `baseUrl` takes no reference.
 
 Legacy uppercase env-var-like values such as `MY_API_KEY` are migrated to `$MY_API_KEY` on startup.
 
@@ -214,7 +232,7 @@ If your command is slow, expensive, rate-limited, or should keep using a previou
 | `maxTokens` | No | `16384` | Maximum output tokens |
 | `samplingParams` | No | omitted | Sampling parameters merged verbatim into every request body (see below) |
 | `inputLimits` | No | omitted | Image resize profile and request limits (see [Image Input Limits](#image-input-limits)) |
-| `cost` | No | all zeros | Per-million-token rates with optional request-wide input pricing tiers |
+| `cost` | No | the built-in model's price, else unknown | Per-million-token rates with optional request-wide input pricing tiers. An entry whose `id` matches a built-in model of the same provider keeps that model's price when it omits `cost`. A model with no price anywhere has an unknown cost: its turns report `costUnknown` instead of `$0`. A local `ollama` model is the exception: an omitted `cost` is a real `0`. A `modelOverrides` `cost` on an unknown-priced model keeps it unknown until the override sets all four rates. |
 | `recoverTextToolCalls` | No | Claude ID default | Enables or disables recovery of leaked Claude XML tool calls from streamed assistant text. This is a top-level model field, not a `compat` field. |
 | `compat` | No | provider `compat` | Provider compatibility overrides. Merged with provider-level `compat` when both are set. |
 
@@ -409,7 +427,7 @@ Migration: older configs that used `compat.reasoningEffortMap` should move that 
 
 ### Default Thinking Level
 
-`defaultThinkingLevel` names the level a session starts at on this model when you have not picked one for it yet. A level you chose for the model earlier (remembered per model) still wins; the model default wins over the global `defaultThinkingLevel` setting, which follows the last level you picked on any model. The value is clamped to the levels the model supports.
+`defaultThinkingLevel` names the level a session starts at on this model when you have not picked one for it yet. A level you chose for the model earlier (remembered per model) still wins; the model default wins over the global `defaultThinkingLevel` setting, which changes only when you save it explicitly (Ctrl+S in `/thinking`, or `/settings`). The value is clamped to the levels the model supports.
 
 ### Discovering Models From an Endpoint
 
@@ -469,8 +487,6 @@ Classifier models do not chat. They answer typed questions about JSON state: pic
 | `vercel-ai-gateway` | `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` |
 | `opencode` | `jev-1.13`, `jev-1.13-free` | `OPENCODE_API_KEY` |
 
-Chat models on a [llama.cpp router](llama-cpp.md#classification) are also listed as classifier models.
-
 Classifier models do not appear in `/model`. Extensions call them through `ctx.modelRegistry.classify()`, and [virtual models](virtual-models.md#route-requests) can use them to route requests; see the `jev-router.ts` example. When the service reports token counts, `result.usage` carries them with their cost at the model's catalog price.
 
 ## Overriding Built-in Providers
@@ -509,6 +525,36 @@ Merge semantics:
 - Custom models are upserted by `id` within the provider.
 - If a custom model `id` matches a built-in model `id`, the custom model replaces that built-in model.
 - If a custom model `id` is new, it is added alongside built-in models.
+
+## Hiding Providers and Models
+
+Hidden models and providers disappear from the catalog everywhere it is read: `--list-models`, `/model`, Ctrl+P cycling, startup selection, and `enabledModels` / `favoriteModels` resolution.
+
+```json
+{
+  "disabledProviders": ["openrouter"],
+  "providers": {
+    "anthropic": { "whitelist": ["claude-sonnet-4-5"] },
+    "openai": { "blacklist": ["gpt-5.4"] },
+    "opencode": { "hideFreeModels": true }
+  }
+}
+```
+
+| Key | Where | Effect |
+|-----|-------|--------|
+| `disabledProviders` | Top level, array of provider ids | Removes each listed provider and all of its models. `providers.<id>.disabled: true` does the same for one provider. |
+| `whitelist` | Provider block, array of model ids | Keeps only the listed ids. |
+| `blacklist` | Provider block, array of model ids | Removes the listed ids. |
+| `hideFreeModels` | Provider block, boolean | Removes every model of that provider whose `cost.input` and `cost.output` are both `0`. |
+
+Behavior notes:
+- `whitelist` and `blacklist` match whole model ids exactly and case-sensitively; there are no globs. When both are set, a model must be in `whitelist` and not in `blacklist`.
+- All three provider filters run after custom `models` are merged in, and before `modelOverrides`. They also apply to the provider's custom `models` entries.
+- `hideFreeModels` is per provider. Other providers are unaffected, so a local provider whose models cost `0` (Ollama, LM Studio, vLLM) stays listed unless that provider sets the flag itself.
+- `hideFreeModels` does not hide a custom `models` entry whose price is unknown (no `cost` and no matching built-in model): an unknown price is not a free one. An entry that sets `cost` to all zeros is free and is hidden.
+- `hideFreeModels` reads the catalog `cost` (or the custom model's own `cost`). A `cost` set in `modelOverrides` is not considered.
+- A provider block that sets only `whitelist`, `blacklist`, or `hideFreeModels` is valid; no `baseUrl` or `models` is needed.
 
 ## Per-model Overrides
 
@@ -602,7 +648,7 @@ Built-in Anthropic models enable `supportsStrictTools` in their model metadata. 
 | Field | Description |
 |-------|-------------|
 | `supportsEagerToolInputStreaming` | Whether the provider accepts per-tool `eager_input_streaming`. Default: `true`. Set to `false` to omit that field and use the legacy fine-grained tool streaming beta header on tool-enabled requests. |
-| `supportsLongCacheRetention` | Whether the provider accepts Anthropic long cache retention (`cache_control.ttl: "1h"`) when cache retention is `long`. Default: `true`. |
+| `supportsLongCacheRetention` | Whether the provider accepts Anthropic long cache retention (`cache_control.ttl: "1h"`) when cache retention is `long`. Tri-state. Leave it unset (the default) and senpi infers support from the `baseUrl` host, enabling the 1-hour TTL only on the native Anthropic host. Set it to `true` and that's authoritative: the 1-hour TTL is sent on any host, including a custom proxy. Set it to `false` and that's authoritative too: the long TTL is refused on every host, native Anthropic included. Only set `true` for a proxy you've verified actually honors `cache_control.ttl`; the flag is your assertion, not a capability probe, and 1-hour cache writes cost more than 5-minute writes. |
 | `sendSessionAffinityHeaders` | Whether to send `x-session-affinity` from the session id when caching is enabled. Default: auto-detected for known providers. |
 | `supportsCacheControlOnTools` | Whether the provider accepts Anthropic-style `cache_control` markers on tool definitions. Default: `true`. |
 | `forceAdaptiveThinking` | Whether to send adaptive thinking (`thinking.type: "adaptive"` plus `output_config.effort`) for this model. Built-in adaptive models set this automatically. Default: `false`. |
@@ -657,7 +703,7 @@ For providers with partial OpenAI compatibility, use the `compat` field.
 | `supportsOpenAIGrammarTools` | Whether OpenAI-compatible APIs emit custom Lark/regex grammar tools. When `false`, grammar-constrained tools fall back to normal function tools. Default: `false`; the built-in model catalog enables it for GPT-5+ models on OpenAI, OpenAI Codex, Azure OpenAI, GitHub Copilot, opencode, and Cloudflare AI Gateway. |
 | `supportsRemoteCompactionV2` | For `openai-responses`, opt a verified proxy into native Responses remote compaction v2. Unknown custom proxies default to `false`; official OpenAI defaults to native support. |
 | `deferredToolsMode` | Use provider-specific deferred tool serialization. Currently only `"kimi"` is supported for Kimi's OpenAI-compatible Chat Completions format. |
-| `supportsLongCacheRetention` | Whether the provider accepts long cache retention when cache retention is `long`: `prompt_cache_options.ttl: "30m"` for GPT-5.6+ Responses models, `prompt_cache_retention: "24h"` for earlier OpenAI models, or `cache_control.ttl: "1h"` when `cacheControlFormat` is `anthropic`. Default: `true`. |
+| `supportsLongCacheRetention` | Whether the provider accepts long cache retention when cache retention is `long`: `prompt_cache_options.ttl: "12h"` for GPT-5.6+ Responses models, `prompt_cache_retention: "24h"` for earlier OpenAI models, or `cache_control.ttl: "1h"` when `cacheControlFormat` is `anthropic`. Default: `true`. |
 | `supportsForcedToolChoice` | For `openai-completions` and `openai-responses`, whether the provider accepts a `tool_choice` that forces a tool (`required` or a named function). When `false`, a forced choice is dropped before the request is sent and the first-turn plan opener sends only its reminder. Default: `true`; a provider that refuses a forced choice with a 400 gets the request once more without it, and senpi stops forcing that model for the rest of the process. |
 | `openRouterRouting` | OpenRouter provider routing preferences. This object is sent as-is in the `provider` field of the [OpenRouter API request](https://openrouter.ai/docs/guides/routing/provider-selection). |
 | `vercelGatewayRouting` | Vercel AI Gateway routing config for provider selection (`only`, `order`) |

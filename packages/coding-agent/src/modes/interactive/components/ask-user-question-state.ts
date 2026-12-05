@@ -16,8 +16,7 @@ export type QuestionFocus = "options" | "own-answer" | "submit";
 export const COMMENT_LABEL = "Comment (optional; unanswered questions are reported)";
 export const OWN_ANSWER_LABEL = "Type your own answer...";
 export const NOT_ANSWERED_NOTICE = "You have not answered all questions";
-export const DISMISS_NOTICE = "Press Esc again to dismiss (answers will be discarded)";
-export const PARTIAL_SUBMIT_NOTICE = "Press Enter again to submit with unanswered questions";
+const DISMISS_NOTICE = "Press Esc again to dismiss (answers will be discarded)";
 
 /** Countdown chip label: minutes above five minutes, mm:ss at or below. */
 export function formatCountdownLabel(remainingMs: number): string {
@@ -247,6 +246,7 @@ export class AskUserQuestionState {
 		const comment = this.comment !== undefined && this.comment.trim() !== "" ? this.comment : undefined;
 		return {
 			status,
+			...(status === "answered" || status === "comment-submitted" ? { resolvedBy: "local_ui" as const } : {}),
 			answers: this.answers(),
 			...(comment !== undefined ? { comment } : {}),
 			unanswered: this.unanswered(),

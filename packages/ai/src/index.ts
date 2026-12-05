@@ -35,6 +35,18 @@ export type { GoogleOptions } from "./api/google-generative-ai.ts";
 export type { GoogleApiThinkingLevel, ResolvedGoogleThinkingLevel } from "./api/google-shared.ts";
 export type { GoogleVertexOptions } from "./api/google-vertex.ts";
 export * from "./api/lazy.ts";
+export {
+	type AssistantProgress,
+	type AssistantRecord,
+	assistantEvents,
+	assistantRecords,
+	carryAssistantCapture,
+	getAssistantCapture,
+	isAssistantProgress,
+	pushAssistantProgress,
+	subscribeAssistantCapture,
+} from "./utils/assistant-capture.ts";
+export { SeedFrontierError, seedNextOffset } from "./utils/assistant-seed-frontier.ts";
 export type { MistralOptions } from "./api/mistral-conversations.ts";
 export type {
 	ChatGptSubscriptionWebSocketDebugStats,
@@ -43,7 +55,7 @@ export type {
 export type { OpenAICompletionsOptions } from "./api/openai-completions.ts";
 export type { OpenAIResponsesOptions } from "./api/openai-responses.ts";
 export { isOpenAIResponsesPromptCacheModel } from "./api/openai-responses-prompt-cache.ts";
-export { convertResponsesMessages } from "./api/openai-responses-shared.ts";
+export { convertResponsesMessages, ULTRAFAST_DOCUMENTED_MODEL_IDS } from "./api/openai-responses-shared.ts";
 export type { PiMessagesEvent, PiMessagesOptions, PiMessagesRewriteImpact } from "./api/pi-messages.ts";
 export {
 	type WarmPromptCacheOptions,
@@ -56,6 +68,7 @@ export * from "./auth/context.ts";
 export * from "./auth/credential-store.ts";
 export * from "./auth/headers.ts";
 export * from "./auth/helpers.ts";
+export { type OAuthRefreshRequest, refreshOAuthCredential } from "./auth/oauth-refresh.ts";
 export * from "./auth/types.ts";
 export type {
 	OAuthAuthInfo,
@@ -95,6 +108,8 @@ export {
 export * from "./endpoint-reasoning-efforts.ts";
 export * from "./env-api-keys.ts";
 export * from "./legacy-provider-ids.ts";
+export { modelSupportsAssistantPrefill } from "./model.ts";
+export * from "./model-cost.ts";
 export * from "./models.ts";
 export * from "./models-store.ts";
 export { supportsAllowedToolChoice } from "./openai-responses-compat.ts";
@@ -128,14 +143,17 @@ export { estimateContextTokens } from "./utils/estimate.ts";
 export * from "./utils/event-stream.ts";
 export * from "./utils/json-parse.ts";
 export * from "./utils/overflow.ts";
+export * from "./utils/provider-error.ts";
 export {
 	isAnthropicApiBaseUrl,
 	PROMPT_CACHE_TTL_LONG_SECONDS,
 	PROMPT_CACHE_TTL_OPENAI_EXTENDED_SECONDS,
+	PROMPT_CACHE_TTL_OPENAI_LONG_SECONDS,
 	PROMPT_CACHE_TTL_SHORT_SECONDS,
 	type PromptCacheLifetime,
 	resolvePromptCacheLifetime,
 	resolvePromptCacheTtlSeconds,
+	supportsAnthropicCacheWarming,
 } from "./utils/prompt-cache-ttl.ts";
 export * from "./utils/provider-failure-description.ts";
 export * from "./utils/retry.ts";

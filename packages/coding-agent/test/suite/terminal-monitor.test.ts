@@ -1,3 +1,4 @@
+import { withFetchedFacts } from "../permission/path-facts-support.ts";
 import { link, mkdtemp, open, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { vi } from "vitest";
 
@@ -27,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBuiltinParserRegistry } from "../../src/core/extensions/builtin/permission-system/parsers.ts";
 import { TerminalManager } from "../../src/core/extensions/builtin/terminal/manager.ts";
 import {
+	type MonitorEndedEvent,
 	type MonitorEvent,
 	MonitorRegistry,
 	type MonitorSummaryEvent,
@@ -198,7 +200,11 @@ describe("terminal monitor tool", () => {
 	});
 
 	it("ends a timed watch and leaves persistent watches alive past their timeout", async () => {
-		const tool = createMonitorTool(ctx);
+		const endedEvents: MonitorEndedEvent[] = [];
+		const registry = new MonitorRegistry((event) => sink.push(event), {
+			onEnded: (event) => endedEvents.push(event),
+		});
+		const tool = createMonitorTool({ ...ctx, monitorRegistry: registry });
 		const timedOut = sink.waitFor(
 			(event) => event.type === "summary" && event.description === "timed",
 			"timeout summary",
@@ -209,7 +215,14 @@ describe("terminal monitor tool", () => {
 			timeout_ms: 50,
 		});
 		expect(firstText(timedResult)).toMatch(/^Monitor started with ID: mon_[0-9A-HJKMNP-TV-Z]{16}$/);
-		expect(summaryEvent(await timedOut).summary).toContain("timed_out");
+		const timedSummary = summaryEvent(await timedOut).summary;
+		// Structural guard on the summary shape, not its prose: the timed-out branch deliberately
+		// omits the "(exit code N)" suffix the other branches append.
+		expect(timedSummary).not.toContain("exit code");
+		await timedOut;
+		// The machine-read outcome, not the summary prose: a timed watch ends with reason
+		// "timeout" exactly once (derived from exit.timedOut at the settle site).
+		expect(endedEvents.filter((event) => event.reason === "timeout")).toHaveLength(1);
 
 		const persistent = sink.waitFor(
 			(event) => event.type === "summary" && event.description === "persistent",
@@ -881,7 +894,7 @@ describe("terminal monitor tool", () => {
 			const requested = join(link, "artifact");
 			await symlink(internal, link, "dir");
 			const input = { description: "approval race", path: requested } as MonitorInput;
-			const requests = createBuiltinParserRegistry().parse("monitor", input, root);
+			const requests = await withFetchedFacts(() => createBuiltinParserRegistry().parse("monitor", input, root));
 			expect(requests.map((request) => request.permission)).toEqual(["read"]);
 			await rm(link);
 			await symlink(external, link, "dir");
@@ -903,8 +916,10 @@ describe("terminal monitor tool", () => {
 		}
 	}, 15_000);
 
-	it("adds external-directory approval for native paths", () => {
-		const requests = createBuiltinParserRegistry().parse("monitor", { path: "/tmp/secret/file" }, process.cwd());
+	it("adds external-directory approval for native paths", async () => {
+		const requests = await withFetchedFacts(() =>
+			createBuiltinParserRegistry().parse("monitor", { path: "/tmp/secret/file" }, process.cwd()),
+		);
 		expect(requests.map((request) => request.permission)).toEqual(["read", "external_directory"]);
 	});
 
@@ -914,7 +929,9 @@ describe("terminal monitor tool", () => {
 		try {
 			const link = join(root, "link");
 			await symlink(outside, link, "dir");
-			const requests = createBuiltinParserRegistry().parse("monitor", { path: join(link, "not-yet-created") }, root);
+			const requests = await withFetchedFacts(() =>
+				createBuiltinParserRegistry().parse("monitor", { path: join(link, "not-yet-created") }, root),
+			);
 			expect(requests.map((request) => request.permission)).toEqual(["read", "external_directory"]);
 		} finally {
 			await rm(root, { recursive: true, force: true });
@@ -1025,8 +1042,10 @@ describe("terminal monitor tool", () => {
 		}
 	}, 15_000);
 
-	it("uses the same bash permission class as command execution", () => {
-		const requests = createBuiltinParserRegistry().parse("monitor", { command: "rm -rf /tmp/monitor" }, "/tmp");
+	it("uses the same bash permission class as command execution", async () => {
+		const requests = await withFetchedFacts(() =>
+			createBuiltinParserRegistry().parse("monitor", { command: "rm -rf /tmp/monitor" }, "/tmp"),
+		);
 		expect(requests[0]?.permission).toBe("bash");
 		expect(requests[0]?.patterns).toContain("rm");
 	});

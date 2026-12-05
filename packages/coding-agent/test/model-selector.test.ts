@@ -95,7 +95,7 @@ describe("model selector", () => {
 	// Upstream #9149 made the selector's separate "set as default" chord follow app.models.save.
 	// The fork has no separate chord: confirming a model already persists it as the default, so a
 	// rebound app.models.save must neither select nor save here, while confirm still does both.
-	it("persists the default on confirm and ignores the rebound save chord", async () => {
+	it("applies a selection to the session on confirm, and Ctrl+S no longer saves once the save chord is rebound", async () => {
 		setKeybindings(new KeybindingsManager({ "app.models.save": "ctrl+r" }));
 		harness = await createHarness({
 			models: [
@@ -114,19 +114,46 @@ describe("model selector", () => {
 			onSelect,
 			() => {},
 		);
+		const defaultBefore = harness.settingsManager.getDefaultModel();
 
-		expect(stripAnsi(selector.render(120).join("\n"))).not.toContain("set as default");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain("select as default");
 		selector.handleInput("\x1b[B");
 		selector.handleInput("\x13");
-		selector.handleInput("\x12");
 		expect(onSelect).not.toHaveBeenCalled();
-		expect(harness.settingsManager.getDefaultModel()).not.toBe("other-model");
 
 		selector.handleInput("\r");
 		expect(onSelect).toHaveBeenCalledTimes(1);
 		expect(onSelect.mock.calls[0]?.[0]?.id).toBe("other-model");
-		expect(harness.settingsManager.getDefaultProvider()).toBe(currentModel.provider);
-		expect(harness.settingsManager.getDefaultModel()).toBe("other-model");
+		expect(onSelect.mock.calls[0]?.[1]).toEqual({ asDefault: false });
+		// senpi#2870: the selector itself never writes the default for new sessions.
+		expect(harness.settingsManager.getDefaultModel()).toBe(defaultBefore);
+	});
+
+	it("passes asDefault for the save chord (Ctrl+S by default), which makes the selection the default", async () => {
+		setKeybindings(new KeybindingsManager({}));
+		harness = await createHarness({
+			models: [
+				{ id: "current-model", name: "Current Model", reasoning: true },
+				{ id: "other-model", name: "Other Model", reasoning: true },
+			],
+		});
+		const onSelect = vi.fn();
+		const selector = new ModelSelectorComponent(
+			createFakeTui(),
+			harness.getModel("current-model")!,
+			harness.settingsManager,
+			harness.session.modelRuntime,
+			[],
+			onSelect,
+			() => {},
+		);
+
+		selector.handleInput("\x1b[B");
+		selector.handleInput("\x13");
+
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(onSelect.mock.calls[0]?.[0]?.id).toBe("other-model");
+		expect(onSelect.mock.calls[0]?.[1]).toEqual({ asDefault: true });
 	});
 
 	it("lists every catalog that failed to refresh", async () => {
@@ -153,5 +180,42 @@ describe("model selector", () => {
 			const rendered = stripAnsi(selector.render(120).join("\n"));
 			expect(rendered).toContain("Could not refresh 2 model catalogs (openai, anthropic); showing cached models.");
 		});
+	});
+
+	// sisyphuslabs/doriterm#2745: a picker taller than the screen minus the footer pushed its top rows into
+	// scrollback, and closing it made the renderer clear the scrollback and replay the whole transcript.
+	it("fits on a phone-height screen with the rows below it, and grows back when the screen gets taller", async () => {
+		const models = Array.from({ length: 30 }, (_, index) => ({
+			id: `model-${String(index).padStart(2, "0")}`,
+			name: `Model ${index}`,
+			reasoning: true,
+		}));
+		harness = await createHarness({ models });
+		vi.spyOn(harness.session.modelRuntime, "refresh").mockResolvedValue({ aborted: false, errors: new Map() });
+		const terminal = { rows: 22 };
+		const rowsBelow = 3;
+		const selector = new ModelSelectorComponent(
+			{ requestRender: () => {}, terminal } as unknown as TUI,
+			harness.getModel("model-00"),
+			harness.settingsManager,
+			harness.session.modelRuntime,
+			[],
+			() => {},
+			() => {},
+			undefined,
+			undefined,
+			{ rowsBelow: () => rowsBelow },
+		);
+		const modelRows = (lines: string[]) => lines.filter((line) => /model-\d\d \[/.test(stripAnsi(line))).length;
+
+		const phone = selector.render(44);
+		expect(phone.length).toBeLessThanOrEqual(terminal.rows - rowsBelow);
+		expect(stripAnsi(phone.join("\n"))).toContain("→   model-00 [");
+
+		terminal.rows = 60;
+		const tall = selector.render(44);
+		expect(tall.length).toBeLessThanOrEqual(terminal.rows - rowsBelow);
+		expect(modelRows(tall)).toBe(Math.floor(terminal.rows / 2));
+		selector.dispose();
 	});
 });

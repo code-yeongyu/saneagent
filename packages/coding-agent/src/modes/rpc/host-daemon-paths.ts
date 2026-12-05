@@ -9,6 +9,9 @@
  *       <sha256(canonical socket)[:16]>/          0700, one per endpoint
  *         endpoint.json                           { layout, registry_version, endpoint_kind, socket, created_at }
  *                                                 - WHICH socket this is, and what serves it
+ *         tui-session.json                        { id, path, name, cwd, pid, processStartTime } - the
+ *                                                 session a `tui` endpoint holds, for readers after
+ *                                                 an unclean terminal exit (senpi#2680)
  *         host.pid                                POINTER: { layout, instance_id, generation_dir, writer }
  *         settings.json                           what the supervisor reads at boot
  *         daemon.lock  stderr.log
@@ -35,11 +38,30 @@
  * What those files CONTAIN is `host-daemon-state.ts` (settings, and the primitives every state file
  * is written through) and `host-daemon-registration.ts` (the pointer and the generation records).
  */
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { chmod, link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, join } from "node:path";
 import { getAgentDir } from "../../config.ts";
-import { canonicalSessionPath } from "./session-path-key.ts";
+import { daemonDirectoryName, socketNamesDirectory } from "./host-endpoint-names.ts";
+import { HostDaemonStateError } from "./host-generation-paths.ts";
+
+export {
+	canonicalEndpointPath,
+	daemonDirectoryName,
+	parseShardSocket,
+	type ShardKind,
+	sameEndpoint,
+	shardKey,
+	shardSocketPath,
+	shardSocketPathForKey,
+	socketNamesDirectory,
+} from "./host-endpoint-names.ts";
+export {
+	createGenerationDirectory,
+	generationPaths,
+	HostDaemonStateError,
+	type HostGenerationPaths,
+} from "./host-generation-paths.ts";
 
 /** The layout this build writes. A directory without the marker predates it and is never touched. */
 export const HOST_DAEMON_LAYOUT = 2;
@@ -69,99 +91,22 @@ export interface HostDaemonPaths {
 	readonly dir: string;
 	/** Durable identity `{ layout, registry_version, endpoint_kind, socket, created_at }`: survives every generation's release. */
 	readonly endpointFile: string;
+	/** The session a `tui` endpoint holds, recorded at registration (senpi#2680). */
+	readonly tuiSessionFile: string;
 	/** The pointer at the current generation. Deliberately unparseable as a legacy pidfile. */
 	readonly pointerFile: string;
 	/** Cross-version ensure lock for this endpoint (the endpoint lock itself lives in the temp dir). */
 	readonly lockFile: string;
 	readonly settingsFile: string;
 	readonly stderrLog: string;
+	/** The log a fresh start moved aside: the replaced generation's last words (senpi#4769). */
+	readonly previousStderrLog: string;
 	readonly generationsDir: string;
 	readonly reservationsDir: string;
 }
 
 /** The files inside one endpoint's directory, for a reader that has the directory but not its socket. */
 export type HostDaemonDirectory = Omit<HostDaemonPaths, "socket" | "flatDir" | "layoutMarker" | "legacyPidFile">;
-
-export interface HostGenerationPaths {
-	readonly dir: string;
-	/** Where the pointer names this generation: relative to the daemon directory holding it. */
-	readonly relativeDir: string;
-	readonly pidFile: string;
-	readonly settingsFile: string;
-	readonly scratchDir: string;
-}
-
-/**
- * The one spelling of an endpoint every client derives the same way. On POSIX that is the socket path
- * with its directory resolved through its deepest existing ancestor (`/tmp` vs `/private/tmp`, a
- * symlinked agent directory) - the identity the ensure lock is keyed by - and a path already spelled
- * that way comes back unchanged. On win32 it is the normalized lower-cased path the pipe name is derived
- * from. An abstract socket has no directory to resolve. Deliberately total: naming a directory must never
- * fail on a path shape the transport would reject, or a client could not even report WHERE it was looking.
- */
-export function canonicalEndpointPath(socket: string, platform: NodeJS.Platform = process.platform): string {
-	if (platform === "win32") return win32.normalize(socket).toLowerCase();
-	if (socket.startsWith("\0")) return socket;
-	return join(canonicalSessionPath(dirname(socket)), basename(socket));
-}
-
-/**
- * The directory name every client recomputes from the socket alone: `sha256(<canonical endpoint>)`, so
- * every spelling of one endpoint shares one directory, and a canonical spelling keeps the name it had
- * when the name was hashed from the spelling itself.
- */
-export function daemonDirectoryName(socket: string, platform: NodeJS.Platform = process.platform): string {
-	return directoryNameOf(canonicalEndpointPath(socket, platform));
-}
-
-/** Whether two spellings name one endpoint. */
-export function sameEndpoint(socket: string, other: string): boolean {
-	return socket === other || canonicalEndpointPath(socket) === canonicalEndpointPath(other);
-}
-
-/**
- * Whether a record naming `socket` belongs in the directory called `name`: the canonical name, or the
- * name a build that hashed the spelling itself gave it - that directory has to stay listable, and
- * therefore collectable by `host gc`, after the upgrade.
- */
-export function socketNamesDirectory(socket: string, name: string): boolean {
-	return daemonDirectoryName(socket) === name || (process.platform !== "win32" && directoryNameOf(socket) === name);
-}
-
-function directoryNameOf(endpoint: string): string {
-	return createHash("sha256").update(endpoint, "utf8").digest("hex").slice(0, 16);
-}
-
-/**
- * The owner-keyed shard naming contract every client computes identically - senpi, omo (library
- * import) and the Desktop (a local mirror checked against `senpi host shard-path`): `p` shards belong
- * to a parent session, `i` shards to an interactive thread. The key is `sha256("<kind>:<owner>")` in
- * hex, first 16 characters; the socket is `<root>/<kind>-<key>.sock`.
- */
-export type ShardKind = "p" | "i";
-
-export function shardKey(kind: ShardKind, ownerId: string): string {
-	return createHash("sha256").update(`${kind}:${ownerId}`, "utf8").digest("hex").slice(0, 16);
-}
-
-/** The socket of a shard whose key is already known. No hashing: the key IS the name. */
-export function shardSocketPathForKey(root: string, kind: ShardKind, key: string): string {
-	return join(root, `${kind}-${key}.sock`);
-}
-
-export function shardSocketPath(root: string, kind: ShardKind, ownerId: string): string {
-	return shardSocketPathForKey(root, kind, shardKey(kind, ownerId));
-}
-
-const SHARD_SOCKET_NAME = /^(p|i)-([0-9a-f]{16})\.sock$/;
-
-/** Which shard a socket names, from its basename alone; `null` for any other endpoint. */
-export function parseShardSocket(socket: string): { readonly kind: ShardKind; readonly key: string } | null {
-	const match = SHARD_SOCKET_NAME.exec(basename(socket));
-	const key = match?.[2];
-	if (key === undefined) return null;
-	return { kind: match?.[1] === "i" ? "i" : "p", key };
-}
 
 /**
  * The daemon directory of ONE endpoint. Both fields are named rather than positional on purpose:
@@ -192,44 +137,23 @@ export function hostDaemonDirectoryPaths(dir: string): HostDaemonDirectory {
 	return {
 		dir,
 		endpointFile: join(dir, "endpoint.json"),
+		tuiSessionFile: join(dir, "tui-session.json"),
 		pointerFile: join(dir, "host.pid"),
 		lockFile: join(dir, "daemon.lock"),
 		settingsFile: join(dir, "settings.json"),
 		stderrLog: join(dir, "stderr.log"),
+		previousStderrLog: join(dir, "stderr.prev.log"),
 		generationsDir: join(dir, "generations"),
 		reservationsDir: join(dir, "reservations"),
 	};
 }
 
-export function generationPaths(paths: HostDaemonDirectory, instanceId: string): HostGenerationPaths {
-	const dir = join(paths.generationsDir, instanceId);
-	return {
-		dir,
-		relativeDir: `generations/${instanceId}`,
-		pidFile: join(dir, "host.pid"),
-		settingsFile: join(dir, "settings.json"),
-		scratchDir: join(dir, "scratch"),
-	};
-}
-
-/** A daemon directory that cannot be created or written, named so the caller can say WHICH path failed. */
-export class HostDaemonStateError extends Error {
-	readonly path: string;
-
-	constructor(path: string, cause: unknown) {
-		super(`RPC daemon state directory ${path} is not usable: ${cause instanceof Error ? cause.message : cause}`, {
-			cause,
-		});
-		this.name = "HostDaemonStateError";
-		this.path = path;
-	}
-}
-
 /**
- * Creates this endpoint's directories and publishes the flat marker. The modes are set explicitly
- * rather than left to `mkdir`, because a directory that already exists keeps whatever mode it was
- * created with - and this one holds the evidence that decides who may signal the daemon. A `tui`
- * registrant passes its kind; everything else is an `rpc_host`.
+ * Creates this endpoint's directories and publishes the flat marker. A directory that already exists
+ * keeps whatever mode it was created with - and this one holds the evidence that decides who may
+ * signal the daemon - so an existing one is re-moded explicitly; one `mkdir` just created already
+ * has the mode. The siblings inside the endpoint directory and the marker are written concurrently.
+ * A `tui` registrant passes its kind; everything else is an `rpc_host`.
  */
 export async function createDaemonDirectories(
 	paths: HostDaemonPaths,
@@ -239,19 +163,26 @@ export async function createDaemonDirectories(
 		// The flat directory may predate this layout and may hold a legacy host's files: it is created
 		// when missing and never re-moded, so a legacy host keeps whatever it set up for itself.
 		await mkdir(paths.flatDir, { recursive: true, mode: DIRECTORY_MODE });
-		for (const directory of [paths.dir, paths.generationsDir, paths.reservationsDir]) {
-			await mkdir(directory, { recursive: true, mode: DIRECTORY_MODE });
-			await chmod(directory, DIRECTORY_MODE);
-		}
-		await writeFile(
-			paths.layoutMarker,
-			`${JSON.stringify({ layout: HOST_DAEMON_LAYOUT, dir: basename(paths.dir) })}\n`,
-			{ mode: HOST_STATE_FILE_MODE },
-		);
+		await makePrivateDirectory(paths.dir);
+		await Promise.all([
+			makePrivateDirectory(paths.generationsDir),
+			makePrivateDirectory(paths.reservationsDir),
+			writeFile(
+				paths.layoutMarker,
+				`${JSON.stringify({ layout: HOST_DAEMON_LAYOUT, dir: basename(paths.dir) })}\n`,
+				{ mode: HOST_STATE_FILE_MODE },
+			),
+		]);
 	} catch (cause) {
 		throw new HostDaemonStateError(paths.dir, cause);
 	}
 	await ensureEndpointIdentity(paths, paths.socket, identity);
+}
+
+/** `mkdir` names the directory it created; only one that already existed needs its mode set. */
+async function makePrivateDirectory(directory: string): Promise<void> {
+	const created = await mkdir(directory, { recursive: true, mode: DIRECTORY_MODE });
+	if (created === undefined) await chmod(directory, DIRECTORY_MODE);
 }
 
 /**
@@ -325,14 +256,4 @@ async function namesThisDirectory(paths: HostDaemonPaths): Promise<boolean> {
 		record.socket !== "" &&
 		socketNamesDirectory(record.socket, basename(paths.dir))
 	);
-}
-
-/** Creates one generation's private directory. Same failure shape as the daemon directory itself. */
-export async function createGenerationDirectory(generation: HostGenerationPaths): Promise<void> {
-	try {
-		await mkdir(generation.scratchDir, { recursive: true, mode: DIRECTORY_MODE });
-		await chmod(generation.dir, DIRECTORY_MODE);
-	} catch (cause) {
-		throw new HostDaemonStateError(generation.dir, cause);
-	}
 }

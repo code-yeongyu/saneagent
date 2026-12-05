@@ -1,10 +1,11 @@
 import os from "node:os";
 import type { PermissionConfig, PermissionPresetName, Rule, Ruleset } from "./types.ts";
-import { Wildcard } from "./wildcard.ts";
+import { rulePermissionMatches } from "./tool-name-aliases.ts";
 
 export const EDIT_TOOLS = ["edit", "write", "apply_patch", "multiedit"];
 export const DEFAULT_PERMISSION_PRESET: PermissionPresetName = "full-access";
 export const ACCEPT_EDITS_PERMISSION_PRESET_CAPABILITY = "permission_preset_accept_edits";
+export const AUTO_PERMISSION_PRESET_CAPABILITY = "permission_preset_auto";
 
 const PERMISSION_PRESET_RULES: Record<PermissionPresetName, Ruleset> = {
 	"full-access": [{ permission: "*", pattern: "*", action: "allow" }],
@@ -26,6 +27,8 @@ const PERMISSION_PRESET_RULES: Record<PermissionPresetName, Ruleset> = {
 		{ permission: "bash", pattern: "*", action: "ask" },
 		{ permission: "external_directory", pattern: "*", action: "ask" },
 	],
+	// Ask for everything; auto-policy.ts approves, over this rule only, the calls on its allowlist.
+	auto: [{ permission: "*", pattern: "*", action: "ask" }],
 	"read-only": [
 		{ permission: "*", pattern: "*", action: "ask" },
 		{ permission: "read", pattern: "*", action: "allow" },
@@ -70,8 +73,19 @@ export function fromConfig(config: PermissionConfig): Ruleset {
 	return rules;
 }
 
+const presetRules = new WeakSet<Rule>();
+
 export function rulesForPreset(preset: PermissionPresetName): Ruleset {
-	return PERMISSION_PRESET_RULES[preset].map((rule) => ({ ...rule }));
+	return PERMISSION_PRESET_RULES[preset].map((rule) => {
+		const copy = { ...rule };
+		presetRules.add(copy);
+		return copy;
+	});
+}
+
+/** True only for a rule object produced by `rulesForPreset`, never for a user's identical rule. */
+export function isPresetRule(rule: Rule): boolean {
+	return presetRules.has(rule);
 }
 
 export function merge(...rulesets: Ruleset[]): Ruleset {
@@ -85,7 +99,7 @@ export function disabled(tools: string[], ruleset: Ruleset): Set<string> {
 		const permission = EDIT_TOOLS.includes(tool) ? "edit" : tool;
 
 		const rule = ruleset.findLast((rule) => {
-			return Wildcard.match(permission, rule.permission);
+			return rulePermissionMatches(permission, rule.permission);
 		});
 
 		if (rule && rule.pattern === "*" && rule.action === "deny") {

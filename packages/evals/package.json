@@ -8,11 +8,11 @@
 		"eval": "npm run eval:host && npm run eval:docs --",
 		"eval:host": "node scripts/run-evals.mjs",
 		"eval:docs": "node --experimental-strip-types src/cli.ts",
-		"test": "vitest run --config vitest.test.config.ts"
+		"test": "node ../../scripts/run-tests.mjs vitest run --config vitest.test.config.ts"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-ai": "^2026.10.1-2",
-		"@code-yeongyu/senpi": "^2026.10.1-2",
+		"@earendil-works/pi-ai": "^2026.12.5",
+		"@code-yeongyu/senpi": "^2026.12.5",
 		"@types/node": "26.6.2",
 		"@vitest-evals/core": "0.17.0",
 		"@vitest/coverage-v8": "5.0.1",
