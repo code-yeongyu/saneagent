@@ -131,7 +131,7 @@ function generateThemeVars(themeName?: string): string {
 
 interface SessionData {
 	header: ReturnType<SessionManager["getHeader"]>;
-	entries: ReturnType<SessionManager["getEntries"]>;
+	entries: SessionEntry[];
 	leafId: string | null;
 	systemPrompt?: string;
 	tools?: Array<Pick<ToolDefinition, "name" | "description" | "parameters">>;
@@ -241,7 +241,7 @@ export async function exportSessionToHtml(
 	options?: ExportOptions | string,
 ): Promise<string> {
 	const opts: ExportOptions = typeof options === "string" ? { outputPath: options } : options || {};
-	const html = renderSessionToHtml(sm, state, opts);
+	const html = await renderSessionToHtml(sm, state, opts);
 	const sessionFile = sm.getSessionFile() ?? "session";
 
 	let outputPath = opts.outputPath ? normalizePath(opts.outputPath) : undefined;
@@ -260,7 +260,11 @@ export async function exportSessionToHtml(
  * Render a live session to one self-contained HTML document in memory.
  * `/share` uses this directly so the uploaded bytes never touch disk.
  */
-export function renderSessionToHtml(sm: SessionManager, state?: AgentState, opts: ExportOptions = {}): string {
+export async function renderSessionToHtml(
+	sm: SessionManager,
+	state?: AgentState,
+	opts: ExportOptions = {},
+): Promise<string> {
 	const sessionFile = sm.getSessionFile();
 	if (!sessionFile) {
 		throw new Error("Cannot export in-memory session to HTML");
@@ -270,7 +274,7 @@ export function renderSessionToHtml(sm: SessionManager, state?: AgentState, opts
 	}
 
 	const sanitize = opts.sanitize ?? (<T>(value: T): T => value);
-	const entries = sanitize(sm.getEntries());
+	const entries = sanitize(await sm.getEntries());
 
 	// Pre-render custom tools if a tool renderer is provided
 	let renderedTools: Record<string, RenderedToolHtml> | undefined;
@@ -310,7 +314,7 @@ export async function exportFromFile(inputPath: string, options?: ExportOptions 
 
 	const sessionData: SessionData = {
 		header: sm.getHeader(),
-		entries: sm.getEntries(),
+		entries: await sm.getEntries(),
 		leafId: sm.getLeafId(),
 		systemPrompt: undefined,
 		tools: undefined,

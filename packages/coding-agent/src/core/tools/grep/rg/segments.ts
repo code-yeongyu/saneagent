@@ -4,7 +4,6 @@ import { argvBudget, roomAfter } from "./argv.ts";
 import type { Candidate } from "./enumerate.ts";
 import { collectSegmentRows, type FileRows } from "./json-rows.ts";
 import { pathOrder } from "./paths.ts";
-import { MAX_FILE_BYTES, readSearchablePrefix } from "./prefix-pass.ts";
 import type { RgRun } from "./process.ts";
 
 const CAPPED_BATCH_SIZE = 200;
@@ -16,18 +15,9 @@ function cappedLimit(head: Candidate): number {
 	return Math.min(MAX_CAPPED_BATCH_SIZE, Math.max(CAPPED_BATCH_SIZE, head.ordinal - 1));
 }
 
-function joins(previous: Candidate[], candidate: Candidate, request: GrepEngineRequest): boolean {
-	const head = previous[0];
-	if (head.size > MAX_FILE_BYTES || candidate.size > MAX_FILE_BYTES) return false;
-	// Explicit files from any root share one rg launch; binary members stay out of its argv.
-	if (head.root.file && candidate.root.file)
-		return request.maxCount === undefined || previous.length < cappedLimit(head);
-	return (
-		!head.binary &&
-		!candidate.binary &&
-		head.root === candidate.root &&
-		(request.maxCount === undefined || previous.length < cappedLimit(head))
-	);
+// Every member is named by its absolute path, so files of any root or size may share a segment.
+function joins(previous: Candidate[], request: GrepEngineRequest): boolean {
+	return request.maxCount === undefined || previous.length < cappedLimit(previous[0]);
 }
 
 export interface SegmentPlan {
@@ -45,8 +35,9 @@ export function planSegments(ordered: Candidate[], request: GrepEngineRequest, p
 	let room = 0;
 	for (const candidate of ordered) {
 		const previous = segments.at(-1);
+		// Binary members never reach the segment's argv.
 		const cost = candidate.binary ? 0 : argumentCost(candidate, platform);
-		if (previous && joins(previous, candidate, request) && cost <= room) {
+		if (previous && joins(previous, request) && cost <= room) {
 			previous.push(candidate);
 			room -= cost;
 		} else {
@@ -111,6 +102,9 @@ function admitFiles(
 	return lastCommitted;
 }
 
+const hasMatch = (file: FileRows | undefined): boolean =>
+	[...(file?.rows.values() ?? [])].some((row) => !row.isContext);
+
 export async function searchSegments({
 	candidates,
 	request,
@@ -131,38 +125,33 @@ export async function searchSegments({
 	budget?: number | undefined;
 }): Promise<void> {
 	const segments = planSegments(candidates, request, { walk, matcher, budget });
+	const capReached = () =>
+		request.maxCount !== undefined &&
+		(request.mode === "files" ? result.counts.files : (result.counts.matches ?? 0)) >= request.maxCount;
 	let matcherRan = false;
 	for (const [segmentIndex, segment] of segments.entries()) {
 		check();
+		// One launch names every searchable file of the segment; rg reads each in full, streaming.
 		const searchable = segment.filter((candidate) => !candidate.binary);
-		if (searchable.length === 0) {
-			result.filesSearched = segment[segment.length - 1].ordinal;
-			continue;
+		let batch = new Map<string, FileRows>();
+		if (searchable.length > 0) {
+			const collected = collectSegmentRows(searchable, request);
+			matcherRan = true;
+			await run(segmentFlags(searchable, request.pattern, walk, matcher), searchable[0].root.cwd, collected.onEvent);
+			check();
+			result.skippedBinary += collected.segmentBinary.size;
+			batch = collected.files;
 		}
-		const first = searchable[0];
-		const oversized = first.size > MAX_FILE_BYTES;
-		const prefix = oversized ? await readSearchablePrefix(first, result, check) : undefined;
-		if (oversized && prefix === undefined) {
-			result.filesSearched = first.ordinal;
-			continue;
-		}
-
-		const { files, segmentBinary, onEvent } = collectSegmentRows(searchable, request, oversized);
-		matcherRan = true;
-		if (oversized) await run([...matcher, "--", request.pattern], request.cwd, onEvent, prefix);
-		else await run(segmentFlags(searchable, request.pattern, walk, matcher), first.root.cwd, onEvent);
-		check();
-		// Nothing from a partially completed segment is visible before this point.
-		if (oversized) result.prefixSearched++;
-		result.skippedBinary += segmentBinary.size;
-		const lastCommitted = admitFiles(files, request, result);
-		result.filesSearched = segment[segment.length - 1].ordinal;
-		const admittedCount = request.mode === "files" ? result.counts.files : (result.counts.matches ?? 0);
-		if (request.maxCount !== undefined && admittedCount >= request.maxCount) {
-			// A segment may have searched beyond the cap; only the admitted prefix counts.
-			if (lastCommitted) result.filesSearched = lastCommitted.ordinal;
-			if (segmentIndex < segments.length - 1) result.limitReached = true;
-			break;
+		// Commit in path order, one file at a time, so a cap leaves an exact ordered prefix.
+		for (const [index, candidate] of segment.entries()) {
+			const file = candidate.binary ? undefined : batch.get(candidate.display);
+			if (file) admitFiles(new Map([[candidate.display, file]]), request, result);
+			result.filesSearched = candidate.ordinal;
+			if (!capReached()) continue;
+			const rest = segment.slice(index + 1);
+			if (segmentIndex < segments.length - 1 || rest.some((next) => hasMatch(batch.get(next.display))))
+				result.limitReached = true;
+			return;
 		}
 	}
 	// An empty/all-skipped corpus must still report a malformed matcher, not a false no-match.

@@ -4,11 +4,10 @@
  * place. Each case below drives one branch on deep-frozen input, where an in-place write throws.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { type Api, type Model, registerFauxProvider } from "@earendil-works/pi-ai";
+import { type Api, type Model, registerFauxProvider, TOOL_RESULT_PLACEHOLDER } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildCompactionContext } from "../../src/core/extensions/builtin/compaction/context-pipeline.ts";
 import { createEmergencyPruneLatch } from "../../src/core/extensions/builtin/compaction/emergency-prune.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import type { ContextEvent, ExtensionContext } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 
@@ -75,10 +74,10 @@ function readPair(index: number, text: string): AgentMessage[] {
 	];
 }
 
-function run(
+async function run(
 	messages: AgentMessage[],
 	options: { toolAdmissionEnabled?: boolean; breakerFallback?: boolean; usageTokens?: number },
-): AgentMessage[] {
+): Promise<AgentMessage[]> {
 	const ctx = {
 		model: fauxModel(),
 		cwd: process.cwd(),
@@ -86,7 +85,7 @@ function run(
 		getContextUsage: () => ({ tokens: options.usageTokens ?? 1_000, contextWindow: WINDOW, percent: 1 }),
 	} as unknown as ExtensionContext;
 	const event: ContextEvent = { type: "context", messages: deepFreeze(messages) };
-	return buildCompactionContext({
+	return (await buildCompactionContext({
 		event,
 		ctx,
 		contextWindow: WINDOW,
@@ -95,7 +94,7 @@ function run(
 		breakerFallback: options.breakerFallback ?? false,
 		laneOwnsCompaction: false,
 		emergencyPruneLatch: createEmergencyPruneLatch(),
-	}) as AgentMessage[];
+	})) as AgentMessage[];
 }
 
 function firstText(message: AgentMessage | undefined): string {
@@ -105,39 +104,39 @@ function firstText(message: AgentMessage | undefined): string {
 }
 
 describe("compaction context pipeline on frozen input (senpi#2525)", () => {
-	it("admission projects an over-cap tool result without writing to the frozen message", () => {
+	it("admission projects an over-cap tool result without writing to the frozen message", async () => {
 		const huge = "x".repeat(48_000);
 		const messages = [...readPair(0, huge), { role: "user", content: "next", timestamp: 9 } as AgentMessage];
 
-		const out = run(messages, { toolAdmissionEnabled: true });
+		const out = await run(messages, { toolAdmissionEnabled: true });
 
 		const admitted = out.find((message) => message.role === "toolResult");
 		expect(firstText(admitted).length).toBeLessThan(huge.length);
 		expect(firstText(messages[1])).toBe(huge);
 	});
 
-	it("the reduction pass clears old tool results and shortens long assistant text without writing in place", () => {
+	it("the reduction pass clears old tool results and shortens long assistant text without writing in place", async () => {
 		const longReply = "an explanation that runs well past the shrink threshold. ".repeat(160);
 		const messages: AgentMessage[] = [{ role: "user", content: "start", timestamp: -2 } as AgentMessage];
 		messages.push(assistant([{ type: "text", text: longReply }], -1));
 		for (let index = 0; index < 10; index += 1) messages.push(...readPair(index, `file ${index} `.repeat(300)));
 		const before = JSON.stringify(messages);
 
-		const out = run(messages, { breakerFallback: true });
+		const out = await run(messages, { breakerFallback: true });
 
 		expect(JSON.stringify(out)).not.toBe(before);
 		expect(firstText(out.find((message) => message.role === "toolResult"))).not.toBe(firstText(messages[3]));
 		expect(JSON.stringify(messages)).toBe(before);
 	});
 
-	it("pair repair replaces an orphan tool result on a turn the emergency prune leaves alone", () => {
+	it("pair repair replaces an orphan tool result on a turn the emergency prune leaves alone", async () => {
 		const messages: AgentMessage[] = [
 			{ role: "user", content: "go", timestamp: 0 } as AgentMessage,
 			toolResult("call-missing", "orphaned output", 1),
 			...readPair(1, "small file"),
 		];
 
-		const out = run(messages, {});
+		const out = await run(messages, {});
 
 		const orphan = out.find((message) => message.role === "toolResult" && message.toolCallId === "call-missing");
 		expect(
@@ -146,7 +145,7 @@ describe("compaction context pipeline on frozen input (senpi#2525)", () => {
 		expect(firstText(messages[1])).toBe("orphaned output");
 	});
 
-	it("clearing old tool results, the last reduction step, derives its replacement messages", () => {
+	it("clearing old tool results, the last reduction step, derives its replacement messages", async () => {
 		const messages: AgentMessage[] = [];
 		// Six clearable results inside the frontier plus the protected 3k tail
 		// remain intact; supply enough older results to exercise clearing too.
@@ -156,7 +155,7 @@ describe("compaction context pipeline on frozen input (senpi#2525)", () => {
 		}
 		const before = JSON.stringify(messages);
 
-		const out = run(messages, { breakerFallback: true });
+		const out = await run(messages, { breakerFallback: true });
 
 		const results = out.filter((message) => message.role === "toolResult");
 		expect(
@@ -165,7 +164,7 @@ describe("compaction context pipeline on frozen input (senpi#2525)", () => {
 		expect(JSON.stringify(messages)).toBe(before);
 	});
 
-	it("admission projects an over-cap string tool result without writing to the frozen message", () => {
+	it("admission projects an over-cap string tool result without writing to the frozen message", async () => {
 		const huge = "y".repeat(48_000);
 		const stringResult = { ...toolResult("call-0", "", 1), content: huge } as unknown as AgentMessage;
 		const messages = [
@@ -174,7 +173,7 @@ describe("compaction context pipeline on frozen input (senpi#2525)", () => {
 			{ role: "user", content: "next", timestamp: 9 } as AgentMessage,
 		];
 
-		const out = run(messages, { toolAdmissionEnabled: true });
+		const out = await run(messages, { toolAdmissionEnabled: true });
 
 		expect(firstText(out.find((message) => message.role === "toolResult")).length).toBeLessThan(huge.length);
 		expect((messages[1] as unknown as { content: string }).content).toBe(huge);

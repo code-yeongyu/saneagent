@@ -196,10 +196,6 @@ export function getApplyPatchRenderState(toolCallId: string, cwd: string, patchT
 	return nextState;
 }
 
-export function clearApplyPatchRenderState(): void {
-	applyPatchRenderStates.clear();
-}
-
 export function renderPatchPreview(
 	preview: ApplyPatchPreview,
 	cwd: string,

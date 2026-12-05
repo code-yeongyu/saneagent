@@ -12,6 +12,7 @@ export type SdkErrorKind =
 	| "billing"
 	| "org_not_allowed"
 	| "entitlement"
+	| "context_overflow"
 	| "long_context_unavailable"
 	| "other";
 
@@ -155,6 +156,13 @@ function classifyErrorKind(error: unknown, askedLegacyLongContext: boolean): Sdk
 		)
 	) {
 		return { kind: "other", retryable: true };
+	}
+	if (
+		/\bprompt (?:is )?too long\b/.test(text) ||
+		/\bcontext[_ ]length[_ ]exceeded\b/.test(text) ||
+		/fixed request overhead\b.*compaction cannot reduce it/.test(text)
+	) {
+		return { kind: "context_overflow", retryable: false };
 	}
 	for (const [code, classification] of Object.entries(SDK_ERROR_CLASSIFICATIONS)) {
 		if (new RegExp(`\\b${code}\\b`).test(text)) return classification ?? OTHER_ERROR;
