@@ -2,6 +2,7 @@ import type { ExtensionContext, ExtensionToolContext } from "@code-yeongyu/senpi
 import { describe, expect, it } from "vitest";
 import type { CodemodeSessionManager } from "../src/extension/session-manager.ts";
 import senpiCodemode, { type CodemodeExtensionAPI } from "../src/index.ts";
+import { EVAL_EXECUTION_EVENT } from "../src/tool/eval-execution-event.ts";
 import { FakeKernel, fakeExtensionContext } from "./eval/fakes.ts";
 
 interface RegisteredHandler {
@@ -130,11 +131,9 @@ describe("codemode reload shutdown recovery (K6, #7546)", () => {
 		);
 		expect(after?.content[0]?.type === "text" ? after.content[0].text : "").toContain("42");
 		expect(created).toHaveLength(2);
-		expect(
-			pi.emittedEvents
-				.slice(eventsBeforeRecovery)
-				.some((entry) => entry.channel === "senpi-codemode:execution"),
-		).toBe(true);
+		expect(pi.emittedEvents.slice(eventsBeforeRecovery).some((entry) => entry.channel === EVAL_EXECUTION_EVENT)).toBe(
+			true,
+		);
 
 		const listAfterRecovery = await pi.registeredTool?.execute(
 			"list-after-recovery",
