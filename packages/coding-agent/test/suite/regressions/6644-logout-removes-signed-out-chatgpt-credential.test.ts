@@ -1,12 +1,10 @@
 /**
- * senpi#6644: `/logout` of the ChatGPT entry leaves it listed. A full provider
- * logout of a revoke-capable OAuth provider revokes and clears tokens but the
- * credential entry must not survive as a stored sign-in: the `/logout` picker
- * (`listCredentials`), `get`/`has`/`hasAuth`, the auth.json on disk, and a
- * fresh store over that file (a restart) all report it gone. The credential
- * here sits under the legacy provider id `openai-codex`, as on an install
- * first signed in before the provider rename, with pooled slots on the
- * Sign-in-with-ChatGPT route.
+ * senpi#6644: `/logout` of the ChatGPT entry left it listed. A full provider logout of a revoke-capable OAuth
+ * provider revokes and clears tokens and keeps the signed-out registration (senpi#6884), which every presence
+ * boundary must report as gone: the `/logout` picker (`listCredentials`), `has`/`hasAuth`, and a fresh store over
+ * the same file (a restart). The credential here sits under the legacy provider id `openai-codex`, as on an install
+ * first signed in before the provider rename, with pooled slots on the Sign-in-with-ChatGPT route. Removal and lookup
+ * reach the legacy spelling like reads do, and a sign-out retires the slot health of the accounts it ended.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,8 +91,8 @@ afterEach(() => {
 	}
 });
 
-describe("full /logout removes a signed-out ChatGPT credential (senpi#6644)", () => {
-	it("a full logout deletes the retained registration: picker, reads, file, and a restart all report it gone", async () => {
+describe("full /logout leaves a signed-out ChatGPT credential unlisted (senpi#6644)", () => {
+	it("a full logout leaves no presence boundary reporting the provider: picker, has, and a restart", async () => {
 		stubRevocationFetch();
 		const agentDir = makeAgentDir();
 		writeLegacyAuthJson(agentDir);
@@ -112,24 +110,23 @@ describe("full /logout removes a signed-out ChatGPT credential (senpi#6644)", ()
 		const { revocation } = await runtime.logoutProvider(PROVIDER);
 		expect(revocation?.status).toBe("revoked");
 
-		// The storage surface: nothing reads the provider as signed in.
-		expect(storage.get(PROVIDER)).toBeUndefined();
+		// The storage surface: nothing reports the provider as signed in.
 		expect(storage.has(PROVIDER)).toBe(false);
 		expect(storage.hasAuth(PROVIDER)).toBe(false);
 
 		// The /logout picker's source after logout.
 		expect((await runtime.listCredentials()).map((entry) => entry.providerId)).not.toContain(PROVIDER);
 
-		// The file on disk: neither spelling survives, the sibling provider does.
+		// The file on disk keeps only a signed-out registration (senpi#6884), no tokens; the sibling provider survives.
 		const stored = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf-8")) as Record<string, unknown>;
-		expect(stored[PROVIDER]).toBeUndefined();
-		expect(stored[LEGACY_PROVIDER]).toBeUndefined();
+		const retained = stored[PROVIDER] ?? stored[LEGACY_PROVIDER];
+		expect(retained).toMatchObject({ signedOut: true, access: "", refresh: "" });
 		expect(stored["synthetic-key-provider"]).toEqual({ type: "api_key", key: "synthetic-key" });
 
-		// A restart: a fresh store over the same file does not list it either.
+		// A restart: a fresh store over the same file does not report or list it either.
 		const restarted = AuthStorage.create(join(agentDir, "auth.json"));
-		expect(restarted.get(PROVIDER)).toBeUndefined();
 		expect(restarted.has(PROVIDER)).toBe(false);
+		expect(restarted.hasAuth(PROVIDER)).toBe(false);
 		expect((await restarted.list()).map((entry) => entry.providerId)).not.toContain(PROVIDER);
 	});
 
