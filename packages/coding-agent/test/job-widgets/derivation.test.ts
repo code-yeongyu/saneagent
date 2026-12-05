@@ -209,6 +209,9 @@ describeEachMatcher("job widget derivation", () => {
 		["a literal total and a unit restating it", { total: 60, unit: "/60" }, "24/60"],
 		["a literal total and a spaced restating unit", { total: 60, unit: "/ 60" }, "24/60"],
 		["a literal total and a unit restating it before a real unit", { total: 60, unit: "of 60 steps" }, "24/60 steps"],
+		// #4697: a restated total anywhere in the unit is dropped, the rest of the unit kept.
+		["a literal total and a unit restating it after a real unit", { total: 60, unit: "steps/60" }, "24/60 steps"],
+		["a literal total and a unit restating it glued to a real unit", { total: 60, unit: "/60steps" }, "24/60 steps"],
 		["a total key", { total: STEPS_TOTAL }, "24/60"],
 		["a total key and a unit restating it", { total: STEPS_TOTAL, unit: "/60" }, "24/60"],
 		["a total key and a real unit", { total: STEPS_TOTAL, unit: "steps" }, "24/60 steps"],
