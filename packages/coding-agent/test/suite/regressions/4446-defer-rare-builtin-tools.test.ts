@@ -80,8 +80,7 @@ describe("regression senpi#4446: rarely used builtin tools are deferred", () => 
 		expect(turns[0]?.tools).not.toContain("get_goal");
 		expect(turns[1]?.tools).toContain("get_goal");
 		expect(turns[1]?.systemPrompt).toBe(turns[0]?.systemPrompt);
-		const results = harness.sessionManager
-			.getEntries()
+		const results = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message" && entry.message.role === "toolResult")
 			.map((entry) => JSON.stringify(entry));
 		expect(results.some((text) => text.includes('"toolName":"get_goal"') && !text.includes('"isError":true'))).toBe(

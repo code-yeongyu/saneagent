@@ -2,7 +2,9 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { EventEmitter } from "node:events";
+import type { ChildProcess } from "node:child_process";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { teardownChildProcessesAndRoots } from "./helpers/process-teardown.ts";
 
 // Every wait below is on an exact child event, subscribed before the action that
@@ -141,6 +143,40 @@ function waitForOutput(child: ChildProcessWithoutNullStreams, expected: string):
 }
 
 describe("process teardown", () => {
+	// senpi#7676: SIGKILL always lands, but under load its exit event can come later than a short SIGTERM escalation
+	// deadline; the post-SIGKILL wait must not reuse that deadline. Fake timers make the slow exit deterministic.
+	it("waits for the exit after SIGKILL past a short escalation deadline", async () => {
+		vi.useFakeTimers();
+		try {
+			const child = Object.assign(new EventEmitter(), {
+				exitCode: null as number | null,
+				signalCode: null as NodeJS.Signals | null,
+				kill(signal: NodeJS.Signals) {
+					if (signal !== "SIGKILL") return true;
+					setTimeout(() => {
+						child.signalCode = "SIGKILL";
+						child.emit("exit", null, "SIGKILL");
+					}, 1_000);
+					return true;
+				},
+			});
+			const teardown = teardownChildProcessesAndRoots([child as unknown as ChildProcess], [], 100);
+			let settled: unknown = "pending";
+			teardown.then(
+				() => {
+					settled = "resolved";
+				},
+				(error: unknown) => {
+					settled = error;
+				},
+			);
+			await vi.advanceTimersByTimeAsync(1_100);
+			expect(settled).toBe("resolved");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it(
 		"proves immediate removal races a live writer, while event-driven teardown is clean",
 		async () => {
