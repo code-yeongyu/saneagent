@@ -26,6 +26,7 @@ export type RestartParkedKernel = () => Promise<EvalKernel>;
  * `host-idle-policy.ts`): in-memory state lives 30 idle minutes whether or not something else keeps the session loaded.
  */
 const DEFAULT_RETIRE_IDLE_MINUTES = 30;
+export const DEFAULT_PYTHON_RETIRE_IDLE_MINUTES = 10;
 
 class IdleParkingKernelClosedError extends Error {
 	readonly name = "IdleParkingKernelClosedError";
@@ -376,7 +377,13 @@ export function parkWhenIdle(
 	restart: RestartParkedKernel,
 	onParked?: () => void,
 ): EvalKernel {
-	const minutes = idleMinutes ?? (kernel.retireIfIdle === undefined ? 0 : DEFAULT_RETIRE_IDLE_MINUTES);
+	const defaultMinutes =
+		kernel.retireIfIdle === undefined
+			? 0
+			: language === "py"
+				? DEFAULT_PYTHON_RETIRE_IDLE_MINUTES
+				: DEFAULT_RETIRE_IDLE_MINUTES;
+	const minutes = idleMinutes ?? defaultMinutes;
 	return minutes > 0 ? new IdleParkingKernel(language, minutes, kernel, restart, onParked) : kernel;
 }
 

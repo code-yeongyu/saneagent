@@ -8270,6 +8270,24 @@
 			"reason": "senpi#8110 (refs #8072 Wave 2D L10/L11/L12): adds interpreters/probe-cache.ts (host-process (path, mtime) probe cache, per-copy-safe in realm-census.json) and extension/lazy-bridge.ts (deferred bridge HTTP server) plus 7 unit contracts. Only Node builtins and existing bridge/http-server.ts enter either import scope; no prompt cell or schema changes.",
 			"changes": []
 		},
+		"senpi#8132": {
+			"additions": [
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) offers idle retirement after 10 minutes for Python by default while keeping 30 minutes for JS",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) retires an idle Python subprocess with 0 user globals and nothing live after 10 minutes, leaving no process behind",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) keeps a Python subprocess alive when user globals exist, and retires once those globals are deleted",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) declines Python retirement while a live background thread exists even with 0 user globals",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs GC and malloc_trim before emitting a Python memory notice so reclaimable garbage suppresses false notices",
+				"legacyContracts/test/py-kernel-idle-retirement.test.ts/Python idle kernel retirement and GC/trim (K1, #8072) runs trim_idle (GC) when a retire-offer is declined due to user globals, and declines on asyncio tasks, child processes, and @tool",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) treats exit(0) before stdout drains closed as accepted retirement without crash respawn",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) rejects offerRetire cleanly when hardKill fails after accepted closed frame without hanging",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) settles cells queued during an accepted retireIfIdle and coordinates concurrent close cleanly",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) re-queues an active cell when late closed arrives right after retireOfferTimeoutMs and transport.run()",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) waits for #finishLateRetire cleanup before spawning replacement when a cell arrives mid-cleanup"
+			],
+			"reason": "senpi#8132 (refs #8072 K1, #7770): adds Python retire-offer / retireIfIdle with 10-minute default idle retirement when zero user globals and no live background work remain (trimming with GC + malloc_trim when declining), preserving JS 30-minute retirement and adding 5 regression contracts in test/py-kernel-idle-retirement.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
+			"changes": []
+		},
 		"senpi#8167": {
 			"additions": [
 				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells",

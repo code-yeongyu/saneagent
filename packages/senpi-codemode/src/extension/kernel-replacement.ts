@@ -75,6 +75,7 @@ export class ReplaceableKernel implements EvalKernel {
 	// Present only when the instance has kernel tools, so a probe sees what it would see on the instance itself.
 	declare readonly describeKernelTools?: KernelToolsMethods["describeKernelTools"];
 	declare readonly invokeKernelTool?: KernelToolsMethods["invokeKernelTool"];
+	declare readonly retireIfIdle?: () => Promise<boolean>;
 
 	private constructor(
 		language: EvalLanguage,
@@ -97,6 +98,22 @@ export class ReplaceableKernel implements EvalKernel {
 			};
 			Object.assign(this, tools);
 		}
+		if (first.retireIfIdle !== undefined) {
+			this.retireIfIdle = () => this.#retireIfIdle();
+		}
+	}
+
+	async #retireIfIdle(): Promise<boolean> {
+		if (this.#closed || this.#replacing !== null || this.#held.length > 0 || this.#kernel.isAlive?.() === false) {
+			return false;
+		}
+		const offer = this.#kernel.retireIfIdle;
+		if (offer === undefined) return false;
+		const retired = await offer.call(this.#kernel);
+		if (!retired) return false;
+		this.#closed = true;
+		await this.#ledger.flush();
+		return true;
 	}
 
 	#currentTools(): KernelToolsMethods {
