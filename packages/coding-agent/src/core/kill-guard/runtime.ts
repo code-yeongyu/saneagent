@@ -42,7 +42,7 @@ export function installKillGuardShims(
 	version: string,
 	options: { readonly deadlineSeconds?: number } = {},
 ): string {
-	const dir = join(root, version.replace(/[^A-Za-z0-9._-]/g, "_"));
+	const dir = shimDirectory(root, version);
 	const files = renderKillGuardShims(dir, options.deadlineSeconds ?? KILL_GUARD_JUDGE_DEADLINE_SECONDS);
 	if (matches(dir, files)) return dir;
 	mkdirSync(root, { recursive: true });
@@ -57,6 +57,10 @@ export function installKillGuardShims(
 		rmSync(staged, { recursive: true, force: true });
 	}
 	return dir;
+}
+
+function shimDirectory(root: string, version: string): string {
+	return join(root, version.replace(/[^A-Za-z0-9._-]/g, "_"));
 }
 
 function matches(dir: string, files: KillGuardShimFiles): boolean {
@@ -277,12 +281,46 @@ export function releaseKillGuardRuntime(holder: object): void {
 	killGuardRuntimes.release(holder);
 }
 
+/** Shim directories this copy already reported it could not restore, so the warning is said once per directory. */
+const unrestored = new Set<string>();
+
+/**
+ * The active record with its shim directory present (senpi#5364): a directory deleted while senpi runs (a cache clean,
+ * a manual `rm`) is reinstalled, staged and renamed into place, before its environment reaches a new command. One that
+ * cannot be restored here (another engine version's record, a failed write) is reported once on stderr, because the
+ * runtime check is off for commands started until it is back.
+ */
+function withShimsPresent(runtime: KillGuardRuntime): KillGuardRuntime {
+	if (existsSync(join(runtime.dir, KILL_GUARD_SHIM_MARKER)) && existsSync(runtime.bashEnv)) return runtime;
+	const root = dirname(runtime.dir);
+	if (shimDirectory(root, VERSION) !== runtime.dir) {
+		reportUnrestored(runtime.dir, `it belongs to another senpi version than ${VERSION}`);
+		return runtime;
+	}
+	try {
+		installKillGuardShims(root, VERSION);
+		unrestored.delete(runtime.dir);
+	} catch (error) {
+		reportUnrestored(runtime.dir, error instanceof Error ? error.message : String(error));
+	}
+	return runtime;
+}
+
+function reportUnrestored(dir: string, why: string): void {
+	if (unrestored.has(dir)) return;
+	unrestored.add(dir);
+	process.stderr.write(
+		`[senpi:kill-guard] shim directory ${dir} is missing and was not restored (${why}); the runtime kill check is off for new commands\n`,
+	);
+}
+
 function activeKillGuardRuntime(): KillGuardRuntime | undefined {
 	const active: unknown = killGuardRuntimes.active();
-	if (active === undefined || isKillGuardRuntime(active)) return active;
+	if (active === undefined) return undefined;
+	if (isKillGuardRuntime(active)) return withShimsPresent(active);
 	let own: KillGuardRuntime | undefined;
 	for (const record of ownRecords.values()) own = record;
-	return own;
+	return own === undefined ? undefined : withShimsPresent(own);
 }
 
 export function withKillGuardRuntime(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -69,6 +69,20 @@ const shimRoot = (agentDir: string) => `${join(agentDir, "kill-guard")}${sep}`;
 const firstPathEntry = (env: NodeJS.ProcessEnv | undefined) => env?.PATH?.split(":")[0] ?? "";
 
 describe.runIf(posix)("kill guard runtime layer delivery", () => {
+	// senpi#5364: a shim directory deleted while senpi runs (a cache clean, a manual rm) is back before the next command.
+	it("reinstalls a deleted shim directory before it hands a command the environment", async () => {
+		await start();
+		const dir = firstPathEntry(getShellEnv());
+		rmSync(dir, { recursive: true, force: true });
+
+		const env = getShellEnv();
+
+		expect(firstPathEntry(env)).toBe(dir);
+		for (const name of ["kill", "pkill", "killall", "bash_env.sh", "bash_kill.sh"])
+			expect(existsSync(join(dir, name))).toBe(true);
+		expect(existsSync(env.BASH_ENV ?? "")).toBe(true);
+	});
+
 	it("puts the shim directory first on PATH and exports BASH_ENV, the judge and the protected pids", async () => {
 		const { agentDir } = await start();
 		const env = getShellEnv();
