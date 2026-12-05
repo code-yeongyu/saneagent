@@ -912,10 +912,16 @@ export class ModelRuntime implements Models {
 		// under round-robin holds this session's turn (omo#10146); reading the same limits, memory and turn
 		// keeps this the stream's own first pick.
 		const { roundRobinState } = await import("./credential-pool/round-robin-state.ts");
-		const roundRobin = strategy === "round-robin" ? roundRobinState.session(sources.providerId, sessionId) : undefined;
-		const remembered =
-			roundRobin?.account ??
-			(useAffinity ? rememberedHeadroomAccount(sources.repository, sources.providerId, sessionId) : undefined);
+		const roundRobin =
+			strategy !== "round-robin"
+				? undefined
+				: pooled?.pinned !== undefined
+					? roundRobinState.peek(sources.providerId, sessionId)
+					: roundRobinState.session(sources.providerId, sessionId);
+		const held = roundRobin?.account;
+		const remembered = useAffinity
+			? rememberedHeadroomAccount(sources.repository, sources.providerId, sessionId)
+			: undefined;
 		const slot = selectSessionSlot(
 			slots,
 			{
@@ -929,6 +935,7 @@ export class ModelRuntime implements Models {
 					providerId: sources.providerId,
 					limits: subscriptionLimits.snapshot(),
 					now,
+					...(held === undefined ? {} : { held }),
 					...(remembered === undefined ? {} : { remembered }),
 				},
 			},

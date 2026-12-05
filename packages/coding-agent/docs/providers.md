@@ -501,7 +501,7 @@ behavior per provider in `models.json`:
 
 - `"cache-affine"` (default) keeps the existing session-affine rendezvous order, with the user's stored account order taking precedence.
 - `"fill-first"` uses the user's stored account order, followed by the remaining accounts in their stored order, and selects the first usable account.
-- `"round-robin"` assigns consecutive new affinity keys to consecutive accounts. A session retains its chosen account until a block or the headroom preference requires another account. The cursor and choices are held in memory for the life of the process.
+- `"round-robin"` assigns consecutive new affinity keys to consecutive accounts. A session retains its chosen account until a block or the headroom preference requires another account. A request without an affinity key takes the next turn on every lane. A pinned request, and on the Claude lane one with `accountFallback: false`, never advances the cursor. The cursor and choices are held in memory for the life of the process; each provider keeps its 256 most recently used sessions.
 
 An explicitly configured strategy takes precedence over the legacy `affinity` toggle.
 Without `accountStrategy`, an existing `affinity: false` configuration keeps its behavior.
@@ -522,9 +522,13 @@ Project settings override global settings. The same three values and default app
 Claude also retains a usable resident session's account to preserve its prompt cache.
 
 All three strategies prefer accounts whose reported subscription windows are below 95% usage.
-Missing usage data and windows whose reset time has passed do not cause a skip. If every usable
-account is near its limit, the normal choice still receives the request. An explicit account pin
-always wins, and Claude's `accountFallback: false` still prevents automatic account switching.
+Missing usage data and windows whose reset time has passed do not cause a skip. A window that names
+no reset time stops counting 24 hours after it was reported. If every usable account is near its
+limit, the normal choice still receives the request. An explicit account pin always wins, and
+Claude's `accountFallback: false` still prevents automatic account switching. The account a headroom
+skip moved a session to is remembered, but only to choose among accounts with headroom when the
+stored order's first account has none: once that account has headroom again, the stored order wins,
+and a failover's next account is never remembered.
 
 API key credentials can also include provider-scoped environment values. These values are used before process environment variables when resolving the credential key, provider/model headers, and provider configuration such as Cloudflare account IDs, Azure OpenAI settings, Vertex project/location, Bedrock settings, `PI_CACHE_RETENTION`, and `HTTP_PROXY`/`HTTPS_PROXY`.
 

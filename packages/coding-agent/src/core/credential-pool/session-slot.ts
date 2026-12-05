@@ -9,7 +9,9 @@ type SlotHeadroom = {
 	providerId: string;
 	limits: readonly AccountLimits[];
 	now: number;
-	/** The account an earlier headroom skip moved this session to. */
+	/** This session's round-robin turn: the account it holds, which leads the order. */
+	held?: string;
+	/** The account an earlier headroom skip moved this session to; it only breaks a headroom tie (senpi#5100). */
 	remembered?: string;
 };
 
@@ -79,7 +81,14 @@ export function pickRotationSlot<TSlot extends RotationSlot>(
 	const ordered = orderRotationSlots(candidates, policy);
 	const headroom = policy.headroom;
 	if (!headroom) return ordered[0];
-	return preferHeadroom(ordered, headroom.providerId, headroom.limits, headroom.now, headroom.remembered)[0];
+	return preferHeadroom(
+		ordered,
+		headroom.providerId,
+		headroom.limits,
+		headroom.now,
+		headroom.held,
+		headroom.remembered,
+	)[0];
 }
 
 /**

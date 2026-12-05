@@ -41,9 +41,20 @@ export function orderAccounts<T extends { readonly name: string }>(
 	}
 }
 
+/** A reading of a window that names no reset stops counting this long after it was reported (senpi#5100). */
+export const READING_WITHOUT_RESET_TTL_MS = 24 * 60 * 60_000;
+
+function windowStillLive(resetsAt: string | undefined, reportedAt: string, now: number): boolean {
+	if (resetsAt !== undefined) return !(Date.parse(resetsAt) <= now);
+	return now - Date.parse(reportedAt) < READING_WITHOUT_RESET_TTL_MS;
+}
+
 /**
- * Reported usage is a preference, not a block. Preserve the normal order when
- * no account has headroom, and ignore windows that have already reset.
+ * Reported usage is a preference, not a block. Preserve the normal order when no account has headroom, and ignore
+ * windows that have already reset or whose reading has expired. `preferredAccount` (a session's held or resident
+ * account) leads the order; `headroomMemory` (the account an earlier headroom skip moved the session to) only breaks
+ * the tie among accounts with headroom when the order's own first account has none, so the user's order and a
+ * failover's choice always win (senpi#5100).
  */
 export function preferHeadroom<T extends { readonly name: string }>(
 	ordered: readonly T[],
@@ -51,6 +62,7 @@ export function preferHeadroom<T extends { readonly name: string }>(
 	limits: readonly AccountLimits[],
 	now: number,
 	preferredAccount?: string,
+	headroomMemory?: string,
 ): readonly T[] {
 	const preferred = ordered.find((account) => account.name === preferredAccount);
 	const normal =
@@ -61,13 +73,16 @@ export function preferHeadroom<T extends { readonly name: string }>(
 				(limit) =>
 					limit.provider === provider &&
 					limit.windows.some(
-						(window) =>
-							window.usedPercent >= 95 &&
-							(window.resetsAt === undefined || !(Date.parse(window.resetsAt) <= now)),
+						(window) => window.usedPercent >= 95 && windowStillLive(window.resetsAt, limit.reportedAt, now),
 					),
 			)
 			.map((limit) => limit.account),
 	);
 	const withHeadroom = normal.filter((account) => !nearLimit.has(account.name));
-	return withHeadroom.length > 0 ? withHeadroom : normal;
+	if (withHeadroom.length === 0) return normal;
+	if (withHeadroom[0] === normal[0]) return withHeadroom;
+	const remembered = withHeadroom.find((account) => account.name === headroomMemory);
+	return remembered === undefined
+		? withHeadroom
+		: [remembered, ...withHeadroom.filter((account) => account !== remembered)];
 }

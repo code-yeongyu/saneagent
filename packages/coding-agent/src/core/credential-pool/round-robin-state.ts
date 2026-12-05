@@ -27,6 +27,16 @@ class RoundRobinState {
 		}
 		return session;
 	}
+
+	/**
+	 * The turn a request would start from without taking one: a pinned request or one with account fallback off
+	 * never advances the cursor (senpi#5100), so it reads the held turn or the next one.
+	 */
+	peek(provider: string, affinityKey?: string): RoundRobinSession {
+		const state = this.#providers.get(provider);
+		const held = affinityKey === undefined ? undefined : state?.sessions.get(affinityKey);
+		return held ?? { offset: state?.next ?? 0 };
+	}
 }
 
 export const roundRobinState = new RoundRobinState();
