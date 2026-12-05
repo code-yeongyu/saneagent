@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // Ported from pingdotgg/t3code#23799. Comments and regex literals are not product copy.
+// Scope (senpi#4123): JS/TS strings, templates and JSX text only. Shipped Markdown (skill references, AGENTS.md) and
+// non-JS kernel preludes stay unlinted: the em dashes there are guidance prose or comments, much of it vendored, and
+// oxlint does not parse those files. Extend the check when one of them starts carrying strings a user or agent reads.
 const EM_DASH = "\u2014";
 const MESSAGE = "No em dashes in product copy. Use a period, comma, colon, or parentheses instead.";
 
