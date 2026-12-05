@@ -84,6 +84,5 @@ describe("senpi#6346: show_html_page claims an inline display only for a client 
 			);
 			expect(JSON.stringify(end.result)).toMatch(expected);
 		},
-		120_000,
 	);
 });
