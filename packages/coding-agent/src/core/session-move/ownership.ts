@@ -118,3 +118,16 @@ export class SessionMovedAwayError extends Error {
 		this.ownership = ownership;
 	}
 }
+
+/**
+ * The refusal an input path answers before admitting into a session this process no longer owns (senpi#5889,
+ * senpi#6074). The verdict is the same fold every persisted write is checked against, so admission and the write
+ * that would follow cannot disagree.
+ */
+export function movedAwayError(session: {
+	getOwnership(): SessionOwnership;
+	getSessionFile(): string | undefined;
+}): SessionMovedAwayError | undefined {
+	const ownership = session.getOwnership();
+	return ownership.writable ? undefined : new SessionMovedAwayError(session.getSessionFile() ?? "", ownership);
+}
