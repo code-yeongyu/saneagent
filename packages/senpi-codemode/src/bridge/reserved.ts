@@ -17,6 +17,8 @@ export const RESERVED_HANDLE_SEND_TOOL = "__handle_send__" as const;
 export const RESERVED_HANDLE_CANCEL_TOOL = "__handle_cancel__" as const;
 /** In-cell `packages.install(manager, requirements, {timeout?})`: the `%pip` / `%bun` / `%npm` installer as a call. */
 export const RESERVED_PACKAGES_INSTALL_TOOL = "__packages_install__" as const;
+/** The JS kernel's fill-by-reference hook (senpi#7945): resolves a secret reference for the browser library, never for the model. */
+export const RESERVED_SECRET_FILL_TOOL = "__secret_fill__" as const;
 /** Canonical oh-my-pi eval-timeout pause operation. */
 export const TIMEOUT_PAUSE_OP = "timeout-pause" as const;
 /** Canonical oh-my-pi eval-timeout resume operation. */

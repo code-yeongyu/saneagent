@@ -184,6 +184,10 @@ function loginFailure(result: Exclude<ClaudeCliLoginResult, { outcome: "success"
 	if (result.reason === "org_not_allowed")
 		return new Error("Claude sign-in failed: your organization does not allow it");
 	if (result.reason === "spawn_failed") return new Error("Claude sign-in failed: the Claude Code CLI could not start");
+	if (result.reason === "no_authorization_code")
+		return new Error(
+			"Claude sign-in failed: Claude refused the sign-in without a code. The claude.ai account signed in to your browser may be restricted; sign out of claude.ai in the browser or use copy-code login, then try again.",
+		);
 	return new Error(`${LOGIN_FAILURE_MESSAGES.failed} (${result.reason})`);
 }
 

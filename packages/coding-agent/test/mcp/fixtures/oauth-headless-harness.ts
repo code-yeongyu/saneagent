@@ -7,6 +7,7 @@ import type { McpOAuthProvider } from "../../../src/core/extensions/builtin/mcp/
 import { McpTokenStore } from "../../../src/core/extensions/builtin/mcp/auth/token-store.ts";
 import type { McpServerConfig } from "../../../src/core/extensions/builtin/mcp/config-schema.ts";
 import { type IdpFixture, spawnOAuthIdp } from "./spawn-idp.ts";
+import { nearExpiry } from "./oauth-expiry.ts";
 
 export const cleanups: (() => Promise<void>)[] = [];
 export async function idp(args: string[] = []): Promise<IdpFixture> {
@@ -74,7 +75,7 @@ export async function followAuthorize(url: string): Promise<string> {
 export async function poisonRefreshToken(harness: Harness): Promise<void> {
 	await harness.store.update((current) => ({
 		...current,
-		expiresAt: Date.now() + 60_000,
+		...nearExpiry(),
 		refreshToken: "RT_UNKNOWN",
 	}));
 }

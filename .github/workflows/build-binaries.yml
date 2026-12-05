@@ -29,9 +29,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # senpi#7902: the standalone archives ship the PTY addons CI builds from the source commit, the same
+  # native-prebuild-* artifacts the npm publish stages, never the checked-in packages/pty prebuild.
+  native-prebuilds:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-prebuilds.yml
+    with:
+      ref: ${{ github.event.inputs.source_ref || github.event.inputs.tag || github.ref_name }}
+
   # Keep the public GitHub Release publication last. Binary assets are staged in
   # a draft release first; cleanup removes the draft if later publishing fails.
   build:
+    needs: native-prebuilds
+    # native-prebuilds skips its build jobs when every target is reused (senpi#6622), so its readiness is read from
+    # the output its ready job sets, not from the call's result (as publish-npm.yml does).
+    if: ${{ always() && needs.native-prebuilds.outputs.ready == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -62,8 +75,25 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
 
+      - name: Download native prebuilds
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: native-prebuild-*
+          path: ${{ runner.temp }}/native-prebuild-artifacts
+          merge-multiple: true
+
       - name: Build binaries
-        run: ./scripts/build-binaries.sh
+        if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''
+        run: ./scripts/build-binaries.sh --native-prebuilds "${RUNNER_TEMP}/native-prebuild-artifacts"
+
+      # A source commit cut before senpi#7902: its build-binaries.sh takes no --native-prebuilds and packages
+      # the way it shipped then.
+      - name: Build binaries (source commit before senpi#7902)
+        if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''
+        run: |
+          set -euo pipefail
+          echo "PTY prebuilds: scripts/copy-native-pty-prebuilds.mjs is absent at this source commit (cut before senpi#7902); built with that commit's own build-binaries.sh." | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          ./scripts/build-binaries.sh
 
       - name: Prepare GitHub release payload
         run: |

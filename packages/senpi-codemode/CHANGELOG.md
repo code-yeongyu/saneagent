@@ -12,6 +12,155 @@
 
 ### Removed
 
+## [2026.12.5] - 2026-12-05
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The eval prompt asks for the bun skill only before installing a package, starting a server or PTY, running tests, or starting a long run, and says inline that `Bun.$` throws on a non-zero exit (`.nothrow()` when failure is data); the rendered prompt is 61 characters shorter with the skill and unchanged without it ([#8032](https://github.com/code-yeongyu/senpi/pull/8032), [#8028](https://github.com/code-yeongyu/senpi/issues/8028))
+
+### Fixed
+
+- A failed `Bun.$` in a js eval cell names its command and carries a bounded stderr tail (stdout tail when stderr is empty) instead of only "Failed with exit code N"; `parallel()` lets every thunk settle and, when any failed, throws one `ParallelError` listing each item's outcome in input order with the settled results on `error.results` (js and py kernels) ([#8037](https://github.com/code-yeongyu/senpi/pull/8037), [#8026](https://github.com/code-yeongyu/senpi/issues/8026))
+
+### Removed
+
+## [2026.12.1-6] - 2026-12-02
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping, aborting or timing out an eval cell closes the `Bun.WebView`s it opened (including one still launching) and ends their Chrome once no other view uses it; `interrupt { background: "stop" }` names the detached cells of the interrupted turn ([#7986](https://github.com/code-yeongyu/senpi/pull/7986), [#7984](https://github.com/code-yeongyu/senpi/issues/7984))
+
+### Removed
+
+## [2026.12.1-5] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1-4] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.12.1-3] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- Stopping a JS cell retires its whole process tree on a loaded host: the stop's own process-table reads are no longer killed as the cell's children, which let a forked grandchild escape ([#7975](https://github.com/code-yeongyu/senpi/pull/7975))
+
+### Removed
+
+## [2026.12.1-2] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+- `eval_cells.stop_all` extension RPC: stops every detached cell and delivers each notice at the next turn instead of starting one ([#7867](https://github.com/code-yeongyu/senpi/pull/7867))
+- The JavaScript kernel installs the `omowright/secret-resolver/v1` hook, backed by the reserved `__secret_fill__` bridge call, so omowright's `fillSecret` resolves references through the session's registered resolvers ([#7950](https://github.com/code-yeongyu/senpi/pull/7950))
+
+### Changed
+
+### Fixed
+
+- `/stop all` and `stop_session` stop every detached eval cell (and the `agent()` fan-outs and workflow runs inside it) without waking the stopped session ([#7084](https://github.com/code-yeongyu/senpi/pull/7084))
+
+### Removed
+
+## [2026.12.1] - 2026-12-01
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- Eval kernels (js, py, rb, jl) and their children never inherit the names listed in `<BRAND>_ENGINE_ONLY_ENV`, and while such a list is set the JS kernel always runs in its own process, whatever `isolation.js` or `SENPI_CODEMODE_JS_ISOLATION` says ([#7901](https://github.com/code-yeongyu/senpi/pull/7901))
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-5] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [2026.11.30-4] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+- An idle Python eval kernel no longer keeps exited children of dropped `Popen` handles as zombies ([#7347](https://github.com/code-yeongyu/senpi/pull/7347))
+
+### Removed
+
+## [2026.11.30-3] - 2026-11-30
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
 ## [2026.11.30-2] - 2026-11-30
 
 ### Breaking Changes

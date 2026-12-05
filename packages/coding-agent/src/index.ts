@@ -99,6 +99,17 @@ export {
 	releaseKillGuardRuntime,
 } from "./core/kill-guard/runtime.ts";
 export { CREDENTIAL_PLACEHOLDER, withCredentialProxy } from "./core/credential-proxy/runtime.ts";
+export {
+	SECRET_RESOLVER_CODES,
+	SecretResolverConflictError,
+	type SecretFillRequest,
+	type SecretFillResolution,
+	type SecretResolutionCode,
+	type SecretResolverAnswer,
+	type SecretResolverCode,
+	type SecretResolverRegistration,
+	type SecretResolverRequest,
+} from "./core/secret-fill/resolvers.ts";
 // Job widgets: hosts register background jobs and their widget-author model route
 export * from "./core/extensions/builtin/job-widgets/public.ts";
 export {
@@ -242,6 +253,12 @@ export type {
 	SessionParkedEvent,
 	SessionResumedEvent,
 	SessionShutdownEvent,
+	SessionStopEvent,
+	SessionStopFailedItem,
+	SessionStopItem,
+	SessionStopOwnerReport,
+	SessionStopReport,
+	SessionStopResult,
 	SessionStartEvent,
 	SessionTreeEvent,
 	SlashCommandInfo,
@@ -443,6 +460,7 @@ export {
 	SessionManager,
 	type SessionMessageEntry,
 	type SessionProjection,
+	SessionReadNotAwaitedError,
 	SessionTranscriptUnreadableError,
 	type SessionTreeNode,
 	sessionEntryToContextMessages,
@@ -483,6 +501,7 @@ export type {
 export { DeviceMachineConflictError } from "./core/extensions/types.ts";
 export { DeviceUnavailableError } from "./core/tools/bash.ts";
 export { createToolMachine, type ToolMachine, type ToolPathPolicy } from "./core/tools/machine.ts";
+export { isEmptyOutputPlaceholder } from "./core/tools/model-only-text.ts";
 // Tools
 export {
 	type BashOperations,
@@ -533,6 +552,7 @@ export {
 	type WriteToolOptions,
 	withFileMutationQueue,
 } from "./core/tools/index.ts";
+export { resolveToCwd } from "./core/tools/path-utils.ts";
 export {
 	type CompactReadClassification,
 	classifyRead,
@@ -595,6 +615,7 @@ export {
 	HOST_EXIT_USAGE,
 	HOST_PROTOCOL_VERSION,
 	type HostAction,
+	type HostChildRow,
 	type HostDaemonPaths,
 	type HostDecision,
 	type HostDecisionClient,
@@ -724,6 +745,7 @@ export {
 export { collectOrphanedChildren } from "./modes/rpc/child-reaper.ts";
 // Shell utilities
 export { readSessionRetirement, retireSession, type SessionRetirement } from "./core/session-retirement.ts";
+export { agentChildEnvironmentOf, engineOnlyEnvActive } from "./core/engine-only-env.ts";
 export { childEnvironmentOf } from "./modes/rpc/host-identity-env.ts";
 export { withBundledBunCommands } from "./utils/bundled-bun.ts";
 // Clipboard utilities

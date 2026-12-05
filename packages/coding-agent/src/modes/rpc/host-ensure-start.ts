@@ -11,16 +11,12 @@ import { clearHostRegistration, writeHostRegistration } from "./host-daemon-regi
 import { callerHostOwner, writeHostOwner, writeHostSettings } from "./host-daemon-state.ts";
 import { hostChildArgv, isCompatible } from "./host-ensure-client.ts";
 import {
-	announceStop,
 	DEFAULT_STOP_TIMEOUT_MS,
-	delay,
 	ensureSender,
 	isNodeErrorCode,
-	recordEscalation,
-	SIGKILL_GRACE_MS,
 	type StopTarget,
-	signalPid,
 	stopSpawnedChild,
+	stopUnregisteredStart,
 } from "./host-ensure-stop.ts";
 import type { EnsuredHost, EnsureHostOptions } from "./host-ensure-types.ts";
 import { defaultHostLaunch, PINNED_HOST_CLIENT_CAPABILITIES } from "./host-launch.ts";
@@ -117,6 +113,7 @@ export async function startHost(
 			attempt: nonce,
 			coordinated: "reportsStartup" in launch && launch.reportsStartup === true,
 			...(testOptions?.readinessTimeoutMs ? { decisionBudgetMs: testOptions.readinessTimeoutMs } : {}),
+			...(options.onStartupMark === undefined ? {} : { onMark: options.onStartupMark }),
 		});
 		// The fillers are decided by the stdio, and the hand-off in the environment names them: stdio first.
 		const base: ("ignore" | "pipe" | number)[] = options.presenterBootstrap
@@ -226,7 +223,13 @@ export async function startHost(
 	const result = await driveStartupToReady({ attempt, socket, childExit, presenterEnrollment, isCompatible });
 	if (result.ready) {
 		await clearStartupIntent(paths.dir);
-		return { pid: pidFile.pid, socket, reused: false, release: result.hold.release };
+		return {
+			pid: pidFile.pid,
+			socket,
+			reused: false,
+			release: result.hold.release,
+			startup: attempt.controller.timeline,
+		};
 	}
 	await testOptions?.beforeReadinessTeardown?.();
 	// Teardown runs for the diagnostic's sake, so it must never replace it: the finalizer keeps the original
@@ -253,29 +256,6 @@ export async function startHost(
 	// appeared while readiness was being checked. Never unlink an endpoint we
 	// cannot prove this start owned.
 	throw new Error(diagnostic);
-}
-
-/** A start that failed before its registration: SIGTERM, a 2 s grace, SIGKILL, and the record of it. */
-async function stopUnregisteredStart(
-	child: ReturnType<typeof spawn>,
-	childExit: Promise<ChildExit>,
-	target: StopTarget,
-): Promise<void> {
-	const pid = child.pid;
-	const running = () => child.exitCode === null && child.signalCode === null;
-	if (pid === undefined || !running()) return;
-	const announced = await announceStop(target, pid);
-	try {
-		signalPid(pid, "SIGTERM");
-	} catch {}
-	await Promise.race([childExit, delay(2_000)]);
-	if (!running()) return;
-	try {
-		signalPid(pid, "SIGKILL");
-	} catch {}
-	const gone = await Promise.race([childExit.then(() => true), delay(SIGKILL_GRACE_MS).then(() => false)]);
-	if (!gone) throw new Error(`RPC socket host pid ${pid} remained alive after SIGKILL`);
-	await recordEscalation(target, announced);
 }
 
 export async function appendStderr(paths: HostDaemonPaths, message: string): Promise<string> {

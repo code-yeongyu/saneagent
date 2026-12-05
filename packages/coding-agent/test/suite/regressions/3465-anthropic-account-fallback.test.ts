@@ -1,6 +1,6 @@
 // Issue #3465: disabling model fallback must not be the only way to control account spending.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AccountSlot,
 	emptyCredential,
@@ -17,9 +17,6 @@ import { loadAnthropicSubscriptionProviderSettings } from "../../../src/core/ext
 import { withAuthGuidance } from "../../../src/core/extensions/builtin/anthropic-subscription/stream-guidance.ts";
 import { InMemorySettingsStorage, SettingsManager } from "../../../src/core/settings-manager.ts";
 import { cliAccountOf, cliAuthBlock, cliLaneEnv, cliSlot } from "../../support/claude-cli-test-slots.ts";
-
-// Captured before any test installs fake timers.
-const realSetImmediate = globalThis.setImmediate;
 
 const now = 1_800_000_000_000;
 const providerId = "anthropic-subscription";
@@ -107,7 +104,6 @@ afterEach(() => {
 	// A plain rate limit is held per session in process memory (senpi#3466); every case reuses one session.
 	for (const name of ["primary", "secondary", "alpha", "bravo"]) forgetSessionBlocksFor(name);
 	resetAuthLaneBoundary();
-	vi.useRealTimers();
 });
 
 describe("Anthropic account fallback opt-out", () => {
@@ -271,23 +267,19 @@ describe("Anthropic account fallback opt-out", () => {
 	});
 
 	it("still retries a transient failure on the same account", async () => {
-		vi.useFakeTimers();
 		await configure();
+		// The backoff is the lane's injected wait, answered at once: no timer races the lane's real store reads (senpi#3465).
+		const waits: number[] = [];
+		overrideAuthLaneBoundary({
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+		});
 		let failures = 0;
 		const run = request(settings({ accountFallback: false }), () => (failures++ === 0 ? "overloaded" : undefined));
-		let settled = false;
-		const completed = expect(run.completion).resolves.toHaveLength(1);
-		void run.completion.finally(() => {
-			settled = true;
-		});
-		// The lane reads the sign-in store asynchronously before an attempt (a linked store is the owner's): let real
-		// I/O finish between timer flushes, so the retry's backoff timer exists before it is run.
-		for (let turn = 0; turn < 100 && !settled; turn++) {
-			await vi.runAllTimersAsync();
-			await new Promise((resolve) => realSetImmediate(resolve));
-		}
-		await completed;
+		await expect(run.completion).resolves.toHaveLength(1);
 		expect(run.attempts).toEqual(["primary", "primary"]);
+		expect(waits).toEqual([1_000]);
 	});
 
 	it.each([

@@ -1,7 +1,10 @@
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, expect, it, vi } from "vitest";
-import { ModernSubscriptions } from "../../src/core/extensions/builtin/mcp/modern/subscriptions.ts";
+import {
+	bindModernResourceInterest,
+	ModernSubscriptions,
+} from "../../src/core/extensions/builtin/mcp/modern/subscriptions.ts";
 import { ModernSdkBridge } from "../../src/core/extensions/builtin/mcp/modern/sdk-bridge.ts";
 import { probeStdioTransport } from "../../src/core/extensions/builtin/mcp/modern/stdio-probe.ts";
 import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
@@ -37,6 +40,39 @@ function listenId(sent: JSONRPCMessage[]): string | number {
 	const listen = sent.findLast((message) => "method" in message && message.method === "subscriptions/listen");
 	if (!listen || !("id" in listen) || listen.id === undefined) throw new Error("Missing listen request");
 	return listen.id;
+}
+const listens = (sent: JSONRPCMessage[]) =>
+	sent.filter((message) => "method" in message && message.method === "subscriptions/listen");
+
+/** The connection-owned interest set as `resources.ts` hands it over, driven directly by the test. */
+function interest(initial: string[] = []) {
+	let uris = initial;
+	const listeners = new Set<() => void>();
+	return {
+		uris: () => uris,
+		onChange(listener: () => void) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		set(next: string[]) {
+			uris = next;
+			for (const listener of listeners) listener();
+		},
+		listeners,
+	};
+}
+
+/** Outgoing client messages pass through a transport bound to `source`, as on a live connection. */
+function boundTransport(subscriptions: ModernSubscriptions, source: ReturnType<typeof interest>): Transport {
+	const transport: Transport = {
+		async start() {},
+		async close() {},
+		async send(message) {
+			subscriptions.outgoing(message);
+		},
+	};
+	bindModernResourceInterest(transport, source);
+	return transport;
 }
 
 // #4193: exercise both negotiated transport paths, including stdio's live-ID routing.
@@ -109,7 +145,35 @@ it("HTTP completion without a graceful response retries instead of retaining a d
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each([true, false])("4193 graceful response ends the stream with subscription metadata=%s", async (withMeta) => {
+// D-43 replaces the 4193 rule that a graceful response retires the stream for good.
+it.each([true, false])(
+	"4193 graceful response with subscription metadata=%s retires that stream and reopens after one backoff step",
+	async (withMeta) => {
+		vi.useFakeTimers();
+		const sent: JSONRPCMessage[] = [];
+		const subscriptions = new ModernSubscriptions(async (message) => {
+			sent.push(message);
+		}, discovery.capabilities);
+		subscriptions.outgoing(list(1));
+		const id = listenId(sent);
+		expect(
+			subscriptions.incoming({
+				jsonrpc: "2.0",
+				id,
+				result: { resultType: "complete", ...(withMeta ? { _meta: { [key]: id } } : {}) },
+			}),
+		).toBe(false);
+		expect(subscriptions.incoming(notification("notifications/tools/list_changed", id))).toBe(false);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(listens(sent)).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(listens(sent)).toHaveLength(2);
+		subscriptions.dispose();
+		expect(vi.getTimerCount()).toBe(0);
+	},
+);
+
+it("a graceful end after dispose schedules no reopen", async () => {
 	vi.useFakeTimers();
 	const sent: JSONRPCMessage[] = [];
 	const subscriptions = new ModernSubscriptions(async (message) => {
@@ -117,18 +181,28 @@ it.each([true, false])("4193 graceful response ends the stream with subscription
 	}, discovery.capabilities);
 	subscriptions.outgoing(list(1));
 	const id = listenId(sent);
-	expect(
-		subscriptions.incoming({
-			jsonrpc: "2.0",
-			id,
-			result: { resultType: "complete", ...(withMeta ? { _meta: { [key]: id } } : {}) },
-		}),
-	).toBe(false);
-	expect(subscriptions.incoming(notification("notifications/tools/list_changed", id))).toBe(false);
-	await vi.runAllTimersAsync();
-	expect(sent).toHaveLength(1);
 	subscriptions.dispose();
+	subscriptions.incoming({ jsonrpc: "2.0", id, result: { resultType: "complete" } });
 	expect(vi.getTimerCount()).toBe(0);
+	await vi.runAllTimersAsync();
+	expect(listens(sent)).toHaveLength(1);
+});
+
+it("never opens a stream when the capabilities offer no notification type", async () => {
+	vi.useFakeTimers();
+	const sent: JSONRPCMessage[] = [];
+	const source = interest(["test://a"]);
+	const subscriptions = new ModernSubscriptions(
+		async (message) => {
+			sent.push(message);
+		},
+		{ tools: {}, resources: {} },
+	);
+	await boundTransport(subscriptions, source).send(list(1));
+	source.set(["test://a", "test://b"]);
+	await vi.runAllTimersAsync();
+	expect(listens(sent)).toEqual([]);
+	subscriptions.dispose();
 });
 
 it("abrupt HTTP failure uses bounded exponential backoff and dispose cancels the pending retry", async () => {
@@ -155,19 +229,20 @@ it("abrupt HTTP failure uses bounded exponential backoff and dispose cancels the
 	expect(sent).toHaveLength(3);
 });
 
-it("4193 paginated resource lists hand over delivery only after replacement acknowledgment", async () => {
+// D-46: the replacement stream now follows the read-interest set instead of a resources/list sweep.
+it("4193 an interest change hands over delivery only after replacement acknowledgment", async () => {
+	vi.useFakeTimers();
 	const sent: JSONRPCMessage[] = [];
+	const source = interest();
 	const subscriptions = new ModernSubscriptions(async (message) => {
 		sent.push(message);
 	}, discovery.capabilities);
-	subscriptions.outgoing(list(1));
+	await boundTransport(subscriptions, source).send(list(1));
 	const first = listenId(sent);
 	subscriptions.incoming(notification("notifications/subscriptions/acknowledged", first, { toolsListChanged: true }));
-	subscriptions.outgoing({ jsonrpc: "2.0", id: 2, method: "resources/list" });
-	subscriptions.incoming({ jsonrpc: "2.0", id: 2, result: { resources: [{ uri: "test://a" }], nextCursor: "next" } });
+	source.set(["test://b", "test://a"]);
 	expect(listenId(sent)).toBe(first);
-	subscriptions.outgoing({ jsonrpc: "2.0", id: 3, method: "resources/list", params: { cursor: "next" } });
-	subscriptions.incoming({ jsonrpc: "2.0", id: 3, result: { resources: [{ uri: "test://b" }] } });
+	await vi.advanceTimersByTimeAsync(300);
 	const second = listenId(sent);
 	expect(second).not.toBe(first);
 	expect(sent.at(-1)).toMatchObject({
@@ -196,14 +271,16 @@ it("4193 paginated resource lists hand over delivery only after replacement ackn
 	subscriptions.dispose();
 });
 
-it("4193 resource updates reach refresh handlers only for an accepted URI", () => {
+it("4193 resource updates reach the SDK handlers only for an accepted URI", async () => {
 	const sent: JSONRPCMessage[] = [];
 	const subscriptions = new ModernSubscriptions(async (message) => {
 		sent.push(message);
 	}, discovery.capabilities);
-	subscriptions.outgoing({ jsonrpc: "2.0", id: 1, method: "resources/list" });
-	subscriptions.incoming({ jsonrpc: "2.0", id: 1, result: { resources: [{ uri: "test://a" }, { uri: "test://b" }] } });
+	await boundTransport(subscriptions, interest(["test://a", "test://b"])).send(list(1));
 	const id = listenId(sent);
+	expect(sent.at(-1)).toMatchObject({
+		params: { notifications: { resourceSubscriptions: ["test://a", "test://b"] } },
+	});
 	subscriptions.incoming(
 		notification("notifications/subscriptions/acknowledged", id, {
 			resourceSubscriptions: ["test://a", "test://unrequested"],
@@ -240,7 +317,8 @@ it("4193 acknowledgment missing the required notifications object cancels and re
 	expect(listenId(sent)).not.toBe(id);
 });
 
-it("4193 quick acknowledged disconnects grow backoff until an accepted notification proves health", async () => {
+// D-43: an acknowledgment of the reopened stream resets the backoff; unacknowledged ends keep growing it.
+it("4193 unacknowledged disconnects grow backoff until a reopened stream is acknowledged", async () => {
 	vi.useFakeTimers();
 	const sent: JSONRPCMessage[] = [];
 	const drops: Array<ReturnType<typeof Promise.withResolvers<void>>> = [];
@@ -261,7 +339,6 @@ it("4193 quick acknowledged disconnects grow backoff until an accepted notificat
 	subscriptions.outgoing(list(1));
 	for (const delay of [1000, 2000, 4000]) {
 		const id = listenId(sent);
-		subscriptions.incoming(notification("notifications/subscriptions/acknowledged", id, { toolsListChanged: true }));
 		drops.at(-1)?.resolve();
 		await vi.advanceTimersByTimeAsync(delay - 1);
 		expect(listenId(sent)).toBe(id);
@@ -272,7 +349,6 @@ it("4193 quick acknowledged disconnects grow backoff until an accepted notificat
 	subscriptions.incoming(
 		notification("notifications/subscriptions/acknowledged", healthy, { toolsListChanged: true }),
 	);
-	expect(subscriptions.incoming(notification("notifications/tools/list_changed", healthy))).toBe(true);
 	drops.at(-1)?.resolve();
 	await vi.advanceTimersByTimeAsync(999);
 	expect(listenId(sent)).toBe(healthy);
@@ -280,44 +356,103 @@ it("4193 quick acknowledged disconnects grow backoff until an accepted notificat
 	expect(listenId(sent)).not.toBe(healthy);
 });
 
-it.each([true, false])(
-	"4193 concurrent resource sweeps publish only the latest complete set, latest finishes first=%s",
-	(latestFirst) => {
-		const sent: JSONRPCMessage[] = [];
-		const subscriptions = new ModernSubscriptions(async (message) => {
-			sent.push(message);
-		}, discovery.capabilities);
-		subscriptions.outgoing(list(1));
-		const initial = listenId(sent);
-		subscriptions.outgoing({ jsonrpc: "2.0", id: 2, method: "resources/list" });
-		subscriptions.outgoing({ jsonrpc: "2.0", id: 3, method: "resources/list" });
-		subscriptions.incoming({
+// D-46: a burst of reads inside the 300 ms window causes one reopen carrying the latest interest set.
+it("debounces interest changes into one reopen after 300 ms", async () => {
+	vi.useFakeTimers();
+	const sent: JSONRPCMessage[] = [];
+	const source = interest();
+	const subscriptions = new ModernSubscriptions(async (message) => {
+		sent.push(message);
+	}, discovery.capabilities);
+	await boundTransport(subscriptions, source).send(list(1));
+	source.set(["test://a"]);
+	await vi.advanceTimersByTimeAsync(150);
+	source.set(["test://a", "test://b"]);
+	await vi.advanceTimersByTimeAsync(149);
+	expect(listens(sent)).toHaveLength(1);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(listens(sent)).toHaveLength(2);
+	expect(sent.at(-1)).toMatchObject({
+		params: { notifications: { resourceSubscriptions: ["test://a", "test://b"] } },
+	});
+	// An evicted URI is dropped at the next reopen.
+	source.set(["test://b"]);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(listens(sent)).toHaveLength(3);
+	expect(sent.at(-1)).toMatchObject({ params: { notifications: { resourceSubscriptions: ["test://b"] } } });
+	subscriptions.dispose();
+	expect(source.listeners.size).toBe(0);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+// D-43: a graceful end (server shutdown, rotation, proxy recycling) must not stop list-change delivery.
+it.each([
+	[
+		"final response",
+		(id: string | number): JSONRPCMessage => ({ jsonrpc: "2.0", id, result: { resultType: "complete" } }),
+	],
+	[
+		"server cancellation",
+		(id: string | number): JSONRPCMessage => ({
 			jsonrpc: "2.0",
-			id: 3,
-			result: { resources: [{ uri: "test://new-a" }], nextCursor: "new" },
-		});
-		subscriptions.incoming({
-			jsonrpc: "2.0",
-			id: 2,
-			result: { resources: [{ uri: "test://old-a" }], nextCursor: "old" },
-		});
-		subscriptions.outgoing({ jsonrpc: "2.0", id: 4, method: "resources/list", params: { cursor: "old" } });
-		subscriptions.outgoing({ jsonrpc: "2.0", id: 5, method: "resources/list", params: { cursor: "new" } });
-		const old: JSONRPCMessage = { jsonrpc: "2.0", id: 4, result: { resources: [{ uri: "test://old-b" }] } };
-		const latest: JSONRPCMessage = { jsonrpc: "2.0", id: 5, result: { resources: [{ uri: "test://new-b" }] } };
-		if (!latestFirst) {
-			subscriptions.incoming(old);
-			expect(listenId(sent)).toBe(initial);
-		}
-		subscriptions.incoming(latest);
-		const published = listenId(sent);
-		expect(sent.at(-1)).toMatchObject({
-			params: { notifications: { resourceSubscriptions: ["test://new-a", "test://new-b"] } },
-		});
-		if (latestFirst) {
-			subscriptions.incoming(old);
-			expect(listenId(sent)).toBe(published);
-		}
-		subscriptions.dispose();
-	},
-);
+			method: "notifications/cancelled",
+			params: { requestId: id },
+		}),
+	],
+] as const)("reopens the listen stream after a graceful %s and keeps delivering changes", async (_label, end) => {
+	vi.useFakeTimers();
+	const sent: JSONRPCMessage[] = [];
+	const subscriptions = new ModernSubscriptions(async (message) => {
+		sent.push(message);
+	}, discovery.capabilities);
+	cleanup.push(async () => subscriptions.dispose());
+	subscriptions.outgoing(list(1));
+	const first = listenId(sent);
+	subscriptions.incoming(notification("notifications/subscriptions/acknowledged", first, { toolsListChanged: true }));
+	expect(subscriptions.incoming(end(first))).toBe(false);
+	await vi.advanceTimersByTimeAsync(1000);
+	const second = listenId(sent);
+	expect(second).not.toBe(first);
+	subscriptions.incoming(notification("notifications/subscriptions/acknowledged", second, { toolsListChanged: true }));
+	expect(subscriptions.incoming(notification("notifications/tools/list_changed", second))).toBe(true);
+});
+
+it("a read during the reopen backoff opens exactly one stream carrying the current filter", async () => {
+	vi.useFakeTimers();
+	const sent: JSONRPCMessage[] = [];
+	const source = interest();
+	const subscriptions = new ModernSubscriptions(async (message) => {
+		sent.push(message);
+	}, discovery.capabilities);
+	cleanup.push(async () => subscriptions.dispose());
+	await boundTransport(subscriptions, source).send(list(1));
+	const first = listenId(sent);
+	subscriptions.incoming({ jsonrpc: "2.0", id: first, result: { resultType: "complete" } });
+	source.set(["test://read"]);
+	await vi.advanceTimersByTimeAsync(300);
+	expect(listens(sent)).toHaveLength(2);
+	expect(sent.at(-1)).toMatchObject({
+		params: { notifications: { toolsListChanged: true, resourceSubscriptions: ["test://read"] } },
+	});
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(listens(sent)).toHaveLength(2);
+});
+
+// D-46: listing resources is not interest in them; the client never subscribes to every listed URI.
+it("does not subscribe to listed resources on its own", () => {
+	const sent: JSONRPCMessage[] = [];
+	const subscriptions = new ModernSubscriptions(async (message) => {
+		sent.push(message);
+	}, discovery.capabilities);
+	subscriptions.outgoing({ jsonrpc: "2.0", id: 1, method: "resources/list" });
+	subscriptions.incoming({
+		jsonrpc: "2.0",
+		id: 1,
+		result: { resources: Array.from({ length: 500 }, (_, index) => ({ uri: `test://${index}` })) },
+	});
+	const opened = listens(sent);
+	expect(opened.length).toBeGreaterThan(0);
+	for (const listen of opened)
+		expect("params" in listen ? listen.params?.notifications : undefined).not.toHaveProperty("resourceSubscriptions");
+	subscriptions.dispose();
+});

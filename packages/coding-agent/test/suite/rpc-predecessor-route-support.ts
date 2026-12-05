@@ -65,7 +65,7 @@ export async function fakePredecessor(
  */
 export async function successorWithPredecessorClaim(
 	cleanups: Cleanups,
-	options: { readonly closeGraceMs?: number } = {},
+	options: { readonly closeGraceMs?: number; readonly onLocalCommand?: (command: WireRecord) => void } = {},
 ) {
 	vi.stubEnv(HOST_GENERATION_ENV, "1");
 	const root = realpathSync(await mkdtemp(join(tmpdir(), "s7098-route-")));
@@ -101,7 +101,11 @@ export async function successorWithPredecessorClaim(
 		registry,
 		writer,
 		{ cwd: root, agentDir, hostContext: { host_instance: "succ" } },
-		async () => ({ handle: async () => {}, dispose: async () => {}, cancelPendingExtensionUiRequests: () => {} }),
+		async () => ({
+			handle: async (command: WireRecord) => options.onLocalCommand?.(command),
+			dispose: async () => {},
+			cancelPendingExtensionUiRequests: () => {},
+		}),
 		{},
 		{ handoverParkedDir: daemonDir },
 	);

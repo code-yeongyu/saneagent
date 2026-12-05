@@ -17,6 +17,7 @@ import {
 	type StartupClock,
 	type StartupController,
 	type StartupLaunchKind,
+	type StartupMark,
 	type StartupOutcome,
 	startStartupController,
 } from "./host-startup-policy.ts";
@@ -56,6 +57,7 @@ export function beginStartupAttempt(options: {
 	readonly attempt: string;
 	/** A successor generation: its own phase path (presenter before publication) and the instance it replaces. */
 	readonly successorOf?: string | null;
+	readonly onMark?: (mark: StartupMark) => void;
 }): StartupAttempt {
 	const successor = options.successorOf !== undefined;
 	const launchKind: StartupLaunchKind = !options.coordinated ? "legacy" : successor ? "successor" : "initial";
@@ -72,6 +74,7 @@ export function beginStartupAttempt(options: {
 		launchKind,
 		clock: options.clock ?? monotonicStartupClock(),
 		decisionBudgetMs: budgetMs,
+		...(options.onMark === undefined ? {} : { onMark: options.onMark }),
 	});
 	const coordinated = options.coordinated;
 	let fillers: readonly number[] = [];
@@ -81,7 +84,15 @@ export function beginStartupAttempt(options: {
 		coordinated,
 		get env(): Readonly<Record<string, string>> {
 			if (!coordinated) return {};
-			return { [HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({ binding, role: "supervisor", budgetMs, fillers }) };
+			return {
+				[HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({
+					binding,
+					role: "supervisor",
+					budgetMs,
+					fillers,
+					progress: true,
+				}),
+			};
 		},
 		stdio(base) {
 			if (!coordinated) return [...base];

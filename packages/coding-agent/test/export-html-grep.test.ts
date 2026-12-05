@@ -22,6 +22,10 @@ function details(): GrepToolDetails {
 		version: 1,
 		engine: "rg",
 		status: "ok",
+		complete: true,
+		resume: null,
+		resumedAfter: null,
+		timeoutMs: 30000,
 		cwd: "/tmp/project",
 		paths: ["/tmp/project"],
 		matches: [
@@ -39,10 +43,10 @@ function details(): GrepToolDetails {
 		scan: {
 			counts: { matches: 1, files: 1, exact: true },
 			filesSearched: 1,
+			filesTotal: 1,
+			resumeAfter: null,
 			limitReached: false,
 			perFileLimitReached: false,
-			skippedOversized: 0,
-			prefixSearched: 0,
 			skippedBinary: 0,
 			missingPaths: [],
 			warnings: [],
