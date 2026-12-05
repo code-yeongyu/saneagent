@@ -23,8 +23,10 @@ const EMBEDDED_PATH =
  * A network URL (`https://host/a/b`, `ssh://host/x`) names no local path, but its `//authority/path` tail reads as an
  * anchored path after the `:`, which Windows resolves to the UNC share `\\\\host\\a\\b` and probes synchronously for
  * minutes (senpi#3404). A scheme of two or more letters keeps a drive (`C://`) out; `file:` URLs do name local paths.
+ * Only `scheme://` followed by a host is a network URL: an empty authority (`sqlite:///db`, `unix:///run/x.sock`,
+ * `git+file:///repo`) names a local path, which is still scanned.
  */
-const NETWORK_URL_START = /(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]+:\/\//y;
+const NETWORK_URL_START = /(?![Ff][Ii][Ll][Ee]:)[A-Za-z][A-Za-z0-9+.-]+:\/\/(?!\/)/y;
 const SCHEME_CHAR = /[A-Za-z0-9+.-]/;
 /** A local operand that may follow a comma inside or after a URL token (`{url,/path}`, `url,~/path`). */
 const LOCAL_ANCHOR = /(?:\/|~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE|[A-Za-z]:[\\/])/y;
@@ -34,7 +36,8 @@ const UNQUOTED_URL_END = /[\s;|&<>()"'`}]/;
  * The command with every network URL token blanked, classified token by token rather than by one pattern over the
  * whole text: a quoted URL runs to its closing quote (its query may hold `&`, `;` or `=`), an unquoted one to
  * whitespace or an unquoted shell metacharacter. Either ends at a comma that starts a local path, so a brace or
- * comma alternative next to the URL is still extracted as a local operand.
+ * comma alternative next to the URL is still extracted as a local operand, and at a command or parameter substitution
+ * (`` ` ``, `$(`, `${`), whose operand the shell reads even inside double quotes.
  */
 function withoutNetworkUrls(command: string): string {
 	let out = "";
@@ -47,6 +50,7 @@ function withoutNetworkUrls(command: string): string {
 			while (end < command.length) {
 				const next = command[end] as string;
 				if (/\s/.test(next) || next === "`") break;
+				if (next === "$" && (command[end + 1] === "(" || command[end + 1] === "{")) break;
 				if (quote !== undefined ? next === quote : UNQUOTED_URL_END.test(next)) break;
 				if (next === ",") {
 					LOCAL_ANCHOR.lastIndex = end + 1;

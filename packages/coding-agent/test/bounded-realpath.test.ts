@@ -146,6 +146,35 @@ describe("bounded resolution", () => {
 		await expect(canonical).resolves.toBe(join(dir, "logs", "out.log"));
 	});
 
+	// Security read of #5533 (N2): the open(2)-free walk gets the same deadline; a path that resolves within neither is refused.
+	it("refuses a path whose fallback walk also outlives its deadline", async () => {
+		// given
+		const dir = createRoot();
+		mkdirSync(join(dir, "logs"));
+		fsState.hangRealpath = true;
+		const entered = Promise.withResolvers<void>();
+		fsState.holdStat = async (path) => {
+			if (path === join(dir, "logs")) {
+				entered.resolve();
+				await new Promise<never>(() => {});
+			}
+		};
+		const realpathHung = Promise.withResolvers<void>();
+		fsState.onHungRealpath = realpathHung.resolve;
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+		// when
+		const canonical = canonicalizeFilesystemPath(join(dir, "logs", "out.log"));
+		canonical.catch(() => undefined);
+		await realpathHung.promise;
+		await vi.advanceTimersToNextTimerAsync();
+		await entered.promise;
+		await vi.advanceTimersToNextTimerAsync();
+
+		// then
+		await expect(canonical).rejects.toThrow(/did not resolve before its deadline.*refused/);
+	});
+
 	it("still serializes one file when realpath never returns", async () => {
 		// given
 		const dir = createRoot();

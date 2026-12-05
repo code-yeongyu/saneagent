@@ -86,8 +86,8 @@ async function canonicalizeByOpening(filePath: string): Promise<string> {
  * that is what supplies the on-disk case of a case-insensitive name, applies `..` the way the
  * following I/O will, and fails closed on EACCES/EIO/ELOOP instead of guessing. Because this runs
  * before every read/ls/grep/find/edit/write and `realpath` never returns on a wedged mount, the
- * traversal is bounded by a deadline; past it the open(2)-free walker answers instead, which still
- * refuses to guess past a non-missing error. The deadline bounds the caller but not the abandoned call, which keeps a
+ * traversal is bounded by a deadline; past it the open(2)-free walker answers instead, under a deadline of its own, and
+ * still refuses to guess past a non-missing error; a path neither answers in time is refused. The deadline bounds the caller but not the abandoned call, which keeps a
  * thread of the shared filesystem pool until the mount answers (senpi#7157), so a path under an automount trigger that has
  * not mounted is resolved in a child process instead (`automount-realpath.ts`): a working automounter mounts it and the
  * policy sees where its symlinks really lead; one that does not answer leaves the path unknown, and it is refused.
@@ -97,7 +97,14 @@ export async function canonicalizeFilesystemPath(filePath: string): Promise<stri
 	if ((await automountTriggerPath(absolutePath)) !== undefined) return canonicalizeUnderAutomount(absolutePath);
 	const canonicalPath = await withResolutionDeadline(canonicalizeByOpening(absolutePath));
 	if (canonicalPath !== RESOLUTION_TIMED_OUT) return canonicalPath;
-	return realpathWithoutOpenStrictAsync(absolutePath);
+	// The open(2)-free walk still lstats each component, which a wedged mount can hold just as long: it gets the same
+	// deadline, and a path that resolves within neither is unknown, so it is refused rather than waited on.
+	const walkedPath = await withResolutionDeadline(realpathWithoutOpenStrictAsync(absolutePath));
+	if (walkedPath !== RESOLUTION_TIMED_OUT) return walkedPath;
+	throw new MachineOpError(
+		"policy_denied",
+		`${absolutePath} did not resolve before its deadline, so where it leads is unknown; refused`,
+	);
 }
 
 async function canonicalizeUnderAutomount(absolutePath: string): Promise<string> {
