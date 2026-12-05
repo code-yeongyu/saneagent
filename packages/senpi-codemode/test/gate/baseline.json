@@ -8096,7 +8096,10 @@
       "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells": "passed",
       "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) records succeeded %load paths through eval tool and names them once on restart, reload, and reset": "passed",
       "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names loaded %load paths even when 0 user globals were defined on forced JS restart and idle-park restart": "passed",
-      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts": "passed"
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears IdleParkingKernel loaded paths when an inner kernel restarts on its own before the next idle park": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) discards stale shared-ledger loadedPaths across IdleParkingKernel park/restart for subprocess kernels": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears persisted loadedPaths on disk when takeInherited() runs after an observe() without globalNames": "passed"
     }
   },
   "unmeasured": []

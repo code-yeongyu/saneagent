@@ -8258,7 +8258,10 @@
 				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells",
 				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) records succeeded %load paths through eval tool and names them once on restart, reload, and reset",
 				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names loaded %load paths even when 0 user globals were defined on forced JS restart and idle-park restart",
-				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts"
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears IdleParkingKernel loaded paths when an inner kernel restarts on its own before the next idle park",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) discards stale shared-ledger loadedPaths across IdleParkingKernel park/restart for subprocess kernels",
+				"legacyContracts/test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) clears persisted loadedPaths on disk when takeInherited() runs after an observe() without globalNames"
 			],
 			"reason": "senpi#8167 (refs #8072 K3): records up to the 12 most recent succeeded %load paths per kernel generation in KernelGlobalsLedger (persisted alongside globals in <artifacts>/kernels/<lang>-globals.json) and lists them once in restart/reload/idle-park loss notices, cleared on reset(). Adds 4 regression contracts in test/kernel-load-path-memory.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
 			"changes": []

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CodemodeSettings, defaultCodemodeSettings } from "../src/config/settings.ts";
+import { IdleParkingKernel } from "../src/extension/idle-parking-kernel.ts";
 import { KernelGlobalsLedger } from "../src/extension/kernel-globals-ledger.ts";
 import { ReplaceableKernel } from "../src/extension/kernel-replacement.ts";
 import { type CodemodeSessionManager, createCodemodeSessionManager } from "../src/extension/session-manager.ts";
@@ -284,5 +285,110 @@ describe("kernel loss notices remember recent succeeded %load paths (K3, #8072)"
 		} finally {
 			await kernel.close();
 		}
+	});
+
+	it("clears IdleParkingKernel loaded paths when an inner kernel restarts on its own before the next idle park", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		let call = 0;
+		const makeInner = (restartedOnSecond: boolean) => ({
+			run: async (input: { readonly cellId: string }) => {
+				call += 1;
+				if (restartedOnSecond && call === 2) {
+					return {
+						type: "result" as const,
+						cellId: input.cellId,
+						ok: true as const,
+						durationMs: 1,
+						globalNames: [],
+						globalCount: 0,
+						kernelState: "restarted" as const,
+						notice: "[js kernel was restarted after forced restart; every global is lost. Loaded: old.js]",
+					};
+				}
+				return {
+					type: "result" as const,
+					cellId: input.cellId,
+					ok: true as const,
+					durationMs: 1,
+					globalNames: [],
+					globalCount: 0,
+				};
+			},
+			cancelQueued: () => false,
+			interrupt: async () => ({ stateRetained: Promise.resolve(true) }),
+			queueSnapshot: () => ({ activeCellId: null, queuedCellIds: [] }),
+			deliverToolReply: () => {},
+			reset: async () => {},
+			close: async () => {},
+		});
+		const parked = new IdleParkingKernel("js", 1, makeInner(true), async () => makeInner(false));
+		try {
+			await parked.run({ cellId: "c1", code: "1 + 1", loadedPath: "old.js" });
+
+			const restarted = await parked.run({ cellId: "c2", code: "2 + 2", loadedPath: "new.js" });
+			expect(restarted.kernelState).toBe("restarted");
+			expect(restarted.notice).toContain("Loaded: old.js");
+
+			await vi.advanceTimersByTimeAsync(60_000);
+			const afterPark = await parked.run({ cellId: "c3", code: "return 3" });
+			expect(afterPark.kernelState).toBe("restarted");
+			expect(afterPark.notice).toContain("Loaded: new.js");
+			expect(afterPark.notice).not.toContain("old.js");
+		} finally {
+			await parked.close();
+		}
+	});
+
+	it("discards stale shared-ledger loadedPaths across IdleParkingKernel park/restart for subprocess kernels", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const dir = makeDir();
+		const sharedLedger = await KernelGlobalsLedger.open(dir, "py");
+		const startSubprocess = async () =>
+			await ReplaceableKernel.create(
+				"py",
+				async (lifecycle) =>
+					await PythonKernel.start({
+						interpreterPath: "python3",
+						sessionId: "k3-shared-ledger-park",
+						cwd: dir,
+						connection: { port: 1, token: "unused" },
+						spawnProcess: () => new FakeChild({ autoRun: true }),
+						killProcessGroup: () => {},
+						...lifecycle,
+					}),
+				{ ledger: sharedLedger },
+			);
+		const parked = new IdleParkingKernel("py", 1, await startSubprocess(), startSubprocess);
+		try {
+			await parked.run({ cellId: "py-load", code: "1", loadedPath: "helpers.py" });
+			await vi.advanceTimersByTimeAsync(60_000);
+
+			const afterPark = await parked.run({ cellId: "py-after-park", code: "2" });
+			expect(afterPark.kernelState).toBe("restarted");
+			expect(afterPark.notice).toContain("Loaded: helpers.py");
+		} finally {
+			await parked.close();
+		}
+
+		const reloadedLedger = await KernelGlobalsLedger.open(dir, "py");
+		expect(reloadedLedger.takeInherited().loadedPaths).toBeUndefined();
+	});
+
+	it("clears persisted loadedPaths on disk when takeInherited() runs after an observe() without globalNames", async () => {
+		const dir = makeDir();
+		const session1 = await KernelGlobalsLedger.open(dir, "rb");
+		session1.observe({ type: "result", cellId: "r1", ok: true, durationMs: 1 }, "helper.rb");
+		await session1.flush();
+
+		const session2 = await KernelGlobalsLedger.open(dir, "rb");
+		session2.observe({ type: "result", cellId: "r2", ok: true, durationMs: 1 });
+		const inherited2 = session2.takeInherited();
+		expect(inherited2.loadedPaths).toEqual(["helper.rb"]);
+		await session2.flush();
+
+		const session3 = await KernelGlobalsLedger.open(dir, "rb");
+		const inherited3 = session3.takeInherited();
+		expect(inherited3.loadedPaths).toBeUndefined();
+		expect(inherited3.count).toBe(0);
 	});
 });

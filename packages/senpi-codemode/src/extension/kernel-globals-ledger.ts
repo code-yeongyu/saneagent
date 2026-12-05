@@ -1,6 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { appendLoadedPath, type LostGlobals, MAX_LOST_LOADED_PATHS } from "../kernels/shared/kernel-death.ts";
+import {
+	appendLoadedPath,
+	hasLostState,
+	type LostGlobals,
+	MAX_LOST_LOADED_PATHS,
+} from "../kernels/shared/kernel-death.ts";
 import type { EvalKernelResult, EvalLanguage } from "../tool/types.ts";
 
 const NONE: LostGlobals = { names: [], count: 0 };
@@ -38,7 +43,14 @@ export class KernelGlobalsLedger {
 	takeInherited(): LostGlobals {
 		const inherited = this.#inherited;
 		this.#inherited = NONE;
+		if (hasLostState(inherited)) this.#record(this.#current);
 		return inherited;
+	}
+
+	/** Starts a fresh in-process kernel generation on a shared ledger without touching `#inherited`. */
+	discardCurrent(): void {
+		if (!hasLostState(this.#current)) return;
+		this.#record(NONE);
 	}
 
 	takeLost(): LostGlobals {

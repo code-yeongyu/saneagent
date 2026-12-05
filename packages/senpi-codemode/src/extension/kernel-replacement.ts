@@ -85,6 +85,7 @@ export class ReplaceableKernel implements EvalKernel {
 		this.#language = language;
 		this.#start = start;
 		this.#ledger = options.ledger ?? KernelGlobalsLedger.inMemory();
+		this.#ledger.discardCurrent();
 		this.#readHostMemory = options.readHostMemory ?? readHostMemoryState;
 		this.#kernel = first;
 		// Python is the one subprocess kernel with kernel tools; rb and jl only carry tools_unavailable stubs to hide.

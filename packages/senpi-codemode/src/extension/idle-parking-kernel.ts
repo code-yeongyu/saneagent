@@ -250,6 +250,9 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 
 	#announced(result: EvalKernelResult, loadedPath?: string): EvalKernelResult {
+		if (result.kernelState === "restarted") {
+			this.#lastLoadedPaths = [];
+		}
 		if (result.globalNames !== undefined) {
 			this.#lastGlobals = {
 				names: result.globalNames,
