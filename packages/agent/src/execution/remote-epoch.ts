@@ -75,12 +75,13 @@ export interface HandEpochFenceOptions {
 	 * and no kept read, every raise on the scope reads the record again: a read that finds no record there is not kept, so
 	 * nothing grows for scope names the hand never had a record of, and each such raise costs its sender one read.
 	 *
-	 * A read need not settle: each attempt is bounded by `OWNER_RECORD_READ_TIMEOUT_MS`. A read that rejects, throws or
-	 * times out is tried again, up to `OWNER_RECORD_READ_ATTEMPTS` attempts with doubling backoff from
-	 * `OWNER_RECORD_READ_BACKOFF_MS`; only then is the raise refused `peer_unauthorized`, with an `OwnerRecordReadError`
-	 * to the executor's `onFault`.
+	 * A read need not settle: each attempt is bounded by `OWNER_RECORD_READ_TIMEOUT_MS`, and `signal` aborts when the hand
+	 * abandons the attempt at that bound, so the read should stop its work then (its late answer is ignored either way).
+	 * A read that rejects, throws or times out is tried again, up to `OWNER_RECORD_READ_ATTEMPTS` attempts with doubling
+	 * backoff from `OWNER_RECORD_READ_BACKOFF_MS`; only then is the raise refused `peer_unauthorized`, with an
+	 * `OwnerRecordReadError` to the executor's `onFault`.
 	 */
-	readonly refreshOwner?: (scope: string) => Promise<ScopeOwner | undefined>;
+	readonly refreshOwner?: (scope: string, signal: AbortSignal) => Promise<ScopeOwner | undefined>;
 	/**
 	 * Where floors persist: the hand's store, under its owner epoch, on the execution ledger's admission line, so a floor
 	 * and every ledger step are ordered and a restarted hand keeps the floors it acked. Without it, floors live as long
@@ -107,31 +108,29 @@ function decodeFloor(data: StoreValue): Floor {
 	throw new Error("A stored epoch floor is malformed");
 }
 
+type RecordReader = NonNullable<HandEpochFenceOptions["refreshOwner"]>;
+
 /**
- * One attempt at reading `scope`'s record, bounded in time. It is an async function, so a `read` that throws
- * synchronously rejects the attempt like any other failure.
+ * One attempt at reading `scope`'s record, bounded in time: at the bound the attempt's signal aborts and the attempt
+ * fails. It is an async function, so a `read` that throws synchronously rejects the attempt like any other failure.
  */
-async function attemptRead(
-	read: (scope: string) => Promise<ScopeOwner | undefined>,
-	scope: string,
-): Promise<ScopeOwner | undefined> {
+async function attemptRead(read: RecordReader, scope: string): Promise<ScopeOwner | undefined> {
+	const attempt = new AbortController();
 	const expired = Promise.withResolvers<never>();
-	const timer = setTimeout(
-		() => expired.reject(new Error(`No answer within ${OWNER_RECORD_READ_TIMEOUT_MS} ms`)),
-		OWNER_RECORD_READ_TIMEOUT_MS,
-	);
+	const timer = setTimeout(() => {
+		const reason = new Error(`No answer within ${OWNER_RECORD_READ_TIMEOUT_MS} ms`);
+		attempt.abort(reason);
+		expired.reject(reason);
+	}, OWNER_RECORD_READ_TIMEOUT_MS);
 	try {
-		return await Promise.race([read(scope), expired.promise]);
+		return await Promise.race([read(scope, attempt.signal), expired.promise]);
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
 /** Reads `scope`'s record, retrying a failed attempt with doubling backoff; rejects `OwnerRecordReadError` after the last. */
-async function readRecord(
-	read: (scope: string) => Promise<ScopeOwner | undefined>,
-	scope: string,
-): Promise<ScopeOwner | undefined> {
+async function readRecord(read: RecordReader, scope: string): Promise<ScopeOwner | undefined> {
 	let failure: unknown;
 	for (let attempt = 0; attempt < OWNER_RECORD_READ_ATTEMPTS; attempt++) {
 		if (attempt > 0) {
@@ -166,12 +165,13 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 	/**
 	 * The newest record read per scope (`undefined`: it found the record removed): until a newer read, it outranks any copy
 	 * no newer than it. Kept only while it can change a decision: a removal is not kept for a scope with no copy and no
-	 * earlier read, and a read is dropped once the copy names its epoch or a later one (senpi#6040).
+	 * earlier read, and a read is dropped once the copy names a later epoch, or the read's own owner at its epoch
+	 * (senpi#6040).
 	 */
 	const lastRead = new Map<string, ScopeOwner | undefined>();
 	/** Each sender's latest record read, settled or not; the sender's next read starts after it. */
 	const readBy = new Map<string, Promise<unknown>>();
-	const refreshed = (scope: string, read: NonNullable<typeof refreshOwner>): Promise<ScopeOwner | undefined> => {
+	const refreshed = (scope: string, read: RecordReader): Promise<ScopeOwner | undefined> => {
 		const inFlight = reading.get(scope);
 		if (inFlight !== undefined) return inFlight;
 		const next = readRecord(read, scope)
@@ -193,9 +193,11 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 		if (copy === undefined || !lastRead.has(scope)) return copy;
 		const read = lastRead.get(scope);
 		if (read === undefined) return undefined;
-		// Only a copy that names an epoch can catch up with a read that names one; then the read is no longer needed.
+		// Only a copy that names an epoch can catch up with a read that names one: a later epoch, or the read's own owner at
+		// its epoch. A different principal at the read's epoch contradicts the read: fail closed until a newer read decides.
 		if (typeof read === "object" && typeof copy === "object") {
 			if (copy.epoch < read.epoch) return read;
+			if (copy.epoch === read.epoch && copy.principal !== read.principal) return undefined;
 			lastRead.delete(scope);
 		}
 		return copy;

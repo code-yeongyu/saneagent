@@ -22,13 +22,13 @@ import { fakeHandLink } from "./fake-hand-link.ts";
 const refused = { kind: "refused", reason: "peer_unauthorized" } as const;
 
 /** A `refreshOwner` whose `n`th call (from 1) answers `attempt(n)`; `called(count)` settles once it was called that often. */
-function countedReads(attempt: (call: number) => Promise<ScopeOwner | undefined>) {
+function countedReads(attempt: (call: number, signal: AbortSignal) => Promise<ScopeOwner | undefined>) {
 	let calls = 0;
 	const waiters: { readonly count: number; readonly resolve: () => void }[] = [];
-	const refreshOwner = (_scope: string): Promise<ScopeOwner | undefined> => {
+	const refreshOwner = (_scope: string, signal: AbortSignal): Promise<ScopeOwner | undefined> => {
 		calls += 1;
 		for (const waiter of waiters) if (calls >= waiter.count) waiter.resolve();
-		return attempt(calls);
+		return attempt(calls, signal);
 	};
 	const called = (count: number): Promise<void> => {
 		const { promise, resolve } = Promise.withResolvers<void>();
@@ -46,7 +46,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe("owner-record read retries (senpi#6030 security read D1, N1, N3)", () => {
+describe("owner-record read retries (senpi#6030 security reads D1, N1, N3, R1)", () => {
 	it("a read that fails, then throws synchronously, then answers is retried with backoff and the owner is acked", async () => {
 		vi.useFakeTimers();
 		const reads = countedReads((call) => {
@@ -68,11 +68,13 @@ describe("owner-record read retries (senpi#6030 security read D1, N1, N3)", () =
 		expect(reads.calls()).toBe(3);
 	});
 
-	it("an attempt that never settles fails at the timeout, and the next attempt decides", async () => {
+	it("an attempt that never settles is aborted and fails at the timeout, and the next attempt decides (R1)", async () => {
 		vi.useFakeTimers();
-		const reads = countedReads((call) =>
-			call === 1 ? new Promise<never>(() => {}) : Promise.resolve({ principal: "b", epoch: 2 }),
-		);
+		const signals: AbortSignal[] = [];
+		const reads = countedReads((call, signal) => {
+			signals.push(signal);
+			return call === 1 ? new Promise<never>(() => {}) : Promise.resolve({ principal: "b", epoch: 2 });
+		});
 		const fence = createHandEpochFence({
 			ownerOf: () => ({ principal: "a", epoch: 1 }),
 			refreshOwner: reads.refreshOwner,
@@ -80,11 +82,13 @@ describe("owner-record read retries (senpi#6030 security read D1, N1, N3)", () =
 		const byB = fence.raise("s", 2, "b");
 		await reads.called(1);
 		await vi.advanceTimersByTimeAsync(OWNER_RECORD_READ_TIMEOUT_MS - 1);
-		expect(reads.calls()).toBe(1);
-		await vi.advanceTimersByTimeAsync(1 + backoffBefore(2));
+		expect([reads.calls(), signals[0]?.aborted]).toEqual([1, false]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(signals[0]?.aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(backoffBefore(2));
 
 		expect(await byB).toEqual({ kind: "acked", floor: 2 });
-		expect(reads.calls()).toBe(2);
+		expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
 	});
 
 	it("only after every attempt fails is the raise refused with an OwnerRecordReadError", async () => {
@@ -242,5 +246,17 @@ describe("owner-record reads (senpi#6040)", () => {
 
 		expect(await byB).toEqual({ kind: "acked", floor: 2 });
 		expect(await byX).toEqual(refused);
+	});
+
+	it("a copy naming another principal at the read's epoch does not replace the read (senpi#6030 security read R2)", async () => {
+		let copy: ScopeOwner = { principal: "a", epoch: 1 };
+		const reads = countedReads(async () => ({ principal: "b", epoch: 3 }));
+		const fence = createHandEpochFence({ ownerOf: () => copy, refreshOwner: reads.refreshOwner });
+		expect(await fence.raise("s", 3, "x")).toEqual(refused);
+		copy = { principal: "c", epoch: 3 };
+
+		expect(await fence.raise("s", 3, "c")).toEqual(refused);
+		expect(reads.calls()).toBe(2);
+		expect(await fence.raise("s", 3, "b")).toEqual({ kind: "acked", floor: 3 });
 	});
 });
