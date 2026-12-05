@@ -6,7 +6,7 @@ import type { McpLogger } from "./log.ts";
 import { redactMcpLogText } from "./log.ts";
 import { loadMcpSdkStdioTransport } from "./sdk.lazy.ts";
 
-export const MCP_STDIO_DIAGNOSTIC_TIMEOUT_MS = 5000;
+const MCP_STDIO_DIAGNOSTIC_TIMEOUT_MS = 5000;
 const MCP_STDIO_DIAGNOSTIC_MAX_BYTES = 2048;
 
 export interface McpStdioDiagnosticOptions {
@@ -54,7 +54,7 @@ function connectErrorFromDiagnostic(
 	});
 }
 
-export async function maybeDiagnoseStdioFailure(options: McpStdioDiagnosticOptions): Promise<string | null> {
+async function maybeDiagnoseStdioFailure(options: McpStdioDiagnosticOptions): Promise<string | null> {
 	if (options.config.type !== "stdio") return null;
 	const captured = extractCapturedStderr(options.logger);
 	if (captured.length > 0) return boundDiagnostic(captured);

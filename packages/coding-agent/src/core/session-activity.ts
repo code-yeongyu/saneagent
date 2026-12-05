@@ -50,9 +50,18 @@ export class WakeSourceTracker {
 		return this.counts.size > 0;
 	}
 
+	/** The latest item list `source` published, while it reports live work. */
+	itemsOf(source: string): WaitSourceItems | undefined {
+		return this.counts.get(source);
+	}
+
 	/** Sources reporting live work, for diagnostics. */
 	get activeSources(): readonly string[] {
 		return [...this.counts.keys()];
+	}
+
+	get sourceCounts(): Readonly<Record<string, number>> {
+		return Object.fromEntries(Array.from(this.counts, ([name, state]) => [name, state.activeCount]));
 	}
 
 	/** Live obligation counts; publishers without a kind remain background work. */

@@ -113,39 +113,17 @@ describe("OAuthSelectorComponent", () => {
 		expect(output).not.toContain("not configured");
 	});
 
-	it("shows models.json API key auth as configured", () => {
+	it.each([
+		["local-proxy", "key in models.json"],
+		["op-proxy", "command in models.json"],
+	])("shows %s auth from %s as configured", (id, source) => {
 		const selector = new OAuthSelectorComponent(
 			"login",
-			[
-				{
-					id: "local-proxy",
-					name: "local-proxy",
-					authType: "api_key",
-					status: { type: "api_key", source: "key in models.json" },
-				},
-			],
+			[{ id, name: id, authType: "api_key", status: { type: "api_key", source } }],
 			() => {},
 			() => {},
 		);
 
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("✓ key in models.json");
-	});
-
-	it("shows models.json command auth as configured", () => {
-		const selector = new OAuthSelectorComponent(
-			"login",
-			[
-				{
-					id: "op-proxy",
-					name: "op-proxy",
-					authType: "api_key",
-					status: { type: "api_key", source: "command in models.json" },
-				},
-			],
-			() => {},
-			() => {},
-		);
-
-		expect(stripAnsi(selector.render(120).join("\n"))).toContain("✓ command in models.json");
+		expect(stripAnsi(selector.render(120).join("\n"))).toContain(`✓ ${source}`);
 	});
 });
