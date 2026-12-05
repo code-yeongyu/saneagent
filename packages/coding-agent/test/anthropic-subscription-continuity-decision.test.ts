@@ -63,6 +63,10 @@ describe("claude-sdk-oauth native continuity decisions", () => {
 		expect(decideNativeContinuity(input({ entry: undefined, binding: undefined }))).toEqual({
 			kind: "bootstrap",
 		});
+		// A first turn has nothing to resume, so a missing transcript does not demote it to a flatten.
+		expect(
+			decideNativeContinuity(input({ entry: undefined, binding: undefined, transcriptAvailable: false })),
+		).toEqual({ kind: "bootstrap" });
 	});
 
 	it("reattaches to the same session when the query is gone but the binding survives", () => {
@@ -164,11 +168,14 @@ describe("claude-sdk-oauth native continuity decisions", () => {
 			decideNativeContinuity(input({ accountName: "secondary" })),
 			decideNativeContinuity(input({ modelId: "other" })),
 			decideNativeContinuity(input({ fingerprint: { systemPromptHash: "x", toolsetHash: "y" } })),
-			decideNativeContinuity(input({ entry: resident({ pendingForkReason: "compaction" }) })),
+			decideNativeContinuity(input({ entry: resident({ taintedReason: "abort" }) })),
 		].map((decision) => decision.kind);
 
-		expect(kinds.slice(0, -1)).not.toContain("flatten");
-		expect(kinds.at(-1)).toBe("flatten");
+		expect(kinds).not.toContain("flatten");
+		expect(decideNativeContinuity(input({ entry: resident({ pendingForkReason: "compaction" }) }))).toEqual({
+			kind: "flatten",
+			reason: "tainted_compaction",
+		});
 	});
 
 	it("flattens with registry_miss when a diverged binding has no assistant boundary", () => {

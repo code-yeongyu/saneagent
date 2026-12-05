@@ -97,7 +97,8 @@ export class ModernParameterHeaders {
 			for (const key of parameter.path) {
 				value = isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 			}
-			if (value === undefined) continue;
+			// 2026-07-28: an absent or null value omits the header; the request is still sent.
+			if (value === undefined || value === null) continue;
 			const valid =
 				(parameter.type === "string" && typeof value === "string") ||
 				(parameter.type === "boolean" && typeof value === "boolean") ||

@@ -26,6 +26,9 @@ import { childStalledStopMaxMs } from "./host-stalled-evidence.ts";
 import { startupEnvelope } from "./host-startup-policy.ts";
 import { electPointer } from "./host-pointer-election.ts";
 import { probeProtocolInfo, probeSessionCount } from "./host-probe.ts";
+import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
+import type { RpcEndpointAuthErrorCode } from "./rpc-auth-proof.ts";
+import { rpcKeyRoot, withRpcKeyRoot } from "./rpc-auth-client.ts";
 import type { HostProtocolInfo } from "./host-protocol-info.ts";
 import { type DrainHostResult, drainHost } from "./host-stop-drain.ts";
 import { compareStopGeneration, type HostStopGeneration } from "./host-stop-generation.ts";
@@ -37,12 +40,16 @@ export interface StopHostOptions {
 	readonly agentDir?: string;
 	/** Ask the host to finish its work and exit instead of terminating it (host-stop-drain.ts). */
 	readonly drain?: boolean;
+	/** With a named drain: the child refuses busy or attached generations without closing admission. */
+	readonly ifIdle?: boolean;
 	/** With `drain`: the generation to ask, by instance id, instead of the one the pointer names. */
 	readonly instanceId?: string;
 	/** With `drain`: wait up to this long for the generation to exit, and report `exited`. */
 	readonly waitMs?: number;
 	/** Terminate even when the host still reports open sessions. */
 	readonly force?: boolean;
+	/** An owner's stop: the supervisor skips the stall wait for its child (senpi#7811). Not with `drain`. */
+	readonly immediate?: boolean;
 	readonly timeoutMs?: number;
 	/** Refuse unless the host answers both reads: a caller that judged it idle must not stop it unseen. */
 	readonly requireAnswer?: boolean;
@@ -55,15 +62,28 @@ export type StopHostResult =
 	| { readonly action: "stopped"; readonly pid: number }
 	| {
 			readonly action: "refuse";
-			readonly reason: "unknown_owner" | "drain_unsupported" | "sessions_live" | "stale_generation";
+			readonly reason:
+				| "unknown_owner"
+				| "drain_unsupported"
+				| "sessions_live"
+				| "sessions_unknown"
+				| "stale_generation"
+				/** The host answered but could not be proven: it is never signalled (omo#15197). */
+				| RpcEndpointAuthErrorCode;
+			readonly detail?: string;
 	  };
 
 /**
- * Ends a running generation. `drain` is always permitted - it ends no work, it only stops the
+ * Ends a running generation. An unconditional `drain` is always permitted - it ends no work, it only stops the
  * host from taking new work - while a hard stop requires either an empty host or `force`, so an
  * operator never silently kills another client's sessions.
  */
-export async function stopHost(options: StopHostOptions): Promise<StopHostResult> {
+export function stopHost(options: StopHostOptions): Promise<StopHostResult> {
+	// Its probes prove the target's host from the root that host publishes under, as ensureHost does (omo#15197).
+	return withRpcKeyRoot(rpcKeyRoot({}, options.agentDir), () => stopHostInKeyRoot(options));
+}
+
+async function stopHostInKeyRoot(options: StopHostOptions): Promise<StopHostResult> {
 	// A binding names the generation a HARD stop may signal; a drain targets its own instance and must not hold the lock.
 	if (options.expectedGeneration !== undefined && options.drain === true)
 		throw new TypeError("stopHost: expectedGeneration binds a hard stop and cannot be combined with drain");
@@ -83,6 +103,11 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 		socket: options.socket,
 		...(options.agentDir ? { agentDir: options.agentDir } : {}),
 	});
+	if (options.ifIdle === true) {
+		if (options.drain !== true || options.instanceId === undefined)
+			throw new TypeError("stopHost: ifIdle requires drain and instanceId");
+		return drainHost(paths, { ...options, ifIdle: true });
+	}
 	// A pointer an earlier prune dropped is given back to the one proven live generation (senpi#1911).
 	await electPointer(paths);
 	const expected = options.expectedGeneration;
@@ -101,13 +126,14 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 	const owner =
 		expected === undefined ? await provenOwner(await readHostRegistration(paths), options.socket) : undefined;
 	if (expected === undefined && !owner) return { action: "refuse", reason: "unknown_owner" };
-	const host = await probeProtocolInfo(options.socket, options.timeoutMs ?? 10_000);
+	const host = await probeOrIdentityRefusal(() => probeProtocolInfo(options.socket, options.timeoutMs ?? 10_000));
+	if (isIdentityRefusal(host)) return { action: "refuse", reason: host.refused, detail: host.detail };
 	// A hard stop ends whatever the host is doing, including work that belongs to other clients:
 	// it is allowed only against a host that reports nothing open, or by an explicit override.
-	const sessions = await probeSessionCount(options.socket, options.timeoutMs ?? 10_000);
-	if (options.force !== true && host !== undefined && sessions !== undefined && sessions > 0) {
-		return { action: "refuse", reason: "sessions_live" };
-	}
+	const sessions = await probeOrIdentityRefusal(() => probeSessionCount(options.socket, options.timeoutMs ?? 10_000));
+	if (isIdentityRefusal(sessions)) return { action: "refuse", reason: sessions.refused, detail: sessions.detail };
+	const refusal = occupancyRefusal(options.force === true, host !== undefined, sessions);
+	if (refusal !== undefined) return refusal;
 	if (options.requireAnswer === true && (host === undefined || sessions === undefined)) {
 		return { action: "refuse", reason: "sessions_live" };
 	}
@@ -120,6 +146,7 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 		reason: "operator_stop",
 		signal: "SIGTERM",
 		at: new Date().toISOString(),
+		...(options.immediate === true ? { immediate: true } : {}),
 	});
 	const delivered = signalGeneration(target.pid, "SIGTERM");
 	// A signal is not an exit: only the supervisor may release ownership after reaping its host.
@@ -129,6 +156,23 @@ async function stopHostLocked(options: StopHostOptions): Promise<StopHostResult>
 }
 
 type StopRefusal = Extract<StopHostResult, { action: "refuse" }>;
+
+/**
+ * The occupancy gate of a hard stop, shared by `stopHost` and `senpi host stop` (senpi#7132). A listed session
+ * always refuses. A host that answers `get_protocol_info` - ready or stopping - serves the socket, so a count it
+ * did not give is unknown, never empty: a draining host still holding a streaming turn looked exactly like that.
+ * Only a socket where nothing answers `get_protocol_info` is "nobody serves it", and stays stoppable. `force`
+ * skips the gate.
+ */
+export function occupancyRefusal(
+	force: boolean,
+	answered: boolean,
+	sessions: number | undefined,
+): StopRefusal | undefined {
+	if (force) return undefined;
+	if (sessions !== undefined) return sessions > 0 ? { action: "refuse", reason: "sessions_live" } : undefined;
+	return answered ? { action: "refuse", reason: "sessions_unknown" } : undefined;
+}
 
 function generationRefusal(match: ReturnType<typeof compareStopGeneration>): StopRefusal | undefined {
 	if (match === "stale") return { action: "refuse", reason: "stale_generation" };
@@ -171,8 +215,10 @@ async function recheckedTarget(
 		if (current?.socket !== undefined && !sameEndpoint(current.socket, socket)) return undefined;
 		if (!(await startedBeforeRegistration(expected.pid, generationPaths(paths, expected.instanceId).pidFile)))
 			return undefined;
-		if (host?.instanceId !== undefined && host.instanceId !== expected.instanceId)
-			return { action: "refuse", reason: "stale_generation" };
+		if (host !== undefined) {
+			if (!host.instanceId) return undefined;
+			if (host.instanceId !== expected.instanceId) return { action: "refuse", reason: "stale_generation" };
+		}
 	}
 	return { pid: expected.pid, instanceId: expected.instanceId };
 }

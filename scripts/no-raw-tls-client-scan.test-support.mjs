@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { findRawTlsClients, normalizeCallText } from "./no-raw-tls-client.test-support.mjs";
 
-export { findRawTlsClients, normalizeCallText } from "./no-raw-tls-client.test-support.mjs";
+export { findRawTlsClients,  } from "./no-raw-tls-client.test-support.mjs";
 
 export const REPO_ROOT = path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 
@@ -82,7 +82,7 @@ export function isScannedSourceFile(relativePath) {
 // Truly third-party npm-dependency bundles would be named here, one
 // comment per bundle. None are tracked today: git ls-files already keeps
 // untracked node_modules out of the scan (review O1).
-export const THIRD_PARTY_EXCLUDED_BUNDLES = [];
+const THIRD_PARTY_EXCLUDED_BUNDLES = [];
 
 // Tracked files only (review O1): install and build output (node_modules,
 // dist, gitignored bundles) never enter the scan, so the verdict cannot

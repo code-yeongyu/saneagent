@@ -5,6 +5,7 @@ import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
 	ExtensionAPI,
+	ExtensionContext,
 	ExtensionHandler,
 } from "../../types.ts";
 
@@ -59,20 +60,24 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 	 */
 	const nativeContextPaths = new Set<string>();
 
-	function syncConfigFromFlags(): void {
+	function syncConfig(ctx: ExtensionContext): void {
+		engine.config.instructionScope = ctx.instructionScope;
 		const disabled = pi.getFlag("pi-rules-disabled");
 		const mode = pi.getFlag("pi-rules-mode");
 
 		if (typeof disabled === "boolean") {
 			engine.config.disabled = disabled || envDisabled;
 		}
+		// A session whose grants omit "context.files" reads no rule file, statically or on a tool result (senpi#7944).
+		const grants = ctx.session?.grants;
+		if (grants !== undefined && !grants.has("context.files")) engine.config.disabled = true;
 		if (typeof mode === "string" && isPiRulesMode(mode)) {
 			engine.config.mode = mode;
 		}
 	}
 
 	pi.on("session_start", async (event, ctx) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		engine.resetSession(ctx.cwd);
 		if (engine.config.disabled) {
 			return undefined;
@@ -94,7 +99,7 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 		event,
 		ctx,
 	) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		if (engine.config.disabled || engine.config.mode === "off" || engine.config.mode === "dynamic") {
 			return undefined;
 		}
@@ -135,7 +140,7 @@ export default function piRulesExtension(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
 
 	pi.on("tool_result", async (event, ctx) => {
-		syncConfigFromFlags();
+		syncConfig(ctx);
 		if (engine.config.disabled || engine.config.mode === "off" || engine.config.mode === "static" || event.isError) {
 			return undefined;
 		}

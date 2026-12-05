@@ -63,26 +63,24 @@ describe("pi.editAssistantMessage (extension API)", () => {
 
 	it("routes an extension command through the bound editAssistantMessage action", async () => {
 		const { harness, calls } = await createBoundHarness();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		if (!a1) throw new Error("expected an assistant entry");
 		const leaf = harness.sessionManager.getLeafId();
 
 		await harness.session.prompt(`/edit-first-answer ${a1.id}|The answer is 42.|${leaf}`);
 
 		expect(calls).toEqual([{ entryId: a1.id, text: "The answer is 42.", expectedLeafId: leaf }]);
-		const texts = harness.sessionManager
-			.getEntries()
+		const texts = (await harness.sessionManager.getEntries())
 			.filter(isAssistantEntry)
 			.map((e) => getMessageText(e.message));
 		expect(texts).toContain("The answer is 42.");
 		expect(texts).toContain("The answer is 41.");
-		const leafEntry = harness.sessionManager.getEntry(harness.sessionManager.getLeafId() ?? "");
+		const leafEntry = await harness.sessionManager.getEntry(harness.sessionManager.getLeafId() ?? "");
 		if (!leafEntry || !isAssistantEntry(leafEntry)) throw new Error("leaf should be the edited assistant entry");
 		expect(getMessageText(leafEntry.message)).toBe("The answer is 42.");
 		expect(harness.session.lifecycle).toMatchObject({ humanInputRevision: 2, persisted: true });
 		// A command that starts no run writes no lifecycle record; its revision waits for the next epoch's opening.
-		const admission = harness.sessionManager
-			.getEntries()
+		const admission = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 			.at(-1);
 		expect(admission).toMatchObject({ data: { humanInputRevision: 1 } });
@@ -90,7 +88,7 @@ describe("pi.editAssistantMessage (extension API)", () => {
 
 	it("refuses a captured leaf when ordinary custom work follows it", async () => {
 		const { harness } = await createBoundHarness();
-		const [a1] = harness.sessionManager.getEntries().filter(isAssistantEntry);
+		const [a1] = (await harness.sessionManager.getEntries()).filter(isAssistantEntry);
 		const expectedLeafId = harness.sessionManager.getLeafId();
 		if (!a1 || !expectedLeafId) throw new Error("expected an assistant entry and leaf");
 		harness.sessionManager.appendCustomEntry("extension-note", { value: 1 });
