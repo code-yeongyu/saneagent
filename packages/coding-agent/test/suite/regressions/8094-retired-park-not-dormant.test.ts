@@ -11,7 +11,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getDefaultSessionDir } from "../../../src/core/session-manager.ts";
 import { recordRetirement } from "../../../src/core/session-retirement.ts";
 import { createHostDaemonPaths } from "../../../src/modes/rpc/host-daemon-paths.ts";
-import { readHandoverParkedSessions, recordHandoverParkedSession } from "../../../src/modes/rpc/host-handover-parked.ts";
+import {
+	readHandoverParkedSessions,
+	recordHandoverParkedSession,
+} from "../../../src/modes/rpc/host-handover-parked.ts";
 import type { RpcCommand } from "../../../src/modes/rpc/rpc-types.ts";
 import { createInProcessRig } from "../rpc-inprocess-host-support.ts";
 
