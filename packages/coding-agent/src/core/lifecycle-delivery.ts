@@ -2,10 +2,11 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentSession } from "./agent-session.ts";
 import { engineWakeSource } from "./engine-turn-hold.ts";
 import type { CustomMessage } from "./messages.ts";
-import type { HistoryReducer } from "./session-history-reduce.ts";
+import { type HistoryReducer, primedHistory } from "./session-history-reduce.ts";
 import type { SessionLifecycleController } from "./session-lifecycle.ts";
 import type { DeliveryTicketId } from "./session-lifecycle-types.ts";
 import { isRecord } from "./work-custody-record.ts";
+import { recoveryCarrier } from "./session-recovery-identity.ts";
 
 /** Keep delivery identities, not materialized conversation history, between engine turns. */
 export const lifecycleDeliveryEntries: HistoryReducer<Map<string, string>> = {
@@ -39,7 +40,7 @@ export function consumeLifecycleDelivery(
 	if (custody.state === "consumed") return undefined;
 	const runId = controller.ledger.runId;
 	if (!runId) return undefined;
-	const existing = session.sessionManager.reduceHistory(lifecycleDeliveryEntries).get(ticketId);
+	const existing = primedHistory(session.sessionManager, lifecycleDeliveryEntries).get(ticketId);
 	const transcriptEntryId =
 		existing ??
 		session.sessionManager.appendCustomMessageEntry(
@@ -47,6 +48,7 @@ export function consumeLifecycleDelivery(
 			message.content,
 			message.display,
 			message.details,
+			{ recoveryOwner: recoveryCarrier(message) },
 		);
 	controller.obligations.consumed(ticketId, { runId, transcriptEntryId });
 	return transcriptEntryId;
@@ -61,23 +63,37 @@ export function heldLifecycleNotice(
 	ticketId: DeliveryTicketId,
 	customType: string,
 ): string | undefined {
-	for (const entry of session.sessionManager.getEntries().toReversed()) {
-		if (entry.type !== "custom" || entry.customType !== "session-notice" || !isRecord(entry.data)) continue;
-		if (
-			isRecord(entry.data.message) &&
-			isRecord(entry.data.message.details) &&
-			entry.data.message.details.ticketId === ticketId &&
-			typeof entry.data.noticeId === "string"
-		)
-			return entry.data.noticeId;
-		// Goal notices deliberately store no pre-rendered message (#3860), so only a goal continuation may claim one.
-		if (
-			engineWakeSource(customType) === "goal" &&
-			entry.data.producer === "goal" &&
-			entry.data.message === undefined &&
-			typeof entry.data.noticeId === "string"
-		)
-			return entry.data.noticeId;
-	}
-	return undefined;
+	const notices = primedHistory(session.sessionManager, lifecycleNotices);
+	const ticketed = notices.byTicket.get(ticketId);
+	// Goal notices deliberately store no pre-rendered message (#3860), so only a goal continuation may claim one.
+	const goal = engineWakeSource(customType) === "goal" ? notices.goal : undefined;
+	if (ticketed === undefined) return goal?.noticeId;
+	return goal !== undefined && goal.order > ticketed.order ? goal.noticeId : ticketed.noticeId;
 }
+
+interface HeldNotice {
+	readonly noticeId: string;
+	readonly order: number;
+}
+
+/**
+ * The newest `session-notice` per delivery ticket, and the newest goal notice (which carries no message), each with its
+ * place in the history: a held wake claims the newest that matches it. Primed when the session is created (senpi#3968).
+ */
+export const lifecycleNotices: HistoryReducer<{
+	count: number;
+	readonly byTicket: Map<string, HeldNotice>;
+	goal: HeldNotice | undefined;
+}> = {
+	initial: () => ({ count: 0, byTicket: new Map(), goal: undefined }),
+	add: (state, entry) => {
+		const order = state.count++;
+		if (entry.type !== "custom" || entry.customType !== "session-notice" || !isRecord(entry.data)) return state;
+		const { message, noticeId, producer } = entry.data;
+		if (typeof noticeId !== "string") return state;
+		if (isRecord(message) && isRecord(message.details) && typeof message.details.ticketId === "string")
+			state.byTicket.set(message.details.ticketId, { noticeId, order });
+		if (producer === "goal" && message === undefined) state.goal = { noticeId, order };
+		return state;
+	},
+};

@@ -1,0 +1,832 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Exported types are part of our contracts even before they have consumers.
+  "rules": { "types": "off", "nsTypes": "off" },
+  // These executables are supplied by the OS, a language toolchain, or a test that expects a missing command;
+  // session-of-pid is a senpi subcommand a test runs as `bun <cli> session-of-pid`, which knip reads as a binary.
+  "ignoreBinaries": [
+    "cc", "hdiutil", "julia", "mkfifo", "mount", "ollama", "openssl", "perl", "pgrep", "rg", "ruby", "script",
+    "senpi-deliberately-missing-probe-command", "session-of-pid", "systemd-run", "taskkill.exe", "tasklist", "trash", "vmmap", "where",
+    "xclip",
+  ],
+  // Findings marked "pre-existing at origin main aceb1cc1d9" were already present when this check was added. Each
+  // ignore is scoped to one file or one dependency, so new dead code anywhere else still fails the check. Remove an
+  // entry when its finding is fixed. Unused exports are ignored file-wide only on generated files (and on a vendored file
+  // only when its bytes are pinned and it is not edited here; none today). Every other file's are listed by name under
+  // preprocessorOptions.preExistingExports below, so a new unused export in the same file still fails.
+  // Root-workspace file ignores (knip reads the root workspace's ignoreIssues only at the top level).
+  "ignoreIssues": {
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/build-binaries-release-recovery.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-coding-agent-shards.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-concurrency.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-format-gate.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-macos-combined.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-platform-scope.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/ci-test-temp-workflow.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages left, right
+      "scripts/copy-codemode-sidecar-closure.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages fake-dependency, workspace-dependency, consumer-left, consumer-right; imports that do not resolve ./index.js
+      "scripts/copy-codemode-sidecar.test.mjs": ["unlisted","unresolved"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/model-catalog-opengateway-workflows.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages semver
+      "scripts/publish-registry-dependencies.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages typebox
+      "scripts/qa/omp-item8-fixture.ts": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @xterm/headless
+      "scripts/qa/xterm-render.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages yaml
+      "scripts/read-summary-release-contract.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages jiti
+      "scripts/run-tests.test.mjs": ["unlisted"],
+      // pre-existing at origin main aceb1cc1d9: imports of undeclared packages chalk
+      "scripts/session-transcripts.ts": ["unlisted"],
+  },
+  // Shared byte for byte with sisyphuslabs/omo-relay-daemon (scripts/knip-preexisting-exports.test.mjs pins its sha256):
+  // drops only the (file, export) pairs listed below; every other export of those files stays checked. It also drops an
+  // unused export S of a declaration mirror X.d.mts / X.d.ts / X.d.cts whose twin X.mjs / X.js / X.cjs exports S and
+  // uses it (knip credits a use of the twin to the twin), so mirrors need no entry here.
+  "preprocessor": "./scripts/knip-preexisting-exports.ts",
+  "preprocessorOptions": {
+    "preExistingExports": {
+      // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
+      ".agents/skills/senpi-qa/scripts/scenarios/goal-policy-rejection-fixture.ts": ["default"],
+      // used outside this workspace's knip project: scenarios/fused-equivalence and scenarios/live-session case support
+      // import it (retiring the export broke the fused-equivalence recorder)
+      ".agents/skills/senpi-qa/scripts/lib/common.mjs": ["readJsonl"],
+      // pre-existing at origin main aceb1cc1d9: unused exports hierarchy
+      "packages/agent/src/harness/utils/read-folders/compose.ts": ["hierarchy"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_PARSE_BUDGET_MS
+      "packages/agent/src/harness/utils/read-folders/tree-sitter/engine.ts": ["TREE_SITTER_PARSE_BUDGET_MS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TREE_SITTER_RUNTIME_FILE
+      "packages/agent/src/harness/utils/read-folders/tree-sitter/grammar-assets.ts": ["TREE_SITTER_RUNTIME_FILE"],
+      // pre-existing at origin main aceb1cc1d9: unused export modelDataStructureHash (run-by-path entry, newly export-checked)
+      "packages/ai/scripts/model-data.ts": ["modelDataStructureHash"],
+      // pre-existing at origin main aceb1cc1d9: unused exports anthropicRequestSkeleton
+      "packages/ai/src/api/anthropic-request-shape-log.ts": ["anthropicRequestSkeleton"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CHATGPT_USAGE_LIMIT_PREFIX
+      "packages/ai/src/api/chatgpt-usage-limit.ts": ["CHATGPT_USAGE_LIMIT_PREFIX"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CONTEXT_SAFETY_TOKENS
+      "packages/ai/src/api/context-room.ts": ["CONTEXT_SAFETY_TOKENS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CURSOR_API_URL, CURSOR_CLIENT_VERSION, CURSOR_STREAM_HEALTH_FAIL_THRESHOLD_MS, CURSOR_STREAM_HEALTH_HEARTBEAT_ONLY_THRESHOLD_MS, CURSOR_TURN_END_DRAIN_TIMEOUT_MS, mapH2TransportError (+8 more)
+      "packages/ai/src/api/cursor-agent.ts": ["CURSOR_API_URL", "CURSOR_CLIENT_VERSION", "CURSOR_STREAM_HEALTH_FAIL_THRESHOLD_MS", "CURSOR_STREAM_HEALTH_HEARTBEAT_ONLY_THRESHOLD_MS", "CURSOR_TURN_END_DRAIN_TIMEOUT_MS", "buildCursorHistoryWireBytesForTest", "flushOpenToolCalls", "handleServerMessage", "mapH2TransportError", "measureCursorHistorySerializedBytes", "measureCursorModelInputSerializedBytes", "processInteractionUpdate", "sanitizeCursorToolSchema", "synthesizeCursorExecToolCall"],
+      // pre-existing at origin main aceb1cc1d9: unused exports piOutputText, piTruncation
+      "packages/ai/src/api/cursor-agent/exec-modern.ts": ["piOutputText", "piTruncation"],
+      // pre-existing at origin main aceb1cc1d9: unused exports buildCursorSystemPromptJsons, buildCursorHistoryForTest, buildCursorHistoryWireBytesForTest
+      "packages/ai/src/api/cursor-agent/measure.ts": ["buildCursorHistoryForTest", "buildCursorHistoryWireBytesForTest", "buildCursorSystemPromptJsons"],
+      // pre-existing at origin main aceb1cc1d9: unused exports buildRequestedModelFields
+      "packages/ai/src/api/cursor-agent/reasoning-params.ts": ["buildRequestedModelFields"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MAX_CURSOR_CONVERSATION_ROTATION_RECORDS
+      "packages/ai/src/api/cursor-conversation-rotation.ts": ["MAX_CURSOR_CONVERSATION_ROTATION_RECORDS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports normalizeDevinModels
+      "packages/ai/src/api/devin-agent/discovery.ts": ["normalizeDevinModels"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DEVIN_CLI_IDENTITY, DEVIN_DISCOVERY_IDENTITY, DEVIN_SUPPORTED_MODEL_DISPLAYS
+      "packages/ai/src/api/devin-agent/metadata.ts": ["DEVIN_CLI_IDENTITY", "DEVIN_DISCOVERY_IDENTITY", "DEVIN_SUPPORTED_MODEL_DISPLAYS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DevinUnaryError, decodeDevinUnary
+      "packages/ai/src/api/devin-agent/unary.ts": ["DevinUnaryError", "decodeDevinUnary"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DEVIN_CLI_IDENTITY, DEVIN_DISCOVERY_IDENTITY, DEVIN_SUPPORTED_MODEL_DISPLAYS, DEVIN_MAX_FRAME_PAYLOAD, DEVIN_UNARY_HEADERS, DevinUnaryError (+1 more)
+      "packages/ai/src/api/devin-agent/wire.ts": ["DEVIN_CLI_IDENTITY", "DEVIN_DISCOVERY_IDENTITY", "DEVIN_MAX_FRAME_PAYLOAD", "DEVIN_SUPPORTED_MODEL_DISPLAYS", "DEVIN_UNARY_HEADERS", "DevinUnaryError", "decodeDevinUnary"],
+      // pre-existing at origin main aceb1cc1d9: unused exports describeGitHubCopilotFailure
+      "packages/ai/src/api/github-copilot-errors.ts": ["describeGitHubCopilotFailure"],
+      // pre-existing at origin main aceb1cc1d9: unused exports inferCopilotInitiator
+      "packages/ai/src/api/github-copilot-headers.ts": ["inferCopilotInitiator"],
+      // pre-existing at origin main aceb1cc1d9: unused exports mapToolChoice, mapStopReasonString
+      "packages/ai/src/api/google-shared.ts": ["mapStopReasonString", "mapToolChoice"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CODEX_WEBSOCKET_FALLBACK_COOLDOWN_MS, CODEX_WEBSOCKET_MID_STREAM_FAILURES_BEFORE_FALLBACK
+      "packages/ai/src/api/openai-codex-responses/fallback-state.ts": ["CODEX_WEBSOCKET_FALLBACK_COOLDOWN_MS", "CODEX_WEBSOCKET_MID_STREAM_FAILURES_BEFORE_FALLBACK"],
+      // pre-existing at origin main aceb1cc1d9: unused exports normalizeCodexReasoningSummary
+      "packages/ai/src/api/openai-codex-responses/reasoning.ts": ["normalizeCodexReasoningSummary"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH
+      "packages/ai/src/api/openai-prompt-cache.ts": ["OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CUSTOM_TOOL_CALL_ITEM_ID_SENTINEL
+      "packages/ai/src/api/openai-responses-shared.ts": ["CUSTOM_TOOL_CALL_ITEM_ID_SENTINEL"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ResponsesCompletionStallError
+      "packages/ai/src/api/responses-completion-grace.ts": ["ResponsesCompletionStallError"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CONTEXT_SAFETY_TOKENS, DEFAULT_THINKING_BUDGETS
+      "packages/ai/src/api/simple-options.ts": ["CONTEXT_SAFETY_TOKENS", "DEFAULT_THINKING_BUDGETS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DEFAULT_WEBSOCKET_LIVENESS_POLICY, supportsWebSocketLiveness
+      "packages/ai/src/api/websocket-liveness.ts": ["DEFAULT_WEBSOCKET_LIVENESS_POLICY", "supportsWebSocketLiveness"],
+      // pre-existing at origin main aceb1cc1d9: unused exports WEBSOCKET_ERROR_CLOSE_GRACE_MS, WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE, WebSocketCloseError, extractWebSocketErrorMessage, genericWebSocketError, extractWebSocketCloseError
+      "packages/ai/src/api/websocket-transport-failure.ts": ["WEBSOCKET_ERROR_CLOSE_GRACE_MS", "WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE", "WebSocketCloseError", "extractWebSocketCloseError", "extractWebSocketErrorMessage", "genericWebSocketError"],
+      // pre-existing at origin main aceb1cc1d9: unused exports abortableSleep
+      "packages/ai/src/auth/oauth/device-code.ts": ["abortableSleep"],
+      // pre-existing at origin main aceb1cc1d9: unused exports assertValidSlotName, DISPLAY_NAME_MAX_COLUMNS
+      "packages/ai/src/auth/pool/slots.ts": ["DISPLAY_NAME_MAX_COLUMNS", "assertValidSlotName"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ALIBABA_TOKEN_PLAN_IMAGE_MODELS, ALIBABA_TOKEN_PLAN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/alibaba-token-plan.models.ts": ["ALIBABA_TOKEN_PLAN_CLASSIFIER_MODELS", "ALIBABA_TOKEN_PLAN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports AMAZON_BEDROCK_IMAGE_MODELS, AMAZON_BEDROCK_CLASSIFIER_MODELS
+      "packages/ai/src/providers/amazon-bedrock.models.ts": ["AMAZON_BEDROCK_CLASSIFIER_MODELS", "AMAZON_BEDROCK_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ANT_LING_IMAGE_MODELS, ANT_LING_CLASSIFIER_MODELS
+      "packages/ai/src/providers/ant-ling.models.ts": ["ANT_LING_CLASSIFIER_MODELS", "ANT_LING_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ANTHROPIC_IMAGE_MODELS, ANTHROPIC_CLASSIFIER_MODELS
+      "packages/ai/src/providers/anthropic.models.ts": ["ANTHROPIC_CLASSIFIER_MODELS", "ANTHROPIC_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports streamSimpleAnthropic
+      "packages/ai/src/providers/anthropic.ts": ["streamSimpleAnthropic"],
+      // pre-existing at origin main aceb1cc1d9: unused exports AZURE_OPENAI_RESPONSES_IMAGE_MODELS, AZURE_OPENAI_RESPONSES_CLASSIFIER_MODELS
+      "packages/ai/src/providers/azure-openai-responses.models.ts": ["AZURE_OPENAI_RESPONSES_CLASSIFIER_MODELS", "AZURE_OPENAI_RESPONSES_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports normalizeBaiResponsesPayload
+      "packages/ai/src/providers/bai-stream.ts": ["normalizeBaiResponsesPayload"],
+      // pre-existing at origin main aceb1cc1d9: unused exports BAI_IMAGE_MODELS, BAI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/bai.models.ts": ["BAI_CLASSIFIER_MODELS", "BAI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports BAI_BASE_URL
+      "packages/ai/src/providers/bai.ts": ["BAI_BASE_URL"],
+      // pre-existing at origin main aceb1cc1d9: unused exports BASETEN_IMAGE_MODELS, BASETEN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/baseten.models.ts": ["BASETEN_CLASSIFIER_MODELS", "BASETEN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CEREBRAS_IMAGE_MODELS, CEREBRAS_CLASSIFIER_MODELS
+      "packages/ai/src/providers/cerebras.models.ts": ["CEREBRAS_CLASSIFIER_MODELS", "CEREBRAS_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CHATGPT_SUBSCRIPTION_IMAGE_MODELS, CHATGPT_SUBSCRIPTION_CLASSIFIER_MODELS
+      "packages/ai/src/providers/chatgpt-subscription.models.ts": ["CHATGPT_SUBSCRIPTION_CLASSIFIER_MODELS", "CHATGPT_SUBSCRIPTION_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CLOUDFLARE_AI_GATEWAY_IMAGE_MODELS, CLOUDFLARE_AI_GATEWAY_CLASSIFIER_MODELS
+      "packages/ai/src/providers/cloudflare-ai-gateway.models.ts": ["CLOUDFLARE_AI_GATEWAY_CLASSIFIER_MODELS", "CLOUDFLARE_AI_GATEWAY_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports resolveCloudflareModel
+      "packages/ai/src/providers/cloudflare-stream.ts": ["resolveCloudflareModel"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CLOUDFLARE_WORKERS_AI_IMAGE_MODELS
+      "packages/ai/src/providers/cloudflare-workers-ai.models.ts": ["CLOUDFLARE_WORKERS_AI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DEEPSEEK_IMAGE_MODELS, DEEPSEEK_CLASSIFIER_MODELS
+      "packages/ai/src/providers/deepseek.models.ts": ["DEEPSEEK_CLASSIFIER_MODELS", "DEEPSEEK_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports FIREWORKS_IMAGE_MODELS, FIREWORKS_CLASSIFIER_MODELS
+      "packages/ai/src/providers/fireworks.models.ts": ["FIREWORKS_CLASSIFIER_MODELS", "FIREWORKS_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GITHUB_COPILOT_IMAGE_MODELS, GITHUB_COPILOT_CLASSIFIER_MODELS
+      "packages/ai/src/providers/github-copilot.models.ts": ["GITHUB_COPILOT_CLASSIFIER_MODELS", "GITHUB_COPILOT_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GOOGLE_VERTEX_IMAGE_MODELS, GOOGLE_VERTEX_CLASSIFIER_MODELS
+      "packages/ai/src/providers/google-vertex.models.ts": ["GOOGLE_VERTEX_CLASSIFIER_MODELS", "GOOGLE_VERTEX_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports streamSimpleGoogleVertex
+      "packages/ai/src/providers/google-vertex.ts": ["streamSimpleGoogleVertex"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GOOGLE_IMAGE_MODELS, GOOGLE_CLASSIFIER_MODELS
+      "packages/ai/src/providers/google.models.ts": ["GOOGLE_CLASSIFIER_MODELS", "GOOGLE_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports streamSimpleGoogle
+      "packages/ai/src/providers/google.ts": ["streamSimpleGoogle"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GROQ_IMAGE_MODELS, GROQ_CLASSIFIER_MODELS
+      "packages/ai/src/providers/groq.models.ts": ["GROQ_CLASSIFIER_MODELS", "GROQ_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports HUGGINGFACE_IMAGE_MODELS, HUGGINGFACE_CLASSIFIER_MODELS
+      "packages/ai/src/providers/huggingface.models.ts": ["HUGGINGFACE_CLASSIFIER_MODELS", "HUGGINGFACE_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports KIMI_CODING_IMAGE_MODELS, KIMI_CODING_CLASSIFIER_MODELS
+      "packages/ai/src/providers/kimi-coding.models.ts": ["KIMI_CODING_CLASSIFIER_MODELS", "KIMI_CODING_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports META_IMAGE_MODELS, META_CLASSIFIER_MODELS
+      "packages/ai/src/providers/meta.models.ts": ["META_CLASSIFIER_MODELS", "META_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MINIMAX_CN_IMAGE_MODELS, MINIMAX_CN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/minimax-cn.models.ts": ["MINIMAX_CN_CLASSIFIER_MODELS", "MINIMAX_CN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MINIMAX_IMAGE_MODELS, MINIMAX_CLASSIFIER_MODELS
+      "packages/ai/src/providers/minimax.models.ts": ["MINIMAX_CLASSIFIER_MODELS", "MINIMAX_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MISTRAL_IMAGE_MODELS, MISTRAL_CLASSIFIER_MODELS
+      "packages/ai/src/providers/mistral.models.ts": ["MISTRAL_CLASSIFIER_MODELS", "MISTRAL_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MOONSHOTAI_CN_IMAGE_MODELS, MOONSHOTAI_CN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/moonshotai-cn.models.ts": ["MOONSHOTAI_CN_CLASSIFIER_MODELS", "MOONSHOTAI_CN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MOONSHOTAI_IMAGE_MODELS, MOONSHOTAI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/moonshotai.models.ts": ["MOONSHOTAI_CLASSIFIER_MODELS", "MOONSHOTAI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports NVIDIA_IMAGE_MODELS, NVIDIA_CLASSIFIER_MODELS
+      "packages/ai/src/providers/nvidia.models.ts": ["NVIDIA_CLASSIFIER_MODELS", "NVIDIA_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DEFAULT_OLLAMA_CLOUD_URL, DEFAULT_OLLAMA_CONTEXT_WINDOW, DEFAULT_OLLAMA_MAX_TOKENS
+      "packages/ai/src/providers/ollama.ts": ["DEFAULT_OLLAMA_CLOUD_URL", "DEFAULT_OLLAMA_CONTEXT_WINDOW", "DEFAULT_OLLAMA_MAX_TOKENS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports streamSimpleOpenAICompletions
+      "packages/ai/src/providers/openai-completions.ts": ["streamSimpleOpenAICompletions"],
+      // pre-existing at origin main aceb1cc1d9: unused exports streamSimpleOpenAIResponses
+      "packages/ai/src/providers/openai-responses.ts": ["streamSimpleOpenAIResponses"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENAI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/openai.models.ts": ["OPENAI_CLASSIFIER_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENCODE_GO_IMAGE_MODELS, OPENCODE_GO_CLASSIFIER_MODELS
+      "packages/ai/src/providers/opencode-go.models.ts": ["OPENCODE_GO_CLASSIFIER_MODELS", "OPENCODE_GO_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENCODE_IMAGE_MODELS
+      "packages/ai/src/providers/opencode.models.ts": ["OPENCODE_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENGATEWAY_REFRESH_INTERVAL_MS, unshippedServableModels, overlayOpenGatewayCatalog
+      "packages/ai/src/providers/opengateway-refresh.ts": ["OPENGATEWAY_REFRESH_INTERVAL_MS", "overlayOpenGatewayCatalog", "unshippedServableModels"],
+      // pre-existing at origin main aceb1cc1d9: unused exports OPENGATEWAY_IMAGE_MODELS, OPENGATEWAY_CLASSIFIER_MODELS
+      "packages/ai/src/providers/opengateway.models.ts": ["OPENGATEWAY_CLASSIFIER_MODELS", "OPENGATEWAY_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports QWEN_TOKEN_PLAN_CN_IMAGE_MODELS, QWEN_TOKEN_PLAN_CN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/qwen-token-plan-cn.models.ts": ["QWEN_TOKEN_PLAN_CN_CLASSIFIER_MODELS", "QWEN_TOKEN_PLAN_CN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports QWEN_TOKEN_PLAN_INDIVIDUAL_IMAGE_MODELS, QWEN_TOKEN_PLAN_INDIVIDUAL_CLASSIFIER_MODELS
+      "packages/ai/src/providers/qwen-token-plan-individual.models.ts": ["QWEN_TOKEN_PLAN_INDIVIDUAL_CLASSIFIER_MODELS", "QWEN_TOKEN_PLAN_INDIVIDUAL_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports QWEN_TOKEN_PLAN_IMAGE_MODELS, QWEN_TOKEN_PLAN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/qwen-token-plan.models.ts": ["QWEN_TOKEN_PLAN_CLASSIFIER_MODELS", "QWEN_TOKEN_PLAN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports getRadiusCredentialConfig
+      "packages/ai/src/providers/radius-config.ts": ["getRadiusCredentialConfig"],
+      // pre-existing at origin main aceb1cc1d9: unused exports RADIUS_IMAGE_MODELS, RADIUS_CLASSIFIER_MODELS
+      "packages/ai/src/providers/radius.models.ts": ["RADIUS_CLASSIFIER_MODELS", "RADIUS_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TOGETHER_IMAGE_MODELS, TOGETHER_CLASSIFIER_MODELS
+      "packages/ai/src/providers/together.models.ts": ["TOGETHER_CLASSIFIER_MODELS", "TOGETHER_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TYPESAFE_MODELS, TYPESAFE_IMAGE_MODELS
+      "packages/ai/src/providers/typesafe.models.ts": ["TYPESAFE_IMAGE_MODELS", "TYPESAFE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports VENICE_IMAGE_MODELS, VENICE_CLASSIFIER_MODELS
+      "packages/ai/src/providers/venice.models.ts": ["VENICE_CLASSIFIER_MODELS", "VENICE_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports VERCEL_AI_GATEWAY_IMAGE_MODELS
+      "packages/ai/src/providers/vercel-ai-gateway.models.ts": ["VERCEL_AI_GATEWAY_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports XAI_IMAGE_MODELS, XAI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/xai.models.ts": ["XAI_CLASSIFIER_MODELS", "XAI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports XIAOMI_TOKEN_PLAN_AMS_IMAGE_MODELS, XIAOMI_TOKEN_PLAN_AMS_CLASSIFIER_MODELS
+      "packages/ai/src/providers/xiaomi-token-plan-ams.models.ts": ["XIAOMI_TOKEN_PLAN_AMS_CLASSIFIER_MODELS", "XIAOMI_TOKEN_PLAN_AMS_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports XIAOMI_TOKEN_PLAN_CN_IMAGE_MODELS, XIAOMI_TOKEN_PLAN_CN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/xiaomi-token-plan-cn.models.ts": ["XIAOMI_TOKEN_PLAN_CN_CLASSIFIER_MODELS", "XIAOMI_TOKEN_PLAN_CN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports XIAOMI_TOKEN_PLAN_SGP_IMAGE_MODELS, XIAOMI_TOKEN_PLAN_SGP_CLASSIFIER_MODELS
+      "packages/ai/src/providers/xiaomi-token-plan-sgp.models.ts": ["XIAOMI_TOKEN_PLAN_SGP_CLASSIFIER_MODELS", "XIAOMI_TOKEN_PLAN_SGP_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports XIAOMI_IMAGE_MODELS, XIAOMI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/xiaomi.models.ts": ["XIAOMI_CLASSIFIER_MODELS", "XIAOMI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ZAI_CODING_CN_IMAGE_MODELS, ZAI_CODING_CN_CLASSIFIER_MODELS
+      "packages/ai/src/providers/zai-coding-cn.models.ts": ["ZAI_CODING_CN_CLASSIFIER_MODELS", "ZAI_CODING_CN_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ZAI_IMAGE_MODELS, ZAI_CLASSIFIER_MODELS
+      "packages/ai/src/providers/zai.models.ts": ["ZAI_CLASSIFIER_MODELS", "ZAI_IMAGE_MODELS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports freezeCapture, publicBlock
+      "packages/ai/src/utils/assistant-capture.ts": ["freezeCapture", "publicBlock"],
+      // pre-existing at origin main aceb1cc1d9: unused exports CHATGPT_SUBSCRIPTION_AUTH_CLAIM_PATH
+      "packages/ai/src/utils/chatgpt-subscription-auth.ts": ["CHATGPT_SUBSCRIPTION_AUTH_CLAIM_PATH"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ConfigReferenceSchema
+      "packages/ai/src/utils/config-reference.ts": ["ConfigReferenceSchema"],
+      // pre-existing at origin main aceb1cc1d9: unused exports truncateErrorText, safeJsonStringify
+      "packages/ai/src/utils/error-body.ts": ["safeJsonStringify", "truncateErrorText"],
+      // pre-existing at origin main aceb1cc1d9: unused exports estimateTextAndImageContentTokens
+      "packages/ai/src/utils/estimate.ts": ["estimateTextAndImageContentTokens"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GITHUB_COPILOT_TOOL_LIMIT, GITHUB_COPILOT_TOOL_LIMIT_DIAGNOSTIC
+      "packages/ai/src/utils/github-copilot-tool-limit.ts": ["GITHUB_COPILOT_TOOL_LIMIT", "GITHUB_COPILOT_TOOL_LIMIT_DIAGNOSTIC"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GZIP_REQUEST_BODY_MIN_CHARS
+      "packages/ai/src/utils/gzip-request-body.ts": ["GZIP_REQUEST_BODY_MIN_CHARS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports forcePiUserAgent
+      "packages/ai/src/utils/pi-user-agent.ts": ["forcePiUserAgent"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TOOL_CALL_ID_MAX_LENGTH
+      "packages/ai/src/utils/tool-call-id.ts": ["TOOL_CALL_ID_MAX_LENGTH"],
+      // pre-existing at origin main aceb1cc1d9: unused exports refusalNamesForcedTool, omitToolChoiceParam
+      "packages/ai/src/utils/tool-choice-fallback.ts": ["omitToolChoiceParam", "refusalNamesForcedTool"],
+      // pre-existing at origin main aceb1cc1d9: unused exports foldToolName
+      "packages/ai/src/utils/tool-name-match.ts": ["foldToolName"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/auto-commit-on-exit.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/bash-spawn-hook.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/bookmark.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/border-status-editor.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/built-in-tool-renderer.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/claude-rules.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/commands.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/confirm-destructive.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/custom-footer.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/custom-header.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/custom-provider-anthropic/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/debug-provider.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/dirty-repo-guard.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/doom-overlay/index.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export findWadFile (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/doom-overlay/wad-finder.ts": ["findWadFile"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/dynamic-resources/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/dynamic-tools.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/entry-renderer.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/event-bus.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/file-trigger.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/git-checkpoint.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/github-issue-autocomplete.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/gondolin/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/handoff.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/hello.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/hidden-thinking-label.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/inline-bash.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/input-transform.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/interactive-shell.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/mac-system-theme.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/message-renderer.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/minimal-mode.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/modal-editor.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/model-status.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/notify.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/overlay-qa-tests.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/overlay-test.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/permission-gate.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/pirate.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/preset.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/project-trust.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/prompt-customizer.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/protected-paths.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/provider-payload.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/qna.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/question.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/questionnaire.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/rainbow-editor.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/reload-runtime.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/rpc-demo.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/sandbox/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/searchable-tools.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/send-user-message.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/session-name.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/shutdown-command.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/snake.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/space-invaders.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/ssh.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/status-line.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/structured-output.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export formatAgentList (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/subagent/agents.ts": ["formatAgentList"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/summarize.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/system-prompt-header.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/tic-tac-toe.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/timed-confirm.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/titlebar-spinner.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/todo.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/tool-override.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/tools.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/truncated-tool.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/widget-placement.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/with-deps/index.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/working-indicator.ts": ["default"],
+      // default export is the extension factory the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/extensions/working-message-test.ts": ["default"],
+      // default export is the plugin module the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/plugins/pi-example-plugin/src/session.ts": ["default"],
+      // default export is the plugin module the loader imports by path, not an import (entry, newly export-checked)
+      "packages/coding-agent/examples/plugins/pi-example-plugin/src/tui.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused exports readBunVersion
+      "packages/coding-agent/src/bun-runtime.ts": ["readBunVersion"],
+      // pre-existing at origin main aceb1cc1d9: unused exports getPackageJsonPath, getToolsDir, getPromptsDir
+      "packages/coding-agent/src/config.ts": ["getPackageJsonPath", "getPromptsDir", "getToolsDir"],
+      // pre-existing at origin main aceb1cc1d9: unused exports RESUME_EFFECT_ENTRY
+      "packages/coding-agent/src/core/agent-session.ts": ["RESUME_EFFECT_ENTRY"],
+      // pre-existing at origin main aceb1cc1d9: unused exports IMPORTED_GRANTS_FIELD
+      // pre-existing at origin main aceb1cc1d9: unused exports getProviderLoginHelp
+      "packages/coding-agent/src/core/auth-guidance.ts": ["getProviderLoginHelp"],
+      // pre-existing at origin main aceb1cc1d9: unused exports readCrashLog, recordCrash, takeUnnotifiedCrash, clearCrashLog
+      "packages/coding-agent/src/core/crash-log.ts": ["clearCrashLog", "readCrashLog", "recordCrash", "takeUnnotifiedCrash"],
+      // pre-existing at origin main aceb1cc1d9: unused exports THINKING_LEVEL_OPTIONS
+      "packages/coding-agent/src/core/defaults.ts": ["THINKING_LEVEL_OPTIONS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ansiToHtml
+      "packages/coding-agent/src/core/export-html/ansi-to-html.ts": ["ansiToHtml"],
+      // pre-existing at origin main aceb1cc1d9: unused exports default
+      "packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/sdk-boundary.ts": ["default"],
+      // test/support/cache-replay-model.ts feature-detects it with Reflect.has on the module namespace, which knip cannot see
+      "packages/coding-agent/src/core/extensions/builtin/compaction/context-pipeline.ts": ["createContextReductionState"],
+      // a test imports it by URL in a child process pinned to a time zone, not an import
+      "packages/coding-agent/src/core/kernel-process-identity.ts": ["parseDarwinPsIdentity"],
+      // pre-existing at origin main aceb1cc1d9: unused exports bashExecutionToText, dedupeConsecutivePlaceholder
+      "packages/coding-agent/src/core/messages.ts": ["bashExecutionToText", "dedupeConsecutivePlaceholder"],
+      // pre-existing at origin main aceb1cc1d9: unused exports getExtensionTempFolder
+      "packages/coding-agent/src/core/package-manager.ts": ["getExtensionTempFolder"],
+      // pre-existing at origin main aceb1cc1d9: unused exports REMOTE_CATALOG_REFRESH_INTERVAL_MS
+      "packages/coding-agent/src/core/remote-catalog-provider.ts": ["REMOTE_CATALOG_REFRESH_INTERVAL_MS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports getConfigValueEnvVarName, getMissingConfigValueEnvVarNames
+      "packages/coding-agent/src/core/resolve-config-value.ts": ["getConfigValueEnvVarName", "getMissingConfigValueEnvVarNames"],
+      // pre-existing at origin main aceb1cc1d9: unused export DEFAULT_PROVIDER_STREAM_RETRY_TIMEOUT_MS (resolveSettingsSource is used by webfetch's signed-in-hosts.ts since #5962)
+      "packages/coding-agent/src/core/settings-manager.ts": ["DEFAULT_PROVIDER_STREAM_RETRY_TIMEOUT_MS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports normalizeBuildSystemPromptOptions
+      "packages/coding-agent/src/core/system-prompt.ts": ["normalizeBuildSystemPromptOptions"],
+      // pre-existing at origin main aceb1cc1d9: unused exports normalizeForFuzzyMatch, applyReplacementsPreservingUnchangedLines, fuzzyFindText
+      "packages/coding-agent/src/core/tools/edit-diff.ts": ["applyReplacementsPreservingUnchangedLines", "fuzzyFindText", "normalizeForFuzzyMatch"],
+      // pre-existing at origin main aceb1cc1d9: unused exports createShellRenderers, editRenderers, writeRenderers
+      "packages/coding-agent/src/core/tools/renderers/index.ts": ["createShellRenderers", "editRenderers", "writeRenderers"],
+      // pre-existing at origin main aceb1cc1d9: unused exports wrapToolDefinitions
+      "packages/coding-agent/src/core/tools/tool-definition-wrapper.ts": ["wrapToolDefinitions"],
+      // pre-existing at origin main aceb1cc1d9: unused exports truncateMiddle
+      "packages/coding-agent/src/core/tools/truncate.ts": ["truncateMiddle"],
+      // pre-existing at origin main aceb1cc1d9: unused exports VIRTUAL_MODEL_API
+      "packages/coding-agent/src/core/virtual-models.ts": ["VIRTUAL_MODEL_API"],
+      // pre-existing at origin main aceb1cc1d9: unused exports defineService, Worker
+      "packages/coding-agent/src/experimental/mini/shared/protocol.ts": ["Worker", "defineService"],
+      // pre-existing at origin main aceb1cc1d9: unused exports jsonConnection, parentConnection
+      "packages/coding-agent/src/experimental/mini/shared/transport.ts": ["jsonConnection", "parentConnection"],
+      // pre-existing at origin main aceb1cc1d9: unused exports INTERNAL_PROCESS_ENV, getInternalProcessRole
+      "packages/coding-agent/src/experimental/process.ts": ["INTERNAL_PROCESS_ENV", "getInternalProcessRole"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ENV_RADIUS_GATEWAY
+      "packages/coding-agent/src/experimental/radius-auth.ts": ["ENV_RADIUS_GATEWAY"],
+      // pre-existing at origin main aceb1cc1d9: unused exports RADIUS_RELAY_HOST_SUBPROTOCOL, RADIUS_RELAY_CLIENT_SUBPROTOCOL
+      "packages/coding-agent/src/experimental/radius-relay.ts": ["RADIUS_RELAY_CLIENT_SUBPROTOCOL", "RADIUS_RELAY_HOST_SUBPROTOCOL"],
+      // pre-existing at origin main aceb1cc1d9: unused exports ENV_SERVER_DIR, ensurePrivateServerDirectory, acquireServerActivation
+      "packages/coding-agent/src/experimental/server.ts": ["ENV_SERVER_DIR", "acquireServerActivation", "ensurePrivateServerDirectory"],
+      // pre-existing at origin main aceb1cc1d9: unused exports createModelsService
+      "packages/coding-agent/src/experimental/services/models-provider.ts": ["createModelsService"],
+      // pre-existing at origin main aceb1cc1d9: unused exports SessionWorkerMetadataSchema, SessionWorkerOptionsSchema, WorkerOperationScopeSchema, WorkerOperationRequestSchema, WorkerOperationResponseSchema, SessionWorkerCommandSchema (+3 more)
+      "packages/coding-agent/src/experimental/session-worker.ts": ["SESSION_WORKER_INITIAL_DEMAND_GRACE_ENV", "SESSION_WORKER_ORPHAN_DEMAND_GRACE_ENV", "SessionWorkerCommandSchema", "SessionWorkerMetadataSchema", "SessionWorkerOptionsSchema", "WorkerOperationRequestSchema", "WorkerOperationResponseSchema", "WorkerOperationScopeSchema", "runSessionWorkerProcess"],
+      // pre-existing at origin main aceb1cc1d9: unused exports migrateAuthToAuthJson, migrateSessionsFromAgentRoot
+      "packages/coding-agent/src/migrations.ts": ["migrateAuthToAuthJson", "migrateSessionsFromAgentRoot"],
+      // pre-existing at origin main aceb1cc1d9: unused exports describeHostHolder
+      "packages/coding-agent/src/modes/index.ts": ["describeHostHolder"],
+      // pre-existing at origin main aceb1cc1d9: unused exports DaxnutsComponent, FavoriteModelsSelectorComponent, FirstTimeSetupComponent, TrustSelectorComponent
+      "packages/coding-agent/src/modes/interactive/components/index.ts": ["DaxnutsComponent", "FavoriteModelsSelectorComponent", "FirstTimeSetupComponent", "TrustSelectorComponent"],
+      // pre-existing at origin main aceb1cc1d9: unused exports formatAuthSelectorProviderStatus
+      "packages/coding-agent/src/modes/interactive/components/oauth-selector.ts": ["formatAuthSelectorProviderStatus"],
+      // pre-existing at origin main aceb1cc1d9: unused exports parseSearchQuery, matchSession
+      "packages/coding-agent/src/modes/interactive/components/session-selector-search.ts": ["matchSession", "parseSearchQuery"],
+      // pre-existing at origin main aceb1cc1d9: unused exports VisualLinePreview
+      "packages/coding-agent/src/modes/interactive/components/visual-truncate.ts": ["VisualLinePreview"],
+      // pre-existing at origin main aceb1cc1d9: unused exports relativeLuminance
+      "packages/coding-agent/src/modes/interactive/theme/system-theme.ts": ["relativeLuminance"],
+      // pre-existing at origin main aceb1cc1d9: unused exports validateThemeJson
+      "packages/coding-agent/src/modes/interactive/theme/theme.ts": ["validateThemeJson"],
+      // pre-existing at origin main aceb1cc1d9: unused exports RPC_ERROR_SESSION_IDENTITY_MISMATCH, RPC_ERROR_SESSION_BUSY_LIFECYCLE, RPC_ERROR_ATTACHED_ELSEWHERE, RPC_ERROR_SESSION_PATH_IN_USE, RPC_ERROR_SESSION_RESERVATION_LIMIT, RPC_ERROR_SESSION_NOT_HELD (+6 more)
+      "packages/coding-agent/src/modes/rpc/rpc-error-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_INVALID_SESSION_ID", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
+      // pre-existing at origin main aceb1cc1d9: unused exports RPC_ERROR_ATTACHED_ELSEWHERE, RPC_ERROR_EMPTY_TEXT, RPC_ERROR_HOST_MEMORY_PRESSURE, RPC_ERROR_HOST_STOPPING, RPC_ERROR_INVALID_SESSION_ID, RPC_ERROR_SESSION_BUSY_LIFECYCLE (+6 more)
+      "packages/coding-agent/src/modes/rpc/rpc-types.ts": ["RPC_ERROR_ATTACHED_ELSEWHERE", "RPC_ERROR_EMPTY_TEXT", "RPC_ERROR_HOST_MEMORY_PRESSURE", "RPC_ERROR_HOST_STOPPING", "RPC_ERROR_INVALID_SESSION_ID", "RPC_ERROR_SESSION_BUSY_LIFECYCLE", "RPC_ERROR_SESSION_IDENTITY_MISMATCH", "RPC_ERROR_SESSION_ID_IN_USE", "RPC_ERROR_SESSION_NOT_HELD", "RPC_ERROR_SESSION_PATH_IN_USE", "RPC_ERROR_SESSION_RESERVATION_LIMIT", "RPC_ERROR_STREAMING"],
+      // pre-existing at origin main aceb1cc1d9: unused exports cleanupManagedInstall
+      "packages/coding-agent/src/package-manager-cli.ts": ["cleanupManagedInstall"],
+      // pre-existing at origin main aceb1cc1d9: unused exports compareVersions, getChangelogPath
+      "packages/coding-agent/src/utils/changelog.ts": ["compareVersions", "getChangelogPath"],
+      // pre-existing at origin main aceb1cc1d9: unused exports isWaylandSession, extensionForImageMimeType
+      "packages/coding-agent/src/utils/clipboard-image.ts": ["extensionForImageMimeType", "isWaylandSession"],
+      // pre-existing at origin main aceb1cc1d9: unused exports decodeHtmlEntity
+      "packages/coding-agent/src/utils/html.ts": ["decodeHtmlEntity"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GIT_BASH_PATH_ENV
+      "packages/coding-agent/src/utils/shell.ts": ["GIT_BASH_PATH_ENV"],
+      // default export is the reporter vitest.evals.config.ts loads by path, not an import (entry, newly export-checked)
+      "packages/evals/src/vitest-evals/reporter.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export loadNativePty (run-by-path entry, newly export-checked)
+      "packages/pty/native/index.d.ts": ["loadNativePty"],
+      // pre-existing at origin main aceb1cc1d9: unused export loadNativePty (run-by-path entry, newly export-checked)
+      "packages/pty/native/index.js": ["loadNativePty"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MAX_IDLE_PARK_MINUTES, MEMORY_GC_WATERMARK_ENVIRONMENT_FLAG, MEMORY_NOTICE_ENVIRONMENT_FLAG, MEMORY_CEILING_ENVIRONMENT_FLAG, RETAINED_RESULTS_ENVIRONMENT_FLAG, RETAINED_IMAGES_ENVIRONMENT_FLAG (+3 more)
+      "packages/senpi-codemode/src/config/memory-settings.ts": ["MAX_IDLE_PARK_MINUTES", "MEMORY_CEILING_ENVIRONMENT_FLAG", "MEMORY_GC_WATERMARK_ENVIRONMENT_FLAG", "MEMORY_NOTICE_ENVIRONMENT_FLAG", "RETAINED_IMAGES_ENVIRONMENT_FLAG", "RETAINED_RESULTS_ENVIRONMENT_FLAG", "defaultMemorySettings", "memorySettingsOrderWarning", "mergeMemorySettings"],
+      // pre-existing at origin main aceb1cc1d9: unused exports KERNEL_TOOLS_CAPABILITIES, KERNEL_TOOLS_UNSUPPORTED, enabledLanguagesFrom (run-by-path entry, newly export-checked)
+      "packages/senpi-codemode/src/index.ts": ["KERNEL_TOOLS_CAPABILITIES", "KERNEL_TOOLS_UNSUPPORTED", "enabledLanguagesFrom"],
+      // pre-existing at origin main aceb1cc1d9: unused exports isBinaryData, imagePayload
+      "packages/senpi-codemode/src/kernels/js/display-image.js": ["imagePayload", "isBinaryData"],
+      // pre-existing at origin main aceb1cc1d9: unused exports GROUP_SIGNAL_NOTICE_TAG, agentProcessGroup
+      "packages/senpi-codemode/src/kernels/js/group-signal-notice.js": ["GROUP_SIGNAL_NOTICE_TAG", "agentProcessGroup"],
+      // pre-existing at origin main aceb1cc1d9: unused exports toHandleRef
+      "packages/senpi-codemode/src/kernels/js/handles.js": ["toHandleRef"],
+      // pre-existing at origin main aceb1cc1d9: unused exports KERNEL_TOOL_ERROR_CODES, KernelToolError
+      "packages/senpi-codemode/src/kernels/js/kernel-tools-errors.js": ["KERNEL_TOOL_ERROR_CODES", "KernelToolError"],
+      // pre-existing at origin main aceb1cc1d9: unused exports matcherKey, ellipsizeMiddle, normalizeKernelToolName
+      "packages/senpi-codemode/src/kernels/js/kernel-tools-naming.js": ["ellipsizeMiddle", "matcherKey", "normalizeKernelToolName"],
+      // pre-existing at origin main aceb1cc1d9: unused exports defaultInputSchema, isPlainJsonObject, isJsonValue
+      "packages/senpi-codemode/src/kernels/js/kernel-tools-schema.js": ["defaultInputSchema", "isJsonValue", "isPlainJsonObject"],
+      // pre-existing at origin main aceb1cc1d9: KERNEL_TOOLS_UNSUPPORTED: declared here, reported because the package entry src/index.ts re-exports it and nothing imports it (newly export-checked; the file stays checked)
+      "packages/senpi-codemode/src/kernels/js/kernel-tools-types.ts": ["KERNEL_TOOLS_UNSUPPORTED"],
+      // pre-existing at origin main aceb1cc1d9: unused exports isProcessAlive, signalProcess, readProcessTable, collectDescendants, ownedRoots (run-by-path entry, newly export-checked)
+      "packages/senpi-codemode/src/kernels/js/process-tree.d.ts": ["collectDescendants", "isProcessAlive", "ownedRoots", "readProcessTable", "signalProcess"],
+      // pre-existing at origin main aceb1cc1d9: unused exports isProcessAlive, signalProcess, readProcessTable, collectDescendants, ownedRoots
+      "packages/senpi-codemode/src/kernels/js/process-tree.js": ["collectDescendants", "isProcessAlive", "ownedRoots", "readProcessTable", "signalProcess"],
+      // pre-existing at origin main aceb1cc1d9: unused exports parseWindowsRows, windowsTreeKillPids, windowsTreeKillArgs (run-by-path entry, newly export-checked)
+      "packages/senpi-codemode/src/kernels/js/windows-tree-kill.d.ts": ["parseWindowsRows", "windowsTreeKillArgs", "windowsTreeKillPids"],
+      // pre-existing at origin main aceb1cc1d9: unused exports parseWindowsRows, windowsTreeKillPids, windowsTreeKillArgs
+      "packages/senpi-codemode/src/kernels/js/windows-tree-kill.js": ["parseWindowsRows", "windowsTreeKillArgs", "windowsTreeKillPids"],
+      // pre-existing at origin main aceb1cc1d9: unused exports resolvePackage
+      "packages/senpi-codemode/src/kernels/js/worker-package-resolve.js": ["resolvePackage"],
+      // vendored from earendil-works/pi v1.0.1 with senpi changes; pre-existing exports at origin main aceb1cc1d9: unused exports MAX_STORE_VALUE_CHARS, MAX_STORE_TOTAL_CHARS
+      "packages/senpi-codemode/src/kernels/sandbox/vendor/pi-codemode/runtime/prelude-source.ts": ["MAX_STORE_TOTAL_CHARS", "MAX_STORE_VALUE_CHARS"],
+      // pre-existing at origin main aceb1cc1d9: unused exports TestHarness
+      "packages/server/src/testing/index.ts": ["TestHarness"],
+      // pre-existing at origin main aceb1cc1d9: unused exports createUnixListener
+      "packages/server/src/transports/unix/index.ts": ["createUnixListener"],
+      // pre-existing at origin main aceb1cc1d9: unused export wrapNodeSqliteDatabase (run-by-path entry, newly export-checked)
+      "packages/session-backends/sqlite-node/src/index.ts": ["wrapNodeSqliteDatabase"],
+      // pre-existing at origin main aceb1cc1d9: unused exports parseKeyboardProtocolNegotiationSequence
+      "packages/tui/src/terminal.ts": ["parseKeyboardProtocolNegotiationSequence"],
+      // pre-existing at origin main aceb1cc1d9: unused exports canReceiveKeys, visibleWidth, __viewportRenderStats
+      "packages/tui/src/tui.ts": ["__viewportRenderStats", "canReceiveKeys", "visibleWidth"],
+      // pre-existing at origin main aceb1cc1d9: unused exports cjkPunctuationRegex
+      "packages/tui/src/utils.ts": ["cjkPunctuationRegex"],
+      // pre-existing at origin main aceb1cc1d9: unused export agent (run-by-path entry, newly export-checked)
+      "scripts/agent-treeshake-smoke-entry.ts": ["agent"],
+      // pre-existing at origin main aceb1cc1d9: unused export collectExternalPackages (run-by-path entry, newly export-checked)
+      "scripts/build-coding-agent-bundle.mjs": ["collectExternalPackages"],
+      // default export is the config the coding-agent CI test step loads by path (--config=), not an import (entry, export-checked)
+      "scripts/ci-coding-agent-vitest.config.mjs": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused exports MODEL_CATALOG_REVISION_RE, isValidModelCatalogPiVersion (run-by-path entry, newly export-checked)
+      "scripts/model-catalog-protocol.ts": ["MODEL_CATALOG_REVISION_RE", "isValidModelCatalogPiVersion"],
+      // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
+      "scripts/oxlint/biome-ports.ts": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
+      "scripts/oxlint/copy.mjs": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
+      // jsPlugins entry loaded by oxlint from .oxlintrc.json, not imported (same shape as copy.mjs above)
+      "scripts/oxlint/egress.mjs": ["default"],
+      "scripts/oxlint/model-type-comparison.ts": ["default"],
+      // jsPlugins entry loaded by oxlint from scripts/lint-ratchet.oxlintrc.json, not imported (#7000)
+      "scripts/oxlint/testing.mjs": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export default (run-by-path entry, newly export-checked)
+      "scripts/qa/fixtures/read-summary-provider.mjs": ["default"],
+      // pre-existing at origin main aceb1cc1d9: unused export binaryTargets (run-by-path entry, newly export-checked)
+      "scripts/qa/read-summary-build.mjs": ["binaryTargets"],
+      // pre-existing at origin main aceb1cc1d9: unused export frozenReadFiles (run-by-path entry, newly export-checked)
+      "scripts/qa/read-summary-parity.mjs": ["frozenReadFiles"],
+    },
+  },
+  "workspaces": {
+    ".": {
+      "project": ["scripts/**/*.{js,mjs,cjs,ts,mts}"],
+      "entry": [
+        // Root scripts are run by path (package.json scripts, CI workflows, release docs).
+        "scripts/*.{js,mjs,ts}",
+        "scripts/qa/*.{mjs,ts}",
+        "scripts/qa/fixtures/*.mjs",
+        "scripts/oxlint/*.{mjs,ts}",
+        // These sidecars type an .mjs module for its importers and tests.
+        "scripts/**/*.d.mts",
+      ],
+      // Input trees the realm census test copies and scans (check-realm-census.test.mjs); nothing imports them.
+      "ignore": ["scripts/fixtures/realm-census/**"],
+      "includeEntryExports": true,
+    },
+    ".agents/skills/senpi-qa": {
+      // A private dependency island outside the npm workspaces (its own package.json).
+      "project": ["scripts/**/*.{js,mjs,cjs,ts,mts}"],
+      // Every QA driver is run by path (node .agents/skills/senpi-qa/scripts/<driver>.mjs), including
+      // scenarios/*.mjs and drivers added later under any subdirectory.
+      "entry": ["scripts/**/*.{mjs,ts}"],
+      "includeEntryExports": true,
+      "ignoreIssues": {
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @anthropic-ai/claude-agent-sdk; imports that do not resolve ../../../packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/executable.ts
+        "scripts/anthropic-subscription-auth-spike.mjs": ["unlisted","unresolved"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @anthropic-ai/claude-agent-sdk; imports that do not resolve ../../../packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/executable.ts, ../../../packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/tools.ts
+        "scripts/anthropic-subscription-persistent-query-spike.mjs": ["unlisted","unresolved"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @anthropic-ai/claude-agent-sdk; imports that do not resolve ../../../packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/executable.ts
+        "scripts/anthropic-subscription-sysprompt-spike.mjs": ["unlisted","unresolved"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages ws
+        "scripts/lib/codex-websocket-mock.mjs": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @xterm/headless
+        "scripts/scenarios/btw-during-eval-qa.mjs": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @bufbuild/protobuf
+          "scripts/scenarios/cursor-exec-lifecycle/wire.mjs": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @xterm/headless
+        "scripts/scenarios/dollar-invocation-qa.mjs": ["unlisted"],
+      },
+    },
+    "packages/agent": {
+      // Design notes with illustrative code, not part of the package.
+      "project": ["**/*.{js,mjs,cjs,ts,mts}", "!docs/**"],
+      "vitest": { "config": ["vitest.config.ts", "vitest.harness.config.ts", "vitest.benchmark.config.ts"] },
+      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+      "entry": [
+        "benchmark/session/allocation-profile.ts",
+        "benchmark/session/loaded-footprint.ts",
+        "scripts/generate-telemetry-docs.ts",
+      ],
+      "includeEntryExports": true,
+      "ignoreDependencies": [
+        // pre-existing at origin main aceb1cc1d9: a declared devDependency nothing imports
+        "@vscode/tree-sitter-wasm",
+      ],
+      "ignoreIssues": {
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/harness/fixtures/read-summary/corpus.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/harness/fixtures/read-summary/frozen-baseline.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/harness/fixtures/read-summary/oracle.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/harness/fixtures/read-summary/reference.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/harness/fixtures/read-summary/tokenizer-identity.ts": ["unlisted"],
+      },
+    },
+    "packages/ai": {
+      "entry": [
+        // Run by path: the proto transform after `buf generate`, and the benchmarks run-pr530-benchmarks.mjs drives.
+        "scripts/*.{ts,mjs}",
+        "bench/*.ts",
+        // The package-root shim (and its types) runtime-modules.ts and senpi-codemode's vitest config load by path.
+        "bedrock-provider.js",
+        "bedrock-provider.d.ts",
+        // The pi-ai bin (package.json bin points at dist/cli.js).
+        "src/cli.ts",
+        // vitest.config.ts loads it as a setupFile only when CI/GITHUB_ACTIONS is set, so knip's vitest
+        // plugin resolves it only under CI; listing it keeps the entry set the same on every machine.
+        "test/ci-diagnostics.ts",
+      ],
+      "includeEntryExports": true,
+      // dist/cli.js is a committed bin stub the build overwrites.
+      "ignore": ["dist/**"],
+      // The package-root shim re-exports the built file.
+      "ignoreUnresolved": ["./dist/bedrock-provider.js"],
+      "ignoreFiles": [
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/utils/retry-profile/index.ts",
+      ],
+      "ignoreIssues": {
+        // File-wide on purpose: generated by `buf generate` + transform-cursor-agent-proto.mjs (protobuf-es), kept as a
+        // complete set and never hand-edited, so no per-symbol list can track it.
+        "src/api/*/gen/*_pb.ts": ["exports", "duplicates"],
+        // pre-existing at origin main aceb1cc1d9: duplicate exports stream|streamSimple
+        "src/api/devin-agent.ts": ["duplicates"],
+      },
+    },
+    "packages/coding-agent": {
+      "entry": [
+        // The CLI and package entries (package.json bin/exports point at dist/, which knip cannot map back here).
+        "src/cli.ts",
+        "src/rpc-entry.ts",
+        "src/client/index.ts",
+        // Embedder contract entries (package.json exports ./mcp, ./extension-host, ...; senpi#7691).
+        "src/contracts/*.ts",
+        // The Bun-compiled binary entry (build-binaries.sh).
+        "src/bun/cli.ts",
+        // Bundled as separate entries or started by path (build-coding-agent-bundle.mjs, worker URLs, child spawns).
+        "src/modes/rpc/host-supervisor-entry.ts",
+        "src/modes/rpc/session-worker.ts",
+        "src/modes/rpc/loopless-worker.ts",
+        "src/modes/rpc/host-lifecycle.ts",
+        "src/modes/rpc/tool-child/module-job-worker.ts",
+        "src/tool-child-main.ts",
+        "src/utils/image-resize-worker.ts",
+        "src/core/extensions/builtin/permission-system/path-identity-worker.ts",
+        // The kill guard's judge, compiled into the binary by path (build:binary) and imported by URL by codemode workers.
+        "src/core/kill-guard/index.ts",
+        // Experimental entries run by path (mini-test.sh, experimental-cli-entry.test.ts).
+        "src/experimental/cli.ts",
+        "src/experimental/mini/main.ts",
+        // QA drivers and benchmarks run by path.
+        "scripts/**/*.mjs",
+        "scripts/bench-open-session.ts",
+        "bench/*.ts",
+        // Example extensions are loaded by path (`senpi -e <file>`), never imported. The examples with
+        // their own package.json are separate workspaces.
+        "examples/**/*.ts",
+        "!examples/extensions/{with-deps,custom-provider-anthropic,custom-provider-gitlab-duo,sandbox,gondolin}/**",
+        // The vitest setup file vitest.config.ts loads by path.
+        "test/setup.ts",
+        // The vitest globalSetup file vitest.config.ts loads by path (shared Node compile cache, #4614).
+        "test/helpers/source-compile-cache-global-setup.ts",
+      ],
+      "includeEntryExports": true,
+      // Minified vendor bundles read as text by export-html.
+      "project": ["**/*.{js,mjs,cjs,ts,mts}", "!src/core/export-html/vendor/**"],
+      // dist/cli.js is a committed bin stub the build overwrites.
+      "ignore": ["dist/**"],
+      "ignoreFiles": [
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/coordinator-entry.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/session-catalog.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/utils/deprecation.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/utils/zip.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/core/session-export.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/micro/main.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/micro/tui.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/core/extensions/jiti-loader.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/core/extensions/jiti-static-loader.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/core/extensions/virtual-modules.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/server/entry.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/server/run.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/worker/entry.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/worker/lane-service.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/worker/models-service.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "src/experimental/mini/worker/run.ts",
+        // pre-existing at origin main aceb1cc1d9: a file nothing imports or runs
+        "examples/extensions/doom-overlay/doom/build/doom.js",
+      ],
+      "ignoreDependencies": [
+        // pre-existing at origin main aceb1cc1d9: a declared dependency nothing imports
+        "@code-yeongyu/senpi-codemode",
+      ],
+      "ignoreIssues": {
+        // pre-existing at origin main aceb1cc1d9: duplicate exports TOOL_EXECUTION_DENIED_MESSAGE|HOST_TOOL_EXECUTION_DENIED_MESSAGE
+        "src/core/extensions/builtin/anthropic-subscription/tools.ts": ["duplicates"],
+        // pre-existing at origin main aceb1cc1d9: duplicate exports configReloadExtension|default
+        "src/core/extensions/builtin/config-reload/index.ts": ["duplicates"],
+        // pre-existing at origin main aceb1cc1d9: duplicate exports registerApplyPatchExtension|default
+        "src/core/extensions/builtin/gpt-apply-patch/extension.ts": ["duplicates"],
+        // pre-existing at origin main aceb1cc1d9: duplicate exports registerTerminalExtension|default
+        "src/core/extensions/builtin/terminal/extension.ts": ["duplicates"],
+        // pre-existing at origin main aceb1cc1d9: imports that do not resolve ./gated-barrier-cp-worker.ts
+        "src/modes/rpc/tool-child/gated-bun.test.ts": ["unresolved"],
+        // pre-existing at origin main aceb1cc1d9: imports that do not resolve ../../dist/core/cursor-exec-bridge-session.js
+        "test/manual-qa/cursor-bridge-late-frame-qa.mjs": ["unresolved"],
+        // Plain-node fixture spawned by path; it imports the built ../../../../dist/ modules, which CI's static job does
+        // not build before knip (senpi#4799 moved it to .mjs to skip per-spawn TypeScript transpilation).
+        "test/suite/regressions/fixtures/permission-system-shutdown-unhandled-rejection.mjs": ["unresolved"],
+      },
+    },
+    "packages/coding-agent/examples/extensions/*": {
+      // Each example extension is loaded through its package.json "pi.extensions" list, never imported.
+      "entry": ["*.ts"],
+      "includeEntryExports": true,
+    },
+    "packages/evals": {
+      "vitest": { "config": ["vitest.evals.config.ts", "vitest.test.config.ts"] },
+      // The container runner's entrypoint and install step (docker/Dockerfile).
+      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+      "entry": [
+        "docker/*.{ts,mjs}",
+        "scripts/run-evals.mjs",
+        "src/cli.ts",
+        // The reporter and setup file vitest.evals.config.ts loads by path.
+        "src/vitest-evals/reporter.ts",
+        "src/vitest-evals/setup.ts",
+      ],
+      "includeEntryExports": true,
+    },
+    "packages/pty": {
+      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+      "entry": ["native/check-prebuild-fresh.mjs"],
+      "includeEntryExports": true,
+    },
+    "packages/senpi-codemode": {
+      "entry": [
+        // Gate, bench and QA drivers run by path (`bun scripts/<name>.ts`).
+        "scripts/*.{ts,mjs}",
+        // Kernel worker and child-process entries started by path (inline-worker.ts, process-worker.ts).
+        "src/kernels/js/inline-worker-entry.js",
+        "src/kernels/js/process-entry.js",
+      ],
+      "includeEntryExports": true,
+      "ignoreIssues": {
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages @babel/types
+        "src/kernels/js/rewrite-imports.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: duplicate exports MAX_DISPLAY_TEXT_BYTES|MAX_DISPLAY_JSON_BYTES
+        "src/tool/display-json-size.ts": ["duplicates"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages only-managed, both-roots, broken, counted
+        "test/kernel-js-require-order.test.ts": ["unlisted"],
+        // pre-existing at origin main aceb1cc1d9: imports of undeclared packages zod
+        "test/workpool/omo-create-schema.ts": ["unlisted"],
+      },
+    },
+    "packages/server": {
+      "ignoreDependencies": [
+        // pre-existing at origin main aceb1cc1d9: a declared dependency nothing imports
+        "@earendil-works/pi-ai",
+      ],
+    },
+    "packages/session-backends/sqlite-node": {
+      // Run by path from package.json scripts (scripts/knip-entry-exports.test.mjs fails when one is missing).
+      "entry": ["scripts/copy-migrations.mjs"],
+      "includeEntryExports": true,
+    },
+    "packages/tui": {
+      // Benchmarks run by path (run-pr530-benchmarks.mjs, perf-trend-local.sh).
+      // Run by path from package.json scripts or CI workflow `run:` lines (scripts/knip-entry-exports.test.mjs fails when one is missing).
+      "entry": ["bench/*.ts", "native/win32/build.mjs", "test/tui-main-screen-mouse.test.ts", "test/setup-multiplexer-env.mjs"],
+      "includeEntryExports": true,
+    },
+  },
+}

@@ -9,21 +9,29 @@
  * Cancellation has two independent sources and both must release the dialog:
  * the login-wide signal (login_cancel, or the login having settled) and the
  * per-prompt `AuthPrompt.signal` a provider aborts when an out-of-band step
- * wins the race — e.g. `loginAnthropic` racing a manual-code prompt against
- * its local callback server. A released dialog rejects with "Login cancelled",
+ * wins the race — e.g. the chatgpt-subscription login racing a manual-code
+ * prompt against its local callback server. A released dialog rejects with "Login cancelled",
  * matching the interactive TUI.
  *
- * Only the prompt text, placeholder, and option labels cross the wire; the
+ * Only the prompt text, placeholder, and option labels and ids are emitted; the
  * client's answer is consumed in-process and never echoed back.
  */
 
 import type { OAuthLoginCallbacks } from "@earendil-works/pi-ai";
-import type { ExtensionUIContext } from "../../core/extensions/types.ts";
+import type { ExtensionUIContext, ExtensionUIDialogOptions } from "../../core/extensions/types.ts";
+
+export type RpcUIContext = Omit<ExtensionUIContext, "select"> & {
+	select(
+		title: string,
+		options: string[],
+		opts?: ExtensionUIDialogOptions & { optionIds?: string[] },
+	): Promise<string | undefined>;
+};
 
 type RpcLoginPromptCallbacks = Pick<OAuthLoginCallbacks, "onPrompt" | "onSelect">;
 
 export function createRpcLoginPromptCallbacks(
-	ui: Pick<ExtensionUIContext, "input" | "select">,
+	ui: Pick<RpcUIContext, "input" | "select" | "capabilities">,
 	signal: AbortSignal,
 ): RpcLoginPromptCallbacks {
 	const dialogSignalFor = (promptSignal: AbortSignal | undefined): AbortSignal =>
@@ -33,7 +41,10 @@ export function createRpcLoginPromptCallbacks(
 		async onPrompt(prompt) {
 			const dialogSignal = dialogSignalFor(prompt.signal);
 			if (dialogSignal.aborted) throw new Error("Login cancelled");
-			const value = await ui.input(prompt.message, prompt.placeholder, { signal: dialogSignal });
+			const value = await ui.input(prompt.message, prompt.placeholder, {
+				signal: dialogSignal,
+				...(prompt.type === "secret" && ui.capabilities?.secretInput === true ? { secret: true } : {}),
+			});
 			if (dialogSignal.aborted || value === undefined) throw new Error("Login cancelled");
 			return value;
 		},
@@ -44,11 +55,14 @@ export function createRpcLoginPromptCallbacks(
 			const value = await ui.select(
 				prompt.message,
 				prompt.options.map((option) => option.label),
-				{ signal: dialogSignal },
+				{ signal: dialogSignal, optionIds: prompt.options.map((option) => option.id) },
 			);
 			if (dialogSignal.aborted) throw new Error("Login cancelled");
 			if (value === undefined) return undefined;
-			return prompt.options.find((option) => option.label === value)?.id;
+			return (
+				prompt.options.find((option) => option.id === value)?.id ??
+				prompt.options.find((option) => option.label === value)?.id
+			);
 		},
 	};
 }

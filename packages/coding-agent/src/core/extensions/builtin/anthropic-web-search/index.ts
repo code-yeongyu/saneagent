@@ -255,6 +255,6 @@ export default function anthropicWebSearchExtension(pi: ExtensionAPI): void {
 				systemPrompt: `${event.systemPrompt}\n${ANTHROPIC_WEB_SEARCH_SECTION}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 }

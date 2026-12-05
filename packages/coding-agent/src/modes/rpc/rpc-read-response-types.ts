@@ -8,13 +8,21 @@ import type { ServiceTier } from "../../core/extensions/builtin/service-tier.ts"
 import type { ResolvedMessagePath } from "../../core/message-path-resolution.ts";
 import type { PendingInputSnapshot } from "../../core/pending-input-session.ts";
 import type { SessionEntry, SessionTreeNode } from "../../core/session-manager.ts";
+import type { ReleaseReceipt } from "./compact-event-leases.ts";
+import type { EventPageAnswer, RecoveryPageAnswer } from "./compact-recovery-requests.ts";
 import type { ThinkingLevelSource } from "../../core/session-thinking-memory.ts";
 
 import type { EffectStatus } from "./effect-record.ts";
+import type { RpcProjectFile } from "./project-file-commands.ts";
+import type { RpcProjectMcpServers } from "./project-mcp-commands.ts";
+import type { RpcProjectSkillFile } from "./project-skill-commands.ts";
+import type { RpcUserSkillFile } from "./user-skill-commands.ts";
+import type { RpcProjectSettings, RpcProjectTrust } from "./project-workspace-commands.ts";
 import type { RpcSlashCommand } from "./rpc-command-surface.ts";
-import type { RpcEvalCell, RpcEvalCellSnapshot } from "./rpc-result-types.ts";
+import type { RpcBackgroundSet, RpcEvalCell, RpcEvalCellSnapshot } from "./rpc-result-types.ts";
 import type {
 	RpcAuthProvider,
+	RpcAuthStoreError,
 	RpcLoadedExtension,
 	RpcLoadedMcpServer,
 	RpcProviderAccount,
@@ -101,6 +109,7 @@ export type RpcReadResponse =
 				next_before?: string;
 			};
 	  }
+	| { id?: string; type: "response"; command: "read_extension_state"; success: true; data: unknown }
 	| {
 			id?: string;
 			type: "response";
@@ -108,6 +117,14 @@ export type RpcReadResponse =
 			success: true;
 			data: { tree: SessionTreeNode[]; leafId: string | null };
 	  }
+	| {
+			id?: string;
+			type: "response";
+			command: "get_recovery_page";
+			success: true;
+			data: RecoveryPageAnswer | EventPageAnswer;
+	  }
+	| { id?: string; type: "response"; command: "release_recovery"; success: true; data: ReleaseReceipt }
 	| {
 			id?: string;
 			type: "response";
@@ -137,7 +154,14 @@ export type RpcReadResponse =
 			success: true;
 			data: { extensions: RpcLoadedExtension[]; mcpServers: RpcLoadedMcpServer[] };
 	  }
+	| { id?: string; type: "response"; command: "get_project_trust"; success: true; data: RpcProjectTrust }
+	| { id?: string; type: "response"; command: "get_project_settings"; success: true; data: RpcProjectSettings }
+	| { id?: string; type: "response"; command: "read_project_file"; success: true; data: RpcProjectFile }
+	| { id?: string; type: "response"; command: "get_project_mcp_servers"; success: true; data: RpcProjectMcpServers }
+	| { id?: string; type: "response"; command: "read_project_skill_file"; success: true; data: RpcProjectSkillFile }
+	| { id?: string; type: "response"; command: "read_user_skill_file"; success: true; data: RpcUserSkillFile }
 	| { id?: string; type: "response"; command: "eval_cells.list"; success: true; data: RpcEvalCell[] }
+	| { id?: string; type: "response"; command: "list_background"; success: true; data: RpcBackgroundSet }
 	| {
 			id?: string;
 			type: "response";
@@ -150,7 +174,12 @@ export type RpcReadResponse =
 			type: "response";
 			command: "get_auth_providers";
 			success: true;
-			data: { providers: RpcAuthProvider[] };
+			data: {
+				providers: RpcAuthProvider[];
+				storeError?: RpcAuthStoreError;
+				/** Another process holds auth.json's lock: rows come from the file read without it (#6841). */
+				storeBusy?: true;
+			};
 	  }
 	| {
 			id?: string;

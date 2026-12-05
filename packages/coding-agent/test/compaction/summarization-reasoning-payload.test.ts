@@ -52,6 +52,7 @@ function createContext(model: Model<any>, capture: (payload: ReasoningPayload) =
 	});
 
 	return {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		sessionManager,
@@ -73,7 +74,7 @@ async function captureSummaryPayload(model: Model<any>): Promise<ReasoningPayloa
 		captured = payload;
 		throw sentinel;
 	});
-	const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+	const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 	if (!snapshot) throw new Error("expected a compaction snapshot");
 
 	let failure: unknown;

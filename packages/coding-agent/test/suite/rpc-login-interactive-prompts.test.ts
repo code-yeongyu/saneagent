@@ -111,13 +111,64 @@ describe("RPC interactive login prompts", () => {
 		await handler.dispose();
 	});
 
+	// senpi#5108: AuthStorage must preserve the discriminator through its legacy callback adapter.
+	it.each([false, true])("typed-secret login is private with negotiated support=%s", async (supported) => {
+		const collected = makeSink();
+		const harness = makeHarness(tempDir);
+		cleanup = harness.cleanup;
+		const sentinel = crypto.randomUUID();
+		let observed: string | undefined;
+		registerScriptedProvider(harness, async (interaction) => {
+			observed = await interaction.prompt({ type: "secret", message: "Synthetic credential", placeholder: "hint" });
+			return oauthCredential("synthetic-independent-token");
+		});
+		const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
+		try {
+			await handler.ready;
+			await handler.handleInputLine(
+				JSON.stringify({
+					type: "set_client_info",
+					width: 80,
+					capabilities: ["interactive_user", ...(supported ? ["secret_input_v1"] : [])],
+				}),
+			);
+			const ended = collected.waitFor((r) => r.type === "auth_login_end");
+			await handler.handleInputLine(JSON.stringify({ type: "login_start", provider: PROVIDER }));
+			if (supported) {
+				const request = await collected.waitFor((r) => r.type === "extension_ui_request" && r.method === "input");
+				expect(request).toMatchObject({ secret: true, placeholder: "hint" });
+				await handler.handleInputLine(
+					JSON.stringify({
+						type: "extension_ui_response",
+						id: "secret-answer",
+						uiRequestId: request.id,
+						answerId: "secret-answer",
+						secret: true,
+						value: sentinel,
+					}),
+				);
+				expect((await ended).success).toBe(true);
+				expect(observed === sentinel).toBe(true);
+			} else {
+				expect(await ended).toMatchObject({
+					success: false,
+					error: expect.stringContaining("use the TUI or the host's settings route"),
+				});
+				expect(collected.messages().some((r) => r.method === "input")).toBe(false);
+			}
+			expect(JSON.stringify(collected.messages()).includes(sentinel)).toBe(false);
+		} finally {
+			await handler.dispose();
+		}
+	});
+
 	it("keeps the login alive when the prompt is left unanswered and the callback path completes", async () => {
 		const collected = makeSink();
 		const harness = makeHarness(tempDir);
 		cleanup = harness.cleanup;
 		const manual = outcomeRecorder();
 		registerScriptedProvider(harness, async (interaction) => {
-			// Mirrors loginAnthropic: the manual-code prompt races the local callback
+			// Mirrors the chatgpt-subscription login: the manual-code prompt races the local callback
 			// server and is aborted once the callback wins.
 			const manualAbort = new AbortController();
 			try {
@@ -146,7 +197,7 @@ describe("RPC interactive login prompts", () => {
 		await handler.dispose();
 	});
 
-	it("maps a select prompt's labels back to option ids", async () => {
+	it.each(["b", "Account B"])("accepts %s for the second advertised login option", async (value) => {
 		const collected = makeSink();
 		const harness = makeHarness(tempDir);
 		cleanup = harness.cleanup;
@@ -170,10 +221,9 @@ describe("RPC interactive login prompts", () => {
 			method: "select",
 			title: "Choose an account",
 			options: ["Account A", "Account B"],
+			optionIds: ["a", "b"],
 		});
-		await handler.handleInputLine(
-			JSON.stringify({ type: "extension_ui_response", id: request.id, value: "Account B" }),
-		);
+		await handler.handleInputLine(JSON.stringify({ type: "extension_ui_response", id: request.id, value }));
 
 		expect(await collected.waitFor((message) => message.type === "auth_login_end")).toMatchObject({ success: true });
 		const stored = JSON.parse(readFileSync(harness.authPath, "utf-8")) as Record<string, { access: string }>;

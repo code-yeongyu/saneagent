@@ -80,6 +80,7 @@ import {
 	resolveTranscriptTools,
 	type TranscriptContext,
 } from "../utils/transcript.ts";
+import { withTransportActivity } from "../utils/transport-activity-fetch.ts";
 import {
 	appendGrammarToolInputJsonDelta,
 	createGrammarToolInputProperties,
@@ -422,6 +423,20 @@ function parseLegacyEncryptedReasoningDetail(
 	}
 }
 
+/**
+ * Replays a thought signature that an OpenAI-compatible proxy returned in a tool call's
+ * `provider_specific_fields` (LiteLLM serving Gemini) on the same field, so the replayed call
+ * keeps it even though its id is normalized. A legacy encrypted reasoning detail sharing the
+ * `thoughtSignature` slot travels through `reasoning_details` instead.
+ */
+function withProviderThoughtSignature<TCall extends ChatCompletionMessageToolCall>(
+	call: TCall,
+	thoughtSignature: string | undefined,
+): TCall {
+	if (!thoughtSignature || parseLegacyEncryptedReasoningDetail(thoughtSignature) !== undefined) return call;
+	return { ...call, provider_specific_fields: { thought_signature: thoughtSignature } };
+}
+
 function fillMissingCommonReasoningDetailFields(
 	target: OpenAIReasoningDetailBase,
 	source: OpenAIReasoningDetail,
@@ -551,11 +566,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 
 		// `reasoning_details` are replay metadata, not user-visible stream deltas.
 		// Keep them in memory during streaming and serialize once when the block is finalized.
-		// oxlint-disable-next-line eslint/no-unassigned-vars -- dead since #8671's serialize-once was lost in an upstream sync merge; fixed in senpi#3934
-		let streamedReasoningDetails: OpenAIReasoningDetail[] | undefined;
+		const streamedReasoningDetails = new Map<ThinkingContent, OpenAIReasoningDetail[]>();
 		const applyStreamedReasoningDetails = (block: ThinkingContent): void => {
-			if (streamedReasoningDetails !== undefined) {
-				block.thinkingSignature = JSON.stringify(streamedReasoningDetails);
+			const details = streamedReasoningDetails.get(block);
+			if (details !== undefined) {
+				block.thinkingSignature = JSON.stringify(details);
+				streamedReasoningDetails.delete(block);
 			}
 		};
 
@@ -573,7 +589,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				normalizedContext,
 				clientAuth.apiKey,
 				clientAuth.headers,
-				options?.fetch,
+				withTransportActivity(options?.fetch, options?.onTransportActivity),
 				cacheSessionId,
 				compat,
 			);
@@ -656,6 +672,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				type?: string;
 				function?: { name?: string; arguments?: string };
 				custom?: { name?: string; input?: string };
+				provider_specific_fields?: { thought_signature?: unknown };
 			};
 
 			let textBlock: TextContent | null = null;
@@ -984,6 +1001,10 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 							if (!block.name && name) {
 								block.name = name;
 							}
+							const thoughtSignature = toolCall.provider_specific_fields?.thought_signature;
+							if (typeof thoughtSignature === "string" && thoughtSignature.length > 0) {
+								block.thoughtSignature = thoughtSignature;
+							}
 
 							let delta = "";
 							if (toolCall.function?.arguments) {
@@ -1014,11 +1035,12 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						for (const detail of reasoningDetails) {
 							if (!isOpenAIReasoningDetail(detail)) continue;
 							const block = ensureThinkingBlock("");
-							const preservedDetails = parseOpenAIReasoningDetails(block.thinkingSignature) ?? [];
+							let preservedDetails = streamedReasoningDetails.get(block);
+							if (!preservedDetails) {
+								preservedDetails = [];
+								streamedReasoningDetails.set(block, preservedDetails);
+							}
 							appendOpenAIReasoningDetail(preservedDetails, detail);
-							// Keep provider replay data in the existing signature slot. OpenRouter
-							// requires the complete reasoning_details sequence in its original order.
-							block.thinkingSignature = JSON.stringify(preservedDetails);
 						}
 					}
 				}
@@ -1803,23 +1825,29 @@ export function convertMessages(
 				assistantMsg.tool_calls = toolCalls.map((tc): ChatCompletionMessageToolCall => {
 					const customInputProperty = options?.grammarToolInputProperties?.get(tc.name);
 					if (customInputProperty !== undefined) {
-						return {
-							id: tc.id,
-							type: "custom",
-							custom: {
-								name: tc.name,
-								input: sanitizeSurrogates(getGrammarToolInput(tc.name, tc.arguments, customInputProperty)),
+						return withProviderThoughtSignature(
+							{
+								id: tc.id,
+								type: "custom",
+								custom: {
+									name: tc.name,
+									input: sanitizeSurrogates(getGrammarToolInput(tc.name, tc.arguments, customInputProperty)),
+								},
 							},
-						};
+							tc.thoughtSignature,
+						);
 					}
-					return {
-						id: tc.id,
-						type: "function",
-						function: {
-							name: tc.name,
-							arguments: JSON.stringify(tc.arguments),
+					return withProviderThoughtSignature(
+						{
+							id: tc.id,
+							type: "function",
+							function: {
+								name: tc.name,
+								arguments: JSON.stringify(tc.arguments),
+							},
 						},
-					};
+						tc.thoughtSignature,
+					);
 				});
 			}
 			if (preservedReasoningDetails) {
@@ -1941,7 +1969,34 @@ function convertTools(
 	tools: Tool[],
 	compat: ResolvedOpenAICompletionsCompat,
 ): OpenAI.Chat.Completions.ChatCompletionTool[] {
-	return tools.map((tool) => {
+	const strictByTool = tools.map((tool) =>
+		tool.freeform || resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools)
+			? undefined
+			: resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false),
+	);
+	if (compat.mixedStrictTools === false) {
+		const nonStrictTool = tools.find(
+			(tool, index) =>
+				!tool.freeform &&
+				!resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools) &&
+				strictByTool[index] !== true,
+		);
+		if (nonStrictTool) {
+			const requiredTool = tools.find(
+				(tool) =>
+					tool.constrainedSampling &&
+					tool.constrainedSampling.type === "json_schema" &&
+					tool.constrainedSampling.strict === "require",
+			);
+			if (requiredTool) {
+				throw new Error(
+					`Tool "${requiredTool.name}" requires JSON-schema constrained sampling, but tool "${nonStrictTool.name}" cannot be strict and this provider rejects mixed strict and non-strict tools.`,
+				);
+			}
+			strictByTool.fill(undefined);
+		}
+	}
+	return tools.map((tool, index) => {
 		const grammar = resolveGrammarConstrainedSampling(tool, compat.supportsOpenAIGrammarTools);
 		if (grammar) {
 			return {
@@ -1963,7 +2018,7 @@ function convertTools(
 			throw new Error("Freeform tools cannot be sent to OpenAI Chat Completions; use Responses API");
 		}
 
-		const strict = resolveJsonSchemaStrictSampling(tool, compat.supportsStrictMode !== false);
+		const strict = strictByTool[index];
 		const schemaParameters = getJsonSchemaToolParameters(tool, strict) as Record<string, unknown>;
 		const normalizedParameters =
 			compat.toolSchemaFlavor === "moonshot-mfjs"

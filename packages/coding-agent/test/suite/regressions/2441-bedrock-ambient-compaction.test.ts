@@ -76,7 +76,10 @@ vi.mock("@aws-sdk/client-bedrock-runtime", () => {
 
 const tempDirectories: string[] = [];
 
-function createContext(model: Model<any>, modelRegistry: Awaited<ReturnType<typeof createInMemoryModelRegistry>>) {
+async function createContext(
+	model: Model<any>,
+	modelRegistry: Awaited<ReturnType<typeof createInMemoryModelRegistry>>,
+) {
 	const sessionManager = SessionManager.inMemory();
 	const history = "history ".repeat(12_000);
 	sessionManager.appendMessage({ role: "user", content: history, timestamp: Date.now() - 3_000 });
@@ -99,6 +102,7 @@ function createContext(model: Model<any>, modelRegistry: Awaited<ReturnType<type
 	});
 	sessionManager.appendMessage({ role: "user", content: "latest request", timestamp: Date.now() - 1_000 });
 	const context: SpeculativeCompactionContext = {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		sessionManager,
@@ -107,7 +111,7 @@ function createContext(model: Model<any>, modelRegistry: Awaited<ReturnType<type
 		getMessageRevision: () => 1,
 		applyCompaction: async () => ({ applied: true, reason: "ok" }),
 	};
-	const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+	const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 	if (!snapshot) throw new Error("expected a compaction snapshot");
 	return { context, snapshot };
 }
@@ -140,7 +144,7 @@ describe("issue #2441 Bedrock ambient auth compaction", () => {
 		const registry = await createInMemoryModelRegistry(AuthStorage.inMemory());
 		const model = registry.find("amazon-bedrock", BEDROCK_CLAUDE_ID);
 		if (!model) throw new Error("expected built-in Bedrock model");
-		const { context, snapshot } = createContext(model, registry);
+		const { context, snapshot } = await createContext(model, registry);
 
 		const result = await runExtensionCompaction(context, snapshot);
 
@@ -154,7 +158,7 @@ describe("issue #2441 Bedrock ambient auth compaction", () => {
 		const registry = await createInMemoryModelRegistry(AuthStorage.inMemory());
 		const model = registry.find("anthropic", ANTHROPIC_ID);
 		if (!model) throw new Error("expected built-in Anthropic model");
-		const { context, snapshot } = createContext(model, registry);
+		const { context, snapshot } = await createContext(model, registry);
 
 		await expect(runExtensionCompaction(context, snapshot)).rejects.toThrow(
 			'summarization credentials unavailable: no credentials resolved for provider "anthropic"',

@@ -1,6 +1,8 @@
 import { join } from "node:path";
+import { bindPermissionDecision } from "./permission-mode.ts";
 import {
 	Agent,
+	type AgentOptions,
 	type AgentMessage,
 	createInternalAgentChannel,
 	setDefaultStreamFn,
@@ -34,11 +36,12 @@ import {
 } from "./model-resolver.ts";
 import { ModelRuntime } from "./model-runtime.ts";
 import { mergeProviderAttributionHeaders } from "./provider-attribution.ts";
+import { sessionAffinityStreamOptions } from "./session-affinity-key.ts";
 import type { ResourceLoader } from "./resource-loader.ts";
 import { DefaultResourceLoader } from "./resource-loader.ts";
 import { getDefaultSessionDir, SessionManager } from "./session-manager.ts";
 import type { ThinkingLevelSource } from "./session-thinking-memory.ts";
-import { DEFAULT_TOOL_NAMES, SettingsManager } from "./settings-manager.ts";
+import { SettingsManager } from "./settings-manager.ts";
 import {
 	canStartOn,
 	isAutomaticPick,
@@ -47,6 +50,7 @@ import {
 	startupReplacementMessage,
 } from "./startup-model-pick.ts";
 import { clampThinkingSelection, getSupportedThinkingLevels } from "./thinking-levels.ts";
+import { resumeReasoningBaseline } from "./reasoning-baseline.ts";
 import { time } from "./timings.ts";
 import {
 	createBashTool,
@@ -70,8 +74,19 @@ import { getBranchSelection, isVirtualModel } from "./virtual-models.ts";
 setDefaultStreamFn(streamSimple);
 
 import type { ToolRuntimeKind } from "../cli/tool-runtime.ts";
+import { type ExecutionPipelineWitnessSink, resolveWitnessSink } from "./execution/pipeline-witness-sink.ts";
 
 export interface CreateAgentSessionOptions {
+	/**
+	 * Makes each finished model step durable before the loop acts on it (hosted custody, C6 C.P3). Passed to the Agent
+	 * this function builds; fused and split-local sessions leave it unset.
+	 */
+	commitStep?: AgentOptions["commitStep"];
+	/**
+	 * Where this session's execution-pipeline receipts go (S18b part 3): a sink outside the session, never a session entry.
+	 * Unset: the file `SENPI_EXECUTION_PIPELINE_WITNESS` names (one JSON line per call), else no receipts.
+	 */
+	executionPipelineWitness?: ExecutionPipelineWitnessSink;
 	/** Working directory for project-local discovery. Default: process.cwd() */
 	cwd?: string;
 	/** Global config directory. Default: ~/.pi/agent */
@@ -151,6 +166,10 @@ export interface CreateAgentSessionOptions {
 	promptSurface?: PromptSurface;
 	/** Browser engine this session's skills drive (`open_session.browserEngine`); omitted means none was chosen. */
 	browserEngine?: BrowserEngine;
+	/** Caller env for this session's tool subprocesses (`open_session.env`, senpi#4381); omitted means none. */
+	sessionEnv?: Readonly<Record<string, string>>;
+	/** The session's grants (`open_session.persona.grants`, senpi#7944); absent is unrestricted. See `ExtensionContext.session`. */
+	grants?: readonly string[];
 	/** Tool runtime for this session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 }
@@ -179,6 +198,15 @@ export type {
 	ToolDefinition,
 } from "./extensions/index.ts";
 export type { PromptTemplate } from "./prompt-templates.ts";
+export {
+	bootstrapRuntime,
+	buildToolRegistry,
+	type RuntimeBootstrap,
+	type RuntimeBootstrapOptions,
+	type ToolRegistryBuild,
+	type ToolRegistryInput,
+} from "./runtime/bootstrap.ts";
+import { resolveToolSelection } from "./runtime/active-tools.ts";
 export type { Skill } from "./skills.ts";
 export type { Tool } from "./tools/index.ts";
 
@@ -292,9 +320,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	// Check if session has existing data to restore
-	const existingSession = sessionManager.buildSessionContext();
+	const existingSession = await sessionManager.buildSessionContext();
 	const hasExistingSession = existingSession.messages.length > 0;
-	const hasThinkingEntry = sessionManager.getBranch().some((entry) => entry.type === "thinking_level_change");
+	const hasThinkingEntry = (await sessionManager.getBranch()).some((entry) => entry.type === "thinking_level_change");
 
 	let model = options.model;
 	let initialModelProvenance = options.initialModelProvenance;
@@ -314,7 +342,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	// Assistant messages name the physical model that answered, so a virtual selection is only in
 	// model_change entries. Every physical selection keeps the session context's restore rules
 	// (fallback windows, explicit selections, legacy provider ids).
-	const branchSelection = getBranchSelection(sessionManager.getBranch(), (provider, modelId) =>
+	const branchSelection = getBranchSelection(await sessionManager.getBranch(), (provider, modelId) =>
 		modelRuntime.getModel(provider, modelId),
 	);
 	const branchSelectionModel =
@@ -324,8 +352,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 
 	// If session has data, try to restore model from it
 	if (!model && hasExistingSession && sessionModel) {
+		// Keep the saved reference exactly, signed out or not; the first prompt asks for a login (senpi#4410).
 		const restored = resolveStoredModelReference(sessionModel.provider, sessionModel.modelId, modelRuntime);
-		if (restored && modelRuntime.hasConfiguredAuth(restored.model.provider)) {
+		if (restored) {
 			model = restored.model;
 			initialResolvedThinkingLevel = restored.thinkingLevel;
 			initialThinkingSelection = restored.thinkingSelection;
@@ -423,21 +452,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		model,
 	);
 
-	const configuredDefaultToolNames = settingsManager.getDefaultTools();
-	const sessionDefaultToolNames =
-		options.tools === undefined && options.noTools === undefined ? configuredDefaultToolNames : undefined;
-	const allowedToolNames = options.tools ?? (options.noTools === "all" ? [] : undefined);
-	const excludedToolNames = options.excludeTools;
-	const excludedToolNameSet = excludedToolNames ? new Set(excludedToolNames) : undefined;
-	const initialActiveToolNames = (
-		options.tools ?? (options.noTools ? [] : (configuredDefaultToolNames ?? DEFAULT_TOOL_NAMES))
-	).filter((name) => !excludedToolNameSet?.has(name));
+	const {
+		defaultToolNames: sessionDefaultToolNames,
+		allowedToolNames,
+		excludedToolNames,
+		initialActiveToolNames,
+	} = resolveToolSelection(options, settingsManager.getDefaultTools());
 
 	// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 	let agent: Agent;
 	const reasoningBaseline = existingSession.configurationUpdate
-		? (sessionManager.getBranch().find((entry) => entry.type === "thinking_level_change")?.thinkingLevel ??
-			thinkingLevel)
+		? resumeReasoningBaseline(await sessionManager.getBranch())
 		: undefined;
 
 	// Read blockImages per request so a mid-session settings change takes effect.
@@ -450,6 +475,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const sessionGrants = options.grants;
 	// The session (and its tool registry) is constructed after the Agent, so the Cursor exec
 	// bridge and the request-tier resolver below reach it through this late-bound ref.
 	const sessionRef: { current?: AgentSession } = {};
@@ -485,6 +511,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	const internalChannel = createInternalAgentChannel();
 	agent = new Agent({
 		internalChannel,
+		onExecutionPipeline: resolveWitnessSink(options.executionPipelineWitness),
+		...(options.commitStep ? { commitStep: options.commitStep } : {}),
 		initialState: {
 			systemPrompt: "",
 			model,
@@ -521,7 +549,10 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			);
 			return modelRuntime.streamSimple(model, context, {
 				...options,
+				...sessionAffinityStreamOptions(model, options, settingsManager.getPromptCacheSessionAffinity(), agentDir),
 				cwd,
+				// The session's own policy reaches subprocess-backed providers (the Claude lane, senpi#7944).
+				...(sessionGrants === undefined ? {} : { sessionGrants }),
 				serviceTier,
 				timeoutMs,
 				websocketConnectTimeoutMs,
@@ -530,7 +561,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				transformHeaders: async (requestHeaders) => {
 					const headers = mergeProviderAttributionHeaders(
 						model,
-						settingsManager,
+						sessionRef.current?.attributionPermitted() === true,
 						options?.sessionId,
 						requestHeaders,
 					);
@@ -571,6 +602,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		thinkingBudgets: settingsManager.getThinkingBudgets(),
 		timeoutMs: settingsManager.getAgentStreamIdleTimeoutMs(),
 		streamStartTimeoutMs: settingsManager.getAgentStreamStartTimeoutMs(),
+		streamKeepAliveTimeoutMs: settingsManager.getAgentStreamKeepAliveTimeoutMs(),
 		maxRetryDelayMs: settingsManager.getProviderRetrySettings().maxRetryDelayMs,
 		cursorExecHandlers: (runSignal: AbortSignal) => createSessionCursorExecBridge(sessionRef, () => agent, runSignal),
 	});
@@ -593,7 +625,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		: options.sessionStartEvent;
 
-	const session = new AgentSession({
+	const session = await AgentSession.create({
 		agent,
 		internalChannel,
 		serviceTier: options.serviceTier,
@@ -617,6 +649,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		autoTitleSessions: options.autoTitleSessions,
 		promptSurface: options.promptSurface,
 		browserEngine: options.browserEngine,
+		sessionEnv: options.sessionEnv,
+		grants: options.grants,
 		initialThinkingLevelSource: thinkingLevelSource,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});
@@ -640,11 +674,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 			if (error.projection.liveContextTokens > error.projection.contextWindow) {
 				const plan = planResumeSlice({
-					entries: session.sessionManager.getBranch(),
+					entries: await session.sessionManager.getBranch(),
 					projection: error.projection,
 				});
 				if (!plan) throw error;
-				session.applyResumeSlice(plan);
+				await session.applyResumeSlice(plan);
 			} else {
 				session.admitResumeCompactionRequired(error.projection);
 			}
@@ -701,6 +735,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		sessionManager.appendThinkingLevelChange(thinkingLevel, thinkingSelection, undefined, model);
 	}
 	sessionRef.current = session;
+	bindPermissionDecision(session);
 	const extensionsResult = resourceLoader.getExtensions();
 
 	return {

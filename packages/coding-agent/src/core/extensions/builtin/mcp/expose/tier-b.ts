@@ -91,10 +91,12 @@ export function registerMcpTierBTools(
 	const promoted = promotedNamesByRegistrar.get(pi as object) ?? new Set<string>();
 	promotedNamesByRegistrar.set(pi as object, promoted);
 	const gatewayNames: string[] = [];
+	const serverGatewayNames: string[] = [];
 	for (const gateway of input.proxyGateways ?? []) {
 		const tool = createMcpProxyTool(gateway.server, gateway.entries);
 		pi.registerTool(tool);
 		gatewayNames.push(tool.name);
+		serverGatewayNames.push(tool.name);
 	}
 	for (const tool of input.utilityTools ?? []) {
 		pi.registerTool(tool);
@@ -113,7 +115,15 @@ export function registerMcpTierBTools(
 	const stubSwap = input.searchMode && input.settings.stubSwap === true;
 	const stubbed = new Set<string>();
 	const registeredNames = new Set(fullDefs.map((def) => def.name));
-	const catalogNames = new Set(toolSearchService.getCatalog().map((doc) => doc.name));
+	// Per-server MCP names sort by name like shared-catalog members: in direct mode they are not
+	// in the search catalog, and keeping their reference order made the tool list follow
+	// which server finished connecting first (#5289). The fixed utility tools keep their
+	// reference place ahead of them; their position never depended on connect order.
+	const catalogNames = new Set([
+		...toolSearchService.getCatalog().map((doc) => doc.name),
+		...fullDefs.map((def) => def.name),
+		...serverGatewayNames,
+	]);
 
 	const activate = (names: readonly string[]): void => {
 		const known = [...new Set(names.filter((name) => registeredNames.has(name)))];
@@ -218,7 +228,7 @@ export interface McpStubPromotion {
  * array length-stable under stubSwap. Calling it by name promotes the full
  * definition and runs the call in the same turn, so the model never needs a
  * tool_search round trip; without a promotion hook it only points at tool_search. */
-export function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
+function buildMcpStubDefinition(name: string, promotion?: McpStubPromotion): McpToolDefinition {
 	const parameters = Type.Object({}, { additionalProperties: true });
 	if (promotion !== undefined) {
 		registerDispatchIdentity(parameters, (input) => getDispatchIdentity(promotion.full.parameters, input));

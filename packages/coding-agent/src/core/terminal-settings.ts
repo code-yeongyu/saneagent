@@ -26,11 +26,13 @@ export interface TerminalSettings {
 	monitorRateLimitMs?: number; // default: 5000 (minimum interval per monitor injection)
 	monitorMaxLinesPerInjection?: number; // default: 50 (bounded monitor event batch)
 	monitorMaxCharsPerInjection?: number; // default: 4096 (bounded monitor event batch)
-	monitorWakeBudget?: number; // default: 5 (consecutive monitor-only wake limit)
+	monitorWakeBudget?: number; // default: 5 (consecutive monitor-only wakes at the base rate; later ones are paced, each gap doubling up to the monitorWakesPerHour pace)
 	monitorWakesPerHour?: number; // default: 12 (average wakes an hour of a persistent command monitor; extra lines batch into the next wake, max 3600)
 	monitorRunawayLinesPerMinute?: number; // default: 120 (runaway guard: matched lines a minute that count as a flood)
 	monitorRunawayMinutes?: number; // default: 5 (runaway guard: consecutive flood minutes before a persistent command monitor is paused, max 1440)
-	maxDurableMonitors?: number | "unlimited"; // default: "unlimited" (persistent monitors per session; invalid values mean unlimited)
+	maxDurableMonitors?: number | "unlimited";
+	backgroundAutoReapMinutes?: number; // default: unset (off); stop a background session once it has run this many minutes (senpi#6201)
+	killGuard?: "on" | "off"; // default: "on" (refuse agent signals that match everything or hit protected processes); read from user settings only // default: "unlimited" (persistent monitors per session; invalid values mean unlimited)
 }
 
 export interface BranchSummarySettings {

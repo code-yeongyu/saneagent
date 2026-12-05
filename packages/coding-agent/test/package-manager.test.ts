@@ -115,11 +115,12 @@ describe("DefaultPackageManager", () => {
 		});
 
 		it("should resolve local extension paths from settings", async () => {
-			const extDir = join(agentDir, "extensions");
+			// Outside the auto-discovered extensions/ directory, so only the settings entry can find it.
+			const extDir = join(agentDir, "configured-extensions");
 			mkdirSync(extDir, { recursive: true });
 			const extPath = join(extDir, "my-extension.ts");
 			writeFileSync(extPath, "export default function() {}");
-			settingsManager.setExtensionPaths(["extensions/my-extension.ts"]);
+			settingsManager.setExtensionPaths(["configured-extensions/my-extension.ts"]);
 
 			const result = await packageManager.resolve();
 			expect(result.extensions.some((r) => r.path === extPath && r.enabled)).toBe(true);
@@ -172,6 +173,30 @@ Content`,
 			const result = await packageManager.resolve();
 			// Skills with SKILL.md are returned as file paths
 			expect(result.skills.some((r) => r.path === skillFile && r.enabled)).toBe(true);
+		});
+
+		it("should emit each selected skill root once regardless of skill count", async () => {
+			// senpi#4215: resolve() reports one provenance tuple per selected root, not one per skill,
+			// so consumers that walk skillRoots cannot reintroduce per-skill re-walks.
+			const skillsRoot = join(agentDir, "skills");
+			for (const name of ["alpha", "beta", "gamma"]) {
+				const skillDir = join(skillsRoot, name);
+				mkdirSync(skillDir, { recursive: true });
+				writeFileSync(
+					join(skillDir, "SKILL.md"),
+					`---
+name: ${name}
+description: A test skill
+---
+Content`,
+				);
+			}
+
+			settingsManager.setSkillPaths(["skills"]);
+
+			const result = await packageManager.resolve();
+			expect(result.skills.filter((r) => r.path.startsWith(skillsRoot))).toHaveLength(3);
+			expect(result.skillRoots?.filter((p) => p.selectedRoot === skillsRoot)).toHaveLength(1);
 		});
 
 		it("should auto-discover root markdown skills from .pi skill dirs", async () => {
@@ -1541,13 +1566,6 @@ Content`,
 			expect(parsed.pinned).toBe(false);
 		});
 
-		it("should parse HTTPS URLs with git: prefix", async () => {
-			const parsed = (packageManager as any).parseSource("git:https://github.com/user/repo");
-			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("github.com");
-			expect(parsed.path).toBe("user/repo");
-		});
-
 		it("should parse HTTPS URLs with ref", async () => {
 			const parsed = (packageManager as any).parseSource("https://github.com/user/repo@v1.2.3");
 			expect(parsed.type).toBe("git");
@@ -1557,43 +1575,21 @@ Content`,
 			expect(parsed.pinned).toBe(true);
 		});
 
-		it("should parse host/path shorthand only with git: prefix", async () => {
-			const parsed = (packageManager as any).parseSource("git:github.com/user/repo");
-			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("github.com");
-			expect(parsed.path).toBe("user/repo");
-		});
-
 		it("should treat host/path shorthand as local without git: prefix", async () => {
 			const parsed = (packageManager as any).parseSource("github.com/user/repo");
 			expect(parsed.type).toBe("local");
 		});
 
-		it("should parse HTTPS URLs with .git suffix", async () => {
-			const parsed = (packageManager as any).parseSource("https://github.com/user/repo.git");
+		it.each([
+			["git:https://github.com/user/repo", "github.com"],
+			["https://github.com/user/repo.git", "github.com"],
+			["https://gitlab.com/user/repo", "gitlab.com"],
+			["https://bitbucket.org/user/repo", "bitbucket.org"],
+			["https://codeberg.org/user/repo", "codeberg.org"],
+		])("should parse %s as a git source on %s", (source, host) => {
+			const parsed = (packageManager as any).parseSource(source);
 			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("github.com");
-			expect(parsed.path).toBe("user/repo");
-		});
-
-		it("should parse GitLab HTTPS URLs", async () => {
-			const parsed = (packageManager as any).parseSource("https://gitlab.com/user/repo");
-			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("gitlab.com");
-			expect(parsed.path).toBe("user/repo");
-		});
-
-		it("should parse Bitbucket HTTPS URLs", async () => {
-			const parsed = (packageManager as any).parseSource("https://bitbucket.org/user/repo");
-			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("bitbucket.org");
-			expect(parsed.path).toBe("user/repo");
-		});
-
-		it("should parse Codeberg HTTPS URLs", async () => {
-			const parsed = (packageManager as any).parseSource("https://codeberg.org/user/repo");
-			expect(parsed.type).toBe("git");
-			expect(parsed.host).toBe("codeberg.org");
+			expect(parsed.host).toBe(host);
 			expect(parsed.path).toBe("user/repo");
 		});
 
@@ -1704,18 +1700,6 @@ Content`,
 			const result = await packageManager.resolve();
 			expect(result.skills.some((r) => isEnabled(r, "good-skill", "includes"))).toBe(true);
 			expect(result.skills.some((r) => isDisabled(r, "bad-skill", "includes"))).toBe(true);
-		});
-
-		it("should work without patterns (backward compatible)", async () => {
-			const extDir = join(agentDir, "extensions");
-			mkdirSync(extDir, { recursive: true });
-			const extPath = join(extDir, "my-ext.ts");
-			writeFileSync(extPath, "export default function() {}");
-
-			settingsManager.setExtensionPaths(["extensions/my-ext.ts"]);
-
-			const result = await packageManager.resolve();
-			expect(result.extensions.some((r) => r.path === extPath && r.enabled)).toBe(true);
 		});
 	});
 
@@ -2647,19 +2631,14 @@ export default function(api) { api.registerTool({ name: "test", description: "te
 			expect(maxConcurrentGitUpdates).toBeGreaterThan(1);
 		});
 
-		it("should suggest npm source prefixes for update lookups", async () => {
-			settingsManager.setProjectPackages(["npm:example"]);
+		it.each([
+			["npm:example", "example"],
+			["git:github.com/example/repo", "github.com/example/repo"],
+		])("should suggest the %s source prefix for an update lookup of %s", async (configured, lookup) => {
+			settingsManager.setProjectPackages([configured]);
 
-			await expect(packageManager.update("example")).rejects.toThrow(
-				"No matching package found for example. Did you mean npm:example?",
-			);
-		});
-
-		it("should suggest git source prefixes for update lookups", async () => {
-			settingsManager.setProjectPackages(["git:github.com/example/repo"]);
-
-			await expect(packageManager.update("github.com/example/repo")).rejects.toThrow(
-				"No matching package found for github.com/example/repo. Did you mean git:github.com/example/repo?",
+			await expect(packageManager.update(lookup)).rejects.toThrow(
+				`No matching package found for ${lookup}. Did you mean ${configured}?`,
 			);
 		});
 

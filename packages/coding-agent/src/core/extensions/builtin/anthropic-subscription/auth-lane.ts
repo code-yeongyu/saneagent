@@ -1,46 +1,94 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
 import {
 	type AccountSlot,
 	type AnthropicSubscriptionCredential,
+	type ClaudeCliAccountSlot,
+	type EnvAccountSlot,
 	emptyCredential,
 	envSlotToken,
 	listAccounts,
-	refreshSlot,
+	unusableStoredSlotCount,
 } from "./accounts.ts";
 import { isBlockedFor, type PinSource, selectAccount } from "./affinity.ts";
 import { type AuthenticatedAttemptInput, createAttemptMessages, type RetainableAttempt } from "./auth-attempt.ts";
 import { recoverAuthBlockedSlots } from "./auth-block-recovery.ts";
 import { activeBoundary } from "./auth-lane-boundary.ts";
 import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
+import {
+	accountDirFor,
+	claudeCliSharedRoot,
+	ensureAccountDir,
+	readClaudeCliAccessToken,
+} from "./claude-cli-account-dir.ts";
+import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
+import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
+import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
-import { asksLegacyLongContext } from "./context-window.ts";
+import {
+	asksLegacyLongContext,
+	CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW,
+	claudeCodeMaxContextTokens,
+} from "./context-window.ts";
+import { isExtraUsageExhausted } from "./errors.ts";
 import { runFailover } from "./failover.ts";
+import { logContinuityEvent } from "./session-observability.ts";
 import { markLongContextRefused } from "./long-context.ts";
 import { classifyForRequest, retryAtStandardWindowOnce, sdkFailure, visibleSdkMessage } from "./long-context-retry.ts";
-import { isGrantRejected, refreshFailure } from "./refresh-failure.ts";
+import { refreshFailure } from "./refresh-failure.ts";
+import type { AnthropicSubscriptionAuthLane } from "./options.ts";
 import type { Options, SDKMessage, SdkQuery } from "./sdk-boundary.ts";
 import type { AnthropicSubscriptionProviderSettings, AnthropicSubscriptionTokenInjection } from "./settings.ts";
+import { ClaudeSignInRequiredError, isServableAccountSlot, signInRequiredAccounts } from "./sign-in-again.ts";
 
 export { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
-export { authLaneRefresher, overrideAuthLaneBoundary, resetAuthLaneBoundary } from "./auth-lane-boundary.ts";
+export { overrideAuthLaneBoundary, resetAuthLaneBoundary } from "./auth-lane-boundary.ts";
 
-export const EXPIRING_WITHIN_MS = 5 * 60_000;
+const DEFAULT_FALLBACK_OUTPUT_TOKENS = 32_000;
+const MIN_FALLBACK_OUTPUT_TOKENS = 8_192;
 
 /** A managed lane with an empty pool must refuse rather than spawn the SDK against ambient host credentials. */
 const NO_MANAGED_ACCOUNTS_ERROR =
 	"authentication_failed: No Anthropic Subscription accounts configured for the managed lane; " +
 	"run /login anthropic-subscription or set CLAUDE_CODE_OAUTH_TOKEN";
 
+/**
+ * A stored account that names no account cannot be selected, signed into, or affinity-routed, and its seat digest would
+ * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
+ * (oh-my-openagent#12228).
+ */
+const LINKED_SIGN_IN_EXPIRED_ERROR =
+	"authentication_failed: claude_sign_in_required: The Claude sign-in Dori shares on this computer has expired. " +
+	"Open OmO here and send it one message to renew it, or sign in again.";
+
+/** A linked Dori on macOS: why the owner's Claude login in the Keychain could not be used, each told truly. */
+const LINKED_KEYCHAIN_ERRORS = {
+	missing:
+		"authentication_failed: claude_linked_sign_in_missing: There's no Claude sign-in on this computer for Dori " +
+		"to use. Sign in to Claude, here or in OmO.",
+	unreadable:
+		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
+		"computer. Sign in to Claude for this Dori to keep going.",
+	stale:
+		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
+		"Open OmO here and send it one message to renew it, then try again.",
+} as const;
+
+const UNUSABLE_STORED_ACCOUNT_ERROR =
+	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
+	"run /login anthropic-subscription to add a named account";
+
 export type { AuthenticatedAttemptInput } from "./auth-attempt.ts";
 
 export type AuthenticatedQueryInput = {
 	prompt: Parameters<SdkQuery>[0]["prompt"];
 	query: SdkQuery;
-	buildOptions: (lane: AnthropicSubscriptionTokenInjection) => Options;
+	buildOptions: (lane: AnthropicSubscriptionAuthLane) => Options;
 	providerSettings: AnthropicSubscriptionProviderSettings;
 	/** Effective request auth environment; overrides the host for account discovery and SDK spawn. */
 	env?: Record<string, string>;
@@ -50,9 +98,23 @@ export type AuthenticatedQueryInput = {
 	model?: string;
 	/** Request-scoped CLI pin; takes precedence over persistent settings and account pins. */
 	pinnedAccount?: string;
+	/**
+	 * A connection test of `pinnedAccount` alone (senpi#4436): no auth-block recovery across the pool, the account
+	 * is tried even while blocked, and no block is stored or cleared. Requires `pinnedAccount`.
+	 */
+	probe?: boolean;
+	/** Accounts already attempted on this person's turn; absent on automated and auxiliary requests. */
+	recheckedAccounts?: Set<string>;
 	/** The account this session's SDK transcript lives under; preferred while it can serve (senpi#2891). */
 	preferredAccount?: string;
 	onQuery?: (query: ReturnType<SdkQuery>) => void;
+	/** Called once when a refused [1m] request is retried at the 200k window, so the turn can say so. */
+	onLongContextFallback?: () => void;
+	/** Full request context estimate, including a resident session's already billed prefix. */
+	contextTokens?: () => number;
+	/** Explicit response cap for the 200k retry; otherwise it uses the fallback default. */
+	outputReserveTokens?: number;
+	onAttemptStart?: () => void;
 	createAttempt?: (
 		input: AuthenticatedAttemptInput,
 	) => RetainableAttempt<SDKMessage> | Promise<RetainableAttempt<SDKMessage>>;
@@ -96,7 +158,13 @@ async function managedPool(
 	const configuredLane = resolveEffectiveLane(settings, accounts);
 	const lane =
 		configuredLane === "config-dir" && hasRequestOauthToken(requestEnvironment) ? "oauth-slots" : configuredLane;
-	if (lane === "ambient") return undefined;
+	const unusableStoredAccounts = unusableStoredSlotCount(credential);
+	if (lane === "ambient") {
+		// An ambient lane the user configured explicitly is their choice and is never overridden (omo#6784); a lane that
+		// defaulted to ambient only because every stored account was dropped names the real cause instead.
+		if (settings.tokenInjection === "ambient" || unusableStoredAccounts === 0) return undefined;
+		throw new Error(UNUSABLE_STORED_ACCOUNT_ERROR);
+	}
 	if (accounts.length === 0) throw new Error(NO_MANAGED_ACCOUNTS_ERROR);
 	const stored = credential?.type === "oauth" ? (credential as AnthropicSubscriptionCredential) : undefined;
 	return {
@@ -119,55 +187,90 @@ function storedAccounts(credential: Credential | undefined, pool: ManagedPool): 
 	return listAccounts(stored ?? emptyCredential(), (key) => pool.environment[key]);
 }
 
-function storedSlot(credential: Credential | undefined, pool: ManagedPool, name: string): AccountSlot | undefined {
-	return storedAccounts(credential, pool).find((candidate) => candidate.name === name);
+function laneFor(pool: ManagedPool, slot: AccountSlot): AnthropicSubscriptionAuthLane {
+	return slot.store === "claude-cli" ? "claude-cli" : pool.lane;
 }
 
 /**
- * Another writer holds auth.json for longer than the lock budget, almost always
- * a sibling session redeeming this same slot. Contention says nothing about the
- * credential: adopt the sibling's rotated token, or keep the stored one while it
- * is still inside its lifetime (the refresh window opens before expiry).
+ * A claude-cli account turn: no token, only the account's own config dir (its links repaired first, so the
+ * transcript lands in the shared root). Every inherited auth variable is stripped, so the CLI can only use
+ * the login in its own store.
  */
-async function continueWhileStoreBusy(pool: ManagedPool, slot: AccountSlot, busy: Error): Promise<void> {
-	const latest = storedSlot(await pool.store.read(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID), pool, slot.name);
-	if (latest && latest.refresh !== slot.refresh) {
-		Object.assign(slot, latest);
-		return;
+async function prepareClaudeCliSlot(
+	pool: ManagedPool,
+	slot: ClaudeCliAccountSlot,
+): Promise<{ env: Record<string, string | undefined>; credentialDigest: string; linked: boolean }> {
+	const agentDir = activeBoundary.getAgentDir();
+	const accountDir = ensureAccountDir({
+		agentDir,
+		dirId: slot.dirId,
+		sharedRoot: claudeCliSharedRoot(pool.environment),
+	});
+	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
+	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
+	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
+	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
+	if (ownerDir !== undefined) {
+		const ownerAccountDir = accountDirFor(ownerDir, slot.dirId);
+		// The file store on Linux and Windows; on macOS the CLI keeps the token in the Keychain (senpi#7837).
+		const fileToken = await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now());
+		const keychain =
+			fileToken === undefined ? await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()) : undefined;
+		if (keychain !== undefined && keychain.kind !== "token") throw new Error(LINKED_KEYCHAIN_ERRORS[keychain.kind]);
+		const access = fileToken ?? keychain?.accessToken;
+		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
+		return {
+			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
+			credentialDigest: createHash("sha256").update(access).digest("hex"),
+			linked: true,
+		};
 	}
-	if (activeBoundary.now() < slot.expires) return;
-	throw busy;
+	return {
+		env,
+		credentialDigest: createHash("sha256").update(`claude-cli\0${accountDir}`).digest("hex"),
+		linked: false,
+	};
 }
 
-async function prepareSlot(
-	pool: ManagedPool,
-	selected: AccountSlot,
-	signal: AbortSignal,
-): Promise<{ env: Record<string, string | undefined>; credentialDigest: string }> {
-	const environment = pool.environment;
-	const slot = selected;
-	if (slot.source !== "env" && activeBoundary.now() >= slot.expires - EXPIRING_WITHIN_MS) {
+/**
+ * Fails the attempt closed on an inherited credential. Only after the check passed is the profile the CLI reported
+ * stored when it changed; that write is bookkeeping, so a busy or failing store is logged and never fails the turn.
+ */
+function claudeCliInitializationCheck(pool: ManagedPool, slot: ClaudeCliAccountSlot) {
+	return async (initialization: unknown): Promise<void> => {
+		const reported = verifyClaudeCliInitialization(initialization);
+		if (!profileChanged(slot.profile, reported)) return;
+		const profile = { ...reported, checkedAt: activeBoundary.now() };
+		slot.profile = profile;
 		try {
-			const refreshed = await refreshSlot(
-				pool.store,
-				ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
-				slot.name,
-				activeBoundary.refresher,
-				signal,
-				(expires) => activeBoundary.now() >= expires - EXPIRING_WITHIN_MS,
-			);
-			const updated = storedSlot(refreshed, pool, slot.name);
-			if (!updated) throw new Error("selected account disappeared during refresh");
-			Object.assign(slot, updated);
+			await pool.store.modify(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID, async (current) => {
+				if (current?.type !== "oauth") return current;
+				const credential = current as AnthropicSubscriptionCredential;
+				return {
+					...credential,
+					accounts: (credential.accounts ?? []).map((candidate) =>
+						candidate.name === slot.name && candidate.store === "claude-cli"
+							? { ...candidate, profile }
+							: candidate,
+					),
+				};
+			});
 		} catch (error) {
-			// A cancelled turn is not an authentication verdict: an aborted refresh
-			// must not surface as authentication_failed and auth-block the account.
-			signal.throwIfAborted();
-			if (!(error instanceof CredentialStoreBusyError)) throw refreshFailure(error);
-			await continueWhileStoreBusy(pool, slot, error);
+			logContinuityEvent("claude_cli_profile_write_failed", {
+				accountName: slot.name,
+				reason: error instanceof CredentialStoreBusyError ? "store_busy" : "store_error",
+			});
 		}
-	}
-	const access = slot.source === "env" ? envSlotToken((name) => environment[name], slot.name) : slot.access;
+	};
+}
+
+/** An env token account's turn: the token goes to the SDK child, or into a per-account config dir on that lane. */
+function prepareEnvSlot(
+	pool: ManagedPool,
+	slot: EnvAccountSlot,
+): { env: Record<string, string | undefined>; credentialDigest: string } {
+	const environment = pool.environment;
+	const access = envSlotToken((name) => environment[name], slot.name);
 	if (!access) throw new Error("authentication_failed: selected OAuth token is unavailable");
 	const childEnvironment = stripManagedAuthEnvironment(environment);
 	const credentialDigest = createHash("sha256").update(access).digest("hex");
@@ -182,6 +285,48 @@ async function prepareSlot(
 export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncGenerator<SDKMessage> {
 	const signal = input.signal ?? new AbortController().signal;
 	const pool = await managedPool(input.providerSettings, input.env);
+	let standardWindow = false;
+	let retryAccountName: string | undefined;
+	let outputReserveTokens = input.outputReserveTokens ?? DEFAULT_FALLBACK_OUTPUT_TOKENS;
+	const buildOptions = (lane: AnthropicSubscriptionAuthLane): Options => {
+		const options = input.buildOptions(lane);
+		if (standardWindow) {
+			options.model = options.model?.replace(/\[1m\]$/, "");
+			options.env = {
+				...options.env,
+				// Claude Code then refuses only past the 200k window itself; the prompt-plus-output check below keeps the fit.
+				CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(
+					claudeCodeMaxContextTokens(CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW, outputReserveTokens),
+				),
+				// Reserve and request the same output budget, not the model catalog's ceiling.
+				CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(outputReserveTokens),
+			};
+		}
+		return options;
+	};
+	const onLongContextRefused = (error: unknown): void => {
+		if (isExtraUsageExhausted(error)) {
+			// The full estimate already includes the preamble margin when no billed prefix exists.
+			const contextTokens = input.contextTokens?.() ?? 0;
+			outputReserveTokens =
+				input.outputReserveTokens ??
+				Math.max(
+					MIN_FALLBACK_OUTPUT_TOKENS,
+					Math.min(DEFAULT_FALLBACK_OUTPUT_TOKENS, CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW - contextTokens),
+				);
+			if (contextTokens > CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW - outputReserveTokens) {
+				const reason = error instanceof Error ? error.message : String(error);
+				throw new Error(
+					`${reason} The prompt plus ${outputReserveTokens} output tokens cannot fit the 200k retry. Top up extra usage to keep the 1M window, or start a new session or compact this session before retrying.`,
+				);
+			}
+			// Exhausted balance is not an entitlement verdict: only this request uses 200k.
+			standardWindow = true;
+		} else {
+			markLongContextRefused();
+		}
+		input.onLongContextFallback?.();
+	};
 	if (!pool) {
 		const parentEnvironment = mergeRequestAuthEnvironment(activeBoundary.env(), input.env);
 		const ambientEnvironment: Record<string, string | undefined> = { ...parentEnvironment };
@@ -191,29 +336,51 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		// Lane-owned variables from buildOptions (the compaction-owner overlay) win over the host.
 		let askedLegacyLongContext = false;
 		const ambientAttempt = async () => {
-			const options = input.buildOptions("ambient");
+			const options = buildOptions("ambient");
 			askedLegacyLongContext = asksLegacyLongContext(options.model);
 			options.env = { ...ambientEnvironment, ...options.env };
 			return createAttemptMessages(input, { accountName: "ambient", accounts: [], authLane: "ambient", options });
 		};
-		yield* retryAtStandardWindowOnce(ambientAttempt, () => askedLegacyLongContext);
+		yield* retryAtStandardWindowOnce(ambientAttempt, () => askedLegacyLongContext, onLongContextRefused);
 		return;
 	}
-	pool.accounts = await recoverAuthBlockedSlots({
-		store: pool.store,
-		providerId: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
-		accounts: pool.accounts,
-		refresher: activeBoundary.refresher,
-		signal,
-		isGrantRejected,
-		reload: async () => storedAccounts(await pool.store.read(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID), pool),
-		isUsable: (account) => !isBlockedFor(account, activeBoundary.now(), input.model),
-		now: activeBoundary.now(),
-		transientError: (error) => (error instanceof CredentialStoreBusyError ? error : refreshFailure(error)),
-	});
+	if (input.probe === true) {
+		const probed = pool.accounts.find((account) => account.name === input.pinnedAccount);
+		if (probed === undefined)
+			throw new Error(`authentication_failed: no stored account named ${input.pinnedAccount}`);
+		const { blockedUntil: _until, blockReason: _reason, blockedAt: _at, modelBlocks: _model, ...unblocked } = probed;
+		pool.accounts = [unblocked as AccountSlot];
+	} else {
+		pool.accounts = await recoverAuthBlockedSlots({
+			store: pool.store,
+			providerId: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
+			accounts: pool.accounts,
+			signal,
+			reload: async () => storedAccounts(await pool.store.read(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID), pool),
+			isUsable: (account) => !isBlockedFor(account, activeBoundary.now(), input.model),
+			now: activeBoundary.now(),
+			transientError: (error) => (error instanceof CredentialStoreBusyError ? error : refreshFailure(error)),
+			claudeCliStatus: async (slot) => {
+				const configDir = accountDirFor(activeBoundary.getAgentDir(), slot.dirId);
+				return (await activeBoundary.claudeCliAuthStatus(configDir, pool.environment)).state;
+			},
+		});
+	}
+	// A slot that must sign in again is never selected, like a removed one, and neither is a stored CLI slot whose
+	// account dir id is unusable: that slot carries no readable login and preparing it would fail with an internal
+	// error before the first model call (omo#12228). With none left the turn names them.
+	const signedOut = signInRequiredAccounts(pool.accounts);
+	pool.accounts = pool.accounts.filter(isServableAccountSlot);
+	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
+	// A linked store is the owner's and never written: its account blocks live for this turn only.
+	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
+		(owner) => owner === undefined,
+	);
 	yield* runFailover({
+		...(activeBoundary.sleep === undefined ? {} : { sleep: activeBoundary.sleep }),
 		accounts: pool.accounts,
+		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
 		accountFallback: input.providerSettings.accountFallback,
 		selectFn: (accounts) =>
 			selectAccount(accounts, {
@@ -225,29 +392,40 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 						? {}
 						: { pinSource: pool.pinSource }),
 				accountFallback: input.providerSettings.accountFallback,
+				accountStrategy: input.providerSettings.accountStrategy,
 				...(pool.accountOrder === undefined ? {} : { accountOrder: pool.accountOrder }),
 				...(input.preferredAccount === undefined ? {} : { preferredAccount: input.preferredAccount }),
 				now: activeBoundary.now(),
 				...(input.model === undefined ? {} : { model: input.model }),
 			}),
 		runAttempt: async (slot) => {
-			const options = input.buildOptions(pool.lane);
+			if (retryAccountName !== slot.name) standardWindow = false;
+			retryAccountName = slot.name;
+			const authLane = laneFor(pool, slot);
+			const options = buildOptions(authLane);
 			askedLegacyLongContext = asksLegacyLongContext(options.model);
 			const accounts = pool.accounts.map((account) => ({ ...account }));
-			const prepared = await prepareSlot(pool, slot, signal);
+			const prepared =
+				slot.store === "claude-cli"
+					? await prepareClaudeCliSlot(pool, slot)
+					: { ...prepareEnvSlot(pool, slot), linked: false };
 			options.env = { ...prepared.env, ...options.env };
 			return createAttemptMessages(input, {
 				accountName: slot.name,
 				accounts,
-				authLane: pool.lane,
+				authLane,
 				pinSource: input.pinnedAccount !== undefined ? "cli" : pool.pinSource,
 				options,
 				credentialDigest: prepared.credentialDigest,
+				// A linked slot runs on a token this engine chose from the owner's own login, so the leak check does not apply.
+				...(slot.store === "claude-cli" && !prepared.linked
+					? { verifyInitialization: claudeCliInitializationCheck(pool, slot) }
+					: {}),
 			});
 		},
 		classify: (error) => classifyForRequest(error, askedLegacyLongContext),
 		...(input.sessionId === undefined ? {} : { sessionKey: input.sessionId }),
-		onLongContextRefused: () => markLongContextRefused(),
+		onLongContextRefused,
 		store: pool.store,
 		providerId: ANTHROPIC_SUBSCRIPTION_PROVIDER_ID,
 		...(input.model === undefined ? {} : { model: input.model }),
@@ -255,7 +433,9 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		errorFromEvent: sdkFailure,
 		isVisibleDelta: visibleSdkMessage,
 		signal,
+		persistBlocks: input.probe === true ? false : ownStore,
 		onFailover: ({ account, nextAccount, classification }) => {
+			if (input.probe === true) return;
 			emitProviderAccountsChanged(ANTHROPIC_SUBSCRIPTION_PROVIDER_ID);
 			if (nextAccount) {
 				emitProviderAccountFailover(

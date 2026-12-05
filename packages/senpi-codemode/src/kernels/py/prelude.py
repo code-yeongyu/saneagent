@@ -14,6 +14,7 @@ import base64
 import codecs
 import contextlib
 import importlib
+import importlib.util
 import gc
 import inspect
 import io
@@ -42,6 +43,20 @@ from typing import Iterator
 from threading import Lock, Thread
 from typing import Any, Callable, Union
 from urllib.parse import unquote
+# Resolve the loopback bridge's lazy codec before user authority exists.
+codecs.lookup("idna")
+_permission_path = Path(__file__).with_name("permission_bridge.py")
+_permission_spec = importlib.util.spec_from_file_location(
+    "_senpi_permission_bridge", _permission_path
+)
+if _permission_spec is None or _permission_spec.loader is None:
+    raise RuntimeError("Python permission bridge asset is unavailable")
+_permission_module = importlib.util.module_from_spec(_permission_spec)
+exec(compile(_permission_path.read_bytes(), str(_permission_path), "exec"), _permission_module.__dict__)
+initialize_permissions = _permission_module.initialize
+# The kernel's own signals (parent watch, retirement) keep these originals: the kill guard wraps the cell-visible ones.
+_SIGNAL_PROCESS = os.kill
+_SIGNAL_GROUP = getattr(os, "killpg", None)
 
 sys.__stdout__.write('{"type":"status","event":{"op":"kernel-startup","stage":"runtime-init"}}\n')
 sys.__stdout__.flush()
@@ -51,6 +66,7 @@ USER_NS: dict[str, Any] = {"__name__": "__main__", "__doc__": None, "__builtins_
 LOOP = asyncio.new_event_loop()
 asyncio.set_event_loop(LOOP)
 EMIT_LOCK = Lock()
+permission_context = contextvars.ContextVar("senpi_unconfigured_permission", default=None)
 
 # Mirrors src/bridge/reserved.ts; this standalone subprocess asset cannot import TypeScript.
 RESERVED_AGENT_TOOL = "__agent__"
@@ -102,11 +118,31 @@ def emit(frame: dict[str, Any]) -> None:
         sys.__stdout__.flush()
 
 
-def bridge_error(exc: BaseException) -> dict[str, str]:
+def bridge_error(exc: BaseException) -> dict[str, Any]:
+    authority = permission_context.get()
+    if (authority and authority.get("active")) or isinstance(exc, KeyboardInterrupt) or getattr(exc, "code", None) == "cell_permission_denied":
+        # Formatting an exception must not issue a second cell-requested read
+        # (linecache opens source files). Keep the real frames without source I/O.
+        frames = [f'  File "{frame.f_code.co_filename}", line {line}, in {frame.f_code.co_name}\n'
+                  for frame, line in traceback.walk_tb(exc.__traceback__)]
+        stack = "Traceback (most recent call last):\n" + "".join(frames) + f"{type(exc).__name__}: {exc}\n"
+    else:
+        stack = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    raw_code = getattr(exc, "code", None)
+    code = None if raw_code is None else str(raw_code)
+    raw_rule = getattr(exc, "permissionRule", None)
+    permission_rule = (
+        raw_rule
+        if isinstance(raw_rule, dict)
+        and all(isinstance(raw_rule.get(k), str) for k in ("permission", "pattern", "layer"))
+        else None
+    )
     return {
         "name": type(exc).__name__,
         "message": str(exc),
-        "stack": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+        "stack": stack,
+        **({"code": code} if code is not None else {}),
+        **({"permissionRule": permission_rule} if permission_rule is not None else {}),
     }
 
 
@@ -364,7 +400,7 @@ def write(path: str | Path, content: str) -> Path:
     target = _resolve_helper_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    emit_status("write", path=str(target), chars=len(content))
+    emit_status("write", force=True, path=os.path.abspath(target), chars=len(content))
     return target
 
 
@@ -910,6 +946,7 @@ class KernelToolRunner:
 
     def _run(self, invocation: Invocation, message: dict[str, Any]) -> None:
         output = io.StringIO()
+        permission_scope = permission_context.set(message.get("authority"))
         try:
             entry = self._registry.resolve(message)
             args = validate_args(entry.input_schema, message.get("args"))
@@ -933,10 +970,19 @@ class KernelToolRunner:
             self._reply_error(invocation, "kernel_tool_cancelled", str(exc), output)
         except KernelToolError as exc:
             self._reply_error(invocation, exc.code, str(exc), output, exc.details)
+        except ParallelError as exc:
+            # A parallel() worker's host denial keeps its code; the message still lists every outcome.
+            cause = exc.__cause__
+            if isinstance(cause, KernelToolError):
+                self._reply_error(invocation, cause.code, str(exc), output, cause.details)
+            else:
+                self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
+                                  stack=bridge_error(exc)["stack"])
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — the invocation boundary serializes the tool's own failure.
             self._reply_error(invocation, "kernel_tool_failed", f"{type(exc).__name__}: {exc}", output,
-                              stack="".join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+                              stack=bridge_error(exc)["stack"])
         finally:
+            permission_context.reset(permission_scope)
             with self._lock:
                 self._invocations.pop(invocation.request_id, None)
 
@@ -1455,11 +1501,50 @@ def _pool_map(items: Iterable[Any], function: Callable[[Any], Any]) -> list[Any]
             index = futures[future]
             try:
                 results[index] = future.result()
-            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — preserve user thunk failures for deterministic re-raise.
+            except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — every thunk settles; failures are reported together below.
                 errors[index] = exc
-    if errors:
-        raise errors[min(errors)]
-    return results
+    if not errors:
+        return results
+    # An interrupt or exit is not a thunk outcome: it ends the cell as itself.
+    for index in sorted(errors):
+        if not isinstance(errors[index], Exception):
+            raise errors[index]
+    raise ParallelError([
+        {"status": "rejected", "reason": errors[index]} if index in errors else {"status": "fulfilled", "value": value}
+        for index, value in enumerate(results)
+    ]) from errors[min(errors)]
+
+
+_PARALLEL_PREVIEW_CHARS = 120
+_PARALLEL_FAILURE_CHARS = 2000
+
+
+def _clip(text_value: str, limit: int) -> str:
+    return text_value[:limit] + "…" if len(text_value) > limit else text_value
+
+
+def _parallel_outcome(index: int, result: dict[str, Any]) -> str:
+    if result["status"] == "fulfilled":
+        preview = " ".join(repr(result["value"]).split())
+        return f"[{index}] ok: {_clip(preview, _PARALLEL_PREVIEW_CHARS)}"
+    reason = result["reason"]
+    failure = _clip(f"{type(reason).__name__}: {reason}", _PARALLEL_FAILURE_CHARS)
+    return f"[{index}] failed: " + failure.replace("\n", "\n    ")
+
+
+class ParallelError(Exception):
+    """parallel()/pipeline() outcome when any item failed: `results` keeps every settled item (senpi#8026)."""
+
+    def __init__(self, results: list[dict[str, Any]]) -> None:
+        failed = [result["reason"] for result in results if result["status"] == "rejected"]
+        lines = [f"parallel(): {len(failed)} of {len(results)} thunks failed"]
+        lines.extend(_parallel_outcome(index, result) for index, result in enumerate(results))
+        super().__init__("\n".join(lines))
+        self.results = results
+        # The lowest-index failure's machine code (a permission refusal, a kernel-tool denial) still reaches the host.
+        for name in ("code", "permissionRule", "details"):
+            if getattr(failed[0], name, None) is not None:
+                setattr(self, name, getattr(failed[0], name))
 
 
 def parallel(callables: Iterable[Callable[[], Any]]) -> list[Any]:
@@ -1964,9 +2049,10 @@ def _footprint_reader() -> Callable[[], tuple[int, bool]] | None:
             if darwin() is not None:
                 return darwin
     if sys.platform.startswith("linux") and os.path.exists("/proc/self/status"):
+        open_status = open
 
         def linux() -> tuple[int, bool] | None:
-            with open("/proc/self/status", encoding="ascii", errors="replace") as status:
+            with open_status("/proc/self/status", encoding="ascii", errors="replace") as status:
                 for line in status:
                     if line.startswith("RssAnon:"):
                         return int(line.split()[1]) * 1024, False
@@ -2234,7 +2320,8 @@ def _enter_source_file(source_file: str | None) -> Callable[[], None]:
 
 
 def run_cell(
-    cell_id: str, code: str, preludes: Any = None, source_file: str | None = None, cell_token: str | None = None
+    cell_id: str, code: str, preludes: Any = None, source_file: str | None = None, cell_token: str | None = None,
+    authority: Any = None,
 ) -> None:
     start = time.monotonic()
     stdout = io.StringIO()
@@ -2245,6 +2332,7 @@ def run_cell(
     result: dict[str, Any]
     leave_source_file: Callable[[], None] = lambda: None
     cell_scope = CURRENT_CELL_TOKEN.set(cell_token)
+    permission_scope = permission_context.set(authority)
     try:
         KERNEL_TOOL_TOKEN.acquire()
         with capture_streams(KERNEL_TOOL_STREAMS, (stdout, stderr), cell=True):
@@ -2277,6 +2365,7 @@ def run_cell(
         # Liveness and revocation first: nothing the cell installed (an import finder, a path hook) can skip them.
         KERNEL_TOOL_TOKEN.release()
         CURRENT_CELL_TOKEN.reset(cell_scope)
+        permission_context.reset(permission_scope)
         try:
             leave_source_file()
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — user code can break the restore; it must not wedge the kernel.
@@ -2299,8 +2388,20 @@ def elapsed(start: float) -> int:
     return max(0, int((time.monotonic() - start) * 1000))
 
 
+def _install_kill_guard(port: int, token: str) -> None:
+    # The host exports the protected pids only while the guard is on (`terminal.killGuard`); absent means off.
+    protected = os.environ.get("SENPI_KILL_GUARD_PROTECTED")
+    if protected is None:
+        return
+    # Loaded only when the guard is on, so a kernel without it starts exactly as before.
+    _kill_guard_path = Path(__file__).with_name("kill_guard.py")
+    namespace: dict[str, Any] = {"__builtins__": __builtins__, "__file__": str(_kill_guard_path)}
+    exec(compile(_kill_guard_path.read_bytes(), str(_kill_guard_path), "exec"), namespace)
+    namespace["install"](port, [int(pid) for pid in protected.split(",") if pid.isdigit()], token)
+
+
 def _handle_message(message: dict[str, Any]) -> bool:
-    global CONNECTION
+    global CONNECTION, permission_context
     message_type = message.get("type")
     if message_type == "init":
         connection = message.get("connection")
@@ -2312,6 +2413,11 @@ def _handle_message(message: dict[str, Any]) -> bool:
         if isinstance(generation, int) and not isinstance(generation, bool):
             KERNEL_TOOL_REGISTRY.generation = generation
         KERNEL_MEMORY.configure(message.get("memory"))
+        if KERNEL_MEMORY.thresholds is not None:
+            KERNEL_MEMORY._footprint()
+        if message.get("permission") is not None:
+            permission_context = initialize_permissions(message["permission"], connection["port"], connection["token"])
+        _install_kill_guard(connection["port"], connection["token"])
         emit({"type": "ready"})
         return True
     if message_type == "run":
@@ -2326,6 +2432,7 @@ def _handle_message(message: dict[str, Any]) -> bool:
             message.get("preludes"),
             source_file if isinstance(source_file, str) and source_file else None,
             token if isinstance(token, str) else None,
+            message.get("authority"),
         )
         return True
     if message_type == "close":
@@ -2370,7 +2477,8 @@ def _terminate_process_group(reason: str) -> None:
             stream.write(f"{PARENT_WATCH_MARKER} {reason}; stopping the kernel\n")
             stream.flush()
     with contextlib.suppress(OSError):
-        os.killpg(os.getpgrp(), signal.SIGKILL)
+        if _SIGNAL_GROUP is not None:
+            _SIGNAL_GROUP(os.getpgrp(), signal.SIGKILL)
 
 
 def _watch_parent(initial_ppid: int) -> None:
@@ -2394,7 +2502,7 @@ def _watch_named_parent(parent_pid: int) -> None:
     while True:
         time.sleep(0.5)
         try:
-            os.kill(parent_pid, 0)
+            _SIGNAL_PROCESS(parent_pid, 0)
         except ProcessLookupError:
             _terminate_process_group(f"its host process {parent_pid} is gone")
             return
@@ -2428,6 +2536,17 @@ def _read_control(commands: queue.SimpleQueue[tuple[str, Any]]) -> None:
     commands.put(("eof", None))
 
 
+# CPython collects a child whose Popen handle was dropped only when a later Popen starts, so a kernel that goes idle
+# keeps it as a zombie that pid-liveness checks still read as alive (senpi#7246). subprocess._cleanup waits only on
+# those dropped handles: a handle a cell still holds, and a child from os.fork, os.spawn* or pty.fork, keeps its exit
+# status for its owner. The main thread runs it between messages, never while a cell is executing.
+_DISCARDED_CHILD_REAP_SECONDS = 1.0
+
+
+def _reap_discarded_children() -> None:
+    subprocess._cleanup()
+
+
 def main() -> None:
     emit_status("kernel-startup", force=True, stage="host-init")
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -2437,7 +2556,11 @@ def main() -> None:
     threading.Thread(target=_read_control, args=(commands,), name="senpi-control-reader", daemon=True).start()
     host_closed = False
     while True:
-        kind, payload = commands.get()
+        try:
+            kind, payload = commands.get(timeout=_DISCARDED_CHILD_REAP_SECONDS)
+        except queue.Empty:
+            _reap_discarded_children()
+            continue
         if kind == "eof":
             break
         if kind == "malformed":
@@ -2449,6 +2572,7 @@ def main() -> None:
                 break
         except BaseException as exc:  # noqa: BROAD_EXCEPT_OK — process boundary serializes malformed input and interrupts.
             emit({"type": "init-failed", "error": bridge_error(exc)})
+        _reap_discarded_children()
     # Reaching here without a close frame means the host's pipe hit EOF: it is gone,
     # so retire any subprocess the last cell left running before the interpreter exits.
     if not host_closed:

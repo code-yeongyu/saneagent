@@ -1,8 +1,9 @@
-import { realpathWithoutOpen } from "../../../../utils/paths.ts";
+import { realpathWithoutOpenWith } from "../../../../utils/realpath-without-open.ts";
 import { getBundledResourceRoots } from "../../../bundled-resources.ts";
-import { resolveReadPath } from "../../../tools/path-utils.ts";
-import { isExternalPath, toParentDirectoryPattern } from "./external-dir.ts";
+import { resolveReadPathWith } from "../../../tools/path-utils.ts";
+import { isExternalPath, resolveExternalPath, toParentDirectoryPattern } from "./external-dir.ts";
 import type { PermissionRequest, ToolPermissionParser } from "./parsers.ts";
+import { currentPathFacts } from "./path-facts.ts";
 
 /** Resolve the same file the read tool will open before classifying its ownership. */
 export const parseReadPermission: ToolPermissionParser = (_toolName, input, cwd) => {
@@ -10,9 +11,15 @@ export const parseReadPermission: ToolPermissionParser = (_toolName, input, cwd)
 		typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : undefined;
 	if (!filePath) return [{ permission: "read", patterns: ["*"], always: ["*"] }];
 
-	const readPath = resolveReadPath(filePath, cwd);
-	const target = realpathWithoutOpen(readPath);
-	const request: PermissionRequest = { permission: "read", patterns: [filePath], always: [filePath] };
+	const facts = currentPathFacts();
+	const readPath = resolveReadPathWith(filePath, cwd, (path) => facts.exists(path));
+	const target = realpathWithoutOpenWith(readPath, facts.walkIo);
+	const request: PermissionRequest = {
+		permission: "read",
+		patterns: [filePath],
+		always: [filePath],
+		executed: [readPath],
+	};
 	if (getBundledResourceRoots().some((root) => !isExternalPath(target, root))) {
 		// The service still evaluates denial rules; only an ask result is auto-approved.
 		return [
@@ -25,13 +32,16 @@ export const parseReadPermission: ToolPermissionParser = (_toolName, input, cwd)
 			},
 		];
 	}
-	if (!isExternalPath(target, cwd)) return [request];
+	const externalTarget = resolveExternalPath(target, cwd);
+	if (externalTarget === undefined) return [request];
 	return [
 		request,
 		{
 			permission: "external_directory",
-			patterns: [readPath],
-			always: [toParentDirectoryPattern(readPath, "file")],
+			patterns: [externalTarget],
+			always: [toParentDirectoryPattern(externalTarget, "file", filePath)],
+			...(readPath !== externalTarget ? { ruleAliases: [readPath] } : {}),
+			...(filePath !== externalTarget ? { originalPaths: [filePath] } : {}),
 		},
 	];
 };

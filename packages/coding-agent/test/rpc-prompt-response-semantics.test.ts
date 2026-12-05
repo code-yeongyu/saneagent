@@ -11,9 +11,11 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSession } from "../src/core/agent-session.ts";
+import { AccountUsageLimitError } from "../src/core/retry-fallback/usage-limit.ts";
 import type { AgentSessionRuntime } from "../src/core/agent-session-runtime.ts";
 import { AuthStorage } from "../src/core/auth-storage.ts";
 import type { LoadExtensionsResult } from "../src/core/extensions/index.ts";
+import type { ModelRuntime } from "../src/core/model-runtime.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import {
@@ -115,6 +117,7 @@ async function createRuntimeHost(options: {
 	responseDelayMs?: number;
 	model?: Model<any>;
 	extensionsResult?: LoadExtensionsResult;
+	arrange?: (session: AgentSession, modelRuntime: ModelRuntime) => void;
 }): Promise<{
 	runtimeHost: AgentSessionRuntime;
 	cleanup: () => Promise<void>;
@@ -161,14 +164,16 @@ async function createRuntimeHost(options: {
 		? await createAuthenticatedModelRegistry(authStorage, tempDir)
 		: await createModelRegistry(authStorage, tempDir);
 
+	const modelRuntime = getModelRuntime(modelRegistry);
 	const session = new AgentSession({
 		agent,
 		sessionManager,
 		settingsManager,
 		cwd: tempDir,
-		modelRuntime: getModelRuntime(modelRegistry),
+		modelRuntime,
 		resourceLoader: createTestResourceLoader({ extensionsResult: options.extensionsResult }),
 	});
+	options.arrange?.(session, modelRuntime);
 
 	const runtimeHost = {
 		session,
@@ -225,38 +230,81 @@ describe("RPC prompt response semantics", () => {
 		rpcIo.lineHandler = undefined;
 	});
 
-	it("emits one failure response when prompt preflight rejects", async () => {
+	// senpi#4411: a turn that cannot start for lack of a model or credentials is refused with ONE typed failure.
+	const fakeProviderModel: Model<"openai-completions"> = {
+		id: "fake-model",
+		name: "Fake Model",
+		api: "openai-completions",
+		provider: "fake-provider",
+		baseUrl: "https://example.invalid",
+		reasoning: false,
+		input: [],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 0,
+		maxTokens: 0,
+	};
+	it.each([
+		{
+			case: "the provider has no credentials",
+			arrange: undefined,
+			errorCode: "provider_credentials_missing",
+			errorData: { provider: "fake-provider" },
+			error: "No API key found for fake-provider.\n\nUse /login to log into a provider via OAuth or API key. See:",
+		},
+		{
+			case: "the provider's OAuth credentials could not be refreshed",
+			arrange: (_session: AgentSession, modelRuntime: ModelRuntime) => {
+				vi.spyOn(modelRuntime, "isUsingOAuth").mockImplementation((provider) => provider === "fake-provider");
+			},
+			errorCode: "provider_credentials_expired",
+			errorData: { provider: "fake-provider" },
+			error: 'Authentication failed for "fake-provider".',
+		},
+		{
+			case: "no model is selected",
+			arrange: (session: AgentSession) => {
+				(session.agent.state as { model: unknown }).model = undefined;
+			},
+			errorCode: "no_model_selected",
+			errorData: undefined,
+			error: "No model selected.",
+		},
+	])("refuses a prompt with errorCode $errorCode when $case", async ({ arrange, errorCode, errorData, error }) => {
+		const { lineHandler, cleanup } = await startRpcMode({ withAuth: false, model: fakeProviderModel, arrange });
+
+		try {
+			lineHandler(JSON.stringify({ id: "nk", type: "prompt", message: "Hello" }));
+
+			await vi.waitFor(() => expect(getPromptResponses(rpcIo.outputLines, "nk")).toHaveLength(1));
+			const [response] = getPromptResponses(rpcIo.outputLines, "nk");
+			expect(response).toMatchObject({ success: false, errorCode, error: expect.stringContaining(error) });
+			expect(response?.errorData).toEqual(errorData);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	// A Dori's link client tells a definite refusal from a lost frame only by errorCode: a usage-limit refusal answered
+	// with no code was taken as "unproven", dropped and redelivered forever.
+	it("refuses a prompt no account can serve with errorCode account_usage_limit", async () => {
 		const { lineHandler, cleanup } = await startRpcMode({
-			withAuth: false,
-			model: {
-				id: "fake-model",
-				name: "Fake Model",
-				api: "openai-completions",
-				provider: "fake-provider",
-				baseUrl: "https://example.invalid",
-				reasoning: false,
-				input: [],
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: 0,
-				maxTokens: 0,
+			withAuth: true,
+			arrange: (session: AgentSession) => {
+				vi.spyOn(session, "prompt").mockRejectedValue(
+					new AccountUsageLimitError("anthropic-subscription", "You've hit your session limit", 1_800_000_000_000),
+				);
 			},
 		});
 
 		try {
-			lineHandler(JSON.stringify({ id: "b1", type: "prompt", message: "Hello" }));
+			lineHandler(JSON.stringify({ id: "ul", type: "prompt", message: "Hello" }));
 
-			await vi.waitFor(() => {
-				const responses = getPromptResponses(rpcIo.outputLines, "b1");
-				expect(responses).toHaveLength(1);
-				expect(responses[0]).toMatchObject({
-					id: "b1",
-					type: "response",
-					command: "prompt",
-					success: false,
-					error: expect.stringContaining(
-						"No API key found for fake-provider.\n\nUse /login to log into a provider via OAuth or API key. See:",
-					),
-				});
+			await vi.waitFor(() => expect(getPromptResponses(rpcIo.outputLines, "ul")).toHaveLength(1));
+			expect(getPromptResponses(rpcIo.outputLines, "ul")[0]).toMatchObject({
+				success: false,
+				errorCode: "account_usage_limit",
+				// The reset the provider stated, so a client can say when (a guessed hold carries none).
+				errorData: { resetsAt: 1_800_000_000_000 },
 			});
 		} finally {
 			await cleanup();
@@ -341,12 +389,18 @@ describe("RPC prompt response semantics", () => {
 	});
 
 	it("reports extension commands and intercepted input as handled without starting a run", async () => {
+		// The handler runs with the caller's arguments: the premise of method-class rule prompt@1 (senpi#4319).
+		const commandArgs: string[] = [];
 		const { lineHandler, cleanup } = await startRpcMode({
 			withAuth: false,
 			responseDelayMs: 0,
 			extensionsResult: await createTestExtensionsResult([
 				(pi) => {
-					pi.registerCommand("handled", { handler: async () => {} });
+					pi.registerCommand("handled", {
+						handler: async (args) => {
+							commandArgs.push(args);
+						},
+					});
 					pi.on("input", (event) => {
 						if (event.text === "handled input") return { action: "handled" };
 					});
@@ -356,7 +410,7 @@ describe("RPC prompt response semantics", () => {
 
 		try {
 			for (const [id, message] of [
-				["command", "/handled"],
+				["command", "/handled host-arg"],
 				["input", "handled input"],
 			]) {
 				lineHandler(JSON.stringify({ id, type: "prompt", message }));
@@ -366,6 +420,37 @@ describe("RPC prompt response semantics", () => {
 					]);
 				});
 			}
+			expect(parseOutputLines(rpcIo.outputLines).filter((line) => line.type === "agent_start")).toHaveLength(0);
+			expect(commandArgs).toEqual(["host-arg"]);
+		} finally {
+			await cleanup();
+		}
+	});
+
+	it("runs an extension command sent as steer or follow_up that starts a turn", async () => {
+		// whenIdle "start" takes the prompt path, which dispatches commands: the premise of rules steer@1/follow_up@1.
+		const commandArgs: string[] = [];
+		const { lineHandler, cleanup } = await startRpcMode({
+			withAuth: false,
+			responseDelayMs: 0,
+			extensionsResult: await createTestExtensionsResult([
+				(pi) => {
+					pi.registerCommand("handled", {
+						handler: async (args) => {
+							commandArgs.push(args);
+						},
+					});
+				},
+			]),
+		});
+
+		try {
+			lineHandler(JSON.stringify({ id: "s1", type: "steer", message: "/handled steer-arg", whenIdle: "start" }));
+			await vi.waitFor(() => expect(commandArgs).toEqual(["steer-arg"]));
+			lineHandler(
+				JSON.stringify({ id: "f1", type: "follow_up", message: "/handled follow-arg", whenIdle: "start" }),
+			);
+			await vi.waitFor(() => expect(commandArgs).toEqual(["steer-arg", "follow-arg"]));
 			expect(parseOutputLines(rpcIo.outputLines).filter((line) => line.type === "agent_start")).toHaveLength(0);
 		} finally {
 			await cleanup();
@@ -513,6 +598,50 @@ describe("RPC prompt response semantics", () => {
 				expect(parseOutputLines(rpcIo.outputLines)).toContainEqual(expectedQueueUpdate(type));
 			});
 		} finally {
+			await cleanup();
+		}
+	});
+
+	// senpi#4471: RPC input is the user's only from a connection that declared interactive_user; a client without
+	// the role (a parent agent driving a child session) and an extension's own send are an agent's.
+	it.each([
+		["without interactive_user", undefined, "agent"],
+		["that declared interactive_user", ["interactive_user"], "user"],
+	] as const)("attributes prompts and steers from a client %s", async (_label, capabilities, attribution) => {
+		const seen: { text: string; source: string; attribution: string }[] = [];
+		const { lineHandler, cleanup, releaseResponse } = await startRpcMode({
+			withAuth: true,
+			holdResponse: true,
+			extensionsResult: await createTestExtensionsResult([
+				(pi) => {
+					pi.on("input", (event) => {
+						seen.push({ text: event.text, source: event.source, attribution: event.attribution });
+						if (event.text === "A") pi.sendUserMessage("B", { deliverAs: "steer" });
+					});
+				},
+			]),
+		});
+
+		try {
+			if (capabilities !== undefined) {
+				lineHandler(JSON.stringify({ id: "info", type: "set_client_info", width: 80, capabilities }));
+				await vi.waitFor(() =>
+					expect(parseOutputLines(rpcIo.outputLines)).toContainEqual(
+						expect.objectContaining({ id: "info", type: "response", command: "set_client_info", success: true }),
+					),
+				);
+			}
+			lineHandler(JSON.stringify({ id: "start", type: "prompt", message: "Start" }));
+			await vi.waitFor(() => expect(getPromptResponses(rpcIo.outputLines, "start")).toHaveLength(1));
+			lineHandler(JSON.stringify({ id: "A", type: "steer", message: "A" }));
+			await vi.waitFor(() => expect(seen).toHaveLength(3));
+			expect(seen).toEqual([
+				{ text: "Start", source: "rpc", attribution },
+				{ text: "A", source: "rpc", attribution },
+				{ text: "B", source: "extension", attribution: "agent" },
+			]);
+		} finally {
+			releaseResponse();
 			await cleanup();
 		}
 	});

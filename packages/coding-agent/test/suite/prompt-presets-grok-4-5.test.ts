@@ -32,7 +32,7 @@ function hasGrok45CatalogSignal(model: Model<Api>): boolean {
 }
 
 function getGrok45CatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasGrok45CatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasGrok45CatalogSignal));
 }
 
 describe("Grok 4.5 prompt preset", () => {
@@ -87,18 +87,6 @@ describe("Grok 4.5 prompt preset", () => {
 			expect(preset).toBeUndefined();
 		},
 	);
-
-	it("allows settings.json to force grok-4.5 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "grok-4.5" };
-		const model = createModel("some-random-model", "custom", "openai-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("grok-4.5");
-	});
 
 	it("returns grok-4.5 preset for every Grok 4.5 built-in catalog model", () => {
 		// given

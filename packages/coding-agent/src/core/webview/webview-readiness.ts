@@ -19,7 +19,7 @@ export interface WebViewReadinessPolicy {
 // of a cold runner); two bounded launches fit inside the eval cell's 60 s default budget.
 export const DEFAULT_READINESS: WebViewReadinessPolicy = { attachBoundMs: 20_000, launchAttempts: 2 };
 
-export const READINESS_URL = "about:blank";
+const READINESS_URL = "about:blank";
 
 export type ReadinessEvent =
 	| { readonly type: "ready"; readonly launch: number; readonly attachMs: number }
@@ -56,7 +56,7 @@ export class WebViewNotReadyError extends Error {
 
 	constructor(launches: number, policy: WebViewReadinessPolicy) {
 		super(
-			`Chrome-backed WebView never became ready: phase cdp-target-attach (Chrome did not attach a CDP session to the new view within ${policy.attachBoundMs} ms) on ${launches} launch(es); each stalled Chrome was retired`,
+			`WebView never became ready: phase cdp-target-attach (the new view did not finish its first navigation within ${policy.attachBoundMs} ms) on ${launches} launch(es); each stalled launch was retired`,
 		);
 		this.name = "WebViewNotReadyError";
 	}

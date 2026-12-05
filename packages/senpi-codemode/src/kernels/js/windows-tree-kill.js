@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { spawnAsEngine } from "./worker-kill-guard.js";
 
 // Plain JS (with windows-tree-kill.d.ts) because the worker runtime imports it. `taskkill /T`
 // adopts every process whose recorded ParentProcessId equals the root's pid, and Windows never rewrites that
@@ -7,6 +8,14 @@ import { execFile } from "node:child_process";
 
 const LISTING_TIMEOUT_MS = 5_000;
 const LISTING_MAX_BUFFER = 16 * 1024 * 1024;
+let cleanupExecFile = execFile;
+let initializedCleanup = false;
+
+export function initializeWindowsCleanup(original) {
+	if (initializedCleanup) throw new Error("Windows cleanup already initialized");
+	initializedCleanup = true;
+	cleanupExecFile = original;
+}
 
 const ROWS_SCRIPT = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object {
 $created = if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 }
@@ -75,14 +84,16 @@ export function windowsTreeKillArgs(rootPid, rows, selfPid = process.pid) {
 
 export function listWindowsRows() {
 	return new Promise((resolve) => {
-		execFile(
-			"powershell.exe",
-			["-NoProfile", "-NonInteractive", "-Command", ROWS_SCRIPT],
-			{ timeout: LISTING_TIMEOUT_MS, maxBuffer: LISTING_MAX_BUFFER, windowsHide: true },
-			(error, stdout) => {
-				const rows = error ? [] : parseWindowsRows(String(stdout ?? ""));
-				resolve(rows.length > 0 ? rows : undefined);
-			},
+		spawnAsEngine(() =>
+			cleanupExecFile(
+				"powershell.exe",
+				["-NoProfile", "-NonInteractive", "-Command", ROWS_SCRIPT],
+				{ timeout: LISTING_TIMEOUT_MS, maxBuffer: LISTING_MAX_BUFFER, windowsHide: true },
+				(error, stdout) => {
+					const rows = error ? [] : parseWindowsRows(String(stdout ?? ""));
+					resolve(rows.length > 0 ? rows : undefined);
+				},
+			),
 		);
 	});
 }
@@ -95,6 +106,6 @@ export async function killWindowsTree(pid, listing = listWindowsRows()) {
 	const args = windowsTreeKillArgs(pid, await listing);
 	if (args.length === 0) return;
 	await new Promise((resolve) => {
-		execFile("taskkill", args, { timeout: LISTING_TIMEOUT_MS, windowsHide: true }, () => resolve());
+		spawnAsEngine(() => cleanupExecFile("taskkill", args, { timeout: LISTING_TIMEOUT_MS, windowsHide: true }, () => resolve()));
 	});
 }

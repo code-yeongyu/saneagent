@@ -1,5 +1,5 @@
 {
-	"documentation": "Frozen, shrink-only baseline for test/suite/no-sync-in-session-path.test.ts (senpi#3676). Every synchronous fs, crypto or zlib call reachable from the RPC session path, outside the three whole-file APIs the ledger tracks and outside the move path (which allows none). Keyed by (file, declared callee, enclosing symbol) with the exact call count. The test fails on any site not listed here (adding one is forbidden: make the new call asynchronous) and on any listed entry that no longer occurs at that count (remove or lower it in the same PR). It may only shrink, to zero. Sorted by codepoint; counts are call sites. The one addition after the first snapshot, made in #3991 when the audit learned the bind/alias forms, is src/utils/photon.ts readFileSync in patchPhotonWasmRead (see its reason).",
+	"documentation": "Frozen, shrink-only baseline for test/suite/no-sync-in-session-path.test.ts (senpi#3676). Every synchronous fs, crypto or zlib call reachable from the RPC session path, outside the three whole-file APIs the ledger tracks and outside the move path (which allows none). Keyed by (file, declared callee, enclosing symbol) with the exact call count. The test fails on any site not listed here (adding one is forbidden: make the new call asynchronous) and on any listed entry that no longer occurs at that count (remove or lower it in the same PR). It may only shrink, to zero. Sorted by codepoint; counts are call sites. The one addition after the first snapshot, made in #3991 when the audit learned the bind/alias forms, is src/utils/photon.ts readFileSync in patchPhotonWasmRead (see its reason). senpi#4565 taught the classifier the `<name>Sync.native` form (fs.realpathSync.native, the call that parked a macOS host), which made five pre-existing sites visible; they were added with that reason and are tracked in senpi#7561.",
 	"entries": [
 		{
 			"file": "src/config.ts",
@@ -231,9 +231,23 @@
 		},
 		{
 			"file": "src/core/extensions/builtin/rules/rules/project-root.ts",
+			"callee": "realpathSync.native",
+			"symbol": "findProjectRoot",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path, so it sits behind the automount gate (automountTriggerPathSync) with a zero-filesystem test in test/suite/regressions/4565-automount-sites.test.ts; conversion tracked in senpi#7561"
+		},
+		{
+			"file": "src/core/extensions/builtin/rules/rules/project-root.ts",
 			"callee": "statSync",
 			"symbol": "findProjectRoot",
 			"count": 1
+		},
+		{
+			"file": "src/core/file-lock.ts",
+			"callee": "rmdirSync",
+			"symbol": "rmdirSync",
+			"count": 1,
+			"reason": "proper-lockfile's own exit-time lock removal (an exit handler cannot await), now token-checked so a holder that was taken over and exits leaves the new holder's lock (senpi#6428 review MEDIUM). It runs once per held lock at process exit, never per request. Allowed by the LEAD's ruling on senpi#6430."
 		},
 		{
 			"file": "src/core/hidden-stdout-log.ts",
@@ -304,6 +318,13 @@
 		},
 		{
 			"file": "src/core/message-path-resolution.ts",
+			"callee": "realpathSync.native",
+			"symbol": "existing",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path, so it sits behind the automount gate (automountTriggerPathSync) with a zero-filesystem test in test/suite/regressions/4565-automount-sites.test.ts; conversion tracked in senpi#7561"
+		},
+		{
+			"file": "src/core/message-path-resolution.ts",
 			"callee": "statSync",
 			"symbol": "existing",
 			"count": 1
@@ -371,6 +392,13 @@
 		},
 		{
 			"file": "src/core/retry-fallback/log.ts",
+			"callee": "realpathSync.native",
+			"symbol": "retireOnce",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; resolves the agent's own logs directory, never a caller- or session-supplied path, and must claim the retirement before its first await so a second engine copy joins the removal in flight (test/suite/realm-registries-two-copies.test.ts)"
+		},
+		{
+			"file": "src/core/retry-fallback/log.ts",
 			"callee": "writeSync",
 			"symbol": "writeLine",
 			"count": 1
@@ -402,13 +430,13 @@
 		{
 			"file": "src/core/session-entry-file.ts",
 			"callee": "existsSync",
-			"symbol": "readRawEntriesFromFile",
+			"symbol": "loadEntriesFromFileAsync",
 			"count": 1
 		},
 		{
 			"file": "src/core/session-entry-file.ts",
 			"callee": "existsSync",
-			"symbol": "loadEntriesFromFileAsync",
+			"symbol": "readRawEntriesFromFile",
 			"count": 1
 		},
 		{
@@ -571,12 +599,6 @@
 			"file": "src/core/session-holders.ts",
 			"callee": "rmdirSync",
 			"symbol": "removeDirIfEmpty",
-			"count": 1
-		},
-		{
-			"file": "src/core/session-holders.ts",
-			"callee": "statSync",
-			"symbol": "activeMover",
 			"count": 1
 		},
 		{
@@ -892,21 +914,9 @@
 			"count": 1
 		},
 		{
-			"file": "src/modes/rpc/rpc-session-state.ts",
-			"callee": "existsSync",
-			"symbol": "buildRpcSessionState",
-			"count": 1
-		},
-		{
 			"file": "src/modes/rpc/session-path-key.ts",
 			"callee": "existsSync",
 			"symbol": "canonicalSessionPath",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/session-path-key.ts",
-			"callee": "existsSync",
-			"symbol": "sessionDirectoryRemoved",
 			"count": 1
 		},
 		{
@@ -970,60 +980,6 @@
 			"count": 1
 		},
 		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "chmodSync",
-			"symbol": "writeImage",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "existsSync",
-			"symbol": "store",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "existsSync",
-			"symbol": "storedBytes",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "lstatSync",
-			"symbol": "assertRealDirectoryChain",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "mkdirSync",
-			"symbol": "writeImage",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "readdirSync",
-			"symbol": "directoryBytes",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "renameSync",
-			"symbol": "writeImage",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "rmSync",
-			"symbol": "writeImage",
-			"count": 1
-		},
-		{
-			"file": "src/modes/rpc/tool-media-store.ts",
-			"callee": "statSync",
-			"symbol": "directoryBytes",
-			"count": 1
-		},
-		{
 			"file": "src/nearest-parent-config.ts",
 			"callee": "lstatSync",
 			"symbol": "isDirectory",
@@ -1054,16 +1010,25 @@
 			"count": 1
 		},
 		{
-			"file": "src/utils/paths.ts",
-			"callee": "lstatSync",
-			"symbol": "resolveWithoutOpen",
-			"count": 1
+			"file": "src/utils/fs-watch.ts",
+			"callee": "realpathSync.native",
+			"symbol": "canonicalWatchPath",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; win32 only (the 8.3 short-name guard of fs.watch), never a caller path on POSIX; tracked in senpi#7561"
 		},
 		{
 			"file": "src/utils/paths.ts",
-			"callee": "readlinkSync",
-			"symbol": "resolveWithoutOpen",
-			"count": 1
+			"callee": "realpathSync.native",
+			"symbol": "canonicalizePath",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path but is not gated here: the lifecycle supervisor loads src/utils/paths.ts and its module budget has no room for the automount gate (test/supervisor-import-graph.test.ts); conversion tracked in senpi#7561"
+		},
+		{
+			"file": "src/utils/paths.ts",
+			"callee": "realpathSync.native",
+			"symbol": "canonicalizePathStrict",
+			"count": 1,
+			"reason": "pre-existing, invisible to the classifier before senpi#4565; can receive a caller- or session-supplied path but is not gated here: the lifecycle supervisor loads src/utils/paths.ts and its module budget has no room for the automount gate (test/supervisor-import-graph.test.ts); conversion tracked in senpi#7561"
 		},
 		{
 			"file": "src/utils/paths.ts",

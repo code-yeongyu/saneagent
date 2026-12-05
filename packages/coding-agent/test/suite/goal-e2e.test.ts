@@ -13,9 +13,8 @@ afterEach(() => {
 	}
 });
 
-function toolResultTexts(harness: Harness, toolName: string): string[] {
-	return harness.sessionManager
-		.getEntries()
+async function toolResultTexts(harness: Harness, toolName: string): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.map((entry) => entry.message)
 		.filter((message): message is typeof message & { role: "toolResult"; toolName: string } => {
@@ -25,8 +24,8 @@ function toolResultTexts(harness: Harness, toolName: string): string[] {
 		.map((message) => getMessageText(message));
 }
 
-function goalContinuationEntries(harness: Harness) {
-	return harness.sessionManager.getEntries().filter((entry) => {
+async function goalContinuationEntries(harness: Harness) {
+	return (await harness.sessionManager.getEntries()).filter((entry) => {
 		return entry.type === "custom_message" && entry.customType === "goal-continuation";
 	});
 }
@@ -36,9 +35,7 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 		const harness = await createHarness({ extensionFactories: [goalExtension] });
 		harnesses.push(harness);
 
-		expect(harness.session.getActiveToolNames()).toEqual(
-			expect.arrayContaining(["create_goal", "update_goal", "get_goal"]),
-		);
+		expect(harness.session.getActiveToolNames()).toEqual(expect.arrayContaining(["create_goal", "update_goal"]));
 
 		harness.setResponses([
 			fauxAssistantMessage([fauxToolCall("create_goal", { objective: "Ship the goal builtin" })], {
@@ -49,14 +46,14 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 		]);
 		await harness.session.prompt("set the goal and finish it");
 
-		const createResults = toolResultTexts(harness, "create_goal");
+		const createResults = await toolResultTexts(harness, "create_goal");
 		expect(createResults).toHaveLength(1);
 		const created = JSON.parse(createResults[0] ?? "{}");
 		expect(created.goal).toMatchObject({ objective: "Ship the goal builtin", status: "active" });
 		expect(created.goal).not.toHaveProperty("tokenBudget");
 		expect(createResults[0]?.toLowerCase()).not.toContain("budget");
 
-		const updateResults = toolResultTexts(harness, "update_goal");
+		const updateResults = await toolResultTexts(harness, "update_goal");
 		expect(updateResults).toHaveLength(1);
 		expect(JSON.parse(updateResults[0] ?? "{}").goal).toMatchObject({ status: "complete" });
 	}, 20_000);
@@ -74,8 +71,7 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 		]);
 		await harness.session.prompt("set the goal and finish it");
 
-		const assistantUsages = harness.sessionManager
-			.getEntries()
+		const assistantUsages = (await harness.sessionManager.getEntries())
 			.filter((entry) => entry.type === "message")
 			.map((entry) => entry.message)
 			.filter((message): message is typeof message & { role: "assistant" } => message.role === "assistant")
@@ -88,7 +84,7 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 		const expectedTokens = (chargedUsage?.input ?? 0) + (chargedUsage?.output ?? 0);
 		expect(expectedTokens).toBeGreaterThan(0);
 
-		const updateResults = toolResultTexts(harness, "update_goal");
+		const updateResults = await toolResultTexts(harness, "update_goal");
 		expect(updateResults).toHaveLength(1);
 		const completed = JSON.parse(updateResults[0] ?? "{}");
 		expect(completed.goal.status).toBe("complete");
@@ -122,7 +118,7 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 		await harness.session.prompt("/goal keep working until explicitly stopped");
 		await retryEnded;
 
-		expect(goalContinuationEntries(harness)).toHaveLength(1);
+		expect(await goalContinuationEntries(harness)).toHaveLength(1);
 		expect(harness.eventsOfType("auto_retry_end")).toEqual([
 			expect.objectContaining({ success: false, finalError: "Retry cancelled" }),
 		]);
@@ -164,12 +160,12 @@ describe("goal extension end-to-end through the real AgentSession", () => {
 
 		const promptPromise = harness.session.prompt("/goal keep working until explicitly stopped");
 		await waitForToolStart;
-		const continuationCountBeforeAbort = goalContinuationEntries(harness).length;
+		const continuationCountBeforeAbort = (await goalContinuationEntries(harness)).length;
 		const abortPromise = harness.session.abort();
 		releaseToolExecution();
 		await Promise.all([promptPromise, abortPromise]);
 
-		expect(goalContinuationEntries(harness)).toHaveLength(continuationCountBeforeAbort);
+		expect(await goalContinuationEntries(harness)).toHaveLength(continuationCountBeforeAbort);
 		expect(harness.faux.state.callCount).toBe(1);
 		expect(harness.session.isStreaming).toBe(false);
 	}, 20_000);

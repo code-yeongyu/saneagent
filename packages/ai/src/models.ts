@@ -1,7 +1,20 @@
 import { lazyStream } from "./api/lazy.ts";
 import { defaultProviderAuthContext as defaultAuthContext } from "./auth/context.ts";
-import { InMemoryCredentialStore } from "./auth/credential-store.ts";
-import { appendLoginSlot, assertLoginKeyPresent, removeSlot, withoutBlankKey } from "./auth/pool/slots.ts";
+import {
+	assertExpectedLogin,
+	deleteStored,
+	InMemoryCredentialStore,
+	revokeStoredOAuth,
+} from "./auth/credential-store.ts";
+import { stampLogin } from "./auth/pool/login-id.ts";
+import {
+	appendLoginSlot,
+	assertLoginKeyPresent,
+	isSignedOutRegistration,
+	ReauthorizeAccountMismatchError,
+	removeSlot,
+	withoutBlankKey,
+} from "./auth/pool/slots.ts";
 import { resolveRefreshCredential } from "./auth/refresh-credential.ts";
 import {
 	type AuthResolutionOverrides,
@@ -19,6 +32,8 @@ import type {
 	Credential,
 	CredentialStore,
 	LoginOptions,
+	LogoutOptions,
+	OAuthRevocationResult,
 	ProviderAuth,
 } from "./auth/types.ts";
 import { inferGoogleThinkingLevelMap } from "./google-thinking-generation.ts";
@@ -81,6 +96,7 @@ export {
 	providerNotConfiguredMessage,
 } from "./auth/resolve.ts";
 export { getModelType, isModelType } from "./utils/model-operations.ts";
+export type { LogoutOptions, OAuthRevocationResult } from "./auth/types.ts";
 
 export interface ModelsPublication {
 	/** Provider-selected persisted catalog. Omit to leave storage unchanged; null deletes it. */
@@ -163,6 +179,11 @@ export interface Provider<TApi extends Api = Api> {
 	readonly id: string;
 	readonly name: string;
 
+	/**
+	 * The provider's endpoint. Transports send each request to `model.baseUrl`, never to this value or a
+	 * hard-coded host: senpi sets every model's `baseUrl` (and this field) to a user's models.json
+	 * `baseUrl` when one is configured for the provider.
+	 */
 	readonly baseUrl?: string;
 	readonly headers?: ProviderHeaders;
 	/** Omitting it means the shipped senpi default profile applies. */
@@ -324,8 +345,8 @@ export interface Models {
 	/** Run a provider-owned login flow and persist its returned credential. */
 	login(providerId: string, type: AuthType, interaction: AuthInteraction, options?: LoginOptions): Promise<Credential>;
 
-	/** Remove the stored credential for a provider. */
-	logout(providerId: string, options?: AuthOperationOptions & { slotId?: string }): Promise<void>;
+	/** Revoke supported OAuth sessions and retain registrations; otherwise remove the credential. */
+	logout(providerId: string, options?: LogoutOptions): Promise<OAuthRevocationResult | void>;
 
 	stream<TApi extends Api>(
 		model: Model<TApi>,
@@ -409,6 +430,8 @@ class ModelsImpl implements MutableModels {
 	private refreshGenerations = new Map<string, number>();
 	private refreshControllers = new Map<string, AbortController>();
 	private publicationChains = new Map<string, Promise<unknown>>();
+	private logoutControllers = new Map<string, AbortController>();
+	private signingOut = new Map<string, number>();
 
 	constructor(options?: CreateModelsOptions) {
 		this.credentials = options?.credentials ?? new InMemoryCredentialStore();
@@ -646,7 +669,8 @@ class ModelsImpl implements MutableModels {
 	): Promise<AuthCheck | undefined> {
 		const oauth = provider.auth.oauth;
 		if (credential?.type === "oauth") {
-			if (!oauth) return undefined;
+			// A signed-out registration owns the provider like any stored credential, but serves no request (senpi#6884).
+			if (!oauth || isSignedOutRegistration(credential)) return undefined;
 			if (!oauth.check) return { source: "OAuth", type: "oauth" };
 			try {
 				return await oauth.check({ ctx: this.authContext, credential, signal });
@@ -754,6 +778,7 @@ class ModelsImpl implements MutableModels {
 	): Promise<AuthResult | undefined> {
 		const signal = operationSignal(overrides?.signal);
 		const providerId = typeof providerOrModel === "string" ? providerOrModel : providerOrModel.provider;
+		if (this.signingOut.has(providerId)) return undefined;
 		const provider = this.providers.get(providerId);
 		if (!provider) return undefined;
 		const result = await resolveProviderAuth(provider, this.credentials, this.authContext, { ...overrides, signal });
@@ -798,10 +823,17 @@ class ModelsImpl implements MutableModels {
 			async (current) => {
 				mutationStarted = true;
 				markMutationStarted?.();
-				return appendLoginSlot(current, credential, (name, origin) => {
-					committedName = name;
-					committedOrigin = origin;
-				});
+				return stampLogin(
+					appendLoginSlot(
+						current,
+						credential,
+						(name, origin) => {
+							committedName = name;
+							committedOrigin = origin;
+						},
+						{ accountIdentity: provider.auth.oauth?.accountIdentity, reauthorizeSlot: options?.reauthorizeSlot },
+					),
+				);
 			},
 			{ signal },
 		);
@@ -827,6 +859,8 @@ class ModelsImpl implements MutableModels {
 			await mutation;
 		} catch (error) {
 			signal.throwIfAborted();
+			// The user must see why a reauthorization changed nothing, not a storage failure.
+			if (error instanceof ReauthorizeAccountMismatchError) throw error;
 			throw new ModelsError("auth", `Credential store modify failed for ${providerId}`, { cause: error });
 		}
 		if (committedName !== undefined && committedOrigin !== undefined) {
@@ -835,24 +869,49 @@ class ModelsImpl implements MutableModels {
 		return credential;
 	}
 
-	async logout(providerId: string, options?: AuthOperationOptions & { slotId?: string }): Promise<void> {
+	async logout(providerId: string, options?: LogoutOptions): Promise<OAuthRevocationResult | void> {
 		const signal = operationSignal(options?.signal);
 		signal.throwIfAborted();
+		const oauth = this.providers.get(providerId)?.auth.oauth;
+		const expectedLoginId = options?.expectedLoginId;
 		try {
+			if (oauth?.revoke) {
+				this.signingOut.set(providerId, (this.signingOut.get(providerId) ?? 0) + 1);
+				this.logoutControllers.get(providerId)?.abort(new Error("Account signed out"));
+				const result = await revokeStoredOAuth(this.credentials, providerId, oauth, options);
+				if (result) return result;
+			}
 			if (options?.slotId !== undefined) {
 				const current = await this.credentials.read(providerId, { signal });
 				const next = removeSlot(current, options.slotId);
 				if (next === undefined) {
-					await this.credentials.delete(providerId, { signal });
+					await deleteStored(this.credentials, providerId, expectedLoginId, { signal });
 					return;
 				}
-				await this.credentials.modify(providerId, async () => next, { signal });
+				await this.credentials.modify(
+					providerId,
+					async (stored) => {
+						assertExpectedLogin(providerId, stored, expectedLoginId);
+						return next;
+					},
+					{ signal },
+				);
 				return;
 			}
-			await this.credentials.delete(providerId, { signal });
+			await deleteStored(this.credentials, providerId, expectedLoginId, { signal });
 		} catch (error) {
 			signal.throwIfAborted();
+			if (error instanceof ModelsError && error.code === "stale_login") throw error;
 			throw new ModelsError("auth", `Credential store delete failed for ${providerId}`, { cause: error });
+		} finally {
+			if (oauth?.revoke) {
+				const remaining = (this.signingOut.get(providerId) ?? 1) - 1;
+				if (remaining > 0) this.signingOut.set(providerId, remaining);
+				else {
+					this.signingOut.delete(providerId);
+					this.logoutControllers.delete(providerId);
+				}
+			}
 		}
 	}
 
@@ -880,6 +939,17 @@ class ModelsImpl implements MutableModels {
 		requestOptions: Omit<TOptions, "transformHeaders"> & ProviderRequestOptions<TModel>;
 	}> {
 		this.requireProvider(model);
+		if (this.providers.get(model.provider)?.auth.oauth?.revoke) {
+			let controller = this.logoutControllers.get(model.provider);
+			if (!controller) {
+				controller = new AbortController();
+				this.logoutControllers.set(model.provider, controller);
+			}
+			options = {
+				...options,
+				signal: AbortSignal.any([controller.signal, ...(options?.signal ? [options.signal] : [])]),
+			} as TOptions;
+		}
 		const resolution = await this.getAuth(model, {
 			apiKey: options?.apiKey,
 			env: options?.env,
@@ -889,13 +959,22 @@ class ModelsImpl implements MutableModels {
 			throw new ModelsError("auth", providerNotConfiguredMessage(model.provider));
 		}
 		const auth = resolution.auth;
+		options?.signal?.throwIfAborted();
 
 		// Explicit request options win per-field; the Models-only transform runs last.
 		const apiKey = options?.apiKey ?? auth.apiKey;
 		let headers = mergeHeaders(auth.headers, options?.headers);
 		if (options?.transformHeaders) headers = await options.transformHeaders(headers ?? {});
 		const env = resolution.env || options?.env ? { ...(resolution.env ?? {}), ...(options?.env ?? {}) } : undefined;
-		const requestModel: TModel = auth.baseUrl ? { ...model, baseUrl: auth.baseUrl } : model;
+		const requestModel: TModel =
+			auth.baseUrl || ((auth.api || auth.compat) && isModelType(model, "chat"))
+				? {
+						...model,
+						...(auth.baseUrl ? { baseUrl: auth.baseUrl } : {}),
+						...(auth.api && isModelType(model, "chat") ? { api: auth.api } : {}),
+						...(auth.compat && isModelType(model, "chat") ? { compat: { ...model.compat, ...auth.compat } } : {}),
+					}
+				: model;
 		const { transformHeaders: _transformHeaders, ...providerOptions } = options ?? {};
 		const requestOptions = { ...providerOptions, apiKey, headers, env } as Omit<TOptions, "transformHeaders"> &
 			ProviderRequestOptions<TModel>;
@@ -1295,7 +1374,7 @@ const GPT_6_ASTRA_THINKING_LEVEL_MAP: ThinkingLevelMap = {
 };
 
 /** GPT-6 tiers that document no `none` effort, so a map-less row must not offer `off`. */
-const GPT_6_NO_NONE_EFFORT_MODEL_IDS = ["gpt-6-astra", "gpt-6.1-sol"];
+const GPT_6_NO_NONE_EFFORT_MODEL_IDS = ["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"];
 
 /** Infer documented OpenAI reasoning controls only when generated metadata is absent. */
 export function inferOpenAIThinkingLevelMap<TApi extends Api>(model: Model<TApi>): ThinkingLevelMap | undefined {
@@ -1372,6 +1451,8 @@ const XHIGH_MODEL_IDS = [
 	"gpt-5.6-terra",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-sol",
 	"gpt-6-luna",
 	"deepseek-v4-pro",
@@ -1444,7 +1525,15 @@ const OPENAI_MAX_APIS: Api[] = [
 ];
 
 /** Model families that accept native `max` effort on OpenAI-compatible APIs. */
-const OPENAI_MAX_MODEL_IDS = ["gpt-5.6-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna"];
+const OPENAI_MAX_MODEL_IDS = [
+	"gpt-5.6-sol",
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+	"gpt-6-sol",
+	"gpt-6-luna",
+];
 
 const MAX_MODEL_IDS = [
 	"opus-4-6",

@@ -1,7 +1,10 @@
 import type { Tool } from "@earendil-works/pi-ai";
 import type { CompactionResult } from "../../../compaction/index.ts";
 import { createWarmAnchorSnapshot, isWarmSummaryAnchorValid } from "../../../compaction/warm-anchor.ts";
+import { formatCompactionFailure } from "../../../compaction-failure-text.ts";
 import { AccountUsageLimitError } from "../../../retry-fallback/usage-limit.ts";
+import type { SessionEntry } from "../../../session-manager.ts";
+import { SessionDisposedError } from "../../../session-read-errors.ts";
 import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
@@ -52,12 +55,7 @@ import {
 	isOpenAiRemoteCompactionModel,
 	openAiRemoteCompactionOrigin,
 } from "./openai-remote-model.ts";
-import {
-	resolveBeforeAgentStartMessage,
-	resolveCompactionGeometry,
-	resolveIdleWarmAction,
-	shouldDeferGraceBand,
-} from "./orchestration.ts";
+import { resolveCompactionGeometry, resolveIdleWarmAction, shouldDeferGraceBand } from "./orchestration.ts";
 import * as cap from "./per-turn-cap.ts";
 import * as policy from "./policy.ts";
 import {
@@ -72,21 +70,17 @@ import {
 	createEmergencyPruneLatch,
 	createSpeculativeCompactionSnapshot,
 	getPromptVariant,
+	isRetryableSummaryAttempt,
 	runExtensionCompaction,
 	type SpeculativeCompactionResult,
 	type SpeculativeCompactionSnapshot,
 	SummaryGenerationError,
 } from "./speculative.ts";
 import { type SpeculativeJob, trackSpeculativeJob } from "./speculative-job.ts";
+import { assessWarmCandidateFit, type WarmCandidateFit } from "./warm-candidate.ts";
 import { type CompactionExtensionState, createInitialState, resetTurnCounter } from "./state.ts";
 import { resolveInheritedTaskIntent } from "./task-intent.ts";
 import * as todoBridge from "./todo-bridge.ts";
-import {
-	computeTokenBudgetReminder,
-	createInitialReminderState,
-	getPersistedReminderEpoch,
-	type TokenBudgetReminderState,
-} from "./token-budget-reminder.ts";
 import { isTransientSummarizationFailure } from "./transient-failure.ts";
 
 export { getPromptContextWindow } from "./extension-wiring.ts";
@@ -110,6 +104,7 @@ const EMERGENCY_COMPACTION_INSTRUCTIONS =
 	"EMERGENCY: hard context limit reached. Produce an aggressive recovery summary that preserves current goal, constraints, files touched, tool outcomes, and exact next steps. Prefer concise factual state over transcript detail.";
 const PROACTIVE_COMPACTION_INSTRUCTIONS = "Proactively compact before the next agent turn.";
 const MAX_PENDING_METADATA = 8;
+const MAX_WARM_REGENERATIONS = 1;
 
 interface PendingCompactionMetadata {
 	checkpoint: checkpointState.AgentCheckpoint;
@@ -128,8 +123,9 @@ export default function compactionExtension(
 	const restorationState = state.restoration ?? restoration.createRestorationTrackerState();
 	state = { ...state, restoration: restorationState };
 	let speculativeGeneration = 0;
-	let reminderState: TokenBudgetReminderState = createInitialReminderState();
 	let speculativeJob: SpeculativeJob | undefined;
+	let reusedLoggedGeneration: number | undefined;
+	let warmRegenerations = 0;
 	const pendingMetadata = new Map<string, PendingCompactionMetadata>();
 	let logger: CompactionLogger | undefined;
 	const getLogger = (ctx: ExtensionContext): CompactionLogger =>
@@ -235,9 +231,19 @@ export default function compactionExtension(
 					count: idleWarmupAttempt,
 				});
 				invalidateSpeculativeCompaction(ctx);
-				startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS);
-				armIdleWarmupRetry(ctx);
-				armIdleApply(ctx);
+				void startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS)
+					.then(() => {
+						armIdleWarmupRetry(ctx);
+						armIdleApply(ctx);
+					})
+					.catch((error: unknown) => {
+						// The session may close or reload while the warm-up reads its branch.
+						if (error instanceof SessionDisposedError || isContextRetired(ctx)) return;
+						getLogger(ctx).debug("summary_failed", {
+							route: "idle-retry",
+							reason: error instanceof Error ? error.message : String(error),
+						});
+					});
 			}, idleRetry.IDLE_WARMUP_RETRY_DELAY_MS);
 		});
 	}
@@ -261,38 +267,54 @@ export default function compactionExtension(
 		if (!job) return;
 		// Never throws out of the continuation: a retired context, a refused apply,
 		// or a provider failure all resolve into a silent stand-down.
-		void job.promise
-			.then(async (compaction) => {
-				if (!compaction) return;
-				if (speculativeJob !== job) return;
-				if (!sessionIdleSinceAgentEnd) return;
-				if (isContextRetired(ctx)) return;
-				if (!ctx.isIdle()) return;
-				if (lanePolicy.disablesSenpiCompaction(ctx)) return;
-				if (breaker.isTripped(state, Date.now())) return;
-				if (cap.shouldRejectByCap(state).cancel) return;
-				const usage = ctx.getContextUsage();
-				const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
-				if (
-					!usage ||
-					!policy.shouldTriggerCompaction(
-						usage,
-						contextWindow,
-						ctx.getCompactionSettings(),
-						state.lastYield ?? undefined,
-					)
-				) {
-					return;
-				}
-				const result = await applyGeneratedCompaction(ctx, job.snapshot, () => speculativeGeneration, compaction);
-				if (!result.applied) return;
-				// The job is consumed: clearing it here is also what stands the idle
-				// retry watcher down for this generation.
-				if (speculativeJob === job) speculativeJob = undefined;
-				cancelIdleWarmupRetry();
-				getLogger(ctx).debug("idle_applied", { generation: job.generation, origin: "speculative" });
-			})
-			.catch(() => {});
+		void job.promise.then((compaction) => tryIdleApply(ctx, job, compaction)).catch(() => {});
+	}
+
+	/**
+	 * A warm summary that finished before `agent_end` (kept across turns, senpi#5481) resolves while
+	 * the run is still active, so its idle apply runs once the session settles instead.
+	 */
+	pi.on("agent_settled", (_event, ctx) => {
+		const job = speculativeJob;
+		if (!job?.completed || !job.result || !sessionIdleSinceAgentEnd) return;
+		void tryIdleApply(ctx, job, job.result).catch(() => {});
+	});
+
+	async function tryIdleApply(
+		ctx: ExtensionContext,
+		job: SpeculativeJob,
+		compaction: CompactionResult | undefined,
+	): Promise<void> {
+		const skip = (reason: string) =>
+			getLogger(ctx).debug("idle_apply_skipped", { generation: job.generation, reason });
+		if (!compaction) return skip("no-summary");
+		if (speculativeJob !== job) return skip("superseded");
+		if (!sessionIdleSinceAgentEnd) return skip("turn-started");
+		if (isContextRetired(ctx)) return;
+		if (!ctx.isIdle()) return skip("not-idle");
+		if (lanePolicy.disablesSenpiCompaction(ctx)) return skip("lane");
+		if (breaker.isTripped(state, Date.now())) return skip("breaker");
+		if (cap.shouldRejectByCap(state).cancel) return skip("cap");
+		const usage = ctx.getContextUsage();
+		const contextWindow = usage?.contextWindow ?? ctx.model?.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+		if (
+			!usage ||
+			!policy.shouldTriggerCompaction(
+				usage,
+				contextWindow,
+				ctx.getCompactionSettings(),
+				state.lastYield ?? undefined,
+			)
+		) {
+			return skip("below-threshold");
+		}
+		const result = await applyGeneratedCompaction(ctx, job.snapshot, () => speculativeGeneration, compaction);
+		if (!result.applied) return skip(`refused-${result.reason}`);
+		// The job is consumed: clearing it here is also what stands the idle
+		// retry watcher down for this generation.
+		if (speculativeJob === job) speculativeJob = undefined;
+		cancelIdleWarmupRetry();
+		getLogger(ctx).debug("idle_applied", { generation: job.generation, origin: "speculative" });
 	}
 
 	function isSameModelIdentity(
@@ -310,15 +332,18 @@ export default function compactionExtension(
 	}
 
 	/**
-	 * Detach the warm job for the core route before any `await`, so exactly one
-	 * claimant can own it. The controller is deliberately NOT aborted: the whole
-	 * point is to keep the already-paid summarization alive and hand its result to
-	 * core, and clearing the reference is what stands the idle-retry watcher down.
+	 * Detach the warm job for the core route with no `await` between the checks and
+	 * the claim, so exactly one claimant can own it: the branch is read first. The
+	 * controller is deliberately NOT aborted: the whole point is to keep the
+	 * already-paid summarization alive and hand its result to core, and clearing the
+	 * reference is what stands the idle-retry watcher down.
 	 */
-	function claimWarmSummaryForCoreRoute(
+	async function claimWarmSummaryForCoreRoute(
 		event: SessionBeforeCompactEvent,
 		ctx: ExtensionContext,
-	): typeof speculativeJob {
+	): Promise<typeof speculativeJob> {
+		if (!speculativeJob) return undefined;
+		const branchEntries = event.branchEntries ?? (await ctx.sessionManager.getBranch());
 		const job = speculativeJob;
 		if (!job) return undefined;
 		if (event.customInstructions !== undefined) return undefined;
@@ -329,7 +354,7 @@ export default function compactionExtension(
 			job.snapshot.preparation.firstKeptEntryId,
 			job.snapshot.branchEntries ?? [],
 		);
-		if (!anchor || !isWarmSummaryAnchorValid(anchor, event.branchEntries ?? ctx.sessionManager.getBranch())) {
+		if (!anchor || !isWarmSummaryAnchorValid(anchor, branchEntries)) {
 			return undefined;
 		}
 		speculativeJob = undefined;
@@ -344,18 +369,90 @@ export default function compactionExtension(
 		speculativeJob = undefined;
 	}
 
-	function startSpeculativeCompaction(ctx: ExtensionContext, customInstructions: string): void {
+	async function startSpeculativeCompaction(ctx: ExtensionContext, customInstructions: string): Promise<void> {
 		if (speculativeJob) return;
-		if (isAutomaticCompactionBlocked(ctx.sessionManager.getBranch(), ctx.model, ctx.getCompactionSettings())) return;
+		if (isAutomaticCompactionBlocked(await ctx.sessionManager.getBranch(), ctx.model, ctx.getCompactionSettings())) {
+			return;
+		}
 		const generation = ++speculativeGeneration;
-		const snapshot = createSpeculativeCompactionSnapshot(ctx, {
+		const snapshot = await createSpeculativeCompactionSnapshot(ctx, {
 			generation,
 			customInstructions,
 			origin: "speculative",
 			tools: getSummarizationTools(),
 		});
-		if (!snapshot) return;
+		// Another start or an invalidation may have landed while the branch was read.
+		if (!snapshot || speculativeJob || generation !== speculativeGeneration) return;
 		getLogger(ctx).debug("speculative_started", { generation, origin: "speculative" });
+		launchSpeculativeJob(ctx, snapshot);
+	}
+
+	/** The fit of a finished warm summary on the current branch, or undefined when it can no longer be applied at all. */
+	async function assessFinishedCandidate(
+		ctx: ExtensionContext,
+		job: SpeculativeJob,
+	): Promise<WarmCandidateFit | undefined> {
+		if (!job.result || !ctx.model || !isSameModelIdentity(job.snapshot.model, ctx.model)) return undefined;
+		const branchEntries = await ctx.sessionManager.getBranch();
+		const anchor = createWarmAnchorSnapshot(job.result.firstKeptEntryId, job.snapshot.branchEntries ?? []);
+		if (!anchor || !isWarmSummaryAnchorValid(anchor, branchEntries)) return undefined;
+		return assessWarmCandidateFit({
+			branchEntries,
+			compaction: job.result,
+			model: ctx.model,
+			contextWindow: ctx.getContextUsage()?.contextWindow ?? ctx.model.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
+			settings: ctx.getCompactionSettings(),
+			lastYield: state.lastYield ?? undefined,
+		});
+	}
+
+	/** False only when the summarized prefix of the job's snapshot was rewritten on the current branch. */
+	async function hasValidWarmAnchor(ctx: ExtensionContext, job: SpeculativeJob): Promise<boolean> {
+		const anchor = createWarmAnchorSnapshot(
+			job.snapshot.preparation.firstKeptEntryId,
+			job.snapshot.branchEntries ?? [],
+		);
+		return !anchor || isWarmSummaryAnchorValid(anchor, await ctx.sessionManager.getBranch());
+	}
+
+	/** A job whose summarized prefix was rewritten can only come back stale: abort it and start over. */
+	async function replaceRewrittenWarmJob(ctx: ExtensionContext): Promise<boolean> {
+		const job = speculativeJob;
+		// A job replaced while its anchor was read is no longer this check's to abort.
+		if (!job || (await hasValidWarmAnchor(ctx, job)) || speculativeJob !== job) return false;
+		getLogger(ctx).debug("speculative_regenerated", { generation: job.generation, reason: "anchor-invalid" });
+		invalidateSpeculativeCompaction(ctx);
+		warmRegenerations = 0;
+		return true;
+	}
+
+	/**
+	 * Regenerate a finished warm summary that no longer fits (senpi#5481): at most once per
+	 * lineage, and only when the fresh cut point moved past the summary's own anchor, so a
+	 * session that keeps outgrowing the budget pays for one more summary, not one per turn.
+	 */
+	async function regenerateWarmCandidate(
+		ctx: ExtensionContext,
+		base: SpeculativeJob,
+		customInstructions: string,
+	): Promise<void> {
+		if (warmRegenerations >= MAX_WARM_REGENERATIONS) {
+			getLogger(ctx).debug("speculative_reused", { generation: base.generation, reason: "regeneration-cap" });
+			return;
+		}
+		const fresh = await createSpeculativeCompactionSnapshot(ctx, { generation: speculativeGeneration + 1 });
+		if (!fresh || fresh.preparation.firstKeptEntryId === base.result?.firstKeptEntryId) {
+			getLogger(ctx).debug("speculative_reused", { generation: base.generation, reason: "cut-unchanged" });
+			return;
+		}
+		warmRegenerations++;
+		getLogger(ctx).debug("speculative_regenerated", { generation: base.generation, reason: "tail-over-budget" });
+		invalidateSpeculativeCompaction(ctx);
+		await startSpeculativeCompaction(ctx, customInstructions);
+	}
+
+	function launchSpeculativeJob(ctx: ExtensionContext, snapshot: SpeculativeCompactionSnapshot): void {
+		const generation = snapshot.generation;
 		const controller = new AbortController();
 		const settled = generateCompaction(ctx, snapshot, controller.signal).then(
 			(result) => ({ result, error: undefined }),
@@ -371,11 +468,12 @@ export default function compactionExtension(
 		void settled.then(() => remoteCompactionDependencies.onSpeculativeJobSettled?.());
 	}
 
-	function capturePendingMetadata(requestId: string, ctx: ExtensionContext): void {
-		pendingMetadata.set(requestId, {
-			checkpoint: checkpointState.captureAgentCheckpoint(pi, ctx),
-			todoSnapshot: todoBridge.createTodoSnapshot(ctx),
-		});
+	async function capturePendingMetadata(requestId: string, ctx: ExtensionContext): Promise<void> {
+		const [checkpoint, todoSnapshot] = await Promise.all([
+			checkpointState.captureAgentCheckpoint(pi, ctx),
+			todoBridge.createTodoSnapshot(ctx),
+		]);
+		pendingMetadata.set(requestId, { checkpoint, todoSnapshot });
 		while (pendingMetadata.size > MAX_PENDING_METADATA) {
 			const oldestRequestId = pendingMetadata.keys().next().value;
 			if (oldestRequestId === undefined) break;
@@ -486,11 +584,14 @@ export default function compactionExtension(
 		return { compaction };
 	}
 
+	/** `branch`, when the caller already read it, lets admission and feedback begin before this call first yields. */
 	async function applyBlockingCompaction(
 		ctx: ExtensionContext,
 		customInstructions: string,
+		branch?: readonly SessionEntry[],
 	): Promise<SpeculativeCompactionResult> {
-		if (isAutomaticCompactionBlocked(ctx.sessionManager.getBranch(), ctx.model, ctx.getCompactionSettings())) {
+		const branchEntries = branch ?? (await ctx.sessionManager.getBranch());
+		if (isAutomaticCompactionBlocked(branchEntries, ctx.model, ctx.getCompactionSettings())) {
 			return { applied: false, reason: "rejected" };
 		}
 		const provider = ctx.model?.provider;
@@ -511,7 +612,7 @@ export default function compactionExtension(
 			let remoteFallbackReason: string | undefined;
 			if (isOpenAiRemoteCompactionModel(ctx.model) && (ctx.getCompactionModel?.() ?? ctx.model) === ctx.model) {
 				const remoteGeneration = speculativeGeneration + 1;
-				const remoteSnapshot = createSpeculativeCompactionSnapshot(ctx, {
+				const remoteSnapshot = await createSpeculativeCompactionSnapshot(ctx, {
 					generation: remoteGeneration,
 					customInstructions,
 					origin: "blocking",
@@ -521,7 +622,7 @@ export default function compactionExtension(
 					const remoteSignal = feedbackSignal ?? new AbortController().signal;
 					const remoteCompaction = await runOpenAiRemoteCompaction(
 						ctx,
-						createBlockingRemoteCompactionEvent(ctx, remoteSnapshot, customInstructions, remoteSignal),
+						await createBlockingRemoteCompactionEvent(ctx, remoteSnapshot, customInstructions, remoteSignal),
 						(data) => {
 							if (data?.action === "remote_fallback" && typeof data.reason === "string") {
 								remoteFallbackReason = data.reason;
@@ -555,6 +656,7 @@ export default function compactionExtension(
 				}
 			}
 
+			await replaceRewrittenWarmJob(ctx);
 			const pendingJob = speculativeJob;
 			if (pendingJob) {
 				const unlinkAbort = linkAbortSignal(feedbackSignal, pendingJob.controller);
@@ -592,7 +694,9 @@ export default function compactionExtension(
 							reason: "extension",
 							signal: feedbackSignal,
 							aborted: feedbackSignal?.aborted,
-							errorMessage: `Compaction failed: ${stripTurnRetrySuppressionPrefix(inheritedFailure.message)}`,
+							errorMessage: formatCompactionFailure("compaction", inheritedFailure.message, {
+								model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+							}),
 						});
 						state = breaker.recordFailure(state, Date.now(), { route: "extension" });
 						return { applied: false, reason: "failed" };
@@ -623,7 +727,7 @@ export default function compactionExtension(
 			}
 
 			const generation = ++speculativeGeneration;
-			const snapshot = createSpeculativeCompactionSnapshot(ctx, {
+			const snapshot = await createSpeculativeCompactionSnapshot(ctx, {
 				generation,
 				customInstructions,
 				origin: "core-route",
@@ -683,7 +787,9 @@ export default function compactionExtension(
 				reason: "extension",
 				signal: feedbackSignal,
 				aborted: feedbackSignal?.aborted,
-				errorMessage: `Compaction failed: ${stripTurnRetrySuppressionPrefix(message)}`,
+				errorMessage: formatCompactionFailure("compaction", message, {
+					model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+				}),
 			});
 			const transient = isTransientSummarizationFailure(error, message);
 			if (transient) {
@@ -699,7 +805,7 @@ export default function compactionExtension(
 		// down before touching warm-job ownership: core's own post-emit abort
 		// checks turn it into a clean cancellation (issue #886).
 		if (event.signal.aborted) return undefined;
-		const claimedWarmJob = claimWarmSummaryForCoreRoute(event, ctx);
+		const claimedWarmJob = await claimWarmSummaryForCoreRoute(event, ctx);
 		// The claim detaches the job without aborting it, so ownership must survive every
 		// exit from this handler - including a throw - or the request it already paid for
 		// keeps streaming for a result nobody will read.
@@ -707,7 +813,7 @@ export default function compactionExtension(
 		invalidateSpeculativeCompaction(ctx);
 		const claimedGeneration = speculativeGeneration;
 		try {
-			if (!lanePolicy.ownsCompaction(ctx, event.reason)) {
+			if (!(await lanePolicy.ownsCompaction(ctx, event.reason))) {
 				return {
 					cancel: true,
 					rejectionCause: "external-owner",
@@ -733,7 +839,7 @@ export default function compactionExtension(
 				};
 			}
 
-			capturePendingMetadata(event.requestId, ctx);
+			await capturePendingMetadata(event.requestId, ctx);
 
 			const model = ctx.model;
 			if (!model) {
@@ -808,6 +914,7 @@ export default function compactionExtension(
 				origin: "core-route" as const,
 				customInstructions: event.customInstructions,
 				systemPrompt: ctx.getSystemPrompt(),
+				systemPromptStablePrefix: ctx.getSystemPromptStablePrefix?.(),
 				tools: getSummarizationTools(),
 			};
 			let compaction: CompactionResult | undefined;
@@ -843,7 +950,13 @@ export default function compactionExtension(
 				if (error instanceof SummaryGenerationError) {
 					return { cancel: true, reason: stripTurnRetrySuppressionPrefix(error.message) };
 				}
-				return { cancel: true, reason: `compaction generator failed: ${stripTurnRetrySuppressionPrefix(message)}` };
+				return {
+					cancel: true,
+					// The bounded retries are spent, but the same request can succeed on the next
+					// send: the cause tells the session not to latch admission on it (senpi#6760).
+					...(isRetryableSummaryAttempt(error) ? { rejectionCause: "transient-failure" as const } : {}),
+					reason: `compaction generator failed: ${stripTurnRetrySuppressionPrefix(message)}`,
+				};
 			}
 			if (!compaction) {
 				pendingMetadata.delete(event.requestId);
@@ -877,17 +990,17 @@ export default function compactionExtension(
 	pi.on("session_compact", async (event: SessionCompactEvent, ctx) => {
 		const compactEvent = event;
 		invalidateSpeculativeCompaction(ctx);
+		warmRegenerations = 0;
 		if (compactEvent.accepted) {
 			contextReduction.reset();
 			persistAcceptedMetadata(compactEvent.requestId);
-			const branchEntries = ctx.sessionManager.getBranch();
+			const branchEntries = await ctx.sessionManager.getBranch();
 			const firstKeptIndex = branchEntries.findIndex(
 				(entry) => entry.id === compactEvent.compactionEntry.firstKeptEntryId,
 			);
 			const keptEntries = firstKeptIndex === -1 ? [] : branchEntries.slice(firstKeptIndex);
 			state = cap.incrementAccepted(state);
 			state = breaker.recordSuccess(state);
-			reminderState = createInitialReminderState();
 			const details = compactEvent.compactionEntry.details as
 				| { structuralYield?: { savedTokens: number; savingsRatio: number } }
 				| undefined;
@@ -913,7 +1026,7 @@ export default function compactionExtension(
 				}
 			}
 			resetOnSessionCompact(degradationState);
-			todoBridge.restoreTodosIfMissing(pi, ctx);
+			await todoBridge.restoreTodosIfMissing(pi, ctx);
 			const usage = ctx.getContextUsage();
 			const settings = ctx.getCompactionSettings();
 			if (settings.restorationEnabled ?? true) {
@@ -937,7 +1050,7 @@ export default function compactionExtension(
 			return;
 		}
 		if (compactEvent.rejectionCause === "external-owner") return;
-		if (lanePolicy.ownsCompaction(ctx, compactEvent.reason)) {
+		if (await lanePolicy.ownsCompaction(ctx, compactEvent.reason)) {
 			state = breaker.recordFailure(state, Date.now(), { route: compactEvent.reason });
 		}
 	});
@@ -946,13 +1059,13 @@ export default function compactionExtension(
 		event,
 		ctx,
 	) => {
-		// A preview composes a prompt no turn follows: no compaction, reminder, or restoration.
+		// A preview composes a prompt no turn follows: no compaction or restoration.
 		if (event.preview === true) return undefined;
 		sessionIdleSinceAgentEnd = false;
 		cancelIdleWarmupRetry();
 		const message = checkpointState.attachRestorationDirective(
 			restorationDirectiveState,
-			recentCheckpoint(ctx),
+			await recentCheckpoint(ctx),
 			restoration.consumePendingPayload(restorationState),
 		);
 
@@ -965,6 +1078,7 @@ export default function compactionExtension(
 		// the circuit breaker never blocks that valve for senpi-owned lanes.
 		const laneOwnsCompaction = lanePolicy.disablesSenpiCompaction(ctx);
 		const breakerCoolingDown = breaker.isTripped(state, Date.now()) || laneOwnsCompaction;
+		if (!laneOwnsCompaction) await replaceRewrittenWarmJob(ctx);
 		const { reserveTokens, thresholdTokens, leadTokens } = resolveCompactionGeometry({
 			contextWindow,
 			settings,
@@ -1024,29 +1138,13 @@ export default function compactionExtension(
 			// The speculative start below logs "speculative_started" itself; logging
 			// "emergency_prune" here mislabeled proactive speculation as pruning and
 			// corrupted the counter the incident analysis relies on.
-			startSpeculativeCompaction(ctx, PROACTIVE_COMPACTION_INSTRUCTIONS);
+			await startSpeculativeCompaction(ctx, PROACTIVE_COMPACTION_INSTRUCTIONS);
 		}
 
-		const persistedReminder = getPersistedReminderEpoch(ctx.sessionManager.getBranch());
-		const reminder = computeTokenBudgetReminder({
-			contextTokens: usageWithPendingPrompt?.tokens ?? 0,
-			contextWindow,
-			thresholdTokens,
-			leadTokens,
-			compactionEpoch: speculativeGeneration,
-			state: persistedReminder.delivered ? { lastFiredEpoch: speculativeGeneration } : reminderState,
-		});
-		reminderState = reminder.nextState;
-		const deliveredMessage = resolveBeforeAgentStartMessage({
-			message,
-			reminder: reminder.message,
-			reminderEnabled: settings.reminderEnabled,
-			reminderEpoch: persistedReminder.epoch,
-		});
-		if (!deliveredMessage) return undefined;
-		return { message: deliveredMessage };
+		if (!message) return undefined;
+		return { message };
 	};
-	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true });
+	pi.on("before_agent_start", onBeforeAgentStart, { previewSafe: true, policySafe: true });
 
 	const contextReduction = registerContextReductionLifecycle(pi, {
 		emergencyPruneLatch,
@@ -1066,7 +1164,7 @@ export default function compactionExtension(
 	pi.on("before_provider_request", async (event, ctx) => {
 		const model = event.model ?? ctx.model;
 		if (!isOpenAiRemoteCompactionModel(model)) return undefined;
-		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
+		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model, { sessionId: ctx.sessionManager.getSessionId() });
 		if (!auth.ok) return undefined;
 		const effectiveModel =
 			auth.upstreamModelId || auth.baseUrl
@@ -1085,7 +1183,7 @@ export default function compactionExtension(
 		const origin = openAiRemoteCompactionOrigin(effectiveModel, headers);
 		return rewriteOpenAiPayloadWithRemoteCompaction(
 			event.payload,
-			{ model: effectiveModel, branchEntries: ctx.sessionManager.getBranch(), origin },
+			{ model: effectiveModel, branchEntries: await ctx.sessionManager.getBranch(), origin },
 			(data) => pi.events.emit(SENPI_COMPACTION_EVENT, data),
 		);
 	});
@@ -1096,7 +1194,9 @@ export default function compactionExtension(
 			handleTurnEnd(degradationState);
 			if (degradationState.recoveryTriggeredThisCycle) return;
 			if (state.lastYield && state.lastYield.savedTokens <= 0) {
-				void applyBlockingCompaction(ctx, RECOVERY_INSTRUCTIONS).catch(() => {});
+				// The recovery runs on after turn_end; reading its branch here starts its admission within this turn_end.
+				const branch = await ctx.sessionManager.getBranch();
+				void applyBlockingCompaction(ctx, RECOVERY_INSTRUCTIONS, branch).catch(() => {});
 			}
 		} finally {
 			state = resetTurnCounter(state, "");
@@ -1124,7 +1224,14 @@ export default function compactionExtension(
 			getLogger(ctx).debug("idle_trigger", { contextWindow, tokens: usage?.tokens ?? 0 });
 			idleWarmupAttempt = 0;
 			sessionIdleSinceAgentEnd = true;
-			startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS);
+			await replaceRewrittenWarmJob(ctx);
+			const finished = speculativeJob?.completed && speculativeJob.result ? speculativeJob : undefined;
+			const fit = finished ? await assessFinishedCandidate(ctx, finished) : undefined;
+			if (finished && fit && !fit.fits) {
+				await regenerateWarmCandidate(ctx, finished, idle.IDLE_COMPACTION_INSTRUCTIONS);
+			} else {
+				await startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS);
+			}
 			armIdleWarmupRetry(ctx);
 			armIdleApply(ctx);
 		} else {
@@ -1135,6 +1242,8 @@ export default function compactionExtension(
 			// if remote compaction later falls back, blocking local generation remains
 			// unchanged.
 			if (isOpenAiRemoteCompactionModel(ctx.model)) return;
+			const job = speculativeJob;
+			const fit = job?.completed ? await assessFinishedCandidate(ctx, job) : undefined;
 			const warmAction = resolveIdleWarmAction(
 				{
 					willRetry: event.willRetry ?? false,
@@ -1146,16 +1255,47 @@ export default function compactionExtension(
 					lastYield: state.lastYield ?? undefined,
 					mode: ctx.mode,
 				},
-				speculativeJob,
+				job && {
+					armedAtTokens: job.armedAtTokens,
+					completed: job.completed,
+					completedAt: job.completedAt,
+					hasResult: job.result !== undefined,
+					anchorValid: await hasValidWarmAnchor(ctx, job),
+				},
+				fit,
+				Date.now(),
 			);
-			if (warmAction === "replace") invalidateSpeculativeCompaction(ctx);
-			if (warmAction !== "none") {
-				idleWarmupAttempt = 0;
-				sessionIdleSinceAgentEnd = true;
-				startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS);
-				armIdleWarmupRetry(ctx);
-				armIdleApply(ctx);
+			if (warmAction === "none") return;
+			if (warmAction === "reuse") {
+				if (job && fit && reusedLoggedGeneration !== job.generation) {
+					reusedLoggedGeneration = job.generation;
+					getLogger(ctx).debug("speculative_reused", {
+						generation: job.generation,
+						tokens: fit.projectedTokens,
+						threshold: fit.budgetTokens,
+					});
+				}
+				return;
 			}
+			idleWarmupAttempt = 0;
+			sessionIdleSinceAgentEnd = true;
+			if (warmAction === "regenerate" && job) {
+				await regenerateWarmCandidate(ctx, job, idle.IDLE_COMPACTION_INSTRUCTIONS);
+			} else {
+				if (warmAction === "replace") {
+					if (job && !(await hasValidWarmAnchor(ctx, job))) {
+						getLogger(ctx).debug("speculative_regenerated", {
+							generation: job.generation,
+							reason: "anchor-invalid",
+						});
+					}
+					invalidateSpeculativeCompaction(ctx);
+					warmRegenerations = 0;
+				}
+				await startSpeculativeCompaction(ctx, idle.IDLE_COMPACTION_INSTRUCTIONS);
+			}
+			armIdleWarmupRetry(ctx);
+			armIdleApply(ctx);
 		}
 	});
 

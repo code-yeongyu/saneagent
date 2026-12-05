@@ -24,6 +24,79 @@ const rpcError = (code: number, message: string, data: unknown = {}) => ({
 });
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+// senpi#4402: -32022 selects an implemented era, not merely an implemented modern version.
+describe("unsupported protocol version negotiation", () => {
+	it.each(["HTTP", "stdio"] as const)("%s falls back when only legacy versions are mutual", async (transport) => {
+		const error = rpcError(-32022, "UnsupportedProtocolVersionError", {
+			supported: ["2025-06-18", "2025-03-26"],
+		});
+		const send = vi.fn(async (request: ProbeRequest) => ({ ...error, id: request.id }));
+		const fetch = vi.fn(async () => reply(error, 400));
+		const outcome =
+			transport === "HTTP"
+				? await probeHttpEra(new URL("https://fixture.test"), fetch, options)
+				: await probeStdioEra(send, options);
+		expect(outcome).toEqual({ kind: "legacy-fallback" });
+		expect(transport === "HTTP" ? fetch : send).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["HTTP", "stdio"] as const)(
+		"%s names unsupported server versions in an actionable error",
+		async (transport) => {
+			const supported = ["2099-01-01", "1900-01-01"];
+			const error = rpcError(-32022, "UnsupportedProtocolVersionError", { supported });
+			const outcome =
+				transport === "HTTP"
+					? await probeHttpEra(new URL("https://fixture.test"), async () => reply(error, 400), options)
+					: await probeStdioEra(async (request) => ({ ...error, id: request.id }), options);
+			expect(outcome).toMatchObject({ kind: "indeterminate", reason: "no-mutual-version", era: "modern" });
+			if (outcome.kind !== "indeterminate") throw new Error("Expected an actionable negotiation error");
+			for (const version of supported) expect(outcome.action).toContain(version);
+			expect(outcome.action).toMatch(/update/i);
+		},
+	);
+
+	it.each(["HTTP", "stdio"] as const)("%s still retries modern when both eras are mutual", async (transport) => {
+		const error = rpcError(-32022, "UnsupportedProtocolVersionError", {
+			supported: ["2025-06-18", "2026-06-01"],
+		});
+		const fetch = vi.fn(async () => reply(discovery)).mockResolvedValueOnce(reply(error, 400));
+		const send = vi
+			.fn(async (request: ProbeRequest): Promise<unknown> => ({ ...discovery, id: request.id }))
+			.mockImplementationOnce(async (request) => ({ ...error, id: request.id }));
+		const outcome =
+			transport === "HTTP"
+				? await probeHttpEra(new URL("https://fixture.test"), fetch, options)
+				: await probeStdioEra(send, options);
+		expect(outcome).toMatchObject({ kind: "modern-version-retry", version: "2026-06-01" });
+		expect(transport === "HTTP" ? fetch : send).toHaveBeenCalledTimes(2);
+	});
+});
+
+// MCP conformance D-24: serverInfo in a discover result is a SHOULD; a modern server that omits it is still modern.
+describe("discovery without server identity", () => {
+	const { _meta: _identity, ...anonymous } = discovery.result;
+	const reply200 = { ...discovery, result: anonymous };
+	it("HTTP selects the modern era", async () => {
+		const outcome = await probeHttpEra(new URL("https://fixture.test/mcp"), async () => reply(reply200), options);
+		expect(outcome).toMatchObject({ kind: "modern-OK", discovery: anonymous });
+	});
+	it("stdio selects the modern era", async () => {
+		const outcome = await probeStdioEra(async (request) => ({ ...reply200, id: request.id }), options);
+		expect(outcome).toMatchObject({ kind: "modern-OK", discovery: anonymous });
+	});
+	it("still rejects a serverInfo that is present but malformed", async () => {
+		const malformed = {
+			...discovery,
+			result: { ...anonymous, _meta: { "io.modelcontextprotocol/serverInfo": { name: 1 } } },
+		};
+		const http = await probeHttpEra(new URL("https://fixture.test/mcp"), async () => reply(malformed), options);
+		expect(http).toMatchObject({ kind: "indeterminate", reason: "invalid-discovery" });
+		const stdio = await probeStdioEra(async (request) => ({ ...malformed, id: request.id }), options);
+		expect(stdio.kind).not.toBe("modern-OK");
+	});
+});
+
 describe("HTTP era detection", () => {
 	it("detects modern discovery and sends matching per-request metadata and headers", async () => {
 		const fetch = vi.fn(async (_url: URL, _init: RequestInit) => reply(discovery));

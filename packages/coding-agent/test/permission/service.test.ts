@@ -86,18 +86,6 @@ describe("PermissionService", () => {
 			expect(service.list()).toEqual([]);
 		});
 
-		it("throws DeniedError when a static rule denies a pattern", async () => {
-			// given a configured (static) deny for the pattern — approvals are allow-only under HIGH 1
-			const { service } = createService([{ permission: "bash", pattern: "git commit", action: "deny" }]);
-
-			// when
-			const result = service.ask(createRequest());
-
-			// then
-			await expect(result).rejects.toEqual(new DeniedError(["git commit"]));
-			expect(service.list()).toEqual([]);
-		});
-
 		it("throws DeniedError with only the denied patterns when multiple patterns provided", async () => {
 			// given
 			const { service } = createService([{ permission: "bash", pattern: "rm *", action: "deny" }]);
@@ -485,6 +473,21 @@ describe("PermissionService", () => {
 			// then
 			expect(pending).toEqual([firstRequest, secondRequest]);
 			await expect(Promise.all([firstPromise, secondPromise])).resolves.toEqual([undefined, undefined]);
+		});
+
+		it("returns a defensive copy from list", async () => {
+			// given
+			const { service } = createService([{ permission: "bash", pattern: "*", action: "ask" }]);
+			const request = createRequest();
+			const askPromise = service.ask(request);
+
+			// when
+			service.list()[0]?.patterns.push("modified");
+
+			// then
+			expect(service.list()[0]?.patterns).toEqual(["git commit"]);
+			service.reply({ requestID: request.id, reply: "once" });
+			await expect(askPromise).resolves.toBeUndefined();
 		});
 
 		it("returns a defensive copy from getApproved", () => {

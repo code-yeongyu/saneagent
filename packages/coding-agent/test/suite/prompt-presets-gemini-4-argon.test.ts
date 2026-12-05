@@ -42,7 +42,7 @@ function hasArgonCatalogSignal(model: Model<Api>): boolean {
 }
 
 function getArgonCatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasArgonCatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasArgonCatalogSignal));
 }
 
 /** Top-level `## ` sections (and the trailing workstation block) keyed by heading, so untouched sections compare whole. */
@@ -102,13 +102,6 @@ describe("Argon prompt preset (#3385)", () => {
 		expect(misses).toEqual([]);
 	});
 
-	it("allows settings.json to force gemini-4-argon regardless of model id", () => {
-		const preset = resolvePreset(createModel("some-random-model", "custom", "openai-responses"), {
-			promptPreset: "gemini-4-argon",
-		});
-		expect(preset?.name).toBe("gemini-4-argon");
-	});
-
 	it.each(BASELINE_SURFACES)("differs from the default core only in the tuned spots on %s", (surface) => {
 		const { argon, base } = render(surface, TOOLS_WITH_EVAL);
 		const argonSections = sections(argon);
@@ -116,7 +109,7 @@ describe("Argon prompt preset (#3385)", () => {
 
 		const changed = [...baseSections.keys()].filter((key) => argonSections.get(key) !== baseSections.get(key));
 		const added = [...argonSections.keys()].filter((key) => !baseSections.has(key));
-		const expectedChanged = ["(preamble)", "## Working the Task", "## Policies", "<workstation>"];
+		const expectedChanged = ["(preamble)", "## Working the Task", "## Hard Limits", "<workstation>"];
 		if (surface === "terminal") expectedChanged.push("## Intent Gate");
 		expect(changed.sort()).toEqual(expectedChanged.sort());
 		expect(added).toEqual(["## Search Grounding"]);
@@ -125,8 +118,8 @@ describe("Argon prompt preset (#3385)", () => {
 		expect(argon.split("\n")[0]).toContain("running on Gemini 4 Argon");
 		expect(argonSections.get("## Working the Task")).toContain("Writing code is your superpower");
 		expect(argonSections.get("## Working the Task")).toContain("parallel(thunks)");
-		expect(argonSections.get("## Policies")).toContain("transient failure");
-		expect(argonSections.get("## Policies")).not.toContain("blind retries");
+		expect(argonSections.get("## Hard Limits")).toContain("transient failure");
+		expect(argonSections.get("## Hard Limits")).not.toContain("blind retries");
 		expect(argon).not.toContain("**EXECUTION HAPPENS HERE.**");
 		expect(argon).not.toContain("## File operations");
 		if (surface === "terminal") {

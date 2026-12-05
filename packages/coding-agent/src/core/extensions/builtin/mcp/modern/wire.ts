@@ -1,7 +1,7 @@
 import { encodeMcpHeaderValue } from "./parameter-headers.ts";
 
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
-export const MODERN_ERROR_CODES = {
+const MODERN_ERROR_CODES = {
 	HeaderMismatch: -32020,
 	MissingRequiredClientCapabilityError: -32021,
 	UnsupportedProtocolVersionError: -32022,
@@ -9,6 +9,7 @@ export const MODERN_ERROR_CODES = {
 
 export type ModernClientInfo = {
 	readonly name: string;
+	readonly title?: string;
 	readonly version: string;
 };
 
@@ -56,6 +57,8 @@ export function modernizeRequest(
 	clientCapabilities: Readonly<Record<string, unknown>>,
 	version: string,
 	params?: Readonly<Record<string, unknown>> & { readonly _meta?: Readonly<Record<string, unknown>> },
+	/** Requested server log level; set only for requests to a server that declares `logging`. */
+	logLevel?: string,
 ): ModernRequest {
 	const built = buildModernRequest(id, method, clientInfo, clientCapabilities, params);
 	const capabilities = params?._meta?.["io.modelcontextprotocol/clientCapabilities"];
@@ -67,6 +70,7 @@ export function modernizeRequest(
 				...built.params._meta,
 				"io.modelcontextprotocol/clientCapabilities": isRecord(capabilities) ? capabilities : clientCapabilities,
 				"io.modelcontextprotocol/protocolVersion": version,
+				...(logLevel === undefined ? {} : { "io.modelcontextprotocol/logLevel": logLevel }),
 			},
 		},
 	};
@@ -83,7 +87,9 @@ export function deriveModernHeaders(request: ModernRequest): Record<string, stri
 			? request.params.uri
 			: request.method === "tools/call" || request.method === "prompts/get"
 				? request.params.name
-				: undefined;
+				: ["tasks/get", "tasks/update", "tasks/cancel"].includes(request.method)
+					? request.params.taskId
+					: undefined;
 	if (typeof name === "string") {
 		headers["Mcp-Name"] = encodeMcpHeaderValue(name);
 	}
@@ -92,7 +98,7 @@ export function deriveModernHeaders(request: ModernRequest): Record<string, stri
 
 export type ModernResult = Readonly<Record<string, unknown>> & { readonly resultType: string };
 
-export class ModernWireError extends Error {
+class ModernWireError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "ModernWireError";
@@ -152,15 +158,6 @@ export function classifyModernError(body: unknown): ModernError | undefined {
 		default:
 			return undefined;
 	}
-}
-
-export function classifyHttpProbeError(status: number, body: unknown): "modern" | "legacy" | "indeterminate" {
-	if (status !== 400) return "indeterminate";
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
-}
-
-export function classifyStdioProbeError(body: unknown): "modern" | "legacy" {
-	return classifyModernError(body) === undefined ? "legacy" : "modern";
 }
 
 function parseBody(body: unknown): unknown {

@@ -1,3 +1,475 @@
+## 2026-11-19 - A session stop kills every shell and monitor and empties the restore record (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/stop-all.ts` (new): `stopAllTerminalWork` tree-kills every terminal session and every monitor (command, file and rpc watches), drops each monitor's restore state dir and reports the monitors and the still-running background shells (an already exited shell is not reported); a state dir that cannot be removed is reported as failed (the monitor is still killed and not restored) without skipping the rest.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: answers `session_stop`: waits for a restore in flight, stops all terminal work, then records the manifest closed (the record a graceful close leaves), so a reopen restores nothing.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/kill-bash.ts`: `kill_bash { all: true }` uses the same kill path; its reported count is unchanged, and a monitor state dir it could not remove is named under it.
+
+### Why
+
+Persistent monitors came back after a restart even though the user had asked to stop; only a graceful close removed their restore record.
+
+### Why an extension could not handle it
+
+The terminal builtin owns the sessions, the monitors and the restore manifest.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerRestoreDigestRenderer` in `extension.ts`; the `input.all` branch in `kill-bash.ts`.
+
+## 2026-11-29 - An actionable restore digest tells the model to report and wait (senpi#7690)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/restore-digest.ts`: `deliverRestoreDigest` sends an actionable digest (the one that starts a turn) with `UNATTENDED_RESTORE_REMINDER` (exported) appended. Nobody asked for the turn, so the model tells the user what was lost or is still running, then waits, with no side-effecting call in that turn. The UI notice keeps the status sentence; a digest that starts no turn is delivered as built.
+
+### Why
+
+- The digest wakes the agent with nobody present when a background job survived the restart or a watch was lost; its text gave no rule for that turn, so a lost task could be started again on every restart (senpi#7689).
+
+### Why an extension could not handle it
+
+- This is the terminal builtin's own delivery path.
+
+### Expected merge conflict zones
+
+- LOW: `deliverRestoreDigest` in `restore-digest.ts`.
+
+## 2026-11-29 - A busy monitor watch is paced, never paused, by repeated wakes (senpi#7682)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-wake-streak.ts` (new): the session-wide streak of line-only wakes. The first `monitorWakeBudget` wakes since the last tool call or user input go at the base rate; each later line-only wake waits twice the previous gap, up to the persistent-watch pace (`3600000 / monitorWakesPerHour`, 300 s by default). A quiet spell longer than twice the current gap ends the streak.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-notify.ts`: the wake-budget pause is gone (`pauseMonitors` dep removed). Line-only wakes wait for the streak's next slot, lines in between batch and spill as before, completion summaries are never held, and `noteActivity` (tool call, user input) restores the base rate and reschedules held lines. A runaway-guard pause summary still does not end the streak.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-notify-format.ts`: `WAKE_BUDGET_PAUSE_NOTICE` is replaced by `pacedWakeNotice(gap)`, which states the next gap and promises no completion; `monitor-wake-fit.ts` reserves its longest form.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: the `forceWake` delivery option, used only by the pause, is removed.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: no longer wires `pauseMonitors`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`, `packages/coding-agent/src/core/terminal-settings.ts`: describe pacing instead of the pause.
+
+### Why
+
+- A model that waits correctly (a text-only reply per wake) had its watch paused after five wakes, about 22 s into a busy stream, and the notice promised a completion wake that a never-ending stream never sends. The agent stopped hearing the stream for good.
+
+### Why an extension could not handle it
+
+- Monitor wake delivery is owned by the terminal builtin's notifier.
+
+### Expected merge conflict zones
+
+- LOW: `#flush` and `#scheduleNext` in `monitor-notify.ts`; the monitor paragraph of `prompt.ts`.
+
+## 2026-11-22 - Replay live terminal state on RPC subscription (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts` binds replay to the session lifecycle.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts` uses the live bundle to report monitor and wake-source snapshots.
+
+### Why
+- Late listeners missed the initial publication, and terminal wake-source changes stayed on the internal bus.
+
+### Why an extension could not handle it
+- The terminal builtin owns the monitor registry and background session state.
+
+### Expected merge conflict zones
+- Terminal state publication and bundle binding.
+
+## 2026-11-12 - The process boot instant comes from the kernel's boot record (senpi#3152)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/process-identity.ts`: `processBootAtMs()` reads the kernel's recorded boot instant (`btime` in `/proc/stat` on Linux, `kern.boottime` from `/usr/sbin/sysctl`, by absolute path, on macOS) instead of rounding `now - os.uptime()`; elsewhere it still computes from uptime. The read is asynchronous (`fs.promises.readFile`, and an async `execFile` of `sysctl` on macOS) so a session never blocks the shared host on it, and it is cached once per process as a promise: every later call awaits that promise and does no I/O. A read that found no value is dropped, so the next call retries it, and the uptime fallback is never memoized. Callers keep their 120 s `sameBoot` tolerance.
+- The kernel's recorded boot instant moves with a wall-clock step, so a cached value can go stale. `sameBootAsOwn` (used by the lease, reclaim-lock, orphan-reaper and schedule-runner checks) re-reads the record fresh, uncached, once before a 'different boot' verdict stands, and the fresh read replaces the cache; the probes take an optional `{ fresh: true }` for this (`OwnBootReader`, default `ownBootAtMs`). A live peer that recorded the moved instant is no longer called stale.
+- `processBootAtMs()` is now async, and so are `holdSessionFile`, `currentResidentWriter` and the `bootAtMs` probe of `WriterProbes` and the orphan reaper. `AgentSessionRuntime`'s constructor no longer takes the session hold: `createAgentSessionRuntime` and the multi-session switch take it with the new `holdRuntimeSession` and pass it in, releasing it if construction throws. `TerminalRuntimeSession` takes the boot instant from its async creator. Each writer fence resolves the boot instant before its check-then-write, so nothing yields between the check and the write it guards.
+
+### Why
+
+- `os.uptime()` counts whole seconds, so two reads that straddled an uptime tick computed boot instants a second apart (senpi#3152, senpi#4301). Caching one read instead would break agreement between processes after a wall-clock step; the kernel's record moves for every reader alike.
+
+### Why an extension could not handle it
+
+- The boot instant is read by the builtin terminal and schedule lease code itself.
+
+### Expected merge conflict zones
+
+- LOW: `processBootAtMs` in `process-identity.ts`.
+- MEDIUM: callers of `holdSessionFile`, `processBootAtMs`, `currentResidentWriter`, and `new AgentSessionRuntime(...)` / `new TerminalRuntimeSession(...)` (both take one more argument).
+
+## 2026-11-14 - An interrupt's stop names a session the manager no longer holds
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/session-bundle.ts`: `stopForInterrupt` fails with `the terminal manager has no session <id> to stop` when `manager.stop` found no registry entry, and keeps `<id> was still running after the stop (TERM, then KILL)` for a session the stop did not end, as the auto-reap reports them.
+
+### Why
+
+- Both cases were reported as still running after a TERM and a KILL that were never sent for the first one.
+
+### Why an extension could not handle it
+
+- This is the terminal builtin; the change is inside it.
+
+### Expected merge conflict zones
+
+- LOW: `stopForInterrupt` in `session-bundle.ts`.
+
+## 2026-11-19 - A graceful close leaves nothing to restore (oh-my-openagent#14313, senpi#7046)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/terminal-manifest.ts`: `recordClosed()` drops every monitor, background job and pending checkpoint, and the manifest file goes away with the last entry.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/restore-session.ts`, `extension.ts`: a `session_shutdown` with `closed: true` records `recordClosed()` instead of `recordShutdown()`.
+
+### Why
+
+- oh-my-openagent#14313 (and senpi#7033's shape): a restored monitor that fires on reopen opens a run the restore sweep then marks interrupted. A session closed on purpose has nothing to restore.
+
+### Why an extension could not handle it
+
+- This is the terminal builtin's own manifest.
+
+### Expected merge conflict zones
+
+- LOW: `stopPersistence` in `restore-session.ts`.
+
+## 2026-11-15 - Terminal notices from a hand (senpi#6763, PR #6767)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: `bindNotifiers` builds the completion and monitor notifiers at load as well as at every `session_start`, so a hand (which never gets `session_start` for builtins) has them. They send through `pi.sendMessage`; `createTerminalExtension({ sendMessage })` (S14) is removed.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: `TerminalNotifierDeps.loopRemote`; on a hand the session guards (mode, model) are the receiving loop's (agent-core's `deliverHandWake` applies them), so they are skipped here.
+
+### Why
+
+- A background command's exit notice and monitor events on a hand were dropped without a trace.
+
+### Why an extension could not handle it
+
+- The notifier guards live inside the terminal builtin.
+
+### Expected merge conflict zones
+
+- LOW: the `session_start` notifier block of `extension.ts`.
+
+## 2026-11-14 - The monitor prompt names the `<device>/<session>` target (senpi#6674)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: the rpc `target` line of the diet section and of the full section name `<device>/<session>` for a session on another device, with one example.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/monitor-schema.ts`: the `target` parameter description names the same form.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: `rpc-monitor-targets.ts` already parses `<device>/<session>`, but no prompt or schema text taught it, so an agent could not discover a cross-device watch (senpi#6674).
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: this builtin owns the terminal prompt and the monitor tool schema (`tools/monitor-schema.ts`).
+
+### Expected merge conflict zones
+
+- LOW: the rpc `target` line in `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts` and the `target` description in `packages/coding-agent/src/core/extensions/builtin/terminal/tools/monitor-schema.ts`.
+
+## 2026-11-14 - Background sessions belong to the turn that started them
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts`: every background session (`run_in_background` or auto-detached) is recorded with `ctx.registerRunBackgroundJob` as a `bash` job whose stop is the bundle's.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/session-bundle.ts`: `stopForInterrupt(id, turnId)` tree-kills the session through `manager.stop` and fails typed when it lives on the tool child or is still running after the stop; `trackRunJob` holds the release, dropped at the session's exit or the bundle's teardown; the exit of a session an interrupt stopped carries `stoppedByInterrupt`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/context.ts`: `TerminalExitView.stoppedByInterrupt?: { turnId }`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: such an exit's notice reads `was stopped when turn <id> was interrupted` and is sent `nextTurn` with no `triggerTurn`, so it reaches the next turn and starts none; the notifier's `sendMessage` dependency accepts `deliverAs: "nextTurn"`.
+
+### Why
+
+- Stopping the interrupted turn's background bash must not itself wake the session: its exit notice is what woke it before.
+
+### Why an extension could not handle it
+
+- This is the terminal builtin; the change is inside it.
+
+### Expected merge conflict zones
+
+- LOW: `onBackgroundStart` in `extension-state.ts`, `notifyBackgroundExit` and `teardown` in `session-bundle.ts`, `buildNotice`/`deliverCompletion` in `notify.ts`.
+
+## 2026-11-08 - A still-running background session reports its age; auto-reap is opt-in (senpi#6201)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/background-age.ts` (new): `BackgroundAgeSchedule` keeps one unref'd timer per session bundle, armed for the earliest due notice across every background session, and reports each session at 10 minutes and then every 30 minutes (10, 40, 70, ...). A late timer or a session registered after it started reports once for the milestones it missed, never a burst. `backgroundAgeEvent` builds the `TerminalBackgroundAgeEvent` payload.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/session-bundle.ts`: `notifyBackgroundStart` takes the command and the auto-reap age and adds the session to the schedule; exit, teardown and the schedule's `remove`/`dispose` clear it. A new sink `onBackgroundAge` receives `running` notices, on an exit whose view says it was reaped one `reaped` notice, and from `notifyBackgroundReapFailed` one `reap_failed` notice carrying the reason while the session stays on the schedule. While parked only the newest notice per session is kept, and it is dropped when the session exits.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts`: the `onBackgroundAge` sink emits `terminal_background_age` on `pi.events` and `pi.rpc`, shows a TUI notice, and hands a `running` or `reap_failed` notice to the notifier; `onBackgroundReapFailed` reaches the bundle; `onBackgroundStart` forwards the command and the auto-reap age; the tool context exposes `backgroundAutoReapMinutes`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: `describeBackgroundAge` writes the notice (session id, command or label, age, the `kill_bash` call); `TerminalNotifier.notifyAge` delivers it like a completion notice; a completion notice of a reaped session says it was stopped automatically after N minutes.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/background-auto-reap.ts` (new): `trackBackgroundSession` announces a background session and, only when `auto_reap_minutes` or the setting asks for it, arms one unref'd timer that stops the session through `manager.stop` (TERM, then KILL to the group, as `kill_bash` does) at that age and marks its exit view `autoReapedAfterMinutes` only once that stop resolved and the session really exited (the exit report waits for the stop); a stop that rejects, finds no session, or leaves it running is logged as `bash_auto_reap_failed`, reported once through `onBackgroundReapFailed`, and never retried. The timer is cleared on exit. `resolveAutoReapMinutes` gives the call's value precedence and treats 0 as off.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts`: new `auto_reap_minutes` parameter; both background starts (`run_in_background` and the auto-detach) go through `trackBackgroundSession`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/context.ts`: `backgroundAutoReapMinutes`, the `autoReapMinutes` argument of `onBackgroundStart`, `onBackgroundReapFailed`, and `TerminalExitView.autoReapedAfterMinutes`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/child-placement.ts`: the job args carry `backgroundAutoReapMinutes`; the child's start wake carries the command and the reap age, its exit wake the reap, and a `background_reap_failed` wake a failed reap, so the same notices work under `--tool-runtime child`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/settings.ts`: `terminal.backgroundAutoReapMinutes` resolves to a whole number of minutes >= 1, or undefined (off, the default).
+
+### Why
+
+- A background session that is still running keeps the agent in `waiting_background` for as long as it runs, and nothing told the agent, the user or an RPC driver (senpi#6201). Killing it on a timer would remove the capability of long sessions, so the default is a notice that names the session and the call that stops it; stopping at an age is opt-in.
+
+### Why an extension could not handle it
+
+- The terminal builtin owns the background sessions, their bundle and their stop path; this is fork-only code.
+
+### Expected merge conflict zones
+
+- LOW: `notifyBackgroundStart`/`notifyBackgroundExit`/`teardown` in `session-bundle.ts`, the sinks in `extension-state.ts`, the two background-start sites in `tools/bash.ts`.
+
+## 2026-11-07 - Monitor rpc targets on another device through an extension source (senpi#6151)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-remote-source.ts` (new): the `RpcRemoteSource` seam (`open(target, { events, exclude, resumeFrom? }, { record, resynced, cursor, lost, ended })` resolving to `{ initial, stop }`) and its registry (`registerRpcRemoteSource`, latest registration wins).
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-monitor-remote.ts` (new): `RpcRemoteFeed`, the remote half of a watch. Records go through the watch's own render path with the device in the socket's place; a lost device is said once; a resync reports each status change, gone session and settled turn once; `agent_settled` is reported once per `turnId`; an ended access settles the monitor.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-monitor-targets.ts`: `RpcTarget` gains `{ kind: "remote", device, session }`. `<device>/<session>` and `<device>/*` (one `/`, no leading `/`, no `.jsonl` suffix, no drive letter) parse as remote while a source is registered and are refused without one. Every other target parses as before.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-monitor-watch.ts`: a remote target starts an `RpcRemoteFeed` instead of endpoint observers; the checkpoint carries `remote: { cursor?, settled }`, `diffSince` adds the turns that settled while detached, and `stop` stops the source.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-monitor-render.ts`: `detachedLabel(key)`, the label `diffSince` already used, shared with the remote feed.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/rpc-monitor-source.ts`: passes the remote source, the restored checkpoint and an `ended` hook (settles with reason `exit`) to the watch; a remote open that rejects leaves no record behind.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/monitor-rpc.ts`: a remote open the source refuses answers the call as an error naming the reason.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/terminal-manifest-model.ts`, `terminal-manifest-parse.ts`: the rpc checkpoint's optional `remote` block, parsed strictly.
+
+### Why
+
+- oh-my-openagent#12719: a session on a daemon-only host can be driven over the relay, but nothing woke the calling agent when it finished. `monitor` rpc is the one wake surface, so a remote session is one more target, served by the omo extension that owns the relay; senpi itself knows no relay.
+
+### Why an extension could not handle it
+
+- The target grammar, the watch, its checkpoint and its restore live in this builtin; an extension can supply the source but not the monitor branch that renders and persists it.
+
+### Expected merge conflict zones
+
+- LOW: `parseRpcTarget`, `RpcMonitorWatch.start`/`checkpoint`/`diffSince`/`stop`, `RpcMonitorSource.register`/`settle`, `createRpcMonitor`, the rpc checkpoint type and its parse.
+
+## 2026-11-03 - Full terminal section for the Opus and Fable presets (senpi#5665)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: `buildTerminalPromptSection` renders the pre-#5342 section for `sharedSections: "full"`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: passes `activeSharedSections(ctx)`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts`: the PTY bash tool's pre-#5342 guideline as `fullPromptGuidelines`.
+
+### Why
+
+- A beta tester reported that Opus 5.5 got slower and less capable after the senpi#5335 diet (#5342) shipped. Q's order: revert the diet only for the Fable and Opus presets; every other model keeps it.
+
+### Why an extension could not handle it
+
+- The text lives in builtin prompt generators, builtin tool definitions, and builtin extension prompt hooks, and the preset that selects the wording is a builtin extension.
+
+### Expected merge conflict zones
+
+- LOW: the terminal section builder and its before_agent_start hook.
+
+## 2026-11-01 - System prompt diet, shared modules (senpi#5335)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: `## Persistent terminal sessions` is rewritten shorter and now owns the bash timeout facts (kill deadline, default timeout, foreground auto-detach window) from the removed timeout policy section; every monitor branch keeps its own call shape, the git-fetch baseline recipe example is dropped, and `TerminalPromptOptions` gains `foregroundWindowSeconds` / `defaultTimeoutSeconds`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: passes the resolved foreground window and default timeout to the section.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts`: the PI_* guideline reads "PI_* environment variables carry the current model and session details."
+- Terse pass: `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts` and the PI_* guideline in `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts` render the terse wording with every call shape unchanged.
+
+### Why
+
+- senpi#5335: the section was the largest prose block and repeated the monitor schema; the timeout policy section restated two of its facts.
+
+### Why an extension could not handle it
+
+- This extension owns the terminal prompt section.
+
+### Expected merge conflict zones
+
+- LOW: `buildTerminalPromptSection` body and its `before_agent_start` call.
+
+## 2026-10-29 - Terminal examples match monitor validation and bash capabilities (senpi#4792)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: include the required RPC monitor description; select long-job advice for PTY or native bash. Assembled-prompt tests parse every monitor call shape and exercise the monitor tool's schema and runtime argument validation.
+
+### Why
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: the RPC example omitted a required argument, and native-bash sessions were told to use the PTY-only `run_in_background` parameter.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: this builtin owns the terminal prompt and already receives the active bash capability.
+
+### Expected merge conflict zones
+
+- LOW: command deadline guidance and the RPC call shape in `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`.
+
+## 2026-10-29 - Give monitor guidance one system-prompt owner (senpi#4767)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/monitor.ts`: stop emitting a second set of monitor guidelines through tool metadata.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`: retain the restart example and every command, timeout, path and RPC branch in the canonical terminal section, including the unique wait-routing and stream-filter advice.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: retain monitor guidance when native bash replaces PTY bash, omitting only the unavailable PTY-bash instructions.
+
+### Why
+
+- Tool Guidelines and the terminal companion section repeated the same recipes in every assembled prompt. Direct and eval-only sessions need one reachable call shape per branch, not two independently maintained copies.
+
+### Why an extension could not handle it
+
+- This builtin owns both the monitor tool metadata and the terminal prompt contribution; deduplication belongs at those producers rather than in a downstream string filter.
+
+### Expected merge conflict zones
+
+- LOW: monitor tool metadata, terminal prompt text and the terminal before-agent-start handler.
+
+## 2026-10-28 - Deferred terminal callbacks retire with their context (senpi#4711)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/context-lifetime.ts`: share the existing stale-context classifier at deferred callback boundaries; unrelated errors are rethrown unchanged.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-notify.ts`: dispose the queue when a scheduled flush or an incoming monitor event reads a retired context, without re-arming its timer.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: retire completion delivery when its captured context retires.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts`: stop stale monitor-end cleanup callbacks and skip widget attachment to a retired session.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/restore-session.ts`: retire digest delivery, detached acquisition/restoration, and lease-keeper UI callbacks; retain acquired lease identity for shutdown.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/monitor-rpc.ts`: capture the session key at registration so RPC record and lost-host checkpoint callbacks keep persisting through the current writer after reload, without reading the retired tool context.
+- Deterministic regressions cover timers, callbacks, promise continuations, disposal, and unrelated error identity.
+
+### Why
+
+- A pending terminal callback can outlive session replacement or reload. Guarded context getters then throw `StaleExtensionContextError`, which must retire the callback rather than escape an asynchronous boundary.
+
+### Why an extension could not handle it
+
+- These callbacks and their retained contexts belong to the terminal builtin itself, just like its already-guarded footer ticker.
+
+### Expected merge conflict zones
+
+- LOW: terminal notification scheduling, bundle sinks, and persistence callback boundaries; no extension API or runner behavior changes.
+
+## 2026-10-29 - Background sessions are re-tapped when job widgets come back (job widgets P4b)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/job-widget-tap.ts`: each background session is kept as an offer for its life. When a reload turns the session's job widgets off, every tap is dropped (its output listener stops and nothing fills an undrained tap); when they come back on, each offer still running and not typed into is tapped again with its output so far. Exit and eviction behave as before.
+
+### Why
+
+- Sessions tapped while widgets were turned off by a reload kept a dead handle and a growing tap, and were never offered again when widgets came back on.
+
+### Why an extension could not handle it
+
+- The terminal owns its background sessions; it reaches job widgets only through the session registry.
+
+### Expected merge conflict zones
+
+- LOW: `tapBackgroundSession` / `untapBackgroundSession` in `terminal/job-widget-tap.ts`.
+
+## 2026-10-29 - bash_output leads with the job's widget line (job widgets P4)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-output.ts`: when the session being read has a live or finished job widget, the result's `details.jobWidget` carries that widget entry as of the read (already redacted by the job-widgets engine). The text the model reads is unchanged.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/render.ts`: `renderBashOutputResult` draws that entry as one line (title, headline, spark; no id, the call row names the job) above the output, through `formatJobWidgetLine` and the theme passed to the renderer.
+
+### Why
+
+- A peek at a long job's output reads better with the numbers it has produced so far; the summary is taken at read time so a replayed transcript shows what that read saw.
+
+### Why an extension could not handle it
+
+- The terminal owns the `bash_output` tool and its renderer.
+
+### Expected merge conflict zones
+
+- LOW: the `details` built in `createBashOutputTool`'s `execute`, and `BashOutputResultComponent` in `tools/render.ts`.
+
+## 2026-10-28 - Background sessions feed job widgets (job widgets P3)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/job-widget-tap.ts` (new): `tapBackgroundSession` offers a background session to the session's job widgets through `registerJobWidgetSource`: its decoded output (the retained output first, so an auto-detached command keeps what it printed in its window) feeds a text tap, its exit settles the widget, and its runtime's disposal (eviction or teardown) forgets it. `untapBackgroundSession` withdraws a session someone typed into. When the session has no widgets nothing is tapped.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts`: `onBackgroundStart` taps the session when its runtime lives in this process (a tool child's sessions do not); new `onSessionInput` untaps it.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/context.ts`: `onBackgroundStart` takes an optional fourth `command` argument; new optional `onSessionInput(id)`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash.ts`: both background starts (`run_in_background` and the auto-detach) pass `input.command`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-input.ts`: calls `onSessionInput` after input or keys were written.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/runtime-session.ts`: `onDispose(listener)`, called once when the wrapper is disposed.
+
+### Why
+
+- Background sessions are the main source of long jobs worth charting; a session driven through `bash_input` is interactive, not a metric stream, and monitor watchers never become background sessions.
+
+### Why an extension could not handle it
+
+- The terminal owns the sessions' runtimes and their start, input, exit and eviction; nothing outside it sees them.
+
+### Expected merge conflict zones
+
+- LOW: `buildToolContext` in `extension-state.ts`, the two `onBackgroundStart` calls in `tools/bash.ts`, and `dispose` in `runtime-session.ts`.
+
+## 2026-10-27 - bash_input and bash_resize are search-exposed (senpi#4454)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/shared.ts`: `bash_input` and `bash_resize` are deferred to by-name activation through the tool search.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-input.ts`: `bash_input` is search-exposed and activates on its first call.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-resize.ts`: `bash_resize` is search-exposed and activates on its first call.
+
+### Why
+
+- Each deferred tool leaves the first request's tool list and system prompt, so every request carries fewer tool-schema tokens (senpi#4454).
+
+### Why an extension could not handle it
+
+- This builtin owns its tool registration.
+
+### Expected merge conflict zones
+
+- LOW: `packages/coding-agent/src/core/extensions/builtin/terminal/shared.ts`, `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-input.ts`, `packages/coding-agent/src/core/extensions/builtin/terminal/tools/bash-resize.ts`.
+
+## 2026-10-14 - Pulse the footer watching glyph while idling on monitors (senpi#3270)
+
+### What changed
+
+- `monitor-status.ts`: `formatMonitorStatus()` takes an optional `animate` flag; when set, the `watching` glyph pulses through a width-1 frame set (`◉◎○`) derived from the clock.
+- `monitor-status-ticker.ts`: `tick()` now calls `formatMonitorStatus()` and re-reads the animate gate inside the stale-context `try` (#2549), so a stale context during formatting or gating is swallowed the same way as the status write. The pulse advances on the existing tick; no new timer.
+- `extension.ts`: passes the animate gate (TUI mode, agent idle, `reducedMotion` off) to the ticker. `reducedMotion` is read once per session.
+
+### Why
+
+A long idle wait on monitors looked frozen; the pulse shows the session is alive.
+
+### Why an extension could not handle it
+
+The footer monitor status and its ticker are owned by this builtin.
+
+### Expected merge conflict zones
+
+`monitor-status-ticker.ts` `tick()` body; `formatMonitorStatus()` signature and glyph selection in `monitor-status.ts`.
+
+## 2026-10-26 - Apply bash redaction before persistent terminal retention (senpi#4358)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/settings.ts`: resolve the bash output setting with a disabled default.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: load settings from the active session's agent directory, including SDK and isolated CLI sessions.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts`: expose the resolved setting to command launches.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/context.ts`: carry the optional output-redaction flag.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/spawn.ts`: pass the setting into each new runtime.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/manager.ts`: accept runtime options at creation.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/runtime-session.ts`: redact before screen feeds, retained buffers and observers, including the final token at process exit. Flush ordinary idle prompts and completed controls after 50 ms; withhold started credential shapes, including short Bearer values, until a delimiter or exit. Clear idle timers at exit and disposal.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/child-placement.ts`: forward the flag into terminal child jobs.
+
+### Why
+
+- Background notices, monitor overflow, screen reads and subsequent output peeks must consume the same sanitized stream as the initial bash result.
+
+### Why an extension could not handle it
+
+- This builtin owns the persistent terminal buffers and output observers, below external result hooks.
+
+### Expected merge conflict zones
+
+- Terminal runtime ingestion/exit, settings resolution and the session-start settings load in `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`, and spawn/job option construction.
+
 ## 2026-10-25 - Name monitor wake items by their stable id (senpi#3864)
 
 ### What changed

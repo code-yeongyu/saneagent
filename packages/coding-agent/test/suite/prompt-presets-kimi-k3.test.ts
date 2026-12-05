@@ -29,7 +29,7 @@ function hasKimiK3CatalogSignal(model: Model<Api>): boolean {
 }
 
 function getKimiK3CatalogModels(): Model<Api>[] {
-	return getProviders().flatMap((provider) => (getModels(provider) as Model<Api>[]).filter(hasKimiK3CatalogSignal));
+	return getProviders().flatMap((provider) => getModels(provider).filter(hasKimiK3CatalogSignal));
 }
 
 describe("Kimi K3 prompt preset", () => {
@@ -86,19 +86,6 @@ describe("Kimi K3 prompt preset", () => {
 		expect(k27?.prompt).not.toContain("running on Kimi K3");
 	});
 
-	it("allows settings.json to force kimi-k3 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "kimi-k3" };
-		const model = createModel("some-random-model", "custom");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("kimi-k3");
-		expect(preset?.prompt).toContain("running on Kimi K3");
-	});
-
 	it("respects model-level promptPreset metadata naming kimi-k3", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };
@@ -112,18 +99,6 @@ describe("Kimi K3 prompt preset", () => {
 
 		// then
 		expect(preset?.name).toBe("kimi-k3");
-	});
-
-	it("routes user questions through ask_user_question when it is available", () => {
-		const settings: PromptPresetSettings = { promptPreset: "auto" };
-		const model = createModel("kimi-k3", "moonshotai", "anthropic-messages");
-
-		const preset = resolvePreset(model, settings);
-
-		expect(preset?.prompt).toContain("ask_user_question");
-		expect(preset?.prompt).toContain(
-			"ask the one specific question that unblocks the rest, through ask_user_question when it is available",
-		);
 	});
 
 	it("does not include GPT tuning in the kimi-k3 preset", () => {

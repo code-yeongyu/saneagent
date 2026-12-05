@@ -31,7 +31,7 @@ const PAST_TOLERANCE_MS = 60_000;
 /** ISO 8601 date-time that names its instant: seconds optional, `Z` or a `+HH:MM` offset required. */
 const ABSOLUTE_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
 
-export const SCHEDULE_PROMPT_DESCRIPTION = `Schedule a prompt to run later in THIS session: a reminder, a follow-up check, or a recurring task. The job is stored on disk and survives this process exiting (works in --print/headless runs). When it is due, a \`senpi schedule run\` runner delivers it back to this session as a new message that starts with "[Scheduled prompt <id> ...]".
+const SCHEDULE_PROMPT_DESCRIPTION = `Schedule a prompt to run later in THIS session: a reminder, a follow-up check, or a recurring task. The job is stored on disk and survives this process exiting (works in --print/headless runs). When it is due, a \`senpi schedule run\` runner delivers it back to this session as a new message that starts with "[Scheduled prompt <id> ...]".
 
 - action "create": pass \`prompt\` (what to do or say when it fires, written as an instruction to your future self) and exactly one of \`delaySeconds\` or \`at\` (ISO 8601 date-time; include the UTC offset, e.g. 2026-09-28T09:00:00+09:00). Optional \`everySeconds\` (>= ${MIN_EVERY_SECONDS}) repeats it.
 - action "list": this session's scheduled jobs.
@@ -39,7 +39,7 @@ export const SCHEDULE_PROMPT_DESCRIPTION = `Schedule a prompt to run later in TH
 
 If this session is open in another senpi process when a job is due, the default runner waits until it closes. Limits: prompt ${MAX_PROMPT_BYTES} bytes, ${MAX_PENDING_JOBS_PER_SESSION} pending jobs per session.`;
 
-export const schedulePromptSchema = Type.Object(
+const schedulePromptSchema = Type.Object(
 	{
 		action: Type.Union([Type.Literal("create"), Type.Literal("list"), Type.Literal("cancel")], {
 			description: "create a job, list this session's jobs, or cancel one by id.",
@@ -213,6 +213,7 @@ async function cancel(
 export function registerScheduleTool(pi: ExtensionAPI, deps: SchedulePromptDeps): void {
 	pi.registerTool({
 		name: SCHEDULE_PROMPT_TOOL,
+		sessionBound: true,
 		label: "Schedule Prompt",
 		description: SCHEDULE_PROMPT_DESCRIPTION,
 		parameters: schedulePromptSchema,

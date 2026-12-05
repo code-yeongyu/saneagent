@@ -9,17 +9,37 @@ const messages = {
 	MCP_MRTR_CANCELLED: "Request was canceled before completion.",
 	MCP_MRTR_TIMEOUT: "Request exceeded its operation deadline.",
 	MCP_MRTR_TRANSPORT_FAILED: "Request could not complete; it was not automatically replayed.",
+	MCP_MRTR_SERVER_ERROR: "MCP server returned an error.",
+	MCP_MRTR_TOOL_UNAVAILABLE: "The server no longer offers this tool; its catalog is being refreshed.",
+	MCP_TASK_TIMEOUT: "Task exceeded SENPI_MCP_TASK_TIMEOUT_MS; cancellation was requested.",
+	MCP_TASK_FAILED: "Task failed with a JSON-RPC error.",
+	MCP_TASK_CANCELLED: "Task was cancelled by the server.",
 } as const;
+
+export type McpMrtrErrorCode = keyof typeof messages;
+
+/** Server-facing details. `remoteMessage` is already bounded and redacted, and is set only for operations that never sent a private answer. */
+export interface McpMrtrErrorDetails {
+	readonly remoteMessage?: string;
+	readonly httpStatus?: number;
+}
 
 export class McpMrtrError extends Error {
 	readonly source = "local";
 	readonly retriable = false;
-	readonly code: keyof typeof messages;
+	readonly code: McpMrtrErrorCode;
 	readonly remoteCode?: number;
-	constructor(code: keyof typeof messages, remoteCode?: number) {
-		super(remoteCode === undefined ? messages[code] : `${messages[code]} (remote code ${remoteCode})`);
+	readonly remoteMessage?: string;
+	readonly httpStatus?: number;
+	constructor(code: McpMrtrErrorCode, remoteCode?: number, taskId?: string, details: McpMrtrErrorDetails = {}) {
+		const remote = remoteCode === undefined ? "" : ` (remote code ${remoteCode})`;
+		const status = details.httpStatus === undefined ? "" : ` (HTTP ${details.httpStatus})`;
+		const text = details.remoteMessage === undefined ? "" : `: ${details.remoteMessage}`;
+		super(`${taskId === undefined ? "" : `Task ${taskId}: `}${messages[code]}${remote}${status}${text}`);
 		this.code = code;
 		this.remoteCode = remoteCode;
+		this.remoteMessage = details.remoteMessage;
+		this.httpStatus = details.httpStatus;
 		this.name = "McpMrtrError";
 	}
 }

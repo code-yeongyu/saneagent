@@ -35,7 +35,7 @@ it("open_session attended:false holds an active goal, and a subsequent attach re
 	const registry = new RpcSessionRegistry({
 		agentDir: a.session.agentDir,
 		createRuntime: async (options) => {
-			new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+			await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 			resumed = await createHarness({
 				siblingOf: a,
 				cwd: options.cwd,
@@ -65,18 +65,18 @@ it("open_session attended:false holds an active goal, and a subsequent attach re
 	await router.handle({ type: "open_session", sessionPath, attended: false });
 	if (!resumed) throw new Error("router did not open the session");
 	expect(a.faux.state.callCount).toBe(before);
-	expect(buildRpcSessionState(resumed.session)).toMatchObject({
+	// The first session ended between runs (its goal continuations replaced each run without an idle()), so nothing
+	// was interrupted: the unattended hold alone keeps the goal from continuing (senpi#4435).
+	const state = await buildRpcSessionState(resumed.session);
+	expect(state).toMatchObject({
 		paused: true,
 		pausedNoticeCount: 1,
-		holds: [
-			{ kind: "session_hold", key: "interrupted-run", since: expect.any(String), sourceCounts: { goal: 1 } },
-			{ kind: "unattended", since: expect.any(String), sourceCounts: { goal: 1 } },
-		],
-		lifecycle: {
-			state: "held",
-			waitingOn: { human: expect.arrayContaining([expect.objectContaining({ kind: "interrupted_run" })]) },
-		},
+		holds: [{ kind: "unattended", since: expect.any(String), sourceCounts: { goal: 1 } }],
+		lifecycle: { state: "held" },
 	});
+	expect(state.lifecycle.waitingOn?.human ?? []).not.toContainEqual(
+		expect.objectContaining({ kind: "interrupted_run" }),
+	);
 	await router.handle({ type: "open_session", sessionPath });
 	expect(a.faux.state.callCount).toBe(before);
 	expect(resumed.session.paused).toBe(true);

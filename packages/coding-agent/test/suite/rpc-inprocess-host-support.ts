@@ -31,8 +31,8 @@ interface OpenFields {
 }
 
 export interface TeardownGate {
-	/** Every teardown from here on blocks until `release()`. */
-	hold(): void;
+	/** Every teardown from here on blocks until `release()`; resolves when one reaches the gate. */
+	hold(): Promise<void>;
 	/** Lets the held teardowns finish. */
 	release(): void;
 }
@@ -54,6 +54,10 @@ export interface FakeTurn {
 	finishBash(): void;
 	/** Delivery ids the admission ledger reports as held but not yet written. */
 	readonly pendingDeliveries: string[];
+	/** How many times the host held this session's automatic turns (`holdAutomaticTurns`). */
+	readonly automaticTurnHolds: number;
+	/** A wake source (background terminal job, monitor, detached cell) reports `count` live items; 0 ends it. */
+	setWakeSource(source: string, count: number): void;
 }
 
 /** What the rig's binding reports beyond command handling. */
@@ -75,14 +79,16 @@ export function inProcessRuntimeFactory(): {
 	teardown: TeardownGate;
 } {
 	const turns = new Map<string, FakeTurn>();
-	let held: { promise: Promise<void>; resolve: () => void } | undefined;
+	let held: { promise: Promise<void>; resolve: () => void; entered: () => void } | undefined;
 	const teardown: TeardownGate = {
 		hold: () => {
+			const entered = Promise.withResolvers<void>();
 			let resolve!: () => void;
 			const promise = new Promise<void>((settle) => {
 				resolve = settle;
 			});
-			held = { promise, resolve };
+			held = { promise, resolve, entered: entered.resolve };
+			return entered.promise;
 		},
 		release: () => {
 			held?.resolve();
@@ -90,19 +96,20 @@ export function inProcessRuntimeFactory(): {
 		},
 	};
 	const createRuntime: CreateAgentSessionRuntimeFactory = async (options) => {
-		new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+		await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 		const manager = options.sessionManager;
 		const file = manager.getSessionFile();
 		const hold =
 			file === undefined
 				? undefined
-				: holdSessionFile(file, manager.getSessionId(), {
+				: await holdSessionFile(file, manager.getSessionId(), {
 						cwd: options.cwd,
 						expectExisting: false,
 					});
-		const state = { isStreaming: false, aborted: false };
+		const state = { isStreaming: false, aborted: false, automaticTurnHolds: 0 };
 		let bash: { end: (cancelled: boolean) => void } | undefined;
 		const pendingDeliveries: string[] = [];
+		const wakeSources = new Map<string, number>();
 		const bashMessage = (cancelled: boolean) => ({
 			role: "bashExecution" as const,
 			command: "sleep",
@@ -135,6 +142,13 @@ export function inProcessRuntimeFactory(): {
 				}),
 			finishBash: () => bash?.end(false),
 			pendingDeliveries,
+			get automaticTurnHolds() {
+				return state.automaticTurnHolds;
+			},
+			setWakeSource: (source, count) => {
+				if (count > 0) wakeSources.set(source, count);
+				else wakeSources.delete(source);
+			},
 		});
 		return {
 			session: {
@@ -177,13 +191,17 @@ export function inProcessRuntimeFactory(): {
 						isBashRunning: bash !== undefined,
 						isCompacting: false,
 						hasSessionWork: false,
-						hasActiveWakeSource: false,
+						hasActiveWakeSource: wakeSources.size > 0,
 					};
+				},
+				get activeWakeSources(): readonly string[] {
+					return [...wakeSources.keys()];
 				},
 				get isSessionBusy(): boolean {
 					return isSessionBusySnapshot(this.activitySnapshot);
 				},
 				extensionRunner: {
+					getFlagValues: () => new Map(),
 					hasHandlers: () => false,
 					emit: async () => {},
 					emitSessionMove: async () => [],
@@ -193,12 +211,16 @@ export function inProcessRuntimeFactory(): {
 					state.aborted = true;
 					state.isStreaming = false;
 				},
+				holdAutomaticTurns: () => {
+					state.automaticTurnHolds++;
+				},
 				// The real abort only signals the child; the cancelled entry is written when it settles.
 				abortBash: () => {
 					const running = bash;
 					if (running) queueMicrotask(() => running.end(true));
 				},
 				waitForIdle: async () => {
+					held?.entered();
 					await held?.promise;
 				},
 				dispose: () => hold?.release(),
@@ -272,6 +294,8 @@ export function createInProcessRig(
 	return {
 		registry,
 		router,
+		/** The host's event writer: a fake binding answers a request after its handler returned through it. */
+		writer,
 		turns,
 		teardown,
 		settle,

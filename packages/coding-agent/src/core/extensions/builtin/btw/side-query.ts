@@ -1,3 +1,4 @@
+import { repairOrphanedToolResults } from "@earendil-works/pi-ai";
 import type {
 	AssistantMessageEventStream,
 	Context,
@@ -13,7 +14,6 @@ import { convertToLlm } from "../../../messages.ts";
 import { BUILTIN_CONTEXT_REDUCTION_OPTIONS, reduceContextMessages } from "../compaction/context-reduction.ts";
 import { getPromptContextWindow } from "../compaction/index.ts";
 import { pruneOldMessagesToBudget } from "../compaction/overflow-retry.ts";
-import { repairOrphanedToolResults } from "../compaction/repair-tool-pairs.ts";
 
 export const SIDE_QUERY_INSTRUCTION = [
 	"The user is asking a side question about the conversation so far, outside the main task.",
@@ -21,10 +21,12 @@ export const SIDE_QUERY_INSTRUCTION = [
 	"Do not continue any task, do not modify anything, and do not treat this as new work.",
 ].join(" ");
 
-export const DEFAULT_ESTABLISHMENT_TIMEOUT_MS = 30_000;
+const DEFAULT_ESTABLISHMENT_TIMEOUT_MS = 30_000;
 
 export interface SideQueryContextInput {
 	systemPrompt: string;
+	/** The turn's stable prefix of `systemPrompt`; the side query keeps it so it reads the turn's cache (senpi#4447). */
+	systemPromptStablePrefix?: string;
 	history: readonly Message[];
 	question: string;
 	promptContextWindow?: number;
@@ -77,6 +79,9 @@ export function buildSideQueryContext(input: SideQueryContextInput): Context {
 	);
 	return {
 		systemPrompt,
+		...(input.systemPromptStablePrefix === undefined
+			? {}
+			: { systemPromptStablePrefix: input.systemPromptStablePrefix }),
 		messages,
 		tools: [],
 	};

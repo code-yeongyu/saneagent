@@ -9,7 +9,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { AuthStorage } from "../auth-storage.ts";
-import { authLaneRefresher } from "../extensions/builtin/anthropic-subscription/auth-lane.ts";
 import { type SubscriptionLimitStore, subscriptionLimits } from "./limit-store.ts";
 import { listPollAccounts, type PollAccount, SIGN_IN_NEEDED } from "./usage-accounts.ts";
 import {
@@ -26,11 +25,13 @@ import {
 import { fetchUsageJson, readUsage, type UsageFetch, UsageHttpError, type UsageProvider } from "./usage-endpoints.ts";
 
 /** Claude's numbers move in five-hour blocks and its endpoint is the stricter one, so it is read half as often. */
-export const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
+const POLL_INTERVAL_MS: Readonly<Record<UsageProvider, number>> = {
 	"anthropic-subscription": 300_000,
 	"chatgpt-subscription": 150_000,
 };
 const TICK_MS = 30_000;
+/** A person's turn on a held provider re-reads its accounts' usage at most this often (senpi#6536). */
+const REFRESH_MIN_AGE_MS = 60_000;
 const MAX_BACKOFF_MS = 60 * 60_000;
 /** Intervals to wait before asking again about a login only `/login` can fix. */
 const SIGNED_OUT_INTERVALS = 5;
@@ -53,8 +54,14 @@ export class UsagePoller {
 		this.#deps = deps;
 	}
 
-	/** One pass: adopt what siblings already read, fetch what is due and claimed by this process, publish. */
-	async pollOnce(signal: AbortSignal = new AbortController().signal): Promise<void> {
+	/**
+	 * One pass: adopt what siblings already read, fetch what is due and claimed by this process, publish. `refresh`
+	 * also makes that provider's accounts due when their reading is at least REFRESH_MIN_AGE_MS old (senpi#6536).
+	 */
+	async pollOnce(
+		signal: AbortSignal = new AbortController().signal,
+		refresh?: { readonly provider: UsageProvider },
+	): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;
 		try {
@@ -63,7 +70,12 @@ export class UsagePoller {
 			const before = readUsageCache(path);
 			this.#adopt(before, accounts);
 			const now = this.#deps.now();
-			const due = [...accounts.keys()].filter((key) => isDue(before, key, now));
+			const due = [...accounts].flatMap(([key, account]) =>
+				isDue(before, key, now) ||
+				(account.provider === refresh?.provider && isDue(before, key, now, REFRESH_MIN_AGE_MS))
+					? [key]
+					: [],
+			);
 			if (due.length === 0) return;
 			const token = randomUUID();
 			writeUsageCache(path, withClaims(before, due, now, token));
@@ -87,7 +99,8 @@ export class UsagePoller {
 	#adopt(cache: UsageCacheFile, accounts: ReadonlyMap<string, PollAccount>): void {
 		for (const [key, account] of accounts) {
 			const reading = cache.accounts[key];
-			if (reading === undefined || this.#adopted.get(key) === reading.updatedAt) continue;
+			if (reading === undefined || reading.pending === true || this.#adopted.get(key) === reading.updatedAt)
+				continue;
 			this.#adopted.set(key, reading.updatedAt);
 			const reportedAt = new Date(reading.updatedAt);
 			this.#deps.store.report(
@@ -110,7 +123,7 @@ export class UsagePoller {
 		const credential = await account.access(signal);
 		if (credential === undefined) {
 			// Nothing to ask with yet: keep what is known and look again next interval.
-			return { ...(previous ?? { windows: [], updatedAt: now }), nextAt: now + interval };
+			return { ...(previous ?? { windows: [], updatedAt: now, pending: true }), nextAt: now + interval };
 		}
 		if ("error" in credential) {
 			return { windows: [], error: credential.error, updatedAt: now, nextAt: now + SIGNED_OUT_INTERVALS * interval };
@@ -146,7 +159,17 @@ function describeFailure(error: unknown, interval: number): { error: string; wai
 	return { error: /abort|timeout|timed out/i.test(message) ? "timed out" : "unreachable", waitMs: 2 * interval };
 }
 
-let running: { stop(): void } | undefined;
+let running: { stop(): void; refresh(provider: UsageProvider): Promise<void> } | undefined;
+
+/**
+ * Re-reads `provider`'s account usage now instead of at the next interval, so a limit the provider lifted early
+ * shows on the next turn a person starts (senpi#6536). A no-op where nothing polls (print mode, `--offline`, a
+ * session isolate); a failure keeps the last reading and never fails the turn.
+ */
+export async function refreshSubscriptionUsage(provider: string): Promise<void> {
+	if (running === undefined || (provider !== "anthropic-subscription" && provider !== "chatgpt-subscription")) return;
+	await running.refresh(provider);
+}
 
 /**
  * Starts the process's poller once (interactive and RPC modes; never print mode or `--offline`). The timer
@@ -165,8 +188,8 @@ export function startSubscriptionUsagePolling(options: {
 			listPollAccounts({
 				store: storage,
 				env: (name) => process.env[name],
-				refresher: authLaneRefresher(),
 				now: Date.now,
+				agentDir: options.agentDir,
 			}),
 		fetch: fetchUsageJson,
 		now: Date.now,
@@ -185,6 +208,10 @@ export function startSubscriptionUsagePolling(options: {
 			clearInterval(timer);
 			running = undefined;
 		},
+		refresh: (provider) =>
+			poller.pollOnce(controller.signal, { provider }).catch((error: unknown) => {
+				options.report(`senpi subscription limits: usage refresh failed: ${String(error)}`);
+			}),
 	};
 	return running;
 }

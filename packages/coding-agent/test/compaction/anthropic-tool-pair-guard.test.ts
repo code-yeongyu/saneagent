@@ -196,6 +196,7 @@ function createContext(serverUrl: string): SpeculativeCompactionContext {
 	});
 
 	return {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		sessionManager,
@@ -217,7 +218,7 @@ describe("Anthropic compaction tool-pair guard", () => {
 		// Given
 		server = await startAnthropicServer();
 		const context = createContext(server.url);
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		expect(snapshot).toBeDefined();
 		if (!snapshot) return;
 

@@ -13,7 +13,7 @@ import type { McpOutputArtifacts } from "../guard/output-guard.ts";
 import type { McpInvocationResolver } from "../invocation.ts";
 import { createMcpLogger, type McpLogger } from "../log.ts";
 import type { McpPromptServer } from "../prompts.ts";
-import type { McpRequestOrigin } from "../request-origin.ts";
+import type { McpRequestOriginFor } from "../request-origin.ts";
 import { createMcpResourceTools, type McpResourceServer } from "../resources.ts";
 import { computeMcpExposurePolicy } from "./policy.ts";
 import type { McpCatalogRegistrationOptions } from "./register.ts";
@@ -25,7 +25,7 @@ export type McpSessionRegistration = McpTierBRegistration & {
 };
 
 export interface McpDirectRegistrationEntry {
-	readonly requestOrigin?: () => McpRequestOrigin | undefined;
+	readonly requestOrigin?: McpRequestOriginFor;
 	readonly bindPresentation?: (ui: ExtensionUIContext) => void;
 	readonly name: string;
 	readonly connection: ServerConnection;
@@ -104,7 +104,8 @@ export async function registerDirectMcpTools(
 			});
 		}
 		const cachedResources = entry.cachedCatalog?.resources ?? [];
-		if (cachedResources.length > 0) {
+		const cachedResourceTemplates = entry.cachedCatalog?.resourceTemplates ?? [];
+		if (cachedResources.length > 0 || cachedResourceTemplates.length > 0) {
 			resourceServers.push({
 				ensureFresh: entry.ensureFresh,
 				requestOrigin: entry.requestOrigin,
@@ -114,6 +115,7 @@ export async function registerDirectMcpTools(
 				outputGuard: config.settings.outputGuard,
 				requestTimeoutMs: server.config.requestTimeoutMs,
 				resources: cachedResources,
+				resourceTemplates: cachedResourceTemplates,
 				server: entry.name,
 			});
 		}

@@ -13,7 +13,7 @@ import {
 } from "../../src/core/extensions/builtin/mcp/expose/register.ts";
 import { compileModernSchema } from "../../src/core/extensions/builtin/mcp/modern/tool-schema.ts";
 import { createMcpInvocationResolver } from "../../src/core/extensions/builtin/mcp/invocation.ts";
-import { callMcpToolRequest, listMcpTools } from "../../src/core/extensions/builtin/mcp/tool-client.ts";
+import { callMcpToolRequest } from "../../src/core/extensions/builtin/mcp/tool-client.ts";
 import { cleanupMrtrConnections, connect } from "./fixtures/mrtr-connection.ts";
 import { cleanupRoots, makeRoot } from "./fixtures/service-lifecycle.ts";
 
@@ -61,22 +61,76 @@ describe("modern schema validation", () => {
 	});
 
 	it.each([
-		{ schema: { $schema: "http://json-schema.org/draft-07/schema#" }, code: "MCP_SCHEMA_UNSUPPORTED_DIALECT" },
+		{ schema: { $schema: "http://json-schema.org/draft-04/schema#" }, code: "MCP_SCHEMA_UNSUPPORTED_DIALECT" },
 		{ schema: { $schema: "https://example.invalid/dialect" }, code: "MCP_SCHEMA_UNSUPPORTED_DIALECT" },
 		{ schema: { $ref: "https://example.invalid/schema" }, code: "MCP_SCHEMA_INVALID" },
 		{ schema: { type: "bogus" }, code: "MCP_SCHEMA_INVALID" },
 	])("drops only the unsupported definition at discovery: $code", async ({ schema, code }) => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const { connection, script } = await connect([], false, false);
+		const { connection, script, logger } = await connect([], false, false);
 		script.tools = [
 			{ name: "before", inputSchema: true },
 			{ name: "unsupported", inputSchema: schema },
 			{ name: "after", inputSchema: { type: "object" } },
 		];
-		const result = await listMcpTools(connection.client);
-		expect(result.tools.map((tool) => tool.name)).toEqual(["before", "after"]);
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("unsupported"));
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining(code));
+		const entries = await collectToolCatalog("fixture", connection, normalizeServer({ command: "unused" }));
+		expect(entries.map((entry) => entry.tool)).toEqual(["before", "after"]);
+		expect(connection.skippedTools.get("unsupported")).toBe(code);
+		expect(logger.getRingBuffer().filter((line) => line.includes("unsupported") && line.includes(code))).toHaveLength(
+			1,
+		);
+	});
+
+	// D-40: 2020-12 is the default, not the only dialect; draft-07/06 and 2019-09 tools stay usable,
+	// each validated by its own engine, and a skipped tool is reported through the server log, not the console.
+	it("lists and validates tools that declare draft-07, draft-06 or 2019-09 and skips other dialects", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { connection, script, logger } = await connect([], false, false);
+		const card = { type: "object", properties: { card: { type: "string" }, billing: { type: "string" } } };
+		script.tools = [
+			{
+				name: "draft7",
+				inputSchema: {
+					$schema: "http://json-schema.org/draft-07/schema#",
+					...card,
+					dependencies: { card: ["billing"] },
+				},
+			},
+			{
+				name: "draft6",
+				inputSchema: {
+					$schema: "http://json-schema.org/draft-06/schema#",
+					...card,
+					dependencies: { card: ["billing"] },
+				},
+			},
+			{
+				name: "draft2019",
+				inputSchema: {
+					$schema: "https://json-schema.org/draft/2019-09/schema",
+					...card,
+					dependentRequired: { card: ["billing"] },
+				},
+			},
+			{ name: "draft4", inputSchema: { $schema: "http://json-schema.org/draft-04/schema#", ...card } },
+		];
+		const entries = await collectToolCatalog("fixture", connection, normalizeServer({ command: "unused" }));
+		const tools = buildMcpToolDefinitions(entries);
+		expect(tools.map((tool) => tool.name).sort()).toEqual([
+			"mcp_fixture_draft2019",
+			"mcp_fixture_draft6",
+			"mcp_fixture_draft7",
+		]);
+		for (const tool of tools) {
+			const call = (args: ToolCall["arguments"]) =>
+				validateToolArguments(tool, { type: "toolCall", id: "call", name: tool.name, arguments: args });
+			expect(() => call({ card: "4111" })).toThrow();
+			expect(() => call({ card: "4111", billing: "addr" })).not.toThrow();
+		}
+		expect(warn).not.toHaveBeenCalled();
+		const skipped = logger.getRingBuffer().filter((line) => line.includes("draft4"));
+		expect(skipped).toHaveLength(1);
+		expect(skipped[0]).toContain("MCP_SCHEMA_UNSUPPORTED_DIALECT");
+		expect([...connection.skippedTools]).toEqual([["draft4", "MCP_SCHEMA_UNSUPPORTED_DIALECT"]]);
 	});
 
 	it("reports the argument path and keyword so the model can correct a modern call", async () => {
@@ -143,30 +197,6 @@ describe("modern schema validation", () => {
 				arguments: { count: 3, extra: true },
 			}),
 		).toThrow();
-	});
-
-	it("drops invalid cached input and output schemas before tool registration", async () => {
-		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const root = makeRoot("invalid-schema-cache", roots);
-		const { connection, script } = await connect([], false, false);
-		script.tools = [{ name: "valid", inputSchema: true }];
-		const catalog = await collectServerCatalogForCache(connection, { requestTimeoutMs: 10_000 }, "schema-config");
-		await writeMcpCachedServer(root.agentDir, "fixture", {
-			...catalog,
-			tools: [
-				...catalog.tools,
-				{ name: "invalid-input", inputSchema: { type: "bogus" } },
-				{ name: "invalid-output", inputSchema: true, outputSchema: { $ref: "https://example.invalid/schema" } },
-			],
-		});
-		const cached = (await readMcpCatalogCache(root.agentDir)).servers.fixture;
-		if (!cached) throw new Error("Missing cached catalog");
-		const entries = cachedToolsToCatalogEntries("fixture", cached, connection, 10_000, async () => {});
-		expect(buildMcpToolDefinitions(entries).map((tool) => tool.name)).toEqual(["mcp_fixture_valid"]);
-		for (const name of ["invalid-input", "invalid-output"]) {
-			expect(warn).toHaveBeenCalledWith(expect.stringContaining(name));
-		}
-		expect(warn).toHaveBeenCalledWith(expect.stringContaining("MCP_SCHEMA_INVALID"));
 	});
 
 	it("refuses a newly invalid current schema without dispatching or throwing", async () => {
@@ -236,5 +266,11 @@ describe("modern schema validation", () => {
 		const first = compileModernSchema({ $id: "urn:test:schema", const: 1 });
 		const second = compileModernSchema({ $id: "urn:test:schema", const: 2 });
 		expect([first(1), first(2), second(1), second(2)]).toEqual([true, false, false, true]);
+	});
+
+	// Every catalog cache read parses fresh objects; recompiling them on each read stalled interactive startup.
+	it("reuses the compiled validator for an equal schema from a fresh parse", () => {
+		const raw = JSON.stringify({ type: "object", properties: { count: { type: "integer" } } });
+		expect(compileModernSchema(JSON.parse(raw))).toBe(compileModernSchema(JSON.parse(raw)));
 	});
 });

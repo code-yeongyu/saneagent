@@ -1,25 +1,8 @@
 import { randomUUID } from "node:crypto";
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	rmdirSync,
-	statSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { existsSync, mkdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveMovedPath } from "./extensions/builtin/moved-path-guard/resolve.ts";
-import {
-	breakStaleLock,
-	errorCode,
-	publishExclusive,
-	readLeaseText,
-	reclaimLockState,
-	unlinkIfPresent,
-} from "./extensions/builtin/terminal/lease-file.ts";
+import { errorCode } from "./extensions/builtin/terminal/lease-file.ts";
 import { ownProcessStartedAtMs, processBootAtMs } from "./extensions/builtin/terminal/process-identity.ts";
 import {
 	SessionHeldError,
@@ -29,7 +12,15 @@ import {
 	SessionMovingError,
 } from "./session-hold-errors.ts";
 import { type HolderGeneration, liveHolders, type SessionHolderProbes } from "./session-holder-records.ts";
+import { activeMover, underMoveLock } from "./session-move-lock.ts";
 import { encodedSessionId } from "./session-sidecar-store.ts";
+import {
+	type CarriedClaim,
+	carryStartClaim,
+	dropStartClaim,
+	startClaimant,
+	takeStartClaim,
+} from "./session-start-claim.ts";
 import { advanceSessionFence } from "./session-write-fence.ts";
 
 export {
@@ -52,11 +43,7 @@ export {
  */
 
 const HOLDERS_DIR = "session-holders";
-const MOVE_LOCK = "move.lock";
-// A move rewrites one file and a few sidecars; a lock older than this belongs to a mover that died.
-const MOVE_LOCK_STALE_MS = 30_000;
 const DEFAULT_MOVE_LOCK_WAIT_MS = 5_000;
-const MOVE_LOCK_RETRY_MS = 100;
 
 export interface SessionHold {
 	release(): void;
@@ -67,14 +54,23 @@ function holdersDir(sessionFile: string, sessionId: string): string {
 	return join(dirname(resolveMovedPath(sessionFile)), HOLDERS_DIR, encodedSessionId(sessionId));
 }
 
-function identityRecord(cwd?: string, endpoint?: SessionHolderEndpoint): string {
-	return JSON.stringify({
+/** What a holder publishes for a session it has open: its identity and, for an RPC host, that host's endpoint. */
+export interface HolderRecord extends Partial<SessionHolderEndpoint> {
+	readonly pid: number;
+	readonly bootAtMs: number;
+	readonly processStartedAtMs: number;
+	readonly cwd?: string;
+}
+
+async function identityRecord(cwd?: string, endpoint?: SessionHolderEndpoint): Promise<string> {
+	const record: HolderRecord = {
 		pid: process.pid,
-		bootAtMs: processBootAtMs(),
+		bootAtMs: await processBootAtMs(),
 		processStartedAtMs: ownProcessStartedAtMs(),
 		...(cwd === undefined ? {} : { cwd }),
 		...endpoint,
-	});
+	};
+	return JSON.stringify(record);
 }
 
 function unlinkIfPresentSync(path: string): void {
@@ -85,6 +81,7 @@ function unlinkIfPresentSync(path: string): void {
 	}
 }
 
+// `release()` is synchronous (it also runs at exit), so the holder side keeps a synchronous removal.
 function removeDirIfEmpty(dir: string): void {
 	try {
 		rmdirSync(dir);
@@ -105,48 +102,12 @@ function installExitCleanup(): void {
 	});
 }
 
-function pidAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return errorCode(error) === "EPERM";
-	}
-}
-
-function activeMover(lock: string): { readonly pid: number | undefined } | undefined {
-	let raw: string;
-	let ageMs: number;
-	try {
-		raw = readFileSync(lock, "utf8");
-		ageMs = Date.now() - statSync(lock).mtimeMs;
-	} catch (error) {
-		if (errorCode(error) === "ENOENT") return undefined;
-		throw error;
-	}
-	if (ageMs > MOVE_LOCK_STALE_MS) return undefined;
-	const pid = parsePid(raw);
-	if (pid === undefined) return { pid };
-	return pid === process.pid || pidAlive(pid) ? { pid } : undefined;
-}
-
-function parsePid(raw: string): number | undefined {
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (typeof parsed !== "object" || parsed === null || !("pid" in parsed)) return undefined;
-		return typeof parsed.pid === "number" ? parsed.pid : undefined;
-	} catch (error) {
-		if (error instanceof SyntaxError) return undefined;
-		throw error;
-	}
-}
-
 /**
  * Publishes this process as a holder of `sessionFile` until `release()`. Throws `SessionMovingError`
  * while another process is moving the session, and `SessionMovedError` when a session that was read
  * from disk (`expectExisting`) is gone, so nothing is ever appended to a path the session left.
  */
-export function holdSessionFile(
+export async function holdSessionFile(
 	sessionFile: string,
 	sessionId: string,
 	options: {
@@ -154,12 +115,14 @@ export function holdSessionFile(
 		readonly expectExisting: boolean;
 		readonly holderEndpoint?: SessionHolderEndpoint;
 	},
-): SessionHold {
+): Promise<SessionHold> {
+	// Resolved before the reference count is read, so nothing yields between that check and the record it guards.
+	const identity = await identityRecord(options.cwd, options.holderEndpoint);
 	const dir = holdersDir(sessionFile, sessionId);
 	const record = join(dir, `${process.pid}.json`);
 	const shared = holderRecordRefCounts.get(record) ?? 0;
 	if (shared === 0) {
-		publishHolderRecord(dir, record, identityRecord(options.cwd, options.holderEndpoint));
+		publishHolderRecord(dir, record, identity);
 		installExitCleanup();
 	}
 	holderRecordRefCounts.set(record, shared + 1);
@@ -175,8 +138,9 @@ export function holdSessionFile(
 		holderRecordRefCounts.delete(record);
 		unlinkIfPresentSync(record);
 		removeDirIfEmpty(dir);
+		removeDirIfEmpty(dirname(dir));
 	};
-	const mover = activeMover(join(dir, MOVE_LOCK));
+	const mover = await activeMover(dir);
 	if (mover !== undefined) {
 		release();
 		throw new SessionMovingError(sessionFile, mover.pid);
@@ -185,15 +149,26 @@ export function holdSessionFile(
 		release();
 		throw new SessionMovedError(sessionFile);
 	}
+	// The record now stands for this process, so the start claim taken at admission has done its part (senpi#5988). A
+	// claim another start broke (it expired) let that start in: re-check now that this record is visible to it.
+	if ((await dropStartClaim(sessionId)) === "lost") {
+		const others = (await liveSessionHolders(sessionFile, sessionId)).filter(({ pid }) => pid !== process.pid);
+		if (others.length > 0) {
+			release();
+			throw new SessionHeldError(sessionFile, others);
+		}
+	}
 	return { release };
 }
 
-// A finishing move removes the emptied directory, so a writer racing it recreates the directory once.
+// A finishing move removes the emptied directory, so a writer racing it recreates the directory once. The mkdir is
+// inside the retry too: a recursive mkdir that finds the directory just created stats it, and fails with ENOENT when
+// that removal lands in between (senpi#5618).
 function publishHolderRecord(dir: string, record: string, content: string): void {
 	for (let attempt = 0; ; attempt += 1) {
-		mkdirSync(dir, { recursive: true });
 		const temp = `${record}.${randomUUID().slice(0, 8)}.tmp`;
 		try {
+			mkdirSync(dir, { recursive: true });
 			writeFileSync(temp, content);
 			renameSync(temp, record);
 			return;
@@ -212,38 +187,25 @@ export async function liveSessionHolders(
 	sessionId: string,
 	probes: SessionHolderProbes = {},
 ): Promise<SessionHolder[]> {
+	const dir = holdersDir(sessionFile, sessionId);
+	let holders: SessionHolder[];
 	try {
-		return await liveHolders(holdersDir(sessionFile, sessionId), probes, () => advanceSessionFence(sessionFile));
+		holders = await liveHolders(dir, probes, () => advanceSessionFence(sessionFile));
 	} catch (error) {
-		if (errorCode(error) === "ENOENT") return [];
-		throw error;
+		if (errorCode(error) !== "ENOENT") throw error;
+		holders = [];
 	}
+	// A start that claimed the session is a holder before its record exists (senpi#5988).
+	const claimant = await startClaimant(dir, probes);
+	return claimant === undefined || holders.some(({ pid }) => pid === claimant.pid) ? holders : [...holders, claimant];
 }
 
-async function takeMoveLock(sessionFile: string, lock: string, waitMs: number): Promise<string> {
-	const mine = identityRecord();
-	const deadline = Date.now() + waitMs;
-	while (true) {
-		try {
-			await publishExclusive(lock, mine);
-			return mine;
-		} catch (error) {
-			const code = errorCode(error);
-			if (code === "ENOENT") {
-				await mkdir(dirname(lock), { recursive: true });
-				continue;
-			}
-			if (code !== "EEXIST") throw error;
-		}
-		const state = await reclaimLockState(lock);
-		if (state.state === "stale") {
-			await breakStaleLock(lock, state.raw);
-			continue;
-		}
-		if (state.state === "free") continue;
-		if (Date.now() >= deadline) throw new SessionMovingError(sessionFile, state.holder?.pid);
-		await new Promise((resolve) => setTimeout(resolve, MOVE_LOCK_RETRY_MS));
-	}
+/**
+ * Claims the start of `sessionFile` for this process (senpi#5988): true when it now holds the claim, false when another
+ * live process does. The claim counts as a holder until this process's hold on the session publishes its record.
+ */
+export async function claimSessionStart(sessionFile: string, sessionId: string): Promise<boolean> {
+	return takeStartClaim(holdersDir(sessionFile, sessionId), sessionId, await identityRecord(process.cwd()));
 }
 
 /**
@@ -254,17 +216,38 @@ export async function withSessionMoveLock<T>(
 	sessionFile: string,
 	sessionId: string,
 	move: () => T | Promise<T>,
-	options: { readonly waitMs?: number } = {},
+	options: {
+		readonly waitMs?: number;
+		/** Where the move puts the session file; a start claim this process holds moves there with it. */
+		readonly destination?: string;
+	} = {},
 ): Promise<T> {
 	const dir = holdersDir(sessionFile, sessionId);
-	const lock = join(dir, MOVE_LOCK);
-	const mine = await takeMoveLock(sessionFile, lock, options.waitMs ?? DEFAULT_MOVE_LOCK_WAIT_MS);
+	const identity = await identityRecord();
+	const waitMs = options.waitMs ?? DEFAULT_MOVE_LOCK_WAIT_MS;
+	if (options.destination === undefined) return underMoveLock(sessionFile, dir, identity, move, waitMs);
+	// A start that admitted the session and now moves it (a rebind) holds its start claim at the destination before the
+	// file arrives there, so a start on the new path finds it (senpi#5988).
+	const carried = await carryToDestination(sessionId, options.destination);
+	let moved: T;
 	try {
-		const holders = await liveHolders(dir);
-		if (holders.length > 0) throw new SessionHeldError(sessionFile, holders);
-		return await move();
-	} finally {
-		if ((await readLeaseText(lock)) === mine) await unlinkIfPresent(lock);
-		removeDirIfEmpty(dir);
+		moved = await underMoveLock(sessionFile, dir, identity, move, waitMs);
+	} catch (error) {
+		await carried?.abort();
+		throw error;
+	}
+	// The file is at the destination now: whatever happens to the source's claim, the carried one stands.
+	await carried?.commit();
+	return moved;
+}
+
+// A destination claim held by a start that ends before its holder can be named is free again: one more try.
+async function carryToDestination(sessionId: string, destination: string): Promise<CarriedClaim | undefined> {
+	const dir = holdersDir(destination, sessionId);
+	for (let attempt = 0; ; attempt += 1) {
+		const carried = await carryStartClaim(sessionId, dir, await identityRecord(process.cwd()));
+		if (carried !== false) return carried;
+		const holders = await liveSessionHolders(destination, sessionId);
+		if (holders.length > 0 || attempt > 0) throw new SessionHeldError(destination, holders);
 	}
 }

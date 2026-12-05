@@ -1,9 +1,22 @@
 import type { Socket } from "node:net";
 import type { Duplex, Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import { type HostAdmission, hostStoppingResponse } from "./host-admission.ts";
+import {
+	type HostAdmission,
+	hostStoppingResponse,
+	hostUnavailableResponse,
+	hostUnresponsiveResponse,
+} from "./host-admission.ts";
 import { MAX_RPC_LINE_CHARACTERS, serializeJsonLine } from "./jsonl.ts";
+import { launchProofRecordRefusal, RPC_LAUNCH_PROOF_RECORD } from "./rpc-auth-proof.ts";
 import type { PublicRpcConnection } from "./rpc-public-auth.ts";
+
+/**
+ * How long the proxy keeps a client whose FIN it forwarded, waiting for the host side to end (omo#14725). Longer than
+ * the host's own bound on its last replies (`PEER_END_REPLY_GRACE_MS`, 30 s), so a working host always ends first;
+ * kept here, not imported, because the supervisor's module graph is budgeted (`supervisor-import-graph.test.ts`).
+ */
+export const PROXY_CLIENT_END_GRACE_MS = 35_000;
 
 /**
  * Requests are size-bounded; each direction awaits downstream socket backpressure.
@@ -15,6 +28,10 @@ export function proxyWithAdmission(
 	internal: Duplex | undefined,
 	admission: HostAdmission,
 	auth?: PublicRpcConnection,
+	/** The client proved the launch credential at admission (the Windows public secret): say so to the host first. */
+	launchProven = false,
+	/** Why there is no hop to the host although it is not stopping: every request is refused with it. */
+	hopFailure?: string,
 ): void {
 	const reply = (chunk: string | Buffer): Promise<void> =>
 		write(client, auth ? auth.response(chunk.toString()) : chunk);
@@ -56,6 +73,9 @@ export function proxyWithAdmission(
 		});
 
 	async function requests(): Promise<void> {
+		// Queued, never awaited: the client is resumed as soon as this returns, and its records are read only once the
+		// loop below is iterating. The write still lands on the hop before any record that loop forwards.
+		if (internal && launchProven) internal.write(`${JSON.stringify({ type: RPC_LAUNCH_PROOF_RECORD })}\n`);
 		for await (const line of lines(auth?.input ?? client, MAX_RPC_LINE_CHARACTERS)) {
 			if (line === undefined) {
 				await reply(
@@ -69,6 +89,11 @@ export function proxyWithAdmission(
 				continue;
 			}
 			const request = record(line);
+			// With a filter, every proof record on its input is the filter's own (it refuses the client's).
+			if (!auth && request?.type === RPC_LAUNCH_PROOF_RECORD) {
+				await reply(serializeJsonLine(launchProofRecordRefusal(request.id)));
+				continue;
+			}
 			if (admission.stopping && request?.type === "get_protocol_info") {
 				await reply(
 					serializeJsonLine({
@@ -79,18 +104,56 @@ export function proxyWithAdmission(
 						data: admission.protocol(),
 					}),
 				);
+			} else if (!internal && hopFailure !== undefined) {
+				await reply(serializeJsonLine(hostUnavailableResponse(request?.id, String(request?.type ?? "parse"), hopFailure)));
+			} else if (!internal && !admission.stopping && request?.type === "get_protocol_info") {
+				// No hop because the child stopped answering (oh-my-openagent#14659): the supervisor describes it.
+				await reply(
+					serializeJsonLine({
+						id: request.id,
+						type: "response",
+						command: request.type,
+						success: true,
+						data: admission.protocol(),
+					}),
+				);
+			} else if (!internal && request?.type === "list_sessions") {
+				// The one read a stop decides on stays answered while the host drains (senpi#7132), and so does the count of
+				// live sessions on a child that stopped answering new connections (oh-my-openagent#14659); it changes nothing.
+				const listed = await admission.listSessions(request);
+				const refusal = admission.stopping ? hostStoppingResponse : hostUnresponsiveResponse;
+				await reply(
+					serializeJsonLine(
+						listed === undefined ? refusal(request.id, request.type, admission) : { ...listed, id: request.id },
+					),
+				);
 			} else if (admission.stopping && (request?.type === "open_session" || !internal)) {
 				await reply(
 					serializeJsonLine(hostStoppingResponse(request?.id, String(request?.type ?? "parse"), admission)),
 				);
-			} else if (internal) {
+			} else if (!internal) {
+				await reply(
+					serializeJsonLine(hostUnresponsiveResponse(request?.id, String(request?.type ?? "parse"), admission)),
+				);
+			} else {
 				// Record admission before writing: a child response can arrive immediately.
 				if (request?.type === "open_session") pending.push(request.id);
 				if (request?.type === "get_protocol_info") protocols++;
 				await write(internal, `${line}\n`);
 			}
 		}
-		internal?.end();
+		// The client's FIN (the server is half-open): with no hop every reply is out once the loop ends; with one, the
+		// responses loop ends the client after the host side ends, and a host side that never does is cut (omo#14725).
+		if (!internal) {
+			await refusals;
+			client.end(() => client.destroy());
+			return;
+		}
+		if (!client.destroyed) {
+			const cut = setTimeout(fail, PROXY_CLIENT_END_GRACE_MS);
+			client.once("close", () => clearTimeout(cut));
+		}
+		internal.end();
 	}
 
 	async function responses(source: Duplex): Promise<void> {
@@ -174,7 +237,9 @@ async function* lines(socket: Readable, limit: number): AsyncGenerator<string | 
 	const decoder = new StringDecoder("utf8");
 	let buffer = "";
 	let discarding = false;
-	for await (const chunk of socket) {
+	// A plain `for await` destroys the stream when the input ends, which cut the client at its own FIN before its
+	// replies; the stream's owner closes it instead (omo#14725).
+	for await (const chunk of socket.iterator({ destroyOnReturn: false })) {
 		const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
 		let offset = 0;
 		while (offset < text.length) {

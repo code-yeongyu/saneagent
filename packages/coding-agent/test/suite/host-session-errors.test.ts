@@ -36,10 +36,46 @@ describe("host session error mapping", () => {
 		});
 	});
 
+	// senpi#4411: a prompt the session cannot start for lack of credentials is a typed refusal (exit 3), not a host error.
+	it.each(["provider_credentials_missing", "provider_credentials_expired"] as const)(
+		"refuses %s with the provider",
+		(code) => {
+			const message = "No API key found for openai.";
+			expect(mapError(new RpcCommandError(message, code, { provider: "openai" }), "/rpc.sock")).toEqual({
+				exitCode: 3,
+				payload: {
+					action: "refuse",
+					reason: code,
+					detail: message,
+					socket: "/rpc.sock",
+					data: { provider: "openai" },
+				},
+			});
+		},
+	);
+
 	it("classifies lost transport separately from host refusals", () => {
 		expect(mapError(new RpcTransportGoneError(), "/rpc.sock")).toMatchObject({
 			exitCode: 1,
 			payload: { action: "error", reason: "transport_gone" },
+		});
+	});
+});
+
+// senpi#3283 item 3: a launch-profile refusal carries its detail after the code; it is still a usage error.
+describe("launch-profile refusals exit as usage errors (senpi#3283)", () => {
+	it.each([
+		["with errorData", "invalid_launch_profile: expectedHostInstance must be a non-empty string", true],
+		["without errorData", 'invalid_launch_profile: promptSurface must be "terminal", "app" or "chat".', false],
+	] as const)("%s", (_label, message, withData) => {
+		const error = new RpcCommandError(
+			message,
+			withData ? message : undefined,
+			withData ? { reason: "r" } : undefined,
+		);
+		expect(mapError(error, "/rpc.sock")).toMatchObject({
+			exitCode: 2,
+			payload: { action: "error", reason: "invalid_launch_profile", detail: message },
 		});
 	});
 });

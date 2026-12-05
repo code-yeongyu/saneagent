@@ -2,9 +2,8 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
+import { REQUIRED_COMPACTION_ERROR_MESSAGE as REQUIRED_COMPACTION_ERROR } from "../../../src/core/required-compaction-error.ts";
 import { createHarness, getAssistantTexts, getUserTexts, type Harness } from "../harness.ts";
-
-const REQUIRED_COMPACTION_ERROR = "Context remains above the compaction threshold because compaction did not complete";
 
 function textResultTool(repetitions: number): AgentTool {
 	return {
@@ -164,14 +163,12 @@ describe("required-compaction recovery bounds", () => {
 		expect(getAssistantTexts(harness)).not.toContain("No more faux responses queued");
 		expect(getUserTexts(harness).filter((text) => text === queuedMarker)).toHaveLength(1);
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter(
-					(entry) =>
-						entry.type === "message" &&
-						entry.message.role === "assistant" &&
-						entry.message.errorMessage === REQUIRED_COMPACTION_ERROR,
-				),
+			(await harness.sessionManager.getEntries()).filter(
+				(entry) =>
+					entry.type === "message" &&
+					entry.message.role === "assistant" &&
+					entry.message.errorMessage === REQUIRED_COMPACTION_ERROR,
+			),
 		).toHaveLength(1);
 		expect(harness.session.getSteeringMessages()).toEqual([]);
 		expect(harness.eventsOfType("auto_retry_start")).toEqual([]);

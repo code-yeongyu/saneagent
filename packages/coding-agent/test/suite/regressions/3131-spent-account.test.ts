@@ -2,6 +2,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionRuntime } from "../../../src/core/agent-session-runtime.ts";
 import compactionExtension from "../../../src/core/extensions/builtin/compaction/index.ts";
+import { flushCompactionLogs } from "../../../src/core/extensions/builtin/compaction/log.ts";
 import { describeUsageLimitMessage, usageLimitScope } from "../../../src/core/retry-fallback/usage-limit.ts";
 import { createAssistantRenderDescriptors } from "../../../src/modes/interactive/components/assistant-render-descriptors.ts";
 import { initTheme } from "../../../src/modes/interactive/theme/theme.ts";
@@ -17,8 +18,9 @@ const rawAccountPayload = /429 \{|rate_limit_error/;
 
 describe("#3131 spent account", () => {
 	const harnesses: Harness[] = [];
-	afterEach(() => {
-		for (const harness of harnesses.splice(0)) harness.cleanup();
+	afterEach(async () => {
+		await flushCompactionLogs();
+		for (const harness of harnesses.splice(0)) await harness.cleanup();
 		vi.useRealTimers();
 		vi.restoreAllMocks();
 	});
@@ -61,10 +63,10 @@ describe("#3131 spent account", () => {
 		expect(published.message).toMatchObject({
 			errorCause: { type: "usage_limit", scope: "account" },
 		});
-		for (const part of ["faux", "resets 11pm", "/model", "retry.fallbackChains"]) {
-			expect(published.message.errorMessage).toContain(part);
-		}
+		// #4329: pin the actionable config key, not the surrounding prose.
+		expect(published.message.errorMessage).toContain("retry.fallbackChains");
 		expect(published.message.errorMessage).not.toMatch(/429|rate_limit_error/);
+		expect(published.message.errorMessage).toContain("11pm");
 		// The original provider payload stays available to engine diagnostics.
 		expect(harness.session.state.messages.findLast((message) => message.role === "assistant")).toMatchObject({
 			errorMessage: accountLimit,
@@ -114,7 +116,7 @@ describe("#3131 spent account", () => {
 					usage: { ...response.usage, input: 320_000, totalTokens: 321_000 },
 				});
 			}
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			await harness.session.setModel(target);
 			expect(harness.session.pendingModelSwitch?.model.id).toBe("target");
 			const requests: string[] = [];
@@ -136,7 +138,9 @@ describe("#3131 spent account", () => {
 			// then
 			expect(requests[0]).toBe("usable/target");
 			expect(requests).not.toContain("faux/primary");
-			expect(harness.sessionManager.getEntries().findLast((entry) => entry.type === "compaction")).toMatchObject({
+			expect(
+				(await harness.sessionManager.getEntries()).findLast((entry) => entry.type === "compaction"),
+			).toMatchObject({
 				summary: expect.stringContaining("a usable model summary"),
 			});
 			expect(harness.eventsOfType("resume_context_reduced")).toEqual([]);
@@ -164,17 +168,16 @@ describe("#3131 spent account", () => {
 				harness.sessionManager.appendMessage({ role: "user", content: text.repeat(100), timestamp: 1 });
 				harness.sessionManager.appendMessage(fauxAssistantMessage("earlier response".repeat(100)));
 			}
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			const callsBefore = harness.faux.getCallLog().length;
 			// when
-			await expect(harness.session.compact()).rejects.toThrow(
-				"The faux account usage limit has been reached (resets 11pm).",
-			);
+			await expect(harness.session.compact()).rejects.toMatchObject({
+				name: "CompactionExecutionError",
+				aborted: false,
+			});
 			// then
 			expect(harness.faux.getCallLog()).toHaveLength(callsBefore);
-			expect(harness.eventsOfType("compaction_end").at(-1)?.errorMessage).toContain(
-				"The faux account usage limit has been reached (resets 11pm). Switch to another provider with /model",
-			);
+			expect(harness.eventsOfType("compaction_end").at(-1)?.errorMessage).toContain("retry.fallbackChains");
 		},
 	);
 
@@ -250,7 +253,8 @@ describe("#3131 spent account", () => {
 		await harness.session.prompt("first attempt");
 		for (const elapsed of [windowMs / 2, windowMs - 1]) {
 			now = elapsed;
-			await expect(harness.session.prompt("still waiting")).rejects.toThrow();
+			// An automated turn: a turn the user starts re-probes a guessed hold (#5568).
+			await expect(harness.session.prompt("still waiting", { source: "extension" })).rejects.toThrow();
 			expect(harness.faux.getCallLog()).toHaveLength(1);
 		}
 		now = windowMs + 1;
@@ -292,7 +296,7 @@ describe("#3131 spent account", () => {
 			harness.sessionManager.appendMessage({ role: "user", content: text.repeat(100), timestamp: 1 });
 			harness.sessionManager.appendMessage(fauxAssistantMessage("prior answer".repeat(100)));
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const requests: string[] = [];
 		harness.setResponses([
 			(_context, _options, _state, model) => {
@@ -322,7 +326,7 @@ describe("#3131 spent account", () => {
 			harness.sessionManager.appendMessage({ role: "user", content: text.repeat(1000), timestamp: 1 });
 			harness.sessionManager.appendMessage(fauxAssistantMessage("prior answer".repeat(100)));
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const requests: string[] = [];
 		harness.setResponses([
 			(_context, _options, _state, model) => {
@@ -346,9 +350,9 @@ describe("#3131 spent account", () => {
 		await harness.session.prompt("first attempt");
 		const callsBefore = harness.faux.getCallLog().length;
 		// when
-		await expect(harness.session.prompt("try again")).rejects.toThrow(
-			"The faux account usage limit has been reached",
-		);
+		await expect(harness.session.prompt("try again")).rejects.toMatchObject({
+			name: "AccountUsageLimitError",
+		});
 		// then
 		expect(harness.faux.getCallLog()).toHaveLength(callsBefore);
 	});
@@ -405,7 +409,8 @@ describe("#3131 spent account", () => {
 		// then
 		expect(exitCode).toBe(1);
 		const output = stderr.mock.calls.flat().join("\n");
-		expect(output).toContain("The faux account usage limit has been reached (resets 11pm).");
+		expect(output).toContain("retry.fallbackChains");
+		expect(output).toContain("11pm");
 		expect(output).not.toContain("429");
 		expect(output).not.toContain("rate_limit_error");
 		const internal = harness.session.state.messages.findLast((message) => message.role === "assistant");
@@ -417,9 +422,8 @@ describe("#3131 spent account", () => {
 			hideThinkingBlock: false,
 			hasToolCalls: false,
 		});
-		expect(restored.find((descriptor) => descriptor.kind === "error-text")?.text).toContain(
-			"The faux account usage limit has been reached (resets 11pm).",
-		);
+		expect(restored.find((descriptor) => descriptor.kind === "error-text")?.text).toContain("11pm");
+		expect(restored.find((descriptor) => descriptor.kind === "error-text")?.text).toContain("/model");
 		expect(JSON.stringify(restored)).not.toContain("429");
 		const published = harness.eventsOfType("message_end").find((event) => event.message.role === "assistant");
 		if (published?.message.role !== "assistant") throw new Error("missing published assistant fixture");
@@ -456,11 +460,11 @@ describe("#3131 spent account", () => {
 				if (event.type === "entry_appended") appendedEntries.push(event);
 			});
 			await harness.session.bindExtensions({ mode: "rpc" });
-			const rawEntry = harness.sessionManager
-				.getEntries()
-				.findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
+			const rawEntry = (await harness.sessionManager.getEntries()).findLast(
+				(entry) => entry.type === "message" && entry.message.role === "assistant",
+			);
 			if (rawEntry?.type !== "message") throw new Error("missing raw assistant entry");
-			harness.session.appendSessionEntry({
+			await harness.session.appendSessionEntry({
 				...rawEntry,
 				id: "raw-account-copy",
 				parentId: harness.sessionManager.getLeafId(),
@@ -478,7 +482,7 @@ describe("#3131 spent account", () => {
 				expect(JSON.stringify(response)).toContain('"scope":"account"');
 				expect(JSON.stringify(response)).not.toMatch(rawAccountPayload);
 			}
-			expect(harness.sessionManager.getEntry("raw-account-copy")).toMatchObject({
+			expect(await harness.sessionManager.getEntry("raw-account-copy")).toMatchObject({
 				message: { errorMessage: accountLimit },
 			});
 		} finally {

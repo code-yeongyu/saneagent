@@ -14,17 +14,20 @@
 // Lifetime: the kernel exits the moment its control channel reaches end-of-file (the host closed it, exited or was
 // killed). A watchdog thread also checks the parent pid and kills this process when the host is gone, so a cell
 // that never yields (a busy loop, a blocking call) cannot keep the kernel alive past its host.
-import { closeSync, createReadStream, openSync, writeSync } from "node:fs";
+import "./power-throttling-startup.js";
+import { closeSync, openSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { Worker } from "node:worker_threads";
+import { openControlChannel } from "./process-control-channel.js";
 import { scanDrainText } from "./process-drain-scan.js";
 
 // Captured before any cell runs, so a cell that later replaces these never sees a frame being built.
 const stringify = JSON.stringify;
 const writeBytes = writeSync;
 const exit = process.exit.bind(process);
+// The kernel stops itself with the original: the kill guard later wraps the cell-visible process.kill.
+const signalSelf = process.kill.bind(process);
 const fromString = (text) => Buffer.from(text, "utf8");
 
 // The host refuses a frame over 10 MiB; text is split well below it (a char can escape to 6 bytes of JSON).
@@ -299,11 +302,8 @@ if (globalThis.Bun !== undefined) {
 	}
 }
 
-const frameReader = createReadStream("", { fd: controlFd });
-const frameLines = createInterface({ input: frameReader });
 // End-of-file on the control channel means the host is gone (closed, exited or killed): never outlive it.
-frameReader.once("end", () => exit(0));
-frameReader.once("close", () => exit(0));
+const controlThread = openControlChannel(controlFd, onControlLine, () => exit(0));
 // The same, from a thread a running cell cannot block: once the parent pid changes the host is gone.
 const WATCHDOG = `const { workerData } = require("node:worker_threads");
 setInterval(() => {
@@ -322,17 +322,19 @@ function deliver(message) {
 	if (lineHandler === undefined) bufferedLines.push(message);
 	else lineHandler(message);
 }
+let tokenArrived;
 const tokenReceived = new Promise((resolve) => {
-	frameLines.on("line", (line) => {
-		if (frameToken === undefined) {
-			frameToken = line;
-			resolve();
-			return;
-		}
-		if (line.length === 0) return;
-		deliver(JSON.parse(line));
-	});
+	tokenArrived = resolve;
 });
+function onControlLine(line) {
+	if (frameToken === undefined) {
+		frameToken = line;
+		tokenArrived();
+		return;
+	}
+	if (line.length === 0) return;
+	deliver(JSON.parse(line));
+}
 
 const transport = {
 	send(message) {
@@ -348,10 +350,22 @@ const transport = {
 	onMessage(handler) {
 		lineHandler = handler;
 		for (const message of bufferedLines.splice(0)) handler(message);
-		return () => frameLines.close();
+		return () => {
+			lineHandler = undefined;
+		};
 	},
 	close() {
 		setTimeout(() => exit(0), 0);
+	},
+	// The control and output threads stop holding the process open; the watchdog thread never does.
+	release() {
+		if (controlThread === null) return () => {};
+		controlThread.unref();
+		outputThread?.unref();
+		return () => {
+			controlThread.ref();
+			outputThread?.ref();
+		};
 	},
 };
 
@@ -376,7 +390,7 @@ function writeAll(bytes) {
 		} catch (error) {
 			if (error && error.code === "EAGAIN") { Atomics.wait(pause, 0, 0, 2); continue; }
 			// The host is gone. process.exit would end only this thread, leaving the frame lock held.
-			process.kill(process.pid, "SIGKILL");
+			signalSelf(process.pid, "SIGKILL");
 		}
 	}
 }
@@ -405,6 +419,7 @@ for (;;) {
 		else sendText(part.text);
 	}
 }`;
+let outputThread = null;
 if (textPipe !== null) {
 	const reader = new Worker(DRAINER, {
 		eval: true,
@@ -421,6 +436,7 @@ if (textPipe !== null) {
 		pendingResults.delete(key);
 		if (result !== undefined) sendFrame(result);
 	});
+	outputThread = reader;
 }
 
 // The crash cause reaches the host on stderr, tagged with the token, before the kernel ends (worker mode reports it
@@ -437,7 +453,7 @@ function reportCrash(error) {
 	try {
 		writeBytes(2, fromString(`\nsenpi-kernel-crash ${frameToken} ${stringify(cause)}\n`));
 	} finally {
-		process.kill(process.pid, "SIGKILL");
+		signalSelf(process.pid, "SIGKILL");
 	}
 }
 process.on("uncaughtException", reportCrash);

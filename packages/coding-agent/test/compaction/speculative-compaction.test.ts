@@ -102,6 +102,7 @@ function createContext(options?: {
 	});
 
 	return {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		registration,
@@ -134,11 +135,11 @@ describe("speculative compaction", () => {
 		expect(atTrigger).toBe(true);
 	});
 
-	it("uses the synchronously captured preparation when the session changes before generation", () => {
+	it("uses the synchronously captured preparation when the session changes before generation", async () => {
 		// Given
-		const context = createContext();
+		const context = await createContext();
 		// When
-		const snapshot = createSpeculativeCompactionSnapshot(context, {
+		const snapshot = await createSpeculativeCompactionSnapshot(context, {
 			customInstructions: "Proactively compact before the next agent turn.",
 			generation: 1,
 		});
@@ -147,7 +148,8 @@ describe("speculative compaction", () => {
 			content: [{ type: "text", text: "late mutation" }],
 			timestamp: Date.now(),
 		});
-		const lateEntryId = context.sessionManager.getEntries()[context.sessionManager.getEntries().length - 1]?.id;
+		const lateEntries = await context.sessionManager.getEntries();
+		const lateEntryId = lateEntries[lateEntries.length - 1]?.id;
 
 		// Then
 		expect(snapshot?.expectedRevision).toBe(1);
@@ -160,7 +162,7 @@ describe("speculative compaction", () => {
 		let revision = 1;
 		const context = createContext({ revision });
 		context.getMessageRevision = () => revision;
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const appliedSummaries: string[] = [];
 		context.applyCompaction = async (precomputed) => {
 			appliedSummaries.push(precomputed.summary);
@@ -190,7 +192,7 @@ describe("speculative compaction", () => {
 		let revision = 1;
 		const context = createContext({ revision });
 		context.getMessageRevision = () => revision;
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const appliedSummaries: string[] = [];
 		context.applyCompaction = async (precomputed) => {
 			appliedSummaries.push(precomputed.summary);
@@ -223,7 +225,7 @@ describe("speculative compaction", () => {
 	it("skips applyCompaction when a newer speculative generation starts before apply", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const appliedSummaries: string[] = [];
 		context.applyCompaction = async (precomputed) => {
 			appliedSummaries.push(precomputed.summary);
@@ -250,7 +252,7 @@ describe("speculative compaction", () => {
 	it("applies a completed speculative summary on the next blocking threshold", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const appliedOptions: Array<{ reason: string; expectedRevision?: number }> = [];
 		context.applyCompaction = async (_precomputed, options) => {
 			appliedOptions.push(options);
@@ -272,7 +274,7 @@ describe("speculative compaction", () => {
 	it("returns unavailable when manual compaction aborts in-flight speculative generation", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const controller = new AbortController();
 		controller.abort();
 
@@ -375,11 +377,11 @@ describe("speculative compaction", () => {
 				content: [{ type: "text", text: "retain this turn" }],
 				timestamp: 3,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 			await harness.session.compact();
 
-			expect(JSON.stringify(harness.sessionManager.getEntries())).toContain(rawSecret);
+			expect(JSON.stringify(await harness.sessionManager.getEntries())).toContain(rawSecret);
 			expect(captured).toBeDefined();
 			const capturedSecretMessage = captured?.context.messages.find(
 				(message) =>
@@ -473,13 +475,13 @@ describe("speculative compaction", () => {
 				content: [{ type: "text", text: "retain this turn" }],
 				timestamp: 3,
 			});
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 			await harness.session.compact();
 
 			// The raw session keeps the persisted secret untouched; only the
 			// outgoing summarization stream input is redacted.
-			expect(JSON.stringify(harness.sessionManager.getEntries())).toContain(rawSecret);
+			expect(JSON.stringify(await harness.sessionManager.getEntries())).toContain(rawSecret);
 			expect(contextHookRan).toBe(true);
 			// Ordered context hooks must run on the raw AgentMessage list, before
 			// convertToLlm/repair erases role + customType.
@@ -497,7 +499,7 @@ describe("speculative compaction", () => {
 	it("streams generated summary deltas to the compaction progress callback", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		const deltas: string[] = [];
 		context.registration.setResponses([fauxAssistantMessage("live summary")]);
 
@@ -516,7 +518,7 @@ describe("speculative compaction", () => {
 	it("retries a compaction summary request with a smaller input after a context-window failure", async () => {
 		// Given
 		const context = createContext({ shrink: true });
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage("", {
 				stopReason: "error",
@@ -550,7 +552,7 @@ describe("speculative compaction", () => {
 			content: [{ type: "text", text: "kept recent user" }],
 			timestamp: Date.now(),
 		});
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage("", {
 				stopReason: "error",
@@ -596,7 +598,7 @@ describe("speculative compaction", () => {
 	it("sends the conversation as native messages with a trailing summarization instruction", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("native summary")]);
 
 		// When
@@ -628,7 +630,7 @@ describe("speculative compaction", () => {
 				parameters: { type: "object", properties: {} },
 			},
 		];
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1, tools });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1, tools });
 		context.registration.setResponses([fauxAssistantMessage("with tools")]);
 
 		// When
@@ -644,7 +646,7 @@ describe("speculative compaction", () => {
 	it("throws the provider error when the summarization request fails", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage("", {
 				stopReason: "error",
@@ -661,7 +663,7 @@ describe("speculative compaction", () => {
 	it("returns undefined when the summarization stream is aborted", async () => {
 		// Given
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage("partial summary before abort", { stopReason: "aborted" }),
 		]);
@@ -679,7 +681,7 @@ describe("speculative compaction", () => {
 		const context = createContext();
 		const window = 100_000;
 		context.getContextUsage = () => ({ tokens: 86_000, contextWindow: window, percent: 86 });
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("large-input summary")]);
 
 		// When
@@ -693,7 +695,7 @@ describe("speculative compaction", () => {
 		// Given: adaptive-thinking models can burn the whole output budget on
 		// thinking and end at the cap with no text blocks at all.
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage([fauxThinking("all budget spent thinking")], { stopReason: "length" }),
 		]);
@@ -718,7 +720,7 @@ describe("speculative compaction", () => {
 		// Given: the summarization request forwards the agent's tools, so a model
 		// can hijack the request and respond with a tool call instead of text.
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([
 			fauxAssistantMessage([fauxToolCall("read", { path: "/tmp/x" })], { stopReason: "toolUse" }),
 		]);
@@ -740,7 +742,7 @@ describe("speculative compaction", () => {
 	it("rejects with a typed auth error when credentials cannot be resolved", async () => {
 		// Given
 		const context = createContext({ withAuth: false });
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("never reached")]);
 
 		// When
@@ -762,7 +764,7 @@ describe("speculative compaction", () => {
 		// Given: the default faux model advertises maxTokens 16384, below the
 		// summary headroom, so the request must use the model cap.
 		const context = createContext();
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("capped summary")]);
 
 		// When
@@ -781,7 +783,7 @@ describe("speculative compaction", () => {
 		const context = createContext({
 			models: [{ id: "faux-large", contextWindow: 200_000, maxTokens: 131_072 }],
 		});
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("roomy summary")]);
 
 		// When
@@ -803,7 +805,7 @@ describe("speculative compaction", () => {
 			models: [{ id: "faux-tight", contextWindow: 32_768, maxTokens: 32_768 }],
 			shrink: true,
 		});
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		context.registration.setResponses([fauxAssistantMessage("tight summary")]);
 
 		// When
@@ -819,7 +821,7 @@ describe("speculative compaction", () => {
 		// Given: abort must take precedence over failure diagnosis — the user
 		// cancelling a compaction must never read as a credential error.
 		const context = createContext({ withAuth: false });
-		const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+		const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 		if (!snapshot) throw new Error("expected snapshot");
 		const controller = new AbortController();
 		controller.abort();

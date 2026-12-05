@@ -471,21 +471,25 @@ describe("GPT model-switch lifecycle characterization", () => {
 		// When
 		await harness.session.setModel({ ...target, api: "openai-responses" });
 
-		// Then: one switch updates the active toolset and the prompt guidance in the same turn.
+		// Then: one switch updates the active toolset and the tool schemas sent to the model in the same turn.
+		// The prompt lists no snippet line for a tool whose schema the model already reads (senpi#5335).
+		const schemaNames = () => harness.session.agent.state.tools.map((tool) => tool.name);
 		expect(harness.session.getActiveToolNames()).toEqual(["read", "bash", "apply_patch", "grep"]);
-		expect(harness.session.systemPrompt).toContain("- apply_patch:");
-		expect(harness.session.systemPrompt).not.toContain("- edit:");
-		expect(harness.session.systemPrompt).not.toContain("- write:");
+		expect(schemaNames()).toContain("apply_patch");
+		expect(schemaNames()).not.toContain("edit");
+		expect(schemaNames()).not.toContain("write");
+		expect(harness.session.systemPrompt).not.toMatch(/^- apply_patch:/m);
 
 		// When: switching back to a non-GPT model.
 		const anthropicTarget = harness.getModel("claude-sonnet");
 		if (!anthropicTarget) throw new Error("Missing claude-sonnet model");
 		await harness.session.setModel(anthropicTarget);
 
-		// Then: guidance tracks the restored edit tools.
+		// Then: the schemas track the restored edit tools.
 		expect(harness.session.getActiveToolNames()).toEqual(["read", "bash", "grep", "edit", "write"]);
-		expect(harness.session.systemPrompt).toContain("- edit:");
-		expect(harness.session.systemPrompt).not.toContain("- apply_patch:");
+		expect(schemaNames()).toEqual(expect.arrayContaining(["edit", "write"]));
+		expect(schemaNames()).not.toContain("apply_patch");
+		expect(harness.session.systemPrompt).not.toMatch(/^- edit:/m);
 	});
 
 	it("s8 emits model_select when only the API changes", async () => {
@@ -521,11 +525,11 @@ describe("GPT model-switch lifecycle characterization", () => {
 		// Then: provider/id/contextWindow equality must not hide an API-only context change.
 		expect(selectedApis).toEqual(["openai-responses"]);
 		expect(harness.session.getActiveToolNames()).toEqual(["read", "bash", "apply_patch", "grep"]);
-		expect(harness.session.systemPrompt).toContain("- apply_patch:");
+		expect(harness.session.agent.state.tools.map((tool) => tool.name)).toContain("apply_patch");
 		expect(harness.session.getMessageRevision()).toBeGreaterThan(initialRevision);
 	});
 
-	it("s9 omits compacted-away calls while retaining a target-valid apply_patch pair", () => {
+	it("s9 omits compacted-away calls while retaining a target-valid apply_patch pair", async () => {
 		// Given
 		const manager = SessionManager.inMemory();
 		manager.appendMessage({ role: "user", content: "discarded request", timestamp: 1 });
@@ -538,7 +542,7 @@ describe("GPT model-switch lifecycle characterization", () => {
 
 		// When
 		const context: Context = {
-			messages: convertToLlm(manager.buildSessionContext().messages),
+			messages: convertToLlm((await manager.buildSessionContext()).messages),
 			tools: [createApplyPatchTool()],
 		};
 		const wireInput = convertResponsesMessages(

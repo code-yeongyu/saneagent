@@ -15,6 +15,7 @@
  */
 import type { AgentSession } from "../../core/agent-session.ts";
 import type { EffectStatus } from "./effect-record.ts";
+import type { SubscriptionOptions } from "./session-status-subscriptions.ts";
 
 /** One `effect_status` record as it travels on the wire (docs/rpc.md, "Session status stream"). */
 export interface SessionEffectStatusRecord {
@@ -32,7 +33,7 @@ export interface SessionEffectStatusRecord {
 }
 
 export function effectStatusRecord(
-	subscription: { readonly id: string; readonly seq: number },
+	subscription: { readonly id: string; readonly seq: number; readonly options?: SubscriptionOptions },
 	sessionId: string,
 	status: EffectStatus,
 	at: string,
@@ -49,6 +50,9 @@ export function effectStatusRecord(
 		...(status.outcome === undefined ? {} : { outcome: status.outcome }),
 		...(status.by === undefined ? {} : { by: status.by }),
 		at,
+		...(subscription.options?.admissionId !== undefined
+			? { admissionId: subscription.options.admissionId, generation: 0 }
+			: {}),
 	};
 }
 
@@ -56,6 +60,34 @@ export function effectStatusRecord(
 export interface SessionEffectSink {
 	owns(session: AgentSession): boolean;
 	flush(session: AgentSession, statuses: readonly EffectStatus[]): void;
+}
+
+type TranscriptKey = AgentSession["sessionManager"];
+
+interface LatestEffect {
+	/** The transcript the receipt belongs to: a session that moved to another one knows nothing of it yet. */
+	readonly transcript: TranscriptKey;
+	/** `undefined` when the transcript holds no receipt. */
+	readonly status: EffectStatus | undefined;
+}
+
+/** The newest receipt each session's transcript holds. */
+const latestEffects = new WeakMap<AgentSession, LatestEffect>();
+
+/** The newest receipt of the session's current transcript, once one was written or the transcript was read for it. */
+export function knownLatestEffect(session: AgentSession): LatestEffect | undefined {
+	const known = latestEffects.get(session);
+	return known?.transcript === session.sessionManager ? known : undefined;
+}
+
+/** What a read of `transcript` found; a receipt written meanwhile is newer and stays. */
+export function primeLatestEffect(
+	session: AgentSession,
+	transcript: TranscriptKey,
+	status: EffectStatus | undefined,
+): void {
+	if (session.sessionManager !== transcript || knownLatestEffect(session) !== undefined) return;
+	latestEffects.set(session, { transcript, status });
 }
 
 const sinks = new Set<SessionEffectSink>();
@@ -69,6 +101,8 @@ let scheduled = false;
  * transition is dropped rather than held for the life of the process.
  */
 export function noteSessionEffect(session: AgentSession, status: EffectStatus): void {
+	// Every receipt is written through here, so the newest one is known without reading the transcript again.
+	latestEffects.set(session, { transcript: session.sessionManager, status });
 	let owner: SessionEffectSink | undefined;
 	for (const sink of sinks) {
 		if (!sink.owns(session)) continue;

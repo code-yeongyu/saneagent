@@ -15,7 +15,7 @@ import type { SessionHolder } from "./session-hold-errors.ts";
 
 const HOLDER_RECORD = /^\d+\.json$/;
 
-function parseCwd(raw: string): string | undefined {
+export function parseCwd(raw: string): string | undefined {
 	const parsed: unknown = JSON.parse(raw);
 	if (typeof parsed !== "object" || parsed === null || !("cwd" in parsed)) return undefined;
 	return typeof parsed.cwd === "string" ? parsed.cwd : undefined;
@@ -33,6 +33,8 @@ export interface SessionHolderProbes extends LockProbes {
 	 * is alive but whose start time cannot be compared, so a reused pid is not mistaken for it forever.
 	 */
 	readonly holderEnded?: (generation: HolderGeneration) => Promise<boolean>;
+	/** Report a held record whose owner start time cannot be read with `unproven: true` (an interactive take-over refuses those). */
+	readonly markUnproven?: boolean;
 }
 
 async function fenced(fenceSession: (() => Promise<void>) | undefined): Promise<boolean> {
@@ -98,7 +100,12 @@ export async function liveHolders(
 							: {}),
 					}
 				: {};
-		holders.push({ pid: state.holder.pid, cwd: stable ? parseCwd(raw) : undefined, ...endpoint });
+		holders.push({
+			pid: state.holder.pid,
+			cwd: stable ? parseCwd(raw) : undefined,
+			...endpoint,
+			...(probes.markUnproven === true && state.unproven === true ? { unproven: true as const } : {}),
+		});
 	}
 	return holders;
 }

@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
+import { permissionCheck } from "./permission-check.ts";
 import { type BridgeError, generateBridgeToken, verifyBridgeToken } from "./protocol.ts";
 
 const DEFAULT_BODY_LIMIT_BYTES = 1024 * 1024;
@@ -33,6 +34,8 @@ export interface BridgeServerOptions {
 	onCall: (request: BridgeHttpCallRequest) => Promise<unknown>;
 	onEmit: (event: BridgeHttpEmitEvent, signal: AbortSignal) => Promise<void>;
 	onCompletion: (request: BridgeHttpCompletionRequest) => Promise<unknown>;
+	/** Decides a kernel's kill-guard check (senpi#5349): the session bearer token, but no permission token, so it works in full-access mode. */
+	onKillGuardCheck?: (request: unknown) => unknown;
 }
 
 export interface BridgeServerHandle {
@@ -42,7 +45,7 @@ export interface BridgeServerHandle {
 }
 
 type JsonReply = { ok: true; value: unknown } | { ok: false; error: BridgeError };
-type Route = "/call" | "/emit" | "/completion";
+type Route = "/call" | "/emit" | "/completion" | "/permission_check" | "/kill_guard_check";
 
 export async function startBridgeServer(options: BridgeServerOptions): Promise<BridgeServerHandle> {
 	const token = options.token ?? generateBridgeToken();
@@ -93,6 +96,7 @@ async function handleRequest(
 		sendJson(response, 404, { ok: false, error: transportError("not_found", "Bridge route was not found") });
 		return;
 	}
+	// Every route, the kernel shims' permission and kill-guard checks included, needs the session's bearer token.
 	const auth = parseBearerToken(request.headers.authorization);
 	if (!auth || !verifyBridgeToken(token, auth).ok) {
 		sendJson(response, 401, { ok: false, error: transportError("unauthorized", "Bridge authorization failed") });
@@ -102,6 +106,30 @@ async function handleRequest(
 	const parsed = await readJsonBody(request, options.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES);
 	if (!parsed.ok) {
 		sendJson(response, parsed.status, { ok: false, error: transportError(parsed.code, parsed.message) });
+		return;
+	}
+	if (route === "/permission_check") {
+		try {
+			sendJson(response, 200, { ok: true, value: await permissionCheck(parsed.value) });
+		} catch (error) {
+			sendJson(response, 200, { ok: false, error: bridgeError(error) });
+		}
+		return;
+	}
+
+	if (route === "/kill_guard_check") {
+		if (options.onKillGuardCheck === undefined) {
+			sendJson(response, 404, {
+				ok: false,
+				error: transportError("not_found", "The kill guard is off for this bridge"),
+			});
+			return;
+		}
+		try {
+			sendJson(response, 200, { ok: true, value: await options.onKillGuardCheck(parsed.value) });
+		} catch (error) {
+			sendJson(response, 200, { ok: false, error: bridgeError(error) });
+		}
 		return;
 	}
 
@@ -209,7 +237,14 @@ function parseEmitEvent(value: unknown): { ok: true; event: BridgeHttpEmitEvent 
 
 function routeFromUrl(rawUrl: string): Route | undefined {
 	const path = new URL(rawUrl, "http://127.0.0.1").pathname;
-	if (path === "/call" || path === "/emit" || path === "/completion") return path;
+	if (
+		path === "/call" ||
+		path === "/emit" ||
+		path === "/completion" ||
+		path === "/permission_check" ||
+		path === "/kill_guard_check"
+	)
+		return path;
 	return undefined;
 }
 
@@ -221,8 +256,12 @@ function parseBearerToken(header: string | undefined): string | undefined {
 
 function sendJson(response: ServerResponse, status: number, body: JsonReply): void {
 	if (response.destroyed) return;
-	response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-	response.end(JSON.stringify(body));
+	const encoded = JSON.stringify(body);
+	response.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"content-length": Buffer.byteLength(encoded),
+	});
+	response.end(encoded);
 }
 
 function bridgeError(error: unknown): BridgeError {

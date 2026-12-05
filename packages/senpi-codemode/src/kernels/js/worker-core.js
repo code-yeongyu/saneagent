@@ -8,9 +8,13 @@ import { installSessionCwd } from "./worker-cwd.js";
 import { installPackageResolver } from "./worker-package-resolve.js";
 import { createHeapProbe } from "./worker-heap.js";
 import { createRejectionReports } from "./rejection-reports.js";
+import { createRetireOffer } from "./retire-offer.js";
+import { captureGlobalBaseline, REPORTED_GLOBAL_NAMES, userGlobalNames } from "./worker-global-sizes.js";
 import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
+import { installSecretResolverHook } from "./worker-secret-fill.js";
+import { formatValueRepr } from "./value-repr.js";
 
 // Mirrors INTERRUPT_ACK_OP, CHILD_LIFECYCLE_OP, and MEMORY_COLLECTED_OP in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const INTERRUPT_ACK_OP = "interrupt-ack";
@@ -35,8 +39,11 @@ export function createWorkerCore(transport, options) {
 	const restoreOwnership = installCellOwnership();
 	let runtime = null;
 	let memory = null;
+	let globalBaseline = null;
 	let heapProbe = null;
 	let activeCell = null;
+	// The kill guard's judge, imported by URL before the runtime installs its wrappers (senpi#5349).
+	let killGuard;
 	const rejections = createRejectionReports({
 		activeCell: () => activeCell,
 		emitText: (data) => emit({ type: "text", stream: "stderr", data }),
@@ -50,6 +57,7 @@ export function createWorkerCore(transport, options) {
 		getRuntime: () => runtime,
 		emit: (message) => transport.send(message),
 		nestedInvokes,
+		runAuthority: options.runAuthority,
 	});
 
 	function emit(message) {
@@ -67,12 +75,16 @@ export function createWorkerCore(transport, options) {
 			return;
 		}
 		const startedAtMs = performance.now();
+		if (killGuard?.notice !== undefined) {
+			emit({ type: "text", stream: "stderr", data: killGuard.notice });
+			killGuard = { ...killGuard, notice: undefined };
+		}
 		const release = Promise.withResolvers();
 		const cell = { cellId: message.cellId, interruption: null, released: false, release: release.reject };
 		activeCell = cell;
 		rejections.startCell(cell);
 		try {
-			const run = runInCell(cell, () =>
+			const execute = () => runInCell(cell, () =>
 				runtime.run(message.code, message.cellId, {
 					emit: (event) => {
 						if (releasedCellError() === undefined) emit(event);
@@ -80,12 +92,13 @@ export function createWorkerCore(transport, options) {
 					callTool: async (toolName, args) => await callTool(toolName, args),
 				}),
 			);
-			const value = await Promise.race([run, release.promise]);
+			const run = options.runAuthority ? options.runAuthority(message.authority, execute, message.code) : execute();
+			const outcome = await Promise.race([run, release.promise]);
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: valueRepr(value), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: formatValueRepr(outcome.value, { autoDisplay: outcome.autoDisplay }), durationMs: durationMs(startedAtMs), ...memoryReport(), ...globalsReport() });
 		} catch (error) {
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport(), ...globalsReport() });
 		} finally {
 			if (activeCell === cell) activeCell = null;
 		}
@@ -93,6 +106,12 @@ export function createWorkerCore(transport, options) {
 
 	function memoryReport() {
 		return memory === null ? {} : { memory: memory.afterCell() };
+	}
+
+	function globalsReport() {
+		if (globalBaseline === null) return {};
+		const names = userGlobalNames(globalBaseline, runtime?.preludeExports);
+		return { globalCount: names.length, globalNames: names.slice(0, REPORTED_GLOBAL_NAMES) };
 	}
 
 	async function callTool(toolName, args) {
@@ -150,7 +169,21 @@ export function createWorkerCore(transport, options) {
 		emit({ type: "status", event: { op: INTERRUPT_ACK_OP, cellId: activeCell.cellId, shellWaitActive: runtime.shellWaitActive } });
 	}
 
+	// A tool a cell defined stays callable between cells, so its kernel is never retired.
+	const retire = createRetireOffer({
+		transport,
+		emit,
+		occupied: () =>
+			activeCell !== null || pendingTools.size > 0 || nestedInvokes.size > 0 || (runtime?.kernelTools.defined().length ?? 0) > 0,
+	});
+
 	function onMessage(message) {
+		// The host holds every message back while an offer is open; one arriving anyway ends the offer first.
+		retire.end();
+		if (message.type === "retire-offer") {
+			retire.offer();
+			return;
+		}
 		if (message.type === "run" || message.type === "interrupt" || message.type === "close") memory?.cancelIdle();
 		if (kernelTools.handle(message)) return;
 		if (message.type === "kernel-tools-names") {
@@ -165,24 +198,36 @@ export function createWorkerCore(transport, options) {
 			return;
 		}
 		if (message.type === "init") {
-			applySessionEnvironment(message.sessionEnv);
+			if (message.killGuard !== undefined && killGuard === undefined) {
+				void loadKillGuard(message.killGuard).then((loaded) => {
+					killGuard = loaded;
+					onMessage(message);
+				});
+				return;
+			}
+			applySessionEnvironment(message.sessionEnv, message.removedEnv, message.inheritedSet);
 			installSessionCwd(options.cwd, options.cwdInstallOptions);
 			installKernelWebView(requestWebViewPort);
+			installSecretResolverHook(callTool);
 			installPackageResolver();
 			runtime = new JsWorkerRuntime({
 				cwd: options.cwd,
 				parallelPoolWidth: options.parallelPoolWidth,
 				localRoots: message.connection.localRoots,
 				artifactsDir: message.connection.artifactsDir,
+				permissionIO: options.permissionIO,
 				kernelGeneration: message.kernelGeneration ?? 1,
 				hostToolNames: message.hostToolNames ?? [],
 				foreignLanguageNames: message.foreignLanguageNames ?? [],
 				kernelToolsDisabled: message.kernelToolsDisabled === true,
+				scopeHelper: message.scopeHelper === true,
+				...(killGuard?.guard === undefined ? {} : { killGuard: killGuard.guard }),
 				onChildEvent: (event) => emit({ type: "status", event: { op: CHILD_LIFECYCLE_OP, ...event } }),
 				onShellWaitChange: () => {
 					if (activeCell?.interruption) acknowledgeInterrupt();
 				},
 			});
+			globalBaseline = captureGlobalBaseline();
 			// A process-mode kernel measures its memory host-side as a footprint; the in-heap
 			// worker reading would contradict it, so the child keeps memory collection off.
 			if (message.memory && !options.processModeMemory) {
@@ -231,18 +276,31 @@ export function createWorkerCore(transport, options) {
 	};
 }
 
+// Judge missing: the cell runs unguarded with one notice, as the design's L2 shim does when its judge is gone.
+async function loadKillGuard(spec) {
+	try {
+		const judge = await import(String(spec.moduleUrl));
+		return { guard: { judge, agentPid: spec.agentPid } };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return { notice: `[senpi:kill-guard] the kill guard's judge could not be loaded in this kernel (${detail}); signals from cells are not judged.\n` };
+	}
+}
+
 function durationMs(startedAtMs) {
 	return Math.max(0, Math.round(performance.now() - startedAtMs));
 }
 
-function applySessionEnvironment(sessionEnv) {
+// removedEnv/inheritedSet: the RPC host's supervisor hand-off this thread's env copy must not keep, and the origin
+// attribution it carries instead (senpi#5635). Deleted like an unprovided session key, so the pin below covers them.
+function applySessionEnvironment(sessionEnv, removedEnv = [], inheritedSet = {}) {
 	const provided = new Set(Object.keys(sessionEnv ?? {}));
 	const deleted = [];
-	for (const key of SESSION_ENVIRONMENT_KEYS) {
+	for (const key of [...SESSION_ENVIRONMENT_KEYS, ...removedEnv]) {
 		if (key in process.env && !provided.has(key)) deleted.push(key);
 		delete process.env[key];
 	}
-	const applied = Object.entries(sessionEnv ?? {});
+	const applied = [...Object.entries(inheritedSet), ...Object.entries(sessionEnv ?? {})];
 	for (const [key, value] of applied) process.env[key] = value;
 	// A worker's process.env is its own view: Bun.$ and node:child_process read it, but Bun.spawn
 	// without an explicit env inherits the OS environ, which also still holds deleted keys because
@@ -250,11 +308,6 @@ function applySessionEnvironment(sessionEnv) {
 	// pins the worker's environment view for such children (see worker-shell-capture.js).
 	globalThis.__senpi_session_env_deletions__ = deleted;
 	globalThis.__senpi_session_env_applied__ = applied.length > 0 || deleted.length > 0;
-}
-
-function valueRepr(value) {
-	if (value === undefined) return undefined;
-	return JSON.stringify(value);
 }
 
 function cellInterruptedError(reason) {
@@ -265,7 +318,7 @@ function cellInterruptedError(reason) {
 
 function bridgeError(error) {
 	if (error instanceof Error) {
-		return { name: error.name, message: error.message, stack: error.stack, ...(typeof error.code === "string" ? { code: error.code } : {}) };
+		return { name: error.name, message: error.message, stack: error.stack, ...(typeof error.code === "string" ? { code: error.code } : {}), ...(error.code === "cell_permission_denied" && error.rule ? { permissionRule: error.rule } : {}) };
 	}
 	return { message: String(error) };
 }

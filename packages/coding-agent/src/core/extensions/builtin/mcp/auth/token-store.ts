@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { AuthorizationServerMetadata, OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { getAgentDir } from "../../../../../config.ts";
 import { type HeldFileLock, lockWithLossHandling } from "../../../../file-lock.ts";
 import { adoptLegacyRecord, type LegacyMigration, readRecordAsync } from "./legacy-migration.ts";
@@ -10,18 +10,68 @@ import { adoptLegacyRecord, type LegacyMigration, readRecordAsync } from "./lega
 // OAuth credential record of one server, persisted at
 // <agentDir>/mcp-auth/<sha256(serverName \0 serverUrl)>/tokens.json (dir 0700, file 0600).
 // Records an older senpi stored by URL alone (<sha256(serverUrl)>) move to the first server that reads them.
+// A dynamic registration, with the redirect URIs this client sent when it registered (senpi#6327).
+export type McpClientRegistration = OAuthClientInformationFull & { redirectUrisSent?: string[] };
+
+export interface McpAuthorizationProof {
+	readonly credentialIdentity: string;
+	readonly previousCredentialIdentity?: string;
+	readonly issuer: string;
+	readonly resource: string;
+	readonly clientIdentity: string;
+	readonly scope: string;
+	readonly refreshScope?: string;
+}
+
+export interface McpAuthorization {
+	readonly version: 1;
+	readonly id: string;
+	readonly proof?: McpAuthorizationProof;
+}
+
+/**
+ * What one authorization flow redirected the user with, recorded before the redirect next to its PKCE verifier
+ * (RFC 9207, spec 2026-07-28 Authorization Response Validation): the response is checked against, and its code
+ * redeemed at, this authorization server only, whatever discovery record the store holds when the answer arrives.
+ */
+export interface McpAuthorizationFlow {
+	readonly issuer: string;
+	readonly authorizationServerUrl: string;
+	readonly authorizationServerMetadata?: AuthorizationServerMetadata;
+	readonly issParameterSupported: boolean;
+	readonly resource: string;
+	readonly clientId?: string;
+	readonly redirectUri?: string;
+}
+
 export interface McpStoredAuth {
+	readonly scope?: string;
+	readonly refreshScope?: string;
+	readonly authorization?: McpAuthorization;
 	accessToken?: string;
 	refreshToken?: string;
-	clientInfo?: OAuthClientInformationFull;
+	clientInfo?: McpClientRegistration;
+	// Registered by an authorization flow that has not completed; replaces clientInfo, and the refresh token issued
+	// to it, only when that flow's code exchange succeeds (senpi#6327).
+	pendingClientInfo?: McpClientRegistration;
 	codeVerifier?: string;
+	// The flow record written with codeVerifier by a flow that persists its verifier.
+	authorizationFlow?: McpAuthorizationFlow;
 	discoveryState?: OAuthDiscoveryState;
 	resource?: string;
 	// Absolute expiry (epoch ms) derived from tokens.expires_in at save time.
 	expiresAt?: number;
+	// When the token response that set expiresAt arrived (epoch ms): expiresAt - obtainedAt is the token lifetime.
+	obtainedAt?: number;
 	// Authorization server that issued accessToken/refreshToken (senpi#2940). The refresh token is only ever
 	// presented to this server; a record without it binds to discoveryState.authorizationServerUrl.
 	issuer?: string;
+	// Scopes a 403 insufficient_scope challenge asked for (space-separated); the next sign-in requests them with the
+	// granted scope, and a successful authorization clears them.
+	stepUpScope?: string;
+	// `oauth.authServerMetadataUrl` this record's discovery and grant were made under (D-13); absent when none was set.
+	// A config with another setting (or none) never presents or refreshes this grant.
+	authServerMetadataUrl?: string;
 }
 
 export interface TokenStoreLockOptions {
@@ -85,6 +135,9 @@ export class McpTokenStore<TRecord extends McpStoredAuth = McpStoredAuth> {
 
 	get rootDir(): string {
 		return join(this.#agentDir, AUTH_ROOT);
+	}
+	get agentDir(): string {
+		return this.#agentDir;
 	}
 	get dir(): string {
 		return join(this.rootDir, this.#hash);

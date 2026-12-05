@@ -1,6 +1,6 @@
 // Issue #3465: disabling model fallback must not be the only way to control account spending.
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
 	type AccountSlot,
 	emptyCredential,
@@ -16,17 +16,12 @@ import type { SDKMessage, SdkQuery } from "../../../src/core/extensions/builtin/
 import { loadAnthropicSubscriptionProviderSettings } from "../../../src/core/extensions/builtin/anthropic-subscription/settings.ts";
 import { withAuthGuidance } from "../../../src/core/extensions/builtin/anthropic-subscription/stream-guidance.ts";
 import { InMemorySettingsStorage, SettingsManager } from "../../../src/core/settings-manager.ts";
+import { cliAccountOf, cliAuthBlock, cliLaneEnv, cliSlot } from "../../support/claude-cli-test-slots.ts";
 
 const now = 1_800_000_000_000;
 const providerId = "anthropic-subscription";
-const primary: AccountSlot = {
-	name: "primary",
-	access: "primary",
-	refresh: "primary-refresh",
-	expires: now + 86_400_000,
-	source: "login",
-};
-const secondary: AccountSlot = { ...primary, name: "secondary", access: "secondary" };
+const primary: AccountSlot = cliSlot("primary");
+const secondary: AccountSlot = cliSlot("secondary");
 
 function settings(
 	global: Readonly<Record<string, unknown>> = {},
@@ -46,7 +41,7 @@ async function configure(accounts: AccountSlot[] = [primary, secondary]) {
 	await store.modify(providerId, async () => ({ ...emptyCredential(), accounts, pinned: "primary" }));
 	overrideAuthLaneBoundary({
 		createStore: () => store,
-		env: () => ({}),
+		env: () => cliLaneEnv(),
 		now: () => now,
 	});
 	return store;
@@ -59,7 +54,7 @@ function request(
 ) {
 	const attempts: string[] = [];
 	const query: SdkQuery = ({ options: sdkOptions }) => {
-		const account = sdkOptions?.env?.CLAUDE_CODE_OAUTH_TOKEN ?? "missing";
+		const account = cliAccountOf(sdkOptions?.env);
 		attempts.push(account);
 		return {
 			async *[Symbol.asyncIterator](): AsyncGenerator<SDKMessage> {
@@ -109,7 +104,6 @@ afterEach(() => {
 	// A plain rate limit is held per session in process memory (senpi#3466); every case reuses one session.
 	for (const name of ["primary", "secondary", "alpha", "bravo"]) forgetSessionBlocksFor(name);
 	resetAuthLaneBoundary();
-	vi.useRealTimers();
 });
 
 describe("Anthropic account fallback opt-out", () => {
@@ -253,7 +247,7 @@ describe("Anthropic account fallback opt-out", () => {
 	it("points an auth-blocked account at /login and calls its time a re-check, not a wait", async () => {
 		// senpi#3672: an auth block does not clear by waiting; its time is only when the account is checked again.
 		const recheck = now + 60_000;
-		await configure([{ ...primary, blockReason: "auth_error", blockedUntil: recheck }, secondary]);
+		await configure([{ ...primary, ...cliAuthBlock(cliSlot("primary").dirId, recheck, now) }, secondary]);
 		const run = request(settings({ accountFallback: false }), () => undefined);
 		await expect(run.completion).rejects.toMatchObject({ name: "AllAccountsBlockedError" });
 		const shown = await shownGuidance(run.completion);
@@ -273,14 +267,19 @@ describe("Anthropic account fallback opt-out", () => {
 	});
 
 	it("still retries a transient failure on the same account", async () => {
-		vi.useFakeTimers();
 		await configure();
+		// The backoff is the lane's injected wait, answered at once: no timer races the lane's real store reads (senpi#3465).
+		const waits: number[] = [];
+		overrideAuthLaneBoundary({
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+		});
 		let failures = 0;
 		const run = request(settings({ accountFallback: false }), () => (failures++ === 0 ? "overloaded" : undefined));
-		const completed = expect(run.completion).resolves.toHaveLength(1);
-		await vi.runAllTimersAsync();
-		await completed;
+		await expect(run.completion).resolves.toHaveLength(1);
 		expect(run.attempts).toEqual(["primary", "primary"]);
+		expect(waits).toEqual([1_000]);
 	});
 
 	it.each([

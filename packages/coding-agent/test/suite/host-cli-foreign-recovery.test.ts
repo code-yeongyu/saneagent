@@ -3,6 +3,7 @@ import { existsSync, watch } from "node:fs";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { CHILD_PROBE_MS_ENV } from "../../src/modes/rpc/host-child-health.ts";
 import { createHostDaemonPaths, generationPaths } from "../../src/modes/rpc/host-daemon-paths.ts";
 import { readHostRegistration } from "../../src/modes/rpc/host-daemon-registration.ts";
 import { processIsLive } from "../../src/utils/process-identity.ts";
@@ -39,7 +40,9 @@ it.skipIf(process.platform === "win32")(
 		const qa = await hostCliSandbox("foreign");
 		const home = join(qa.root, "home");
 		await mkdir(home);
-		const environment = { HOME: home };
+		// This case is the silent window BEFORE the supervisor calls its stopped child unresponsive (oh-my-openagent#14659
+		// is the case after it): the probe interval is kept far beyond the test.
+		const environment = { HOME: home, [CHILD_PROBE_MS_ENV]: "600000" };
 		const cli = (args: string[]) => runHostCli(qa, [...args, "--json"], environment);
 		const extension = join(qa.specDir, "foreign.mjs");
 		await writeFile(
@@ -57,7 +60,7 @@ it.skipIf(process.platform === "win32")(
 			{ mode: 0o600 },
 		);
 		const start = await cli(["ensure", "--launch-spec", spec]);
-		expect(start.exitCode).toBe(0);
+		expect(start.exitCode, `${start.stdout}${start.stderr}`).toBe(0);
 		const paths = createHostDaemonPaths({ agentDir: qa.agentDir, socket: qa.socket });
 		const registration = await readHostRegistration(paths);
 		if (!registration || registration.record.processStartTime === null)
@@ -99,7 +102,7 @@ it.skipIf(process.platform === "win32")(
 			expect(await waitForPidGone(expected.pid, 30_000)).toBe(true);
 			expect(await waitForPidGone(child.pid, 30_000)).toBe(true);
 			const successor = await cli(["ensure"]);
-			expect(successor.exitCode).toBe(0);
+			expect(successor.exitCode, `${successor.stdout}${successor.stderr}`).toBe(0);
 			const current = onlyJsonLine(successor);
 			expect(current.instanceId).not.toBe(expected.instanceId);
 			const stale = await cli(["stop", "--force", "--expected-generation", JSON.stringify(expected)]);

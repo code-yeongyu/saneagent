@@ -1,9 +1,11 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import childProcess, { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import { access, mkdir, mkdtemp, readFile, rm, stat, watch, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFailed, vi } from "vitest";
 import { VERSION } from "../src/config.ts";
 import { type HostPidFileWriter, readHostRegistration } from "../src/modes/rpc/host-daemon-registration.ts";
 import { GENERATION_HANDOFF_CAPABILITY, HostEnsureRefusedError } from "../src/modes/rpc/host-decision.ts";
@@ -22,28 +24,41 @@ import {
 	readProcessStartTime,
 	waitForStartTime,
 } from "../src/utils/process-identity.ts";
-import { killAndWait, processesUnder, reapProcessesUnder, waitForPidGone } from "./helpers/spawned-host-reaper.ts";
+import {
+	collectSpawnedHosts,
+	killAndWait,
+	processesUnder,
+	reapCollectedHosts,
+	waitForPidGone,
+} from "./helpers/spawned-host-reaper.ts";
+import { hostSpawnEnv } from "./helpers/rpc-host-spawn-env.ts";
 
 const roots: string[] = [];
 const children: ChildProcess[] = [];
+const diagnosticCleanups = new Set<() => void>();
 const fixture = join(import.meta.dirname, "fixtures", "rpc-host-fixture.mjs");
 const incompatibleProtocolFixture = join(import.meta.dirname, "fixtures", "rpc-incompatible-protocol-host.ts");
+const readinessDiagnosticFixture = join(import.meta.dirname, "fixtures", "rpc-readiness-diagnostic.mjs");
 /** What a host must advertise before any client may attach: protocol capabilities, never a version. */
 const CAPABILITIES = "multi_session,extension_events,session_context,session_kind";
 /** A host that can drain into a successor generation: the only kind a client may ever hand off from. */
 const HANDOFF_CAPABILITIES = `${CAPABILITIES},${GENERATION_HANDOFF_CAPABILITY}`;
 
 afterEach(async () => {
-	for (const child of children.splice(0)) await killAndWait(child);
-	for (const root of roots.splice(0)) {
-		await stopManagedRoot(root);
-		// Most hosts here are spawned by PRODUCTION code: detached, with only a pid handed back, and
-		// some cases deliberately leave a registration the teardown above cannot act on (an unguarded
-		// pidfile, an ensure that cleaned its own state). The sandbox path still names every one of
-		// them, and the wait is what keeps the removal below from racing a host that is still writing.
-		await reapProcessesUnder(root);
-		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-	}
+	for (const cleanup of diagnosticCleanups) cleanup();
+	const spawned = children.splice(0);
+	const pending = roots.splice(0);
+	// Most hosts here are spawned by PRODUCTION code: detached, with only a pid handed back, and
+	// some cases deliberately leave a registration the teardown cannot act on (an unguarded pidfile,
+	// an ensure that cleaned its own state). The sandbox path still names every one of them, and the
+	// wait is what keeps the removals below from racing a host that is still writing. The snapshot is
+	// taken BEFORE anything is signalled: a supervisor's host child is re-parented out of the tree the
+	// moment its supervisor dies, and argv never named it.
+	const scope = { children: spawned, roots: pending };
+	const collected = collectSpawnedHosts(scope);
+	for (const root of pending) await stopManagedRoot(root);
+	await reapCollectedHosts(collected, scope);
+	for (const root of pending) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }, 60_000);
 
 describe("ensureHost", () => {
@@ -131,6 +146,8 @@ describe("ensureHost", () => {
 			socket: qa.socket,
 			reused: false,
 			release: expect.any(Function),
+			// senpi#7818: a start it performed carries its phases; this fixture is an uncoordinated (legacy) launch.
+			startup: [{ phase: "public_verified", atMs: expect.any(Number) }],
 		});
 		expect(second).toEqual({ pid: first.pid, socket: qa.socket, reused: true, release: expect.any(Function) });
 		expect((await protocolInfo(qa.socket)).data).toMatchObject({ serverVersion: VERSION });
@@ -138,13 +155,13 @@ describe("ensureHost", () => {
 
 	it("attaches to a compatible unmanaged host", async () => {
 		const qa = await scratch("compatible-unmanaged");
-		const child = spawn(process.execPath, [fixture, qa.socket, VERSION, CAPABILITIES, "answer"], {
+		const child = spawn(process.execPath, [fixture, qa.socket, VERSION, CAPABILITIES, "gated"], {
 			detached: true,
-			stdio: "ignore",
+			stdio: ["pipe", "pipe", "pipe"],
 		});
 		children.push(child);
+		await waitForProtocol(child);
 		if (child.pid === undefined) throw new Error("fixture did not spawn");
-		await waitForProtocol(qa.socket);
 		const result = await ensureFixtureHost(qa);
 		expect(result.reused).toBe(true);
 		expect(result.pid).toBe(0);
@@ -378,10 +395,12 @@ describe("ensureHost", () => {
 				readinessTimeoutMs: 300,
 				spawn: {
 					command: process.execPath,
-					args: ["-e", "process.stderr.write('fixture readiness diagnostic\\n'); setInterval(() => {}, 1000)"],
+					args: [readinessDiagnosticFixture, qa.root],
 				},
 			}),
-		).rejects.toThrow(/did not answer get_protocol_info.*fixture readiness diagnostic/s);
+		).rejects.toThrow(
+			/RPC host startup timed out: phase=public_verified; limit=overall;.*fixture readiness diagnostic/s,
+		);
 		await expect(access(daemonPaths(qa).pointerFile)).rejects.toMatchObject({ code: "ENOENT" });
 		await expect(access(qa.socket)).rejects.toMatchObject({ code: "ENOENT" });
 	}, 10_000);
@@ -403,10 +422,12 @@ describe("ensureHost", () => {
 						: readProcessStartTime(pid),
 				spawn: {
 					command: process.execPath,
-					args: ["-e", "process.stderr.write('fixture readiness diagnostic\\n'); setInterval(() => {}, 1000)"],
+					args: [readinessDiagnosticFixture, qa.root],
 				},
 			}),
-		).rejects.toThrow(/did not answer get_protocol_info.*fixture readiness diagnostic/s);
+		).rejects.toThrow(
+			/RPC host startup timed out: phase=public_verified; limit=overall;.*fixture readiness diagnostic/s,
+		);
 		await expect(access(daemonPaths(qa).pointerFile)).rejects.toMatchObject({ code: "ENOENT" });
 		await expect(access(qa.socket)).rejects.toMatchObject({ code: "ENOENT" });
 	}, 10_000);
@@ -428,10 +449,12 @@ describe("ensureHost", () => {
 					pinned ? ((await readProcessStartTime(pid)) ?? pinned) : readProcessStartTime(pid),
 				spawn: {
 					command: process.execPath,
-					args: ["-e", "process.stderr.write('fixture readiness diagnostic\\n'); setInterval(() => {}, 1000)"],
+					args: [readinessDiagnosticFixture, qa.root],
 				},
 			}),
-		).rejects.toThrow(/did not answer get_protocol_info.*fixture readiness diagnostic/s);
+		).rejects.toThrow(
+			/RPC host startup timed out: phase=public_verified; limit=overall;.*fixture readiness diagnostic/s,
+		);
 		await expect(access(daemonPaths(qa).pointerFile)).rejects.toMatchObject({ code: "ENOENT" });
 	}, 10_000);
 
@@ -514,6 +537,7 @@ describe("ensureHost", () => {
 		const qa = await scratch("dead-probe");
 		// A real process that has already exited: liveness is genuinely false.
 		const dead = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+		children.push(dead);
 		await new Promise<void>((resolve) => dead.once("exit", () => resolve()));
 		await writeRegistration(qa, { pid: dead.pid ?? 0, processStartTime: "stale" });
 		let probeCalls = 0;
@@ -687,34 +711,58 @@ describe.skipIf(process.platform === "win32")("protocol fixture self-termination
 		expect(await waitForPidGone(host, 15_000)).toBe(true);
 	}, 30_000);
 
-	it("exits when the process that started it is gone", async () => {
-		// A SIGKILLed test runner cannot run any teardown at all; the fixture notices that it has
-		// been reparented and leaves on its own.
-		const qa = await scratch("fixture-orphan");
-		const launcher = spawn(
-			process.execPath,
-			[
-				"-e",
-				"const { spawn } = require('node:child_process');" +
-					"spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'ignore' }).unref();" +
-					"setInterval(() => {}, 1000);",
-				fixture,
-				qa.socket,
-				VERSION,
-				CAPABILITIES,
-				"answer",
-			],
-			{ stdio: "ignore" },
-		);
-		children.push(launcher);
-		await waitForProtocol(qa.socket);
-		const host = processesUnder(qa.root).find((pid) => pid !== launcher.pid);
-		expect(host).toBeGreaterThan(0);
+	it.each(["native", "simulated subreaper"])(
+		"exits when the process that started it is gone (%s)",
+		async (reparent) => {
+			// A SIGKILLed test runner cannot run any teardown at all; the fixture notices that it has
+			// been reparented and leaves on its own.
+			const qa = await scratch("fixture-orphan");
+			// #4761: Darwin reparents to pid 1. Model a non-1 reparent using IPC disconnect as the
+			// parent's death signal, without replacing the fixture's watchdog or termination logic.
+			const simulatedSubreaper = reparent === "simulated subreaper";
+			const preload =
+				"let parentPid = process.ppid;" +
+				"Object.defineProperty(process, 'ppid', { get: () => parentPid });" +
+				"process.once('disconnect', () => { parentPid = process.pid; });";
+			const launcher = spawn(
+				process.execPath,
+				[
+					"-e",
+					"const { spawn } = require('node:child_process');" +
+						"const child = spawn(process.execPath, process.argv.slice(1), " +
+						`{ detached: true, stdio: ['pipe', 'inherit', 'inherit'${simulatedSubreaper ? ", 'ipc'" : ""}] });` +
+						"child.stdin.end('go\\n');" +
+						"child.once('error', error => { throw error; });" +
+						"child.once('exit', (code, signal) => {" +
+						"if (signal) process.kill(process.pid, signal); else process.exit(code);" +
+						"});" +
+						"child.unref();" +
+						"setInterval(() => {}, 1000);",
+					"--",
+					...(simulatedSubreaper ? ["--import", `data:text/javascript,${encodeURIComponent(preload)}`] : []),
+					fixture,
+					qa.socket,
+					VERSION,
+					CAPABILITIES,
+					"gated",
+				],
+				{ stdio: ["ignore", "pipe", "pipe"] },
+			);
+			children.push(launcher);
+			await waitForProtocol(launcher);
+			const host = processesUnder(qa.root).find((pid) => pid !== launcher.pid);
+			expect(host).toBeGreaterThan(0);
 
-		await killAndWait(launcher);
+			// The fixture inherits the launcher's stdout. `close` waits for that last writer, even
+			// after the launcher exits, so subscribe before killing and await the fixture's exit.
+			const exited = once(launcher, "close", { signal: AbortSignal.timeout(15_000) });
+			await killAndWait(launcher);
+			await exited;
 
-		expect(await waitForPidGone(host ?? 0, 15_000)).toBe(true);
-	}, 30_000);
+			expect(await waitForPidGone(host ?? 0, 15_000)).toBe(true);
+		},
+		30_000,
+	);
 });
 
 describe("defaultHostLaunch", () => {
@@ -855,32 +903,147 @@ async function scratch(label: string): Promise<Qa> {
 	return { root, agentDir: join(root, "agent"), socket: join(root, "rpc.sock") };
 }
 
-function ensureFixtureHost(qa: Qa, overrides: Overrides = {}) {
-	return ensureHost({
-		agentDir: qa.agentDir,
-		socket: qa.socket,
-		_test: {
-			readinessTimeoutMs: overrides.readinessTimeoutMs,
-			stopTimeoutMs: overrides.stopTimeoutMs,
-			spawn: overrides.spawn ?? {
-				command: process.execPath,
-				args: [fixture, qa.socket, VERSION, CAPABILITIES, "answer"],
-			},
-			readProcessStartTime: overrides.readProcessStartTime,
-			beforePidFileWrite: overrides.beforePidFileWrite,
+async function waitForDiagnosticMarker(
+	root: string,
+	signal: AbortSignal,
+	watchMarker = (watchSignal: AbortSignal) => watch(root, { signal: watchSignal }),
+) {
+	const controller = new AbortController();
+	const events = watchMarker(AbortSignal.any([signal, controller.signal]));
+	// fs/promises.watch is lazy: next() attaches the watcher before the existence check.
+	let next = events.next();
+	void next.catch(() => {});
+	const markerExists = () =>
+		access(join(root, "stderr-ready")).then(
+			() => true,
+			() => false,
+		);
+	try {
+		// The marker may predate watcher attachment; notifications can omit or coalesce names.
+		if (await markerExists()) return;
+		while (!(await next).done) {
+			if (await markerExists()) return;
+			next = events.next();
+			void next.catch(() => {});
+		}
+		if (await markerExists()) return;
+		throw new Error("diagnostic marker watch ended before stderr-ready appeared");
+	} finally {
+		controller.abort();
+		await events.return?.();
+	}
+}
+
+// #4708: marker existence must survive missed and coalesced watcher notifications.
+describe("diagnostic marker wait", () => {
+	it.each(["before-watch", null, "unrelated", "watch-ended"] as const)(
+		"settles the marker wait with %s notification",
+		async (filename) => {
+			const qa = await scratch("marker-notification");
+			const controller = new AbortController();
+			if (filename === "before-watch") await writeFile(join(qa.root, "stderr-ready"), "");
+			const watchMarker = () =>
+				(async function* (): AsyncGenerator<{ eventType: "rename"; filename: string | null }, undefined> {
+					if (filename === "watch-ended") return undefined;
+					if (filename !== "before-watch") {
+						// Let the initial existence check and one event re-check observe absence.
+						yield { eventType: "rename" as const, filename: "before-marker" };
+						await writeFile(join(qa.root, "stderr-ready"), "");
+						yield { eventType: "rename" as const, filename };
+					}
+					throw new Error("marker was missed");
+				})();
+			try {
+				const ready = waitForDiagnosticMarker(qa.root, controller.signal, watchMarker);
+				if (filename === "watch-ended") {
+					await expect(ready).rejects.toThrow("diagnostic marker watch ended before stderr-ready appeared");
+				} else {
+					await expect(ready).resolves.toBeUndefined();
+				}
+			} finally {
+				controller.abort();
+			}
 		},
-	});
+	);
+});
+
+async function ensureFixtureHost(qa: Qa, overrides: Overrides = {}) {
+	const controller = new AbortController();
+	// Arm before spawn. These cases time protocol readiness, not the runtime's first instruction:
+	// under CPU pressure SIGTERM can otherwise arrive before the fixture ever writes its diagnostic.
+	// #4708: fixture startup is bounded by the test, not a second wall-clock readiness budget.
+	const markerReady =
+		overrides.spawn?.args[0] === readinessDiagnosticFixture
+			? waitForDiagnosticMarker(qa.root, controller.signal)
+			: undefined;
+	let diagnosticReady = markerReady;
+	// Startup may fail before the pidfile hook awaits the fixture; cancellation must still be observed.
+	void markerReady?.catch(() => {});
+	const spawnOriginal = childProcess.spawn;
+	const diagnostic: { child?: ChildProcess } = {};
+	const spawnSpy = markerReady
+		? vi.spyOn(childProcess, "spawn").mockImplementation((...args: Parameters<typeof spawnOriginal>) => {
+				const child = spawnOriginal(...args);
+				if (markerReady && args[1]?.[0] === readinessDiagnosticFixture) {
+					diagnostic.child = child;
+					diagnosticReady = Promise.race([
+						markerReady,
+						once(child, "exit", { signal: controller.signal }).then(([code, signal]) => {
+							throw new Error(`diagnostic fixture exited before stderr marker (code ${code}, signal ${signal})`);
+						}),
+					]);
+					void diagnosticReady.catch(() => {});
+				}
+				return child;
+			})
+		: undefined;
+	// ensureHost imports the native named export; observe its real child without a product seam.
+	if (spawnSpy) syncBuiltinESMExports();
+	const cleanup = () => {
+		if (!diagnosticCleanups.delete(cleanup)) return;
+		controller.abort();
+		spawnSpy?.mockRestore();
+		if (spawnSpy) syncBuiltinESMExports();
+	};
+	// A Vitest timeout does not unwind a pending ensureHost await.
+	diagnosticCleanups.add(cleanup);
+	try {
+		return await ensureHost({
+			agentDir: qa.agentDir,
+			socket: qa.socket,
+			_test: {
+				readinessTimeoutMs: overrides.readinessTimeoutMs,
+				stopTimeoutMs: overrides.stopTimeoutMs,
+				spawn: overrides.spawn ?? {
+					command: process.execPath,
+					args: [fixture, qa.socket, VERSION, CAPABILITIES, "answer"],
+				},
+				readProcessStartTime: overrides.readProcessStartTime,
+				beforePidFileWrite: async () => {
+					await diagnosticReady;
+					await overrides.beforePidFileWrite?.();
+				},
+			},
+		});
+	} catch (error) {
+		// A failed spawn has no pid; preserve its asynchronous error rather than the generic
+		// ensureHost failure thrown before the pidfile hook can await diagnosticReady.
+		if (diagnostic.child && diagnostic.child.pid === undefined) await diagnosticReady;
+		throw error;
+	} finally {
+		cleanup();
+	}
 }
 
 /** A fixture host nobody registers, answering on its sandbox socket. Returns its pid. */
 async function spawnFixture(qa: Qa): Promise<number> {
-	const child = spawn(process.execPath, [fixture, qa.socket, VERSION, CAPABILITIES, "answer"], {
+	const child = spawn(process.execPath, [fixture, qa.socket, VERSION, CAPABILITIES, "gated"], {
 		detached: true,
-		stdio: "ignore",
+		stdio: ["pipe", "pipe", "pipe"],
 	});
 	children.push(child);
+	await waitForProtocol(child);
 	if (child.pid === undefined) throw new Error("fixture did not spawn");
-	await waitForProtocol(qa.socket);
 	return child.pid;
 }
 
@@ -900,12 +1063,13 @@ async function startManagedFixture(
 			qa.socket,
 			options.serverVersion ?? VERSION,
 			options.capabilities ?? CAPABILITIES,
-			"answer",
+			"gated",
 			JSON.stringify(options.identity ?? {}),
 		],
-		{ detached: true, stdio: "ignore" },
+		{ detached: true, stdio: ["pipe", "pipe", "pipe"] },
 	);
-	await waitForProtocol(qa.socket);
+	children.push(child);
+	await waitForProtocol(child);
 	return register(qa, child, options.writer ?? "self");
 }
 
@@ -920,12 +1084,9 @@ async function startManagedProcess(
 	const script = options.ignoreTerm
 		? "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
 		: "setInterval(() => {}, 1000)";
-	return register(
-		qa,
-		spawn(process.execPath, ["-e", script], { detached: true, stdio: "ignore" }),
-		options.writer,
-		options.selfWriterStartTime,
-	);
+	const child = spawn(process.execPath, ["-e", script], { detached: true, stdio: "ignore" });
+	children.push(child);
+	return register(qa, child, options.writer, options.selfWriterStartTime);
 }
 
 /** A live process listening on the public path that is not a registered host and never answers. */
@@ -937,7 +1098,7 @@ async function startUnregisteredListener(socketPath: string): Promise<ChildProce
 	].join(" ");
 	const child = spawn(process.execPath, ["-e", script], {
 		stdio: ["ignore", "pipe", "ignore"],
-		env: { ...process.env, HELD_SOCKET: socketPath },
+		env: { ...hostSpawnEnv(), HELD_SOCKET: socketPath },
 	});
 	children.push(child);
 	await new Promise<void>((resolve, reject) => {
@@ -986,8 +1147,9 @@ async function leaveStaleEntry(socketPath: string): Promise<void> {
 	].join(" ");
 	const child = spawn(process.execPath, ["-e", script], {
 		stdio: ["ignore", "pipe", "ignore"],
-		env: { ...process.env, STALE_SOCKET: socketPath },
+		env: { ...hostSpawnEnv(), STALE_SOCKET: socketPath },
 	});
+	children.push(child);
 	await new Promise<void>((resolve, reject) => {
 		child.stdout?.once("data", () => resolve());
 		child.once("exit", (code) => reject(new Error(`stale-entry listener exited before listening (code ${code})`)));
@@ -1025,8 +1187,9 @@ async function startBusySocketHost(qa: Qa, writer: Writer): Promise<Managed> {
 	const child = spawn(process.execPath, ["-e", script], {
 		detached: true,
 		stdio: ["ignore", "pipe", "pipe"],
-		env: { ...process.env, BUSY_SOCKET: qa.socket },
+		env: { ...hostSpawnEnv(), BUSY_SOCKET: qa.socket },
 	});
+	children.push(child);
 	await new Promise<void>((resolve, reject) => {
 		child.stdout?.once("data", () => resolve());
 		child.stderr?.once("data", (chunk: Buffer) =>
@@ -1038,7 +1201,6 @@ async function startBusySocketHost(qa: Qa, writer: Writer): Promise<Managed> {
 }
 
 async function register(qa: Qa, child: ChildProcess, writer: Writer, selfWriterStartTime?: string): Promise<Managed> {
-	children.push(child);
 	if (child.pid === undefined) throw new Error("managed host did not spawn");
 	// waitForStartTime returns undefined when every identity probe inside the budget is starved
 	// (a loaded windows-latest runner makes each Get-CimInstance call outlive its 1 s default) while
@@ -1095,17 +1257,50 @@ async function protocolInfo(socketPath: string): Promise<Record<string, unknown>
 	});
 }
 
-async function waitForProtocol(socketPath: string): Promise<void> {
-	const deadline = Date.now() + 2_000;
-	while (Date.now() <= deadline) {
-		try {
-			await protocolInfo(socketPath);
-			return;
-		} catch {
-			await new Promise((resolve) => setTimeout(resolve, 20));
-		}
-	}
-	throw new Error("fixture protocol did not become ready");
+function waitForProtocol(child: ChildProcess): Promise<void> {
+	// #4722: setup observes the fixture's existing listen signal, not a second wall-clock
+	// deadline that can expire before the child runs. The owning test bounds this wait.
+	return new Promise((resolve, reject) => {
+		let output = "";
+		let stderr = "";
+		let listened = false;
+		// Failure hooks run after teardown, which may already have closed this child.
+		// Retain setup diagnostics until the owning test's failure is reported.
+		onTestFailed(() => {
+			if (listened) return;
+			throw new Error("fixture did not listen before the owning test failed", {
+				cause: { pid: child.pid, exitCode: child.exitCode, signalCode: child.signalCode, stderr },
+			});
+		});
+		const finish = (error?: Error | null) => {
+			child.off("error", finish);
+			child.off("close", closed);
+			child.stdout?.off("data", listening);
+			child.stderr?.off("data", diagnostic);
+			child.stdin?.off("error", finish);
+			error ? reject(error) : resolve();
+		};
+		const diagnostic = (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		};
+		const closed = (code: number | null, signal: NodeJS.Signals | null) =>
+			finish(new Error(`fixture exited before listening (code ${code}, signal ${signal}): ${stderr}`));
+		const listening = (chunk: Buffer) => {
+			output += chunk.toString("utf8");
+			if (!output.split("\n").includes("listening")) return;
+			listened = true;
+			child.stdout?.off("data", listening);
+			// Release the existing protocol gate immediately: these fixtures answer normally.
+			// The orphan launcher already released its child and only forwards its output.
+			if (child.stdin) child.stdin.end("go\n", () => finish());
+			else finish();
+		};
+		child.once("error", finish);
+		child.once("close", closed);
+		child.stdout?.on("data", listening);
+		child.stderr?.on("data", diagnostic);
+		child.stdin?.once("error", finish);
+	});
 }
 
 async function expectGone(pidFile: { pid: number; processStartTime: string }): Promise<void> {
@@ -1129,6 +1324,36 @@ async function stopManagedRoot(root: string): Promise<void> {
 	process.kill(identity.pid, "SIGKILL");
 	await expectGone(identity);
 }
+
+describe("protocol setup diagnostics", () => {
+	let failureCauses: unknown[] = [];
+	it.fails("attaches stderr and lifecycle when the owning test fails before listening", async () => {
+		onTestFailed(({ task }) => {
+			failureCauses = task.result?.errors?.map((error) => error.cause) ?? [];
+		});
+		const child = spawn(
+			process.execPath,
+			["-e", "process.stderr.write('CONTROLLED_PROTOCOL_SETUP_DIAGNOSTIC'); process.stdin.resume();"],
+			{ stdio: ["pipe", "pipe", "pipe"] },
+		);
+		children.push(child);
+		const diagnosticReady = new Promise<void>((resolve) => child.stderr?.once("data", () => resolve()));
+		void waitForProtocol(child).catch(() => {});
+		await diagnosticReady;
+		throw new Error("controlled owning-test failure while fixture setup is pending");
+	});
+	afterAll(() => {
+		// This assertion is outside the expected-failure test, so missing diagnostics fail the suite.
+		expect(failureCauses).toContainEqual(
+			expect.objectContaining({
+				stderr: "CONTROLLED_PROTOCOL_SETUP_DIAGNOSTIC",
+				pid: expect.any(Number),
+				exitCode: null,
+				signalCode: "SIGKILL",
+			}),
+		);
+	});
+});
 
 describe("processMatchesPidFile", () => {
 	it("retries a probe that fails transiently against a live pid and then answers", async () => {

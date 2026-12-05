@@ -1,9 +1,13 @@
+import { hasOpenerRefusal, refusesApprovals } from "../../../opener-approvals.ts";
 import { SettingsManager } from "../../../settings-manager.ts";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent, ToolCallEventResult } from "../../types.ts";
+import { combinedToolCallSignal } from "../../tool-call-signal.ts";
 import { extractPatchedPaths } from "../gpt-apply-patch/index.ts";
 import { decideAuto } from "./auto-policy.ts";
+import { createCellDecision, registerCellAuthorizer, updateCellEnforcement } from "./cell-decision.ts";
 import { PERMISSION_PRESET_NAMES, parsePermissionFlag, parsePermissionPresetFlag } from "./cli.ts";
-import { disabled, fromConfig } from "./config.ts";
+import { disabled } from "./config.ts";
+import { findDenyProvenance } from "./deny-provenance.ts";
 import { forgetDispatchApproval, registerDispatchAuthorizer } from "./dispatch.ts";
 import { prepareMcpDispatchApproval } from "./dispatch-metadata.ts";
 import { createDispatchAuthorizer } from "./dispatch-policy.ts";
@@ -16,21 +20,22 @@ import {
 	permissionRequestsFor,
 	toolOwnedPermissionRequests,
 } from "./parsers.ts";
-import { registerPermissionPresetReader } from "./preset-registry.ts";
+import { decideWithPathFacts, PathFacts } from "./path-facts.ts";
+import { sharedPathIdentityResolver } from "./path-identity-host.ts";
+import { readDecisionPresetOverride, registerPermissionPresetReader } from "./preset-registry.ts";
 import { showPermissionPrompt } from "./prompt.ts";
 import { PermissionService } from "./service.ts";
 import { loadPermissionSettings } from "./settings.ts";
 import { appendApproved } from "./storage.ts";
+import { createWalkEntryPolicy } from "./walk-entry-policy.ts";
 import {
 	CorrectedError,
 	DeniedError,
-	type PermissionConfig,
 	type PermissionPresetName,
 	RejectedError,
 	type Request,
 	type Ruleset,
 } from "./types.ts";
-import { Wildcard } from "./wildcard.ts";
 
 function createRequestIDFactory(): () => string {
 	let counter = 0;
@@ -61,14 +66,22 @@ function denyReason(
 	settingsManager: SettingsManager | null,
 	cliRuleset: Ruleset,
 	request: Request,
+	service?: PermissionService,
 ): string {
 	if (settingsManager === null) return error.message;
-	const provenance = findDenyProvenance(settingsManager, cliRuleset, request.permission, request.patterns);
+	const matchesIdentity = service?.identityMatcher(request.permission, error.identity);
+	const provenance = findDenyProvenance(
+		settingsManager,
+		cliRuleset,
+		request.permission,
+		request.patterns,
+		matchesIdentity,
+	);
 	if (!provenance) return error.message;
 	const source = provenance.layer === "cli" ? "--permission" : `${provenance.layer} settings.json`;
 	// Only promise an unblock when no other layer still denies the call: naming the winning rule and
 	// telling the user to edit it is wrong when a second deny would keep blocking.
-	const unblock = provenance.otherLayerDenies ? "" : " Edit that entry to allow this call.";
+	const unblock = provenance.otherLayerDenies ? "" : " The user can edit that entry to allow this call.";
 	return `${error.message} Denied by ${provenance.layer} permission rule ${provenance.permission}:${provenance.pattern} = deny (${source}).${unblock}`;
 }
 
@@ -95,63 +108,6 @@ function persistAlways(agentDir: string, cwd: string, request: Request, persiste
 		return;
 	}
 	for (const rule of rules) persisted.add(`${rule.permission}:${rule.pattern}`);
-}
-
-/**
- * The settings deny rule that actually decided, using the same precedence as the decision
- * (global, then project, then CLI; last match wins within and across layers). A decision-time
- * deny is the last matching deny over the merged static ruleset, so the topmost layer with a
- * match is the winner. `otherLayerDenies` is true when a lower layer also matches, so the
- * refusal does not promise that editing the winning entry alone would unblock the call.
- */
-function findDenyProvenance(
-	settingsManager: SettingsManager,
-	cliRuleset: Ruleset,
-	permission: string,
-	patterns: readonly string[],
-):
-	| {
-			layer: "global" | "project" | "cli";
-			permission: string;
-			pattern: string;
-			action: string;
-			otherLayerDenies: boolean;
-	  }
-	| undefined {
-	const matches = (rules: Ruleset) =>
-		rules.filter(
-			(rule) =>
-				rule.action === "deny" &&
-				Wildcard.match(permission, rule.permission) &&
-				patterns.some(
-					(value) =>
-						Wildcard.match(value, rule.pattern) ||
-						(rule.pattern.endsWith(" *") && Wildcard.match(value, rule.pattern.slice(0, -2))),
-				),
-		);
-	const globalPermission = (settingsManager.getGlobalSettings() as { permission?: PermissionConfig }).permission;
-	const globalMatches = matches(globalPermission ? fromConfig(globalPermission) : []);
-	const projectPermission = (settingsManager.getProjectSettings() as { permission?: PermissionConfig }).permission;
-	const projectMatches = matches(projectPermission ? fromConfig(projectPermission) : []);
-	const cliMatches = matches(cliRuleset);
-	if (cliMatches.length > 0) {
-		return {
-			layer: "cli",
-			...cliMatches[cliMatches.length - 1],
-			otherLayerDenies: projectMatches.length > 0 || globalMatches.length > 0,
-		};
-	}
-	if (projectMatches.length > 0) {
-		return {
-			layer: "project",
-			...projectMatches[projectMatches.length - 1],
-			otherLayerDenies: globalMatches.length > 0,
-		};
-	}
-	if (globalMatches.length > 0) {
-		return { layer: "global", ...globalMatches[globalMatches.length - 1], otherLayerDenies: false };
-	}
-	return undefined;
 }
 
 function createRequestMetadata(toolName: string, input: Record<string, unknown>): Record<string, unknown> {
@@ -189,10 +145,16 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	let loadedPermissionFlag: boolean | string | undefined;
 	const retireAuthorizers = new WeakMap<object, () => void>();
 	const retirePresetReaders = new WeakMap<object, () => void>();
+	const retireCellAuthorizers = new WeakMap<object, () => void>();
+	let cellSession: object | undefined;
 
+	const labelled = refusesApprovals(pi.sessionContext);
 	const nextRequestID = createRequestIDFactory();
 	// Rules this session already persisted at answer time; shutdown skips re-appending them.
 	const persistedAtAnswer = new Set<string>();
+
+	let walkCwd: string | undefined;
+	pi.registerFilesystemPolicy(createWalkEntryPolicy({ service: () => service, cwd: () => walkCwd }));
 
 	pi.registerFlag("permission", {
 		description: "Set permission rules (format: tool=action or tool:pattern=action)",
@@ -203,12 +165,60 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		type: "string",
 	});
 
+	// Boot point (senpi#5218): a session attaches at session_start; a runtime with no session attaches at
+	// the first tool call a context sees. Each context attaches once.
+	const attachedContexts = new WeakSet<object>();
+	// A context with no session manager is the runtime itself: one attach per runtime, keyed here.
+	const runtimeKey = {};
+	const contextKey = (ctx: ExtensionContext): object => ctx.sessionManager ?? runtimeKey;
+
 	pi.on("session_start", async (_event, ctx) => {
+		walkCwd = ctx.cwd;
+		attachedContexts.add(contextKey(ctx));
+		attach(ctx);
+		applyToolDenials();
+	});
+
+	// The active set is the session's tool projection, so a context with no session start skips that
+	// trim; its denied calls are still refused at tool_call.
+	const attachWithoutSession = (ctx: ExtensionContext): void => {
+		if (attachedContexts.has(contextKey(ctx))) return;
+		walkCwd ??= ctx.cwd;
+		attachedContexts.add(contextKey(ctx));
+		try {
+			attach(ctx);
+		} catch {
+			// attach recorded the failure in setupError, which refuses this call and every later one.
+		}
+	};
+
+	const attach = (ctx: ExtensionContext): void => {
+		cellSession = contextKey(ctx);
+		retireCellAuthorizers.get(contextKey(ctx))?.();
+		retireCellAuthorizers.set(
+			contextKey(ctx),
+			registerCellAuthorizer(
+				contextKey(ctx),
+				createCellDecision(
+					() => {
+						followPresetFlag(ctx.cwd, ctx.agentDir);
+						return { service, parsers: parserRegistry, preset: activePreset, setupError };
+					},
+					(permission, patterns, matchesIdentity) => {
+						const rule = activeSettingsManager
+							? findDenyProvenance(activeSettingsManager, cliRuleset, permission, patterns, matchesIdentity)
+							: undefined;
+						return rule ? { permission: rule.permission, pattern: rule.pattern, layer: rule.layer } : undefined;
+					},
+				),
+				() => followPresetFlag(ctx.cwd, ctx.agentDir),
+			),
+		);
 		// Registered before loading, so a failed load reports no preset instead of an older load's.
-		retirePresetReaders.get(ctx.sessionManager)?.();
+		retirePresetReaders.get(contextKey(ctx))?.();
 		retirePresetReaders.set(
-			ctx.sessionManager,
-			registerPermissionPresetReader(ctx.sessionManager, () => {
+			contextKey(ctx),
+			registerPermissionPresetReader(contextKey(ctx), () => {
 				followPresetFlag(ctx.cwd, ctx.agentDir);
 				return setupError === null ? (activePreset ?? undefined) : undefined;
 			}),
@@ -220,12 +230,12 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			// The runner reports a throwing handler and keeps the session running, so a rules
 			// failure must block tool calls itself instead of leaving them unchecked (#2617).
 			setupError = getReason(error);
+			if (cellSession) updateCellEnforcement(cellSession, staticRuleset, activePreset, true);
 			throw error;
 		}
-		retireAuthorizers.get(ctx.sessionManager)?.();
-		retireAuthorizers.set(ctx.sessionManager, registerDispatchAuthorizer(ctx.sessionManager, dispatchAuthorizer));
-		applyToolDenials();
-	});
+		retireAuthorizers.get(contextKey(ctx))?.();
+		retireAuthorizers.set(contextKey(ctx), registerDispatchAuthorizer(contextKey(ctx), dispatchAuthorizer));
+	};
 
 	// `sessionApproved` carries this session's "Always" answers, not yet written to disk, across a reload.
 	const loadPermissionRules = (cwd: string, sessionApproved: Ruleset = [], agentDir?: string): void => {
@@ -236,7 +246,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		activeSettingsManager = settingsManager;
 		const permissionFlag = pi.getFlag("permission");
 		loadedPermissionFlag = permissionFlag;
-		const permissionPresetFlag = pi.getFlag("permission-preset");
+		const permissionPresetFlag = decisionPresetFlag();
 		loadedPresetFlag = { value: permissionPresetFlag };
 		cliRuleset = typeof permissionFlag === "string" ? parsePermissionFlag(permissionFlag) : [];
 		const cliPreset =
@@ -253,6 +263,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		activePreset = loadedSettings.preset;
 		const approved = loadedSettings.approved;
 		parserRegistry = createBuiltinParserRegistry();
+		const previous = service;
 		service = new PermissionService(
 			staticRuleset,
 			[...approved, ...sessionApproved],
@@ -260,7 +271,17 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			activePreset,
 			cwd,
 			agentDir,
+			sharedPathIdentityResolver(),
 		);
+		previous?.dispose();
+		if (cellSession) updateCellEnforcement(cellSession, staticRuleset, activePreset);
+	};
+
+	// The core's delegated-default override wins over a valid or absent preset flag; an invalid one keeps refusing.
+	const decisionPresetFlag = (): boolean | string | undefined => {
+		const configured = pi.getFlag("permission-preset");
+		if (typeof configured === "string" && !parsePermissionPresetFlag(configured)) return configured;
+		return (cellSession === undefined ? undefined : readDecisionPresetOverride(cellSession)) ?? configured;
 	};
 
 	const applyToolDenials = (onlyWhenNarrowed = false): void => {
@@ -279,8 +300,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const followPresetFlag = (cwd: string, agentDir?: string): void => {
 		if (
 			loadedPresetFlag === undefined ||
-			(loadedPresetFlag.value === pi.getFlag("permission-preset") &&
-				loadedPermissionFlag === pi.getFlag("permission"))
+			(loadedPresetFlag.value === decisionPresetFlag() && loadedPermissionFlag === pi.getFlag("permission"))
 		) {
 			return;
 		}
@@ -290,6 +310,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 			loadPermissionRules(cwd, sessionApproved, agentDir);
 		} catch (error) {
 			setupError = getReason(error);
+			if (cellSession) updateCellEnforcement(cellSession, staticRuleset, activePreset, true);
 			return;
 		}
 		applyToolDenials(true);
@@ -298,6 +319,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const dispatchAuthorizer = createDispatchAuthorizer(
 		pi,
 		(ctx) => {
+			attachWithoutSession(ctx);
 			followPresetFlag(ctx.cwd, ctx.agentDir);
 			return { service, parsers: parserRegistry, preset: activePreset, setupError };
 		},
@@ -307,8 +329,13 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 	const authorizeToolCall = async (
 		event: ToolCallEvent,
 		ctx: ExtensionContext,
-		signal?: AbortSignal,
+		dispatchSignal?: AbortSignal,
 	): Promise<ToolCallEventResult | undefined> => {
+		// A `tool_call` hook gets no signal argument, so its prompt ends with the turn: an abort releases a prompt
+		// nobody answers (a child's dialog forwarded to a host that never shows it), senpi#6670. The dispatch (call)
+		// signal does not replace the context's: the prompt runs under their union so a turn abort also ends it (senpi#6679).
+		const signal = combinedToolCallSignal(dispatchSignal, ctx.signal);
+		attachWithoutSession(ctx);
 		followPresetFlag(ctx.cwd, ctx.agentDir);
 		if (setupError !== null) {
 			return { block: true, reason: `Permission setup failed: ${setupError}` };
@@ -337,9 +364,19 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 		) {
 			return undefined;
 		}
-		const permissionRequests = permissionRequestsFor(getTools, parserRegistry, event.toolName, event.input, ctx.cwd);
-		const sessionID = ctx.sessionManager.getSessionId();
-		const approve = prepareMcpDispatchApproval(pi, event, ctx, dispatchAuthorizer);
+		// The parse reads path facts fetched off the host thread (senpi#4565); the decisions below reuse them.
+		const facts = new PathFacts();
+		const registry = parserRegistry;
+		const permissionRequests = await decideWithPathFacts(
+			() => permissionRequestsFor(getTools, registry, event.toolName, event.input, ctx.cwd, facts),
+			facts,
+		);
+		const sessionID = ctx.sessionManager === undefined ? "" : ctx.sessionManager.getSessionId();
+		// The MCP dispatch approval is keyed by the session; a runtime with no session decides MCP calls here only.
+		const approve =
+			ctx.sessionManager === undefined
+				? undefined
+				: await prepareMcpDispatchApproval(pi, event, ctx, dispatchAuthorizer);
 
 		for (const permissionRequest of permissionRequests) {
 			const request: Request = {
@@ -348,6 +385,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 				permission: permissionRequest.permission,
 				patterns: permissionRequest.patterns,
 				always: permissionRequest.always,
+				...(permissionRequest.originalPaths ? { originalPaths: permissionRequest.originalPaths } : {}),
 				...(permissionRequest.widerAlways ? { widerAlways: permissionRequest.widerAlways } : {}),
 				metadata: createRequestMetadata(event.toolName, event.input),
 				tool: {
@@ -360,18 +398,24 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 				callPreset === "auto"
 					? await decideAuto(event.toolName, event.input, permissionRequest, ctx.cwd)
 					: undefined;
+			const registered = Promise.withResolvers<"pending">();
 			const askResultPromise = activeService
 				.ask(request, {
+					onPending: () => registered.resolve("pending"),
 					autoApproveAsk: permissionRequest.autoApproveAsk ?? false,
 					approveBlanketAsk: auto?.approveBlanketAsk ?? false,
 					presetBound: callPreset === "auto",
 					...(permissionRequest.ruleAliases ? { ruleAliases: permissionRequest.ruleAliases } : {}),
+					...(permissionRequest.executed ? { executed: permissionRequest.executed } : {}),
+					facts,
 				})
 				.then(
 					() => ({ ok: true as const }),
 					(error: unknown) => ({ ok: false as const, error }),
 				);
-			const isPending = activeService.list().some((pendingRequest) => pendingRequest.id === request.id);
+			// The decision can resolve path identities first, so the request may register after this point: wait for
+			// whichever comes first, a decision without an ask or the pending request, before choosing how to answer.
+			const isPending = (await Promise.race([askResultPromise, registered.promise])) === "pending";
 
 			if (!isPending) {
 				const askResult = await askResultPromise;
@@ -380,31 +424,41 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 						block: true,
 						reason:
 							askResult.error instanceof DeniedError
-								? denyReason(askResult.error, activeSettingsManager, cliRuleset, request)
+								? denyReason(askResult.error, activeSettingsManager, cliRuleset, request, activeService)
 								: getReason(askResult.error),
 					};
 				}
 				continue;
 			}
 
-			if (ctx.hasUI) {
-				const reply = await showPermissionPrompt(ctx, request, signal);
+			// Read at ask time: a labelled attach can record the refusal while this session is live. A runtime with no
+			// session (a hand running tools for a remote loop) has no record to read; its opener's label still applies.
+			const refusedByOpener =
+				labelled || (ctx.sessionManager !== undefined && (await hasOpenerRefusal(ctx.sessionManager)));
+			// senpi#7572: a run whose designated answerer is not connected has nobody to ask, now or when a raised prompt
+			// is settled because that answerer left.
+			const noAnswerer = (): boolean => ctx.ui.capabilities?.answerer === "absent";
+			const noUI = (): ReturnType<typeof handleNoUI> =>
+				handleNoUI(request, {
+					emitEvent: (eventName, data) => {
+						if (eventName !== "permission_asked") {
+							pi.events.emit(eventName, data);
+						}
+					},
+					presetBound: callPreset === "auto",
+					refusedByOpener,
+					noAnswerer: noAnswerer(),
+				});
+			if (ctx.hasUI && !refusedByOpener && !noAnswerer()) {
+				const shown = await showPermissionPrompt(ctx, request, signal);
+				const reply = shown.reply === "reject" && shown.message === undefined && noAnswerer() ? noUI() : shown;
 				activeService.reply(reply);
 				if (reply.reply === "always") {
 					const answered = reply.always ? { ...request, always: reply.always } : request;
 					persistAlways(ctx.agentDir, ctx.cwd, answered, persistedAtAnswer);
 				}
 			} else {
-				activeService.reply(
-					handleNoUI(request, {
-						emitEvent: (eventName, data) => {
-							if (eventName !== "permission_asked") {
-								pi.events.emit(eventName, data);
-							}
-						},
-						presetBound: callPreset === "auto",
-					}),
-				);
+				activeService.reply(noUI());
 			}
 
 			const askResult = await askResultPromise;
@@ -413,7 +467,7 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 					block: true,
 					reason:
 						askResult.error instanceof DeniedError
-							? denyReason(askResult.error, activeSettingsManager, cliRuleset, request)
+							? denyReason(askResult.error, activeSettingsManager, cliRuleset, request, activeService)
 							: getReason(askResult.error),
 				};
 			}
@@ -427,24 +481,33 @@ export default function permissionSystemExtension(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", async (event, ctx) => {
 		void event;
+		if (cellSession === ctx.sessionManager) cellSession = undefined;
 		retireAuthorizers.get(ctx.sessionManager)?.();
 		retireAuthorizers.delete(ctx.sessionManager);
 		retirePresetReaders.get(ctx.sessionManager)?.();
 		retirePresetReaders.delete(ctx.sessionManager);
+		retireCellAuthorizers.get(ctx.sessionManager)?.();
+		retireCellAuthorizers.delete(ctx.sessionManager);
 
 		if (!service) {
 			return;
 		}
 
-		const approved = service
-			.getSessionApproved()
-			.filter((rule) => !persistedAtAnswer.has(`${rule.permission}:${rule.pattern}`));
-		if (approved.length > 0) {
-			appendApproved(ctx.agentDir, ctx.cwd, approved);
-		}
+		// The shared resolver outlives this extension generation, so its hold on the service is released
+		// whatever persisting the answers or rejecting the open requests does.
+		try {
+			const approved = service
+				.getSessionApproved()
+				.filter((rule) => !persistedAtAnswer.has(`${rule.permission}:${rule.pattern}`));
+			if (approved.length > 0) {
+				appendApproved(ctx.agentDir, ctx.cwd, approved);
+			}
 
-		for (const pendingRequest of service.list()) {
-			service.reply({ requestID: pendingRequest.id, reply: "reject" });
+			for (const pendingRequest of service.list()) {
+				service.reply({ requestID: pendingRequest.id, reply: "reject" });
+			}
+		} finally {
+			service.dispose();
 		}
 	});
 }

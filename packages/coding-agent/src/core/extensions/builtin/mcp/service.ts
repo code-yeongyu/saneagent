@@ -2,14 +2,17 @@ import { ConfigReferenceError } from "@earendil-works/pi-ai/utils/config-referen
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getAgentDir } from "../../../../config.ts";
 import { redactResolvedReferenceData } from "../../../config-reference-redaction.ts";
-import { getMcpMrtrPresentation, type McpMrtrPresentation } from "../../../mcp-mrtr-presentations.ts";
+import { getMcpMrtrPresentation } from "../../../mcp-mrtr-presentations.ts";
 import type { ExtensionAPI, ExtensionUIContext, SessionShutdownEvent, SessionStartEvent } from "../../types.ts";
+import { activationMarkers } from "../tool-search/activation-history.ts";
+import { type ParsedActivationMarker, parseActivationMarkers } from "../tool-search/engine/marker.ts";
 import {
 	getToolSearchService,
 	getToolSearchServiceForExtension,
 	resetToolSearchServiceForTests,
 	ToolSearchService,
 } from "../tool-search/service.ts";
+import { closePendingAuth } from "./auth/auth-start-listener.ts";
 import { mcpCredentialIdentity } from "./auth/catalog-identity.ts";
 import { resolveAuthMode } from "./auth/context.ts";
 import { cachedCatalogNeedsRefresh, type McpCatalogCacheFile, readMcpCatalogCache } from "./catalog-cache.ts";
@@ -18,20 +21,23 @@ import { loadMcpConfig, mergeExtensionMcpServers, visitSpawnableMcpServers } fro
 import { mcpConnectionIdentity, resolveWantedMcpGenerations } from "./config-generation.ts";
 import type { McpServerDeclaredConfig, ResolvedMcpConfig, ResolvedMcpServer } from "./config-schema.ts";
 import type { ServerConnection } from "./connection.ts";
+import { type McpLegacyToolName, mapMcpLegacyToolNames } from "./expose/register.ts";
 import type { McpSessionRegistration } from "./expose/session.ts";
 import type { McpServerExposureStatus } from "./expose/status.ts";
 import { cleanupMcpOutputArtifacts, McpOutputArtifacts } from "./guard/output-guard.ts";
 import { HostMcpRegistry } from "./host-registry.ts";
 import { refreshMcpInstructionsForSession } from "./instructions.ts";
 import { createMcpLogger } from "./log.ts";
+import { formatMcpToolRenamedHint, noteMcpListAccess, registerMcpListRefreshSource } from "./notifications.ts";
 import { prepareProjectSkillServer } from "./project-skill-policy.ts";
-import { createMcpRequestOrigin, type McpRequestOrigin } from "./request-origin.ts";
-import { McpMrtrError } from "./modern/errors.ts";
+import type { McpRequestOrigin } from "./request-origin.ts";
 import { reconnectMcpNow } from "./reconnect.ts";
 import type { McpResourceServer } from "./resources.ts";
 import { createMcpSessionConnection, disposeEntryConnection } from "./service-connection.ts";
 import { getMcpServiceExposureStatus } from "./service-exposure.ts";
 import { registerMcpServiceDirectTools } from "./service-register.ts";
+import * as scopes from "./service-scopes.ts";
+import { SharedMcpLease } from "./shared-lease.ts";
 import { buildMcpServerSnapshot } from "./service-snapshot.ts";
 import { refreshMcpToolsOnListChanged, subscribeMcpToolsChanged } from "./service-tools-changed.ts";
 import type {
@@ -60,6 +66,7 @@ import {
 	shouldRaceMcpStartup,
 	waitForMcpStartupRace,
 } from "./startup-race.ts";
+import { McpStartupWindows, type StartupWindowRelease } from "./startup-window.ts";
 import { safeTimer } from "./wrap.ts";
 import type { McpListedTool as ListedTool } from "./tool-contracts.ts";
 
@@ -68,24 +75,24 @@ type ListedResourceTemplate = Awaited<ReturnType<Client["listResourceTemplates"]
 type McpElicitationUi = Pick<ExtensionUIContext, "input" | "select" | "confirm"> &
 	Partial<Pick<ExtensionUIContext, "notify">>;
 type McpToolRegistrar = Pick<ExtensionAPI, "getActiveTools" | "setActiveTools" | "registerTool"> &
-	Partial<Pick<ExtensionAPI, "events">>;
+	Partial<Pick<ExtensionAPI, "events" | "registerRemovedToolHint">>;
+
+interface McpLegacyToolNameReplay {
+	readonly aliases: ReadonlyMap<string, McpLegacyToolName>;
+	readonly activate: (names: readonly string[]) => void;
+}
 
 /**
  * One live session's binding to the service (#2514): the session's own extension API and
  * tool-search service, resolved per call, and what was registered there. Connections stay
  * shared across bindings; only the binding is per session.
  */
-interface McpSessionBinding {
-	readonly lifetime: AbortController;
-	presentation?: McpMrtrPresentation;
+interface McpSessionBinding extends scopes.McpScopedBinding {
 	readonly pi: McpToolRegistrar;
 	/** Only for a session whose extension load owns no tool-search service (SDK and test hosts). */
 	readonly fallbackToolSearch: ToolSearchService | undefined;
 	/** True when `fallbackToolSearch` is the process-wide fallback rather than a private one. */
 	readonly holdsProcessFallback: boolean;
-	readonly context: McpSessionContext;
-	/** The config this session resolved at attach: its tools register and are fenced against it alone (senpi#2597). */
-	readonly config: ResolvedMcpConfig;
 	/** This session's trust, env and agent dir: they resolve and spawn the servers it declares (senpi#2986). */
 	readonly options: McpSessionOptions;
 	readonly registeredIdentities: Map<string, string>;
@@ -111,10 +118,10 @@ export class McpService {
 	#mcpInstructions = "";
 	readonly #pendingAuth = new Map<string, import("./auth/oauth-provider.ts").McpOAuthProvider>();
 	readonly #interactiveAuthServers = new Set<string>();
-	readonly #promptCommandNames = new Set<string>();
 	readonly #registrationListeners = new Set<() => void>();
-	readonly #wireStatusListeners = new Set<(sessionId: string | undefined, snapshot: McpWireStatusSnapshot) => void>();
+	readonly #wireStatusListeners = new Set<McpWireStatusListener>();
 	#wireStatusRefreshQueue: Promise<void> = Promise.resolve();
+	readonly #startupWindows = new McpStartupWindows();
 	#refreshActiveSetWhenNoTools = false;
 	readonly #bindings = new Map<object, McpSessionBinding>();
 	// Attaches and release re-syncs queued or running: a release defers its dispose until none is left.
@@ -152,6 +159,32 @@ export class McpService {
 		_pi?: McpToolRegistrar,
 		options: McpSessionOptions = {},
 	): Promise<void> {
+		// RPC inventory changes of this session are held from now until the connects this attach starts settle (senpi#4828).
+		const windowSessionId = shouldCaptureWireStatus(ctx) ? ctx.sessionManager?.getSessionId?.() : undefined;
+		const startupWindow = windowSessionId === undefined ? undefined : this.#startupWindows.open(windowSessionId);
+		const startupConnects: Promise<void>[] = [];
+		try {
+			await this.#attachQueued(event, ctx, _pi, options, startupConnects);
+		} finally {
+			if (windowSessionId !== undefined && startupWindow !== undefined) {
+				void startupWindow
+					.close(startupConnects, (release) =>
+						this.#refreshWireStatus(windowSessionId, () => this.#statusOwner(windowSessionId), release),
+					)
+					.catch((error: unknown) => {
+						createMcpLogger("service").error("Failed to announce the settled MCP startup inventory", error);
+					});
+			}
+		}
+	}
+
+	async #attachQueued(
+		event: SessionStartEvent,
+		ctx: McpSessionContext,
+		_pi: McpToolRegistrar | undefined,
+		options: McpSessionOptions,
+		startupConnects: Promise<void>[],
+	): Promise<void> {
 		// Counted from the moment it queues, so a session's release cannot dispose the service
 		// under an attach that has not bound yet.
 		await this.#queueSync(async () => {
@@ -180,7 +213,11 @@ export class McpService {
 				env: sessionOptions.env,
 				projectTrusted: sessionOptions.projectTrusted ?? ctx.isProjectTrusted(),
 			});
-			mergeExtensionMcpServers(config, ctx.getRegisteredMcpServers?.() ?? []);
+			// An extension handling mcp_servers_change connects the registered servers; connecting them here too
+			// would open a second connection per server (senpi#4597).
+			if (ctx.extensionConnectsMcpServers?.() !== true) {
+				mergeExtensionMcpServers(config, ctx.getRegisteredMcpServers?.() ?? []);
+			}
 			const previous = _pi === undefined ? undefined : this.#bindings.get(_pi);
 			if (
 				previous !== undefined &&
@@ -199,14 +236,14 @@ export class McpService {
 			const binding = _pi === undefined ? undefined : this.#bind(_pi, owner);
 			const current = this.#effectiveConfig(config);
 			this.#config = current;
-			await this.#syncFromConfig(current, binding ?? owner, event.reason !== "reload", binding);
+			await this.#syncFromConfig(current, binding ?? owner, event.reason !== "reload", binding, startupConnects);
 			if (binding !== undefined) await this.#registerDirectTools(binding);
 			// Replay promotion markers from the (possibly resumed) session history
 			// BEFORE the first turn: the request tool snapshot is taken before the
 			// per-turn context event fires, so the context-event replay alone lands
 			// one turn late. Doing it here puts restored tools on the very first
 			// wire payload after a --continue/resume.
-			if (binding !== undefined) this.#rehydrateFromSessionHistory(binding);
+			if (binding !== undefined) await this.#rehydrateFromSessionHistory(binding);
 			// An unbound attach (no `pi`) still reports its own config; a session released while this attach ran reports
 			// nothing, so no snapshot outlives its release.
 			if (shouldCaptureWireStatus(ctx)) {
@@ -215,6 +252,16 @@ export class McpService {
 				);
 			}
 		});
+	}
+
+	/**
+	 * A further execution scope of the runtime that owns `pi` joins its binding (brain/hand S16c) without a rebind, a
+	 * config re-sync or an abort; only its own wire status is published. A `session_start` drops every joined scope.
+	 */
+	async attachScope(ctx: McpSessionContext, pi: McpToolRegistrar): Promise<void> {
+		const binding = this.#bindings.get(pi);
+		const sessionId = binding === undefined ? undefined : scopes.joinBindingScope(binding, ctx)?.sessionId;
+		if (sessionId !== undefined && shouldCaptureWireStatus(ctx)) await this.refreshWireStatusSnapshot(sessionId);
 	}
 
 	/**
@@ -293,6 +340,8 @@ export class McpService {
 		const binding: McpSessionBinding = {
 			lifetime: new AbortController(),
 			presentation: owner.context.ui === undefined ? undefined : getMcpMrtrPresentation(owner.context.ui),
+			scopes: new Map(),
+			ui: scopes.elicitationUiOf(owner.context),
 			pi,
 			fallbackToolSearch,
 			holdsProcessFallback,
@@ -342,6 +391,14 @@ export class McpService {
 		const releasedId = released?.sessionId;
 		if (releasedId !== undefined && !live.some((binding) => binding.sessionId === releasedId)) {
 			this.#wireStatusBySession.delete(releasedId);
+			// The id-less read falls back to #latestWireStatus once a single session is live, so rebind it to the
+			// remaining session's own snapshot (senpi#3001): without this, the released session's status outlives
+			// it whenever the release carries no reason and no re-sync re-captures.
+			const remaining = live.at(-1);
+			this.#latestWireStatus =
+				remaining?.sessionId !== undefined
+					? (this.#wireStatusBySession.get(remaining.sessionId) ?? { servers: [] })
+					: { servers: [] };
 		}
 		const latest = live.at(-1);
 		if (latest !== undefined) {
@@ -560,6 +617,15 @@ export class McpService {
 	}
 
 	/** Connected servers that list resources (todo 39), for mention expansion. */
+	/** A turn starts with the tool catalogs this session is offered: a list past its `ttlMs` schedules one refresh (D-45). */
+	noteMcpTurnStart(pi?: object): void {
+		const binding = this.#bindingFor(pi);
+		if (binding === undefined) return;
+		for (const entry of this.#connections.values()) {
+			if (offersConnection(binding, entry)) noteMcpListAccess(entry.connection, ["tools"]);
+		}
+	}
+
 	getMcpResourceServers(pi?: object): readonly McpResourceServer[] {
 		return this.#bindingFor(pi)?.registration?.resourceServers ?? [];
 	}
@@ -589,13 +655,16 @@ export class McpService {
 	}
 
 	/** Subscribe to live MCP inventory transitions for session-scoped hosts. */
-	onWireStatusChanged(listener: (sessionId: string | undefined, snapshot: McpWireStatusSnapshot) => void): () => void {
+	onWireStatusChanged(listener: McpWireStatusListener): () => void {
 		this.#wireStatusListeners.add(listener);
 		return () => this.#wireStatusListeners.delete(listener);
 	}
 
 	/** Refresh and return the current session-owned MCP wire inventory. */
 	async refreshWireStatusSnapshot(sessionId?: string): Promise<McpWireStatusSnapshot> {
+		// A caller that passes no session id gets no peer data while more than one session is live (senpi#3001);
+		// capturing here would store the most recently attached session's status for it to read back.
+		if (sessionId === undefined && this.#liveBindings().length > 1) return { servers: [] };
 		return this.#refreshWireStatus(sessionId, () => this.#statusOwner(sessionId));
 	}
 
@@ -603,8 +672,9 @@ export class McpService {
 	async #refreshWireStatus(
 		sessionId: string | undefined,
 		owner: () => McpConfigOwner | undefined,
+		release?: StartupWindowRelease,
 	): Promise<McpWireStatusSnapshot> {
-		const refresh = this.#wireStatusRefreshQueue.then(() => this.#captureWireStatus(sessionId, owner()));
+		const refresh = this.#wireStatusRefreshQueue.then(() => this.#captureWireStatus(sessionId, owner, release));
 		this.#wireStatusRefreshQueue = refresh.then(
 			() => undefined,
 			() => undefined,
@@ -619,10 +689,34 @@ export class McpService {
 		this.#bindingFor(pi)?.registration?.activate(names);
 	}
 
-	#rehydrateFromSessionHistory(binding: McpSessionBinding): void {
-		const entries = binding.context.sessionManager?.getEntries() ?? [];
-		if (entries.length === 0) return;
-		this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(entries);
+	async #rehydrateFromSessionHistory(binding: McpSessionBinding): Promise<void> {
+		const manager = binding.context.sessionManager;
+		if (!manager) return;
+		await this.#toolSearchFor(binding)?.maybeRehydrateFromSessionHistory(manager);
+		const legacy = this.#legacyToolNamesToResolve(binding);
+		if (legacy === undefined) return;
+		const promotions = manager.reduceHistory
+			? await manager.reduceHistory(activationMarkers)
+			: (await manager.getEntries()).reduce(activationMarkers.add, activationMarkers.initial());
+		activateLegacyMcpToolNames(legacy, promotions.values());
+	}
+
+	/** Registrations whose pre-D-42 tool names were already resolved: once per registration generation. */
+	readonly #legacyNameScans = new WeakSet<object>();
+
+	/**
+	 * D-42 renamed tools whose old name held `...`. On a registration's first replay, a call under an old name is
+	 * answered with the new one and the replay gets the old names to activate their current tools.
+	 */
+	#legacyToolNamesToResolve(binding: McpSessionBinding): McpLegacyToolNameReplay | undefined {
+		const registration = binding.registration;
+		if (registration === undefined || this.#legacyNameScans.has(registration)) return undefined;
+		this.#legacyNameScans.add(registration);
+		const aliases = mapMcpLegacyToolNames(registration.searchable);
+		if (aliases.size === 0) return undefined;
+		for (const [legacy, { current }] of aliases)
+			binding.pi.registerRemovedToolHint?.(legacy, formatMcpToolRenamedHint(current));
+		return { aliases, activate: (names) => registration.activate(names) };
 	}
 
 	async handleSessionShutdown(event: SessionShutdownEvent): Promise<void> {
@@ -640,18 +734,21 @@ export class McpService {
 		this.#config = null;
 		this.#elicitationUiProvider = undefined;
 		this.#mcpInstructions = "";
-		this.#pendingAuth.clear();
+		await closePendingAuth(this.#pendingAuth);
 		this.#interactiveAuthServers.clear();
-		this.#promptCommandNames.clear();
 		this.#registrationListeners.clear();
 		this.#wireStatusListeners.clear();
+		this.#startupWindows.clear();
 		this.#wireStatusBySession.clear();
 		this.#latestWireStatus = { servers: [] };
-		this.#deferredAttach.clear();
 		const entries = [...this.#connections.values()];
 		this.#connections.clear();
 		this.#connectionKeysByName.clear();
-		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this)));
+		// Quitting is senpi's own exit: servers get the short shutdown stages, not the full stdin-close grace.
+		const mode = reason === "quit" ? "exit" : "graceful";
+		await Promise.all(entries.map((entry) => disposeEntryConnection(entry, this.#registry, this, mode)));
+		// Cancel transports first, then let their background continuations release any catalog locks.
+		await this.whenAttachSettled(resolveMcpDeferredDisposeTimeoutMs());
 		await cleanupMcpOutputArtifacts(this.#outputArtifacts);
 	}
 
@@ -670,16 +767,89 @@ export class McpService {
 	}
 
 	async reconnectServer(name: string): Promise<void> {
+		// senpi#6538: a credentials re-key (another holder's refresh rotated the grant) retires the connection a manual
+		// reconnect acts on, and a reconnect on a retired connection returns quietly. Re-key first, let every re-key already
+		// queued land, then reconnect the connection that is current.
+		const stale = this.#entryForName(name);
+		if (stale?.credentialsCurrent?.() === false) await stale.onCredentialsChanged?.();
+		await this.#attachQueue;
+		// A service disposed while the re-key landed reconnects nothing.
+		if (this.#disposed) return;
 		const entry = this.#entryForName(name);
 		if (entry === undefined) throw new Error(`Unknown MCP server: ${name || "<missing>"}`);
 		if (await entry.generationChanged?.()) {
 			await entry.onCredentialsChanged?.();
 			return;
 		}
-		await reconnectMcpNow(entry.connection);
+		// senpi#7655 review: the connection that was current all along takes the same path as a re-keyed one, so a re-key
+		// or a removal that lands during its reconnect is followed and reported, never answered with the retired state.
+		await this.#reconnectCurrent(entry);
 	}
 
-	getServerSnapshots(): McpServerSnapshot[] {
+	/**
+	 * Reconnects the server's current connection. A connection a credentials re-key just built runs its own startup
+	 * connect, and that connect publishes the sessions'
+	 * tools once its catalog lands. Its catalog read holds only while the connection's generation is unchanged, so
+	 * reconnecting it now renews the transport under that read: the catalog is dropped and the sessions keep the offers
+	 * of the retired connection, which refuse every call (senpi#2597 regression 2514). Let the startup connect settle and
+	 * publish first, then reconnect: the reconnect still applies the saved-sign-in rule the startup connect does not
+	 * (senpi#6538), so a manual reconnect reports needs_auth. That startup connect may itself meet a rotated grant and
+	 * re-key again; follow the connection that is current, up to a bound, and reconnect it only once it is settled and
+	 * current. A re-key can also land during that reconnect and retire the connection it acts on (senpi#7650 review L1);
+	 * that outcome describes a retired connection, so follow the current one again. Past the bound the reconnect throws,
+	 * naming the way back, instead of acting on a moving target.
+	 */
+	async #reconnectCurrent(start: McpConnectionEntry): Promise<void> {
+		let entry = start;
+		for (let hop = 1; ; hop++) {
+			await entry.startupCatalogClaim?.settled().catch(() => undefined);
+			await this.#attachQueue;
+			if (this.#disposed) return;
+			let next = this.#entryForName(entry.name);
+			if (next === undefined) throw noLongerConfigured(entry.name);
+			if (next === entry) {
+				let failure: unknown;
+				try {
+					await reconnectMcpNow(entry.connection);
+				} catch (error) {
+					failure = error;
+				}
+				await this.#attachQueue;
+				if (this.#disposed) return;
+				next = this.#entryForName(entry.name);
+				// senpi#7653: a server removed from the config while it reconnected has nothing left to reconnect; say so
+				// instead of resolving quietly or reporting the retired connection's state.
+				if (next === undefined) throw noLongerConfigured(entry.name);
+				if (next === entry) {
+					if (failure !== undefined) throw failure;
+					return;
+				}
+			}
+			// senpi#7648: past the bound, reconnecting would act on a connection whose startup has not settled (or that the
+			// next re-key retires) and could resolve quietly; say what happened and name the way back instead.
+			if (hop >= MAX_REKEY_HOPS) {
+				throw new Error(
+					`MCP server ${entry.name} kept re-keying its credentials during the reconnect (${hop} times in a row); run /mcp reconnect ${entry.name} again.`,
+				);
+			}
+			entry = next;
+		}
+	}
+
+	/**
+	 * The lifecycle-only server snapshots. Without a session id these still list the merged config of all live
+	 * sessions, as the /mcp command and the manager TUI expect. With one, only the servers that session declares
+	 * (senpi#3001): a caller that can name its session gets no peer data.
+	 */
+	getServerSnapshots(sessionId?: string): McpServerSnapshot[] {
+		if (sessionId !== undefined) {
+			const owner = this.#statusOwner(sessionId);
+			if (owner === undefined) return [];
+			const names = new Set<string>(Object.keys(owner.config.servers));
+			return [...names]
+				.sort()
+				.map((name) => this.#serverSnapshot(name, owner.config.servers[name], this.#entryForName(name)));
+		}
 		const names = new Set<string>(Object.keys(this.#config?.servers ?? {}));
 		for (const entry of this.#connections.values()) names.add(entry.name);
 		return [...names]
@@ -722,8 +892,12 @@ export class McpService {
 	 * Return the attach-time inventory captured for one session. This is the
 	 * handoff consumed by RPC's session-owned adapter; it deliberately
 	 * does not expose or derive from the lifecycle-only server snapshots.
+	 * A caller that passes no session id gets no peer data while more than
+	 * one session is live (senpi#3001): with a single live session the stored
+	 * snapshot is that session's own, so the id-less read keeps working.
 	 */
 	getWireStatusSnapshot(sessionId?: string): McpWireStatusSnapshot {
+		if (sessionId === undefined && this.#liveBindings().length > 1) return { servers: [] };
 		return sessionId === undefined
 			? this.#latestWireStatus
 			: (this.#wireStatusBySession.get(sessionId) ?? { servers: [] });
@@ -739,6 +913,7 @@ export class McpService {
 		owner: McpConfigOwner,
 		useCache: boolean,
 		binding: McpSessionBinding | undefined,
+		startupConnects?: Promise<void>[],
 	): Promise<void> {
 		const hadConnectionsBeforeSync = this.#connections.size > 0;
 		this.#refreshActiveSetWhenNoTools = Object.keys(config.servers).length > 0 || hadConnectionsBeforeSync;
@@ -869,7 +1044,7 @@ export class McpService {
 									// A raced attach ran its history replay before this catalog
 									// existed; replay now so restored tools still land on the
 									// first turn's payload (idempotent: already-active names skip).
-									this.#rehydrateFromSessionHistory(live);
+									await this.#rehydrateFromSessionHistory(live);
 								} catch (error) {
 									failures.push(error);
 								}
@@ -890,7 +1065,10 @@ export class McpService {
 						// once the service is gone or this connection was replaced (#2524 review).
 						shouldRefreshTools: () => !this.#disposed && this.#entryForName(name) === entry,
 						deadlineMs: 0,
-						onDeferred: (settled) => this.#deferredAttach.track(settled),
+						onDeferred: (settled) => {
+							this.#deferredAttach.track(settled);
+							startupConnects?.push(settled);
+						},
 					}),
 				);
 			}
@@ -905,6 +1083,17 @@ export class McpService {
 			(connectOnly) => this.#handleServerToolsChanged(entry, connectOnly),
 			sink,
 		);
+		registerMcpListRefreshSource(entry.connection, {
+			catalog: () => (entry.credentialsCurrent?.() === false ? undefined : entry.cachedCatalog),
+			refresh: (reason) => {
+				// Only a live connection can re-list; a shared catalog is re-listed once for every session sharing it.
+				if (entry.connection.state !== "connected") return;
+				entry.logger.debug("MCP list refresh requested", { reason });
+				const connection =
+					entry.connection instanceof SharedMcpLease ? entry.connection.shared.connection : entry.connection;
+				connection.markToolsChanged();
+			},
+		});
 		const unsubscribeState = entry.connection.onStateChange(() => {
 			const ctx = this.#sessionContext;
 			if (ctx?.mode !== "rpc") return;
@@ -948,7 +1137,8 @@ export class McpService {
 				onRegistered: (entry, identity) => binding.registeredIdentities.set(entry.key, identity),
 				contextRequired: binding.context.mode !== undefined,
 				sessionManager: binding.context.sessionManager,
-				requestOrigin: (entry) => this.#requestOrigin(binding, entry),
+				servesSession: (sessionManager) => scopes.bindingServesScope(binding, sessionManager),
+				requestOrigin: (entry, caller) => this.#requestOrigin(binding, entry, caller),
 				bindPresentation: (ui) => this.bindMcpMrtrPresentation(binding.pi, ui),
 				// A new attach of this session replaces its binding (and with it its config); a peer's attach does not.
 				isCurrent: (entry) =>
@@ -975,9 +1165,13 @@ export class McpService {
 	/** Shared service memoization keeps this scan once-per-catalog-generation. */
 	maybeRehydrateFromHistory(messages: readonly unknown[], pi?: object): string[] {
 		const binding = this.#bindingFor(pi);
-		return (
-			(binding === undefined ? undefined : this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(messages)) ?? []
-		);
+		if (binding === undefined) return [];
+		const restored = this.#toolSearchFor(binding)?.maybeRehydrateFromHistory(messages) ?? [];
+		const legacy = this.#legacyToolNamesToResolve(binding);
+		if (legacy === undefined) return restored;
+		return [
+			...new Set([...restored, ...activateLegacyMcpToolNames(legacy, parseActivationMarkers(messages))]),
+		].sort();
 	}
 
 	#serverSnapshot(
@@ -1018,22 +1212,36 @@ export class McpService {
 	#statusOwner(sessionId: string | undefined): McpConfigOwner | undefined {
 		const live = this.#liveBindings();
 		if (sessionId === undefined) return live.at(-1);
-		return live.findLast((binding) => binding.context.sessionManager?.getSessionId?.() === sessionId);
+		return (
+			live.findLast((binding) => binding.context.sessionManager?.getSessionId?.() === sessionId) ??
+			// A further scope of a runtime reports the binding that serves it: one runtime declares one set of servers.
+			live.findLast((binding) => scopes.bindingServesScopeSession(binding, sessionId))
+		);
 	}
 
-	async #captureWireStatus(sessionId: string | undefined, owner: McpConfigOwner | undefined): Promise<void> {
+	/** A `release` (a closing startup window) is announced even when unchanged; otherwise an open window holds it. */
+	async #captureWireStatus(
+		sessionId: string | undefined,
+		resolveOwner: () => McpConfigOwner | undefined,
+		release?: StartupWindowRelease,
+	): Promise<void> {
+		const owner = resolveOwner();
 		if (this.#config === null || owner === undefined) return;
 		const servers = await Promise.all(
 			Object.keys(owner.config.servers)
 				.sort()
 				.map((name) => this.#captureWireStatusServer(name, owner)),
 		);
+		// A session released while its servers were captured reports nothing: its release already dropped its status.
+		if (resolveOwner() === undefined) return;
 		const snapshot: McpWireStatusSnapshot = redactResolvedReferenceData({ servers });
 		const previous = this.getWireStatusSnapshot(sessionId);
 		this.#latestWireStatus = snapshot;
 		if (sessionId !== undefined) this.#wireStatusBySession.set(sessionId, snapshot);
-		if (JSON.stringify(previous) === JSON.stringify(snapshot)) return;
-		for (const listener of this.#wireStatusListeners) listener(sessionId, snapshot);
+		if (release === undefined && JSON.stringify(previous) === JSON.stringify(snapshot)) return;
+		if (release === undefined && this.#startupWindows.hold(sessionId)) return;
+		const startupSettled = release === "startup-settled";
+		for (const listener of this.#wireStatusListeners) listener(sessionId, snapshot, startupSettled);
 	}
 
 	/** Only a connection resolving `owner`'s own credentials counts: a peer's catalog and login never show in its status. */
@@ -1114,29 +1322,22 @@ export class McpService {
 		this.#elicitationUiProvider = provider;
 	}
 
-	bindMcpMrtrPresentation(pi: object, ui: ExtensionUIContext): void {
+	bindMcpMrtrPresentation(pi: object, ui: ExtensionUIContext, sessionManager?: object): void {
 		const binding = this.#bindings.get(pi);
 		const presentation = getMcpMrtrPresentation(ui);
-		if (binding && presentation) binding.presentation = presentation;
+		if (binding && presentation) scopes.bindScopePresentation(binding, presentation, sessionManager);
 	}
 
-	#requestOrigin(binding: McpSessionBinding, entry: McpConnectionEntry): McpRequestOrigin {
-		const source = binding.config.servers[entry.name]?.source;
-		return createMcpRequestOrigin({
+	#requestOrigin(
+		binding: McpSessionBinding,
+		entry: McpConnectionEntry,
+		caller?: { readonly sessionManager?: object },
+	): McpRequestOrigin {
+		return scopes.scopedRequestOrigin(
 			binding,
-			connection: entry.connection,
-			signal: AbortSignal.any([binding.lifetime.signal, entry.connection.requestLifetimeSignal]),
-			presentation: binding.presentation,
-			privateFormsEnforced: binding.presentation?.privateForms !== undefined,
-			privateForm: binding.presentation?.privateForms?.capture(),
-			serverLabel: entry.name,
-			serverSource:
-				source === "project" || source === "claude"
-					? "project"
-					: source === "skill" || source === "extension"
-						? "plugin"
-						: "user",
-			isCurrent: () =>
+			entry,
+			caller,
+			() =>
 				!this.#disposed &&
 				!binding.lifetime.signal.aborted &&
 				this.#bindings.get(binding.pi) === binding &&
@@ -1144,12 +1345,7 @@ export class McpService {
 				declares(binding.config, entry.name, entry.configHash) &&
 				entry.isCurrent?.() !== false &&
 				entry.credentialsCurrent?.() !== false,
-			resolveAuthority: async (signal) => {
-				if (await entry.generationChanged?.()) throw new McpMrtrError("MCP_MRTR_CONTEXT_CHANGED");
-				// Same observed-revocation boundary as ordinary MCP requests. Never prompts for a new grant.
-				return await entry.connection.projectPolicy?.resolve(signal, false);
-			},
-		});
+		);
 	}
 
 	getMcpElicitationUi(): McpElicitationUi | undefined {
@@ -1177,14 +1373,6 @@ export class McpService {
 				return binding === undefined || binding.capture()?.ready() === true;
 			},
 		});
-	}
-
-	isMcpPromptCommandRegistered(name: string): boolean {
-		return this.#promptCommandNames.has(name);
-	}
-
-	markMcpPromptCommandRegistered(name: string): void {
-		this.#promptCommandNames.add(name);
 	}
 
 	beginInteractiveAuth(serverName: string): boolean {
@@ -1293,6 +1481,13 @@ function wireAuthStatus(
 	}
 }
 
+/** `startupSettled` marks the one announcement that closes a session's startup window (senpi#4828). */
+type McpWireStatusListener = (
+	sessionId: string | undefined,
+	snapshot: McpWireStatusSnapshot,
+	startupSettled: boolean,
+) => void;
+
 function shouldCaptureWireStatus(ctx: McpSessionContext): boolean {
 	return ctx.mode === "rpc";
 }
@@ -1378,7 +1573,7 @@ export function getMcpService(): McpService {
 	return service;
 }
 
-export function shouldDisposeMcpService(reason: SessionShutdownEvent["reason"]): reason is McpDisposeReason {
+function shouldDisposeMcpService(reason: SessionShutdownEvent["reason"]): reason is McpDisposeReason {
 	return reason === "quit" || reason === "reload";
 }
 
@@ -1389,6 +1584,37 @@ export function resetMcpServiceForTests(): void {
 
 export const MCP_DEFERRED_DISPOSE_TIMEOUT_ENV = "SENPI_MCP_DEFERRED_DISPOSE_TIMEOUT_MS";
 const MCP_DEFERRED_DISPOSE_TIMEOUT_MS = 15_000;
+
+/** Activate the current tool of every pre-D-42 name the history promoted; a v2 marker must name the same tool. */
+function activateLegacyMcpToolNames(
+	replay: McpLegacyToolNameReplay,
+	markers: Iterable<ParsedActivationMarker>,
+): string[] {
+	const restored = new Set<string>();
+	for (const marker of markers) {
+		if (marker.version === 1) {
+			for (const name of marker.names) {
+				const alias = replay.aliases.get(name);
+				if (alias !== undefined) restored.add(alias.current);
+			}
+			continue;
+		}
+		for (const activation of marker.activations) {
+			const alias = replay.aliases.get(activation.name);
+			if (alias !== undefined && alias.registrationId === activation.registrationId) restored.add(alias.current);
+		}
+	}
+	const names = [...restored].sort();
+	if (names.length > 0) replay.activate(names);
+	return names;
+}
+
+/** How many credential re-keys a manual reconnect follows before it reconnects the connection it holds. */
+const MAX_REKEY_HOPS = 3;
+
+function noLongerConfigured(name: string): Error {
+	return new Error(`MCP server ${name} is no longer configured; there is nothing to reconnect.`);
+}
 
 /** How long a release waits for pending attaches before it disposes anyway. */
 function resolveMcpDeferredDisposeTimeoutMs(): number {

@@ -1,0 +1,25 @@
+{
+ "repo": {
+  "head": "050e1adaa5cb7ecc73811ce2f16f4dcf259af39e",
+  "dirty": false
+ },
+ "platform": "linux-x64",
+ "runtimes": {
+  "harness": "node@24.22.3",
+  "child": "bun@1.4.5"
+ },
+ "hashes": {
+  "harness": "sha256:dc71fe27494c906a63ebd04135a95ebd6781e487456e084e80d2ceb257754438",
+  "normalizer": "sha256:b0fa1c986c1b6bd2449389ed3d48180de1c8547f720a1cd6435fafe98de1086d",
+  "fakeModelServer": "sha256:cab5b6866b7854287218de51d1fafcc242a8602b2c83fb85572abe332f9f6560",
+  "cases": "sha256:1b012e4a48ac629f4282f571c5936947cb245adf7edb6169109c987086e6fb4b",
+  "fixtures": "sha256:406b03cc838ea251953667f945a0bc821242c6d378bfb290fbbf76402890fc7e"
+ },
+ "command": "node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --record --placement fused --cases E01,E04,E09,E12,E14,E17 --leave-unrecorded E02,E03,E05,E06,E07,E08,E10,E11,E13,E15,E16,E18,E19,E20,E25,E26,E27,E28,E29,E30 --evidence eq-sst-record",
+ "hostPin": {
+  "cpuModel": "EQ-Synthetic CPU",
+  "cores": 997,
+  "kernel": "Linux 0.0.0-eq-synthetic",
+  "repoRoot": "/eq-synthetic/checkout"
+ }
+}

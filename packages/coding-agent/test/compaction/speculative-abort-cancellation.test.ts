@@ -73,6 +73,7 @@ function createContext(registration: Registration): SpeculativeCompactionContext
 	});
 
 	return {
+		cwd: process.cwd(),
 		model,
 		modelRegistry,
 		sessionManager,
@@ -82,7 +83,7 @@ function createContext(registration: Registration): SpeculativeCompactionContext
 	};
 }
 
-function createPendingSummary() {
+async function createPendingSummary() {
 	const model: FauxModelDefinition = {
 		id: "faux-compaction-abort",
 		reasoning: false,
@@ -92,7 +93,7 @@ function createPendingSummary() {
 	const registration = registerFauxProvider({ models: [model] });
 	registrations.push(registration);
 	const context = createContext(registration);
-	const snapshot = createSpeculativeCompactionSnapshot(context, { generation: 1 });
+	const snapshot = await createSpeculativeCompactionSnapshot(context, { generation: 1 });
 	if (!snapshot) throw new Error("expected a compaction snapshot");
 
 	const stream = createAssistantMessageEventStream();
@@ -107,7 +108,7 @@ function createPendingSummary() {
 
 describe("speculative compaction stream cancellation", () => {
 	it("treats a late stream rejection after caller abort as cancellation", async () => {
-		const { context, snapshot, started, stream } = createPendingSummary();
+		const { context, snapshot, started, stream } = await createPendingSummary();
 		const controller = new AbortController();
 
 		const result = runExtensionCompaction(context, snapshot, controller.signal);
@@ -119,7 +120,7 @@ describe("speculative compaction stream cancellation", () => {
 	});
 
 	it("still surfaces a stream rejection when the caller did not abort", async () => {
-		const { context, snapshot, started, stream } = createPendingSummary();
+		const { context, snapshot, started, stream } = await createPendingSummary();
 		const failure = new Error("provider stream failed");
 
 		const result = runExtensionCompaction(context, snapshot);

@@ -14,6 +14,7 @@ import {
 	type ResultMessage,
 	type ToolCallMessage,
 } from "./kernel-contract.ts";
+import { JsGlobalsLifecycle } from "./js-globals-lifecycle.ts";
 import { JavaScriptKernelMemory } from "./kernel-memory.ts";
 import type { JavaScriptMemoryReading } from "./kernel-memory-bridge.ts";
 import { kernelToolError } from "./kernel-tools-errors.ts";
@@ -28,6 +29,9 @@ import { ToolCallQueue } from "./tool-call-queue.ts";
 import { WorkerChildren } from "./worker-children.ts";
 import { WorkerRecovery } from "./worker-recovery.ts";
 import { WorkerSlot } from "./worker-slot.ts";
+import { KernelPermissionHost } from "./permission-host.ts";
+
+export { revokeSessionKernels } from "./permission-host.ts";
 
 export { JavaScriptKernelClosedError, type JavaScriptKernelMode, type JavaScriptRunInput } from "./kernel-contract.ts";
 export type { JavaScriptMemoryReading } from "./kernel-memory-bridge.ts";
@@ -47,6 +51,7 @@ export class JavaScriptKernel {
 	readonly #options: JavaScriptKernelOptions;
 	readonly #moduleLoader: LocalModuleLoader;
 	readonly #slot: WorkerSlot;
+	readonly #permissions: KernelPermissionHost;
 	#lifecycle: LifecycleState = "open";
 	#activation: Promise<void> | null = null;
 	#closePromise: Promise<void> | null = null;
@@ -54,10 +59,12 @@ export class JavaScriptKernel {
 	readonly #kernelTools = new KernelToolHostPump(
 		(message) => this.#slot.postMessage(message),
 		() => this.#lifecycle === "open" && this.#slot.present,
+		(request, options) => this.#permissions.invocation(request, options),
 	);
 	readonly #toolCalls = new ToolCallQueue();
 	readonly #children: WorkerChildren;
 	readonly #memory: JavaScriptKernelMemory;
+	readonly #globals: JsGlobalsLifecycle;
 	readonly #activeCell: ActiveCellControl;
 	readonly #recovery = new WorkerRecovery({
 		runs: this.#runs,
@@ -68,22 +75,32 @@ export class JavaScriptKernel {
 
 	constructor(options: JavaScriptKernelOptions) {
 		this.#options = options;
+		this.#permissions = new KernelPermissionHost(options, async () => {
+			this.#runs.settleAll("Permission rules changed; kernel revoked");
+			return await this.#terminate();
+		});
 		this.#activeCell = new ActiveCellControl({
 			runs: this.#runs,
 			bounds: options.interruptBounds ?? DEFAULT_INTERRUPT_BOUNDS,
 			post: (message) => this.#slot.postMessage(message),
+			onForcedRestart: (reason) => this.#globals.onWorkerLost(reason),
 			terminate: () => this.#terminate(),
 			recover: () => void this.#recovery.recover(() => Promise.resolve()),
 			clearToolCalls: () => this.#toolCalls.clear(),
 		});
 		this.#memory = new JavaScriptKernelMemory(options, () => this.#slot.processPid);
-		this.#children = new WorkerChildren(options.collectOrphanedChildren);
+		this.#globals = new JsGlobalsLifecycle(options.artifactsDir);
+		this.#children = new WorkerChildren(options.collectOrphanedChildren, options.attestSpawn);
 		this.#moduleLoader = new LocalModuleLoader(options);
-		this.#slot = new WorkerSlot(options, {
-			isOpen: () => this.#lifecycle === "open",
-			onMessage: (message) => this.#handleMessage(message),
-			onCrash: (error) => this.#handleCrash(error),
-		});
+		this.#slot = new WorkerSlot(
+			options,
+			{
+				isOpen: () => this.#lifecycle === "open",
+				onMessage: (message) => this.#handleMessage(message),
+				onCrash: (error) => this.#handleCrash(error),
+			},
+			this.#permissions,
+		);
 	}
 
 	get mode(): JavaScriptKernelMode {
@@ -114,15 +131,17 @@ export class JavaScriptKernel {
 		return this.#kernelTools.describe(names);
 	}
 
-	invokeKernelTool(
+	async invokeKernelTool(
 		request: KernelToolsInvokeRequest,
 		options?: AbortSignal | KernelToolsInvokeOptions,
 	): Promise<unknown> {
-		return this.#kernelTools.invoke(request, options);
+		await this.#permissions.admit();
+		return await this.#kernelTools.invoke(request, options);
 	}
 
 	async run(input: JavaScriptRunInput): Promise<ResultMessage> {
 		assertJavaScriptKernelOpen(this.#lifecycle, "run");
+		this.#permissions.assertSessionLive();
 		const promise = this.#runs.enqueue(input);
 		this.#activate();
 		return await promise;
@@ -159,6 +178,8 @@ export class JavaScriptKernel {
 
 	async reset(): Promise<void> {
 		assertJavaScriptKernelOpen(this.#lifecycle, "reset");
+		await this.#globals.ready();
+		this.#globals.onReset();
 		await this.#terminate();
 		this.#toolCalls.clear();
 		assertJavaScriptKernelOpen(this.#lifecycle, "reset");
@@ -172,6 +193,19 @@ export class JavaScriptKernel {
 
 	async nextToolCall(): Promise<ToolCallMessage> {
 		return await this.#toolCalls.next();
+	}
+
+	/**
+	 * Offers an idle kernel retirement. True: nothing was alive in it, so its runtime ended and the kernel is closed as
+	 * by `close()`. False: something a cell left (a server, a timer, a child, a socket) is alive, or a cell is running
+	 * or queued; the kernel stays, state intact. The runtime's own event loop decides, not a list kept here.
+	 */
+	async retireIfIdle(): Promise<boolean> {
+		const busy = this.#runs.active !== null || this.#runs.hasWaiting || this.#activation !== null;
+		if (this.#lifecycle !== "open" || busy || this.#recovery.inFlight !== null) return false;
+		if (!(await this.#slot.offerRetire())) return false;
+		await this.close();
+		return true;
 	}
 
 	async close(): Promise<void> {
@@ -188,7 +222,9 @@ export class JavaScriptKernel {
 			await hostEntriesStopped;
 			if (recovery) await recovery;
 			await this.#terminate();
+			await this.#globals.flush();
 		})().finally(() => {
+			this.#permissions.dispose();
 			this.#lifecycle = "closed";
 		});
 		this.#closePromise = closePromise;
@@ -206,9 +242,10 @@ export class JavaScriptKernel {
 	}
 
 	async #ensureReady(): Promise<void> {
+		await this.#permissions.admit();
 		assertJavaScriptKernelOpen(this.#lifecycle, "run");
 		try {
-			await this.#slot.ensureReady();
+			await Promise.all([this.#slot.ensureReady(), this.#globals.ready()]);
 		} catch (error) {
 			if (this.#options.isolation !== "process") throw error;
 			// Process mode reports a failed start on the waiting cell, never as a rejection of run().
@@ -217,7 +254,7 @@ export class JavaScriptKernel {
 	}
 
 	#startNext(): void {
-		if (this.#lifecycle !== "open" || this.#runs.active || !this.#slot.present) return;
+		if (this.#permissions.blocked || this.#lifecycle !== "open" || this.#runs.active || !this.#slot.present) return;
 		const next = this.#runs.startNext(performance.now());
 		if (!next) return;
 		const dispatch = dispatchCell(next.input, this.#moduleLoader, this.#options);
@@ -247,18 +284,24 @@ export class JavaScriptKernel {
 		this.#activeCell.disarm();
 		this.#runs.releaseActive(active);
 		active.settledByWorker = true;
-		this.#runs.settle(active, active.interruptResult ?? this.#memory.settled(message));
+		const baseResult = active.interruptResult ?? this.#memory.settled(message);
+		this.#runs.settle(active, this.#globals.annotateSettled(baseResult, message));
 		this.#startNext();
 		// A kernel over its memory ceiling restarts only once no cell is running or queued on it.
-		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) void this.#restartAfterStop();
+		if (this.#memory.claimRecycle(!this.#runs.active && !this.#runs.hasWaiting)) {
+			this.#globals.onWorkerLost("exceeding its memory ceiling");
+			void this.#restartAfterStop();
+		}
 	}
 
 	#handleCrash(error: Error): void {
+		if (this.#permissions.blocked) return;
 		const active = this.#runs.active;
 		if (!active && this.#slot.startingUp) return;
 		this.#activeCell.disarm();
 		this.#kernelTools.rejectAll(kernelToolError("kernel_tool_stale", error.message));
 		this.#memory.crashed(error);
+		this.#globals.onWorkerLost(error.message, { announceIfEmpty: this.#options.isolation === "process" });
 		// A crash mid-install stops the install (process group killed, nothing published); it settles itself once stopped.
 		if (active && !this.#hostEntries.abort(active, `JavaScript worker crashed: ${error.message}`)) {
 			this.#runs.settleCrashed(active, error);

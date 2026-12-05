@@ -7,15 +7,13 @@ const BUN_SKILL_BASE_DIR = dirname(fileURLToPath(import.meta.url));
 
 let loggedMissingBunSkill = false;
 
-export const BUN_SKILL_MIN_VERSION = "1.4.0";
-
 /** Reads the js eval kernel's bun version; undefined on a node kernel. */
 export type BunKernelVersionSource = () => string | undefined;
 
 const kernelBunVersion: BunKernelVersionSource = () => process.versions.bun;
 
 /**
- * True when the version is at least `BUN_SKILL_MIN_VERSION`: parses the leading
+ * True when the version is at least 1.4: parses the leading
  * `<major>.<minor>` integers of the string and gates on major > 1 || (major === 1 && minor >= 4).
  * Unparseable or missing versions never enable the skill.
  */
@@ -28,10 +26,10 @@ export function bunVersionSupportsSkill(version: string | undefined): boolean {
 	return major > 1 || (major === 1 && minor >= 4);
 }
 
-const BUN_SKILL_PACKAGE_RELATIVE_PATH = join("skill", "bun-1-4", "SKILL.md");
+const BUN_SKILL_PACKAGE_RELATIVE_PATH = join("skill", "bun", "SKILL.md");
 
 /**
- * Absolute path of the bundled bun-1-4 SKILL.md, or undefined (logged once) when it is not shipped.
+ * Absolute path of the bundled bun SKILL.md, or undefined (logged once) when it is not shipped.
  *
  * A compiled Bun binary has no readable module-relative asset, so resolution falls back to the
  * codemode sidecar shipped next to the executable, exactly as the Ruby and Julia kernel runners do.
@@ -41,7 +39,7 @@ export function bundledBunSkillPath(
 	baseDir: string = BUN_SKILL_BASE_DIR,
 	environment: CodemodeRuntimeAssetEnvironment = {},
 ): string | undefined {
-	const localPath = join(baseDir, "..", "skill", "bun-1-4", "SKILL.md");
+	const localPath = join(baseDir, "..", "skill", "bun", "SKILL.md");
 	const candidate = resolveCodemodeRuntimeAsset(localPath, BUN_SKILL_PACKAGE_RELATIVE_PATH, environment);
 	if (existsSync(candidate)) return candidate;
 	if (!loggedMissingBunSkill) {
@@ -58,14 +56,14 @@ export function bundledBunSkillPath(
 			BUN_SKILL_PACKAGE_RELATIVE_PATH,
 		);
 		console.error(
-			`[senpi-codemode] bundled bun-1-4 skill not found at ${localPath} or ${sidecarPath}; skipping contribution`,
+			`[senpi-codemode] bundled bun skill not found at ${localPath} or ${sidecarPath}; skipping contribution`,
 		);
 	}
 	return undefined;
 }
 
 /**
- * Absolute path of the bundled bun-1-4 SKILL.md when it is active for this process:
+ * Absolute path of the bundled bun SKILL.md when it is active for this process:
  * the in-process js eval kernel itself runs bun >= 1.4 (`process.versions.bun`) and the
  * asset is shipped. A node kernel never activates it, regardless of any bun binary on PATH.
  */
@@ -77,7 +75,7 @@ export function activeBunSkillPath(
 	return bundledBunSkillPath(baseDir);
 }
 
-/** Builds the `resources_discover` handler that contributes the active bun-1-4 skill, if any. */
+/** Builds the `resources_discover` handler that contributes the active bun skill, if any. */
 export function createBunSkillDiscoverHandler(
 	getKernelBunVersion: BunKernelVersionSource = kernelBunVersion,
 	baseDir?: string,

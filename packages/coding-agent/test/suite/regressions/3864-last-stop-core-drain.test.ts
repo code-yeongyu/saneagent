@@ -32,9 +32,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function lifecycleRecords(harness: Harness): LifecycleRecord[] {
-	return harness.sessionManager
-		.getEntries()
+async function lifecycleRecords(harness: Harness): Promise<LifecycleRecord[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => (entry as { data: LifecycleRecord }).data);
 }
@@ -83,12 +82,12 @@ it("keeps a run's late todo cap off the run the core drained before that end was
 	});
 	// An extension follow-up lands in the agent queue at A's agent_end emission, after the loop's last poll.
 	const session = h.session;
-	session.agent.subscribe((event) => {
+	session.agent.subscribe(async (event) => {
 		if (event.type === "agent_start") coreStarts += 1;
 		if (event.type === "agent_end" && coreStarts === 4) {
 			// B's own end is emitted but not yet processed: everything up to here was written while B ran.
 			bEndEmittedAt = Date.now();
-			recordsBeforeBEnd = lifecycleRecords(h).length;
+			recordsBeforeBEnd = (await lifecycleRecords(h)).length;
 			stopBeforeBEnd = session.lifecycle.lastStop;
 		}
 		if (event.type !== "agent_end" || coreStarts !== 3) return;
@@ -124,16 +123,16 @@ it("keeps a run's late todo cap off the run the core drained before that end was
 	expect(stopAtLateRefresh).toBeUndefined();
 
 	// And no record of B carries a stop while B runs, and A never gets one from its late end.
-	const runIds = [...new Set(lifecycleRecords(h).map((record) => record.runId))];
+	const runIds = [...new Set((await lifecycleRecords(h)).map((record) => record.runId))];
+	// senpi#4925: queued agent_start delivery must retain its own run, not sample the later current run.
+	expect(h.events.filter((event) => event.type === "agent_start").map((event) => event.runId)).toEqual(runIds);
 	const [runA, runB] = runIds.slice(-2);
 	expect(runIds).toHaveLength(4);
-	const runningB = lifecycleRecords(h)
-		.slice(0, recordsBeforeBEnd)
-		.filter((record) => record.runId === runB);
+	const runningB = (await lifecycleRecords(h)).slice(0, recordsBeforeBEnd).filter((record) => record.runId === runB);
 	expect(runningB.some((record) => record.state === "running" && record.runActive)).toBe(true);
 	for (const record of runningB) expect(record.lastStop).toBeUndefined();
 	expect(stopBeforeBEnd).toBeUndefined();
-	for (const record of lifecycleRecords(h)) expect(record.lastStop?.runId).not.toBe(runA);
+	for (const record of await lifecycleRecords(h)) expect(record.lastStop?.runId).not.toBe(runA);
 
 	// And after B ends, B's own repeated cap names B, with the time of B's own end.
 	const stopB = h.session.lifecycle.lastStop;
@@ -144,7 +143,7 @@ it("keeps a run's late todo cap off the run the core drained before that end was
 	const { SessionLifecycleController } = await import("../../../src/core/session-lifecycle.ts");
 	const reloaded = new SessionLifecycleController({
 		sessionId: h.sessionManager.getSessionId(),
-		entries: h.sessionManager.getEntries(),
+		entries: await h.sessionManager.getEntries(),
 		append: () => {},
 		appendChild: () => {},
 		appendCustody: () => {},
@@ -234,12 +233,12 @@ it.each([
 
 	expect(coreStarts).toBe(drain ? 2 : 1);
 	expect(startsAtAEnd).toBe(drain ? 2 : 1);
-	const guards = h.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom" && entry.customType === "goal-continuation-stopped");
+	const guards = (await h.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "goal-continuation-stopped",
+	);
 	expect(guards).toHaveLength(1);
 	expect(guards[0]).toMatchObject({ data: { reason: "cap" } });
-	const records = lifecycleRecords(h);
+	const records = await lifecycleRecords(h);
 	const [runA, runB] = [...new Set(records.map((record) => record.runId))];
 	if (!drain) {
 		expect(h.session.lifecycle.lastStop).toMatchObject({ cause: "goal_guard", guard: "cap", runId: runA });
