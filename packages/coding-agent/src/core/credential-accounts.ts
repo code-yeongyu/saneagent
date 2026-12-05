@@ -89,6 +89,8 @@ export type CredentialAccountSummary = {
 	/** Epoch ms when the block lifts (the re-probe time for `auth_error`); absent for `disabled`. */
 	readonly blockedUntil?: number;
 	readonly pinned: boolean;
+	/** Epoch ms of the account's last request the pool saw succeed; absent when none is recorded (senpi#4092). */
+	readonly lastSuccessAt?: number;
 	/** Usage limits binding one model (family) while the account serves the rest (senpi#2555). */
 	readonly blockedModels?: readonly { readonly model: string; readonly until: number }[];
 	/** A slot of the other kind than the stored credential: kept, never used, cannot be pinned (senpi#3486). */
@@ -299,6 +301,10 @@ function slotBlocked(provider: string, slot: object, sidecar: CredentialSlotStat
 	return rejected ? { ...later, blockedReason: "auth_error" } : later;
 }
 
+function lastSuccess(state: CredentialSlotState | undefined): Pick<CredentialAccountSummary, "lastSuccessAt"> {
+	return state?.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt };
+}
+
 function storedModelBlocks(slot: object): ModelBlocks | undefined {
 	const found = Object.entries(slot).find(([candidate]) => candidate === "modelBlocks")?.[1];
 	if (found === null || typeof found !== "object") return undefined;
@@ -410,6 +416,7 @@ async function summarizeInStoredOrder(
 				source: slot.source ?? "login",
 				...slotBlocked(provider, slot, applicable, now),
 				pinned: pinned === slot.name,
+				...lastSuccess(applicable),
 				...blockedModels(now, applicable?.modelBlocks, storedModelBlocks(slot)),
 				...(usable.has(slot.name) ? {} : { unused: true as const }),
 				...(isClaudeSubscription ? claudeCliSlotFields(slot) : {}),
@@ -429,6 +436,7 @@ async function summarizeInStoredOrder(
 			source: "env",
 			...sidecarBlock(applicable, now),
 			pinned: pinned === slot.name,
+			...lastSuccess(applicable),
 			...blockedModels(now, applicable?.modelBlocks),
 		});
 	}
