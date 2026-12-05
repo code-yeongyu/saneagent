@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { signalSpawnedChild } from "../../../../utils/child-signal.ts";
+import { withoutBareMode } from "./auth-environment.ts";
 import {
 	defaultExecutableDeps,
 	describeClaudeCodeExecutable,
@@ -94,7 +95,9 @@ export type AmbientProbeOptions = {
 export async function probeAmbientClaudeAuthStatus(options: AmbientProbeOptions = {}): Promise<boolean> {
 	const timeoutMs = options.timeoutMs ?? AMBIENT_PROBE_TIMEOUT_MS;
 	const spawnProbe =
-		options.spawnProbe ?? ((command, args) => spawn(command, [...args], { stdio: "ignore", windowsHide: true }));
+		options.spawnProbe ??
+		((command, args) =>
+			spawn(command, [...args], { env: withoutBareMode(process.env), stdio: "ignore", windowsHide: true }));
 	let executable: string;
 	try {
 		executable = resolveClaudeCodeExecutable(defaultExecutableDeps());
