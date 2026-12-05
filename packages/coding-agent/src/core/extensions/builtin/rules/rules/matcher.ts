@@ -69,7 +69,7 @@ export function matchRule(input: MatcherInput): MatchResult {
 	return noMatch();
 }
 
-export function normalizeGlobs(frontmatter: RuleFrontmatter): string[] {
+function normalizeGlobs(frontmatter: RuleFrontmatter): string[] {
 	const patterns = [
 		...normalizePatternList(frontmatter.globs),
 		...normalizePatternList(frontmatter.paths),
@@ -81,19 +81,6 @@ export function normalizeGlobs(frontmatter: RuleFrontmatter): string[] {
 
 export function hashContent(body: string): string {
 	return createHash("sha256").update(body).digest("hex");
-}
-
-export function resetMatcherCache(): void {
-	compiledPatternSets.clear();
-}
-
-export function getMatcherCacheStats(): MatcherCacheStats {
-	let compiledPatterns = 0;
-	for (const patternSet of compiledPatternSets.values()) {
-		compiledPatterns += patternSet.positiveMatchers.length + patternSet.negativeMatchers.length;
-	}
-
-	return { entries: compiledPatternSets.size, compiledPatterns };
 }
 
 function compiledPatternSetFor(patterns: ReadonlyArray<string>): CompiledPatternSet {

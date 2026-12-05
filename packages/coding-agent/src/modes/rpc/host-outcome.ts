@@ -22,6 +22,9 @@ export const HOST_EXIT_USAGE = 2;
 export const HOST_EXIT_REFUSED = 3;
 export const HOST_EXIT_FALLBACK = 4;
 
+/** How long one `get_protocol_info` answer may take before a request reads the endpoint as not answering. */
+export const HOST_PROBE_TIMEOUT_MS = 10_000;
+
 /** One JSON line and the exit code it means. */
 export interface HostOutcome {
 	readonly exitCode: number;

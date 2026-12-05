@@ -54,7 +54,7 @@ export interface PathIdentityResolver {
 	readonly listenerCount: number;
 	/** Spawn the worker now (it is otherwise started by the first request). */
 	start(): void;
-	/** Set once a worker failed to START (never from a stall): path rules then match by spelling only. */
+	/** Set once a worker failed to START (never from a stall): path rules then fail closed (unavailable-identity.ts). */
 	readonly unavailable: string | undefined;
 	readonly leaked: number;
 	readonly snapshot: MountSnapshot | undefined;
@@ -107,11 +107,19 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 		() => requestRefresh(),
 	);
 
+	// A request still inside its deadline keeps the process alive; a late soft answer the worker may still send does not.
+	const syncHold = () => {
+		let waiting = false;
+		for (const entry of pending.values()) if (entry.timer !== undefined) waiting = true;
+		lifecycle.live?.hold?.(waiting);
+	};
+
 	const settle = (id: number): Pending | undefined => {
 		const entry = pending.get(id);
 		if (!entry) return undefined;
 		pending.delete(id);
 		clearTimeout(entry.timer);
+		syncHold();
 		return entry;
 	};
 
@@ -121,6 +129,7 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 			clearTimeout(entry.timer);
 			entry.reject(new ResolverTimeoutError(detail));
 		}
+		syncHold();
 	};
 
 	const lifecycle = createWorkerLifecycle({
@@ -145,7 +154,10 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 				clearTimeout(entry.timer);
 				entry.reject(new ResolverUnavailableError(detail));
 			}
-			fatal(`the path identity worker could not start (${detail}); path rules match by spelling only until restart`);
+			syncHold();
+			fatal(
+				`the path identity worker could not start (${detail}); path rules now fail closed: a path reaching a deny or ask rule through a link is refused until restart`,
+			);
 			emit("process", "unavailable");
 		},
 	});
@@ -187,6 +199,7 @@ export function createPathIdentityResolver(options: ResolverHostOptions = {}): P
 			}, budget);
 			timer.unref?.();
 			pending.set(id, { key, soft, resolve, reject, timer });
+			syncHold();
 			transport.post({ ...request, id } as ResolverRequest);
 		});
 	};

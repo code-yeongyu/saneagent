@@ -28,7 +28,7 @@ import { childRuntime, createChecks, evidenceDir, guardRealAuth, installCleanupH
 import { startFakeModelServer } from "./lib/fake-model-server.mjs";
 import { RpcClient } from "./lib/rpc-client.mjs";
 
-export { RpcClient };
+;
 import {
 	ALL_APIS,
 	API_PRESETS,

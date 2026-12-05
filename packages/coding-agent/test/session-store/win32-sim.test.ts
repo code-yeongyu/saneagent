@@ -85,7 +85,7 @@ describe.each<Win32OpenFileErrorCode>(["EPERM", "EBUSY"])(
 
 			expect(warnings).toHaveLength(2);
 			expect(await staleMark(file)).toBeUndefined();
-			expect(SessionManager.open(file, dir).getEntries()).toEqual(session.getEntries());
+			expect(await SessionManager.open(file, dir).getEntries()).toEqual(await session.getEntries());
 		});
 	},
 );

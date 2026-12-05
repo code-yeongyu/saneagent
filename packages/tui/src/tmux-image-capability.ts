@@ -61,13 +61,6 @@ function topologyReason(state: TmuxDetectedState): TmuxImageDisabledReason | nul
 	return null;
 }
 
-export function canTrackTmuxImageFocus(state: TmuxImageState, override: TmuxKittyTerminalOverride): boolean {
-	if (state.kind !== "tmux" || topologyReason(state)) return false;
-	const identity = identifyTmuxKittyClient(state.clientTermname, override);
-	if (!identity) return false;
-	return identity.placement !== "direct" || state.allowPassthrough === "on";
-}
-
 export function decideTmuxImageCapability(
 	state: TmuxImageState,
 	override: TmuxKittyTerminalOverride,
