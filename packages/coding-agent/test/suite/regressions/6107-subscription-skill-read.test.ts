@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createAssistantMessageEventStream, fauxAssistantMessage } from "@earendil-works/pi-ai";
@@ -81,10 +81,12 @@ function sessionlessAppend(harness: Harness, skills: Skill[]): string {
 
 /** Skill files directly in the user and project `skills/` folders, where the config dir itself is the catalog root. */
 async function rootLevelFixture() {
-	const root = mkdtempSync(join(tmpdir(), "senpi-6107-root-"));
+	// The read tool reports the canonical path; macOS tmpdir() is under the /var -> /private/var symlink.
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "senpi-6107-root-")));
 	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 	const agentDir = join(root, "private-agent");
 	vi.stubEnv("HOME", join(root, "home"));
+	vi.stubEnv("USERPROFILE", join(root, "home"));
 	vi.stubEnv("SENPI_CODING_AGENT_DIR", agentDir);
 	let skills: Skill[] = [];
 	const resourceLoader = {
@@ -106,10 +108,11 @@ async function rootLevelFixture() {
 }
 
 async function fixture(competing: boolean, deny = false) {
-	const root = mkdtempSync(join(tmpdir(), "senpi-6107-"));
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "senpi-6107-")));
 	cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 	const agentDir = join(root, "private-&-agent");
 	vi.stubEnv("HOME", join(root, "home"));
+	vi.stubEnv("USERPROFILE", join(root, "home"));
 	vi.stubEnv("SENPI_CODING_AGENT_DIR", agentDir);
 	const roots = [join(agentDir, "skills"), join(agentDir, "skills", "team")];
 	const skills = roots.flatMap((dir, index) => {
@@ -218,7 +221,10 @@ describe("subscription skill locations reach only this session's loaded copies",
 
 		const append = sessionlessAppend(harness, skills);
 
-		expect(advertisedPaths(append)).toEqual(skills.map((skill) => skill.filePath.replaceAll("&", "&amp;")));
+		const slashes = (path: string) => path.replaceAll("\\", "/");
+		expect(advertisedPaths(append).map(slashes)).toEqual(
+			skills.map((skill) => slashes(skill.filePath).replaceAll("&", "&amp;")),
+		);
 	});
 
 	it("authorizes the real selected file and preserves a denied read", async () => {
