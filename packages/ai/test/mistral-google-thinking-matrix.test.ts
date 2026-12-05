@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { usesGoogleThinkingLevel } from "../src/api/google-shared.ts";
 import { streamSimple } from "../src/compat.ts";
 import type { Context, Model, SimpleStreamOptions } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 /**
  * Task-12 wire audit: adapter x thinking-level matrix.
@@ -42,7 +42,6 @@ const twoStateEffortModel = () =>
 			model.thinkingLevelMap.minimal === null &&
 			model.thinkingLevelMap.low === null &&
 			model.thinkingLevelMap.medium === null,
-		"two-state (none/high) reasoning effort",
 	);
 
 /** A Gemini on the token-budget control whose Flash budget table applies. */
@@ -51,7 +50,6 @@ const budgetFlashModel = () =>
 		"google",
 		"google-generative-ai",
 		(model) => model.reasoning && !usesGoogleThinkingLevel(model) && model.id.includes("flash"),
-		"budget-controlled Flash",
 	);
 
 /** A Gemini on the discrete thinkingLevel control that offers a MINIMAL tier (Gemini 3 Flash shape). */
@@ -63,7 +61,6 @@ function minimalLevelModel<TApi extends GoogleApi>(provider: "google" | "google-
 			usesGoogleThinkingLevel(model) &&
 			model.thinkingLevelMap?.minimal === "minimal" &&
 			model.thinkingLevelMap.medium === "medium",
-		"thinkingLevel control with a minimal tier",
 	);
 }
 
@@ -77,7 +74,6 @@ function lowFloorLevelModel<TApi extends GoogleApi>(provider: "google" | "google
 			model.thinkingLevelMap?.minimal === null &&
 			model.thinkingLevelMap.low === "low" &&
 			model.thinkingLevelMap.high === "high",
-		"thinkingLevel control without a minimal tier",
 	);
 }
 
@@ -141,7 +137,6 @@ describe("Mistral thinking-off wire audit", () => {
 			"mistral",
 			"mistral-conversations",
 			(model) => model.reasoning,
-			"reasoning",
 		);
 		const payload = await captureMistralPayload(promptModeModel, {
 			reasoning: RUNTIME_OFF,

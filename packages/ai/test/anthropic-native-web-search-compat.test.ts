@@ -5,7 +5,7 @@ import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
 import type { Context, Model } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function createSseResponse(events: Array<{ event: string; data: string }>): Response {
 	const body = events.map(({ event, data }) => `event: ${event}\ndata: ${data}\n`).join("\n");
@@ -80,7 +80,6 @@ const kimiCodingModel: Model<"anthropic-messages"> = {
 		"anthropic",
 		"anthropic-messages",
 		(model) => model.reasoning && model.compat?.forceAdaptiveThinking !== true,
-		"budget (non-adaptive) thinking",
 	),
 	provider: "kimi-coding",
 	baseUrl: "https://api.kimi.com/coding",

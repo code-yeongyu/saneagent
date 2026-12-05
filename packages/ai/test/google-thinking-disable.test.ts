@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { usesGoogleThinkingLevel } from "../src/api/google-shared.ts";
 import { streamSimple } from "../src/compat.ts";
 import type { Api, Context, Model, SimpleStreamOptions } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 import { getLiveEnvApiKey, OPENROUTER_LIVE_TEST_FLAG } from "./live-api-gates.ts";
 
 type SimpleOptionsWithExtras = SimpleStreamOptions & Record<string, unknown>;
@@ -15,7 +15,6 @@ const budgetGemini = () =>
 		"google",
 		"google-generative-ai",
 		(model) => model.reasoning && model.id.startsWith("gemini-") && !usesGoogleThinkingLevel(model),
-		"budget-controlled Gemini",
 	);
 
 /**
@@ -32,7 +31,6 @@ function minimalLevelGemini<TApi extends GoogleApi>(provider: "google" | "google
 		provider,
 		api,
 		(model) => usesGoogleThinkingLevel(model) && model.thinkingLevelMap?.minimal === "minimal",
-		"thinkingLevel control with a minimal tier",
 	);
 }
 
@@ -128,7 +126,6 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E"
 				"anthropic",
 				"anthropic-messages",
 				(model) => model.reasoning && model.compat?.forceAdaptiveThinking !== true,
-				"budget (non-adaptive) thinking",
 			),
 			{
 				requestOptions: { maxTokens: 320, temperature: 0 },
@@ -145,7 +142,6 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E"
 					model.compat?.forceAdaptiveThinking === true &&
 					model.compat.supportsDisabledThinking !== false &&
 					model.compat.supportsMidConvoEffort !== true,
-				"adaptive thinking that can be disabled",
 			),
 			{
 				requestOptions: { maxTokens: 320, temperature: 0 },
@@ -171,7 +167,6 @@ describe.skipIf(!process.env.GEMINI_API_KEY)("Google thinking disable E2E", () =
 				"google",
 				"google-generative-ai",
 				(model) => usesGoogleThinkingLevel(model) && model.thinkingLevelMap?.minimal === null,
-				"thinkingLevel control without a minimal tier",
 			);
 			await expectThinkingDisabledE2E(lowFloorModel, {
 				requestOptions: { maxTokens: 512 },
@@ -215,7 +210,7 @@ describe("Google Vertex thinking disable E2E", () => {
 describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI thinking disable E2E", () => {
 	it("disables thinking for Responses reasoning models", { retry: 2, timeout: 30000 }, async () => {
 		await expectThinkingDisabledE2E(
-			catalogModel("openai", "openai-responses", (model) => model.reasoning, "reasoning"),
+			catalogModel("openai", "openai-responses", (model) => model.reasoning),
 			{
 				requestOptions: { temperature: undefined },
 			},
@@ -229,7 +224,6 @@ describe.skipIf(!openRouterApiKey)("OpenRouter thinking disable E2E", () => {
 			"openrouter",
 			"openai-completions",
 			(model) => model.reasoning && model.id.startsWith("qwen/"),
-			"a reasoning Qwen model",
 		);
 		await expectThinkingDisabledE2E(qwenModel, {
 			maxOutputTokens: 100,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import "../src/providers/register-builtins.ts";
 import { streamSimple } from "../src/stream.ts";
 import type { Api, Context, Model } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function makeContext(): Context {
 	return {
@@ -113,7 +113,6 @@ describe("Anthropic-compatible provider thinking controls", () => {
 			"xiaomi",
 			"openai-completions",
 			(candidate) => candidate.compat?.supportsDisabledThinking === false,
-			"rejects disabled thinking",
 		);
 		const payload = await capturePayload(model, undefined);
 
@@ -126,7 +125,6 @@ describe("Anthropic-compatible provider thinking controls", () => {
 			"anthropic",
 			"anthropic-messages",
 			(candidate) => candidate.reasoning && candidate.compat?.supportsDisabledThinking !== false,
-			"reasoning that accepts disabled thinking",
 		);
 		const payload = await capturePayload(model, undefined);
 

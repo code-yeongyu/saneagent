@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { streamSimple } from "../src/compat.ts";
 import type { AssistantMessage, Context, Model, SimpleStreamOptions } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 type AnthropicModel = Model<"anthropic-messages">;
 
-function anthropicModel(where: (model: AnthropicModel) => boolean, need: string): AnthropicModel {
-	return catalogModel("anthropic", "anthropic-messages", where, need);
+function anthropicModel(where: (model: AnthropicModel) => boolean): AnthropicModel {
+	return catalogModel("anthropic", "anthropic-messages", where);
 }
 
 const isAdaptive = (model: AnthropicModel) => model.compat?.forceAdaptiveThinking === true;
@@ -14,8 +14,7 @@ const canDisableThinking = (model: AnthropicModel) => model.compat?.supportsDisa
 const hasMidConvoEffort = (model: AnthropicModel) => model.compat?.supportsMidConvoEffort === true;
 
 /** Budget-based (`thinking.type: "enabled"`) reasoning: the pre-adaptive Claude families. */
-const budgetModel = () =>
-	anthropicModel((model) => model.reasoning && !isAdaptive(model), "budget (non-adaptive) thinking");
+const budgetModel = () => anthropicModel((model) => model.reasoning && !isAdaptive(model));
 /** Adaptive thinking with request-level effort and no native `xhigh` tier (Opus/Sonnet 4.6 shape). */
 const adaptiveModel = () =>
 	anthropicModel(
@@ -24,7 +23,6 @@ const adaptiveModel = () =>
 			canDisableThinking(model) &&
 			!hasMidConvoEffort(model) &&
 			model.thinkingLevelMap?.xhigh === undefined,
-		"adaptive thinking without native xhigh",
 	);
 /** Adaptive thinking with the native `xhigh` tier; `fixedTemperature` splits the Opus 4.7+/Sonnet 5 rows. */
 const xhighAdaptiveModel = (fixedTemperature: boolean) =>
@@ -35,20 +33,13 @@ const xhighAdaptiveModel = (fixedTemperature: boolean) =>
 			!hasMidConvoEffort(model) &&
 			model.thinkingLevelMap?.xhigh === "xhigh" &&
 			(model.compat?.supportsTemperature === false) === fixedTemperature,
-		`adaptive thinking with native xhigh and ${fixedTemperature ? "fixed" : "adjustable"} temperature`,
 	);
 /** Adaptive thinking with per-message effort markers that still accepts disabled thinking (Opus 5 shape). */
 const midConvoEffortModel = () =>
-	anthropicModel(
-		(model) => isAdaptive(model) && canDisableThinking(model) && hasMidConvoEffort(model),
-		"adaptive thinking with per-message effort that can be disabled",
-	);
+	anthropicModel((model) => isAdaptive(model) && canDisableThinking(model) && hasMidConvoEffort(model));
 /** A family that rejects `thinking: {type: "disabled"}` (Fable 5 shape). */
 const disableRejectingModel = () =>
-	anthropicModel(
-		(model) => isAdaptive(model) && !canDisableThinking(model) && !hasMidConvoEffort(model),
-		"adaptive thinking that rejects disabled thinking",
-	);
+	anthropicModel((model) => isAdaptive(model) && !canDisableThinking(model) && !hasMidConvoEffort(model));
 
 interface AnthropicThinkingPayload {
 	thinking?: { type: string; budget_tokens?: number; display?: string };

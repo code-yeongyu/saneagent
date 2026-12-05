@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { streamSimple } from "../src/compat.ts";
 import type { AssistantMessage, Context, Model, SimpleStreamOptions, ToolResultMessage, Usage } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 interface AnthropicPayload {
 	thinking?: { type: string };
@@ -85,7 +85,6 @@ describe("Anthropic cross-model history hardening", () => {
 		"anthropic",
 		"anthropic-messages",
 		(candidate) => candidate.reasoning && candidate.compat?.forceAdaptiveThinking !== true,
-		"budget (non-adaptive) thinking",
 	);
 
 	it("never collides when truncating long foreign tool call ids", async () => {
@@ -158,7 +157,6 @@ describe("Anthropic cross-model history hardening", () => {
 			"anthropic",
 			"anthropic-messages",
 			(candidate) => candidate.compat?.forceAdaptiveThinking === true,
-			"adaptive thinking",
 		);
 		const { assistant, results } = foreignToolTurn([{ id: "call_abc", name: "bash" }]);
 		const context: Context = {
@@ -181,7 +179,6 @@ describe("Anthropic cross-model history hardening", () => {
 			"anthropic",
 			"anthropic-messages",
 			(candidate) => candidate.compat?.forceAdaptiveThinking === true,
-			"adaptive thinking",
 		);
 		const { assistant, results } = foreignToolTurn([{ id: "toolu_native", name: "read" }]);
 		const nativeAssistant: AssistantMessage = {

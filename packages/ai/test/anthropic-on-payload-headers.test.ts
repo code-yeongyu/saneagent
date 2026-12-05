@@ -3,7 +3,7 @@ import { streamAnthropic } from "../src/providers/anthropic.ts";
 import type { Context } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const mockState = vi.hoisted(() => ({
 	createParams: undefined as Record<string, unknown> | undefined,
@@ -131,7 +131,6 @@ describe("Anthropic onPayload request metadata", () => {
 			"anthropic-messages",
 			(candidate) =>
 				candidate.compat?.forceAdaptiveThinking === true && candidate.compat.supportsMidConvoEffort !== true,
-			"adaptive thinking with request-level effort",
 		);
 
 		const stream = streamAnthropic(model, normalizeContext(context), {
@@ -156,7 +155,6 @@ describe("Anthropic onPayload request metadata", () => {
 			"anthropic",
 			"anthropic-messages",
 			(candidate) => candidate.reasoning && candidate.compat?.forceAdaptiveThinking !== true,
-			"budget (non-adaptive) thinking",
 		);
 
 		const stream = streamAnthropic(model, normalizeContext(context), {
@@ -185,7 +183,6 @@ describe("Anthropic onPayload request metadata", () => {
 				"anthropic",
 				"anthropic-messages",
 				(candidate) => candidate.compat?.forceAdaptiveThinking === true,
-				"adaptive thinking",
 			),
 			headers: {
 				"anthropic-beta": "interleaved-thinking-2025-05-14, fine-grained-tool-streaming-2025-05-14",

@@ -5,7 +5,7 @@ import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts"
 import { normalizeContext, stream } from "../src/compat.ts";
 import { getBuiltinModels } from "../src/providers/all.ts";
 import type { Api, Model } from "../src/types.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -46,7 +46,6 @@ const implicitCacheModel = () =>
 		"openai",
 		"openai-responses",
 		(model) => !isExplicitPromptCacheMode(model) && model.compat?.supportsLongCacheRetention !== false,
-		"implicit prompt cache mode with long retention",
 	);
 
 /** An OpenAI Responses model on the explicit prompt cache mode (`prompt_cache_options`). */
@@ -55,7 +54,6 @@ const explicitCacheModel = () =>
 		"openai",
 		"openai-responses",
 		(model) => isExplicitPromptCacheMode(model) && model.compat?.supportsLongCacheRetention !== false,
-		"explicit prompt cache mode with long retention",
 	);
 
 function builtinModelsOn<TApi extends Api>(provider: "openai" | "opencode" | "cerebras", api: TApi): Model<TApi>[] {

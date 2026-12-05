@@ -4,7 +4,7 @@ import { buildAnthropicWarmPromptCacheParams, stream as streamAnthropic } from "
 import { fauxAssistantMessage, fauxToolCall } from "../src/providers/faux.ts";
 import type { Context } from "../src/types.ts";
 import { getCurrentSystemPrompt, normalizeContext } from "../src/utils/transcript.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const STABLE = "You are concise.\n\n# Project rules\nKeep diffs small.";
 const VOLATILE = "\n\n<memory>revision 7</memory>";

@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxToolCall } from "../src/providers/faux.ts";
 import type { Context, Model, ToolResultMessage } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
-import { catalogModel } from "./catalog-models.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 const FIRST_TOOL_USE_ID = "toolu_first";
 const SECOND_TOOL_USE_ID = "toolu_second";
