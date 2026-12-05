@@ -27,7 +27,7 @@ registerSessionResourceCleanup((sessionId?: string) => {
 	}
 });
 
-export function isUnissuedReasoningError(error: unknown): boolean {
+function isUnissuedReasoningError(error: unknown): boolean {
 	if (!(error instanceof Error) || !UNISSUED_REASONING.test(error.message)) return false;
 	const status = (error as { status?: unknown }).status;
 	return status === undefined || status === 400;
