@@ -37,5 +37,10 @@ jobs:
       - name: Install pnpm
         run: npm install --global --ignore-scripts pnpm@12.26.0
 
+      # --ignore-scripts skips pnpm's own install step that swaps in its native binary; prove the command runs before
+      # the long verify, so a broken shim fails here in seconds.
+      - name: Check pnpm runs
+        run: pnpm --version
+
       - name: Verify npm, bun and pnpm install + build
         run: node scripts/verify-package-managers.mjs
