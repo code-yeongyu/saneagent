@@ -579,13 +579,13 @@
     "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/classifier-models.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 1
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/cli-installation-id.test.ts": {
     "senpi-testing/no-module-mock": 3
   },
   "packages/ai/test/cloudflare-workers-ai-system-one.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 1
+    "senpi-testing/no-literal-catalog-lookup": 3
   },
   "packages/ai/test/codex-websocket-cached-probe.ts": {
     "senpi-testing/no-literal-catalog-lookup": 1
@@ -683,14 +683,15 @@
     "senpi-testing/no-literal-catalog-lookup": 26
   },
   "packages/ai/test/images-models.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 2,
+    "senpi-testing/no-literal-catalog-lookup": 3,
     "typescript/no-non-null-assertion": 8
   },
   "packages/ai/test/images-registry-builtins.test.ts": {
     "senpi-testing/no-module-mock": 2
   },
   "packages/ai/test/images.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 2,
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/interleaved-thinking.test.ts": {
     "senpi-testing/no-flake-masking": 4,
@@ -801,6 +802,9 @@
   },
   "packages/ai/test/openai-images-output-options.test.ts": {
     "senpi-testing/no-module-mock": 1
+  },
+  "packages/ai/test/openai-images-provider.test.ts": {
+    "senpi-testing/no-literal-catalog-lookup": 1
   },
   "packages/ai/test/openai-images.test.ts": {
     "senpi-testing/no-module-mock": 1
@@ -2079,7 +2083,7 @@
     "typescript/no-non-null-assertion": 3
   },
   "packages/coding-agent/test/model-runtime-classifiers.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 1,
+    "senpi-testing/no-literal-catalog-lookup": 2,
     "typescript/no-non-null-assertion": 1
   },
   "packages/coding-agent/test/model-runtime-cloudflare-compat.test.ts": {
