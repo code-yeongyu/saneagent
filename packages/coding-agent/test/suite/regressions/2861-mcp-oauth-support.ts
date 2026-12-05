@@ -13,6 +13,7 @@ import { HostMcpRegistry } from "../../../src/core/extensions/builtin/mcp/host-r
 import { McpService } from "../../../src/core/extensions/builtin/mcp/service.ts";
 import { capturingPi, registeredTool } from "../../mcp/fixtures/register-call.ts";
 import { spawnOAuthIdp } from "../../mcp/fixtures/spawn-idp.ts";
+import { nearExpiry } from "../../mcp/fixtures/oauth-expiry.ts";
 
 export async function oauthHarness(
 	shared: boolean,
@@ -85,7 +86,7 @@ export async function oauthHarness(
 		config,
 		signIn,
 		attach,
-		expire: () => store.update((record) => ({ ...record, expiresAt: Date.now() + 60_000 })),
+		expire: () => store.update((record) => ({ ...record, ...nearExpiry() })),
 		cleanup: async () => {
 			for (const service of services) await service.dispose("quit");
 			await registry.dispose();

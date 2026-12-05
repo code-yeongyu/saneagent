@@ -18,7 +18,15 @@ async function createChainHarness(): Promise<Harness> {
 	const harness = await createHarness({
 		models: [{ id: "faux-1" }, { id: "faux-2" }],
 		fallbackNow: () => 0,
-		settings: { retry: { enabled: true, maxRetries: 0, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
+		settings: {
+			retry: {
+				enabled: true,
+				maxRetries: 0,
+				baseDelayMs: 1,
+				fallbackRevertPolicy: "cooldown-expiry",
+				fallbackChains: { [primary]: [fallback] },
+			},
+		},
 	});
 	registerFallbackModels(harness, "other-faux", ["faux-2"]);
 	return harness;

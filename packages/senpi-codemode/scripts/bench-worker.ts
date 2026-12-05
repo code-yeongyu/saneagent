@@ -45,6 +45,7 @@ export function startWorker(plan: RunPlan, runtime: RequiredRuntime, target: str
 			runtime.language,
 			String(plan.reps),
 			"--stepped",
+			...(plan.scenario === undefined ? [] : [plan.scenario]),
 		],
 		{ cwd: resolve(plan.scriptRoot, ".."), env: plan.env, stdio: ["pipe", "pipe", "pipe"] },
 	);
