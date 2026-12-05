@@ -19,6 +19,7 @@ const RATCHET_RULES = [
   "senpi-testing/no-fixed-sleep",
   "senpi-testing/no-flake-masking",
   "senpi-testing/no-module-mock",
+  "senpi-testing/no-literal-catalog-lookup",
 ];
 
 // A disable comment hides a finding from the linter, so it is counted as an extra value: one that
@@ -28,7 +29,7 @@ export const SUPPRESSION = "disable-directive";
 // comments come from the parser's tokens, so a directive inside a string or template never counts.
 const DIRECTIVE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)([\s\S]*)$/;
 const NAMES_A_RULE =
-  /\b(?:no-explicit-any|ban-ts-comment|no-non-null-assertion|no-fixed-sleep|no-flake-masking|no-module-mock)\b/;
+  /\b(?:no-explicit-any|ban-ts-comment|no-non-null-assertion|no-fixed-sleep|no-flake-masking|no-module-mock|no-literal-catalog-lookup)\b/;
 
 export const countSuppressions = (file, source) => {
   let count = 0;

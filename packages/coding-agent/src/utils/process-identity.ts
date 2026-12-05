@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const WINDOWS_FILETIME_EPOCH = 116444736000000000n;
 export const PROCESS_START_TOLERANCE_MS = 3_000;
@@ -271,12 +272,70 @@ export async function readProcessStartTime(
 export function processIsRunning(pid: number): boolean {
 	if (!processIsLive(pid)) return false;
 	if (process.platform === "win32") return true;
+	const zombie = kernelZombieState(pid);
+	if (zombie !== undefined) return !zombie;
 	try {
 		const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
 		return !state.trim().startsWith("Z");
 	} catch (error: unknown) {
 		if (error instanceof Error && "status" in error && error.status === 1) return false;
 		return true;
+	}
+}
+
+type BunFfi = typeof import("bun:ffi");
+type DarwinStatus = (pid: number) => number | undefined;
+
+/** `struct proc_bsdinfo`: its size and `pbi_status`, which is `SZOMB` for an exited, unreaped process. */
+const PROC_PIDTBSDINFO = 3;
+const PROC_BSDINFO_BYTES = 136;
+const PBI_STATUS_OFFSET = 4;
+const SRUN = 2;
+const SZOMB = 5;
+
+let darwinStatus: DarwinStatus | null | undefined;
+
+/**
+ * Whether `pid` is a zombie, read from the kernel without starting a process: `/proc/<pid>/stat` on Linux, libproc
+ * `proc_pidinfo` through `bun:ffi` on macOS (oh-my-openagent#16191: a `ps` child on the engine's main thread froze
+ * it when its spawn stalled). `undefined` when the kernel cannot be asked this way; the caller then asks `ps`.
+ */
+function kernelZombieState(pid: number): boolean | undefined {
+	if (process.platform === "linux") {
+		try {
+			const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+			return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+		} catch {
+			return undefined;
+		}
+	}
+	if (process.platform !== "darwin") return undefined;
+	darwinStatus ??= loadDarwinStatus();
+	const status = darwinStatus?.(pid);
+	return status === undefined ? undefined : status === SZOMB;
+}
+
+function loadDarwinStatus(): DarwinStatus | null {
+	const ffi = process.getBuiltinModule("bun:ffi") as BunFfi | undefined;
+	if (ffi === undefined) return null;
+	try {
+		const library = ffi.dlopen("libSystem.B.dylib", {
+			proc_pidinfo: {
+				args: [ffi.FFIType.i32, ffi.FFIType.i32, ffi.FFIType.u32, ffi.FFIType.ptr, ffi.FFIType.i32],
+				returns: ffi.FFIType.i32,
+			},
+		});
+		const info = new Uint8Array(PROC_BSDINFO_BYTES);
+		const view = new DataView(info.buffer);
+		const read: DarwinStatus = (pid) => {
+			info.fill(0);
+			const filled = library.symbols.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, ffi.ptr(info), info.byteLength);
+			return filled === PROC_BSDINFO_BYTES ? view.getUint32(PBI_STATUS_OFFSET, true) : undefined;
+		};
+		// The offset is pinned by layout: a build that reads this running process as anything but SRUN reads nothing.
+		return read(process.pid) === SRUN ? read : null;
+	} catch {
+		return null;
 	}
 }
 

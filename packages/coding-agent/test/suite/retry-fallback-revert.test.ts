@@ -19,7 +19,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -48,7 +54,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -74,35 +86,6 @@ describe("retry fallback revert-to-primary", () => {
 		const callLog = harness.faux.getCallLog();
 		expect(callLog).toHaveLength(5);
 		expect(callLog[4]?.modelId).toBe("faux-1");
-	});
-
-	it("(c) never auto-reverts a pinned refusal fallback", async () => {
-		let now = 0;
-		const harness = await createHarness({
-			models: [{ id: "faux-1" }, { id: "faux-2" }],
-			fallbackNow: () => now,
-			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } } },
-		});
-		harnesses.push(harness);
-		harness.setResponses([
-			fauxAssistantMessage("", {
-				stopReason: "error",
-				errorMessage: "Stream ended with refusal",
-				stopDetails: { type: "refusal" },
-			}),
-			fauxAssistantMessage("fallback answer"),
-			fauxAssistantMessage("fallback again"),
-		]);
-
-		await harness.session.prompt("touchy");
-		expect(harness.session.model?.id).toBe("faux-2");
-
-		now += 60 * 60_000;
-		await harness.session.prompt("second");
-
-		expect(harness.eventsOfType("retry_fallback_reverted")).toHaveLength(0);
-		expect(harness.session.model?.id).toBe("faux-2");
-		expect(harness.faux.getCallLog()[2]?.modelId).toBe("faux-2");
 	});
 
 	it('(d) never auto-reverts when revertPolicy is "never"', async () => {
@@ -146,7 +129,13 @@ describe("retry fallback revert-to-primary", () => {
 			],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -175,7 +164,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -226,7 +221,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 200, maxRetries: 2, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 200,
+					maxRetries: 2,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);
@@ -265,7 +266,13 @@ describe("retry fallback revert-to-primary", () => {
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			fallbackNow: () => now,
 			settings: {
-				retry: { enabled: true, baseDelayMs: 1, maxRetries: 0, fallbackChains: { [primary]: [fallback] } },
+				retry: {
+					enabled: true,
+					baseDelayMs: 1,
+					maxRetries: 0,
+					fallbackRevertPolicy: "cooldown-expiry",
+					fallbackChains: { [primary]: [fallback] },
+				},
 			},
 		});
 		harnesses.push(harness);

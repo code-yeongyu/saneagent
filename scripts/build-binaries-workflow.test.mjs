@@ -18,6 +18,21 @@ describe("binary release workflow", () => {
 		assert.doesNotMatch(workflow, /bun-version:\s*canary/);
 	});
 
+	// A source commit cut before senpi#7902 has neither the staging script nor build-binaries.sh --native-prebuilds,
+	// so exactly one of the two build steps runs, chosen by whether the checked-out commit has the script.
+	it("builds a source commit cut before senpi#7902 with that commit's own build-binaries.sh", () => {
+		const step = (name) => workflow.match(new RegExp(`- name: ${name.replace(/[()]/g, "\\$&")}\\n(\\s+if: [^\\n]+)\\n\\s+run: (\\|\\n[\\s\\S]*?|[^\\n]+)(?=\\n\\n|\\n\\s+- name:)`));
+		const current = step("Build binaries");
+		const legacy = step("Build binaries (source commit before senpi#7902)");
+		assert.ok(current && legacy, "expected both build steps");
+		assert.equal(current[1].trim(), "if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') != ''");
+		assert.equal(legacy[1].trim(), "if: hashFiles('scripts/copy-native-pty-prebuilds.mjs') == ''");
+		assert.match(current[2], /\.\/scripts\/build-binaries\.sh --native-prebuilds /);
+		assert.match(legacy[2], /^\s*\.\/scripts\/build-binaries\.sh$/m);
+		assert.doesNotMatch(legacy[2], /--native-prebuilds/);
+		assert.match(legacy[2], /is absent at this source commit/);
+	});
+
 	it("keeps recovery source refs separate from the published release tag", () => {
 		assert.match(workflow, /RELEASE_TAG:\s*\$\{\{ github\.event\.inputs\.tag \|\| github\.ref_name \}\}/);
 		assert.match(

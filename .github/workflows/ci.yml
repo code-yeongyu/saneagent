@@ -2,20 +2,31 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  # No pull_request trigger: merges are decided on a local whole-suite receipt, so hosted PR CI runs only for a PR
-  # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
-  # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).
+    # senpi#7839: a hotfix/v<version> branch is pushed by the hotfix release route; its full matrix runs here after the
+    # publish.
+    branches: [main, 'hotfix/v*']
+  # Pull requests run this workflow through ci-pr.yml, whose `ci` job calls it, so the required check keeps its name
+  # `ci / Check and test` (senpi#7969). The event decides the set: a pull request runs the light checks, every other
+  # event the full set.
   workflow_call:
+  # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
+  # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
 
 # A pull request has one run group (its ref is refs/pull/<n>/merge): a push or restack cancels the run it
 # supersedes. A main push gets its own group per commit, so its run never waits behind another main run and is
 # never cancelled or replaced by a later merge: every main commit ends with its own "Check and test" result, which
 # the release reuses as its test evidence (senpi#2960). After the fixed per-file prefix comes the workflow name, which is
-# the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
-# prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
+# the caller's when ci-pr.yml calls this workflow, so a newer push of the pull request cancels its superseded run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
+  # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
+  # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
+  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -24,9 +35,9 @@ env:
 
 jobs:
   # Measured 2026-11-21 over 51 CI runs: tuned job caps are ceil(2 × runner-duration p95), with a 5-minute floor.
-  # Hosted macOS and Windows runners are scarce, so a pull request runs the jobs that need one only with the
-  # run-full-ci label (ci-full-label.yml); its diff never turns them on (scripts/ci-platform-scope.mjs, senpi#6834).
-  # A push to main always runs the full set, and platform-red.yml files an issue when a macOS/Windows job fails there.
+  # Hosted macOS and Windows runners are scarce, so a pull request never runs the jobs that need one
+  # (scripts/ci-platform-scope.mjs, senpi#6834). A push to main always runs the full set, and auto-revert.yml opens a
+  # revert of the culprit merge when that run is red (senpi#7969).
   platform-scope:
     name: Platform scope
     runs-on: ubuntu-latest
@@ -35,6 +46,10 @@ jobs:
       contents: read
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
+      # run after it (senpi#7904). The heavy Linux jobs below run on every other event, and on the catalog refresh pull
+      # requests (automation/* branches): those auto-merge with no lane run, so their PR CI must run the catalog tests.
+      heavy: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,8 +62,7 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME" --labels "$PR_LABELS"
+        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
 
   codemode-gate:
     name: codemode-gate
@@ -113,6 +127,8 @@ jobs:
   # the one CI run of this package's `test` script; test-workspaces does not list it.
   codemode-tests:
     name: codemode-tests
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -303,6 +319,8 @@ jobs:
   # building so that it contains only npm ci output, never generated files from a different revision.
   build-coding-agent:
     name: Build (coding-agent shards)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -486,6 +504,8 @@ jobs:
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1269,7 +1289,7 @@ jobs:
         # Windows only for a full run (senpi#3957); Linux always.
         os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 7
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1304,12 +1324,39 @@ jobs:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984), kept identical to the macos-combined
+      # copy: the senpi#4174 test needs an exclusive Chrome launch window (see there), so its file runs alone, last.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.test_temp_snapshot.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 5
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1333,8 +1380,8 @@ jobs:
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",
@@ -1686,7 +1733,7 @@ jobs:
         shell: bash
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}"
+        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}"
 
       # Default-branch caches are available to PR runs. Save only after all gates succeed, never from a PR.
       - name: Save verified coding-agent timings
@@ -1731,7 +1778,7 @@ jobs:
     # (process and WebView: 12), else its old job cap (the terminal part's two steps share its 30).
     # The job cap is the sum of those step caps plus 10 minutes of shared setup, so one hung suite
     # holds the macOS runner only for its own budget and the later suites still run (#7192).
-    timeout-minutes: 99
+    timeout-minutes: 104
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1837,6 +1884,13 @@ jobs:
           test/suite/regressions/3054-process-exit-compiler.test.ts
           test/suite/regressions/3054-legacy-drain-deadline.test.ts
 
+      # A host launched with a launchd-style PATH reaches /usr/sbin and /sbin; its darwin case runs only here (senpi#8027).
+      - name: Host system PATH regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/coding-agent
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/8027-host-system-path.test.ts
+
       - name: Check OS temp after tests
         if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'
         shell: bash
@@ -1911,12 +1965,42 @@ jobs:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984): the senpi#4174 test names the
+      # code_sign_clone its Chrome made as the one entry new in the host-wide clone folder across its launch, and no
+      # process attribute ties a clone to its browser. It needs an exclusive launch window, so its file runs alone,
+      # after every other Chrome-launching WebView file has finished.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.webview_test_temp_snapshot.outcome == 'success' }}
+        id: webview_launch
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1936,14 +2020,14 @@ jobs:
         run: cat "$RUNNER_TEMP/webview-readiness.log" 2>/dev/null || echo "no readiness log"
 
       # Skips are allowed by full test name, per platform; any other skip fails the step. Keep in sync
-      # with the eval-kernel-webview copy.
+      # with the eval-kernel-webview copy. Here the launch suite reports to its own file (see the step above).
       - name: Require the WebView suites to have executed
-        if: ${{ !cancelled() && steps.webview.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webview.outcome == 'success' && steps.webview_launch.outcome == 'success' }}
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",

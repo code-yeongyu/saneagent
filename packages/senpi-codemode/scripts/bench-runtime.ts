@@ -72,11 +72,12 @@ async function* samples(
 
 /** Separate host processes preserve engine identity and process-level CPU attribution. */
 async function main(): Promise<void> {
-	const [target, languageArg, repsArg, mode] = process.argv.slice(2);
+	const [target, languageArg, repsArg, mode, steppedScenario] = process.argv.slice(2);
 	if (!target) throw new RangeError("bench runtime needs a target");
 	const language = languageFrom(languageArg);
 	const reps = Number(repsArg ?? "3");
-	const stream = samples(target, language, { reps, ...(mode && mode !== "--stepped" ? { only: mode } : {}) });
+	const only = mode === "--stepped" ? steppedScenario : mode;
+	const stream = samples(target, language, { reps, ...(only === undefined ? {} : { only }) });
 	if (mode === "--stepped") {
 		const requests = createInterface({ input: process.stdin });
 		try {

@@ -1,3 +1,41 @@
+## 2026-12-03 - The published package ships the native grep prebuilds (senpi#3513)
+
+### What changed
+
+- `packages/coding-agent/package.json`: `files` adds `native/prebuilds/*/senpi_grep.*.node`, so the tarball (and the runtime snapshot, which copies by `files`) carries the grep addons the publish-only job stages under `native/prebuilds/<target>/`.
+
+### Why
+
+- `packages/coding-agent/package.json`: the grep loader probes `<package>/native/prebuilds/<host>/senpi_grep.<host>.node`, but `files` never listed it, so no installed runtime had the addon and every grep ran the rg fallback.
+
+### Why an extension could not handle it
+
+- `packages/coding-agent/package.json`: the published file list is package metadata, not runtime extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `files` array of `packages/coding-agent/package.json`.
+
+## 2026-11-16 - Document and prove conditional drain admission (senpi#6819)
+
+### What changed
+
+- RPC documentation specifies conditional drain JSON, exit codes, atomic admission, instance ownership, Windows authentication, positive exit evidence, and the fail-closed worker limitation.
+- The inbound sample generator and its generated method fixture include the new connection-local command; the delegation corpus checks its host-admin refusal.
+- Regression tests exercise real authenticated sockets, real session activity and bash, pending questions, in-flight requests and opens, attach and automatic-turn ordering, and the source CLI with its supervisor. CLI, generation, and shared test-quarantine sandboxes create their key directories with owner-only permissions on systems with a permissive umask.
+
+### Why
+
+- A successful conditional drain is irreversible. Refused work must remain admitted, and tests must distinguish feature failures from an unsafe fixture directory.
+
+### Why an extension could not handle it
+
+- These are host lifecycle and CLI process contracts, tested at their production boundaries.
+
+### Expected merge conflict zones
+
+- LOW: additive regression files, the CLI sandbox directory mode, and the named-drain documentation section.
+
 ## 2026-11-30 - the path identity worker is an exported entry (senpi#7817)
 
 ### What changed

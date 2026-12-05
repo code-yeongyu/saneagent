@@ -39,6 +39,7 @@ function createController() {
 	const deps: RetryFallbackControllerDeps = {
 		getSettings: () => ({
 			modelFallback: true,
+			revertPolicy: "cooldown-expiry",
 			chains: {
 				"anthropic-subscription/claude-fable-5-1": [
 					"anthropic-subscription/claude-opus-5-5",

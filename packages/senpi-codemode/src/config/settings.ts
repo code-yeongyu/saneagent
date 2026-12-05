@@ -42,6 +42,7 @@ export const codemodeSettingsSchema = Type.Object(
 			Type.Object(
 				{
 					headBytes: Type.Optional(Type.Number({ minimum: 0 })),
+					tailBytes: Type.Optional(Type.Number({ minimum: 0 })),
 					maxColumns: Type.Optional(Type.Number({ minimum: 0 })),
 				},
 				{ additionalProperties: false },
@@ -66,6 +67,7 @@ export interface CodemodeTaskTools {
 
 export interface CodemodeOutputSink {
 	readonly headBytes: number;
+	readonly tailBytes: number;
 	readonly maxColumns: number;
 }
 
@@ -167,6 +169,7 @@ export const defaultCodemodeSettings: ResolvedCodemodeSettings = {
 	},
 	outputSink: {
 		headBytes: 20_480,
+		tailBytes: 16_384,
 		maxColumns: 768,
 	},
 	statusEvents: true,
@@ -241,6 +244,7 @@ function mergeSettings(input: CodemodeSettingsInput): ResolvedCodemodeSettings {
 		},
 		outputSink: {
 			headBytes: input.outputSink?.headBytes ?? defaultCodemodeSettings.outputSink.headBytes,
+			tailBytes: input.outputSink?.tailBytes ?? defaultCodemodeSettings.outputSink.tailBytes,
 			maxColumns: input.outputSink?.maxColumns ?? defaultCodemodeSettings.outputSink.maxColumns,
 		},
 		statusEvents: input.statusEvents ?? defaultCodemodeSettings.statusEvents,

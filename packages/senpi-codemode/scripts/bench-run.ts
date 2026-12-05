@@ -28,6 +28,7 @@ export interface RunPlan {
 	readonly runtimes: readonly RequiredRuntime[];
 	readonly blocks: number;
 	readonly reps: number;
+	readonly scenario?: string;
 	readonly scriptRoot: string;
 	readonly env: NodeJS.ProcessEnv;
 	readonly log: (line: string) => void;
@@ -101,6 +102,8 @@ async function interpreterAvailable(runtime: RequiredRuntime, env: NodeJS.Proces
 type Collected = Record<string, { block: number; role: string; side: Side; report: RuntimeReport }[]>;
 
 export async function runBlocks(plan: RunPlan): Promise<RunResult> {
+	if (plan.scenario !== undefined && !implementedScenarios.some((entry) => entry.name === plan.scenario))
+		throw new RangeError(`Unknown benchmark scenario: ${plan.scenario}`);
 	const failures: string[] = [];
 	const available = new Map<string, boolean>();
 	for (const runtime of plan.runtimes) available.set(runtime.id, await interpreterAvailable(runtime, plan.env));
@@ -190,7 +193,9 @@ function assemble(plan: RunPlan, available: ReadonlyMap<string, boolean>, collec
 			};
 		};
 		runtimes.push({ id: runtime.id, base: status("base"), head: status("head") });
-		const scenarios = [...implementedScenarios.map((scenario) => scenario.name), ...plannedScenarios];
+		const scenarios = plan.scenario === undefined
+			? [...implementedScenarios.map((scenario) => scenario.name), ...plannedScenarios]
+			: [plan.scenario];
 		for (const scenario of scenarios) {
 			const has = (side: Side) =>
 				sideRuns(side).length > 0 && sideRuns(side).every((run) => scenario in run.report.scenarios);

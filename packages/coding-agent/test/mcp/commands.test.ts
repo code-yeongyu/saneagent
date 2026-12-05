@@ -292,6 +292,24 @@ describe("/mcp command suite", () => {
 		expect(commandActiveTools).toContain("mcp_fixture_tool_1");
 	});
 
+	// Command contract (audit D-58): pi's `/mcp login <server>` is the same flow as `/mcp auth <server>`.
+	it("runs /mcp login through the same flow as /mcp auth", async () => {
+		const root = makeCommandRoot("login-alias");
+		setConfig(root, { fx: stdioServer(["--tools", "1"]) });
+		const { command, extension } = await loadCommand();
+		await emitSessionStart(extension, root);
+		await awaitMcpConnected(getMcpService(), "fx");
+		const authUi = createUi();
+		const loginUi = createUi();
+
+		await command.handler("auth fx", createCtx(root, authUi, "print"));
+		await command.handler("login fx", createCtx(root, loginUi, "print"));
+
+		const authMessage = normalize(lastNotification(authUi)?.message, root);
+		expect(authMessage).not.toContain("Unknown /mcp subcommand");
+		expect(normalize(lastNotification(loginUi)?.message, root)).toBe(authMessage);
+	});
+
 	it("reports fixture test success with elapsed milliseconds", async () => {
 		const root = makeCommandRoot("test-ok");
 		setConfig(root, { fx: stdioServer(["--tools", "3"]) });

@@ -55,8 +55,8 @@ describe("publish-only workflow", () => {
 		// index-based copies would mislabel the sorted-first grep addon as PTY.
 		assert.match(nativePrebuildWorkflow, /cp "\$\{pty_file\}" "\$\{prebuild_dir\}\/senpi_pty\.\$\{host\}\.node"/);
 		assert.doesNotMatch(nativePrebuildWorkflow, /node_files\[0\]/);
-		// The grep addon stays in the artifact for its own consumers.
-		assert.match(nativePrebuildWorkflow, /cp "\$\{grep_file\}" "\$\{artifact_dir\}\/"/);
+		// The grep addon lands beside it under the name the grep loader probes (senpi#3513).
+		assert.match(nativePrebuildWorkflow, /cp "\$\{grep_file\}" "\$\{prebuild_dir\}\/senpi_grep\.\$\{host\}\.node"/);
 		// The download goes to an untracked scratch root, never straight into the package.
 		assert.match(nativeDownload, /path: packages\/pty\/\.native-prebuild-artifacts/);
 		assert.match(nativeDownload, /merge-multiple: true/);
@@ -65,8 +65,8 @@ describe("publish-only workflow", () => {
 		const stagingStep = workflow.match(/- name: Stage PTY prebuilds into the pty package[\s\S]*?(?=\n      - name: Build all workspaces)/)?.[0];
 		assert.ok(stagingStep, "expected the PTY prebuild staging step before workspace builds");
 		assert.match(stagingStep, /if: inputs\.publish-only == true/);
-		assert.match(stagingStep, /"\$\{artifacts\}"\/native\/prebuilds\/\*\/senpi_pty\.\*\.node/);
-		assert.match(stagingStep, /packages\/pty\/native\/prebuilds\/\$\{target\}\/senpi_pty\.\$\{target\}\.node/);
+		// The same script stages the standalone archives in build-binaries.sh (senpi#7902).
+		assert.match(stagingStep, /node scripts\/copy-native-pty-prebuilds\.mjs --artifacts packages\/pty\/\.native-prebuild-artifacts --dest packages\/pty\n/);
 		// The producer and consumer blocks are executed with distinct addon bytes in
 		// native-prebuild-staging.test.mjs; this test only pins the workflow wiring.
 	});

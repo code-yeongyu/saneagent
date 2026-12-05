@@ -92,7 +92,7 @@ export async function computeRuntimeBuildId(input: RuntimeBuildIdInput): Promise
  * package root is the nearest ancestor holding a `package.json`, and the tree this module sits in
  * names the flavour: `dist/bundle` (the bundle), `dist` (the unbundled tree) or `src` (a checkout).
  */
-function loadedRuntimeSource(): RuntimeSource {
+export function loadedRuntimeSource(): RuntimeSource {
 	if (isBunBinary) return { flavour: "compiled", root: process.execPath };
 	const moduleDir = dirname(fileURLToPath(import.meta.url));
 	const packageRoot = nearestPackageRoot(moduleDir);

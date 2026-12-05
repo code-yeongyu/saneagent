@@ -3,7 +3,7 @@
 import "./host-startup-beacon.ts";
 import "../../private-fds.ts";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentDir, isBundledNode, VERSION } from "../../config.ts";
 import { HostAdmission } from "./host-admission.ts";
@@ -13,11 +13,13 @@ import { classifyChildExit, noteChildExit } from "./host-child-exit.ts";
 import { hostCrashCleanupPaths } from "./host-cleanup-paths.ts";
 import { isCliModuleEntry } from "./host-cli-entry.ts";
 import {
+	createDaemonDirectories,
 	createGenerationDirectory,
 	createHostDaemonPaths,
 	generationPaths,
 	HostDaemonStateError,
 } from "./host-daemon-paths.ts";
+import { makeGenerationDirectory } from "./host-generation-paths.ts";
 import { HOST_INSTANCE_ID_ENV } from "./host-identity-env.ts";
 import { SupervisorActivity, SupervisorOwner } from "./host-lifecycle-activity.ts";
 import {
@@ -94,7 +96,10 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 	const told = process.env[HOST_INSTANCE_ID_ENV];
 	const instanceId = told !== undefined && told.trim() !== "" ? told : randomUUID();
 	const generation = generationPaths(paths, instanceId);
-	const created = await mkdir(generation.dir, { recursive: true, mode: 0o700 }).catch((cause) => {
+	// A direct launch registers its own endpoint; an ensured one finds it registered. Neither recreates a collected
+	// endpoint directory (senpi#7564): a generation that cannot be made inside a registered endpoint fails startup.
+	if (told === undefined || told.trim() === "") await createDaemonDirectories(paths);
+	const created = await makeGenerationDirectory(generation).catch((cause: unknown) => {
 		throw new HostDaemonStateError(generation.dir, cause);
 	});
 	let startupRegistered = false;
@@ -102,7 +107,7 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 		async [Symbol.asyncDispose]() {
 			// An ensured directory is not ours to discard. Until shutdown owns a new one,
 			// every failed startup must remove it, including failures after child spawn.
-			if (created !== undefined && !startupRegistered) {
+			if (created && !startupRegistered) {
 				await rm(generation.dir, { recursive: true, force: true });
 			}
 		},
@@ -199,12 +204,14 @@ export async function runHostSupervisor(launch: SupervisorLaunch): Promise<void>
 			},
 		}),
 	);
-	// The CHILD's own identity, so a reader can tell "supervisor gone, child still running" apart.
+	// The CHILD's own identity, so a reader can tell "supervisor gone, child still running" apart, and `host status` can
+	// name the generation's host child from this spawn handle rather than from anything a process looks like.
 	if (child.pid !== undefined)
 		void recordChildPid(
 			generation.childPidFile,
 			child.pid,
 			() => child.exitCode === null && child.signalCode === null,
+			() => identity.osStart(),
 		);
 	child.once("exit", (code, signal) => {
 		// Recorded BEFORE any shutdown it triggers: `shutdown` ends in `process.exit`. A stop the

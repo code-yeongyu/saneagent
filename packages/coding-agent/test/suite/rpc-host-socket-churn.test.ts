@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { rm } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
+import { CHILD_PROBE_MS_ENV } from "../../src/modes/rpc/host-child-health.ts";
 import { ensureHost } from "../../src/modes/rpc/host-ensure.ts";
 import {
 	GENERATION_HOST_ARGS,
@@ -12,7 +13,7 @@ import {
 	supervisorLaunch,
 } from "../helpers/rpc-generation-support.ts";
 import { writeRpcModelsJson } from "../helpers/rpc-hermetic.ts";
-import { hostChildOf, settledAt, unixSockets } from "../helpers/rpc-host-socket-count.ts";
+import { hostChildOf, openedSince, unixSockets } from "../helpers/rpc-host-socket-count.ts";
 
 /**
  * oh-my-openagent#14725 at the real boundary: a supervisor and its host child, 50 public peers of each shape that
@@ -51,7 +52,10 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 				socket: qa.socket,
 				agentDir: qa.agentDir,
 				hostArgs: [...GENERATION_HOST_ARGS],
-				env: { ...generationEnv(qa), ...(bun ? { SENPI_RUNTIME: "bun" } : {}) },
+				// The supervisor's child probe opens a fresh connection to the child every interval; one open while a count
+				// is read (or held across the SIGSTOP) shifts it by one (senpi#7897). Pushed past the case, counts move only
+				// with the test's peers.
+				env: { ...generationEnv(qa), [CHILD_PROBE_MS_ENV]: "600000", ...(bun ? { SENPI_RUNTIME: "bun" } : {}) },
 				policy: { idleExitMs: 600_000 },
 				_test: {
 					launch: bun
@@ -62,14 +66,9 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 			});
 			const supervisor = host.pid;
 			const child = hostChildOf(supervisor);
-			// The ensure's readiness connection is still open: one accepted socket and one hop in the supervisor, one
-			// accepted socket in the child. The baseline is taken once it has closed in both.
-			const holding = { supervisor: unixSockets(supervisor), child: unixSockets(child) };
 			host.release();
-			const baseline = {
-				supervisor: await settledAt(supervisor, holding.supervisor - 2),
-				child: await settledAt(child, holding.child - 1),
-			};
+			// The ensure's readiness connection may still be open here; it is in the baseline and closes on its own.
+			const baseline = { supervisor: unixSockets(supervisor), child: unixSockets(child) };
 			process.kill(child, "SIGSTOP");
 			try {
 				for (const [, halfOpen, leave] of shapes)
@@ -84,9 +83,10 @@ describe.skipIf(process.platform === "win32")("host socket churn while the host 
 				process.kill(child, "SIGCONT");
 			}
 			expect({
-				supervisor: await settledAt(supervisor, baseline.supervisor),
-				child: await settledAt(child, baseline.child),
-			}).toEqual(baseline);
+				// One socket on each side is the supervisor's re-armed spare engine hop (senpi#7055).
+				supervisor: await openedSince(supervisor, baseline.supervisor, 1),
+				child: await openedSince(child, baseline.child, 1),
+			}).toEqual({ supervisor: [], child: [] });
 		} finally {
 			for (const socket of peers) socket.destroy();
 			await reapProcessesUnder(qa.root);
