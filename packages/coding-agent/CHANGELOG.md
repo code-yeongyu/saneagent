@@ -1,14 +1,26 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes
 
 ### Added
 
+- RPC login choices now carry `optionIds` alongside `options`; clients can answer with an id or a legacy label ([#8048](https://github.com/code-yeongyu/senpi/pull/8048)).
+- `admit_external_message` / `pi.session.admitExternalMessage` take `deliverAs: "notice"` (capability `delivery_notice`): a delivery written into the session without ever starting or adding a turn ([#8055](https://github.com/code-yeongyu/senpi/pull/8055))
+
 ### Changed
 
 ### Fixed
+
+- A prompt sent while a host generation hands a routed session to its successor is no longer refused with `predecessor_delivery_outcome_unknown` (senpi#8043).
+- A prompt the host acknowledged is no longer lost when a generation handoff drains the host before the prompt's turn starts: the session parks only after the prompt started or was answered (senpi#8057).
+- A Claude sign-in that the Claude Code CLI ends with "No authorization code received" (for example a restricted claude.ai account in the browser) now says so and suggests signing out of claude.ai or using copy-code login, instead of "Claude sign-in failed (oauth_failed)" ([#8060](https://github.com/code-yeongyu/senpi/pull/8060))
+- A prompt whose preflight never finishes (a hung model, auth or extension step) no longer keeps a superseded RPC host generation alive forever: once the handoff grace (`SENPI_RPC_HANDOFF_GRACE_MS`) has passed, the prompt is cancelled before its turn can start, answered `errorCode: "handoff_preflight_expired"`, and the session is handed over ([#8062](https://github.com/code-yeongyu/senpi/pull/8062))
+- The process liveness check no longer starts a `ps` child on Linux or macOS (under Bun) to tell an exited, unreaped process from a running one; it reads `/proc` or libproc in-process, so a stalled spawn can no longer block the engine's main thread ([#8063](https://github.com/code-yeongyu/senpi/pull/8063))
+- After signing out of ChatGPT Subscription, `/login` no longer shows it as configured, `/logout` no longer lists it, and its models are no longer offered, including after a restart; a pool with a signed-in account stays available ([#6884](https://github.com/code-yeongyu/senpi/issues/6884))
+- Checked `isSignedOutRegistration` directly on `authStorage.get()` inside `authMethodStatus` instead of calling `authStorage.has()`, avoiding a duplicate lookup and keeping minimal `authStorage` test doubles working (#8067).
+- The kill guard no longer starts a `ps -A` child on macOS (under Bun) to read the process table; it reads libproc and `KERN_PROCARGS2` in-process, so a stalled spawn can no longer block the engine's main thread ([#8068](https://github.com/code-yeongyu/senpi/pull/8068))
 
 ### Removed
 

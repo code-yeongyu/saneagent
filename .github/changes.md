@@ -1,3 +1,21 @@
+## 2026-12-04 - Branch CI dispatches no longer share the main checkpoint's concurrency group (senpi#8047)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `main-checkpoint` concurrency group now holds the scheduled checkpoint and a `workflow_dispatch` on `main` only; a dispatch on any other ref runs in its own `dispatch-<ref>` group.
+
+### Why
+
+- A branch diagnostic dispatch and the 30-minute checkpoint replaced each other's queued run: on 2026-12-03 dispatches waited a mean 13.1 minutes behind a running checkpoint and three ended cancelled with no job run, and a checkpoint was cancelled by a dispatch.
+
+### Why an extension could not handle it
+
+- CI concurrency is workflow configuration; no runtime extension point reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `concurrency.group` expression in `.github/workflows/ci.yml`; upstream does not carry the checkpoint group.
+
 ## 2026-12-03 - Catalog refresh pull requests run the heavy Linux jobs before they auto-merge (senpi#8035)
 
 ### What changed

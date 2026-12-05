@@ -1,3 +1,105 @@
+## 2026-12-04 - A handoff drain fails a prompt preflight that outlives the handoff grace instead of waiting forever (senpi#8061)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/prompt-preflights.ts` (new): `PromptPreflights` keeps one binding's input preflights that have not been answered yet; `abandonAll` cancels each through its prompt signal and fails it with `PreflightAbandonedError` (`errorCode: "handoff_preflight_expired"`).
+- `packages/coding-agent/src/modes/rpc/client-input-handler.ts`: an input that may start a turn (`prompt`, `steer`/`follow_up` with `whenIdle: "start"`) registers with the binding's `PromptPreflights` from its acknowledgement until it is answered, its admission included (the ledger's history read and the session header save). Abandoning it aborts the signal the prompt path passes to `AgentSession.prompt`, answers `success: false` with that `errorCode` at once, settles the call so it leaves `promptCalls`, and an admission that resumes later reaches no session and never answers again. The failure-record mapping moved to `packages/coding-agent/src/modes/rpc/client-input-failure.ts` (new).
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`, `packages/coding-agent/src/modes/rpc/session-binding.ts`: the handler owns one `PromptPreflights` and exposes `abandonPreflights()` on the binding.
+- `packages/coding-agent/src/modes/rpc/session-router-occupancy.ts`: `beginDrain` records `drainStartedAt`; every drain pass past `handoffGraceMs` abandons the unanswered preflights of every binding, so the session parks on a later pass once the failure is answered.
+- `packages/coding-agent/src/modes/rpc/session-router-context.ts`, `packages/coding-agent/src/modes/rpc/session-router-types.ts`: `RpcSessionIdlePolicy.handoffGraceMs` (default `DEFAULT_HANDOFF_GRACE_MS`) and the context's `drainStartedAt`.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-policy.ts`: `handoffGraceMs(env)` is the one reader of `SENPI_RPC_HANDOFF_GRACE_MS`; `packages/coding-agent/src/modes/rpc/host-lifecycle-drain.ts` (the supervisor's grace) and `packages/coding-agent/src/modes/rpc/multi-session-host.ts` (the host child's drain) both use it.
+- `packages/coding-agent/src/modes/rpc/rpc-error-types.ts`: `RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED`.
+
+### Why
+
+- senpi#8058 made the drain wait for a prompt still in preflight, but `promptCalls` holds that call until its turn is admitted: a preflight that never finishes (a hung model, auth or extension step) kept the session open and the superseded generation alive forever, and its client never got an answer. The wait is now bounded by the budget the supervisor already gives a drain, and the prompt ends in an explicit, resendable failure.
+
+### Why an extension could not handle it
+
+- The drain's park decision, the binding's prompt bookkeeping and the RPC answer of a `prompt` are host internals.
+
+### Expected merge conflict zones
+
+- LOW: `drainOnce` in `session-router-occupancy.ts`; the `promptPath` closure in `client-input-handler.ts`.
+
+## 2026-12-04 - A handoff drain keeps a session whose acknowledged prompt is still in preflight (senpi#8057)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-occupancy.ts`: `requestInFlight` is the one in-flight check of the occupancy sweep and the handoff drain: a request in `activeRequests`, or a prompt the session's binding still holds (`pendingPrompts`). The drain used only `activeRequests`, which a `prompt` leaves as soon as its handler returns, before the preflight starts the turn.
+
+### Why
+
+- A drain pass in that window parked the session: the acknowledged prompt never reached the transcript, its answer was dropped as a record for a closed session, and the successor reopened a file without it.
+
+### Why an extension could not handle it
+
+- The drain's park decision and the binding's prompt bookkeeping are host internals.
+
+### Expected merge conflict zones
+
+- LOW: `drainOnce` and `sweepIdleSessionsWith` in `session-router-occupancy.ts`.
+
+## 2026-12-04 - `admit_external_message { deliverAs: "notice" }` (senpi#7964)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/admit-external-message-wire.ts`: `deliverAs` accepts `notice`; a notice naming `expectedTurnId` or `whenIdle` is refused.
+- `packages/coding-agent/src/modes/rpc/method-classes-schema-delivery.ts`: the schema literal adds `notice`.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`: `DELIVERY_NOTICE_CAPABILITY` (`delivery_notice`).
+- `packages/coding-agent/src/modes/rpc/host-capabilities.ts`, `packages/coding-agent/src/modes/rpc/connection-handler.ts`: both advertise it.
+
+### Why
+
+- RPC callers need the same no-turn delivery and a capability to gate on.
+
+### Why an extension could not handle it
+
+- The RPC wire, schema and protocol info are host-owned.
+
+### Expected merge conflict zones
+
+- LOW: the capability lists in `host-capabilities.ts` and the classic `get_protocol_info` list in `connection-handler.ts`.
+
+## 2026-12-03 - Stable ids for RPC login choices (senpi#8048)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/login-prompts.ts` preserves the provider's option ids and accepts either an id or a legacy label.
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts` emits those ids alongside the unchanged labels. `packages/coding-agent/src/modes/rpc/rpc-question-types.ts` declares the optional select field.
+
+### Why
+
+- A client can choose a login method without depending on its wording or position.
+
+### Why an extension could not handle it
+
+- The engine owns the RPC dialog and previously discarded the ids before emitting the frame.
+
+### Expected merge conflict zones
+
+- The select request in the connection handler, the login callback adapter and the select wire type.
+
+## 2026-12-03 - A handoff close answers every routed request it read (senpi#8043)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/route-handoff-close.ts` (new): `closeRouteForHandoff`, the predecessor's close of a successor's route connection once a handoff parked everything it held: stop reading, settle and flush every request already read, write `socket_closing {code: "host_handoff"}`, then half-close (bounded by `PEER_END_REPLY_GRACE_MS`).
+- `packages/coding-agent/src/modes/rpc/multi-session-host.ts`: a `generation-route-*` connection closed with `host_handoff` goes through `closeRouteForHandoff`; every other close is unchanged.
+- `packages/coding-agent/src/modes/rpc/predecessor-peer.ts`: after that record, a request still pending at the close was never read, so it is rejected as not sent (`RouteDisconnected.handedOff`) and the existing switch replays it locally; an abrupt close still reports `predecessor_delivery_outcome_unknown`.
+
+### Why
+
+- A prompt routed while the predecessor parked the session was refused with `predecessor_delivery_outcome_unknown`, so a deliberate handoff was visible to the client (the 1-in-10 senpi#7098 route test failure on main, senpi#8035).
+
+### Why an extension could not handle it
+
+- The route connection and its close are host internals.
+
+### Expected merge conflict zones
+
+- LOW: the connection `close` in `runSocketHost` (`multi-session-host.ts`), the socket close handler in `predecessor-peer.ts`.
+
 ## 2026-12-03 - A darwin host appends path_helper's system directories to its PATH (senpi#8027)
 
 ### What changed

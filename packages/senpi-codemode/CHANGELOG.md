@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes
 

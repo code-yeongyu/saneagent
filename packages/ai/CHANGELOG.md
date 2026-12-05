@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.5] - 2026-12-05
 
 ### Breaking Changes
 
@@ -8,7 +8,12 @@
 
 ### Changed
 
+- The OpenGateway model catalog now matches the gateway: it adds `minimax/MiniMax-M4`.
+
 ### Fixed
+
+- OAuth loopback callbacks check `state` before acting on an `error` redirect and reject the pending login with a typed `OAuthAuthorizationError` carrying `error` and `error_description` ([#8060](https://github.com/code-yeongyu/senpi/pull/8060))
+- A signed-out OAuth registration (every account `signedOut`) no longer passes `checkAuth`, so its provider's models leave `getAvailable` ([#6884](https://github.com/code-yeongyu/senpi/issues/6884))
 
 ### Removed
 
