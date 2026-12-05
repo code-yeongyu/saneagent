@@ -20,9 +20,22 @@ export async function cleanupMrtrConnections() {
 	vi.restoreAllMocks();
 }
 
-export async function connect(results: unknown[], sse: boolean | "stdio" = false, human = true, failure?: 401 | 403) {
+export async function connect(
+	results: unknown[],
+	sse: boolean | "stdio" = false,
+	human = true,
+	failure?: 401 | 403,
+	options: {
+		/** Adjusts the in-process script before connecting (HTTP). */
+		readonly setup?: (script: MrtrScript) => void;
+		/** Extra argv for the stdio fixture process (`--anonymous`, `--method-log <file>`). */
+		readonly stdioFlags?: readonly string[];
+	} = {},
+) {
+	const { setup, stdioFlags = [] } = options;
 	const script = new MrtrScript(results);
 	script.continuationStatus = failure;
+	setup?.(script);
 	const server = await startMrtrServer(script, sse === true);
 	cleanups.push(server.close);
 	const root = await mkdtemp(join(tmpdir(), "mrtr-"));
@@ -48,6 +61,7 @@ export async function connect(results: unknown[], sse: boolean | "stdio" = false
 							"tsx",
 							fileURLToPath(new URL("./mrtr-2026-server.ts", import.meta.url)),
 							JSON.stringify(results),
+							...stdioFlags,
 						],
 						auth: false,
 					}

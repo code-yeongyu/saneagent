@@ -1,13 +1,13 @@
 import { CharCode, isAsciiWhitespace, type ScalarEntry } from "../stream-utils.ts";
 import type { DetectorMatch } from "../types.ts";
 
-export const CJK_SCALAR_RUN_THRESHOLD = 224;
-export const PUNCTUATION_RUN_THRESHOLD = 256;
-export const RUN_WHITESPACE_MAX_CHARS = 32;
-export const RUN_WHITESPACE_TARGET_RATIO = 8;
-export const NEWLINE_FLOOD_MIN_CHARS = 320;
-export const NEWLINE_FLOOD_MIN_NEWLINES = 8;
-export const GENERIC_FLOOD_MIN_CHARS = 480;
+const CJK_SCALAR_RUN_THRESHOLD = 224;
+const PUNCTUATION_RUN_THRESHOLD = 256;
+const RUN_WHITESPACE_MAX_CHARS = 32;
+const RUN_WHITESPACE_TARGET_RATIO = 8;
+const NEWLINE_FLOOD_MIN_CHARS = 320;
+const NEWLINE_FLOOD_MIN_NEWLINES = 8;
+const GENERIC_FLOOD_MIN_CHARS = 480;
 
 const ASCII_PRINTABLE_MAX = 0x7e;
 const ASCII_END = 0x7f;

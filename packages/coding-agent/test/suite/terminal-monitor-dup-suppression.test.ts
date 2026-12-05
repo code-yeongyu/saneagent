@@ -90,7 +90,7 @@ describe("monitor duplicate-batch suppression", () => {
 	});
 
 	it("suppressed refreshes never consume the wake budget", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
+		const { notifier, scheduler, sent } = createNotifier({
 			settings: { coalesceWindowMs: 10, rateLimitMs: 100, wakeBudget: 2 },
 		});
 		notifier.notifyEvent(line("bash_budget", "budget", "state A"));
@@ -100,13 +100,18 @@ describe("monitor duplicate-batch suppression", () => {
 		notifier.notifyEvent(line("bash_budget", "budget", "state A"));
 		scheduler.advanceBy(100);
 		expect(sent).toHaveLength(1);
-		expect(pauseMonitors).not.toHaveBeenCalled();
 
 		notifier.notifyEvent(line("bash_budget", "budget", "state B"));
 		scheduler.advanceBy(10);
 		expect(sent).toHaveLength(2);
 		expect(sent[1]?.message.content).toContain("state B");
-		expect(pauseMonitors).toHaveBeenCalledTimes(1);
+
+		// Two real wakes reach the budget: the next distinct state waits the doubled gap.
+		notifier.notifyEvent(line("bash_budget", "budget", "state C"));
+		scheduler.advanceBy(199);
+		expect(sent).toHaveLength(2);
+		scheduler.advanceBy(1);
+		expect(sent).toHaveLength(3);
 	});
 
 	it("rearm clears the remembered batch so the next identical line re-injects", () => {

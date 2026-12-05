@@ -135,7 +135,7 @@ describe("/mcp command suite", () => {
 		expect(notification(ui, "Added MCP server fx")?.message).toBe("Added MCP server fx");
 		expect(notification(ui, "MCP status")?.message).toContain("fx enabled state=connected");
 		expect(providerToolNames[0]).toEqual(expect.arrayContaining(["mcp_fx_tool_1", "mcp_fx_tool_2"]));
-		expect(toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=added mode=alpha"]);
+		expect(await toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=added mode=alpha"]);
 	});
 
 	it("enables, disables, tails logs, and returns helpful unknown-server errors", async () => {
@@ -226,7 +226,7 @@ describe("/mcp command suite", () => {
 		expect(providerToolNames[firstEnabledPayloadIndex]).toEqual(
 			expect.arrayContaining(["mcp_fx_tool_1", "mcp_fx_tool_2"]),
 		);
-		expect(toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=fresh mode=alpha"]);
+		expect(await toolResultTexts(harness, "mcp_fx_tool_2")).toEqual(["fixture tool_2 value=fresh mode=alpha"]);
 	});
 
 	it("retains an extension-declared server through the /mcp reconnect reattach path", async () => {
@@ -290,6 +290,24 @@ describe("/mcp command suite", () => {
 		// Reconnect attaches through the /mcp command extension's API, not the
 		// fake API used to seed the service before the command runner exists.
 		expect(commandActiveTools).toContain("mcp_fixture_tool_1");
+	});
+
+	// Command contract (audit D-58): pi's `/mcp login <server>` is the same flow as `/mcp auth <server>`.
+	it("runs /mcp login through the same flow as /mcp auth", async () => {
+		const root = makeCommandRoot("login-alias");
+		setConfig(root, { fx: stdioServer(["--tools", "1"]) });
+		const { command, extension } = await loadCommand();
+		await emitSessionStart(extension, root);
+		await awaitMcpConnected(getMcpService(), "fx");
+		const authUi = createUi();
+		const loginUi = createUi();
+
+		await command.handler("auth fx", createCtx(root, authUi, "print"));
+		await command.handler("login fx", createCtx(root, loginUi, "print"));
+
+		const authMessage = normalize(lastNotification(authUi)?.message, root);
+		expect(authMessage).not.toContain("Unknown /mcp subcommand");
+		expect(normalize(lastNotification(loginUi)?.message, root)).toBe(authMessage);
 	});
 
 	it("reports fixture test success with elapsed milliseconds", async () => {

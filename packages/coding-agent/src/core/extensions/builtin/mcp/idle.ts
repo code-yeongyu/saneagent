@@ -1,5 +1,6 @@
 import type { McpServerConfig } from "./config-schema.ts";
 import type { ServerConnection } from "./connection.ts";
+import { probeMcpLiveness } from "./liveness.ts";
 import type { McpLogger } from "./log.ts";
 import { safeInterval, safeTimer } from "./wrap.ts";
 
@@ -121,7 +122,7 @@ function startKeepAliveTimer(state: McpLifecycleState): void {
 async function keepAlivePingOrRecover(state: McpLifecycleState): Promise<void> {
 	try {
 		if (state.connection.state === "connected") {
-			await state.connection.client.ping({ timeout: 2_000 });
+			await probeMcpLiveness(state.connection, { timeoutMs: 2_000 });
 			return;
 		}
 		if (state.connection.state === "idle" || state.connection.state === "connecting") {

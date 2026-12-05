@@ -1,7 +1,7 @@
 import type { EvalDetachedCellSnapshot } from "./detached-cell-contract.ts";
 import type { RetainedContentPart, SettledContentPart, SettledImageSpill } from "./settled-image-spill.ts";
 
-export const TERMINAL_SNAPSHOT_CAP = 32;
+const TERMINAL_SNAPSHOT_CAP = 32;
 
 export interface TerminalSnapshotStoreOptions {
 	readonly cap?: number;
@@ -97,7 +97,7 @@ function withContent(
 	return { ...snapshot, result: { ...snapshot.result, content: [...content] } };
 }
 
-export function estimateSnapshotBytes(snapshot: EvalDetachedCellSnapshot): number {
+function estimateSnapshotBytes(snapshot: EvalDetachedCellSnapshot): number {
 	let bytes = snapshot.outputTail.length * 2;
 	for (const part of snapshot.result.content) {
 		bytes += part.type === "text" ? part.text.length * 2 : part.data.length;
