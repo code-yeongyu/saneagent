@@ -17,6 +17,7 @@ import {
 } from "./extension-state.ts";
 import { currentLeaseToken, releaseTerminalLease, retireLeaseToken } from "./manifest-lease.ts";
 import { MonitorNotifier, type MonitorSpillResult } from "./monitor-notify.ts";
+import { monitorsDurable, publishMonitorWakeState } from "./monitor-wake-state.ts";
 import { appendMonitorOverflow } from "./monitor-overflow-file.ts";
 import { terminalStateDir } from "./monitor-state-dir.ts";
 import { MONITOR_STATUS_KEY } from "./monitor-status.ts";
@@ -160,6 +161,7 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		digestSlot: createDigestSlot(),
 		generation: 0,
 		restoreInFlight: Promise.resolve(),
+		onMonitorDurability: () => publishMonitorWakeState(pi, state),
 		parked: false,
 	};
 	bindNotifiers(pi, state);
@@ -214,22 +216,25 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		state.bundle.monitors.setRunawayGuard(state.settings.monitorRunaway);
 		state.bundle.bind(bundleSinks(pi, state));
 		stopReplay?.();
-		const durable = terminalStateDir(ctx) !== undefined;
 		stopReplay = pi.events?.on(EXTENSION_RPC_SUBSCRIBED_CHANNEL, (reply) => {
 			if (typeof reply === "function" && state.bundle)
-				replayTerminalState(state.bundle, durable, (event) => reply(event));
+				replayTerminalState(state.bundle, monitorsDurable(state), (event) => reply(event));
 		});
 		const holdsLease = sessionKey !== undefined && currentLeaseToken(encodedSessionId(sessionKey)) !== undefined;
 		if (event.reason === "reload" && holdsLease) {
 			// Park/claim and the lease stay untouched: the same pid keeps holding it. The
 			// reload generation only rebinds the recorder so manifest coverage continues.
 			if (sessionKey !== undefined && terminalStateDir(ctx) !== undefined) {
-				const writer = new TerminalManifestWriter({ session: ctx.sessionManager });
+				const writer = new TerminalManifestWriter({
+					session: ctx.sessionManager,
+					onPersistFailure: state.onMonitorDurability,
+				});
 				// SF-2: seed from disk so the first post-reload write keeps the pre-reload entries.
 				await writer.seedFromDisk();
 				state.manifestWriter = writer;
 				state.recordedBackgroundIds.clear();
 				bindTerminalManifestWriter(sessionKey, writer);
+				state.onMonitorDurability();
 			}
 		} else if (sessionKey !== undefined) {
 			await startPersistence({ pi, state, toolCtx, sessionKey });

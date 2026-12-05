@@ -14,6 +14,7 @@ import { tapBackgroundSession, untapBackgroundSession } from "./job-widget-tap.t
 import type { MonitorNotifier } from "./monitor-notify.ts";
 import type { MonitorSnapshotEntry } from "./monitor-registry.ts";
 import { removeMonitorStateDir, terminalStateDir } from "./monitor-state-dir.ts";
+import { emitMonitorWakeState, monitorsDurable, monitorWakeState } from "./monitor-wake-state.ts";
 import type { MonitorStatusTicker } from "./monitor-status-ticker.ts";
 import { describeBackgroundAge, type TerminalNotifier } from "./notify.ts";
 import type { PersistenceState } from "./restore-session.ts";
@@ -75,20 +76,6 @@ function monitorState(snapshot: readonly MonitorSnapshotEntry[]) {
 	};
 }
 
-/** `durable`: the session has a terminal state dir, so its persistent watches are persisted and re-armed on a reopen. */
-function monitorWakeState(snapshot: readonly MonitorSnapshotEntry[], durable: boolean) {
-	return {
-		source: "terminal-monitors",
-		activeCount: snapshot.length,
-		restorableCount: durable ? snapshot.filter((entry) => entry.persistent).length : 0,
-		monitors: snapshot.map((entry) => ({
-			id: entry.monitorId ?? entry.id,
-			description: entry.description,
-			startedAtMs: entry.startedAtMs,
-		})),
-	};
-}
-
 function backgroundWakeState(items: ReturnType<TerminalSessionBundle["backgroundSnapshot"]>) {
 	return { source: "terminal-background-sessions", activeCount: items.length, items };
 }
@@ -142,10 +129,7 @@ export function bundleSinks(pi: ExtensionAPI, state: TerminalExtensionState): Te
 			pi.events?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			pi.rpc?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			if (!transition) return;
-			const durable = withTerminalContext(() => terminalStateDir(state.ctx), retire) !== undefined;
-			const wake = monitorWakeState(snapshot, durable);
-			pi.events?.emit(WAKE_SOURCE_STATE_EVENT, wake);
-			pi.rpc?.emit(WAKE_SOURCE_STATE_EVENT, wake);
+			emitMonitorWakeState(pi, snapshot, monitorsDurable(state));
 			if (state.manifestWriter) void state.manifestWriter.observeMonitorState(snapshot);
 		},
 		onBackgroundState: (snapshot) => {
