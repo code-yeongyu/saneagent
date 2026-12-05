@@ -2560,12 +2560,13 @@ def _reap_discarded_children() -> None:
 
 
 def main() -> None:
+    # First, so the control descriptor is non-inheritable before any start-up step could start a child.
+    control = _control_channel()
     emit_status("kernel-startup", force=True, stage="host-init")
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     _start_parent_watch()
     sys.stdout, sys.stderr = KERNEL_TOOL_STREAMS
     commands: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
-    control = _control_channel()
     threading.Thread(target=_read_control, args=(commands, control), name="senpi-control-reader", daemon=True).start()
     host_closed = False
     while True:

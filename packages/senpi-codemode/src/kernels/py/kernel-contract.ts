@@ -38,6 +38,11 @@ export interface PythonKernelStartOptions extends KernelLifecycle {
 	/** Observes bootstrap control events without mixing them into cell output callbacks. */
 	readonly onStartupProgress?: (stage: PythonStartupStage) => void;
 	readonly onMessage?: (message: KernelToHostMessage) => void;
+	/**
+	 * Starts the interpreter; the default is `defaultSpawn`. A custom spawner must keep its private-descriptor contract
+	 * (senpi#2980): stdin on the null device and host frames on `PY_CONTROL_FD`, named in `SENPI_PY_CONTROL_FD`.
+	 * Otherwise the kernel reads frames from stdin and every child a cell starts inherits the control pipe.
+	 */
 	readonly spawnProcess?: KernelSpawnProcess;
 	/** Post-cell collection, notice, and ceiling thresholds sent on `init`; absent leaves memory unmanaged. */
 	readonly memory?: KernelMemoryThresholds;
