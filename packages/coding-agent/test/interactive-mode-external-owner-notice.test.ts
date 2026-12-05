@@ -223,13 +223,13 @@ describe("external-owner compaction rejection rendering", () => {
 		const fakeThis = makeFakeThis();
 		const rebuildChatFromMessages = Reflect.get(InteractiveMode.prototype, "rebuildChatFromMessages") as (
 			this: FakeThis,
-		) => void;
+		) => Promise<void>;
 
 		await handleEvent.call(fakeThis, externalOwnerEvent());
 		expect(fakeThis.externalOwnerCompactionNoticeShown).toBe(true);
 		expect(fakeThis.footer.setCompactionDelegated).toHaveBeenLastCalledWith(true);
 
-		rebuildChatFromMessages.call(fakeThis);
+		await rebuildChatFromMessages.call(fakeThis);
 
 		// Episode state survives the rebuild; the rendered notice was cleared with
 		// the chat, but the marker stays authoritative and the guard still suppresses
@@ -244,14 +244,14 @@ describe("external-owner compaction rejection rendering", () => {
 		const fakeThis = makeFakeThis();
 		const renderInitialMessages = Reflect.get(InteractiveMode.prototype, "renderInitialMessages") as (
 			this: FakeThis,
-		) => void;
+		) => Promise<void>;
 
 		await handleEvent.call(fakeThis, externalOwnerEvent());
 		expect(countOccurrences(stripAnsi(renderChat(fakeThis)), "Claude Agent SDK")).toBe(1);
 
 		// Branch/tree navigation clears the chat and rerenders via renderInitialMessages.
 		fakeThis.chatContainer.clear();
-		renderInitialMessages.call(fakeThis);
+		await renderInitialMessages.call(fakeThis);
 		expect(fakeThis.footer.setCompactionDelegated).toHaveBeenLastCalledWith(false);
 		expect(countOccurrences(stripAnsi(renderChat(fakeThis)), "Claude Agent SDK")).toBe(0);
 

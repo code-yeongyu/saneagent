@@ -243,7 +243,8 @@ describe.skipIf(process.platform === "win32")("RPC interrupt stops the interrupt
 		);
 	});
 
-	it("keeps a background bash an earlier turn started", async () => {
+	// senpi#7862: background: "stop" takes the session's whole background set, not only the interrupted turn's jobs.
+	it("stops a background bash an earlier turn started as well, after the interrupted turn's own", async () => {
 		const { fixture, waiter, port, nextConnection } = await setup();
 		const rpc = fixture.bind();
 		fixture.harness.setResponses([
@@ -264,12 +265,19 @@ describe.skipIf(process.platform === "win32")("RPC interrupt stops the interrupt
 		const answer = await rpc.send({ type: "interrupt", background: "stop" });
 
 		expect(answer).toMatchObject({
-			data: { interrupted: true, background: { stopped: [{ kind: "bash", id: "bash_2" }], failed: [] } },
+			data: {
+				interrupted: true,
+				background: {
+					stopped: [
+						{ kind: "bash", id: "bash_2" },
+						{ kind: "bash", id: "bash_1" },
+					],
+					failed: [],
+				},
+			},
 		});
 		await withTimeout(closed(socket), "the turn's waiter dying");
-		expect(earlier.destroyed).toBe(false);
-		const output = await fixture.session.executeTool("bash_output", { bash_id: "bash_1" });
-		expect(JSON.stringify(output)).toContain("running");
+		await withTimeout(closed(earlier), "the earlier waiter dying");
 	});
 
 	it("answers an idle session with an empty stop list", async () => {
