@@ -87,5 +87,23 @@ fn timeout_keeps_only_completed_ordered_prefix() {
     assert!(r.timed_out);
     assert_eq!(r.counts.files, 1);
     assert_eq!(r.matches[0].path, "a.ts");
-    assert_eq!(r.files_searched, 0, "timeout counts only fully committed chunks");
+    // #7252: the committed ordered prefix (a.ts) is covered; the cursor resumes right after it.
+    assert_eq!(r.files_searched, 1, "timeout counts the committed ordered prefix");
+    assert_eq!(r.files_total, Some(3));
+    assert_eq!(r.resume_after.as_deref(), Some("a.ts"));
+    let mut o = c.options();
+    o.resume_after = r.resume_after;
+    let rest = c.search(&o);
+    assert_eq!(
+        rest.matches
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        ["z.ts"],
+        "resuming reaches the files the timeout cut off"
+    );
+    assert_eq!(
+        (rest.files_searched, rest.files_total, rest.resume_after),
+        (3, Some(3), None)
+    );
 }

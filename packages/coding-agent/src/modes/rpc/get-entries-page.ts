@@ -73,37 +73,59 @@ export function entryPageBounds(request: EntryPageRequest): EntryPageBounds {
 }
 
 /**
- * Takes entries in order until the count or the serialized byte size would pass the bounds. The first
- * entry is always taken, so a page always moves the cursor forward even when one entry alone is larger
- * than `maxBytes`. Only the page is projected, so a large history never builds one giant answer.
+ * A forward page built from the range's entries as they stream past (senpi#3968): it takes entries in order until the
+ * count or the serialized byte size would pass the bounds, and holds only what it took. The first entry is always
+ * taken, so a page always moves the cursor forward even when one entry alone is larger than `maxBytes`. Only the page
+ * is projected, so a large history never builds one giant answer.
  */
-export function pageEntries<S extends { readonly id: string }, T>(
-	entries: readonly S[],
-	project: (entry: S) => T,
-	bounds: { readonly limit?: number; readonly maxBytes: number },
-): EntryPage<T> {
-	const page: T[] = [];
-	let bytes = 0;
-	let taken = 0;
-	let firstEntryBytes = 0;
-	for (const entry of entries) {
-		if (bounds.limit !== undefined && taken >= bounds.limit) break;
-		const projected = project(entry);
-		const size = Buffer.byteLength(JSON.stringify(projected)) + 1;
-		if (taken > 0 && bytes + size > bounds.maxBytes) break;
-		if (taken === 0) firstEntryBytes = size;
-		page.push(projected);
-		bytes += size;
-		taken++;
+export class ForwardEntryPage<S extends { readonly id: string }, T> {
+	private readonly project: (entry: S) => T;
+	private readonly bounds: { readonly limit?: number; readonly maxBytes: number };
+	private readonly page: T[] = [];
+	private bytes = 0;
+	private firstEntryBytes = 0;
+	private lastId: string | undefined;
+	private more = false;
+
+	constructor(project: (entry: S) => T, bounds: { readonly limit?: number; readonly maxBytes: number }) {
+		this.project = project;
+		this.bounds = bounds;
 	}
-	const last = entries[taken - 1];
-	const hasMore = taken < entries.length;
-	return {
-		entries: page,
-		hasMore,
-		...(hasMore && last !== undefined ? { nextSince: last.id } : {}),
-		firstEntryBytes,
-	};
+
+	/** Whether the page is final: it took all it can and one more entry of the range exists. */
+	get settled(): boolean {
+		return this.more;
+	}
+
+	/** Offers the range's next entry; false once the page is settled and no later entry changes it. */
+	add(entry: S): boolean {
+		if (this.more) return false;
+		const taken = this.page.length;
+		if (this.bounds.limit !== undefined && taken >= this.bounds.limit) {
+			this.more = true;
+			return false;
+		}
+		const projected = this.project(entry);
+		const size = Buffer.byteLength(JSON.stringify(projected)) + 1;
+		if (taken > 0 && this.bytes + size > this.bounds.maxBytes) {
+			this.more = true;
+			return false;
+		}
+		if (taken === 0) this.firstEntryBytes = size;
+		this.page.push(projected);
+		this.bytes += size;
+		this.lastId = entry.id;
+		return true;
+	}
+
+	result(): EntryPage<T> {
+		return {
+			entries: this.page,
+			hasMore: this.more,
+			...(this.more && this.lastId !== undefined ? { nextSince: this.lastId } : {}),
+			firstEntryBytes: this.firstEntryBytes,
+		};
+	}
 }
 
 export interface TailEntryPage<T> {
@@ -116,39 +138,64 @@ export interface TailEntryPage<T> {
 	readonly firstEntryBytes: number;
 }
 
+interface HeldTailEntry<T> {
+	readonly id: string;
+	readonly projected: T;
+	readonly size: number;
+}
+
 /**
- * The newest entries first, until the count or the byte size would pass the bounds, answered in append order. The
- * newest entry is always taken, so a backward walk always moves even when one entry alone is larger than `maxBytes`.
+ * The newest entries of the range, until the count or the byte size would pass the bounds, answered in append order.
+ * The range streams past oldest first, so the page is a window over its end: each entry joins it and the oldest leave
+ * while the window is past the bounds, so it holds at most the page (senpi#3968). The newest entry is always kept, so a
+ * backward walk always moves even when one entry alone is larger than `maxBytes`. The longest suffix within the bounds
+ * after an entry joins always extends the one before it, so the window is the page reading backwards would take.
  */
-export function pageEntriesFromEnd<S extends { readonly id: string }, T>(
-	entries: readonly S[],
-	project: (entry: S) => T,
-	bounds: { readonly tail?: number; readonly maxBytes: number },
-): TailEntryPage<T> {
-	const page: T[] = [];
-	let bytes = 0;
-	let firstEntryBytes = 0;
-	let index = entries.length - 1;
-	for (; index >= 0; index--) {
-		if (bounds.tail !== undefined && page.length >= bounds.tail) break;
-		const entry = entries[index];
-		if (entry === undefined) break;
-		const projected = project(entry);
-		const size = Buffer.byteLength(JSON.stringify(projected)) + 1;
-		if (page.length > 0 && bytes + size > bounds.maxBytes) break;
-		if (page.length === 0) firstEntryBytes = size;
-		page.push(projected);
-		bytes += size;
+export class TailEntryPageWindow<S extends { readonly id: string }, T> {
+	private readonly project: (entry: S) => T;
+	private readonly bounds: { readonly tail?: number; readonly maxBytes: number };
+	private held: HeldTailEntry<T>[] = [];
+	/** Index of the oldest held entry: the window drops from the front without shifting every step. */
+	private start = 0;
+	private bytes = 0;
+	private dropped = false;
+
+	constructor(project: (entry: S) => T, bounds: { readonly tail?: number; readonly maxBytes: number }) {
+		this.project = project;
+		this.bounds = bounds;
 	}
-	page.reverse();
-	const oldest = entries[index + 1];
-	const hasMore = index >= 0;
-	return {
-		entries: page,
-		hasMore,
-		...(hasMore && oldest !== undefined ? { nextBefore: oldest.id } : {}),
-		firstEntryBytes,
-	};
+
+	add(entry: S): void {
+		const projected = this.project(entry);
+		const size = Buffer.byteLength(JSON.stringify(projected)) + 1;
+		this.held.push({ id: entry.id, projected, size });
+		this.bytes += size;
+		for (;;) {
+			const count = this.held.length - this.start;
+			const overCount = this.bounds.tail !== undefined && count > this.bounds.tail;
+			if (!overCount && !(count > 1 && this.bytes > this.bounds.maxBytes)) break;
+			const oldest = this.held[this.start];
+			if (oldest === undefined) break;
+			this.bytes -= oldest.size;
+			this.start++;
+			this.dropped = true;
+		}
+		if (this.start > 64 && this.start * 2 > this.held.length) {
+			this.held = this.held.slice(this.start);
+			this.start = 0;
+		}
+	}
+
+	result(): TailEntryPage<T> {
+		const window = this.held.slice(this.start);
+		const oldest = window[0];
+		return {
+			entries: window.map((entry) => entry.projected),
+			hasMore: this.dropped,
+			...(this.dropped && oldest !== undefined ? { nextBefore: oldest.id } : {}),
+			firstEntryBytes: window.at(-1)?.size ?? 0,
+		};
+	}
 }
 
 const heldWalks = new WeakMap<object, ReturnType<typeof setTimeout>>();

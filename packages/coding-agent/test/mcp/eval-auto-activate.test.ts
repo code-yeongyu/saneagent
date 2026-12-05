@@ -54,15 +54,9 @@ describe("shared-service MCP lazy activation", () => {
 		expect(state.activate).toHaveBeenCalledWith(["mcp_computer_use_click"]);
 	});
 
-	it("refuses a tool outside the searchable catalog", () => {
+	it.each(["look_at", "nope"])("refuses %s, a name outside the searchable catalog", (name) => {
 		const state = serviceState();
-		expect(state.service.activateTool("look_at")).toBe(false);
-		expect(state.activate).not.toHaveBeenCalled();
-	});
-
-	it("refuses an unknown tool", () => {
-		const state = serviceState();
-		expect(state.service.activateTool("nope")).toBe(false);
+		expect(state.service.activateTool(name)).toBe(false);
 		expect(state.activate).not.toHaveBeenCalled();
 	});
 

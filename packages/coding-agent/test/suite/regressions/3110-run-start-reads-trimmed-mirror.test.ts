@@ -49,14 +49,14 @@ describe("compaction-time agent name read on a reopened compacted session (senpi
 		return reopened;
 	}
 
-	it("names the agent in a new checkpoint without holding the full history", () => {
+	it("names the agent in a new checkpoint without holding the full history", async () => {
 		// Given: a reopened compacted session whose open-time history was released at idle.
 		const reopened = reopenedCompactedSession();
 		const ctx = { sessionManager: reopened, model: undefined } as unknown as ExtensionContext;
 		const pi = { getActiveTools: () => ["read"], getThinkingLevel: () => "off" } as unknown as ExtensionAPI;
 
 		// When: the compaction captures the agent's state.
-		const captured = captureAgentCheckpoint(pi, ctx);
+		const captured = await captureAgentCheckpoint(pi, ctx);
 
 		// Then: the name is still found, and no full-history view is left held.
 		expect(captured.agentName).toBe("worker");

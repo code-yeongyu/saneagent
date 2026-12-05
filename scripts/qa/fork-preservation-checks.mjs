@@ -136,7 +136,7 @@ export function dependencyVersions(manifest, name) {
 }
 
 /** `packages/<name>/src` directories of the checked root (the pathspec the fork-API census greps). */
-export function packageSourceDirs(root) {
+function packageSourceDirs(root) {
 	const packages = join(root, "packages");
 	if (!existsSync(packages)) return [];
 	return readdirSync(packages, { withFileTypes: true })
@@ -149,7 +149,7 @@ export function packageSourceDirs(root) {
  * `git grep -c -F <symbol> -- packages/<name>/src...` summed over files. `--no-index` so the same count
  * works on a worktree and on a plain source copy (the negative control). Throws on a git error.
  */
-export function grepCount(root, symbol, dirs) {
+function grepCount(root, symbol, dirs) {
 	if (dirs.length === 0) return 0;
 	const result = spawnSync("git", ["grep", "--no-index", "-c", "-F", "-e", symbol, "--", ...dirs], {
 		cwd: root,
@@ -184,7 +184,7 @@ function isDeclarationSite(line, index, name) {
  * 1-based lines that use `name`: every word occurrence except declarations, import/export lists
  * and comment lines. A symbol whose only hits are its definition and re-exports is unreachable.
  */
-export function useSiteLines(source, name) {
+function useSiteLines(source, name) {
 	const word = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, "\\$")}(?![\\w$])`, "g");
 	const uses = [];
 	let inModuleList = false;

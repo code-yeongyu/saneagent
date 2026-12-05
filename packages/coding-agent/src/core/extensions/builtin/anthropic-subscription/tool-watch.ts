@@ -11,7 +11,7 @@ import type {
 } from "../../types.ts";
 import { mapPiToolNameToSdk } from "./tools.ts";
 
-export const TOOL_WATCH_CUSTOM_TYPE = "claude-sdk-oauth-tool-watch";
+const TOOL_WATCH_CUSTOM_TYPE = "claude-sdk-oauth-tool-watch";
 const PROVIDER_ID = "anthropic-subscription";
 const MAX_TRACKED_TOOL_EXECUTIONS = 256;
 const MAX_TRACKED_TOOL_CONTENT_CHARS = 4_000;
@@ -174,14 +174,14 @@ export function createToolWatch() {
 
 export const toolWatch = createToolWatch();
 
-function refreshToolWatch(
+async function refreshToolWatch(
 	watch: ReturnType<typeof createToolWatch>,
 	event: SessionStartEvent | SessionTreeEvent,
 	ctx: ExtensionContext,
-): void {
+): Promise<void> {
 	void event;
 	const sessionKey = watch.sessionKey(ctx.sessionManager.getSessionId());
-	watch.hydrate(sessionKey, ctx.sessionManager.getBranch());
+	watch.hydrate(sessionKey, await ctx.sessionManager.getBranch());
 }
 
 export function registerToolWatch(
