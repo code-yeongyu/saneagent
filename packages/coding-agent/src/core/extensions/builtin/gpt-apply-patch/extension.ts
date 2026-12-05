@@ -136,11 +136,16 @@ export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 		{ tools: [APPLY_PATCH_NAME] },
 	);
 	pi.on("session_start", async (_event, ctx) => {
-		// The active list can survive a reload, but apply_patch can also be activated without a swap.
-		const swap = (await ctx.sessionManager.getEntries()).findLast(
-			(entry) => entry.type === "custom" && entry.customType === EDIT_TOOL_SWAP_ENTRY,
-		);
-		const names = swap?.type === "custom" ? swap.data : undefined;
+		// The active list can survive a reload, but apply_patch can also be activated without a swap. Only the current
+		// branch counts: a sibling branch's record is not this conversation's (senpi#3838 review). The branch is
+		// streamed root to leaf, one entry at a time, and its latest record wins.
+		let names: unknown;
+		const leafId = ctx.sessionManager.getLeafId();
+		if (leafId !== null) {
+			for await (const entry of ctx.sessionManager.entries({ branch: leafId })) {
+				if (entry.type === "custom" && entry.customType === EDIT_TOOL_SWAP_ENTRY) names = entry.data;
+			}
+		}
 		state.removedEditToolNames = Array.isArray(names)
 			? names.filter((name): name is string => typeof name === "string" && EDIT_TOOL_NAMES.has(name))
 			: [];

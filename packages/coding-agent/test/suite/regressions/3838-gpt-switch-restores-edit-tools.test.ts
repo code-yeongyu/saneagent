@@ -196,3 +196,112 @@ describe("leaving GPT restores the edit tools apply_patch stood in for (senpi#38
 		expect(tools.active).toEqual(["read", "edit"]);
 	});
 });
+
+const SWAP_ENTRY = "gpt-apply-patch:edit-tool-swap";
+
+/** A session that recorded a GPT edit-tool swap, resumed under the given tool flags on the given model. */
+async function resumeSwapped(
+	flags: { noTools?: "all" | "builtin"; tools?: string[]; excludeTools?: string[] },
+	modelId: string,
+	run: (
+		session: Awaited<ReturnType<typeof createAgentSession>>["session"],
+		switchTo: (modelId: string) => Promise<unknown>,
+	) => Promise<void>,
+) {
+	const settings = { enabledBuiltinExtensions: ["gpt-apply-patch"] };
+	const harness = await createHarness({
+		api: "openai-responses",
+		models: [{ id: gpt.id }, { id: claude.id }],
+		fileSettings: true,
+		settings,
+	});
+	try {
+		const sessionManager = SessionManager.inMemory(harness.tempDir);
+		sessionManager.appendMessage({ role: "user", content: "Hello", timestamp: Date.now() });
+		sessionManager.appendCustomEntry(SWAP_ENTRY, ["edit", "write"]);
+		const { session } = await createAgentSession({
+			cwd: harness.tempDir,
+			agentDir: join(harness.tempDir, "agent"),
+			model: harness.getModel(modelId),
+			modelRegistry: harness.modelRegistry,
+			settingsManager: harness.settingsManager,
+			sessionManager,
+			...flags,
+		});
+		try {
+			await session.bindExtensions({ shutdownHandler: () => {} });
+			await run(session, (id) => {
+				const model = harness.getModel(id);
+				if (!model) throw new Error(`Missing fixture model ${id}`);
+				return session.setSessionModel(model);
+			});
+		} finally {
+			session.dispose();
+		}
+	} finally {
+		harness.cleanup();
+	}
+}
+
+describe("tool flags stay a ceiling for a resumed GPT edit-tool swap (senpi#3838 review)", () => {
+	it("--no-builtin-tools on a non-GPT model activates neither edit nor write", async () => {
+		await resumeSwapped({ noTools: "builtin" }, claude.id, async (session) => {
+			expect(session.getActiveToolNames()).not.toContain("edit");
+			expect(session.getActiveToolNames()).not.toContain("write");
+		});
+	});
+
+	it("--no-builtin-tools resumed on GPT: leaving GPT restores neither edit nor write", async () => {
+		await resumeSwapped({ noTools: "builtin" }, gpt.id, async (session, switchTo) => {
+			await switchTo(claude.id);
+			expect(session.getActiveToolNames()).not.toContain("edit");
+			expect(session.getActiveToolNames()).not.toContain("write");
+		});
+	});
+
+	it("--no-builtin-tools: the lazy apply_patch activation on GPT enables nothing", async () => {
+		await resumeSwapped({ noTools: "builtin" }, claude.id, async (session, switchTo) => {
+			await switchTo(gpt.id);
+			expect(session.getActiveToolNames()).not.toContain("apply_patch");
+			const activateLazyTool = Reflect.get(session, "_activateLazyTool") as (name: string) => boolean;
+			expect(activateLazyTool.call(session, "apply_patch")).toBe(false);
+			expect(session.getActiveToolNames()).not.toContain("apply_patch");
+		});
+	});
+
+	it.each([
+		["--tools without edit", { tools: ["read", "bash"] }, ["read", "bash"]],
+		["--exclude-tools edit,write", { excludeTools: ["edit", "write"] }, undefined],
+		["--no-tools", { noTools: "all" as const }, []],
+	])("%s still holds", async (_label, flags, expected) => {
+		await resumeSwapped(flags, claude.id, async (session) => {
+			const active = session.getActiveToolNames();
+			expect(active).not.toContain("edit");
+			expect(active).not.toContain("write");
+			if (expected !== undefined) expect(active).toEqual(expected);
+		});
+	});
+});
+
+describe("the swap record is read from the current branch only (senpi#3838 review)", () => {
+	it("ignores a sibling branch's restore record after navigating back to the GPT swap", async () => {
+		const sessionManager = SessionManager.inMemory();
+		sessionManager.appendMessage({ role: "user", content: "Hello", timestamp: Date.now() });
+		const tools = toolsHost(["read", "edit", "write"], sessionManager);
+		const extension = attach(tools);
+		await extension.sessionStart(gpt);
+		expect(tools.active).toEqual(["read", "apply_patch"]);
+		const swapId = sessionManager.getLeafId();
+		if (swapId === null) throw new Error("Missing swap entry");
+		await extension.modelSelect(claude);
+		expect(tools.active).toEqual(["read", "edit", "write"]);
+
+		sessionManager.branch(swapId);
+		tools.active = ["read", "apply_patch"];
+		const reloaded = attach(tools);
+		await reloaded.sessionStart(gpt);
+		await reloaded.modelSelect(claude);
+
+		expect(tools.active).toEqual(["read", "edit", "write"]);
+	});
+});

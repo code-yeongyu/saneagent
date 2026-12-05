@@ -642,6 +642,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		initialActiveToolNames,
 		defaultToolNames: sessionDefaultToolNames,
 		usesDefaultTools: options.tools === undefined && options.noTools === undefined,
+		noBuiltinTools: options.noTools === "builtin",
 		allowedToolNames,
 		excludedToolNames,
 		extensionRunnerRef,

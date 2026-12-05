@@ -1019,6 +1019,11 @@ export interface AgentSessionConfig {
 	 * tools newly added to the setting. Tools removed from it stay active.
 	 */
 	usesDefaultTools?: boolean;
+	/**
+	 * Started with `--no-builtin-tools`: a `respectDefaultTools` activation (one no person asked for, such as the GPT
+	 * edit-tool swap restore or the lazy apply_patch activation) may not enable a built-in tool (senpi#3838 review).
+	 */
+	noBuiltinTools?: boolean;
 	/** Tool names that remain executable only through the registered eval tool. */
 	evalOnlyToolNames?: string[];
 	/** Optional allowlist of tool names. When provided, only these tool names are exposed. */
@@ -1965,6 +1970,7 @@ export class AgentSession {
 	private _initialActiveToolNames?: string[];
 	private _defaultToolNames?: Set<string>;
 	private _usesDefaultTools = false;
+	private _noBuiltinTools = false;
 	private _evalOnlyToolNames?: ReadonlySet<string>;
 	/** Explicit config override; when supplied it wins over the fixed and declared policy across reloads. */
 	private readonly _evalOnlyToolNamesOverride?: ReadonlySet<string>;
@@ -2279,6 +2285,7 @@ export class AgentSession {
 		this._initialActiveToolNames = config.initialActiveToolNames;
 		this._defaultToolNames = config.defaultToolNames ? new Set(config.defaultToolNames) : undefined;
 		this._usesDefaultTools = config.usesDefaultTools ?? false;
+		this._noBuiltinTools = config.noBuiltinTools ?? false;
 		this._evalOnlyToolNamesOverride = config.evalOnlyToolNames ? new Set(config.evalOnlyToolNames) : undefined;
 		this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
 		this._allowedToolNames = config.allowedToolNames ? new Set(config.allowedToolNames) : undefined;
@@ -6019,8 +6026,15 @@ export class AgentSession {
 		const toolNames = withinToolCeiling(requestedToolNames, this._allowedToolNames, this._excludedToolNames);
 		const armed = armedEvalOnlyToolNames(this._evalOnlyToolNames, this._toolRegistry);
 		this._publishEvalOnlyToolHints();
-		const defaultToolNames =
-			options?.respectDefaultTools && this._usesDefaultTools ? this.settingsManager.getDefaultTools() : undefined;
+		// Under --no-builtin-tools the default list an unasked activation respects is empty: only tools already active
+		// and non-builtin tools pass, so no built-in tool is enabled without a person's explicit request.
+		const defaultToolNames = !options?.respectDefaultTools
+			? undefined
+			: this._noBuiltinTools
+				? []
+				: this._usesDefaultTools
+					? this.settingsManager.getDefaultTools()
+					: undefined;
 		const previousToolNames = new Set(this.getActiveToolNames());
 		const requested = defaultToolNames
 			? toolNames.filter(
