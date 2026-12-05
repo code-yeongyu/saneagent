@@ -82,8 +82,11 @@ interface SessionHands {
 	readonly linked: boolean;
 }
 
+/** A host that runs a session's calls on a hand, its file operations included: never this machine's files. */
+type HandHost = ToolHost & Required<Pick<ToolHost, "deviceFiles">> & { close(): void };
+
 interface Remote {
-	readonly host: ToolHost & { close(): void };
+	readonly host: HandHost;
 	readonly linked: boolean;
 }
 
@@ -97,7 +100,7 @@ export interface HandSelectionOptions {
 }
 
 /** A remote host on a transport that never connects: each call it gets ends as "The hand is unreachable". */
-function unreachableHost(): ToolHost & { close(): void } {
+function unreachableHost(): HandHost {
 	const transport = createReliableTransport({
 		clock: { now: () => Date.now(), setTimer: () => () => {} },
 		onHandlerError: () => {},
@@ -145,6 +148,41 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 	};
 
 	const unreachable = (): Remote => ({ host: unreachableHost(), linked: false });
+	/**
+	 * A recorded hand that was gone when the session reopened (senpi#6026): each tool batch links it once the directory
+	 * lists it reachable again, so a session whose batches presence paused resumes on its hand without a new choice.
+	 * Until then a batch ends as "The hand is unreachable"; nothing runs in this process.
+	 */
+	const relinkOnReturn = (durableSessionId: string, device: string, session: HandSession): Remote => {
+		const gone = unreachableHost();
+		let link: HandHost | undefined;
+		let closed = false;
+		const current = (): HandHost => {
+			if (link !== undefined || closed) return link ?? gone;
+			if (directory.list().find((hand) => hand.device === device)?.reachable !== true) return gone;
+			const remote = linkTo(device, session);
+			if (!remote.linked) {
+				remote.host.close();
+				return gone;
+			}
+			link = remote.host;
+			const state = sessions.get(durableSessionId);
+			if (state?.device === device) sessions.set(durableSessionId, { ...state, linked: true });
+			return link;
+		};
+		return {
+			linked: false,
+			host: {
+				execute: (call, options) => current().execute(call, options),
+				deviceFiles: (scope) => (link ?? gone).deviceFiles(scope),
+				close: () => {
+					closed = true;
+					gone.close();
+					link?.close();
+				},
+			},
+		};
+	};
 	const linkTo = (device: string, session: HandSession): Remote => {
 		try {
 			return {
@@ -197,8 +235,13 @@ export function createHandSelection(directory: HandDirectory, options: HandSelec
 			const row = directory.list().find((hand) => hand.device === device);
 			// A persona session reopened on a file that recorded a hand never runs there: its calls fail visibly instead of
 			// running on a runtime without its tool policy, or silently moving to this machine (omo#13057).
-			const linkable = row?.reachable === true && personaBound !== true;
-			install(durableSessionId, session, device, linkable ? linkTo(device, session) : unreachable());
+			if (personaBound === true) return install(durableSessionId, session, device, unreachable());
+			install(
+				durableSessionId,
+				session,
+				device,
+				row?.reachable === true ? linkTo(device, session) : relinkOnReturn(durableSessionId, device, session),
+			);
 		},
 		release: (durableSessionId) => {
 			sessions.get(durableSessionId)?.remote?.close();

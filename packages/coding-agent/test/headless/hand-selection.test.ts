@@ -13,7 +13,7 @@ import {
 } from "../../src/modes/headless/hand-selection.ts";
 import { cleanupHands, handDirs, openLink, startHand, toolCall } from "../hand/remote-hand-fixture.ts";
 import type { CreateAgentSessionRuntimeFactory } from "../../src/core/agent-session-runtime.ts";
-import { headlessHostOptions } from "../../src/modes/headless/headless-host.ts";
+import { type HeadlessHostOptions, headlessHostOptions } from "../../src/modes/headless/headless-host.ts";
 import { answerSelectHand } from "../../src/modes/rpc/hand-selection-commands.ts";
 import { RpcSessionRegistryError } from "../../src/modes/rpc/session-registry.ts";
 import { type HostRig, startHostRig } from "./headless-host-support.ts";
@@ -479,6 +479,59 @@ describe("hand selection on a headless engine (DK2a engine half, R4)", () => {
 
 		expect(links).toBe(1);
 		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+	});
+
+	// senpi#6026 item 1: a hand gone at reopen came back; the session resumes on it without the user choosing it again.
+	it("a recorded hand that was gone at reopen runs the next batch once it is reachable again, with no new choice", async () => {
+		ranOnHand.length = 0;
+		const rows: HandRow[] = [{ ...ROW, reachable: false }];
+		const selection = createHandSelection(await handDirectory(rows));
+		const entries: SessionEntry[] = [
+			{
+				type: "custom",
+				id: "e1",
+				parentId: null,
+				timestamp: "0",
+				customType: HAND_SELECTION_ENTRY,
+				data: { device: "dev-b" },
+			},
+		];
+		const session = {
+			agent: { toolHost: undefined as ToolHost | undefined, subscribe: () => () => {} },
+			isStreaming: false,
+			promptSurface: "terminal" as const,
+			sessionManager: { entries: entriesOf(entries), appendCustomEntry: () => "e" },
+		};
+		await selection.restore("s-returns", session);
+		const [gone] = await runProbe(session.agent.toolHost, "/");
+		expect(gone).toContain("unreachable");
+		expect(links).toBe(0);
+
+		rows[0] = ROW;
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect(await runProbe(session.agent.toolHost, "/")).toEqual(["hand 7"]);
+		expect([links, ranOnHand.length, selection.selected("s-returns")]).toEqual([1, 2, "dev-b"]);
+		// The session is on its hand now: choosing it again opens no second link.
+		expect(selection.select("s-returns", session, "dev-b")).toEqual({ ok: true });
+		expect(links).toBe(1);
+	});
+
+	// senpi#6026 item 2: a worker session has no runtime session here, so list_hands/select_hand could only answer
+	// unknown_session for it.
+	it("refuses a hand directory on a host that runs the worker session runtime", async () => {
+		const hands = await handDirectory([ROW]);
+		const createRuntime: CreateAgentSessionRuntimeFactory = async () => {
+			throw new Error("no session is opened in this case");
+		};
+		expect(() =>
+			headlessHostOptions({
+				agentDir: "/agent",
+				cwd: "/work",
+				createRuntime,
+				workerConfiguration: {} as NonNullable<HeadlessHostOptions["workerConfiguration"]>,
+				hands,
+			}),
+		).toThrow("hands are not supported with the worker session runtime");
 	});
 
 	it("a tool batch after a choice waits for presence to track the chosen hand before asking presence", async () => {
