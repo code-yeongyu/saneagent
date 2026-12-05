@@ -109,7 +109,10 @@ describe("a retired session leaves the dormant listing (senpi#8094)", () => {
 			success: false,
 			errorCode: "retirement_marker_unavailable",
 		});
-		await scene.send({ type: "unload_session", sessionId: handle });
+		// A woken session would answer `outcome: "unloaded"`; a handle nothing loaded is refused as unknown.
+		expect(await scene.send({ type: "unload_session", sessionId: handle })).toMatchObject({
+			data: { outcome: "refused", detail: "unknown_session" },
+		});
 
 		expect(scene.rig.registry.list()).toEqual([]);
 		expect(await scene.parks()).toBe(1);
@@ -121,7 +124,10 @@ describe("a retired session leaves the dormant listing (senpi#8094)", () => {
 		const handle = await dormantHandleOf(scene);
 		await recordRetirement(scene.agentDir, ID, "requested");
 
-		await scene.send({ type: "unload_session", sessionId: handle });
+		// A woken session would answer `outcome: "unloaded"`; a handle nothing loaded is refused as unknown.
+		expect(await scene.send({ type: "unload_session", sessionId: handle })).toMatchObject({
+			data: { outcome: "refused", detail: "unknown_session" },
+		});
 
 		expect(scene.rig.registry.list()).toEqual([]);
 		expect(await scene.parks()).toBe(0);
