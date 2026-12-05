@@ -82,6 +82,7 @@ export interface PythonTransportOptions {
 const hardKillWaitMs = 500;
 /** How long a broken control pipe waits for the interpreter's exit, which carries the real cause of the death. */
 const pipeErrorExitWaitMs = 1_000;
+const retireOfferTimeoutMs = 5_000;
 
 export interface PythonPreludePathOptions extends CodemodeRuntimeAssetEnvironment {
 	readonly localPath?: string;
@@ -108,6 +109,11 @@ export class PythonKernelTransport {
 	#gone: Promise<void> | null = null;
 	#isGone = false;
 	#pipeErrorTimer: NodeJS.Timeout | null = null;
+	#retireOffer: {
+		readonly settle: (retired: boolean) => void;
+		readonly timer: NodeJS.Timeout;
+		accepted: boolean;
+	} | null = null;
 
 	private constructor(options: PythonTransportOptions, child: KernelChild) {
 		this.#options = options;
@@ -203,6 +209,7 @@ export class PythonKernelTransport {
 	}
 
 	async close(): Promise<void> {
+		if (this.#retireOffer !== null && !this.#retireOffer.accepted) this.#settleRetireOffer(false);
 		if (this.#exited || this.#isGone) return;
 		if (this.#retirement) {
 			await this.#retirement;
@@ -226,6 +233,7 @@ export class PythonKernelTransport {
 	}
 
 	retire(): Promise<void> {
+		this.#settleRetireOffer(false);
 		if (this.#exited || this.#isGone) return Promise.resolve();
 		if (this.#retirement) return this.#retirement;
 		this.#active = false;
@@ -235,6 +243,22 @@ export class PythonKernelTransport {
 		});
 		this.#retirement = retirement;
 		return retirement;
+	}
+
+	offerRetire(): Promise<boolean> {
+		if (this.#exited || this.#isGone || !this.#active || this.#retirement !== null || this.#retireOffer !== null) {
+			return Promise.resolve(false);
+		}
+		const pending = Promise.withResolvers<boolean>();
+		const timer = setTimeout(() => this.#settleRetireOffer(false), retireOfferTimeoutMs);
+		timer.unref?.();
+		this.#retireOffer = { settle: pending.resolve, timer, accepted: false };
+		try {
+			this.#write({ type: "retire-offer" });
+		} catch {
+			this.#settleRetireOffer(false);
+		}
+		return pending.promise;
 	}
 
 	async #initialize(): Promise<void> {
@@ -331,11 +355,38 @@ export class PythonKernelTransport {
 			if (stage !== undefined) this.#options.onStartupProgress?.(stage);
 			return;
 		}
+		if (message.type === "retire-declined") {
+			this.#settleRetireOffer(false);
+			return;
+		}
+		if (message.type === "closed" && this.#retireOffer !== null) {
+			this.#retireOffer.accepted = true;
+			clearTimeout(this.#retireOffer.timer);
+			this.#active = false;
+			void this.#finishAcceptedRetire();
+			return;
+		}
 		if (message.type === "text") this.#startup?.activity();
 		if (message.type === "ready") this.#settleStartup();
 		else if (message.type === "init-failed") this.#settleStartup(new Error(message.error.message));
 		else if (message.type === "result") this.#options.onResult(this, message);
 		this.#options.onMessage?.(message);
+	}
+
+	async #finishAcceptedRetire(): Promise<void> {
+		const exited = await waitForExit(this.#child, hardKillWaitMs);
+		if (exited) sweepProcessGroup(this.#child, this.#options.killProcessGroup);
+		else await hardKill(this.#child, hardKillWaitMs, this.#options.killProcessGroup);
+		this.#detachListeners();
+		this.#settleRetireOffer(true);
+	}
+
+	#settleRetireOffer(retired: boolean): void {
+		const offer = this.#retireOffer;
+		if (offer === null) return;
+		this.#retireOffer = null;
+		clearTimeout(offer.timer);
+		offer.settle(retired);
 	}
 
 	#onExit(code: number | null, signal: string | null): void {
@@ -347,6 +398,7 @@ export class PythonKernelTransport {
 		const error = new Error(this.#stderrTail.trim() || `Python kernel exited (${code ?? signal ?? "unknown"})`);
 		this.#detachListeners();
 		if (!active) return;
+		this.#settleRetireOffer(false);
 		if (!this.#settleStartup(error)) this.#options.onExit(this, error, { code, signal });
 	}
 
@@ -354,6 +406,7 @@ export class PythonKernelTransport {
 		if (this.#exited || !this.#active) return;
 		this.#clearPipeErrorTimer();
 		this.#active = false;
+		this.#settleRetireOffer(false);
 		if (!this.#settleStartup(error)) this.#options.onError(this, error);
 	}
 

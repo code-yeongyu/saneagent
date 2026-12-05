@@ -39,6 +39,7 @@ export class PythonKernel {
 	#active: PendingRun | null = null;
 	#starting: Promise<void> | null = null;
 	#retirement: Promise<void> | null = null;
+	#retireOffer: Promise<boolean> | null = null;
 	#closePromise: Promise<void> | null = null;
 	#failure: Error | null = null;
 	readonly #preludes = new KernelPreludeTracker();
@@ -213,6 +214,41 @@ export class PythonKernel {
 
 	deliverToolReply(): void {}
 
+	async retireIfIdle(): Promise<boolean> {
+		if (
+			this.#closed ||
+			this.#dead ||
+			this.#failure !== null ||
+			this.#active !== null ||
+			this.#queue.length > 0 ||
+			this.#starting !== null ||
+			this.#retirement !== null ||
+			this.#retireOffer !== null ||
+			this.#tools.listNames().length > 0 ||
+			this.#transport === null
+		) {
+			return false;
+		}
+		const transport = this.#transport;
+		const offer = transport.offerRetire();
+		this.#retireOffer = offer;
+		try {
+			const retired = await offer;
+			if (!retired) return false;
+			this.#closed = true;
+			this.#closePromise = Promise.resolve();
+			this.#generation += 1;
+			this.#releaseSession();
+			this.#tools.retire("tools_unavailable", "Python kernel retired while idle");
+			if (this.#transport === transport) this.#transport = null;
+			this.#permission.dispose();
+			return true;
+		} finally {
+			if (this.#retireOffer === offer) this.#retireOffer = null;
+			if (!this.#closed) this.#startNext();
+		}
+	}
+
 	async close(): Promise<void> {
 		if (this.#closePromise) return await this.#closePromise;
 		this.#permission.revoke();
@@ -250,6 +286,7 @@ export class PythonKernel {
 			this.#active ||
 			this.#starting ||
 			this.#retirement ||
+			this.#retireOffer ||
 			this.#queue.length === 0
 		)
 			return;
