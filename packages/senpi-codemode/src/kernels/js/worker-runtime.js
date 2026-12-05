@@ -16,6 +16,7 @@ import { inKernelToolInvoke } from "./kernel-tools-context.js";
 import { kernelToolError } from "./kernel-tools-errors.js";
 import { createKernelToolRegistry, createToolNamespace } from "./kernel-tools-registry.js";
 import { settleParallel } from "./parallel-settle.js";
+import { createCellPromiseTracker, isPromiseLike, markPromiseNoticed, markValuePromisesNoticed, promisePlaceholder } from "./promise-tracker.js";
 
 const PREPARED_CELL_PREFIX = "/*senpi:prepared-cell*/";
 // One stable source URL for the loader/contribution prelude: a per-cell URL makes
@@ -42,6 +43,7 @@ export class JsWorkerRuntime {
 	#onShellWaitChange;
 	#tools;
 	#killGuard;
+	#promiseTracker = null;
 
 	constructor(options) {
 		this.#killGuard = options.killGuard;
@@ -70,6 +72,8 @@ export class JsWorkerRuntime {
 	async run(code, cellId, hooks) {
 		this.#shellWaits.clear();
 		this.#hooks = hooks;
+		const promiseTracker = createCellPromiseTracker();
+		this.#promiseTracker = promiseTracker;
 		try {
 			let prelude = "";
 			let cellCode = code;
@@ -82,7 +86,8 @@ export class JsWorkerRuntime {
 			}
 			if (prelude) indirectEval(prelude, PRELUDE_SOURCE_URL);
 			const shadowed = [];
-			const source = bindKernelBun(wrapUserCode(cellCode, shadowed));
+			const wrapped = wrapUserCode(cellCode, shadowed);
+			const source = bindKernelBun(wrapped.source);
 			if (shadowed.length > 0) this.#emitText("stderr", shadowNote(shadowed));
 			let pending;
 			try {
@@ -94,10 +99,16 @@ export class JsWorkerRuntime {
 			}
 			const value = await awaitMaybePromise(pending);
 			await this.#drainPendingDisplays();
-			return value;
+			markValuePromisesNoticed(value);
+			const unawaitedNotice = promiseTracker.finishCellNotice();
+			if (unawaitedNotice !== undefined) this.#emitText("stderr", unawaitedNotice);
+			return { value, autoDisplay: wrapped.autoDisplay };
 		} finally {
 			// A released run finishing late must not clear the state of the cell running now.
-			if (this.#hooks === hooks) await this.release();
+			if (this.#hooks === hooks) {
+				this.#promiseTracker = null;
+				await this.release();
+			}
 		}
 	}
 
@@ -169,41 +180,49 @@ export class JsWorkerRuntime {
 	}
 
 	#installGlobals() {
-		globalThis.print = (...values) => this.#emitText("stdout", `${values.map(formatValue).join(" ")}\n`);
+		const logStream = (stream, values) => {
+			this.#emitText(stream, `${values.map(formatValue).join(" ")}\n`);
+			const notice = this.#promiseTracker?.formatLoggedNotice(values);
+			if (notice !== undefined) this.#emitText("stderr", notice);
+		};
+		globalThis.print = (...values) => logStream("stdout", values);
 		globalThis.display = value => this.#display(value);
 		globalThis.log = message => this.#hooks?.emit({ type: "log", message: String(message) });
 		globalThis.phase = title => this.#hooks?.emit({ type: "phase", title: String(title) });
 		globalThis.env = (key, value) => this.#envHelper(key, value);
-		globalThis.read = async (path, options, ...rest) => await this.#files.read(path, helperOptions("read", options, rest));
-		globalThis.write = async (path, content) => await this.#files.write(path, content);
-		globalThis.output = async (...args) => await this.#output(args);
-		globalThis.tool_schema = async name => await this.#toolSchema(name);
-		globalThis.agent = async (prompt, options, ...rest) => await this.#agent(prompt, options, rest);
+		globalThis.read = (path, options, ...rest) =>
+			this.#trackAsyncHelper("read", () => this.#files.read(path, helperOptions("read", options, rest)));
+		globalThis.write = (path, content) => this.#trackAsyncHelper("write", () => this.#files.write(path, content));
+		globalThis.output = (...args) => this.#trackAsyncHelper("output", () => this.#output(args));
+		globalThis.tool_schema = name => this.#trackAsyncHelper("tool_schema", () => this.#toolSchema(name));
+		globalThis.agent = (prompt, options, ...rest) => this.#trackAsyncHelper("agent", () => this.#agent(prompt, options, rest));
 		globalThis.workpool = (agent, name, options) => createWorkpool((toolName, args) => this.#callTool(toolName, args), agent, name, options);
-		globalThis.parallel = async thunks => await this.#parallel(thunks);
-		globalThis.pipeline = async (items, ...stages) => await this.#pipeline(items, stages);
+		globalThis.parallel = thunks => this.#trackAsyncHelper("parallel", () => this.#parallel(thunks));
+		globalThis.pipeline = (items, ...stages) => this.#trackAsyncHelper("pipeline", () => this.#pipeline(items, stages));
 		const handles = createHandleHelpers(async (toolName, args) => await this.#callTool(toolName, args));
-		globalThis.completion = async (prompt, opts) => {
-			const value = await this.#callTool("completion", { prompt, opts });
-			// The host answers a {handle: true} request with a saved reference; the cell gets the control view.
-			return isPlainObject(opts) && opts.handle === true ? handles.handle(value) : value;
-		};
-		globalThis.wait = async (list, options) => await handles.wait(list, options);
+		globalThis.completion = (prompt, opts) =>
+			this.#trackAsyncHelper("completion", async () => {
+				const value = await this.#callTool("completion", { prompt, opts });
+				// The host answers a {handle: true} request with a saved reference; the cell gets the control view.
+				return isPlainObject(opts) && opts.handle === true ? handles.handle(value) : value;
+			});
+		globalThis.wait = (list, options) => this.#trackAsyncHelper("wait", () => handles.wait(list, options));
 		// The `%bun add` / `%npm add` installer as a call: same environment, receipt, cancellation and codes (senpi row 38).
 		globalThis.packages = Object.freeze({
-			install: async (manager, requirements, options = {}) => {
-				if (!isPlainObject(options)) throw new TypeError("packages.install(): options must be an object, e.g. { timeout: 120 }");
-				return await this.#callTool("__packages_install__", {
-					manager,
-					requirements,
-					...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
-				});
-			},
+			install: (manager, requirements, options = {}) =>
+				this.#trackAsyncHelper("packages.install", () => {
+					if (!isPlainObject(options)) throw new TypeError("packages.install(): options must be an object, e.g. { timeout: 120 }");
+					return this.#callTool("__packages_install__", {
+						manager,
+						requirements,
+						...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+					});
+				}),
 		});
 		globalThis.handle = value => handles.handle(value);
 		globalThis.tool = createToolNamespace(
 			(fn, metadata) => this.#tools.define(fn, metadata),
-			async (name, args) => await this.#callTool(name, args),
+			(name, args) => this.#trackAsyncHelper(`tool.${name}`, () => this.#callTool(name, args)),
 			{ defined: () => this.#tools.defined(), undefine: (name) => this.#tools.undefine(name) },
 		);
 		globalThis.tools = globalThis.tool;
@@ -226,8 +245,8 @@ export class JsWorkerRuntime {
 		};
 		process.stdout.write = routeWrite(process.stdout, originalStdoutWrite, "stdout");
 		process.stderr.write = routeWrite(process.stderr, originalStderrWrite, "stderr");
-		console.log = (...values) => this.#emitText("stdout", `${values.map(formatValue).join(" ")}\n`);
-		console.error = (...values) => this.#emitText("stderr", `${values.map(formatValue).join(" ")}\n`);
+		console.log = (...values) => logStream("stdout", values);
+		console.error = (...values) => logStream("stderr", values);
 		const restoreShellCapture = installShellCapture({
 			isActive: () => this.#hooks !== null,
 			emitText: (stream, data) => this.#emitText(stream, data),
@@ -256,7 +275,23 @@ export class JsWorkerRuntime {
 		this.#hooks?.emit({ type: "status", event });
 	}
 
+	#trackAsyncHelper(helperName, run) {
+		if (this.#promiseTracker !== null) return this.#promiseTracker.track(helperName, run);
+		try {
+			return Promise.resolve(run());
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+
 	#display(value) {
+		if (isPromiseLike(value)) {
+			const notice = this.#promiseTracker
+				? this.#promiseTracker.formatDisplayNotice(value)
+				: "[eval] display() received an un-awaited Promise; use `display(await ...)` instead.\n";
+			this.#emitText("stderr", notice);
+			return;
+		}
 		if (value && typeof value === "object") {
 			if (value.type === "markdown" && typeof value.text === "string") {
 				this.#hooks?.emit({ type: "display", mimeType: "text/markdown", dataBase64: encodeBase64(value.text) });
@@ -265,7 +300,18 @@ export class JsWorkerRuntime {
 			const ops = resolveDisplayOps(value);
 			if (ops !== undefined) return this.#applyDisplayOps(ops);
 			try {
-				this.#hooks?.emit({ type: "display", mimeType: "application/json", dataBase64: encodeBase64(JSON.stringify(value)) });
+				let sawPromise = false;
+				const serialized = JSON.stringify(value, (_key, entry) => {
+					if (!isPromiseLike(entry)) return entry;
+					sawPromise = true;
+					markPromiseNoticed(entry);
+					return promisePlaceholder(entry);
+				});
+				this.#hooks?.emit({ type: "display", mimeType: "application/json", dataBase64: encodeBase64(serialized) });
+				if (sawPromise) {
+					const notice = this.#promiseTracker?.formatLoggedNotice([value]);
+					if (notice !== undefined) this.#emitText("stderr", notice);
+				}
 			} catch (error) {
 				if (!(error instanceof TypeError)) throw error;
 				this.#emitText("stdout", `${inspect(value, { colors: false, depth: 5 })}\n`);
