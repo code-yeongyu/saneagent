@@ -7,7 +7,6 @@ import {
 	killGuardProtectedPids,
 	readProcessFootprint,
 } from "@code-yeongyu/senpi";
-import { type BridgeServerHandle, startBridgeServer } from "../bridge/http-server.ts";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import type { CompletionRequest, CompletionResult } from "../completion/handler.ts";
 import { resolveJsCells, resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
@@ -33,6 +32,7 @@ import {
 } from "./kernel-registration.ts";
 import type { RegisteredKernelSource } from "./kernel-registry.ts";
 import { ReplaceableKernel } from "./kernel-replacement.ts";
+import { LazyBridge } from "./lazy-bridge.ts";
 import { assertSessionCwdAvailable, assertSessionCwdAvailableSync } from "./session-cwd.ts";
 import type {
 	BridgeEndpoint,
@@ -50,9 +50,7 @@ export type {
 export async function createCodemodeSessionManager(
 	options: CreateCodemodeSessionManagerOptions,
 ): Promise<CodemodeSessionManager> {
-	const manager = new DefaultCodemodeSessionManager(options);
-	await manager.start();
-	return manager;
+	return new DefaultCodemodeSessionManager(options);
 }
 
 export class CodemodeSessionDisposedError extends Error {
@@ -73,7 +71,7 @@ class CodemodeContextUnavailableError extends Error {
 
 class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	readonly #options: CreateCodemodeSessionManagerOptions;
-	#bridge: BridgeServerHandle | undefined;
+	readonly #bridge: LazyBridge;
 	#kernels = new Map<EvalLanguage, EvalKernel>();
 	readonly #registrations: SessionKernelRegistrations;
 	#kernelCreations = new Map<EvalLanguage, Promise<EvalKernel>>();
@@ -89,9 +87,6 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	constructor(options: CreateCodemodeSessionManagerOptions) {
 		this.#options = options;
 		this.#registrations = new SessionKernelRegistrations(options.ownerSessionId ?? options.sessionId);
-	}
-
-	async start(): Promise<void> {
 		const manager = this;
 		const dispatch: BridgeDispatchContext = {
 			get context() {
@@ -100,17 +95,20 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			contextFor: (signal) => this.#contextFor(signal),
 			requireContext: () => this.#requireContext(),
 		};
-		this.#bridge = await startBridgeServer({
-			onCall: async (request) => await this.#call(request),
-			onEmit: async () => undefined,
-			onCompletion: async (request) => await dispatchBridgeCompletion(this.#options, request, dispatch),
-			...(this.#options.killGuard === true
-				? {
-						onKillGuardCheck: (request: unknown) =>
-							decideKillGuardRequest(request, { agentPid: process.pid, agentPpid: process.ppid }),
-					}
-				: {}),
-		});
+		this.#bridge = new LazyBridge(
+			() => ({
+				onCall: async (request) => await this.#call(request),
+				onEmit: async () => undefined,
+				onCompletion: async (request) => await dispatchBridgeCompletion(this.#options, request, dispatch),
+				...(this.#options.killGuard === true
+					? {
+							onKillGuardCheck: (request: unknown) =>
+								decideKillGuardRequest(request, { agentPid: process.pid, agentPpid: process.ppid }),
+						}
+					: {}),
+			}),
+			options.startBridge,
+		);
 	}
 
 	async #call(request: BridgeToolCallRequest): Promise<unknown> {
@@ -174,10 +172,13 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		return await this.#options.complete(request, ctx);
 	}
 
-	bridgeEndpoint(): BridgeEndpoint {
-		const bridge = this.#bridge;
-		if (!bridge) throw new Error("codemode bridge server is not running");
-		return { port: bridge.port, token: bridge.token };
+	bridgeEndpoint(): BridgeEndpoint | undefined {
+		return this.#bridge.current();
+	}
+
+	async ensureBridgeEndpoint(): Promise<BridgeEndpoint> {
+		const handle = await this.#bridge.ensure();
+		return { port: handle.port, token: handle.token };
 	}
 
 	setContext(ctx: ExtensionContext): void {
@@ -194,20 +195,16 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	async #disposeGeneration(): Promise<void> {
 		await Promise.allSettled(this.#kernelCreations.values());
 		const kernels = [...this.#kernels.values()];
-		const bridge = this.#bridge;
 		this.#kernels.clear();
 		this.#registrations.clear();
 		this.#onMessageRefs.clear();
-		this.#bridge = undefined;
 		this.#context = undefined;
 		const failures: unknown[] = [];
 		for (const outcome of await Promise.allSettled(kernels.map((kernel) => kernel.close()))) {
 			if (outcome.status === "rejected") failures.push(outcome.reason);
 		}
-		if (bridge) {
-			const [outcome] = await Promise.allSettled([bridge.close()]);
-			if (outcome?.status === "rejected") failures.push(outcome.reason);
-		}
+		const [bridgeOutcome] = await Promise.allSettled([this.#bridge.close()]);
+		if (bridgeOutcome?.status === "rejected") failures.push(bridgeOutcome.reason);
 		if (failures.length > 0) {
 			throw new AggregateError(failures, "Failed to dispose codemode session manager");
 		}
@@ -280,8 +277,6 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 		onMessage: (message: KernelToHostMessage) => void,
 		lifecycle: KernelLifecycle = {},
 	): Promise<StartedKernel> {
-		const bridge = this.#bridge;
-		if (!bridge) throw new Error("codemode bridge server is not running");
 		const configuredPoolWidth = this.#options.settings.parallelPoolWidth;
 		const parallelPoolWidth = Number.isFinite(configuredPoolWidth) ? Math.max(1, Math.trunc(configuredPoolWidth)) : 1;
 		// localRoots must be computed BEFORE the js branch: the JS kernel resolves local://
@@ -327,8 +322,9 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			});
 			return { kernel, memory: javaScriptKernelMemory(kernel) };
 		}
-		const detected = this.#options.availability[language].detected;
-		if (!detected.ok) throw new Error(`No ${language} interpreter is available`);
+		const detected = await this.#resolveSubprocessInterpreter(language);
+		if (!detected.ok) throw new Error(detected.reason ?? `No ${language} interpreter is available`);
+		const bridge = await this.#bridge.ensure();
 		const connection = {
 			port: bridge.port,
 			token: bridge.token,
@@ -359,6 +355,15 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 			shared,
 			peerKernelToolsDescribe: (names) => this.#javaScriptKernelToolsDescribe(names),
 		});
+	}
+
+	async #resolveSubprocessInterpreter(language: Exclude<EvalLanguage, "js">) {
+		const available = this.#options.availability[language].detected;
+		if (!available.ok) return available;
+		const detector = this.#options.detector;
+		if (detector === undefined || available.version !== "") return available;
+		const configured = language === "py" ? this.#options.settings.languages.pyInterpreter : undefined;
+		return configured !== undefined ? await detector.detectExplicit(configured) : await detector.detect(language);
 	}
 
 	/** Only an already running JavaScript kernel can define a colliding name; none is started for this. */

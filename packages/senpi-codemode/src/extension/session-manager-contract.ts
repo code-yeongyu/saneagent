@@ -1,10 +1,11 @@
 import type { ExtensionContext } from "@code-yeongyu/senpi";
+import type { startBridgeServer } from "../bridge/http-server.ts";
 import type { EvalSchemaToolInfo } from "../bridges/schema-bridge.ts";
 import type { CompletionRequest, CompletionResult } from "../completion/handler.ts";
 import type { CodemodeSettings } from "../config/settings.ts";
 import type { PackagesInstallEnvironments } from "../environments/packages-install.ts";
 import type { HandleRegistry } from "../handles/handle-registry.ts";
-import type { InterpreterAvailability } from "../interpreters/detect.ts";
+import type { InterpreterAvailability, InterpreterDetector } from "../interpreters/detect.ts";
 import type { InheritedEnvironment, SessionEnvironment } from "../kernels/session-env.ts";
 import type { EvalKernelManager, ExecuteTool } from "../tool/types.ts";
 
@@ -12,7 +13,8 @@ export interface CodemodeSessionManager extends EvalKernelManager {
 	dispose(): Promise<void>;
 	complete(request: CompletionRequest, ctx: ExtensionContext): Promise<CompletionResult>;
 	setContext?(ctx: ExtensionContext): void;
-	bridgeEndpoint?(): BridgeEndpoint;
+	bridgeEndpoint?(): BridgeEndpoint | undefined;
+	ensureBridgeEndpoint?(): Promise<BridgeEndpoint>;
 }
 
 export interface BridgeEndpoint {
@@ -32,6 +34,8 @@ export interface CreateCodemodeSessionManagerOptions {
 	readonly cwd: string;
 	readonly settings: CodemodeSettings;
 	readonly availability: InterpreterAvailability;
+	readonly detector?: InterpreterDetector;
+	readonly startBridge?: typeof startBridgeServer;
 	/** Session-scoped roots exposed to kernel helpers such as local://. */
 	readonly localRoots?: Readonly<Record<string, string>>;
 	/** Session-adjacent directory used for persisted eval artifacts. */

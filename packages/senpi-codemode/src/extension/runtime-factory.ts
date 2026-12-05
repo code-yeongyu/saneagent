@@ -25,8 +25,9 @@ import { PythonEnvironments } from "../environments/python-environments.ts";
 import type { HandleRegistry } from "../handles/handle-registry.ts";
 import {
 	createInterpreterDetector,
-	getInterpreterAvailability,
 	type InterpreterAvailability,
+	type InterpreterDetector,
+	peekInterpreterAvailability,
 } from "../interpreters/detect.ts";
 import { processRuntimeInfo } from "../kernels/js/process-worker.ts";
 import { sessionEnvironmentFrom } from "../kernels/session-env.ts";
@@ -52,6 +53,7 @@ export interface CodemodeRuntimeAPI {
 }
 
 export interface RuntimeFactoryOptions {
+	readonly detector?: InterpreterDetector;
 	readonly createSessionManager?: (
 		options: CreateCodemodeSessionManagerOptions,
 	) => CodemodeSessionManager | Promise<CodemodeSessionManager>;
@@ -92,7 +94,8 @@ export async function createRuntime(
 		...trusted.settings,
 		languages: resolveEnabledLanguages(trusted.settings),
 	};
-	const availability = await getInterpreterAvailability(settings, createInterpreterDetector());
+	const detector = options.detector ?? createInterpreterDetector();
+	const availability = peekInterpreterAvailability(settings, detector);
 	const pyReason = availability.py.detected.ok ? undefined : availability.py.detected.reason;
 	reportSettingsProblems(ctx, [
 		...loaded.warnings,
@@ -147,6 +150,7 @@ export async function createRuntime(
 		killGuard,
 		settings,
 		availability,
+		detector,
 		artifactsDir: artifacts.dir,
 		executeTool,
 		listTools: () => pi.getAllTools(),
