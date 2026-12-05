@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PREVIEW_LIMIT = 25;
 
-export const TRACKED_HARNESS_ALLOWLIST = new Set([".omo/init-deep.json"]);
+const TRACKED_HARNESS_ALLOWLIST = new Set([".omo/init-deep.json"]);
 
-export const HARNESS_ROOT_PATTERNS = [
+const HARNESS_ROOT_PATTERNS = [
 	{ label: ".omo/ (except the init-deep snapshot)", pattern: /^\.omo\// },
 	{ label: "packages/*/.omo/", pattern: /^packages\/[^/]+\/\.omo\// },
 	{ label: "local-ignore/", pattern: /^local-ignore\// },
@@ -21,7 +21,7 @@ export const HARNESS_ROOT_PATTERNS = [
 	{ label: "qa-evidence/ (any depth)", pattern: /(^|\/)qa-evidence\// },
 ];
 
-export function findTrackedHarnessPaths(paths) {
+function findTrackedHarnessPaths(paths) {
 	return paths
 		.filter((path) => !TRACKED_HARNESS_ALLOWLIST.has(path))
 		.filter((path) => HARNESS_ROOT_PATTERNS.some((root) => root.pattern.test(path)))

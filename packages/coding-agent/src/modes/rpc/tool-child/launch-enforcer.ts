@@ -8,7 +8,7 @@ import { proofIsOrdered } from "./barrier-clock.ts";
 import type { DescendantEntry, DescendantsLedger, LaunchLog } from "./descendants.ts";
 import type { ToolChildMessageOf } from "./protocol.ts";
 
-export const LAUNCH_PROOF_MS = 5_000;
+const LAUNCH_PROOF_MS = 5_000;
 
 export interface BarrierViolation {
 	readonly launchId: string;
