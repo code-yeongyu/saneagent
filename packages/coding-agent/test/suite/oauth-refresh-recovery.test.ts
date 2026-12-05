@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -106,12 +107,12 @@ describe("OAuth same-model recovery (#2893)", () => {
 		vi.stubEnv("HOME", home);
 		vi.stubEnv("SENPI_CODING_AGENT_DIR", join(home, "agent"));
 	});
-	afterEach(() => {
+	afterEach(async () => {
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 		vi.useRealTimers();
 		while (harnesses.length) harnesses.pop()?.cleanup();
-		rmSync(home, { recursive: true, force: true });
+		await rm(home, { recursive: true, force: true });
 	});
 
 	it("marks opaque terminal refresh failures structurally before prose classification", async () => {
@@ -206,7 +207,7 @@ describe("OAuth same-model recovery (#2893)", () => {
 				harness.sessionManager.appendMessage({ role: "user", content: `history ${i} `.repeat(100), timestamp: i });
 				harness.sessionManager.appendMessage(fauxAssistantMessage(`answer ${i} `.repeat(100)));
 			}
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				fauxAssistantMessage("completed summary"),
 				fauxAssistantMessage("completed prefix summary"),
@@ -214,7 +215,7 @@ describe("OAuth same-model recovery (#2893)", () => {
 			await withRetryClock(harness, "summarization_retry_scheduled", () => harness.session.compact());
 			expect(refreshes()).toBe(2);
 			expect(harness.eventsOfType("summarization_retry_scheduled")).toHaveLength(1);
-			expect(harness.sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(true);
+			expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "compaction")).toBe(true);
 			expect(harness.session.model?.id).toBe("faux-1");
 			expect(harness.eventsOfType("model_changed")).toEqual([]);
 		},

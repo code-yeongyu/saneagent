@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { runHostSessionRequest } from "../../src/modes/rpc/host-session-runner.ts";
 import { canonicalSessionPath } from "../../src/modes/rpc/session-path-key.ts";
+import { outsideThisMachine } from "../../src/modes/rpc/session-path-on-this-machine.ts";
 import { JsonlPeer } from "../helpers/rpc-generation-support.ts";
 import { cleanupHostSessionRigs, rig } from "./host-session-support.ts";
 
@@ -120,7 +121,8 @@ describe("host session references across a park", () => {
 				exitCode: 3,
 				payload: { reason: "ambiguous_session" },
 			});
-			const sorted = (paths: readonly string[]) => paths.map(canonicalSessionPath).sort();
+			const sorted = (paths: readonly string[]) =>
+				paths.map((path) => canonicalSessionPath(path, outsideThisMachine)).sort();
 			expect(sorted(byId.payload.candidates as string[])).toEqual(sorted([first.path, second.path]));
 		} finally {
 			peer.destroy();

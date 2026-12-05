@@ -3,8 +3,9 @@ import type { SecurityNoticeSnapshot, SecurityNoticeState } from "../../core/sec
 import type { CanonicalControl } from "./compact-canonical-pairing.ts";
 import { COMPACT_EVENTS_CAPABILITY } from "./custom-capability.ts";
 import { ConnectionDelegations, type LaunchProofSource } from "./delegated-connection.ts";
+import type { DelegationDescriptor } from "./delegation-record.ts";
 import { serializeJsonLine } from "./jsonl.ts";
-import type { MediaPersister } from "./media-placeholders.ts";
+import type { AsyncMediaPersister } from "./media-placeholders.ts";
 import type { SessionAcceptanceLane } from "./session-acceptance-lane.ts";
 import type { SessionEventWriterConnection } from "./session-event-connection.ts";
 import type { RpcRecord } from "./session-event-writer-compaction.ts";
@@ -17,6 +18,14 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 	/** Which connections act for someone else, and what they were granted (senpi#5632). */
 	readonly delegations = new ConnectionDelegations();
 
+	protected delegationDescriptorOf(id: string): DelegationDescriptor | undefined {
+		return this.delegations.descriptorOf(id);
+	}
+
+	protected isRemoteConnection(connection: string): boolean {
+		return this.delegations.isDelegated(connection) || this.originOf?.(connection) !== undefined;
+	}
+
 	protected isTargetedRecord(record: RpcRecord): boolean {
 		return (
 			record.type === "response" ||
@@ -25,6 +34,7 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 			record.type === "host_request" ||
 			record.type === "relocation_due" ||
 			(record.type === "extension_ui_request" &&
+				record.audience !== "session" &&
 				["select", "confirm", "input", "editor"].includes(String(record.method)))
 		);
 	}
@@ -64,7 +74,7 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 	}
 
 	unregisterConnection(id: string): void {
-		this.delegations.drop(id);
+		this.delegations.close(id);
 		this.secretPresentations.detach(id);
 		const sender = this.presenterConnections.get(id);
 		if (sender) this.presenterAuthority?.detach(sender);
@@ -131,8 +141,13 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 		preferred: string | undefined,
 		capabilities: readonly string[],
 		cancel: () => void,
+		title?: string,
 	): { readonly accepted: boolean; readonly connection?: string } {
-		return this.securityPresentations.routeWorkerGrant(sessionId, requestId, preferred, capabilities, cancel);
+		return this.securityPresentations.routeWorkerGrant(sessionId, requestId, preferred, capabilities, cancel, title);
+	}
+	/** An in-process grant select is presented on the connection in context; the others see its notice. */
+	noticeGrantDialog(sessionId: string, id: string, title: string): void {
+		this.securityPresentations.noticeGrant(sessionId, id, title, this.currentConnection());
 	}
 	acceptWorkerGrantResponse(sessionId: string, id: string, connection: string | undefined): boolean | undefined {
 		return this.securityPresentations.acceptWorkerResponse(sessionId, id, connection);
@@ -159,7 +174,7 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 	 * instead of broadcast; an interactive session keeps the broadcast every client (the
 	 * desktop mirror, the supervisor's idle observer) relies on.
 	 */
-	setSessionMedia(sessionId: string, persister: MediaPersister | undefined): void {
+	setSessionMedia(sessionId: string, persister: AsyncMediaPersister | undefined): void {
 		if (persister === undefined) this.mediaPersisters.delete(sessionId);
 		else this.mediaPersisters.set(sessionId, persister);
 	}
@@ -202,6 +217,18 @@ export abstract class SessionEventWriterConnections extends SessionEventWriterLa
 	async flushConnection(id: string): Promise<void> {
 		const target = this.fanout.get(id);
 		if (target) await settleActors([target.actor]);
+	}
+
+	/**
+	 * omo-relay-daemon#307: a socket whose incarnations ran out is ended once its `detach_connection` answer is flushed
+	 * (engine_closed). `sinkOf` is the sink the socket host registered under that connection id; its `close` half-closes,
+	 * so the answer still buffered in the transport reaches a peer that reads late, instead of a destroy discarding it.
+	 */
+	endExhaustedConnections(sinkOf: (id: string) => { close?(): void } | undefined): void {
+		this.delegations.endConnection = (id) => {
+			const sink = sinkOf(id);
+			if (sink) void this.flushConnection(id).finally(() => sink.close?.());
+		};
 	}
 
 	/** Execute a connection's command with its response destination in context. */

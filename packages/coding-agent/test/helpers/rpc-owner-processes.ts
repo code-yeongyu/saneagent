@@ -1,11 +1,12 @@
 /** Exit observation and exact-PID cleanup for the real owner-lifetime scenarios. */
 import { type ChildProcess, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import type { Socket } from "node:net";
+import { Socket } from "node:net";
 import { expect } from "vitest";
 import { STOP_WAIT_BUDGET_MS } from "../../src/modes/rpc/host-ensure-stop.ts";
+import { type FixtureWait, waitForFixtureMessage } from "./fixture-ready.ts";
 import { processExitEvent } from "./process-exit-event.ts";
-import { processAlive } from "./spawned-host-reaper.ts";
+import { processAlive, waitForPidGone } from "./spawned-host-reaper.ts";
 
 export const EXIT_BOUND_MS = 10_000;
 
@@ -48,6 +49,27 @@ export class RpcOwnerProcesses {
 		});
 	}
 
+	/**
+	 * Waits for an `rpc-owner-caller.ts` fixture's ready or failure report, tracking each supervisor it reports first.
+	 * A Bun caller cannot transfer the supervisor's exit pipe, so only a Node caller must send one.
+	 */
+	callerReport(child: ChildProcess, wait: FixtureWait, requirePipe = true): Promise<Record<string, unknown>> {
+		return waitForFixtureMessage(
+			child,
+			(message, handle) => {
+				if (typeof message !== "object" || message === null || !("type" in message)) return undefined;
+				if (message.type === "supervisor" && "pid" in message && typeof message.pid === "number") {
+					if (!(handle instanceof Socket) && requirePipe) throw new Error("missing transferred exit pipe");
+					this.supervisor(message.pid, handle instanceof Socket ? handle : undefined);
+					return undefined;
+				}
+				return { ...message };
+			},
+			wait,
+			"caller",
+		);
+	}
+
 	successor(child: ChildProcess, pipe: Socket): void {
 		if (child.pid === undefined) throw new Error("missing successor pid");
 		const pid = child.pid;
@@ -71,12 +93,17 @@ export class RpcOwnerProcesses {
 			this.owners.map((owner) =>
 				owner.exitCode !== null || owner.signalCode !== null
 					? Promise.resolve()
-					: once(owner, "exit", { signal: AbortSignal.timeout(EXIT_BOUND_MS) }),
+					: once(owner, "exit", { signal: AbortSignal.timeout(exitBoundMs) }),
 			),
 		);
 		await Promise.all([...this.supervisors.values()].map((supervisor) => supervisor.wait(exitBoundMs)));
-		for (const [pid, command] of this.pids)
-			expect(processAlive(pid), `pid ${pid} (${command}) still alive after owner exit`).toBe(false);
+		// Wait for each tracked pid's own exit (senpi#6420): a one-shot liveness read right after the supervisors
+		// exit reports a child that is still being torn down on a loaded host as "still alive".
+		const gone = await Promise.all(
+			[...this.pids].map(async ([pid, command]) => [pid, command, await waitForPidGone(pid, exitBoundMs)] as const),
+		);
+		for (const [pid, command, exited] of gone)
+			expect(exited, `pid ${pid} (${command}) still alive after owner exit`).toBe(true);
 	}
 
 	async cleanup(primaryFailure?: { message?: string }): Promise<void> {

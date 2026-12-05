@@ -6,8 +6,6 @@ export const TOOL_RESULT_PLACEHOLDER = "Tool output unavailable (context compact
  * Retry diagnostic for a dangling tool call flagged `incomplete` by the text
  * tool-call middleware (truncated and unrecoverable at stream end). Tells the
  * model the call never ran and should be re-issued with complete arguments.
- * Duplicated verbatim in the sibling pair-repair copy — the two packages
- * intentionally do not share this constant (no new cross-package dependency).
  */
 function incompleteToolCallRetryText(name: string, errorMessage?: string): string {
 	if (errorMessage !== undefined) {

@@ -1,7 +1,10 @@
+import type { TelemetryCallersVerdict } from "../../core/telemetry-consent.ts";
 import type { RpcRemoteOrigin } from "./remote-origin.ts";
+import type { DelegationDescriptor } from "./delegation-record.ts";
 import type { BrowserEngine } from "../../core/browser-engine.ts";
 import type { McpFormInput, McpFormOutcome } from "../../core/mcp-form-types.ts";
 import type { RecoveryCarrier } from "../../core/session-recovery-identity.ts";
+import type { ThreadSettledBy } from "../../core/session-settled.ts";
 import type { TranscriptTransition } from "../../core/session-transcript-journal.ts";
 import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 import type { MirroredLimits } from "../../core/subscription-limits/limit-store.ts";
@@ -9,8 +12,10 @@ import type { CliRuntimeConfiguration } from "../../main.ts";
 import type { CanonicalRecord } from "./compact-lane-transitions.ts";
 import type { ExtensionOwnerIdentity, ExtensionOwnerWire } from "./extension-owner.ts";
 import type { RpcSessionState } from "./rpc-types.ts";
+import type { SealedAnswer, SealedAnswerReply, SecretInputOutcome } from "./secret-input-requests.ts";
 import type { SessionBootstrap } from "./session-acceptance-lane.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
+import type { SessionPersona } from "../../core/session-persona.ts";
 import { RpcSessionRegistryError } from "./session-registry-types.ts";
 
 export const SESSION_WORKER_LIMITS = {
@@ -52,13 +57,21 @@ export function withinFrameLimit(transitions: readonly TranscriptTransition[]): 
 	);
 }
 
-/** Wire values the host writes into a worker's wait signal; `conflict` is the generic denial. */
-export const WORKER_CREDIT_CODES = { granted: 1, conflict: 2, limit: 3 } as const;
+/**
+ * Wire values the host writes into a worker's wait signal; `conflict` is the generic denial. `stale`
+ * (omo-relay-daemon#307) answers a `capabilities` declaration captured under an incarnation that is no longer the
+ * connection's current one: the worker refuses that one command and lives on.
+ */
+export const WORKER_CREDIT_CODES = { granted: 1, conflict: 2, limit: 3, stale: 4 } as const;
 
 /** Host decision on a worker's session-write path request. */
-export type SessionWriteGrant = keyof typeof WORKER_CREDIT_CODES;
+export type SessionWriteGrant = Exclude<WorkerCreditAnswer, "stale">;
+
+/** Every answer the host writes into a worker's wait signal. */
+export type WorkerCreditAnswer = keyof typeof WORKER_CREDIT_CODES;
 
 export interface WorkerSnapshot {
+	readonly hold?: import("./session-row-hold.ts").SessionRowHold;
 	state: RpcSessionState;
 	/** Canonicalized by the owning worker, never by the transport thread. */
 	sessionPath?: string;
@@ -68,6 +81,13 @@ export interface WorkerSnapshot {
 	/** Turn/request activity, excluding durable wake-source holds. */
 	handoffBusy?: boolean;
 	streaming: boolean;
+	/** The session file's archived flag, read in the isolate that owns the file. */
+	archived: boolean;
+	/** The persona the isolate's session runs under, its file's record included (senpi#7979). */
+	persona?: SessionPersona;
+	/** The session file's Done flag and how it was reached, read like `archived`. */
+	settled: boolean;
+	settledBy?: ThreadSettledBy;
 }
 
 import type { AdmissionReplyScope } from "./compact-admission-reply.ts";
@@ -93,6 +113,8 @@ export type HostToSessionWorker =
 			connection?: string;
 			/** Roles the connection explicitly declared on the host (senpi#3811); the isolate adopts them. */
 			roles?: readonly string[];
+			/** The delegation the attaching line captured (omo-relay-daemon#307). */
+			delegation?: DelegationDescriptor;
 			mcpFormsEnforced?: boolean;
 	  }
 	| { type: "mcp_form_bound"; id: string; epoch: string; version?: string }
@@ -109,15 +131,23 @@ export type HostToSessionWorker =
 			origin?: RpcRemoteOrigin;
 			/** The gate the host captured at ingress, before its first await (#4728). */
 			owner?: ExtensionOwnerWire;
+			/** The delegation the command's line captured at its start, and its forwarder's `relayExec` (#307). */
+			delegation?: DelegationDescriptor;
+			exec?: number;
 	  }
 	/** Gates the host already retired atomically; the isolate only wakes their waiters. */
 	| { type: "owners_retired"; owners: readonly ExtensionOwnerIdentity[] }
 	| { type: "prompt_surface"; request: number; surface: PromptSurface }
 	| { type: "browser_engine"; request: number; engine: BrowserEngine }
+	| { type: "telemetry_callers"; request: number; verdict: TelemetryCallersVerdict }
 	| { type: "permission_preset"; request: number; preset: string }
 	| { type: "cancel_ui" }
+	/** senpi#7572: whether one of the run's designated answerers is attached; the flag only, never the key. */
+	| { type: "answerer_presence"; present: boolean }
 	| { type: "cancel_grant"; id: string }
 	| { type: "cancel_secret"; id: string }
+	/** A sealed answer the host authenticated (D11 secret phase 5.5); the isolate runs 7.1 steps 3 and 6 on it. */
+	| { type: "secret_sealed_answer"; request: number; answer: SealedAnswer }
 	/** A change to the host's subscription limit records after `prepare`, mirrored into the isolate (senpi#3695). */
 	| { type: "subscription_limits"; accounts: readonly MirroredLimits[] }
 	| { type: "close" };
@@ -125,7 +155,16 @@ export type HostToSessionWorker =
 export type SessionWorkerToHost =
 	| { type: "secret_select"; id: string; connection?: string; decision: SharedArrayBuffer; signal: SharedArrayBuffer }
 	| { type: "secret_frame"; id: string; record: object; signal: SharedArrayBuffer }
-	| { type: "secret_settled" | "secret_forget"; id: string; signal: SharedArrayBuffer }
+	| {
+			type: "secret_settled";
+			id: string;
+			signal: SharedArrayBuffer;
+			/** The outcome and winning grant, so the host settles the request's sealed holders (5.5). */
+			outcome?: SecretInputOutcome;
+			winnerGrant?: string;
+	  }
+	| { type: "secret_forget"; id: string; signal: SharedArrayBuffer }
+	| { type: "secret_sealed_result"; request: number; reply: SealedAnswerReply }
 	| { type: "secret_handshake"; capabilities: readonly string[]; signal: SharedArrayBuffer }
 	| { type: "mcp_form_bind"; id: string; durableId: string }
 	| { type: "mcp_form_ready"; id: string; epoch: string }
@@ -139,7 +178,8 @@ export type SessionWorkerToHost =
 			operationFence: SharedArrayBuffer;
 			input: Omit<McpFormInput, "operationSignal" | "operationCurrent" | "presentationSignal">;
 	  }
-	| { type: "prepared"; request: number; sessionPath: string }
+	/** `sessionPath` is absent for a memory-only session (`persistence: "none"`, senpi#7567). */
+	| { type: "prepared"; request: number; sessionPath?: string }
 	| { type: "ready"; request: number; snapshot: WorkerSnapshot; bootstrap?: SessionBootstrap }
 	| { type: "result"; request: number; error?: string }
 	| { type: "reserve"; path: string; signal: SharedArrayBuffer }
@@ -193,7 +233,14 @@ export type SessionWorkerToHost =
 			limit?: number | undefined;
 			signal: SharedArrayBuffer;
 	  }
-	| { type: "capabilities"; connection?: string; capabilities: readonly string[]; signal: SharedArrayBuffer }
+	| {
+			type: "capabilities";
+			connection?: string;
+			capabilities: readonly string[];
+			/** The incarnation the declaring command captured, never looked up when sent or received (#307). */
+			incarnation?: number;
+			signal: SharedArrayBuffer;
+	  }
 	| { type: "loaded_surfaces"; previous?: string; digest: string; signal: SharedArrayBuffer }
 	/**
 	 * One piece of a payload message too large for one frame (S12b): at most D stored bytes of its JSON (signals left out)

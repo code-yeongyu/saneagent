@@ -127,10 +127,10 @@ export default function promptUrlWidgetExtension(pi: ExtensionAPI) {
 		);
 	};
 
-	const rebuildFromSession = (ctx: ExtensionContext) => {
+	const rebuildFromSession = async (ctx: ExtensionContext) => {
 		if (!ctx.hasUI) return;
 
-		const entries = ctx.sessionManager.getEntries();
+		const entries = await ctx.sessionManager.getEntries();
 		const lastMatch = [...entries].reverse().find((entry) => {
 			if (entry.type !== "message" || entry.message.role !== "user") return false;
 			const text = getUserText(entry.message.content);
@@ -157,6 +157,6 @@ export default function promptUrlWidgetExtension(pi: ExtensionAPI) {
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
-		rebuildFromSession(ctx);
+		await rebuildFromSession(ctx);
 	});
 }

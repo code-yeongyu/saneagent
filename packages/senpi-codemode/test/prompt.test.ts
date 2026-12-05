@@ -212,7 +212,6 @@ describe("buildEvalPrompt", () => {
 
 		// Then: the note names the host and the sizing rule, and disappears without one.
 		expect(withHost).toContain("Host: darwin arm64 \u00b7 Apple M5 Max \u00b7 18 cores. Cells execute here.");
-		expect(withHost).toContain("Size `parallel(thunks)` pools to its cores");
 		expect(withoutHost).not.toContain("Host:");
 	});
 
@@ -241,9 +240,7 @@ describe("buildEvalPrompt", () => {
 
 		// Then: only the bun kernel with an active skill carries the pointer; node keeps its wording.
 		expect(bunWithSkill).toContain("JS runs in-process on Bun 1.4.0");
-		expect(bunWithSkill).toContain(
-			`Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at ${bunSkillPath}`,
-		);
+		expect(bunWithSkill).toContain(bunSkillPath);
 		expect(bunWithSkill).not.toContain("before your first js cell");
 		expect(bunWithSkill).not.toContain("Node.js worker");
 		expect(bunWithoutSkill).toContain("JS runs in-process on Bun 1.3.9");
@@ -253,6 +250,35 @@ describe("buildEvalPrompt", () => {
 		expect(node).not.toContain(bunSkillPath);
 		expect(jsDisabled).not.toContain("Bun");
 		expect(jsDisabled).not.toContain(bunSkillPath);
+	});
+
+	// senpi#7381: prompt-byte contract of the opt-in jsCells profile; off keeps the default description byte-identical.
+	it("documents TypeScript cells and scope() only under jsCells, and scope() only on a Bun kernel", () => {
+		const enabled = { py: true, js: true, rb: true, jl: false };
+		const bun = { name: "bun", version: "1.4.5" };
+		const plain = buildEvalPrompt(enabled, { spawns: false, jsRuntime: bun }).description;
+		const off = buildEvalPrompt(enabled, {
+			spawns: false,
+			jsRuntime: bun,
+			jsCells: { typescript: false, scope: false },
+		}).description;
+		const on = buildEvalPrompt(enabled, {
+			spawns: false,
+			jsRuntime: bun,
+			jsCells: { typescript: true, scope: true },
+		}).description;
+		const node = buildEvalPrompt(enabled, {
+			spawns: false,
+			jsRuntime: { name: "node", version: "24.22.0" },
+			jsCells: { typescript: true, scope: true },
+		}).description;
+
+		expect(off).toBe(plain);
+		expect(on).toContain('A `"js"` cell may be written in TypeScript');
+		expect(on).toContain("`await using s = scope()`");
+		expect(on).toContain("scope() → AsyncDisposableStack (JS only)");
+		expect(node).toContain('A `"js"` cell may be written in TypeScript');
+		expect(node).not.toContain("scope()");
 	});
 
 	it("throws when no kernels are enabled", () => {

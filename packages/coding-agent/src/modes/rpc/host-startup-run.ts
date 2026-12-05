@@ -17,6 +17,7 @@ import {
 	type StartupClock,
 	type StartupController,
 	type StartupLaunchKind,
+	type StartupMark,
 	type StartupOutcome,
 	startStartupController,
 } from "./host-startup-policy.ts";
@@ -56,6 +57,7 @@ export function beginStartupAttempt(options: {
 	readonly attempt: string;
 	/** A successor generation: its own phase path (presenter before publication) and the instance it replaces. */
 	readonly successorOf?: string | null;
+	readonly onMark?: (mark: StartupMark) => void;
 }): StartupAttempt {
 	const successor = options.successorOf !== undefined;
 	const launchKind: StartupLaunchKind = !options.coordinated ? "legacy" : successor ? "successor" : "initial";
@@ -72,6 +74,7 @@ export function beginStartupAttempt(options: {
 		launchKind,
 		clock: options.clock ?? monotonicStartupClock(),
 		decisionBudgetMs: budgetMs,
+		...(options.onMark === undefined ? {} : { onMark: options.onMark }),
 	});
 	const coordinated = options.coordinated;
 	let fillers: readonly number[] = [];
@@ -81,7 +84,15 @@ export function beginStartupAttempt(options: {
 		coordinated,
 		get env(): Readonly<Record<string, string>> {
 			if (!coordinated) return {};
-			return { [HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({ binding, role: "supervisor", budgetMs, fillers }) };
+			return {
+				[HOST_STARTUP_EVENTS_ENV]: encodeStartupHandOff({
+					binding,
+					role: "supervisor",
+					budgetMs,
+					fillers,
+					progress: true,
+				}),
+			};
 		},
 		stdio(base) {
 			if (!coordinated) return [...base];
@@ -103,7 +114,18 @@ export function beginStartupAttempt(options: {
 }
 
 export function exitMessage(exit: ChildExit): string {
-	return `RPC socket host exited with code ${exit.code ?? "null"}${exit.signal ? ` (${exit.signal})` : ""} before answering get_protocol_info`;
+	return `RPC socket host exited with ${exitStatus(exit)} before answering get_protocol_info`;
+}
+
+function exitStatus(exit: ChildExit): string {
+	return `code ${exit.code ?? "null"}${exit.signal ? ` (${exit.signal})` : ""}`;
+}
+
+/** The reply a host gave instead of READY. A stopping host is not a protocol mismatch (senpi#6017). */
+function answerMessage(protocol: HostProtocolInfo, exited: ChildExit | undefined): string {
+	if (protocol.lifecycle !== "stopping") return incompatibleMessage(protocol);
+	const exit = exited ? `, and then exited with ${exitStatus(exited)}` : "";
+	return `RPC socket host answered get_protocol_info with lifecycle "stopping": it began stopping before this start verified it${exit}`;
 }
 
 function incompatibleMessage(protocol: HostProtocolInfo): string {
@@ -153,7 +175,7 @@ export async function driveStartupToReady(options: {
 	// An answer the host did give, or its exit, is an explicit cause: it is never relabelled as the timeout the
 	// poll ran into while it kept retrying that incompatible answer (A-amended section 6).
 	const explicit = result.protocol
-		? new Error(incompatibleMessage(result.protocol))
+		? new Error(answerMessage(result.protocol, result.exited))
 		: result.exited
 			? new Error(exitMessage(result.exited))
 			: undefined;

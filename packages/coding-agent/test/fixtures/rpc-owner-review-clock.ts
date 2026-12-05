@@ -1,13 +1,15 @@
 /** Real supervisor/host, with only the supervisor clock and OS-watch failure controlled by the test. */
 import childProcess from "node:child_process";
 import fs from "node:fs";
-import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import net from "node:net";
 import { mock } from "node:test";
 import { callerHostOwner } from "../../src/modes/rpc/host-daemon-state.ts";
 import { runHostSupervisor } from "../../src/modes/rpc/host-lifecycle.ts";
 import { type SupervisorActivity, SupervisorOwner } from "../../src/modes/rpc/host-lifecycle-activity.ts";
+import { createServerArgs } from "../helpers/net-server-args.ts";
+import { signalEndpointReady } from "../helpers/rpc-endpoint-ready.ts";
+import { recordShutdownReasonOnExit } from "../helpers/record-shutdown-reason.ts";
 
 const [mode, socket, agentDir, generationDir, ownerPid, watchMode] = process.argv.slice(2);
 if (mode === "owner") {
@@ -15,6 +17,7 @@ if (mode === "owner") {
 	process.on("message", () => process.disconnect?.());
 } else {
 	if (!socket || !agentDir || !generationDir) throw new Error("supervisor paths required");
+	recordShutdownReasonOnExit();
 	let now = 0;
 	let tick: (() => void) | undefined;
 	mock.method(performance, "now", () => now);
@@ -47,18 +50,15 @@ if (mode === "owner") {
 		return child;
 	});
 	const createServer = net.createServer;
-	mock.method(net, "createServer", (accept: (peer: net.Socket) => void) => {
-		const server = createServer((peer) => {
+	const onServer = signalEndpointReady(socket, () => process.send?.({ type: "ready" }));
+	mock.method(net, "createServer", (...args: Parameters<typeof createServerArgs>) => {
+		const { options, accept } = createServerArgs(...args);
+		const server = createServer(options, (peer) => {
 			accept(peer);
 			peer.once("close", () => process.send?.({ type: "detached" }));
 		});
+		onServer(server);
 		return server;
-	});
-	const link = fsPromises.link;
-	// The endpoint exists once the supervisor links its bound socket into place, not at "listening" (#5319).
-	mock.method(fsPromises, "link", async (...args: Parameters<typeof link>) => {
-		await link(...args);
-		if (args[1] === socket) process.send?.({ type: "ready" });
 	});
 	syncBuiltinESMExports();
 	const check = SupervisorOwner.prototype.shouldExit;

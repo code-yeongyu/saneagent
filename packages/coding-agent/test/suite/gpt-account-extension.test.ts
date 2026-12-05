@@ -1,13 +1,35 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	fauxAssistantMessage,
+	fauxProvider,
+	type OAuthCredential,
+	type OAuthAuth,
+	type Api,
+	type Model,
+	type TranscriptContext,
+	type StreamOptions,
+	type AssistantMessageEvent,
+} from "@earendil-works/pi-ai";
+import { projectSlot } from "@earendil-works/pi-ai/auth/pool/slots";
+import { openaiChatGPTOAuth } from "@earendil-works/pi-ai/auth/oauth/openai-chatgpt";
+import { chatgptSubscriptionProvider } from "@earendil-works/pi-ai/providers/chatgpt-subscription";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
-import type { CredentialAccountSummary } from "../../src/core/credential-accounts.ts";
+import { type CredentialAccountSummary, getCredentialAccounts } from "../../src/core/credential-accounts.ts";
+import { CredentialSlotRepository } from "../../src/core/credential-pool/state-store.ts";
 import gptAccountExtension from "../../src/core/extensions/builtin/gpt-account.ts";
+import { ModelRuntime } from "../../src/core/model-runtime.ts";
 import { createRpcConnectionHandler } from "../../src/modes/rpc/connection-handler.ts";
 import { type Command, createAccountCommandContext, registerCommand } from "./account-command-harness.ts";
-import { makeHarness, makeSink } from "./rpc-connection-harness.ts";
+import { makeHarness, makeSink, MockAssistantStream } from "./rpc-connection-harness.ts";
+
+function defined<T>(value: T | undefined, what: string): T {
+	if (value === undefined) throw new Error(`expected ${what}`);
+	return value;
+}
 
 let dir: string;
 let storage: AuthStorage;
@@ -17,8 +39,9 @@ beforeEach(() => {
 	storage = AuthStorage.create(join(dir, "auth.json"));
 });
 
-afterEach(() => {
-	rmSync(dir, { recursive: true, force: true });
+afterEach(async () => {
+	vi.restoreAllMocks();
+	await rm(dir, { recursive: true, force: true });
 });
 
 function registeredGptCommand(): Command {
@@ -43,6 +66,308 @@ async function seedCodexPool(): Promise<void> {
 }
 
 describe("/gpt-account command", () => {
+	const providerId = "chatgpt-subscription";
+	async function seedSiwc() {
+		const first: OAuthCredential = {
+			type: "oauth",
+			route: "siwc",
+			issuer: "https://auth.openai.com",
+			subject: "one",
+			clientId: "oaiapp_one",
+			access: "synthetic-one",
+			refresh: "synthetic-one-refresh",
+			expires: 4102444800000,
+			planUsageEnabled: true,
+		};
+		await storage.modify(providerId, async () => ({
+			...first,
+			order: ["default", "work"],
+			accounts: [
+				{ ...first, name: "default", source: "login" },
+				{
+					...first,
+					name: "work",
+					subject: "two",
+					clientId: "oaiapp_two",
+					access: "synthetic-two",
+					refresh: "synthetic-two-refresh",
+					source: "login",
+				},
+			],
+		}));
+	}
+
+	it.each(["revoked", "remote_revocation_unconfirmed"] as const)(
+		"signs out only the selected account through the revoke hook (%s)",
+		async (status) => {
+			await seedSiwc();
+			const sibling = projectSlot(storage.get(providerId), "default");
+			const revoke = vi.spyOn(openaiChatGPTOAuth, "revoke").mockResolvedValue({ status });
+			const runtime = await ModelRuntime.create({
+				credentials: storage,
+				modelsPath: null,
+				agentDir: dir,
+				allowModelNetwork: false,
+			});
+			await runtime.registerNativeProvider(chatgptSubscriptionProvider());
+			const { ctx, notices } = createContext();
+			Object.assign(ctx.modelRegistry, { modelRuntime: runtime });
+			await registeredGptCommand().handler("signout work", ctx);
+			expect(revoke).toHaveBeenCalledOnce();
+			expect(revoke.mock.calls[0][0]).toMatchObject({ subject: "two", clientId: "oaiapp_two" });
+			expect(projectSlot(storage.get(providerId), "default")).toEqual(sibling);
+			expect(projectSlot(storage.get(providerId), "work")).toMatchObject({
+				clientId: "oaiapp_two",
+				subject: "two",
+				signedOut: true,
+				access: "",
+				refresh: "",
+			});
+			expect(notices.at(-1)?.type).toBe(status === "revoked" ? "info" : "warning");
+			if (status !== "revoked")
+				expect(notices.at(-1)?.message).toContain(
+					"remote revocation not confirmed; disconnect the app in ChatGPT Settings",
+				);
+			await registeredGptCommand().handler("list", ctx);
+			expect(notices.at(-1)?.message).toContain("work | login | signed out");
+		},
+	);
+
+	it("forwards selected logout options and the revocation result through ModelRuntime", async () => {
+		await seedSiwc();
+		const revoke = vi
+			.spyOn(openaiChatGPTOAuth, "revoke")
+			.mockResolvedValue({ status: "remote_revocation_unconfirmed" });
+		const runtime = await ModelRuntime.create({
+			credentials: storage,
+			modelsPath: null,
+			agentDir: dir,
+			allowModelNetwork: false,
+		});
+		await runtime.registerNativeProvider(chatgptSubscriptionProvider());
+		expect(await runtime.logout(providerId, { slotId: "work" })).toEqual({ status: "remote_revocation_unconfirmed" });
+		expect(revoke).toHaveBeenCalledOnce();
+		expect(projectSlot(storage.get(providerId), "default")).toMatchObject({ access: "synthetic-one" });
+		expect(runtime.hasConfiguredAuth(providerId)).toBe(true);
+	});
+
+	it.each(["stream", "streamSimple"] as const)(
+		"shares actual active and paused accounts with RPC after %s failover",
+		async (method) => {
+			const harness = makeHarness(dir);
+			storage = harness.authStorage;
+			const runtime = harness.runtimeHost.session.modelRuntime;
+			const collected = makeSink();
+			const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
+			try {
+				await seedSiwc();
+				const faux = fauxProvider({ provider: providerId });
+				const attempts: (string | undefined)[] = [];
+				const send = (_model: Model<Api>, _context: TranscriptContext, options?: StreamOptions) => {
+					attempts.push(options?.apiKey);
+					const result = new MockAssistantStream();
+					queueMicrotask(() => {
+						if (options?.apiKey === "synthetic-one")
+							result.push({
+								type: "error",
+								reason: "error",
+								error: {
+									...fauxAssistantMessage("", { stopReason: "error", errorMessage: "synthetic usage pause" }),
+									providerDiagnostic: {
+										category: "quota",
+										evidence: "structured_code",
+										code: "subscription_sharing_usage_limit_exceeded",
+										httpStatus: 429,
+									},
+								},
+							});
+						else result.push({ type: "done", reason: "stop", message: fauxAssistantMessage("ok") });
+					});
+					return result;
+				};
+				await runtime.registerNativeProvider({
+					...faux.provider,
+					stream: send,
+					streamSimple: send,
+					auth: {
+						oauth: {
+							...defined(chatgptSubscriptionProvider().auth.oauth, "oauth"),
+							toAuth: async (credential) => ({ apiKey: credential.access }),
+						},
+					},
+				});
+				await runtime.refresh({ allowNetwork: false });
+				const sessionId = harness.runtimeHost.session.sessionManager.getSessionId();
+				const source = runtime[method](faux.getModel(), { messages: [] }, { sessionId });
+				let terminal: AssistantMessageEvent | undefined;
+				for await (const event of source) {
+					if (event.type === "done" || event.type === "error") {
+						terminal = event;
+						break;
+					}
+				}
+				expect({ attempts, terminal: terminal?.type === "error" ? terminal.error : terminal?.type }).toEqual({
+					attempts: ["synthetic-one", "synthetic-two"],
+					terminal: "done",
+				});
+				const received = collected.waitFor((message) => message.id === "part2-list");
+				await handler.handleInputLine(
+					JSON.stringify({ id: "part2-list", type: "get_provider_accounts", provider: providerId }),
+				);
+				const response = await received;
+				expect(response.success).toBe(true);
+				const accounts = (response.data as { accounts: CredentialAccountSummary[] }).accounts;
+				expect(accounts).toMatchObject([
+					{ name: "default", paused: true },
+					{ name: "work", active: true },
+				]);
+				expect(accounts[0]).not.toHaveProperty("active");
+				expect(accounts[0]).not.toHaveProperty("blockedUntil");
+				expect(accounts[0]).toHaveProperty("usageUrl", "https://chatgpt.com/settings/usage");
+				const { ctx, notices } = createContext();
+				Object.assign(ctx.modelRegistry, { modelRuntime: runtime });
+				Object.assign(ctx.sessionManager, { getSessionId: () => sessionId });
+				await registeredGptCommand().handler("list", ctx);
+				const lines = defined(notices.at(-1), "a notice").message.split("\n");
+				expect(lines.find((line) => line.includes("default |"))).toContain("paused");
+				expect(lines.find((line) => line.includes("work |"))).toContain("active");
+				expect(lines.find((line) => line.includes("default |"))).not.toMatch(/until|reset|\d{4}-\d{2}/);
+				expect(JSON.stringify(accounts)).not.toContain("synthetic-");
+			} finally {
+				await handler.dispose();
+				harness.cleanup();
+			}
+		},
+	);
+
+	it("returns the same selected signout result over the real RPC handler", async () => {
+		const harness = makeHarness(dir);
+		storage = harness.authStorage;
+		const collected = makeSink();
+		const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
+		try {
+			await seedSiwc();
+			const revoke = vi
+				.spyOn(openaiChatGPTOAuth, "revoke")
+				.mockResolvedValue({ status: "remote_revocation_unconfirmed" });
+			await harness.runtimeHost.session.modelRuntime.registerNativeProvider(chatgptSubscriptionProvider());
+			const received = collected.waitFor((message) => message.id === "part2-logout");
+			await handler.handleInputLine(
+				JSON.stringify({ id: "part2-logout", type: "logout", provider: providerId, slotId: "work" }),
+			);
+			expect(await received).toMatchObject({ success: true, data: { status: "remote_revocation_unconfirmed" } });
+			expect(revoke).toHaveBeenCalledOnce();
+			expect(projectSlot(storage.get(providerId), "work")).toMatchObject({
+				signedOut: true,
+				clientId: "oaiapp_two",
+			});
+			expect(projectSlot(storage.get(providerId), "default")).toMatchObject({ access: "synthetic-one" });
+		} finally {
+			await handler.dispose();
+			harness.cleanup();
+		}
+	});
+
+	it("reauthorizes the selected RPC account through the same validated login", async () => {
+		const harness = makeHarness(dir);
+		storage = harness.authStorage;
+		const collected = makeSink();
+		const handler = createRpcConnectionHandler(harness.runtimeHost, collected.sink);
+		try {
+			await seedSiwc();
+			const selected = projectSlot(storage.get(providerId), "work");
+			const deviceId = harness.runtimeHost.session.settingsManager.getOrCreateDeviceId();
+			const login = vi.fn<OAuthAuth["login"]>(async (_interaction, options) => {
+				expect(options?.reauthorize).toEqual(selected);
+				// senpi#7127: Sign in with ChatGPT names this installation when it reauthorizes, too.
+				expect(options?.getDeviceId?.()).toBe(deviceId);
+				if (selected?.type !== "oauth") throw new Error("missing fixture");
+				return { ...selected, access: "synthetic-reauthorized" };
+			});
+			const provider = chatgptSubscriptionProvider();
+			await harness.runtimeHost.session.modelRuntime.registerNativeProvider({
+				...provider,
+				auth: { oauth: { ...defined(provider.auth.oauth, "oauth"), login } },
+			});
+			const ended = collected.waitFor((message) => message.type === "auth_login_end");
+			await handler.handleInputLine(
+				JSON.stringify({ id: "part2-reauthorize", type: "login_start", provider: providerId, slotId: "work" }),
+			);
+			expect(await ended).toMatchObject({ success: true });
+			expect(login).toHaveBeenCalledOnce();
+			expect(projectSlot(storage.get(providerId), "work")).toMatchObject({ access: "synthetic-reauthorized" });
+			expect(projectSlot(storage.get(providerId), "default")).toMatchObject({ access: "synthetic-one" });
+		} finally {
+			await handler.dispose();
+			harness.cleanup();
+		}
+	});
+
+	it("tracks one SIWC account's pause until a successful probe without presenting a reset", async () => {
+		await seedSiwc();
+		await storage.modify(providerId, async (current) => {
+			const selected = projectSlot(current, "default");
+			if (!selected) throw new Error("missing fixture");
+			return selected;
+		});
+		const faux = fauxProvider({ provider: providerId });
+		let limited = true;
+		const send = () => {
+			const result = new MockAssistantStream();
+			queueMicrotask(() => {
+				if (limited)
+					result.push({
+						type: "error",
+						reason: "error",
+						error: {
+							...fauxAssistantMessage("", { stopReason: "error", errorMessage: "synthetic pause" }),
+							providerDiagnostic: {
+								category: "quota",
+								evidence: "structured_code",
+								code: "subscription_sharing_usage_limit_exceeded",
+								httpStatus: 429,
+							},
+						},
+					});
+				else result.push({ type: "done", reason: "stop", message: fauxAssistantMessage("ok") });
+			});
+			return result;
+		};
+		const runtime = await ModelRuntime.create({
+			credentials: storage,
+			modelsPath: null,
+			agentDir: dir,
+			allowModelNetwork: false,
+		});
+		await runtime.registerNativeProvider({
+			...faux.provider,
+			stream: send,
+			streamSimple: send,
+			auth: {
+				oauth: {
+					...defined(chatgptSubscriptionProvider().auth.oauth, "oauth"),
+					toAuth: async (credential) => ({ apiKey: credential.access }),
+				},
+			},
+		});
+		await runtime.refresh({ allowNetwork: false });
+		for await (const event of runtime.stream(faux.getModel(), { messages: [] }, { sessionId: "single" })) {
+			if (event.type === "error" || event.type === "done") break;
+		}
+		const repository = new CredentialSlotRepository(join(dir, "credential-pool-state.json"));
+		const before = await getCredentialAccounts(storage, providerId, {}, repository);
+		expect(before).toMatchObject([{ name: "default", paused: true, usageUrl: "https://chatgpt.com/settings/usage" }]);
+		expect(before[0]).not.toHaveProperty("blockedUntil");
+		// The internal probe is due, but no provider has confirmed that the pause lifted.
+		await repository.mutateSlotState(providerId, "stored", "default", (current) => ({ ...current, blockedUntil: 1 }));
+		expect((await getCredentialAccounts(storage, providerId, {}, repository))[0]).toMatchObject({ paused: true });
+		limited = false;
+		for await (const event of runtime.streamSimple(faux.getModel(), { messages: [] }, { sessionId: "single" })) {
+			if (event.type === "error" || event.type === "done") break;
+		}
+		expect((await getCredentialAccounts(storage, providerId, {}, repository))[0]).not.toHaveProperty("paused");
+	});
+
 	// #5003 W12: TUI and get_provider_accounts consume the same secret-free summary.
 	it("lists mixed registrations with their route and plan permission", async () => {
 		const harness = makeHarness(dir);

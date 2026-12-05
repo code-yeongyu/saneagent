@@ -1,10 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import {
-	type AgentToolResult,
-	type ExtensionContext,
-	kernelToolsStorage,
-	sanitizeTerminalLabel,
-} from "@code-yeongyu/senpi";
+import { type AgentToolResult, type ExtensionContext, kernelToolsStorage } from "@code-yeongyu/senpi";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import { RESERVED_SCHEMA_TOOL } from "../bridge/reserved.ts";
 import type { AgentExecuteTool } from "../bridges/agent-bridge.ts";
@@ -24,22 +19,18 @@ import {
 	MAX_CAPTURED_IDENTIFIER_CODE_POINTS,
 	recordToolCall,
 	type ToolCallCapture,
-	toolCallResultPreview,
 } from "./call-capture.ts";
 import { completionCallOptions, reservedDispatchContext } from "./cell-reserved-dispatch.ts";
 import { CellResultBuilder, type CellState } from "./cell-runtime.ts";
-import { type EvalImageResizer, marshalToolResult, toolResultIsError } from "./image.ts";
+import type { EvalImageResizer } from "./image.ts";
+import { type ResolvedToolReply, runNestedTool } from "./nested-tool-call.ts";
+import type { CellToolUpdateSink } from "./nested-tool-output.ts";
+import { ScopedWatches } from "./scoped-watches.ts";
 import { upsertStatusEvent } from "./status-events.ts";
+import { isCoreWidgetName } from "./tool-widgets.ts";
 import type { EvalKernel, EvalStatusEvent, EvalToolDetails } from "./types.ts";
 
 export type { CellState } from "./cell-runtime.ts";
-
-type ResolvedToolReply = {
-	readonly value: unknown;
-	readonly toolCallOk: boolean;
-	readonly resultPreview?: string;
-	readonly errorText?: string;
-};
 
 export interface CellBridgeRuntime {
 	readonly executeTool: AgentExecuteTool;
@@ -65,6 +56,8 @@ export class CellHandler {
 	readonly #runtime: CellBridgeRuntime;
 	readonly #resultBuilder: CellResultBuilder;
 	readonly #dispatchContext: ReturnType<typeof AsyncLocalStorage.snapshot>;
+	readonly #scopedWatches = new ScopedWatches();
+	#settledOk = false;
 
 	constructor(kernel: EvalKernel, state: CellState, runtime: CellBridgeRuntime) {
 		this.#kernel = kernel;
@@ -80,6 +73,7 @@ export class CellHandler {
 		this.#resultBuilder = new CellResultBuilder({
 			state,
 			headBytes: settings.headBytes,
+			tailBytes: settings.tailBytes,
 			maxColumns: settings.maxColumns,
 			model: runtime.ctx.model,
 			...(runtime.artifactPath === undefined ? {} : { artifactPath: runtime.artifactPath }),
@@ -97,7 +91,7 @@ export class CellHandler {
 				this.#resultBuilder.setPhase(message.title);
 				return;
 			case "status":
-				this.#recordStatus(message.event);
+				if (!this.#scopedWatches.observe(message.event)) this.#recordStatus(message.event);
 				return;
 			case "log":
 				this.#resultBuilder.push(`${message.message}\n`);
@@ -125,11 +119,24 @@ export class CellHandler {
 	}
 
 	async finalize(result: Extract<KernelToHostMessage, { type: "result" }>): Promise<AgentToolResult<EvalToolDetails>> {
+		this.#settledOk = result.ok;
+		await this.stopScopedWatches();
 		return await this.#resultBuilder.finalize(result);
 	}
 
 	async finalizeCancellation(error: Error): Promise<AgentToolResult<EvalToolDetails>> {
+		await this.stopScopedWatches();
 		return await this.#resultBuilder.finalizeCancellation(error);
+	}
+
+	/**
+	 * A cell that ends without an ok result (error, stop, timeout) cannot close its scoped watches itself, so the host
+	 * does (senpi#7381). An ok cell already closed them, or moved them on deliberately. Stopping twice is a no-op.
+	 */
+	async stopScopedWatches(): Promise<void> {
+		if (this.#settledOk) return;
+		for (const failure of await this.#scopedWatches.stopHeld(this.#runtime.executeTool))
+			this.#resultBuilder.push(`${failure}\n`);
 	}
 
 	async flushOutput(): Promise<void> {
@@ -138,6 +145,11 @@ export class CellHandler {
 
 	liveResult(): AgentToolResult<EvalToolDetails> {
 		return this.#resultBuilder.liveResult();
+	}
+
+	/** Where the cell's bridge calls (py/rb/jl kernels) stream their nested tools' partial results. */
+	get toolUpdates(): CellToolUpdateSink {
+		return this.#resultBuilder;
 	}
 
 	async #handleToolCall(message: Extract<KernelToHostMessage, { type: "tool-call" }>): Promise<void> {
@@ -197,31 +209,14 @@ export class CellHandler {
 		}
 		await this.#deliverToolReply(
 			message,
-			async () => {
-				const result = await this.#runtime.executeTool(message.toolName, message.args, {
-					signal: this.#state.signal,
-				});
-				const toolCallOk = !toolResultIsError(result);
-				if (toolCallOk) {
-					const resultPreview = toolCallResultPreview(result);
-					return {
-						value: marshalToolResult(result),
-						toolCallOk,
-						...(resultPreview === undefined ? {} : { resultPreview }),
-					};
-				}
-				let errorText: string | undefined;
-				for (const part of result.content) {
-					if (part.type !== "text") continue;
-					errorText = capCodePoints(sanitizeTerminalLabel(part.text), 512);
-					break;
-				}
-				return {
-					value: marshalToolResult(result),
-					toolCallOk,
-					...(errorText === undefined ? {} : { errorText }),
-				};
-			},
+			() =>
+				runNestedTool(
+					this.#runtime.executeTool,
+					message,
+					this.#state.signal,
+					this.#resultBuilder,
+					this.#drawsOwnRow(message.toolName),
+				),
 			capture,
 		);
 	}
@@ -234,7 +229,14 @@ export class CellHandler {
 		try {
 			const reply = await resolve();
 			if (!this.#state.active) return;
-			recordToolCall(this.#state.toolCalls, reply.toolCallOk, capture, reply.resultPreview, reply.errorText);
+			recordToolCall(
+				this.#state.toolCalls,
+				reply.toolCallOk,
+				capture,
+				reply.resultPreview,
+				reply.errorText,
+				reply.details,
+			);
 			this.#kernel.deliverToolReply({ type: "tool-reply", callId: message.callId, ok: true, value: reply.value });
 		} catch (error) {
 			if (!this.#state.active) return;
@@ -243,7 +245,7 @@ export class CellHandler {
 			const errorMessage = error instanceof Error ? error.message : String(error);
 			// A blocked call (a permission denial or another hook's veto) is not an argument problem.
 			const text =
-				code === "blocked"
+				code === "blocked" || code === "nested_tool_timeout"
 					? errorMessage
 					: appendSchemaHint(errorMessage, message.toolName, this.#toolParameters(message.toolName));
 			recordToolCall(this.#state.toolCalls, false, capture, undefined, text);
@@ -259,6 +261,13 @@ export class CellHandler {
 
 	#toolParameters(toolName: string): unknown {
 		return this.#runtime.listTools?.().find((tool) => tool.name === toolName)?.parameters;
+	}
+
+	/** True when the tool draws its own result row, so its nested call keeps the details that row is drawn from. */
+	#drawsOwnRow(toolName: string): boolean {
+		// The six core tools are drawn by codemode's own widgets, which never read the kept details.
+		if (isCoreWidgetName(toolName)) return false;
+		return this.#runtime.listTools?.().find((tool) => tool.name === toolName)?.renderResult !== undefined;
 	}
 
 	#recordStatus(event: EvalStatusEvent): void {

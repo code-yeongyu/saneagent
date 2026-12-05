@@ -35,7 +35,7 @@ it("open_session attended:false holds an active goal, and a subsequent attach re
 	const registry = new RpcSessionRegistry({
 		agentDir: a.session.agentDir,
 		createRuntime: async (options) => {
-			new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+			await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 			resumed = await createHarness({
 				siblingOf: a,
 				cwd: options.cwd,
@@ -67,7 +67,7 @@ it("open_session attended:false holds an active goal, and a subsequent attach re
 	expect(a.faux.state.callCount).toBe(before);
 	// The first session ended between runs (its goal continuations replaced each run without an idle()), so nothing
 	// was interrupted: the unattended hold alone keeps the goal from continuing (senpi#4435).
-	const state = buildRpcSessionState(resumed.session);
+	const state = await buildRpcSessionState(resumed.session);
 	expect(state).toMatchObject({
 		paused: true,
 		pausedNoticeCount: 1,

@@ -75,6 +75,9 @@ export interface TerminalSessionHandle {
 	readonly wait?: () => Promise<unknown>;
 	readonly pid?: number;
 	readonly processGroupId?: number;
+	/** After the settle, whether processes the command started are still in its process group (pipe fallback only). */
+	readonly leftoverAlive?: () => boolean;
+	readonly waitLeftoverGone?: (graceMs: number) => Promise<boolean>;
 }
 
 export type CreateNativeTerminalSession = (
@@ -82,7 +85,15 @@ export type CreateNativeTerminalSession = (
 	onData: TerminalSessionDataHandler,
 ) => TerminalSessionHandle;
 
+/** A tree kill that could not read the process table in time and signalled the process group only (senpi#7863). */
+export interface TerminalSessionTreeKillFallback {
+	readonly pid: number;
+	readonly signal: TerminalSessionSignal;
+}
+
 export interface TerminalSessionDependencies {
+	/** Told when a tree kill fell back to the process group alone, so the embedder can log it. */
+	readonly onTreeKillFallback?: (fallback: TerminalSessionTreeKillFallback) => void;
 	readonly nativeLoadResult?: NativePtyLoadResult;
 	readonly createNativeSession?: CreateNativeTerminalSession;
 	readonly env?: Readonly<Record<string, string | undefined>>;

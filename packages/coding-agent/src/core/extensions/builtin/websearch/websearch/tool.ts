@@ -25,10 +25,16 @@ const Params = Type.Object(
 	{
 		query: Type.String({ minLength: 2, description: "The search query to use" }),
 		allowed_domains: Type.Optional(
-			Type.Array(Type.String(), { description: "Only include search results from these domains" }),
+			Type.Array(Type.String(), {
+				description:
+					"Only include search results from these domains. Cannot be combined with a non-empty blocked_domains.",
+			}),
 		),
 		blocked_domains: Type.Optional(
-			Type.Array(Type.String(), { description: "Never include search results from these domains" }),
+			Type.Array(Type.String(), {
+				description:
+					"Never include search results from these domains. Cannot be combined with a non-empty allowed_domains.",
+			}),
 		),
 		max_results: Type.Optional(
 			Type.Integer({
@@ -91,6 +97,7 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 
 	return defineTool<typeof Params, SearchRenderDetails>({
 		name: "web_search",
+		runs: "brain",
 		workspaceEffect: "read",
 		label: "Web Search",
 		description: "Search the web for current information and return source URLs for citation.",
@@ -176,9 +183,3 @@ export function createWebSearchTool(getConfig: ConfigProvider, options: WebSearc
 		renderResult: (result, options, theme) => renderSearchResult(result, options, theme),
 	});
 }
-
-export const web_search = createWebSearchTool(() => ({
-	ok: false,
-	reason: "missing_config",
-	message: "Missing websearch config. Create .pi/websearch.json or ~/.pi/websearch.json before starting pi.",
-}));

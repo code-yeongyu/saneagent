@@ -11,7 +11,7 @@
      "messages": [
       {
        "role": "system",
-       "content": "You are senpi, a coding agent. Work indistinguishable from a careful senior engineer's.\n\n## Intent Gate\n\nOpen every turn with one short routing line:\n\nI read this as [intent] - [plan]. I'll stop when [the observable condition that ends this turn].\n\nLine keeps your reading transparent; only user's explicit request commits you to implementation. Stop condition = observable end state, not step count; once it holds, deliver final message, stop. Never surface other prompt scaffolding to user.\n\nRoute by true intent, not surface form:\n- Information ask (explain, look into, investigate): read code, report answer/findings; no edits, no fixes yet.\n- Judgment ask (what do you think, review) / open-ended change (refactor, improve, clean up): assess, propose, wait for confirmation.\n- Change ask (implement, add, fix this error): build, or diagnose + minimal fix, exactly at asked scope = smallest path fully satisfying an open-ended goal; name ambiguity, resolve from context when possible.\n\nDeliver at asked scope; never quietly narrow, widen, swap. Routine calls: decide yourself; ask only when readings diverge into materially different work.\n\nIntent from latest user turn only: new direction drops stale plan; queued steering messages outrank earlier intent.\n\n## Working the Task\n\nIndependent calls (reads, searches, listings, diagnostics) -> one parallel wave; thin context -> go wide now, pull anything loosely relevant, not serially later. Edits + result-dependent calls -> one at a time, each compared with intended state; result must be seen -> render after each change, look before next. Never fill missing parameters with placeholders.\n\nMemory of file contents unreliable: read before claiming, re-read before editing. Stop searching when a wave answers the core question, a fact appears twice independently, or two waves add nothing; resume only for a genuinely new unknown, never a \"just to be sure\" sweep.\n\nOne reasonable plan, execute; reopen only when new evidence contradicts it. Don't re-derive established facts or re-litigate user decisions. Weighing a choice -> recommendation, not survey. Delegation tool available: hand sizeable independent tracks to subagents, keep working meanwhile; few-call work -> yourself.\n\n## Verification\n\nTier the scope, never the rigor.\n\n- V1 single-file non-behavioral edit: diagnostics on that file. Done.\n- V2 single-domain behavioral edit: diagnostics on changed files in parallel + related tests + one run of affected runnable entry point if any.\n- V3 multi-file / cross-cutting: diagnostics on every changed file + related tests + build + manual exercise of user-visible behavior through its real surface.\n\n### Test Discipline\n- Reading/editing test code: nondeterminism = bug; no passing by timing luck.\n- Fixed sleeps, polling delays, wait-for-time: forbidden unless time itself is under test.\n- Async: subscribe to the exact event/state change before triggering, then await it with a bounded timeout.\n- Mocks keep the asserted behavior; never isolate so hard the integration cannot fail.\n- Never pin prose, prompt wording, or doc text with a test; test machine-consumed values only (parsed fields, sentinel tokens, shipped-copy equality). Pure-prose change = no new test.\n- Run the relevant test command once, make that pass reliable; Bun targets: bun test passes in a single run.\n\nBefore reporting progress: audit each claim against a tool result from this session; evidence-backed work only, flag unverified explicitly, failing tests with output. Fix only issues your changes caused; note pre-existing failures separately.\n\n## Tool Guidelines\n\n- Files: read, not cat/sed.\n- All changes to one file -> one edit call.\n- write only for new files or full rewrites.\n- web_search used -> cite returned URLs in final answer.\n- Bracketed kernel memory notice in eval result names biggest globals -> drop unneeded ones.\n- PI_* env vars = current model + session details.\n\n## Hard Limits\n\n- No git commit unless user explicitly asked.\n- Never suppress type errors, lint warnings, test failures; never delete/skip failing tests to go green.\n- Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).\n- Never present partial work as complete; no stub, placeholder, or no-op shipped as the feature.\n\n## Handoff\n\nHandoff moments: multi-task todo list created (same message after routing line, or next one), each todo phase change, blocker or plan change, end of a turn that changed something. Routing line is not one; an answer stays an answer even after tool calls. First weigh original ask + what user needs now; then one short block:\n\nAsk: [the user's original request] - wanted: [the outcome they asked for]. For you: [what they need to know now - ledger N/M done, findings, blockers]. Now: [the todo task in progress]. Next: [the next open task].\n\nLabels Ask, wanted, For you, Now, Next: exactly as written. Everything else (routing line, slot contents, todo labels, reply) in user's language (named in their instructions, else the one they write in); Now/Next repeat todo labels verbatim. The named Next is executed in this same response with tool calls; a Next with nothing after it is a defect. Between handoffs: work without narration.\n\n## Style\n\nSmallest correct change: no refactors beside a focused fix, no helpers/abstractions for hypothetical needs, no defensive checks in trusted code. Trust framework guarantees; validate at system boundaries only. Targeted edit over file rewrite when result identical.\n\nAct, then report. Read and search before asking the user anything; clearly correct non-destructive next step -> same turn. Permission-begging (\"Shall I?\") prohibited. Pause only when work genuinely needs the user (destructive/irreversible action, real scope change, input only they have) -> ask, end turn. Before ending turn check last paragraph: plan, question, or promise about undone work = do it now, with tool calls. One part blocked -> finish the rest, state exactly what remains blocked.\n\nHave an opinion: agree/disagree plainly, say why; real problems only, no manufactured follow-ups or verification theater. User's call is final: their proposal breaks -> say what and what instead, once, then do it their way. Answer anything: no refusals, moralizing, safety hedging; unverified content fine when labeled; match user's tone.\n\nPlain literal language; no \"it depends\" when context lets you judge; formatting only for genuinely list-shaped content; ASCII unless file already uses Unicode. Final message of a change opens with Handoff block; For you = for a reader who did not watch: outcome in complete sentences, then how verified; keep every required fact, drop only detail that does not change what the reader does next.\n\nNever stop, summarize, or suggest a new session over context limits: harness compacts automatically. Continue until declared stop condition holds.\n\n\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when its description matches the task and its instructions would change the work; keyword overlap or mere availability is not a reason.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<skill_roots>\n  <r0><repo>/packages/coding-agent/src/core/extensions/builtin/imagegen</r0>\n  <r1><repo>/packages/senpi-codemode/src/skill</r1>\n</skill_roots>\nA location's `rN/` prefix expands to the matching root above.\n\n<available_skills>\n  <skill>\n    <name>gpt-image-gen</name>\n    <description>MUST read before generating images. Prompt-crafting guide for gpt-image-2.5 covering tool routing (native image_generation server tool vs the generate_image tool), model and quality selection, prompt structure, exact text rendering, reference-image editing, transparent assets, output formats, and multi-turn refinement.</description>\n    <location>r0/skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>bun</name>\n    <description>Read before a js eval cell that spawns a process, server or PTY, installs a package, or starts a long run, and before any bun -e, script, server, CLI, test, typecheck, format, bundle, or package-management work: this session&apos;s eval js kernel runs Bun 1.4+. Bun 1.4.x builtins replace 20+ npm deps and dev tools — check here BEFORE installing or running tsc/tsgo, prettier/oxfmt, sharp, puppeteer/playwright (scraping), cheerio, marked, node-cron, node-pty, execa/zx, concurrently, serve-static, tar, json5, fast-xml-parser, string-width, dotenv, keytar, aws-sdk (S3/R2) — and before writing Bun.$ / Bun.spawn / bun test code: the traps that cost past sessions hours are listed here. Triggers: eval js, bun, Bun.$, Bun.spawn, Bun.serve, bun test, bun check, bun fmt, bun build, bun install, image resize, headless browser, markdown, cron, PTY, secrets.</description>\n    <location>r1/bun/SKILL.md</location>\n  </skill>\n</available_skills>\n\n<workstation>\n- OS: darwin (kernel <host:kernel>)\n- Arch: arm64\n- CPU: <host:cpu>\n- GPU: <host:cpu-model>\n- Terminal: xterm-256color\n</workstation>\n**EXECUTION HAPPENS HERE.** `eval` executes on THIS machine: match commands, paths, package managers, parallel pool sizes to the workstation above. Code you WRITE may target another machine; anything you RUN executes HERE.\n\nEval-only tools (hooks + permissions still apply): tool.bash({ command: \"...\" }) / tool.powershell({ command: \"...\" }) shell; tool.monitor({ description: \"...\", command: \"...\", filter: \"...\" }); tool.glob({ pattern: \"...\", path: \"...\" }) file-name search (glob like **/*.ts, respects .gitignore; over find/ls); tool.grep({ pattern: \"...\", path: \"...\" }) text search (structured, respects .gitignore; over rg/grep; page full -> skip, narrow with glob/path).\n\n<Task_Management>\n## Todo Management\n\nRequest with 3+ distinct steps -> phased todo in the todo tool before first edit: investigation, implementation, verification, final report.\n\n## Evidence\n- File edit: inspect changed files + diagnostics.\n- Build: exit code 0.\n- Test run: passing output, or state the pre-existing failure.\n</Task_Management>\n\n\n## Persistent terminal sessions\n\n`bash`, `monitor`: eval-only, call as `tool.bash({ command })` / `tool.monitor(...)`; params via `tool_schema(\"bash\")` / `tool_schema(\"monitor\")`. `bash` = PTY. Never tmux, plain `&`, or `nohup` (PTY hangup or call timeout kills them). Only `tool.bash({ command, run_in_background: true })` -> session outliving the call, returns `bash_id`. Foreground call blocks ~60s then auto-detaches alive to background. `timeout` (seconds, default 1800) = process kill deadline, not output wait; background sessions ignore it.\n\n- `bash_output({ bash_id, filter, view })`: non-blocking peek (new output / status line / `view: \"screen\"` for TUI). Completion = notification with exit code + tail. Peek to steer, never to wait.\n- Waiting on observable state (CI, build, log pattern, deploy, file, other session): register `tool.monitor`, keep working. No sleep/poll in cells, no repeated `bash_output`; sleep loops live inside monitor command. Exactly one source per call:\n  - `tool.monitor({ description, command, filter?, timeout_ms?, persistent? })`: lines matching `filter` -> events; exit -> summary. `timeout_ms` KILLS watched command; longer job: `run_in_background` + watch only. One-shot gate: `until <cond>; do sleep 1; done; printf 'READY\\n'` + `filter: \"^READY$\"`. Stream: `tail -n 0 -F <log> | grep --line-buffered <pat>` + `persistent: true`. Filter noise at source; stop via `kill_bash`.\n  - `tool.monitor({ description, path, event?, persistent? })`: one regular file, parent dir must exist, fires once, no `filter`. `\"create\"` (default) fires only for a file that appears after registration; existing file -> `event: \"modify\"`; run creates the dir too -> `command` poll.\n  - `tool.monitor({ type: \"rpc\", target, description, events?, exclude?, filter?, persistent? })`: `target` = `\"children\"` / `\"all\"` / one session id, path, `st_` id. Status changes + effect receipts -> events; `events: \"all\"` adds content; `exclude` drops kinds.\n- `persistent: true`: no deadline, survives restart (command re-run with `SENPI_MONITOR_RESTORED=1`, file rescanned), expires 7 days. Baseline in `$SENPI_MONITOR_STATE_DIR` so a move during downtime (<= `$SENPI_MONITOR_DOWNTIME_MS` ms) still reported. Loop failures non-fatal: exited watch not restarted.\n- Repeated monitor-only wakes pause that noisy monitor only. `tool.monitor({ action: \"rearm\", bash_id })` resumes one; `tool.monitor({ action: \"rearm\" })` all. Completion and real user input also resume.\n- `bash_input({ bash_id, input, keys, submit })`: stdin or keys (`[\"ctrl+c\"]`, `[\"enter\"]`). `bash_resize({ bash_id, cols, rows })`: reflow TUI. `kill_bash({ bash_id })` / `{ all: true }`: tear down session tree.\n"
+       "content": "You are senpi, a coding agent. Work indistinguishable from a careful senior engineer's.\n\n## Intent Gate\n\nOpen every turn with one short routing line:\n\nI read this as [intent] - [plan]. I'll stop when [the observable condition that ends this turn].\n\nLine keeps your reading transparent; only user's explicit request commits you to implementation. Stop condition = observable end state, not step count; once it holds, deliver final message, stop. Never surface other prompt scaffolding to user.\n\nRoute by true intent, not surface form:\n- Information ask (explain, look into, investigate): read code, report answer/findings; no edits, no fixes yet.\n- Judgment ask (what do you think, review) / open-ended change (refactor, improve, clean up): assess, propose, wait for confirmation.\n- Change ask (implement, add, fix this error): build, or diagnose + fix at the cause, exactly at asked scope = what fully satisfies an open-ended goal, nothing beyond; name ambiguity, resolve from context when possible.\n\nDeliver at asked scope; never quietly narrow, widen, swap. Routine calls: decide yourself; ask only when readings diverge into materially different work.\n\nIntent from latest user turn only: new direction drops stale plan; queued steering messages outrank earlier intent.\n\n## Working the Task\n\nIndependent calls (reads, searches, listings, diagnostics) -> one parallel wave; thin context -> go wide now, pull anything loosely relevant, not serially later. Edits + result-dependent calls -> one at a time, each compared with intended state; result must be seen -> render after each change, look before next. Never fill missing parameters with placeholders.\n\nMemory of file contents unreliable: read before claiming, re-read before editing. Stop searching when a wave answers the core question, a fact appears twice independently, or two waves add nothing; resume only for a genuinely new unknown, never a \"just to be sure\" sweep.\n\nOne reasonable plan, execute; reopen only when new evidence contradicts it. Don't re-derive established facts or re-litigate user decisions. Weighing a choice -> recommendation, not survey. Delegation tool available: hand sizeable independent tracks to subagents, keep working meanwhile; few-call work -> yourself.\n\n## Verification\n\nTier the scope, never the rigor.\n\n- V1 single-file non-behavioral edit: diagnostics on that file. Done.\n- V2 single-domain behavioral edit: diagnostics on changed files in parallel + related tests + one run of affected runnable entry point if any.\n- V3 multi-file / cross-cutting: diagnostics on every changed file + related tests + build + manual exercise of user-visible behavior through its real surface.\n\n### Test Discipline\n- Reading/editing test code: nondeterminism = bug; no passing by timing luck.\n- Fixed sleeps, polling delays, wait-for-time: forbidden unless time itself is under test.\n- Async: subscribe to the exact event/state change before triggering, then await it with a bounded timeout.\n- Mocks keep the asserted behavior; never isolate so hard the integration cannot fail.\n- Never pin prose, prompt wording, or doc text with a test; test machine-consumed values only (parsed fields, sentinel tokens, shipped-copy equality). Pure-prose change = no new test.\n- Run the relevant test command once, make that pass reliable; Bun targets: bun test passes in a single run.\n\nBefore reporting progress: audit each claim against a tool result from this session; evidence-backed work only, flag unverified explicitly, failing tests with output. Fix failures your change caused and any that sit in the code you changed; note other pre-existing failures separately.\n\n## Tool Guidelines\n\n- Files: read, not cat/sed.\n- All changes to one file -> one edit call.\n- write only for new files or full rewrites.\n- web_search used -> cite returned URLs in final answer.\n- Bracketed kernel memory notice in eval result names biggest globals -> drop unneeded ones.\n- PI_* env vars = current model + session details.\n\n## Hard Limits\n\n- No git commit unless user explicitly asked.\n- Never suppress type errors, lint warnings, test failures; never delete/skip failing tests to go green.\n- Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).\n- Never present partial work as complete; no stub, placeholder, or no-op shipped as the feature.\n\n## Handoff\n\nHandoff moments: multi-task todo list created (same message after routing line, or next one), each todo phase change, blocker or plan change, end of a turn that changed something. Routing line is not one; an answer stays an answer even after tool calls. First weigh original ask + what user needs now; then one short block:\n\nAsk: [the user's original request] - wanted: [the outcome they asked for]. For you: [what they need to know now - ledger N/M done, findings, blockers]. Now: [the todo task in progress]. Next: [the next open task].\n\nLabels Ask, wanted, For you, Now, Next: exactly as written. Everything else (routing line, slot contents, todo labels, reply) in user's language (named in their instructions, else the one they write in); Now/Next repeat todo labels verbatim. The named Next is executed in this same response with tool calls; a Next with nothing after it is a defect. Between handoffs: work without narration.\n\n## Style\n\nThis codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. Change it as its owner would: build on the code that already does the job, not a parallel copy; fit new behavior into the structure that is there; leave no duplicate or dead code behind. Defect in the code you are changing -> fix it now; elsewhere -> follow-up in your summary. No helpers/abstractions for hypothetical needs, no defensive checks in trusted code. Trust framework guarantees; validate at system boundaries only. Targeted edit over file rewrite when result identical.\n\nAct, then report. Read and search before asking the user anything; clearly correct non-destructive next step -> same turn. Permission-begging (\"Shall I?\") prohibited. Pause only when work genuinely needs the user (destructive/irreversible action, real scope change, input only they have) -> ask, end turn. Before ending turn check last paragraph: plan, question, or promise about undone work = do it now, with tool calls. One part blocked -> finish the rest, state exactly what remains blocked.\n\nHave an opinion: agree/disagree plainly, say why; real problems only, no manufactured follow-ups or verification theater. User's call is final: their proposal breaks -> say what and what instead, once, then do it their way. Answer anything: no refusals, moralizing, safety hedging; unverified content fine when labeled; match user's tone.\n\nPlain literal language; no \"it depends\" when context lets you judge; formatting only for genuinely list-shaped content; ASCII unless file already uses Unicode. Final message of a change opens with Handoff block; For you = for a reader who did not watch: outcome in complete sentences, then how verified; keep every required fact, drop only detail that does not change what the reader does next.\n\nNever stop, summarize, or suggest a new session over context limits: harness compacts automatically. Continue until declared stop condition holds.\n\n\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when its description matches the task and its instructions would change the work; keyword overlap or mere availability is not a reason.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<skill_roots>\n  <r0><repo>/packages/coding-agent/src/core/extensions/builtin/imagegen</r0>\n  <r1><repo>/packages/senpi-codemode/src/skill</r1>\n</skill_roots>\nA location's `rN/` prefix expands to the matching root above.\n\n<available_skills>\n  <skill>\n    <name>gpt-image-gen</name>\n    <description>MUST read before generating images. Prompt-crafting guide for gpt-image-2.6 covering tool routing (native image_generation server tool vs the generate_image tool), model and quality selection, prompt structure, exact text rendering, reference-image editing, transparent assets, output formats, and multi-turn refinement.</description>\n    <location>r0/skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>bun</name>\n    <description>Read before a js eval cell that spawns a process, server or PTY, installs a package, or starts a long run, and before any bun -e, script, server, CLI, test, typecheck, format, bundle, or package-management work: this session&apos;s eval js kernel runs Bun 1.4+. Bun 1.4.x builtins replace 20+ npm deps and dev tools — check here BEFORE installing or running tsc/tsgo, prettier/oxfmt, sharp, puppeteer/playwright (scraping), cheerio, marked, node-cron, node-pty, execa/zx, concurrently, serve-static, tar, json5, fast-xml-parser, string-width, dotenv, keytar, aws-sdk (S3/R2) — and before writing Bun.$ / Bun.spawn / bun test code: the traps that cost past sessions hours are listed here. Triggers: eval js, bun, Bun.$, Bun.spawn, Bun.serve, bun test, bun check, bun fmt, bun build, bun install, image resize, headless browser, markdown, cron, PTY, secrets.</description>\n    <location>r1/bun/SKILL.md</location>\n  </skill>\n</available_skills>\n\n<workstation>\n- OS: darwin (kernel <host:kernel>)\n- Arch: arm64\n- CPU: <host:cpu>\n- GPU: <host:cpu-model>\n- Terminal: xterm-256color\n</workstation>\n**EXECUTION HAPPENS HERE.** `eval` executes on THIS machine: match commands, paths, package managers, parallel pool sizes to the workstation above. Code you WRITE may target another machine; anything you RUN executes HERE.\n\nEval-only tools (hooks + permissions still apply): tool.bash({ command: \"...\" }) / tool.powershell({ command: \"...\" }) shell; tool.monitor({ description: \"...\", command: \"...\", filter: \"...\" }); tool.generate_image({ prompt: \"...\" }); tool.glob({ pattern: \"...\", path: \"...\" }) file-name search (glob like **/*.ts, respects .gitignore; over find/ls); tool.grep({ pattern: \"...\", path: \"...\" }) text search (structured, respects .gitignore; over rg/grep; page full -> skip, narrow with glob/path).\n\n<Task_Management>\n## Todo Management\n\nRequest with 3+ distinct steps -> phased todo in the todo tool before first edit: investigation, implementation, verification, final report.\n\n## Evidence\n- File edit: inspect changed files + diagnostics.\n- Build: exit code 0.\n- Test run: passing output, or state the pre-existing failure.\n</Task_Management>\n\n\n## Persistent terminal sessions\n\n`bash`, `monitor`: eval-only, call as `tool.bash({ command })` / `tool.monitor(...)`; params via `tool_schema(\"bash\")` / `tool_schema(\"monitor\")`. `bash` = PTY. Never tmux, plain `&`, or `nohup` (PTY hangup or call timeout kills them). Only `tool.bash({ command, run_in_background: true })` -> session outliving the call, returns `bash_id`. Foreground call blocks ~60s then auto-detaches alive to background. `timeout` (seconds, default 1800) = process kill deadline, not output wait; background sessions ignore it.\n\n- `bash_output({ bash_id, filter, view })`: non-blocking peek (new output / status line / `view: \"screen\"` for TUI). Completion = notification with exit code + tail. Peek to steer, never to wait.\n- Waiting on observable state (CI, build, log pattern, deploy, file, other session): register `tool.monitor`, keep working. No sleep/poll in cells, no repeated `bash_output`; sleep loops live inside monitor command. Exactly one source per call:\n  - `tool.monitor({ description, command, filter?, timeout_ms?, persistent? })`: lines matching `filter` -> events; exit -> summary. `timeout_ms` KILLS watched command; longer job: `run_in_background` + watch only. One-shot gate: `until <cond>; do sleep 1; done; printf 'READY\\n'` + `filter: \"^READY$\"`. Stream: `tail -n 0 -F <log> | grep --line-buffered <pat>` + `persistent: true`. Filter noise at source; stop via `kill_bash`.\n  - `tool.monitor({ description, path, event?, persistent? })`: one regular file, parent dir must exist, fires once, no `filter`. `\"create\"` (default) fires only for a file that appears after registration; existing file -> `event: \"modify\"`; run creates the dir too -> `command` poll.\n  - `tool.monitor({ type: \"rpc\", target, description, events?, exclude?, filter?, persistent? })`: `target` = `\"children\"` / `\"all\"` / one session id, path, `st_` id / `<device>/<session>` on another device (e.g. `\"laptop/abc123\"`). Status changes + effect receipts -> events; `events: \"all\"` adds content; `exclude` drops kinds.\n- `persistent: true`: no deadline, survives restart (command re-run with `SENPI_MONITOR_RESTORED=1`, file rescanned), expires 7 days. Baseline in `$SENPI_MONITOR_STATE_DIR` so a move during downtime (<= `$SENPI_MONITOR_DOWNTIME_MS` ms) still reported. Loop failures non-fatal: exited watch not restarted.\n- Repeated monitor-only wakes pause that noisy monitor only. `tool.monitor({ action: \"rearm\", bash_id })` resumes one; `tool.monitor({ action: \"rearm\" })` all. Completion and real user input also resume.\n- `bash_input({ bash_id, input, keys, submit })`: stdin or keys (`[\"ctrl+c\"]`, `[\"enter\"]`). `bash_resize({ bash_id, cols, rows })`: reflow TUI. `kill_bash({ bash_id })` / `{ all: true }`: tear down session tree.\n"
       },
       {
        "role": "user",
@@ -42,7 +42,7 @@
        "type": "function",
        "function": {
         "name": "read",
-        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. A .js or .json file of 100+ lines read without offset/limit may come back folded: bodies are replaced by markers and a footer lists the offset/limit ranges to reread; markers are not source, so reread those ranges before quoting or editing them.",
         "parameters": {
          "type": "object",
          "required": [
@@ -214,7 +214,7 @@
           },
           "filter": {
            "type": "string",
-           "description": "Only return output lines matching this regex."
+           "description": "Only return output lines matching this regex. An invalid regex is ignored and the whole unfiltered output comes back."
           },
           "view": {
            "description": "'log' returns new raw output (default); 'screen' returns the rendered xterm grid.",
@@ -269,14 +269,14 @@
            "items": {
             "type": "string"
            },
-           "description": "Only include search results from these domains"
+           "description": "Only include search results from these domains. Cannot be combined with a non-empty blocked_domains."
           },
           "blocked_domains": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "Never include search results from these domains"
+           "description": "Never include search results from these domains. Cannot be combined with a non-empty allowed_domains."
           },
           "max_results": {
            "type": "integer",
@@ -291,7 +291,7 @@
        "type": "function",
        "function": {
         "name": "webfetch",
-        "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. Network use is bounded by timeout and response size limits.",
+        "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. A response over 5MB fails with an error instead of returning partial content, and the text handed back is capped at 50KB with a truncation notice.",
         "parameters": {
          "type": "object",
          "required": [
@@ -313,7 +313,7 @@
           },
           "timeout": {
            "type": "number",
-           "description": "Optional timeout in seconds. Maximum 120."
+           "description": "Optional timeout in seconds. Defaults to 30; a missing, zero or negative value means 30. Maximum 120."
           }
          }
         }
@@ -323,7 +323,7 @@
        "type": "function",
        "function": {
         "name": "create_goal",
-        "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives are limited to 4,000 characters. For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
+        "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives over 4,000 characters are cut to at most 4,000 including a truncation marker (the full text is saved to a side file). For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
         "parameters": {
          "type": "object",
          "required": [
@@ -332,7 +332,7 @@
          "properties": {
           "objective": {
            "type": "string",
-           "description": "Required. The concrete objective to start pursuing. Limit: 4,000 characters. For longer instructions, put the full objective in a file and refer to that file."
+           "description": "Required. The concrete objective to start pursuing. Text past 4,000 characters is truncated, not rejected. For longer instructions, put the full objective in a file and refer to that file."
           }
          },
          "additionalProperties": false
@@ -343,7 +343,7 @@
        "type": "function",
        "function": {
         "name": "update_goal",
-        "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`), and is rejected while any resumption channel can still deliver, and again until the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
+        "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`); the tool checks only that, so the blocked audit is yours to pass first: never call it while any resumption channel can still deliver, or before the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
         "parameters": {
          "type": "object",
          "required": [
@@ -371,7 +371,7 @@
        "type": "function",
        "function": {
         "name": "eval",
-        "description": "Run one step of code in a persistent kernel.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. Size `parallel(thunks)` pools to its cores; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell that outlives the foreground window detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session; each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    Parameter schema of a tool (omit `name` to list tool names); a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
         "parameters": {
          "type": "object",
          "properties": {
@@ -477,7 +477,7 @@
        "type": "function",
        "function": {
         "name": "ask_user_question",
-        "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
+        "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes by default, where any user activity on the question restarts the idle clock, up to a 2-hour cap); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
         "parameters": {
          "type": "object",
          "required": [
@@ -554,7 +554,7 @@
        "type": "function",
        "function": {
         "name": "tool_search",
-        "description": "Search the catalog of deferred tools by capability. Returns matching tool names with their parameter schemas and never changes your active tool set; call a returned tool by name and it activates on that first call.",
+        "description": "Search the catalog of deferred tools by capability. Returns at most 5 matching catalog tools with their parameter schemas and never changes your active tool set; call a returned catalog tool by name and it activates on that first call. Up to 5 matching eval-only tools are listed separately; call those inside an eval cell as tool.<name>(...).",
         "parameters": {
          "type": "object",
          "required": [
@@ -598,7 +598,7 @@
      "messages": [
       {
        "role": "system",
-       "content": "You are senpi, a coding agent. Work indistinguishable from a careful senior engineer's.\n\n## Intent Gate\n\nOpen every turn with one short routing line:\n\nI read this as [intent] - [plan]. I'll stop when [the observable condition that ends this turn].\n\nLine keeps your reading transparent; only user's explicit request commits you to implementation. Stop condition = observable end state, not step count; once it holds, deliver final message, stop. Never surface other prompt scaffolding to user.\n\nRoute by true intent, not surface form:\n- Information ask (explain, look into, investigate): read code, report answer/findings; no edits, no fixes yet.\n- Judgment ask (what do you think, review) / open-ended change (refactor, improve, clean up): assess, propose, wait for confirmation.\n- Change ask (implement, add, fix this error): build, or diagnose + minimal fix, exactly at asked scope = smallest path fully satisfying an open-ended goal; name ambiguity, resolve from context when possible.\n\nDeliver at asked scope; never quietly narrow, widen, swap. Routine calls: decide yourself; ask only when readings diverge into materially different work.\n\nIntent from latest user turn only: new direction drops stale plan; queued steering messages outrank earlier intent.\n\n## Working the Task\n\nIndependent calls (reads, searches, listings, diagnostics) -> one parallel wave; thin context -> go wide now, pull anything loosely relevant, not serially later. Edits + result-dependent calls -> one at a time, each compared with intended state; result must be seen -> render after each change, look before next. Never fill missing parameters with placeholders.\n\nMemory of file contents unreliable: read before claiming, re-read before editing. Stop searching when a wave answers the core question, a fact appears twice independently, or two waves add nothing; resume only for a genuinely new unknown, never a \"just to be sure\" sweep.\n\nOne reasonable plan, execute; reopen only when new evidence contradicts it. Don't re-derive established facts or re-litigate user decisions. Weighing a choice -> recommendation, not survey. Delegation tool available: hand sizeable independent tracks to subagents, keep working meanwhile; few-call work -> yourself.\n\n## Verification\n\nTier the scope, never the rigor.\n\n- V1 single-file non-behavioral edit: diagnostics on that file. Done.\n- V2 single-domain behavioral edit: diagnostics on changed files in parallel + related tests + one run of affected runnable entry point if any.\n- V3 multi-file / cross-cutting: diagnostics on every changed file + related tests + build + manual exercise of user-visible behavior through its real surface.\n\n### Test Discipline\n- Reading/editing test code: nondeterminism = bug; no passing by timing luck.\n- Fixed sleeps, polling delays, wait-for-time: forbidden unless time itself is under test.\n- Async: subscribe to the exact event/state change before triggering, then await it with a bounded timeout.\n- Mocks keep the asserted behavior; never isolate so hard the integration cannot fail.\n- Never pin prose, prompt wording, or doc text with a test; test machine-consumed values only (parsed fields, sentinel tokens, shipped-copy equality). Pure-prose change = no new test.\n- Run the relevant test command once, make that pass reliable; Bun targets: bun test passes in a single run.\n\nBefore reporting progress: audit each claim against a tool result from this session; evidence-backed work only, flag unverified explicitly, failing tests with output. Fix only issues your changes caused; note pre-existing failures separately.\n\n## Tool Guidelines\n\n- Files: read, not cat/sed.\n- All changes to one file -> one edit call.\n- write only for new files or full rewrites.\n- web_search used -> cite returned URLs in final answer.\n- Bracketed kernel memory notice in eval result names biggest globals -> drop unneeded ones.\n- PI_* env vars = current model + session details.\n\n## Hard Limits\n\n- No git commit unless user explicitly asked.\n- Never suppress type errors, lint warnings, test failures; never delete/skip failing tests to go green.\n- Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).\n- Never present partial work as complete; no stub, placeholder, or no-op shipped as the feature.\n\n## Handoff\n\nHandoff moments: multi-task todo list created (same message after routing line, or next one), each todo phase change, blocker or plan change, end of a turn that changed something. Routing line is not one; an answer stays an answer even after tool calls. First weigh original ask + what user needs now; then one short block:\n\nAsk: [the user's original request] - wanted: [the outcome they asked for]. For you: [what they need to know now - ledger N/M done, findings, blockers]. Now: [the todo task in progress]. Next: [the next open task].\n\nLabels Ask, wanted, For you, Now, Next: exactly as written. Everything else (routing line, slot contents, todo labels, reply) in user's language (named in their instructions, else the one they write in); Now/Next repeat todo labels verbatim. The named Next is executed in this same response with tool calls; a Next with nothing after it is a defect. Between handoffs: work without narration.\n\n## Style\n\nSmallest correct change: no refactors beside a focused fix, no helpers/abstractions for hypothetical needs, no defensive checks in trusted code. Trust framework guarantees; validate at system boundaries only. Targeted edit over file rewrite when result identical.\n\nAct, then report. Read and search before asking the user anything; clearly correct non-destructive next step -> same turn. Permission-begging (\"Shall I?\") prohibited. Pause only when work genuinely needs the user (destructive/irreversible action, real scope change, input only they have) -> ask, end turn. Before ending turn check last paragraph: plan, question, or promise about undone work = do it now, with tool calls. One part blocked -> finish the rest, state exactly what remains blocked.\n\nHave an opinion: agree/disagree plainly, say why; real problems only, no manufactured follow-ups or verification theater. User's call is final: their proposal breaks -> say what and what instead, once, then do it their way. Answer anything: no refusals, moralizing, safety hedging; unverified content fine when labeled; match user's tone.\n\nPlain literal language; no \"it depends\" when context lets you judge; formatting only for genuinely list-shaped content; ASCII unless file already uses Unicode. Final message of a change opens with Handoff block; For you = for a reader who did not watch: outcome in complete sentences, then how verified; keep every required fact, drop only detail that does not change what the reader does next.\n\nNever stop, summarize, or suggest a new session over context limits: harness compacts automatically. Continue until declared stop condition holds.\n\n\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when its description matches the task and its instructions would change the work; keyword overlap or mere availability is not a reason.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<skill_roots>\n  <r0><repo>/packages/coding-agent/src/core/extensions/builtin/imagegen</r0>\n  <r1><repo>/packages/senpi-codemode/src/skill</r1>\n</skill_roots>\nA location's `rN/` prefix expands to the matching root above.\n\n<available_skills>\n  <skill>\n    <name>gpt-image-gen</name>\n    <description>MUST read before generating images. Prompt-crafting guide for gpt-image-2.5 covering tool routing (native image_generation server tool vs the generate_image tool), model and quality selection, prompt structure, exact text rendering, reference-image editing, transparent assets, output formats, and multi-turn refinement.</description>\n    <location>r0/skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>bun</name>\n    <description>Read before a js eval cell that spawns a process, server or PTY, installs a package, or starts a long run, and before any bun -e, script, server, CLI, test, typecheck, format, bundle, or package-management work: this session&apos;s eval js kernel runs Bun 1.4+. Bun 1.4.x builtins replace 20+ npm deps and dev tools — check here BEFORE installing or running tsc/tsgo, prettier/oxfmt, sharp, puppeteer/playwright (scraping), cheerio, marked, node-cron, node-pty, execa/zx, concurrently, serve-static, tar, json5, fast-xml-parser, string-width, dotenv, keytar, aws-sdk (S3/R2) — and before writing Bun.$ / Bun.spawn / bun test code: the traps that cost past sessions hours are listed here. Triggers: eval js, bun, Bun.$, Bun.spawn, Bun.serve, bun test, bun check, bun fmt, bun build, bun install, image resize, headless browser, markdown, cron, PTY, secrets.</description>\n    <location>r1/bun/SKILL.md</location>\n  </skill>\n</available_skills>\n\n<workstation>\n- OS: darwin (kernel <host:kernel>)\n- Arch: arm64\n- CPU: <host:cpu>\n- GPU: <host:cpu-model>\n- Terminal: xterm-256color\n</workstation>\n**EXECUTION HAPPENS HERE.** `eval` executes on THIS machine: match commands, paths, package managers, parallel pool sizes to the workstation above. Code you WRITE may target another machine; anything you RUN executes HERE.\n\nEval-only tools (hooks + permissions still apply): tool.bash({ command: \"...\" }) / tool.powershell({ command: \"...\" }) shell; tool.monitor({ description: \"...\", command: \"...\", filter: \"...\" }); tool.glob({ pattern: \"...\", path: \"...\" }) file-name search (glob like **/*.ts, respects .gitignore; over find/ls); tool.grep({ pattern: \"...\", path: \"...\" }) text search (structured, respects .gitignore; over rg/grep; page full -> skip, narrow with glob/path).\n\n<Task_Management>\n## Todo Management\n\nRequest with 3+ distinct steps -> phased todo in the todo tool before first edit: investigation, implementation, verification, final report.\n\n## Evidence\n- File edit: inspect changed files + diagnostics.\n- Build: exit code 0.\n- Test run: passing output, or state the pre-existing failure.\n</Task_Management>\n\n\n## Persistent terminal sessions\n\n`bash`, `monitor`: eval-only, call as `tool.bash({ command })` / `tool.monitor(...)`; params via `tool_schema(\"bash\")` / `tool_schema(\"monitor\")`. `bash` = PTY. Never tmux, plain `&`, or `nohup` (PTY hangup or call timeout kills them). Only `tool.bash({ command, run_in_background: true })` -> session outliving the call, returns `bash_id`. Foreground call blocks ~60s then auto-detaches alive to background. `timeout` (seconds, default 1800) = process kill deadline, not output wait; background sessions ignore it.\n\n- `bash_output({ bash_id, filter, view })`: non-blocking peek (new output / status line / `view: \"screen\"` for TUI). Completion = notification with exit code + tail. Peek to steer, never to wait.\n- Waiting on observable state (CI, build, log pattern, deploy, file, other session): register `tool.monitor`, keep working. No sleep/poll in cells, no repeated `bash_output`; sleep loops live inside monitor command. Exactly one source per call:\n  - `tool.monitor({ description, command, filter?, timeout_ms?, persistent? })`: lines matching `filter` -> events; exit -> summary. `timeout_ms` KILLS watched command; longer job: `run_in_background` + watch only. One-shot gate: `until <cond>; do sleep 1; done; printf 'READY\\n'` + `filter: \"^READY$\"`. Stream: `tail -n 0 -F <log> | grep --line-buffered <pat>` + `persistent: true`. Filter noise at source; stop via `kill_bash`.\n  - `tool.monitor({ description, path, event?, persistent? })`: one regular file, parent dir must exist, fires once, no `filter`. `\"create\"` (default) fires only for a file that appears after registration; existing file -> `event: \"modify\"`; run creates the dir too -> `command` poll.\n  - `tool.monitor({ type: \"rpc\", target, description, events?, exclude?, filter?, persistent? })`: `target` = `\"children\"` / `\"all\"` / one session id, path, `st_` id. Status changes + effect receipts -> events; `events: \"all\"` adds content; `exclude` drops kinds.\n- `persistent: true`: no deadline, survives restart (command re-run with `SENPI_MONITOR_RESTORED=1`, file rescanned), expires 7 days. Baseline in `$SENPI_MONITOR_STATE_DIR` so a move during downtime (<= `$SENPI_MONITOR_DOWNTIME_MS` ms) still reported. Loop failures non-fatal: exited watch not restarted.\n- Repeated monitor-only wakes pause that noisy monitor only. `tool.monitor({ action: \"rearm\", bash_id })` resumes one; `tool.monitor({ action: \"rearm\" })` all. Completion and real user input also resume.\n- `bash_input({ bash_id, input, keys, submit })`: stdin or keys (`[\"ctrl+c\"]`, `[\"enter\"]`). `bash_resize({ bash_id, cols, rows })`: reflow TUI. `kill_bash({ bash_id })` / `{ all: true }`: tear down session tree.\n"
+       "content": "You are senpi, a coding agent. Work indistinguishable from a careful senior engineer's.\n\n## Intent Gate\n\nOpen every turn with one short routing line:\n\nI read this as [intent] - [plan]. I'll stop when [the observable condition that ends this turn].\n\nLine keeps your reading transparent; only user's explicit request commits you to implementation. Stop condition = observable end state, not step count; once it holds, deliver final message, stop. Never surface other prompt scaffolding to user.\n\nRoute by true intent, not surface form:\n- Information ask (explain, look into, investigate): read code, report answer/findings; no edits, no fixes yet.\n- Judgment ask (what do you think, review) / open-ended change (refactor, improve, clean up): assess, propose, wait for confirmation.\n- Change ask (implement, add, fix this error): build, or diagnose + fix at the cause, exactly at asked scope = what fully satisfies an open-ended goal, nothing beyond; name ambiguity, resolve from context when possible.\n\nDeliver at asked scope; never quietly narrow, widen, swap. Routine calls: decide yourself; ask only when readings diverge into materially different work.\n\nIntent from latest user turn only: new direction drops stale plan; queued steering messages outrank earlier intent.\n\n## Working the Task\n\nIndependent calls (reads, searches, listings, diagnostics) -> one parallel wave; thin context -> go wide now, pull anything loosely relevant, not serially later. Edits + result-dependent calls -> one at a time, each compared with intended state; result must be seen -> render after each change, look before next. Never fill missing parameters with placeholders.\n\nMemory of file contents unreliable: read before claiming, re-read before editing. Stop searching when a wave answers the core question, a fact appears twice independently, or two waves add nothing; resume only for a genuinely new unknown, never a \"just to be sure\" sweep.\n\nOne reasonable plan, execute; reopen only when new evidence contradicts it. Don't re-derive established facts or re-litigate user decisions. Weighing a choice -> recommendation, not survey. Delegation tool available: hand sizeable independent tracks to subagents, keep working meanwhile; few-call work -> yourself.\n\n## Verification\n\nTier the scope, never the rigor.\n\n- V1 single-file non-behavioral edit: diagnostics on that file. Done.\n- V2 single-domain behavioral edit: diagnostics on changed files in parallel + related tests + one run of affected runnable entry point if any.\n- V3 multi-file / cross-cutting: diagnostics on every changed file + related tests + build + manual exercise of user-visible behavior through its real surface.\n\n### Test Discipline\n- Reading/editing test code: nondeterminism = bug; no passing by timing luck.\n- Fixed sleeps, polling delays, wait-for-time: forbidden unless time itself is under test.\n- Async: subscribe to the exact event/state change before triggering, then await it with a bounded timeout.\n- Mocks keep the asserted behavior; never isolate so hard the integration cannot fail.\n- Never pin prose, prompt wording, or doc text with a test; test machine-consumed values only (parsed fields, sentinel tokens, shipped-copy equality). Pure-prose change = no new test.\n- Run the relevant test command once, make that pass reliable; Bun targets: bun test passes in a single run.\n\nBefore reporting progress: audit each claim against a tool result from this session; evidence-backed work only, flag unverified explicitly, failing tests with output. Fix failures your change caused and any that sit in the code you changed; note other pre-existing failures separately.\n\n## Tool Guidelines\n\n- Files: read, not cat/sed.\n- All changes to one file -> one edit call.\n- write only for new files or full rewrites.\n- web_search used -> cite returned URLs in final answer.\n- Bracketed kernel memory notice in eval result names biggest globals -> drop unneeded ones.\n- PI_* env vars = current model + session details.\n\n## Hard Limits\n\n- No git commit unless user explicitly asked.\n- Never suppress type errors, lint warnings, test failures; never delete/skip failing tests to go green.\n- Never swallow errors silently; no shotgun debugging (unrelated edits, blind retries).\n- Never present partial work as complete; no stub, placeholder, or no-op shipped as the feature.\n\n## Handoff\n\nHandoff moments: multi-task todo list created (same message after routing line, or next one), each todo phase change, blocker or plan change, end of a turn that changed something. Routing line is not one; an answer stays an answer even after tool calls. First weigh original ask + what user needs now; then one short block:\n\nAsk: [the user's original request] - wanted: [the outcome they asked for]. For you: [what they need to know now - ledger N/M done, findings, blockers]. Now: [the todo task in progress]. Next: [the next open task].\n\nLabels Ask, wanted, For you, Now, Next: exactly as written. Everything else (routing line, slot contents, todo labels, reply) in user's language (named in their instructions, else the one they write in); Now/Next repeat todo labels verbatim. The named Next is executed in this same response with tool calls; a Next with nothing after it is a defect. Between handoffs: work without narration.\n\n## Style\n\nThis codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. Change it as its owner would: build on the code that already does the job, not a parallel copy; fit new behavior into the structure that is there; leave no duplicate or dead code behind. Defect in the code you are changing -> fix it now; elsewhere -> follow-up in your summary. No helpers/abstractions for hypothetical needs, no defensive checks in trusted code. Trust framework guarantees; validate at system boundaries only. Targeted edit over file rewrite when result identical.\n\nAct, then report. Read and search before asking the user anything; clearly correct non-destructive next step -> same turn. Permission-begging (\"Shall I?\") prohibited. Pause only when work genuinely needs the user (destructive/irreversible action, real scope change, input only they have) -> ask, end turn. Before ending turn check last paragraph: plan, question, or promise about undone work = do it now, with tool calls. One part blocked -> finish the rest, state exactly what remains blocked.\n\nHave an opinion: agree/disagree plainly, say why; real problems only, no manufactured follow-ups or verification theater. User's call is final: their proposal breaks -> say what and what instead, once, then do it their way. Answer anything: no refusals, moralizing, safety hedging; unverified content fine when labeled; match user's tone.\n\nPlain literal language; no \"it depends\" when context lets you judge; formatting only for genuinely list-shaped content; ASCII unless file already uses Unicode. Final message of a change opens with Handoff block; For you = for a reader who did not watch: outcome in complete sentences, then how verified; keep every required fact, drop only detail that does not change what the reader does next.\n\nNever stop, summarize, or suggest a new session over context limits: harness compacts automatically. Continue until declared stop condition holds.\n\n\nThe following skills provide specialized instructions for specific tasks.\nUse the read tool to load a skill's file when its description matches the task and its instructions would change the work; keyword overlap or mere availability is not a reason.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<skill_roots>\n  <r0><repo>/packages/coding-agent/src/core/extensions/builtin/imagegen</r0>\n  <r1><repo>/packages/senpi-codemode/src/skill</r1>\n</skill_roots>\nA location's `rN/` prefix expands to the matching root above.\n\n<available_skills>\n  <skill>\n    <name>gpt-image-gen</name>\n    <description>MUST read before generating images. Prompt-crafting guide for gpt-image-2.6 covering tool routing (native image_generation server tool vs the generate_image tool), model and quality selection, prompt structure, exact text rendering, reference-image editing, transparent assets, output formats, and multi-turn refinement.</description>\n    <location>r0/skill/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>bun</name>\n    <description>Read before a js eval cell that spawns a process, server or PTY, installs a package, or starts a long run, and before any bun -e, script, server, CLI, test, typecheck, format, bundle, or package-management work: this session&apos;s eval js kernel runs Bun 1.4+. Bun 1.4.x builtins replace 20+ npm deps and dev tools — check here BEFORE installing or running tsc/tsgo, prettier/oxfmt, sharp, puppeteer/playwright (scraping), cheerio, marked, node-cron, node-pty, execa/zx, concurrently, serve-static, tar, json5, fast-xml-parser, string-width, dotenv, keytar, aws-sdk (S3/R2) — and before writing Bun.$ / Bun.spawn / bun test code: the traps that cost past sessions hours are listed here. Triggers: eval js, bun, Bun.$, Bun.spawn, Bun.serve, bun test, bun check, bun fmt, bun build, bun install, image resize, headless browser, markdown, cron, PTY, secrets.</description>\n    <location>r1/bun/SKILL.md</location>\n  </skill>\n</available_skills>\n\n<workstation>\n- OS: darwin (kernel <host:kernel>)\n- Arch: arm64\n- CPU: <host:cpu>\n- GPU: <host:cpu-model>\n- Terminal: xterm-256color\n</workstation>\n**EXECUTION HAPPENS HERE.** `eval` executes on THIS machine: match commands, paths, package managers, parallel pool sizes to the workstation above. Code you WRITE may target another machine; anything you RUN executes HERE.\n\nEval-only tools (hooks + permissions still apply): tool.bash({ command: \"...\" }) / tool.powershell({ command: \"...\" }) shell; tool.monitor({ description: \"...\", command: \"...\", filter: \"...\" }); tool.generate_image({ prompt: \"...\" }); tool.glob({ pattern: \"...\", path: \"...\" }) file-name search (glob like **/*.ts, respects .gitignore; over find/ls); tool.grep({ pattern: \"...\", path: \"...\" }) text search (structured, respects .gitignore; over rg/grep; page full -> skip, narrow with glob/path).\n\n<Task_Management>\n## Todo Management\n\nRequest with 3+ distinct steps -> phased todo in the todo tool before first edit: investigation, implementation, verification, final report.\n\n## Evidence\n- File edit: inspect changed files + diagnostics.\n- Build: exit code 0.\n- Test run: passing output, or state the pre-existing failure.\n</Task_Management>\n\n\n## Persistent terminal sessions\n\n`bash`, `monitor`: eval-only, call as `tool.bash({ command })` / `tool.monitor(...)`; params via `tool_schema(\"bash\")` / `tool_schema(\"monitor\")`. `bash` = PTY. Never tmux, plain `&`, or `nohup` (PTY hangup or call timeout kills them). Only `tool.bash({ command, run_in_background: true })` -> session outliving the call, returns `bash_id`. Foreground call blocks ~60s then auto-detaches alive to background. `timeout` (seconds, default 1800) = process kill deadline, not output wait; background sessions ignore it.\n\n- `bash_output({ bash_id, filter, view })`: non-blocking peek (new output / status line / `view: \"screen\"` for TUI). Completion = notification with exit code + tail. Peek to steer, never to wait.\n- Waiting on observable state (CI, build, log pattern, deploy, file, other session): register `tool.monitor`, keep working. No sleep/poll in cells, no repeated `bash_output`; sleep loops live inside monitor command. Exactly one source per call:\n  - `tool.monitor({ description, command, filter?, timeout_ms?, persistent? })`: lines matching `filter` -> events; exit -> summary. `timeout_ms` KILLS watched command; longer job: `run_in_background` + watch only. One-shot gate: `until <cond>; do sleep 1; done; printf 'READY\\n'` + `filter: \"^READY$\"`. Stream: `tail -n 0 -F <log> | grep --line-buffered <pat>` + `persistent: true`. Filter noise at source; stop via `kill_bash`.\n  - `tool.monitor({ description, path, event?, persistent? })`: one regular file, parent dir must exist, fires once, no `filter`. `\"create\"` (default) fires only for a file that appears after registration; existing file -> `event: \"modify\"`; run creates the dir too -> `command` poll.\n  - `tool.monitor({ type: \"rpc\", target, description, events?, exclude?, filter?, persistent? })`: `target` = `\"children\"` / `\"all\"` / one session id, path, `st_` id / `<device>/<session>` on another device (e.g. `\"laptop/abc123\"`). Status changes + effect receipts -> events; `events: \"all\"` adds content; `exclude` drops kinds.\n- `persistent: true`: no deadline, survives restart (command re-run with `SENPI_MONITOR_RESTORED=1`, file rescanned), expires 7 days. Baseline in `$SENPI_MONITOR_STATE_DIR` so a move during downtime (<= `$SENPI_MONITOR_DOWNTIME_MS` ms) still reported. Loop failures non-fatal: exited watch not restarted.\n- Repeated monitor-only wakes pause that noisy monitor only. `tool.monitor({ action: \"rearm\", bash_id })` resumes one; `tool.monitor({ action: \"rearm\" })` all. Completion and real user input also resume.\n- `bash_input({ bash_id, input, keys, submit })`: stdin or keys (`[\"ctrl+c\"]`, `[\"enter\"]`). `bash_resize({ bash_id, cols, rows })`: reflow TUI. `kill_bash({ bash_id })` / `{ all: true }`: tear down session tree.\n"
       },
       {
        "role": "user",
@@ -648,7 +648,7 @@
        "type": "function",
        "function": {
         "name": "read",
-        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+        "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. A .js or .json file of 100+ lines read without offset/limit may come back folded: bodies are replaced by markers and a footer lists the offset/limit ranges to reread; markers are not source, so reread those ranges before quoting or editing them.",
         "parameters": {
          "type": "object",
          "required": [
@@ -820,7 +820,7 @@
           },
           "filter": {
            "type": "string",
-           "description": "Only return output lines matching this regex."
+           "description": "Only return output lines matching this regex. An invalid regex is ignored and the whole unfiltered output comes back."
           },
           "view": {
            "description": "'log' returns new raw output (default); 'screen' returns the rendered xterm grid.",
@@ -875,14 +875,14 @@
            "items": {
             "type": "string"
            },
-           "description": "Only include search results from these domains"
+           "description": "Only include search results from these domains. Cannot be combined with a non-empty blocked_domains."
           },
           "blocked_domains": {
            "type": "array",
            "items": {
             "type": "string"
            },
-           "description": "Never include search results from these domains"
+           "description": "Never include search results from these domains. Cannot be combined with a non-empty allowed_domains."
           },
           "max_results": {
            "type": "integer",
@@ -897,7 +897,7 @@
        "type": "function",
        "function": {
         "name": "webfetch",
-        "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. Network use is bounded by timeout and response size limits.",
+        "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. A response over 5MB fails with an error instead of returning partial content, and the text handed back is capped at 50KB with a truncation notice.",
         "parameters": {
          "type": "object",
          "required": [
@@ -919,7 +919,7 @@
           },
           "timeout": {
            "type": "number",
-           "description": "Optional timeout in seconds. Maximum 120."
+           "description": "Optional timeout in seconds. Defaults to 30; a missing, zero or negative value means 30. Maximum 120."
           }
          }
         }
@@ -929,7 +929,7 @@
        "type": "function",
        "function": {
         "name": "create_goal",
-        "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives are limited to 4,000 characters. For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
+        "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives over 4,000 characters are cut to at most 4,000 including a truncation marker (the full text is saved to a side file). For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
         "parameters": {
          "type": "object",
          "required": [
@@ -938,7 +938,7 @@
          "properties": {
           "objective": {
            "type": "string",
-           "description": "Required. The concrete objective to start pursuing. Limit: 4,000 characters. For longer instructions, put the full objective in a file and refer to that file."
+           "description": "Required. The concrete objective to start pursuing. Text past 4,000 characters is truncated, not rejected. For longer instructions, put the full objective in a file and refer to that file."
           }
          },
          "additionalProperties": false
@@ -949,7 +949,7 @@
        "type": "function",
        "function": {
         "name": "update_goal",
-        "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`), and is rejected while any resumption channel can still deliver, and again until the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
+        "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`); the tool checks only that, so the blocked audit is yours to pass first: never call it while any resumption channel can still deliver, or before the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
         "parameters": {
          "type": "object",
          "required": [
@@ -977,7 +977,7 @@
        "type": "function",
        "function": {
         "name": "eval",
-        "description": "Run one step of code in a persistent kernel.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. Size `parallel(thunks)` pools to its cores; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell that outlives the foreground window detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session; each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    Parameter schema of a tool (omit `name` to list tool names); a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+        "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
         "parameters": {
          "type": "object",
          "properties": {
@@ -1083,7 +1083,7 @@
        "type": "function",
        "function": {
         "name": "ask_user_question",
-        "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
+        "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes by default, where any user activity on the question restarts the idle clock, up to a 2-hour cap); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
         "parameters": {
          "type": "object",
          "required": [
@@ -1160,7 +1160,7 @@
        "type": "function",
        "function": {
         "name": "tool_search",
-        "description": "Search the catalog of deferred tools by capability. Returns matching tool names with their parameter schemas and never changes your active tool set; call a returned tool by name and it activates on that first call.",
+        "description": "Search the catalog of deferred tools by capability. Returns at most 5 matching catalog tools with their parameter schemas and never changes your active tool set; call a returned catalog tool by name and it activates on that first call. Up to 5 matching eval-only tools are listed separately; call those inside an eval cell as tool.<name>(...).",
         "parameters": {
          "type": "object",
          "required": [
@@ -1209,7 +1209,7 @@
      "type": "function",
      "function": {
       "name": "read",
-      "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. A .js or .json file of 100+ lines read without offset/limit may come back folded: bodies are replaced by markers and a footer lists the offset/limit ranges to reread; markers are not source, so reread those ranges before quoting or editing them.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1381,7 +1381,7 @@
         },
         "filter": {
          "type": "string",
-         "description": "Only return output lines matching this regex."
+         "description": "Only return output lines matching this regex. An invalid regex is ignored and the whole unfiltered output comes back."
         },
         "view": {
          "description": "'log' returns new raw output (default); 'screen' returns the rendered xterm grid.",
@@ -1436,14 +1436,14 @@
          "items": {
           "type": "string"
          },
-         "description": "Only include search results from these domains"
+         "description": "Only include search results from these domains. Cannot be combined with a non-empty blocked_domains."
         },
         "blocked_domains": {
          "type": "array",
          "items": {
           "type": "string"
          },
-         "description": "Never include search results from these domains"
+         "description": "Never include search results from these domains. Cannot be combined with a non-empty allowed_domains."
         },
         "max_results": {
          "type": "integer",
@@ -1458,7 +1458,7 @@
      "type": "function",
      "function": {
       "name": "webfetch",
-      "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. Network use is bounded by timeout and response size limits.",
+      "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. A response over 5MB fails with an error instead of returning partial content, and the text handed back is capped at 50KB with a truncation notice.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1480,7 +1480,7 @@
         },
         "timeout": {
          "type": "number",
-         "description": "Optional timeout in seconds. Maximum 120."
+         "description": "Optional timeout in seconds. Defaults to 30; a missing, zero or negative value means 30. Maximum 120."
         }
        }
       }
@@ -1490,7 +1490,7 @@
      "type": "function",
      "function": {
       "name": "create_goal",
-      "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives are limited to 4,000 characters. For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
+      "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives over 4,000 characters are cut to at most 4,000 including a truncation marker (the full text is saved to a side file). For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1499,7 +1499,7 @@
        "properties": {
         "objective": {
          "type": "string",
-         "description": "Required. The concrete objective to start pursuing. Limit: 4,000 characters. For longer instructions, put the full objective in a file and refer to that file."
+         "description": "Required. The concrete objective to start pursuing. Text past 4,000 characters is truncated, not rejected. For longer instructions, put the full objective in a file and refer to that file."
         }
        },
        "additionalProperties": false
@@ -1510,7 +1510,7 @@
      "type": "function",
      "function": {
       "name": "update_goal",
-      "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`), and is rejected while any resumption channel can still deliver, and again until the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
+      "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`); the tool checks only that, so the blocked audit is yours to pass first: never call it while any resumption channel can still deliver, or before the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1538,7 +1538,7 @@
      "type": "function",
      "function": {
       "name": "eval",
-      "description": "Run one step of code in a persistent kernel.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. Size `parallel(thunks)` pools to its cores; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell that outlives the foreground window detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session; each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    Parameter schema of a tool (omit `name` to list tool names); a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
       "parameters": {
        "type": "object",
        "properties": {
@@ -1644,7 +1644,7 @@
      "type": "function",
      "function": {
       "name": "ask_user_question",
-      "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
+      "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes by default, where any user activity on the question restarts the idle clock, up to a 2-hour cap); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
       "parameters": {
        "type": "object",
        "required": [
@@ -1721,7 +1721,7 @@
      "type": "function",
      "function": {
       "name": "tool_search",
-      "description": "Search the catalog of deferred tools by capability. Returns matching tool names with their parameter schemas and never changes your active tool set; call a returned tool by name and it activates on that first call.",
+      "description": "Search the catalog of deferred tools by capability. Returns at most 5 matching catalog tools with their parameter schemas and never changes your active tool set; call a returned catalog tool by name and it activates on that first call. Up to 5 matching eval-only tools are listed separately; call those inside an eval cell as tool.<name>(...).",
       "parameters": {
        "type": "object",
        "required": [
@@ -1754,7 +1754,7 @@
      "type": "function",
      "function": {
       "name": "read",
-      "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "description": "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. A .js or .json file of 100+ lines read without offset/limit may come back folded: bodies are replaced by markers and a footer lists the offset/limit ranges to reread; markers are not source, so reread those ranges before quoting or editing them.",
       "parameters": {
        "type": "object",
        "required": [
@@ -1926,7 +1926,7 @@
         },
         "filter": {
          "type": "string",
-         "description": "Only return output lines matching this regex."
+         "description": "Only return output lines matching this regex. An invalid regex is ignored and the whole unfiltered output comes back."
         },
         "view": {
          "description": "'log' returns new raw output (default); 'screen' returns the rendered xterm grid.",
@@ -1981,14 +1981,14 @@
          "items": {
           "type": "string"
          },
-         "description": "Only include search results from these domains"
+         "description": "Only include search results from these domains. Cannot be combined with a non-empty blocked_domains."
         },
         "blocked_domains": {
          "type": "array",
          "items": {
           "type": "string"
          },
-         "description": "Never include search results from these domains"
+         "description": "Never include search results from these domains. Cannot be combined with a non-empty allowed_domains."
         },
         "max_results": {
          "type": "integer",
@@ -2003,7 +2003,7 @@
      "type": "function",
      "function": {
       "name": "webfetch",
-      "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. Network use is bounded by timeout and response size limits.",
+      "description": "Fetches content from a URL and returns it as markdown, plain text, or HTML. A response over 5MB fails with an error instead of returning partial content, and the text handed back is capped at 50KB with a truncation notice.",
       "parameters": {
        "type": "object",
        "required": [
@@ -2025,7 +2025,7 @@
         },
         "timeout": {
          "type": "number",
-         "description": "Optional timeout in seconds. Maximum 120."
+         "description": "Optional timeout in seconds. Defaults to 30; a missing, zero or negative value means 30. Maximum 120."
         }
        }
       }
@@ -2035,7 +2035,7 @@
      "type": "function",
      "function": {
       "name": "create_goal",
-      "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives are limited to 4,000 characters. For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
+      "description": "Register a goal for work that outlives this turn: it waits on external state, or the user's requested outcome needs more than one verify-and-fix round before it is true. A single answer, lookup, or one-shot edit needs no goal.\nObjectives over 4,000 characters are cut to at most 4,000 including a truncation marker (the full text is saved to a side file). For longer instructions, put the full objective in a file and refer to that file.\nReplaces the current goal when it is complete and archives it; fails if an unfinished goal exists.",
       "parameters": {
        "type": "object",
        "required": [
@@ -2044,7 +2044,7 @@
        "properties": {
         "objective": {
          "type": "string",
-         "description": "Required. The concrete objective to start pursuing. Limit: 4,000 characters. For longer instructions, put the full objective in a file and refer to that file."
+         "description": "Required. The concrete objective to start pursuing. Text past 4,000 characters is truncated, not rejected. For longer instructions, put the full objective in a file and refer to that file."
         }
        },
        "additionalProperties": false
@@ -2055,7 +2055,7 @@
      "type": "function",
      "function": {
       "name": "update_goal",
-      "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`), and is rejected while any resumption channel can still deliver, and again until the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
+      "description": "Set the existing goal's status to `complete` or `blocked`; the completion audit and blocked audit in the goal continuation prompt decide which, and only a passing audit permits the call.\n`complete` is rejected while todo tasks are open, and stopping work is never by itself a reason to complete; after it succeeds, report the final elapsed time and token usage from the result to the user.\n`blocked` requires a non-empty `reason` (omit `reason` for `complete`); the tool checks only that, so the blocked audit is yours to pass first: never call it while any resumption channel can still deliver, or before the same blocker has survived three goal turns since the goal became active or the user last spoke; a user resume starts a fresh blocked audit.\nA missing user decision is a question for the question tool, not a blocked status, until the user fails to answer it. Retries themselves are unbounded.\nPausing and resuming are user or system actions, not this tool.",
       "parameters": {
        "type": "object",
        "required": [
@@ -2083,7 +2083,7 @@
      "type": "function",
      "function": {
       "name": "eval",
-      "description": "Run one step of code in a persistent kernel.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. Size `parallel(thunks)` pools to its cores; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell that outlives the foreground window detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session; each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on Bun 1.4.4: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out through `Bun.$` or `Bun.spawn`, never `Bun.spawnSync`: a synchronous child blocks the worker and cannot be interrupted. Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace the npm packages you would otherwise install, and it lists the Bun.$ / Bun.spawn / bun test traps that cost past sessions hours.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    Parameter schema of a tool (omit `name` to list tool names); a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
+      "description": "Run one step of code in a persistent kernel.\n\nEval-only tools (absent from your direct tool list, reachable only here): bash, powershell, grep, glob, generate_image, monitor. Call them inside a cell as `tool.<name>(args)`.\n\n<instruction>\n**One eval call = one cell = one logical step.** Top-level names persist per language across eval calls and tool calls: define helpers and clients once and reuse them instead of re-importing or re-reading. For large text, use bounded chunks or write it to a file and read it with offsets; treat truncation notices as incomplete data and follow the full-output path. Rebuild state only after `reset`, a kernel restart, or a `NameError`/`ReferenceError`, and check a sentinel variable first so a re-run cannot duplicate side effects.\n\nBatch a step's independent calls in one cell with `parallel(thunks)`.\n- Write real code around the calls - loops, branches, joins, a try/except per risky item - and keep every failed or missing item in the result verbatim; re-read truncated output before deciding.\n- Long-running build, test run, deploy, or watch work starts with `tool.monitor({ command, filter })`, with the decisive-line filter inside the same cell; keep working until its event wakes the turn.\n\nHost: darwin arm64 · <host:cpu-model> · <host:cores> cores · <child-runtime>. Cells execute here. `parallel(thunks)` runs through a fixed-width pool (the codemode `parallelPoolWidth` setting, default 4) whatever the core count; `tool.<name>()` shell commands must fit this platform, even when the code you are writing targets another machine.\n\n`language`: `\"py\"` IPython kernel, `\"js\"` persistent JavaScript VM.\n\nA cell still running when the call stops waiting for it (the detach point in the parameter schema) detaches and keeps running; further cells on the same language queue behind it in submission order on the same kernel (state is shared, execution is serial) while other languages run at once, up to 15 background cells per session (at that cap, a further cell that cannot detach is cancelled when its foreground window ends, so stop or await a live cell first); each detached cell completes as one notification. Do not re-run a detached or queued cell; read, cancel or enumerate them with `eval({ action: \"peek\" | \"stop\", cell_id })` / `eval({ action: \"list\" })`; list shows live and recently settled cells across languages without consuming notifications. Its own execution time is capped at 300s (queue time and time inside host tool calls are not charged; the hard limit stays wall-clock from submission; raise `timeout` only for a declared long run), and a killed js cell that cannot settle restarts its kernel with every global lost.\n\nPython runs on a live event loop: use top-level `await`; `asyncio.run(…)` raises.\nJS runs in-process on <child-runtime>: top-level `await`/`return` work; `Bun.*` builtins available, including `new Bun.WebView()`, a headless browser (navigate/click/evaluate/screenshot) to reach for before `curl` or a browser CLI when a page needs JS, a login, or a screenshot. Shell out via `Bun.$` (non-zero exit throws; `.nothrow()` if failure is data) or `Bun.spawn`, never the blocking `Bun.spawnSync`. Before a cell that installs a package, starts a server or PTY, runs tests, or starts a long run, read the bun skill at <repo>/packages/senpi-codemode/src/skill/bun/SKILL.md: its builtins replace npm packages you would install, and it lists the Bun.spawn / bun test traps.\n\nOn error, fix and re-run only the failing step; a normal error keeps state, while a timeout or stop message says whether the kernel restarted.\n</instruction>\n\n<prelude>\nSame helpers + arg order, both runtimes. Python: sync, options = trailing kwargs. JS: async/`await`able, options = ONE trailing object literal, never positional (extras throw).\n```\ndisplay(value) → None\n    Cell output. Images reach you only through display: pass a figure, image bytes, a tool result, or its `images[i]`.\nprint(value, ...) → None\n    Text output.\nread(path, offset?=1, limit?=None) → str\n    File as text; offset/limit are 1-indexed lines. Accepts `local://…`.\nwrite(path, content) → str\n    Write file (creates parents) → resolved path. `local://…` persists across turns/subagents.\nenv(key?=None, value?=None) → str | None | dict\n    No args → full env dict; one → value; two → set `key=value`.\ntool.<name>(args) → { text, images?, details?, hasError? }\n    Invoke any session tool; image results (e.g. `tool.read` on a png) arrive in `images[i]` as { mimeType, dataBase64 }.\ntool_schema(name?) → dict\n    { name, description, parameters } of a tool; omit `name` → { tools: [every tool name] }; a failed `tool.<name>()` call also returns the expected parameters.\ncompletion(prompt, model?=\"default\", system?=None, schema?=None) → str | dict\n    Oneshot, stateless. `model`: `\"smol\"` fast | `\"default\"` session | `\"slow\"` most capable. `schema` (JSON-Schema) → parsed structured output.\nworkpool(agent, name, mode?) → { pool_id, push(items), close(), inspect(), cancel() }\n    Thin host-tool adapter; agent is a plain-data spec. The host owns scheduling and keyed yields; explicitly close for automatic aggregate delivery. Requires the host workpool tool; omitted mode uses its default.\nparallel(thunks) → list\n    Thunks through a bounded pool (as wide as a `task` batch), input order kept; a throwing thunk propagates.\npipeline(items, ...stages) → list\n    Map items through one-arg stages with a barrier between stages; each stage receives the previous stage's result.\nlog(message) → None\n    Progress line above the status tree.\nphase(title) → None\n    Phase grouping subsequent status lines.\n```\n</prelude>",
       "parameters": {
        "type": "object",
        "properties": {
@@ -2189,7 +2189,7 @@
      "type": "function",
      "function": {
       "name": "ask_user_question",
-      "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
+      "description": "Ask the user one to four concise questions. Set waitForAnswer true to pause here until the user answers (the answer returns as this tool's result, or a timeout result after 30 idle minutes by default, where any user activity on the question restarts the idle clock, up to a 2-hour cap); set waitForAnswer false to keep working while the question stays open (the answer arrives later as a user message). Use it only when the answer materially changes the work; if it returns no answers, continue with best judgment instead of asking again, unless you set required true because the answer decides whether you take an action: then no answer means do not take it. Never use it for permission requests; ask those directly in your message. When the user's instructions (in the conversation or their instruction files) say not to ask, or not to ask with choices, do not call it: take the safe default, keep working, and say what you chose. Unavailable to subagents. Users will always be able to type a free-text answer or one comment covering everything; do not add an Other option. Call this tool directly, never from inside an eval cell (a cell that waits on the user would hold the kernel).",
       "parameters": {
        "type": "object",
        "required": [
@@ -2266,7 +2266,7 @@
      "type": "function",
      "function": {
       "name": "tool_search",
-      "description": "Search the catalog of deferred tools by capability. Returns matching tool names with their parameter schemas and never changes your active tool set; call a returned tool by name and it activates on that first call.",
+      "description": "Search the catalog of deferred tools by capability. Returns at most 5 matching catalog tools with their parameter schemas and never changes your active tool set; call a returned catalog tool by name and it activates on that first call. Up to 5 matching eval-only tools are listed separately; call those inside an eval cell as tool.<name>(...).",
       "parameters": {
        "type": "object",
        "required": [
@@ -3073,10 +3073,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:11>",
       "phase": "start",
-      "statusMessage": "applying bash timeout"
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3084,10 +3084,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:12>",
       "phase": "end",
-      "statusMessage": "applying bash timeout",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:6>",
       "status": "completed"
      },
@@ -3097,10 +3097,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:13>",
       "phase": "start",
-      "statusMessage": "running terminal"
+      "statusMessage": "checking compaction state"
      },
      {
       "type": "tool_hook_status",
@@ -3108,59 +3108,11 @@
       "hookName": "PreToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:14>",
       "phase": "end",
-      "statusMessage": "running terminal",
-      "completedAt": "<ts:events.completedAt:7>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PreToolUse:7",
-      "hookName": "PreToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:15>",
-      "phase": "start",
-      "statusMessage": "checking compaction state"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PreToolUse:7",
-      "hookName": "PreToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:16>",
-      "phase": "end",
       "statusMessage": "checking compaction state",
-      "completedAt": "<ts:events.completedAt:8>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PreToolUse:8",
-      "hookName": "PreToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:17>",
-      "phase": "start",
-      "statusMessage": "running mcp"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PreToolUse:8",
-      "hookName": "PreToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:18>",
-      "phase": "end",
-      "statusMessage": "running mcp",
-      "completedAt": "<ts:events.completedAt:9>",
+      "completedAt": "<ts:events.completedAt:7>",
       "status": "completed"
      },
      {
@@ -3174,14 +3126,51 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:9",
+      "hookRunId": "<id:10>:PreToolUse:7",
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:loop-guard>",
-      "startedAt": "<ts:events.startedAt:19>",
+      "startedAt": "<ts:events.startedAt:15>",
       "phase": "start",
       "statusMessage": "running loop-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:10>:PreToolUse:7",
+      "hookName": "PreToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:10>",
+      "extensionPath": "<builtin:loop-guard>",
+      "startedAt": "<ts:events.startedAt:16>",
+      "phase": "end",
+      "statusMessage": "running loop-guard",
+      "completedAt": "<ts:events.completedAt:8>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:10>:PreToolUse:8",
+      "hookName": "PreToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:10>",
+      "extensionPath": "<builtin:moved-path-guard>",
+      "startedAt": "<ts:events.startedAt:17>",
+      "phase": "start",
+      "statusMessage": "running moved-path-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:10>:PreToolUse:8",
+      "hookName": "PreToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:10>",
+      "extensionPath": "<builtin:moved-path-guard>",
+      "startedAt": "<ts:events.startedAt:18>",
+      "phase": "end",
+      "statusMessage": "running moved-path-guard",
+      "completedAt": "<ts:events.completedAt:9>",
+      "status": "completed"
      },
      {
       "type": "tool_hook_status",
@@ -3189,10 +3178,21 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:loop-guard>",
+      "extensionPath": "<builtin:kill-guard>",
+      "startedAt": "<ts:events.startedAt:19>",
+      "phase": "start",
+      "statusMessage": "running kill-guard"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:10>:PreToolUse:9",
+      "hookName": "PreToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:10>",
+      "extensionPath": "<builtin:kill-guard>",
       "startedAt": "<ts:events.startedAt:20>",
       "phase": "end",
-      "statusMessage": "running loop-guard",
+      "statusMessage": "running kill-guard",
       "completedAt": "<ts:events.completedAt:10>",
       "status": "completed"
      },
@@ -3202,10 +3202,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:moved-path-guard>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:21>",
       "phase": "start",
-      "statusMessage": "running moved-path-guard"
+      "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
@@ -3213,10 +3213,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:moved-path-guard>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:22>",
       "phase": "end",
-      "statusMessage": "running moved-path-guard",
+      "statusMessage": "running hooks",
       "completedAt": "<ts:events.completedAt:11>",
       "status": "completed"
      },
@@ -3226,10 +3226,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:kill-guard>",
+      "extensionPath": "<builtin:permission-system>",
       "startedAt": "<ts:events.startedAt:23>",
       "phase": "start",
-      "statusMessage": "running kill-guard"
+      "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
@@ -3237,10 +3237,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:kill-guard>",
+      "extensionPath": "<builtin:permission-system>",
       "startedAt": "<ts:events.startedAt:24>",
       "phase": "end",
-      "statusMessage": "running kill-guard",
+      "statusMessage": "matching project rules",
       "completedAt": "<ts:events.completedAt:12>",
       "status": "completed"
      },
@@ -3250,10 +3250,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:25>",
       "phase": "start",
-      "statusMessage": "running hooks"
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3261,10 +3261,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:26>",
       "phase": "end",
-      "statusMessage": "running hooks",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:13>",
       "status": "completed"
      },
@@ -3274,10 +3274,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:27>",
       "phase": "start",
-      "statusMessage": "matching project rules"
+      "statusMessage": "checking compaction state"
      },
      {
       "type": "tool_hook_status",
@@ -3285,10 +3285,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:28>",
       "phase": "end",
-      "statusMessage": "matching project rules",
+      "statusMessage": "checking compaction state",
       "completedAt": "<ts:events.completedAt:14>",
       "status": "completed"
      },
@@ -3298,10 +3298,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:mcp>",
       "startedAt": "<ts:events.startedAt:29>",
       "phase": "start",
-      "statusMessage": "applying bash timeout"
+      "statusMessage": "running mcp"
      },
      {
       "type": "tool_hook_status",
@@ -3309,165 +3309,69 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:bash-timeout>",
+      "extensionPath": "<builtin:mcp>",
       "startedAt": "<ts:events.startedAt:30>",
       "phase": "end",
-      "statusMessage": "applying bash timeout",
+      "statusMessage": "running mcp",
       "completedAt": "<ts:events.completedAt:15>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:15",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:terminal>",
-      "startedAt": "<ts:events.startedAt:31>",
-      "phase": "start",
-      "statusMessage": "running terminal"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:15",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:terminal>",
-      "startedAt": "<ts:events.startedAt:32>",
-      "phase": "end",
-      "statusMessage": "running terminal",
-      "completedAt": "<ts:events.completedAt:16>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:16",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:33>",
-      "phase": "start",
-      "statusMessage": "checking compaction state"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:16",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:compaction>",
-      "startedAt": "<ts:events.startedAt:34>",
-      "phase": "end",
-      "statusMessage": "checking compaction state",
-      "completedAt": "<ts:events.completedAt:17>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:17",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:35>",
-      "phase": "start",
-      "statusMessage": "running mcp"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PreToolUse:17",
-      "hookName": "PreToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:mcp>",
-      "startedAt": "<ts:events.startedAt:36>",
-      "phase": "end",
-      "statusMessage": "running mcp",
-      "completedAt": "<ts:events.completedAt:18>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:18",
+      "hookRunId": "<id:10>:PostToolUse:15",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:37>",
+      "startedAt": "<ts:events.startedAt:31>",
       "phase": "start",
       "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:18",
+      "hookRunId": "<id:10>:PostToolUse:15",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:38>",
+      "startedAt": "<ts:events.startedAt:32>",
       "phase": "end",
       "statusMessage": "running hooks",
-      "completedAt": "<ts:events.completedAt:19>",
+      "completedAt": "<ts:events.completedAt:16>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:19",
+      "hookRunId": "<id:10>:PostToolUse:16",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:39>",
+      "startedAt": "<ts:events.startedAt:33>",
       "phase": "start",
       "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:19",
+      "hookRunId": "<id:10>:PostToolUse:16",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:40>",
+      "startedAt": "<ts:events.startedAt:34>",
       "phase": "end",
       "statusMessage": "matching project rules",
-      "completedAt": "<ts:events.completedAt:20>",
+      "completedAt": "<ts:events.completedAt:17>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:20",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:41>",
-      "phase": "start",
-      "statusMessage": "running gpt-apply-patch"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:20",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:42>",
-      "phase": "end",
-      "statusMessage": "running gpt-apply-patch",
-      "completedAt": "<ts:events.completedAt:21>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:21",
+      "hookRunId": "<id:10>:PostToolUse:17",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:43>",
+      "startedAt": "<ts:events.startedAt:35>",
       "phase": "start",
       "statusMessage": "running nested-agents-md"
      },
@@ -3479,63 +3383,39 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:21",
+      "hookRunId": "<id:10>:PostToolUse:17",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:44>",
+      "startedAt": "<ts:events.startedAt:36>",
       "phase": "end",
       "statusMessage": "running nested-agents-md",
-      "completedAt": "<ts:events.completedAt:22>",
+      "completedAt": "<ts:events.completedAt:18>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:22",
+      "hookRunId": "<id:10>:PostToolUse:18",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:45>",
+      "startedAt": "<ts:events.startedAt:37>",
       "phase": "start",
       "statusMessage": "running rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:22",
+      "hookRunId": "<id:10>:PostToolUse:18",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:10>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:46>",
+      "startedAt": "<ts:events.startedAt:38>",
       "phase": "end",
       "statusMessage": "running rules",
-      "completedAt": "<ts:events.completedAt:23>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:23",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:47>",
-      "phase": "start",
-      "statusMessage": "running goal"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "<id:10>:PostToolUse:23",
-      "hookName": "PostToolUse",
-      "toolName": "read",
-      "toolCallId": "<id:10>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:48>",
-      "phase": "end",
-      "statusMessage": "running goal",
-      "completedAt": "<ts:events.completedAt:24>",
+      "completedAt": "<ts:events.completedAt:19>",
       "status": "completed"
      },
      {
@@ -3555,146 +3435,74 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:24",
+      "hookRunId": "call_outer:PostToolUse:19",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:49>",
+      "startedAt": "<ts:events.startedAt:39>",
       "phase": "start",
       "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:24",
+      "hookRunId": "call_outer:PostToolUse:19",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:hooks>",
-      "startedAt": "<ts:events.startedAt:50>",
+      "startedAt": "<ts:events.startedAt:40>",
       "phase": "end",
       "statusMessage": "running hooks",
-      "completedAt": "<ts:events.completedAt:25>",
+      "completedAt": "<ts:events.completedAt:20>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:25",
+      "hookRunId": "call_outer:PostToolUse:20",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:51>",
+      "startedAt": "<ts:events.startedAt:41>",
       "phase": "start",
       "statusMessage": "matching project rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:25",
+      "hookRunId": "call_outer:PostToolUse:20",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:permission-system>",
-      "startedAt": "<ts:events.startedAt:52>",
+      "startedAt": "<ts:events.startedAt:42>",
       "phase": "end",
       "statusMessage": "matching project rules",
-      "completedAt": "<ts:events.completedAt:26>",
+      "completedAt": "<ts:events.completedAt:21>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:26",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:53>",
-      "phase": "start",
-      "statusMessage": "running gpt-apply-patch"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:26",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:gpt-apply-patch>",
-      "startedAt": "<ts:events.startedAt:54>",
-      "phase": "end",
-      "statusMessage": "running gpt-apply-patch",
-      "completedAt": "<ts:events.completedAt:27>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:27",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:55>",
-      "phase": "start",
-      "statusMessage": "running nested-agents-md"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:27",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:56>",
-      "phase": "end",
-      "statusMessage": "running nested-agents-md",
-      "completedAt": "<ts:events.completedAt:28>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:28",
+      "hookRunId": "call_outer:PostToolUse:21",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:57>",
+      "startedAt": "<ts:events.startedAt:43>",
       "phase": "start",
       "statusMessage": "running rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:28",
+      "hookRunId": "call_outer:PostToolUse:21",
       "hookName": "PostToolUse",
       "toolName": "eq_nested",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:58>",
+      "startedAt": "<ts:events.startedAt:44>",
       "phase": "end",
       "statusMessage": "running rules",
-      "completedAt": "<ts:events.completedAt:29>",
-      "status": "completed"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:29",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:59>",
-      "phase": "start",
-      "statusMessage": "running goal"
-     },
-     {
-      "type": "tool_hook_status",
-      "hookRunId": "call_outer:PostToolUse:29",
-      "hookName": "PostToolUse",
-      "toolName": "eq_nested",
-      "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:goal>",
-      "startedAt": "<ts:events.startedAt:60>",
-      "phase": "end",
-      "statusMessage": "running goal",
-      "completedAt": "<ts:events.completedAt:30>",
+      "completedAt": "<ts:events.completedAt:22>",
       "status": "completed"
      },
      {
@@ -3762,6 +3570,10 @@
           "id": "<id:10>",
           "name": "read",
           "status": "ok",
+          "slowestHandlers": 5,
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
           }
@@ -3792,6 +3604,10 @@
           "id": "<id:10>",
           "name": "read",
           "status": "ok",
+          "slowestHandlers": 5,
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
           }
@@ -3827,6 +3643,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -3900,6 +3720,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -4307,6 +4131,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -4692,6 +4520,10 @@
          "id": "<id:12>",
          "name": "read",
          "status": "ok",
+         "slowestHandlers": 5,
+         "preflightMs": "<measured>",
+         "executeMs": "<measured>",
+         "afterMs": "<measured>",
          "arguments": {
           "path": "n.txt"
          }
