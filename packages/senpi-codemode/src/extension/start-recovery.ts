@@ -20,10 +20,12 @@ type StartSession = (event: unknown, ctx: ExtensionContext) => Promise<void>;
  * failed re-creation is reported to every later eval until the next session_start. One stderr line names the
  * failed start with a hashed session id so a recurrence stays visible. A session that ended is never recovered.
  */
+type RecoveryReason = "failed_start" | "reload_shutdown";
+
 export class StartRecovery {
 	readonly #startSession: StartSession;
 	readonly #report: (line: string) => void;
-	#failedStartEvent: { readonly event: unknown } | undefined;
+	#pendingRecovery: { readonly event: unknown; readonly reason: RecoveryReason } | undefined;
 	#recreation: Promise<void> | undefined;
 	#recreationFailure: CodemodeRuntimeRecreationError | undefined;
 
@@ -41,9 +43,14 @@ export class StartRecovery {
 			this.#reset();
 		} catch (error) {
 			this.#reset();
-			this.#failedStartEvent = { event };
+			this.#pendingRecovery = { event, reason: "failed_start" };
 			throw error;
 		}
+	}
+
+	sessionReloadShutdown(): void {
+		this.#reset();
+		this.#pendingRecovery = { event: { type: "session_start", reason: "reload" }, reason: "reload_shutdown" };
 	}
 
 	sessionEnded(): void {
@@ -53,10 +60,12 @@ export class StartRecovery {
 	wrapExecute<Args extends unknown[], Result>(
 		execute: (...args: Args) => Promise<Result>,
 		contextOf: (args: Args) => ExtensionContext,
+		resolveLatest?: () => (...args: Args) => Promise<Result>,
 	): (...args: Args) => Promise<Result> {
 		return async (...args) => {
+			const invoke = () => (resolveLatest ? resolveLatest() : execute)(...args);
 			try {
-				return await execute(...args);
+				return await invoke();
 			} catch (error) {
 				if (!(error instanceof CodemodeSessionDisposedError || error instanceof CodemodeSessionNotStartedError)) {
 					throw error;
@@ -65,18 +74,19 @@ export class StartRecovery {
 				const recreation = this.#recreation ?? this.#beginRecreation(contextOf(args));
 				if (recreation === undefined) throw error;
 				await recreation;
-				return await execute(...args);
+				return await invoke();
 			}
 		};
 	}
 
 	#beginRecreation(ctx: ExtensionContext): Promise<void> | undefined {
-		const failed = this.#failedStartEvent;
-		if (failed === undefined) return undefined;
+		const pending = this.#pendingRecovery;
+		if (pending === undefined) return undefined;
+		const cause = pending.reason === "reload_shutdown" ? "an incomplete reload" : "a failed session_start";
 		this.#report(
-			`[senpi-codemode] eval re-created a runtime left disposed by a failed session_start (session ${sessionHash(ctx)})`,
+			`[senpi-codemode] eval re-created a runtime left disposed by ${cause} (session ${sessionHash(ctx)})`,
 		);
-		const recreation = this.#startSession(failed.event, ctx).then(
+		const recreation = this.#startSession(pending.event, ctx).then(
 			() => {
 				this.#recreation = undefined;
 				this.#reset();
@@ -94,7 +104,7 @@ export class StartRecovery {
 	}
 
 	#reset(): void {
-		this.#failedStartEvent = undefined;
+		this.#pendingRecovery = undefined;
 		this.#recreationFailure = undefined;
 	}
 }
@@ -102,8 +112,13 @@ export class StartRecovery {
 export function withStartRecovery<Tool extends ReturnType<typeof createEvalTool>>(
 	recovery: StartRecovery,
 	tool: Tool,
+	resolveLatestExecute?: () => Tool["execute"],
 ): Tool {
-	return { ...tool, execute: recovery.wrapExecute(tool.execute, (args) => args[4]) };
+	return { ...tool, execute: recovery.wrapExecute(tool.execute, (args) => args[4], resolveLatestExecute) };
+}
+
+export function isReloadShutdownEvent(event: unknown): boolean {
+	return typeof event === "object" && event !== null && "reason" in event && event.reason === "reload";
 }
 
 function sessionHash(ctx: ExtensionContext): string {

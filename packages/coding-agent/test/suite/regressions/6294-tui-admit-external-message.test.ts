@@ -36,10 +36,10 @@ async function terminal(remoteOrigin?: typeof DEVICE, chainCountLimit?: number) 
 		const declared = await client.request({ type: "set_client_info", remoteOrigin });
 		expect(declared).toMatchObject({ success: true });
 	}
-	const deliveries = () =>
-		fixture.harness.session.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE);
+	const deliveries = async () =>
+		(await fixture.harness.session.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom_message" && entry.customType === SESSION_CONTROL_DELIVERY_TYPE,
+		);
 	return { fixture, client, deliveries };
 }
 
@@ -61,7 +61,7 @@ describe("TUI session control admit_external_message", () => {
 		});
 		expect(reply).toMatchObject({ type: "response", command: "admit_external_message", success: true });
 		expect(reply.data).toMatchObject({ kind: expect.any(String), turnId: expect.stringMatching(/^\d+$/) });
-		const [entry, ...rest] = deliveries();
+		const [entry, ...rest] = await deliveries();
 		expect(rest).toEqual([]);
 		expect(entry?.type === "custom_message" ? entry.details : undefined).toMatchObject({
 			remote_origin: DEVICE,
@@ -82,7 +82,7 @@ describe("TUI session control admit_external_message", () => {
 		expect(await client.request(record)).toMatchObject({ success: true });
 		const again = await client.request(record);
 		expect(again).toMatchObject({ success: true, data: { kind: "already_admitted" } });
-		expect(deliveries()).toHaveLength(1);
+		expect(await deliveries()).toHaveLength(1);
 	});
 
 	it("refuses a remote device sending as this machine's command line, as the RPC host does", async () => {
@@ -95,14 +95,14 @@ describe("TUI session control admit_external_message", () => {
 			sender: { kind: "command_line" },
 		});
 		expect(reply).toMatchObject({ success: false, errorCode: "sender_not_allowed" });
-		expect(deliveries()).toEqual([]);
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it("refuses a malformed record with the RPC host's field error", async () => {
 		const { client, deliveries } = await terminal(DEVICE);
 		const reply = await client.request({ type: "admit_external_message", deliveryId: "d-4", deliverAs: "followUp" });
 		expect(reply).toMatchObject({ success: false, error: expect.stringMatching(/^admit_external_message /) });
-		expect(deliveries()).toEqual([]);
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it("refuses a record that names its own remote origin, as the RPC host does", async () => {
@@ -116,7 +116,7 @@ describe("TUI session control admit_external_message", () => {
 			remote_origin: { deviceId: "forged" },
 		});
 		expect(reply).toMatchObject({ success: false, error: expect.stringMatching(/^admit_external_message /) });
-		expect(deliveries()).toEqual([]);
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it("runs the thread-chain guard before admitting", async () => {
@@ -130,7 +130,7 @@ describe("TUI session control admit_external_message", () => {
 			chainCount: 3,
 		});
 		expect(reply).toMatchObject({ success: false, errorCode: CHAIN_COUNT_LIMIT });
-		expect(deliveries()).toEqual([]);
+		expect(await deliveries()).toEqual([]);
 	});
 
 	it("keeps a connection's remote device fixed once declared", async () => {
@@ -153,7 +153,7 @@ describe("TUI session control admit_external_message", () => {
 			sender: PEER,
 		});
 		expect(reply).toMatchObject({ success: true });
-		const [entry] = deliveries();
+		const [entry] = await deliveries();
 		const details = entry?.type === "custom_message" ? entry.details : undefined;
 		expect(details).toMatchObject({ delivery_id: "rpc:local/d-5" });
 		expect(details).not.toHaveProperty("remote_origin");

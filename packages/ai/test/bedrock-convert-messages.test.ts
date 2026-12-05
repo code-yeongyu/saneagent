@@ -536,6 +536,28 @@ it.each([
 	expect(schema.required).toHaveLength(required.length);
 });
 
+// Tool arguments are always a JSON object, so a root branch that cannot be one (nullable roots,
+// boolean schemas, scalar types) never matches a call; dropping it lets the object branches merge.
+it.each(["anyOf", "oneOf", "allOf"] as const)("drops non-object Bedrock root %s branches", async (combiner) => {
+	const parameters = {
+		[combiner]: [
+			{ type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+			{ type: "null" },
+			true,
+		],
+	};
+	const { schema } = await captureToolSchema(parameters);
+	expect(schema).toEqual({ type: "object", properties: { path: { type: "string" } }, required: ["path"] });
+});
+
+it.each([
+	["an empty", []],
+	["an all-scalar", [{ type: "string" }, { type: "null" }]],
+])("removes %s Bedrock root union", async (_label, branches) => {
+	const { schema } = await captureToolSchema({ properties: { path: { type: "string" } }, anyOf: branches });
+	expect(schema).toEqual({ type: "object", properties: { path: { type: "string" } } });
+});
+
 it("adds Bedrock's missing root type without rewriting nested schemas", async () => {
 	const parameters = { properties: { value: { anyOf: [{ type: "string" }, { type: "number" }] } } };
 	expect((await captureToolSchema(parameters)).schema).toEqual({ type: "object", ...parameters });

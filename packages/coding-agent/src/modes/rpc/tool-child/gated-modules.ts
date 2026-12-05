@@ -67,7 +67,7 @@ export const WORKER_THREADS_REDIRECTS: Readonly<Record<string, string>> = {
 	worker_threads: GATED_WORKER_THREADS_ID,
 };
 
-export class NestedWorkerRefusedError extends Error {
+class NestedWorkerRefusedError extends Error {
 	readonly code = "tool_child_nested_worker_refused";
 	constructor() {
 		super(

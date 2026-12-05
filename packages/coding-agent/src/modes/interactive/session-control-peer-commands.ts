@@ -34,14 +34,14 @@ export function setClientInfo(
 	return success(command.id, "set_client_info");
 }
 
-export function admitTerminalDelivery(
+export async function admitTerminalDelivery(
 	session: AgentSession,
 	attachments: ControlAttachments,
 	connection: ControlConnection,
 	command: RpcAdmitExternalMessageCommand,
-): object {
+): Promise<object> {
 	const key = keyOf(connection);
-	const answer = admitExternalMessage(session, command, {
+	const answer = await admitExternalMessage(session, command, {
 		origin: attachments.roles.originOf(key),
 		connectionOrigin: attachments.roles.isDelegated(key) ? "delegated" : "local",
 	});

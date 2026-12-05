@@ -37,6 +37,9 @@ The guard was restored before the passing run.
 
 ## Real recovery surface
 
+> Retired by senpi#7989: a policy refusal no longer falls back, so the refusal pin and the
+> `refusal-unpin-compaction-qa.mjs` script below were removed. The record is kept as it was run.
+
 Exact invocation:
 
 ```sh

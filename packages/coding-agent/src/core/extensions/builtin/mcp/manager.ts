@@ -170,7 +170,11 @@ async function manage(
 }
 
 function isWritable(snapshot: McpServerSnapshot): boolean {
-	return snapshot.configState !== "untrusted" && (snapshot.source === "global" || snapshot.source === "project");
+	return (
+		snapshot.configState !== "untrusted" &&
+		snapshot.configState !== "invalid" &&
+		(snapshot.source === "global" || snapshot.source === "project")
+	);
 }
 
 function serverActions(
