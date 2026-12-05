@@ -18,10 +18,18 @@ let binding: { readonly config: HostWatchdogConfig | undefined } | undefined;
 /**
  * The supervisor binding, read once per process. The watch variables are removed as they are read (senpi#3815 review
  * L4), so no tool, shell or nested host this host starts inherits a binding to a supervisor that is not its own.
+ * On POSIX the binding belongs only to a host its supervisor bootstrapped with the internal key: a host without it
+ * inherited the variables from an ancestor that never removed them (one from before senpi#3815) and takes no public
+ * socket, handover target or watchdog from them (senpi#4176). Windows has no stdin bootstrap to prove it by.
  */
 export function hostWatchdogBinding(): HostWatchdogConfig | undefined {
-	binding ??= { config: consumeHostWatchdogEnv() };
+	binding ??= { config: supervisorBinding() };
 	return binding.config;
+}
+
+function supervisorBinding(): HostWatchdogConfig | undefined {
+	const inherited = consumeHostWatchdogEnv();
+	return process.platform === "win32" || getInternalHostBootstrap() !== undefined ? inherited : undefined;
 }
 
 export interface InternalHostTransport {
