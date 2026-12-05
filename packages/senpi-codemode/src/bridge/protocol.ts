@@ -130,14 +130,6 @@ const resultGlobalsSchema = {
 	globalNames: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 64 })),
 };
 
-const resultRestartSchema = {
-	/** Host-set: the bracketed notice that this cell ran on a kernel restarted after its interpreter died. */
-	notice: Type.Optional(Type.String()),
-	kernelState: Type.Optional(kernelStateSchema),
-	/** Host-set: up to 50 user global names lost when the previous kernel ended. */
-	lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
-};
-
 const kernelToHostMessageSchema = Type.Union([
 	Type.Object({ type: Type.Literal("ready"), memoryGlobals: Type.Optional(Type.Boolean()) }),
 	Type.Object({ type: Type.Literal("init-failed"), error: bridgeErrorSchema }),
@@ -168,7 +160,11 @@ const kernelToHostMessageSchema = Type.Union([
 		durationMs: Type.Integer({ minimum: 0 }),
 		memory: Type.Optional(kernelMemoryReportSchema),
 		...resultGlobalsSchema,
-		...resultRestartSchema,
+		/** Host-set: the bracketed notice that this cell ran on a kernel restarted after its interpreter died. */
+		notice: Type.Optional(Type.String()),
+		kernelState: Type.Optional(kernelStateSchema),
+		/** Host-set: up to 50 user global names lost when the previous kernel ended. */
+		lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
 	}),
 	Type.Object({
 		type: Type.Literal("result"),
@@ -178,7 +174,9 @@ const kernelToHostMessageSchema = Type.Union([
 		durationMs: Type.Integer({ minimum: 0 }),
 		memory: Type.Optional(kernelMemoryReportSchema),
 		...resultGlobalsSchema,
-		...resultRestartSchema,
+		notice: Type.Optional(Type.String()),
+		kernelState: Type.Optional(kernelStateSchema),
+		lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
 	}),
 	Type.Object({ type: Type.Literal("closed") }),
 	/** JS only: the answer to `retire-offer` when something is still alive in the kernel; it stays, state intact. */

@@ -102,7 +102,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(result.ok).toBe(true);
 		expect(result.globalNames).toEqual(["alpha", "beta", "delta", "gamma", "log"]);
 		expect(result.globalCount).toBe(5);
-	}, 30_000);
+	});
 
 	it("names lost globals after a worker-mode crash when globals were defined", async () => {
 		const kernel = makeKernel(makeDir());
@@ -126,7 +126,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(after.notice).toContain("Lost: alpha, beta, gamma");
 		expect(later.notice).toBeUndefined();
 		expect(later.kernelState).toBeUndefined();
-	}, 30_000);
+	});
 
 	it("names lost globals after a process-mode crash when globals were defined", async () => {
 		const kernel = makeKernel(makeDir(), { isolation: "process" });
@@ -147,7 +147,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		});
 		expect(after.notice).toContain("js kernel was restarted");
 		expect(after.notice).toContain("Lost: alpha, beta, gamma");
-	}, 30_000);
+	});
 
 	it("names all 3 defined globals on the first result after a forced restart and clears on the next", async () => {
 		const kernel = makeKernel(makeDir(), { fastInterrupt: true });
@@ -170,7 +170,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(later.notice).toBeUndefined();
 		expect(later.kernelState).toBeUndefined();
 		expect(later.lostGlobals).toBeUndefined();
-	}, 30_000);
+	});
 
 	it("caps named lost globals at 50 and reports both remaining and total counts when more than 50 are lost", async () => {
 		expect(NAMED_LOST_GLOBALS).toBe(50);
@@ -200,7 +200,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(after.notice).toContain("v49");
 		expect(after.notice).not.toContain("v50");
 		expect(after.notice).toContain("and 10 more (60 total)");
-	}, 30_000);
+	});
 
 	it("names lost JS globals once after session reload, host restart, or resume, and stays silent after explicit reset", async () => {
 		const artifactsDir = makeDir();
@@ -234,7 +234,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		const afterReset = await thirdKernel.run({ cellId: "after-reset", code: "return 3" });
 		expect(afterReset.notice).toBeUndefined();
 		expect(afterReset.kernelState).toBeUndefined();
-	}, 30_000);
+	});
 
 	it("announces lost JS globals once (never twice) when IdleParkingKernel restarts a parked kernel with artifactsDir", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -263,7 +263,7 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(after.notice).not.toContain("session reload, host restart, or resume");
 		expect(later.notice).toBeUndefined();
 		expect(later.kernelState).toBeUndefined();
-	}, 30_000);
+	});
 
 	it("populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells", async () => {
 		const normal = await cellBuilder().finalize({ type: "result", cellId: "c1", ok: true, durationMs: 1 });
