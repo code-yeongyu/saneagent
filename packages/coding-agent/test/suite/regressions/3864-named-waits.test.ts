@@ -128,7 +128,7 @@ it("normalizes monitor detail and terminal jobs while invalid detail keeps the c
 	});
 });
 
-it("restores named custody through the registry and recompute and still retires unpublished sources", () => {
+it("restores named custody through the registry and recompute and still retires unpublished sources", async () => {
 	const manager = SessionManager.inMemory();
 	const options = {
 		sessionId: manager.getSessionId(),
@@ -174,7 +174,7 @@ it("restores named custody through the registry and recompute and still retires 
 		state: "open",
 		items: "bad",
 	});
-	const controller = new SessionLifecycleController({ ...options, entries: manager.getEntries() });
+	const controller = new SessionLifecycleController({ ...options, entries: await manager.getEntries() });
 	controller.restoreComplete();
 	controller.obligations.syncSource("senpi-task", "children", 3, [
 		{ id: "review", description: "Review patch", startedAtMs },
@@ -190,13 +190,13 @@ it("restores named custody through the registry and recompute and still retires 
 			},
 		],
 	});
-	const record = manager
-		.getEntries()
-		.findLast((entry) => entry.type === "custom" && entry.customType === "session-lifecycle");
+	const record = (await manager.getEntries()).findLast(
+		(entry) => entry.type === "custom" && entry.customType === "session-lifecycle",
+	);
 	expect(record?.type).toBe("custom");
 	if (record?.type !== "custom") throw new Error("Missing lifecycle record");
 	expect(readLifecycleRecord(record.data)?.waitingOn).toEqual(controller.snapshot.waitingOn);
-	const restored = new SessionLifecycleController({ ...options, entries: manager.getEntries() });
+	const restored = new SessionLifecycleController({ ...options, entries: await manager.getEntries() });
 	restored.restoreComplete();
 	expect(restored.snapshot.waitingOn).toEqual(controller.snapshot.waitingOn);
 	restored.obligations.retireRestoredSources();

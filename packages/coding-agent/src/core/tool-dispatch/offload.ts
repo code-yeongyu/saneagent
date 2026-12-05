@@ -42,17 +42,13 @@ export function validateChildModuleRegistration(registration: unknown): void {
 }
 
 /** The absolute module path a registration names: relative paths resolve against the registering extension's file. */
-export function childModulePath(entry: RegisteredChildModule): string {
+function childModulePath(entry: RegisteredChildModule): string {
 	const module = entry.registration.module;
 	if (isAbsolute(module)) return module;
 	return resolve(dirname(entry.sourceInfo.path), module);
 }
 
-export function offloadJob(
-	entry: RegisteredChildModule,
-	args: unknown,
-	deadlineMs: number | undefined,
-): ToolChildModuleJob {
+function offloadJob(entry: RegisteredChildModule, args: unknown, deadlineMs: number | undefined): ToolChildModuleJob {
 	return {
 		modulePath: childModulePath(entry),
 		export: entry.registration.export,

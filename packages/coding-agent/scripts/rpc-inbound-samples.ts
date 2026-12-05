@@ -38,6 +38,7 @@ const ACCOUNT = "rpc-sample-account";
 type RpcInboundSampleTable = { readonly [K in RpcMethodType]: RpcInboundRecordOf<K> };
 
 export const RPC_INBOUND_SAMPLES = {
+	drain_if_idle: { type: "drain_if_idle", instanceId: SAMPLE_ID },
 	get_protocol_info: { type: "get_protocol_info" },
 	open_session: { type: "open_session" },
 	park_session: { type: "park_session", cwd: `${SAMPLE_PATH_ROOT}/cwd` },
@@ -50,11 +51,13 @@ export const RPC_INBOUND_SAMPLES = {
 	get_subscription_limits: { type: "get_subscription_limits" },
 	list_sessions: { type: "list_sessions" },
 	find_session: { type: "find_session", durableSessionId: SAMPLE_ID },
+	retire_session: { type: "retire_session", durableSessionId: SAMPLE_ID },
 	list_hands: { type: "list_hands" },
 	select_hand: { type: "select_hand", sessionId: SAMPLE_ID, device: null },
 	subscribe_sessions: { type: "subscribe_sessions", sessions: { ids: [SAMPLE_ID] } },
 	unsubscribe_sessions: { type: "unsubscribe_sessions", subscriptionId: SAMPLE_ID },
 	set_session_context: { type: "set_session_context", sessionId: SAMPLE_ID, patch: { sample: "rpc-inbound" } },
+	set_telemetry_consent: { type: "set_telemetry_consent", sessionId: SAMPLE_ID, consent: "declined" },
 	warm: { type: "warm" },
 	attach_session: { type: "attach_session", sessionId: SAMPLE_ID, durableSessionId: SAMPLE_ID },
 	release_attachment: { type: "release_attachment", sessionId: SAMPLE_ID },
@@ -218,7 +221,9 @@ export const RPC_INBOUND_SAMPLES = {
 		ifEtag: null,
 	},
 	extension_request: { type: "extension_request", name: "rpc-inbound-sample" },
+	read_extension_state: { type: "read_extension_state", name: "rpc-inbound-sample", observe: true },
 	"eval_cells.list": { type: "eval_cells.list" },
+	list_background: { type: "list_background" },
 	"eval_cells.peek": { type: "eval_cells.peek", cellId: SAMPLE_ID },
 	"eval_cells.stop": { type: "eval_cells.stop", cellId: SAMPLE_ID },
 	get_auth_providers: { type: "get_auth_providers" },
