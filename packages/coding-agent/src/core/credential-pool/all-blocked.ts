@@ -5,7 +5,7 @@ import type { RunSlot } from "./failover.ts";
  * cooldown is worth one request to learn it lifted; a reset hours away (a weekly or 5-hour limit) is not, or a
  * loop that restarts processes would send one request per restart (senpi#3131).
  */
-export const COOLING_PROBE_HORIZON_MS = 60 * 60_000;
+const COOLING_PROBE_HORIZON_MS = 60 * 60_000;
 
 function soonestCooling<TSlot extends RunSlot>(slots: readonly TSlot[], within: number): TSlot | undefined {
 	return slots
