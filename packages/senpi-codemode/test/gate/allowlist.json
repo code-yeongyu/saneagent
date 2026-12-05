@@ -1,6 +1,15 @@
 {
 	"version": 1,
 	"nodes": {
+		"senpi#8075": {
+			"additions": [
+				"legacyContracts/test/bench/hooked-roundtrip.test.ts/witnesses each nested read in the target session's pre- and post-tool hooks",
+				"legacyContracts/test/bench/inproc-latency.test.ts/does not count a missing tool as the expected missing-file result",
+				"legacyContracts/test/bench/inproc-latency.test.ts/drops twenty warm-ups and reports nearest-rank percentiles for two hundred real calls",
+				"legacyContracts/test/bench/run.test.ts/paired runtime scheduling reports only the explicitly selected scenario, with all comparison and calibration pairs"
+			],
+			"reason": "Four new benchmark contracts cover the installed probe, its error control, real hook witnesses, and scoped paired scheduling. No existing contract or prompt changes."
+		},
 		"senpi#7950": {
 			"additions": [
 				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/worker-secret-fill.js",
