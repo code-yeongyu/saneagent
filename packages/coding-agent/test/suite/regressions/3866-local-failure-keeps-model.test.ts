@@ -109,6 +109,39 @@ describe("senpi#3866: a local failure during a turn is not a model failure", () 
 		expect(`${harness.session.model?.provider}/${harness.session.model?.id}`).toBe("faux/faux-1");
 	});
 
+	// senpi#3890: the provider-scoped classifiers read only the error text. A local failure on that provider whose OS
+	// text carries their wording must still reach none of them: no same-model recovery, remint or retry.
+	it.each([
+		{ name: "request-shape 400", api: "anthropic-messages", provider: "anthropic", text: "invalid_request_error" },
+		{ name: "Cursor zero-token", api: undefined, provider: "cursor", text: "resource_exhausted" },
+		{
+			name: "Claude SDK remint",
+			api: undefined,
+			provider: "anthropic-subscription",
+			text: "Lock file is already being held",
+		},
+	])("a local failure reading like a $name never reaches that classifier", async ({ api, provider, text }) => {
+		const harness = await createHarness({
+			api,
+			provider,
+			models: [{ id: "faux-1" }],
+			settings: { retry: { enabled: true, maxRetries: 3, baseDelayMs: 1 } },
+		});
+		harnesses.push(harness);
+		const cause = Object.assign(new Error(`EIO: ${text}, fsync`), { code: "EIO", syscall: "fsync" });
+		harness.agent.queuedInputPort = failingJournalPort(cause);
+		harness.setResponses([fauxAssistantMessage("first answer"), fauxAssistantMessage("must not be requested")]);
+		harness.agent.followUp({ role: "user", content: [{ type: "text", text: "continue" }], timestamp: Date.now() });
+
+		await harness.session.prompt("hello");
+
+		const failure = lastAssistant(harness.session.messages);
+		expect(failure?.failureSource).toBe("local");
+		expect(failure?.errorMessage).toContain(text);
+		expect(harness.faux.getCallLog()).toHaveLength(1);
+		expect(harness.eventsOfType("auto_retry_start")).toEqual([]);
+	});
+
 	it("still falls back when the provider itself fails (control)", async () => {
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],

@@ -4182,7 +4182,9 @@ export class AgentSession {
 			contextUsage !== undefined &&
 			contextUsage.tokens !== null &&
 			shouldCompact(contextUsage.tokens, contextUsage.contextWindow, settings);
+		// A local failure (senpi#3866) is never a provider overflow, whatever its OS text reads like (senpi#3890).
 		const isOverflow =
+			!this._isLocalFailure(message) &&
 			!isNonRecoverableFixedOverheadOverflow(message) &&
 			((isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
 				this._isCursorPayloadOverflow(message));
@@ -4601,10 +4603,13 @@ export class AgentSession {
 		if (event.type === "agent_end" && this._lastAssistantMessage) {
 			const msg = this._lastAssistantMessage;
 			this._lastAssistantMessage = undefined;
-			endedInProviderError = msg.stopReason === "error" && !this._isLocalFailure(msg);
+			// The one gate for every model-side classifier below (senpi#3890): a failure the session's own bookkeeping
+			// raised (senpi#3866) carries an OS error whose text can read like any provider's wording.
+			const localFailure = this._isLocalFailure(msg);
+			endedInProviderError = msg.stopReason === "error" && !localFailure;
 			if (msg.stopReason !== "error") this._queuedDrainBackoffAttempt = 0;
 			if (msg.stopReason !== "error" && msg.stopReason !== "aborted") this._clearBlockedByHistory();
-			if (msg.stopReason === "error") {
+			if (endedInProviderError) {
 				const resetAt = limitResetAt(msg, this._fallbackWallNow());
 				if (resetAt !== undefined) this._runLimitResets.push(resetAt);
 				this._runLimitFailure ||=
@@ -4618,8 +4623,7 @@ export class AgentSession {
 			// Billing and quota exhaustion make the entry unusable for every session,
 			// whether or not the chain has a candidate left.
 			if (
-				msg.stopReason === "error" &&
-				!this._isLocalFailure(msg) &&
+				endedInProviderError &&
 				(isHealthExhaustionFailure(msg.errorMessage) || usageLimitScope(msg.errorMessage) === "account") &&
 				this.model
 			) {
@@ -4638,7 +4642,9 @@ export class AgentSession {
 			const retryAfterRequiredCompaction =
 				requiredAutoCompaction !== undefined && this._isRequiredCompactionError(msg);
 
-			const requestShape = this._requestShapeRecovery.decide(msg, this.model?.contextWindow ?? 0);
+			const requestShape = localFailure
+				? "not-request-shape"
+				: this._requestShapeRecovery.decide(msg, this.model?.contextWindow ?? 0);
 			if (requestShape === "not-request-shape") this._requestShapeRecovery.endStreak();
 			if (
 				requestShape !== "not-request-shape" &&
@@ -4655,9 +4661,9 @@ export class AgentSession {
 			// Retry transient failures normally and eligible hard errors only through a fallback.
 			const retryableError = requestShape === "not-request-shape" && this._isRetryableError(msg);
 			const hardErrorFallbackEligible = this._isHardErrorFallbackEligible(msg);
-			const cursorZeroTokenRe = isCursorZeroTokenResourceExhausted(msg);
-			const cursorQuotaRe = isCursorQuotaResourceExhausted(msg, this.model?.contextWindow ?? 0);
-			const claudeSdkSameModelRemint = this._isClaudeSdkSameModelRemintError(msg);
+			const cursorZeroTokenRe = !localFailure && isCursorZeroTokenResourceExhausted(msg);
+			const cursorQuotaRe = !localFailure && isCursorQuotaResourceExhausted(msg, this.model?.contextWindow ?? 0);
+			const claudeSdkSameModelRemint = !localFailure && this._isClaudeSdkSameModelRemintError(msg);
 			const retryCanAdmitProvider =
 				!userAbortSuppressedQueuedContinuation &&
 				this.settingsManager.getRetrySettings().enabled &&
@@ -12382,6 +12388,7 @@ export class AgentSession {
 			usageScope.projected &&
 			isRecoverableLength(assistantMessage, limitsModel?.maxTokens ?? 0);
 		const isOverflow =
+			!this._isLocalFailure(assistantMessage) &&
 			!isNonRecoverableFixedOverheadOverflow(assistantMessage) &&
 			((overflowEvidenceApplies &&
 				isContextOverflow(assistantMessage, contextWindow) &&
