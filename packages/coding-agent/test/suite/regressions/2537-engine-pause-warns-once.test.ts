@@ -38,9 +38,9 @@ describe("senpi#2537 a paused engine warns once, not once per refused event", ()
 			await harness.session.waitForIdle();
 		}
 
-		const refusals = harness.sessionManager
-			.getEntries()
-			.filter((entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_LIMIT_ENTRY_TYPE);
+		const refusals = (await harness.sessionManager.getEntries()).filter(
+			(entry) => entry.type === "custom" && entry.customType === ENGINE_TURN_LIMIT_ENTRY_TYPE,
+		);
 		expect(refusals.length).toBeGreaterThan(1);
 		expect(warnings.filter((message) => message.startsWith("Paused:"))).toHaveLength(1);
 	});

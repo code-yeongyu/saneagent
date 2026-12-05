@@ -15,7 +15,7 @@ export interface ProviderDefaultSelection {
  * env, Google ADC). Such a provider stays selectable but never outranks one the user configured
  * (senpi#2327). Compatibility sources without auth status report every provider as configured.
  */
-export function isAmbientOnlyProvider(source: ProviderAuthStatusSource, providerId: string): boolean {
+function isAmbientOnlyProvider(source: ProviderAuthStatusSource, providerId: string): boolean {
 	return source.getProviderAuthStatus?.(providerId).ambient === true;
 }
 

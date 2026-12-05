@@ -1,7 +1,6 @@
 import { rm } from "node:fs/promises";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseHostArgs } from "../src/cli/host-command.ts";
-import { probeHost } from "../src/modes/rpc/host-probe.ts";
 import { runHostRequest } from "../src/modes/rpc/host-runner.ts";
 import { readHostStatus } from "../src/modes/rpc/host-status.ts";
 import { signalGeneration } from "../src/modes/rpc/host-stop.ts";
@@ -23,6 +22,7 @@ import {
 	type HandoverRig,
 	startHandoverRig,
 } from "./helpers/rpc-idle-handover-support.ts";
+import { probeSandboxHost } from "./helpers/rpc-sandbox-host.ts";
 
 const scratches: GenerationScratch[] = [];
 const peers: JsonlPeer[] = [];
@@ -87,7 +87,7 @@ describe.skipIf(process.platform === "win32")("conditional idle handover refusal
 
 		expect(answer).toMatchObject({ operation_id: "op-1", state: "handover_blocked" });
 		expect(String(answer.reason)).toContain("successor_unavailable");
-		const after = await probeHost({ socket: host.qa.socket });
+		const after = await probeSandboxHost(host.qa);
 		expect(after?.instanceId).toBe(host.instanceId);
 		expect(after?.runtimeBuildId).toBe(host.buildA.runtimeBuildId);
 		expect(processAlive(host.firstPid)).toBe(true);
@@ -112,7 +112,7 @@ describe.skipIf(process.platform === "win32")("conditional idle handover refusal
 		);
 
 		expect(answer).toMatchObject({ operation_id: "op-1", state: "handover_blocked" });
-		const after = await probeHost({ socket: host.qa.socket });
+		const after = await probeSandboxHost(host.qa);
 		expect(after?.instanceId).toBe(host.instanceId);
 		expect(after?.runtimeBuildId).toBe(host.buildA.runtimeBuildId);
 		expect(processAlive(host.firstPid)).toBe(true);
@@ -191,10 +191,9 @@ describe.skipIf(process.platform === "win32")("conditional idle handover refusal
 
 		expect(mismatch).toMatchObject({ exitCode: 3, payload: { reason: "target_build_mismatch" } });
 		expect(stale).toMatchObject({ exitCode: 3, payload: { reason: "stale_generation" } });
-		expect(current).toMatchObject({
-			exitCode: 0,
-			payload: { action: "handover_completed", runtimeBuildId: host.buildA.runtimeBuildId },
-		});
-		expect((await probeHost({ socket: host.qa.socket }))?.instanceId).toBe(host.instanceId);
+		// senpi#7086: the named generation already runs the target build and its install is present, so the host's own
+		// already_current refusal is reported; nothing moved.
+		expect(current).toMatchObject({ exitCode: 3, payload: { action: "refuse", reason: "already_current" } });
+		expect((await probeSandboxHost(host.qa))?.instanceId).toBe(host.instanceId);
 	}, 120_000);
 });

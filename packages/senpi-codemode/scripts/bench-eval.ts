@@ -74,6 +74,7 @@ async function main(): Promise<number> {
 			"band-scope": { type: "string", default: DEFAULT_BAND_SCOPE },
 			out: { type: "string", default: "bench-report.json" },
 			runtimes: { type: "string" },
+			scenario: { type: "string" },
 			"inject-slow": { type: "string", multiple: true, default: [] },
 			"inject-loadavg": { type: "string" },
 			"inject-aa-offset": { type: "string", default: "1" },
@@ -113,10 +114,13 @@ async function main(): Promise<number> {
 	if (subset !== undefined)
 		console.log(`runtime subset (explicit --runtimes): ${runtimes.map((r) => r.id).join(", ")}`);
 	const blocks = Number(values.blocks);
+	const scope = values.scenario === undefined ? {} : { scenario: values.scenario };
+	if (values.scenario !== undefined) console.log(`scenario subset (explicit --scenario): ${values.scenario}`);
 	const reps = Number(values.reps);
 	if (!Number.isInteger(blocks) || blocks < 3 || !Number.isInteger(reps) || reps < MIN_REPS)
 		throw new RangeError(`bench requires at least three blocks and at least ${MIN_REPS} repetitions per side`);
 	const run = await runBlocks({
+		...scope,
 		targets,
 		runtimes,
 		blocks,
@@ -146,7 +150,7 @@ async function main(): Promise<number> {
 		});
 	const series = injected(run.series);
 	const decision = decide({ runtimes: run.runtimes, reps, bandScope, blockLoads, series, failures: run.failures });
-	const context = { targets, revisions, blocks, reps, bandScope, injections, calibrationOffset, blockLoads };
+	const context = { ...scope, targets, revisions, blocks, reps, bandScope, injections, calibrationOffset, blockLoads };
 	return finish(decision, out, { ...context, run, series });
 }
 

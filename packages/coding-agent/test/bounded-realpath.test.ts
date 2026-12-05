@@ -21,7 +21,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { foldPathForCaseInsensitiveFilesystem } from "../src/core/tools/bounded-realpath.ts";
 import { withFileMutationQueue } from "../src/core/tools/file-mutation-queue.ts";
 import { canonicalizeFilesystemPath } from "../src/core/tools/filesystem-policy.ts";
-import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../src/utils/paths.ts";
+import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../src/utils/realpath-without-open.ts";
 
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;

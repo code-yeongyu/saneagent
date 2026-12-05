@@ -1,3 +1,23 @@
+## 2026-11-30 - An `undefined` env entry unsets the name in the native PTY child (senpi#7901)
+
+### What changed
+
+- `crates/senpi-pty/src/lib.rs`: a `None` (JS `undefined`) value in `NativePtySessionOptions.env` now removes that name from the child instead of being ignored.
+- `crates/senpi-pty/src/session.rs`: `PtySessionOptions` gains `env_remove` / `.env_remove(key)`, applied with `CommandBuilder::env_remove` after the set values.
+- `crates/senpi-pty/src/session_tests.rs`: `pty_session_env_remove_unsets_an_inherited_name`.
+
+### Why
+
+- `portable-pty` starts every child from the real process environment, which under Bun still holds names deleted from `process.env`; the Bun and pipe-fallback backends already treated `undefined` as unset, the native one did not, so an engine-only name could not be withheld from a native PTY session.
+
+### Why an extension could not handle it
+
+- Native code.
+
+### Expected merge conflict zones
+
+- LOW: `crates/senpi-pty/src/lib.rs` (`into_session_options` env loop), `crates/senpi-pty/src/session.rs` (options struct and the spawn env loop).
+
 ## 2026-09-30 - Drop self-comparing unit tests from lib.rs (senpi#2447)
 
 ### What changed
