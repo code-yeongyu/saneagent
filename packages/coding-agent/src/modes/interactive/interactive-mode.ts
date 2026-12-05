@@ -312,7 +312,11 @@ import {
 import { getConfigValueEnvVarNames, isCommandConfigValue } from "../../core/resolve-config-value.ts";
 import { verifyApiKey } from "../../core/verify-api-key.ts";
 import { describeApiKeyVerification, describeLoginFailure, type LoginFailureNotice } from "./login-outcome.ts";
-import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
+import {
+	describeModelRefreshErrors,
+	refreshModelCatalogs,
+	refreshModelCatalogsOnRequest,
+} from "./model-catalog-refresh.ts";
 import {
 	liveModelChangeNotice,
 	type ModelChangeNotice,
@@ -8546,11 +8550,12 @@ export class InteractiveMode {
 			controller.abort();
 		}, 15_000);
 		try {
-			const result = await refreshModelCatalogs(this.session.modelRuntime, controller.signal);
+			const result = await refreshModelCatalogsOnRequest(this.session.modelRuntime, controller.signal);
+			const refreshErrors = describeModelRefreshErrors(result.errors);
 			if (result.aborted && timedOut) {
 				this.showWarning("Model refresh timed out; searching cached models.");
-			} else if (result.errors.size > 0) {
-				this.showWarning(`Could not refresh ${[...result.errors.keys()].join(", ")}; searching cached models.`);
+			} else if (refreshErrors) {
+				this.showWarning(refreshErrors);
 			}
 		} catch (error) {
 			this.showWarning(
@@ -8936,7 +8941,7 @@ export class InteractiveMode {
 					},
 				},
 			);
-			void refreshModelCatalogs(this.session.modelRuntime, controller.signal)
+			void refreshModelCatalogsOnRequest(this.session.modelRuntime, controller.signal)
 				.then((result) => {
 					if (disposed) return;
 					availableModels = [...this.session.modelRuntime.getAvailableSnapshot()];
@@ -8948,13 +8953,11 @@ export class InteractiveMode {
 						selector.updateModels(availableModels);
 					}
 					if (currentEnabledIds !== null) updateSessionModels(currentEnabledIds);
+					const refreshErrors = describeModelRefreshErrors(result.errors);
 					if (result.aborted && timedOut) {
 						selector.setRefreshStatus("Model refresh timed out; showing cached models.", "warning");
-					} else if (result.errors.size > 0) {
-						selector.setRefreshStatus(
-							`Could not refresh ${[...result.errors.keys()].join(", ")}; showing cached models.`,
-							"warning",
-						);
+					} else if (refreshErrors) {
+						selector.setRefreshStatus(refreshErrors, "warning");
 					} else {
 						selector.setRefreshStatus("Model catalogs refreshed.", "success");
 					}
