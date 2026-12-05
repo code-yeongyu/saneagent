@@ -7,6 +7,8 @@ const POINTER_BYTES = 8;
 const OBJECT_BYTES = 16;
 const FUNCTION_BYTES = 64;
 const INTERNAL_GLOBAL_PREFIX = "__senpi";
+const USER_SCOPE_KEY = Symbol.for("senpi.kernel.userScope");
+export const REPORTED_GLOBAL_NAMES = 64;
 const MIN_REPORTED_BYTES = 1024 * 1024;
 
 function intrinsicGetter(prototype, name) {
@@ -59,6 +61,26 @@ function isBlob(value) {
 
 export function captureGlobalBaseline() {
 	return new Set(Object.getOwnPropertyNames(globalThis));
+}
+
+/**
+ * Sorted user-defined global names (own properties on globalThis plus shadowed bindings in the kernel user scope),
+ * excluding the runtime baseline, extension prelude exports, and internal `__senpi*` properties. Never invokes getters.
+ */
+export function userGlobalNames(baseline, excluded) {
+	const names = new Set();
+	for (const name of Object.getOwnPropertyNames(globalThis)) {
+		if (baseline.has(name) || excluded?.has(name) || name.startsWith(INTERNAL_GLOBAL_PREFIX)) continue;
+		names.add(name);
+	}
+	const userScope = globalThis[USER_SCOPE_KEY];
+	if (userScope !== null && typeof userScope === "object") {
+		for (const name of Object.getOwnPropertyNames(userScope)) {
+			if (name.startsWith(INTERNAL_GLOBAL_PREFIX)) continue;
+			names.add(name);
+		}
+	}
+	return Array.from(names).sort();
 }
 
 /**
