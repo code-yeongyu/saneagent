@@ -12,9 +12,9 @@ import { join } from "node:path";
 export { withTimeout } from "./with-timeout.mjs";
 
 /** Marker emitted by prompt-bridge.ts buildPromptBlocks when senpi flattens history. */
-export const FLATTEN_MARKER = "<conversation_history>";
+const FLATTEN_MARKER = "<conversation_history>";
 /** Trailer buildPromptBlocks always appends, even when there is no history yet. */
-export const FLATTEN_TRAILER = "The above is the conversation history so far";
+const FLATTEN_TRAILER = "The above is the conversation history so far";
 
 /**
  * Loopback Anthropic-messages handler for the fullstack probe.

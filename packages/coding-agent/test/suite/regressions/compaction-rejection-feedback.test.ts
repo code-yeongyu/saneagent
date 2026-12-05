@@ -5,7 +5,7 @@ import { InteractiveMode } from "../../../src/modes/interactive/interactive-mode
 import { initTheme } from "../../../src/modes/interactive/theme/theme.ts";
 import { createHarness, type Harness } from "../harness.ts";
 
-function seedCompactableSession(harness: Harness): void {
+async function seedCompactableSession(harness: Harness): Promise<void> {
 	const now = Date.now();
 	harness.sessionManager.appendMessage({
 		role: "user",
@@ -34,7 +34,7 @@ function seedCompactableSession(harness: Harness): void {
 		content: [{ type: "text", text: "message to keep" }],
 		timestamp: now,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("Regression: manual /compact silent rejection", () => {
@@ -70,7 +70,7 @@ describe("Regression: manual /compact silent rejection", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		await expect(harness.session.compact()).rejects.toThrow(/[Cc]ompaction (rejected|failed)/);
 
@@ -100,7 +100,7 @@ describe("Regression: manual /compact silent rejection", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		await expect(harness.session.compact()).rejects.toThrow(/[Cc]ompaction/);
 

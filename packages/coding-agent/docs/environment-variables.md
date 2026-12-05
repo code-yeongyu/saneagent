@@ -98,6 +98,8 @@ These variables are read by Pi itself:
 | `PI_HYPERLINKS` | Override OSC 8 hyperlink detection with `1`, `0`, or `auto` |
 | `PI_IMAGE_PROTOCOL` | Override inline image detection with `kitty`, `iterm2`, `none`, or `auto` |
 | `PI_TRUE_COLOR` | Override truecolor detection with `1`, `0`, or `auto` |
+| `PI_CONTEXT_FILES_AGENT_DIR_ONLY` | `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`: overrides the `contextFiles.agentDirOnly` setting for every session of this process, a daemon's hosted sessions included (see [Settings](settings.md)). `SENPI_` and a distribution's own prefix (`OMO_` for OmO) take precedence over `PI_`. An unrecognised value falls back to the setting |
+| `PI_CONTEXT_FILES_STOP_AT` | A directory: overrides the `contextFiles.stopAt` setting, the inclusive boundary of every upward instruction-file walk. Same prefixes as above |
 
 `SENPI_HYPERLINKS`, `SENPI_IMAGE_PROTOCOL`, and `SENPI_TRUE_COLOR` are equivalent capability overrides for branded Senpi distributions. They take precedence over the legacy `PI_*` names when both are set; explicit settings in the terminal configuration take precedence over either environment variable. The image protocol accepts `kitty`, `iterm2`, `none`, or `auto`.
 | `PI_TUI_ESC_TIMEOUT` | How long to wait after a lone ESC before treating it as Escape, in milliseconds; defaults to `100` over SSH and `10` otherwise. Increase if Alt-key input is misread as Escape |

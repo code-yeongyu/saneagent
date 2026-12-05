@@ -76,7 +76,7 @@ export async function runTuiRpcCommand(
 					success: false,
 					error: "unknown_session",
 				};
-			const snapshot = getSnapshot(
+			const snapshot = await getSnapshot(
 				session,
 				{ tail: command.tail, maxBytes: command.maxBytes },
 				{
