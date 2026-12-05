@@ -71,10 +71,10 @@ async function blockingRun(
 	return { harness, next };
 }
 
-function resumedContext(harness: Harness): Context {
+async function resumedContext(harness: Harness): Promise<Context> {
 	const file = harness.sessionManager.getSessionFile();
 	if (!file) throw new Error("the session was not persisted");
-	const messages = convertToLlm(SessionManager.open(file).buildSessionContext().messages);
+	const messages = convertToLlm((await SessionManager.open(file).buildSessionContext()).messages);
 	return { systemPrompt: "You are a test assistant.", messages };
 }
 
@@ -89,7 +89,9 @@ describe("senpi#2920 an answer's words survive every queue operation", () => {
 			persistSession: true,
 			onAnswered: (session) => void session.session.abort(),
 		});
-		expect((await wordsAfterResults(anthropic, resumedContext(harness))).slice(0, 4)).toEqual(answerWordBlocks());
+		expect((await wordsAfterResults(anthropic, await resumedContext(harness))).slice(0, 4)).toEqual(
+			answerWordBlocks(),
+		);
 	});
 
 	it("clearing the queue after the answer still sends the words", async () => {
@@ -104,7 +106,7 @@ describe("senpi#2920 an answer's words survive every queue operation", () => {
 		const { harness, next } = await blockingRun(async () => ANSWER, { persistSession: true });
 		if (!next) throw new Error("no request followed the answer");
 		const live = (await wireItemsFor(wire, next)).items;
-		const resumed = (await wireItemsFor(wire, resumedContext(harness))).items;
+		const resumed = (await wireItemsFor(wire, await resumedContext(harness))).items;
 		expect(resumed.slice(0, live.length)).toEqual(live);
 	});
 
@@ -238,7 +240,7 @@ describe("senpi#2920 an input rewrite keeps a later answer's blocks apart", () =
 		expect(frame).toBeGreaterThan(-1);
 		expect(textsOf(items.slice(frame + 1, frame + 3))).toEqual([commentLabel(CALL_ID), mention]);
 		expect(textsOf(items.slice(frame, frame + 1))[0]).not.toContain(COMMENT);
-		const forkable = harness.session.getUserMessagesForForking().map((message) => message.text);
+		const forkable = (await harness.session.getUserMessagesForForking()).map((message) => message.text);
 		expect(forkable).toContain(
 			`[Answer to question ${CALL_ID}]\nThe user responded: ${mention}\nUnanswered: Auth, Plan`,
 		);

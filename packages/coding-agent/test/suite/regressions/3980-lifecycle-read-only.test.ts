@@ -10,10 +10,10 @@ afterEach(() => {
 	for (const h of harnesses.splice(0).reverse()) h.cleanup();
 });
 
-function lifecycleRecordCount(h: Harness): number {
-	return h.session.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle").length;
+async function lifecycleRecordCount(h: Harness): Promise<number> {
+	return (await h.session.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "session-lifecycle",
+	).length;
 }
 
 it("writes nothing when a client reads the lifecycle while a user shell command runs", async () => {
@@ -37,14 +37,14 @@ it("writes nothing when a client reads the lifecycle while a user shell command 
 	};
 	const bash = h.session.executeBash("long command", undefined, { operations });
 	await running;
-	const before = lifecycleRecordCount(h);
+	const before = await lifecycleRecordCount(h);
 
 	// When a client reads the lifecycle repeatedly.
 	const reads = [h.session.lifecycle.state, h.session.lifecycle.state, h.session.lifecycle.state];
 
 	// Then the reads see the running command and wrote nothing.
 	expect(reads).toEqual(["running", "running", "running"]);
-	expect(lifecycleRecordCount(h)).toBe(before);
+	expect(await lifecycleRecordCount(h)).toBe(before);
 	finish();
 	await bash;
 });
