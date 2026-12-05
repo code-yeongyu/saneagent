@@ -82,18 +82,3 @@ export interface ToolCallHold {
 	/** The call ended; `hooked` when it completed through the hooks, so the state it left is not a cell's write. */
 	end(hooked: boolean): Promise<void>;
 }
-
-/** The window of a session whose check has turned itself off. */
-export function offWindow(): WrittenFilesWindow {
-	return {
-		ready: Promise.resolve(),
-		recordWrite: () => {},
-		settle: async () => ({ kind: "off" }),
-		start: () => "refused",
-		hooked: async () => {},
-		skipped: () => "released",
-		failed: () => "released",
-		release: () => {},
-		close: () => {},
-	};
-}
