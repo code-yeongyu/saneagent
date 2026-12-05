@@ -342,7 +342,7 @@ After completing a step, include a [DONE:n] tag in your response.`;
 			planModeEnabled = true;
 		}
 
-		const entries = ctx.sessionManager.getEntries();
+		const entries = await ctx.sessionManager.getEntries();
 
 		// Restore persisted state
 		const planModeEntry = entries
