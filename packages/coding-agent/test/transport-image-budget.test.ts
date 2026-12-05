@@ -61,7 +61,7 @@ describe("transport image budget (main loop)", () => {
 			timestamp: 1,
 		};
 		harness.sessionManager.appendMessage(seededMessage);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("done")]);
 
 		await harness.session.prompt("continue");
@@ -79,7 +79,7 @@ describe("transport image budget (main loop)", () => {
 			image("C".repeat(60)),
 		]);
 
-		const persisted = findSeededMessage(harness.sessionManager.buildSessionContext().messages);
+		const persisted = findSeededMessage((await harness.sessionManager.buildSessionContext()).messages);
 		expect(persisted?.content).toEqual(seededMessage.content);
 	});
 
@@ -94,7 +94,7 @@ describe("transport image budget (main loop)", () => {
 			timestamp: 1,
 		};
 		harness.sessionManager.appendMessage(seededMessage);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([fauxAssistantMessage("done")]);
 
 		await harness.session.prompt("continue");

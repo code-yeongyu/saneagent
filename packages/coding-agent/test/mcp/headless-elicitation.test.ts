@@ -14,7 +14,7 @@ import { ENV_AGENT_DIR } from "../../src/config.ts";
 import { createEventBus } from "../../src/core/event-bus.ts";
 import { configureMcpElicitation } from "../../src/core/extensions/builtin/mcp/elicitation.ts";
 import type { ServerConnection } from "../../src/core/extensions/builtin/mcp/connection.ts";
-import { createMcpRequestClient } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
+import { createMcpRequestClient, mcpClientInfo } from "../../src/core/extensions/builtin/mcp/modern/client.ts";
 import { createMcpRequestOrigin, mcpRequestOptions } from "../../src/core/extensions/builtin/mcp/request-origin.ts";
 import { privateMcpForms } from "../../src/core/mcp-form-types.ts";
 import { createMcpExtension } from "../../src/core/extensions/builtin/mcp/index.ts";
@@ -43,7 +43,12 @@ afterEach(async () => {
 describe("headless MCP elicitation (senpi#4185)", () => {
 	// senpi#4210: no origin admission layer is added to ordinary legacy requests.
 	it("passes a stale-origin legacy request through unchanged with enforcement off", async () => {
-		const client = await createMcpRequestClient({ legacy: true }, undefined);
+		const client = await createMcpRequestClient({
+			protocol: { legacy: true },
+			clientInfo: mcpClientInfo(),
+			uiProvider: undefined,
+			serverLabel: "fixture",
+		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		const handled = vi.fn(async () => ({ content: [] }));
@@ -72,7 +77,12 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 		const select = vi.fn(async () => "No");
 		const tui = mrtrTui(select, undefined, true);
 		const provider = Object.assign(() => tui.ui, { enforced: () => true });
-		const client = await createMcpRequestClient({ legacy: true }, provider);
+		const client = await createMcpRequestClient({
+			protocol: { legacy: true },
+			clientInfo: mcpClientInfo(),
+			uiProvider: provider,
+			serverLabel: "fixture",
+		});
 		const server = new Server({ name: "fixture", version: "1" }, { capabilities: { tools: {} } });
 		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 		const entered = Promise.withResolvers<void>();
@@ -121,9 +131,17 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 	] as const)(
 		"presents legacy forms during %s with %s operations and enforcement off",
 		async (method, count, schema, params) => {
-			const tui = mrtrTui(async () => "No");
+			// "No" is an automated boolean answer; the dialog still needs Continue and Submit.
+			const tui = mrtrTui(async (_title, choices) =>
+				choices.includes("Continue") ? "Continue" : choices.includes("Submit") ? "Submit" : "No",
+			);
 			const provider = Object.assign(() => tui.ui, { enforced: () => privateMcpForms(tui.ui) !== undefined });
-			const client = await createMcpRequestClient({ legacy: true }, provider);
+			const client = await createMcpRequestClient({
+				protocol: { legacy: true },
+				clientInfo: mcpClientInfo(),
+				uiProvider: provider,
+				serverLabel: "fixture",
+			});
 			const server = new Server(
 				{ name: "fixture", version: "1" },
 				{ capabilities: { tools: {}, prompts: {}, resources: {} } },
@@ -176,7 +194,7 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			);
 			const server = new Server({ name: "server", version: "1" }, { capabilities: {} });
 			const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-			await configureMcpElicitation(client, undefined, undefined, elicitationEnabled);
+			await configureMcpElicitation(client, undefined, undefined, elicitationEnabled, "fixture");
 			await server.connect(serverTransport);
 			try {
 				await client.connect(clientTransport);
@@ -213,7 +231,9 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 		const ui = {
 			confirm: vi.fn(async () => false),
 			input: vi.fn(async () => undefined),
-			select: vi.fn(async () => "No"),
+			select: vi.fn(async (_title: string, choices: string[]) =>
+				choices.includes("Continue") ? "Continue" : choices.includes("Submit") ? "Submit" : "No",
+			),
 		};
 		for (const handler of extension.handlers.get("before_agent_start") ?? []) {
 			await handler(
@@ -226,14 +246,16 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 			setRequestHandler: (_schema: unknown, handler: typeof handle) => {
 				handle = handler;
 			},
+			setNotificationHandler: () => {},
 		} as unknown as Client;
-		await configureMcpElicitation(client, service);
+		await configureMcpElicitation(client, service, undefined, undefined, "fixture");
 		if (handle === undefined) throw new Error("elicitation handler was not installed");
 		if (hasUI) expect(await handle(booleanForm)).toEqual({ action: "accept", content: { confirmed: false } });
 		else await expect(handle(booleanForm)).rejects.toMatchObject({ code: ErrorCode.InternalError, data: undefined });
 		expect(ui.confirm).not.toHaveBeenCalled();
 		expect(ui.input).not.toHaveBeenCalled();
-		expect(ui.select).toHaveBeenCalledTimes(hasUI ? 1 : 0);
+		// Continue, the boolean field, then the review's Submit.
+		expect(ui.select).toHaveBeenCalledTimes(hasUI ? 3 : 0);
 	});
 
 	it.each(["legacy", "modern"] as const)(
@@ -292,7 +314,8 @@ describe("headless MCP elicitation (senpi#4185)", () => {
 				expect(await service.whenAttachSettled(10_000)).toBe("settled");
 				expect(service.getConnection("fixture")?.state).toBe("connected");
 				// Modern discovery/catalog has no issuing human, regardless of a process mode label.
-				const expected = era === "modern" || mode === "print" || mode === "json" ? {} : { elicitation: {} };
+				const expected =
+					era === "modern" || mode === "print" || mode === "json" ? {} : { elicitation: { form: {}, url: {} } };
 				if (era === "legacy") {
 					const initialize = requests.find((request) => request.method === "initialize");
 					expect(initialize?.params.capabilities).toEqual(expected);

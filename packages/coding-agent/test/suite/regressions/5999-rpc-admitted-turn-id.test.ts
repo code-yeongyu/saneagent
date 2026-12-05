@@ -93,9 +93,9 @@ describe("RPC admitted turn identity", () => {
 		});
 		// Reopen creates a fresh Agent; the transcript owns the already delivered messages.
 		expect(
-			fixture.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "message" && entry.message.role === "user"),
+			(await fixture.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "message" && entry.message.role === "user",
+			),
 		).toHaveLength(2);
 	});
 

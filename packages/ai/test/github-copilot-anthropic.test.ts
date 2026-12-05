@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
-import { getModel, normalizeContext } from "../src/compat.ts";
+import { GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES } from "../scripts/github-copilot-thinking-overrides.ts";
+import { getModel, getModels, normalizeContext } from "../src/compat.ts";
 import { getSupportedThinkingLevels } from "../src/models.ts";
 
 const mockState = vi.hoisted(() => ({
@@ -57,17 +58,24 @@ describe("Copilot Claude via Anthropic Messages", () => {
 	});
 
 	it("applies Copilot-specific adaptive thinking effort overrides", () => {
-		const opus47 = getModel("github-copilot", "claude-opus-4.7");
-		expect(opus47.thinkingLevelMap).toMatchObject({ minimal: "low", xhigh: "xhigh", max: "max" });
-		expect(getSupportedThinkingLevels(opus47)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(opus47)).toContain("max");
-
-		const opus5 = getModel("github-copilot", "claude-opus-5");
-		expect(opus5.api).toBe("anthropic-messages");
-		expect(opus5.contextWindow).toBe(1000000);
-		expect(opus5.thinkingLevelMap).toMatchObject({ minimal: "low", xhigh: "xhigh", max: "max" });
-		expect(getSupportedThinkingLevels(opus5)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(opus5)).toContain("max");
+		// Overrides are keyed by Copilot id and outlive retired rows, so check every override the catalog still ships.
+		const copilotModels = getModels("github-copilot");
+		const overridden = Object.entries(GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES).flatMap(([id, override]) => {
+			const model = copilotModels.find((candidate) => candidate.id === id);
+			return model ? [{ model, override }] : [];
+		});
+		expect(overridden.length).toBeGreaterThan(0);
+		for (const { model, override } of overridden) {
+			expect(model.api, model.id).toBe("anthropic-messages");
+			expect(model.thinkingLevelMap, model.id).toMatchObject(override);
+			for (const level of Object.keys(override)) {
+				expect(getSupportedThinkingLevels(model), model.id).toContain(level);
+			}
+		}
+		for (const { model } of overridden.filter(({ model }) => model.id.startsWith("claude-opus-"))) {
+			expect(model.thinkingLevelMap, model.id).toMatchObject({ xhigh: "xhigh", max: "max" });
+			expect(getSupportedThinkingLevels(model), model.id).toEqual(expect.arrayContaining(["xhigh", "max"]));
+		}
 
 		const opus55 = getModel("github-copilot", "claude-opus-5.5");
 		expect(opus55.api).toBe("anthropic-messages");

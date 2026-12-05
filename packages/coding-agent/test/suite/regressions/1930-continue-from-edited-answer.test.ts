@@ -6,10 +6,10 @@ import { CONTINUE_FROM_LEAF_CUSTOM_TYPE, ContinueFromLeafError } from "../../../
 import type { SessionMessageEntry } from "../../../src/core/session-manager.ts";
 import { createHarness, getMessageText, type Harness } from "../harness.ts";
 
-function assistantEntries(harness: Harness): SessionMessageEntry[] {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry): entry is SessionMessageEntry => entry.type === "message" && entry.message.role === "assistant");
+async function assistantEntries(harness: Harness): Promise<SessionMessageEntry[]> {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry): entry is SessionMessageEntry => entry.type === "message" && entry.message.role === "assistant",
+	);
 }
 
 function lastAssistantText(harness: Harness): string {
@@ -57,7 +57,7 @@ describe("continue from an edited answer with no new prompt (#1930)", () => {
 	for (const { family, api } of PROVIDER_FAMILIES) {
 		it(`continues on ${family} from the edited text, without a visible prompt`, async () => {
 			const { harness, sent } = await conversation(api);
-			const [answer] = assistantEntries(harness);
+			const [answer] = await assistantEntries(harness);
 			if (!answer) throw new Error("expected the first answer");
 			await harness.session.editAssistantMessage(answer.id, "The capital of France is Paris.", {
 				summarize: false,
@@ -100,9 +100,9 @@ describe("continue from an edited answer with no new prompt (#1930)", () => {
 
 	it("refuses with leaf_not_assistant when the conversation ends on a user message, and sends nothing", async () => {
 		const { harness } = await conversation("anthropic-messages");
-		const question = harness.sessionManager
-			.getEntries()
-			.find((entry): entry is SessionMessageEntry => entry.type === "message" && entry.message.role === "user");
+		const question = (await harness.sessionManager.getEntries()).find(
+			(entry): entry is SessionMessageEntry => entry.type === "message" && entry.message.role === "user",
+		);
 		if (!question) throw new Error("expected the question");
 		// Editing a prompt leaves it as the new leaf without starting a turn; that is a Retry, not a continuation.
 		await harness.session.editUserMessage(question.id, "What is the capital of Italy?", { summarize: false });
