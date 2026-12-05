@@ -13903,63 +13903,90 @@ export class AgentSession {
 			reason: "reload",
 		});
 		time("shutdown", "reload");
-		const previousDefaultTools = new Set(
-			this._usesDefaultTools ? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES) : [],
-		);
-		let trustEpoch = this.settingsManager.getTrustEpoch();
-		await this.settingsManager.reload();
-		this._delegatedCompactionKey = undefined;
-		// Activate tools newly added to defaultTools. Removed ones stay active, and tools disabled
-		// during the session stay disabled unless the setting newly adds them.
-		const currentDefaultTools = this._usesDefaultTools
-			? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES)
-			: [];
-		const addedDefaultTools = currentDefaultTools.filter((name) => !previousDefaultTools.has(name));
-		// Builtin extension tools are registered only when configured; a newly added one must pass that filter.
-		if (this._defaultToolNames && addedDefaultTools.length > 0) {
-			this._defaultToolNames = new Set([...this._defaultToolNames, ...addedDefaultTools]);
-		}
-		// Capture the unfiltered request BEFORE the rebuild reassigns it, so a policy that
-		// disarms during this reload can still restore its withheld eval-only tools.
-		const requestedActiveToolNamesBeforeRebuild = [...(this._requestedActiveToolNames ?? this.getActiveToolNames())];
-		// Re-resolve fixed and declared policy (or SDK override); the registry rebuild refreshes declarations again.
-		this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
-		this.syncQueueModesFromSettings();
-		resetApiProviders();
-		time("settings", "reload");
-		await this._modelRuntime.reloadConfig();
-		// Resolving both scopes from the completed refresh avoids two extra availability
-		// scans, but only a snapshot from a SUCCESSFUL refresh may be trusted: refresh()
-		// swallows availability errors, so a failed scan must fall back to the runtime and
-		// keep the previous refresh-and-surface-the-error behavior.
-		const refreshedModels: AvailableModelsSource = this._modelRuntime.hasFreshAvailabilitySnapshot()
-			? {
-					getAvailable: async () => this._modelRuntime.getAvailableSnapshot(),
-				}
-			: this._modelRuntime;
-		this.setScopedModels(
-			await resolveModelScope(
-				getModelNarrowingPatterns({
-					legacyEnabledPatterns: this.settingsManager.getEnabledModels(),
-				}),
-				refreshedModels,
-			),
-		);
-		this.setFavoriteModels(await resolveModelScope(this.settingsManager.getFavoriteModels() ?? [], refreshedModels));
-		time("models", "reload");
-		await this._resourceLoader.reload({
-			settingsAlreadyReloadedFor: this.settingsManager,
-		});
-		// The project trust changed while this rebuild ran (senpi#3420): what it loaded matches the old
-		// trust, so it loads again under the current one. Nothing is installed until a load matches the
-		// trust at install time; the check and the install below run in one synchronous step.
-		while (this.settingsManager.getTrustEpoch() !== trustEpoch) {
-			trustEpoch = this.settingsManager.getTrustEpoch();
+		let addedDefaultTools: string[];
+		let requestedActiveToolNamesBeforeRebuild: string[];
+		try {
+			const previousDefaultTools = new Set(
+				this._usesDefaultTools ? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES) : [],
+			);
+			let trustEpoch = this.settingsManager.getTrustEpoch();
 			await this.settingsManager.reload();
-			await this._resourceLoader.reload({ settingsAlreadyReloadedFor: this.settingsManager });
+			this._delegatedCompactionKey = undefined;
+			// Activate tools newly added to defaultTools. Removed ones stay active, and tools disabled
+			// during the session stay disabled unless the setting newly adds them.
+			const currentDefaultTools = this._usesDefaultTools
+				? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES)
+				: [];
+			addedDefaultTools = currentDefaultTools.filter((name) => !previousDefaultTools.has(name));
+			// Builtin extension tools are registered only when configured; a newly added one must pass that filter.
+			if (this._defaultToolNames && addedDefaultTools.length > 0) {
+				this._defaultToolNames = new Set([...this._defaultToolNames, ...addedDefaultTools]);
+			}
+			// Capture the unfiltered request BEFORE the rebuild reassigns it, so a policy that
+			// disarms during this reload can still restore its withheld eval-only tools.
+			requestedActiveToolNamesBeforeRebuild = [...(this._requestedActiveToolNames ?? this.getActiveToolNames())];
+			// Re-resolve fixed and declared policy (or SDK override); the registry rebuild refreshes declarations again.
+			this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
+			this.syncQueueModesFromSettings();
+			resetApiProviders();
+			time("settings", "reload");
+			await this._modelRuntime.reloadConfig();
+			// Resolving both scopes from the completed refresh avoids two extra availability
+			// scans, but only a snapshot from a SUCCESSFUL refresh may be trusted: refresh()
+			// swallows availability errors, so a failed scan must fall back to the runtime and
+			// keep the previous refresh-and-surface-the-error behavior.
+			const refreshedModels: AvailableModelsSource = this._modelRuntime.hasFreshAvailabilitySnapshot()
+				? {
+						getAvailable: async () => this._modelRuntime.getAvailableSnapshot(),
+					}
+				: this._modelRuntime;
+			this.setScopedModels(
+				await resolveModelScope(
+					getModelNarrowingPatterns({
+						legacyEnabledPatterns: this.settingsManager.getEnabledModels(),
+					}),
+					refreshedModels,
+				),
+			);
+			this.setFavoriteModels(await resolveModelScope(this.settingsManager.getFavoriteModels() ?? [], refreshedModels));
+			time("models", "reload");
+			await this._resourceLoader.reload({
+				settingsAlreadyReloadedFor: this.settingsManager,
+			});
+			// The project trust changed while this rebuild ran (senpi#3420): what it loaded matches the old
+			// trust, so it loads again under the current one. Nothing is installed until a load matches the
+			// trust at install time; the check and the install below run in one synchronous step.
+			while (this.settingsManager.getTrustEpoch() !== trustEpoch) {
+				trustEpoch = this.settingsManager.getTrustEpoch();
+				await this.settingsManager.reload();
+				await this._resourceLoader.reload({ settingsAlreadyReloadedFor: this.settingsManager });
+			}
+			time("resources", "reload");
+			this.securityNotices.setResources(this._resourceLoader.getSkills().diagnostics);
+		} catch (error) {
+			if (this._extensionRunner === oldExtensionRunner) {
+				const settleSessionStart = this._beginSessionStartSettlement();
+				this._sessionStartDispatching = true;
+				try {
+					this.syncPromptCacheSafeWaitEnv();
+					await oldExtensionRunner.emit({
+						type: "session_start",
+						reason: "reload",
+					});
+				} catch (recoveryError) {
+					oldExtensionRunner.emitError({
+						extensionPath: "<reload-recovery>",
+						event: "session_start",
+						error: recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+					});
+				} finally {
+					this._sessionStartDispatching = false;
+					settleSessionStart();
+					this._notifyAdmissionIdle();
+				}
+			}
+			throw error;
 		}
-		time("resources", "reload");
-		this.securityNotices.setResources(this._resourceLoader.getSkills().diagnostics);
 		try {
 			this._buildRuntime({
 				activeToolNames: requestedActiveToolNamesBeforeRebuild,
@@ -14010,22 +14037,20 @@ export class AgentSession {
 			this._extensionCommandContextActions ||
 			this._extensionShutdownHandler ||
 			this._extensionErrorListener;
-		if (hasBindings) {
-			const settleSessionStart = this._beginSessionStartSettlement();
-			this._sessionStartDispatching = true;
-			try {
-				await options?.beforeSessionStart?.();
-				this.syncPromptCacheSafeWaitEnv();
-				await this._extensionRunner.emit({
-					type: "session_start",
-					reason: "reload",
-				});
-				await this.extendResourcesFromExtensions("reload");
-			} finally {
-				this._sessionStartDispatching = false;
-				settleSessionStart();
-				this._notifyAdmissionIdle();
-			}
+		const settleSessionStart = this._beginSessionStartSettlement();
+		this._sessionStartDispatching = true;
+		try {
+			if (hasBindings) await options?.beforeSessionStart?.();
+			this.syncPromptCacheSafeWaitEnv();
+			await this._extensionRunner.emit({
+				type: "session_start",
+				reason: "reload",
+			});
+			if (hasBindings) await this.extendResourcesFromExtensions("reload");
+		} finally {
+			this._sessionStartDispatching = false;
+			settleSessionStart();
+			this._notifyAdmissionIdle();
 		}
 		time("lifecycle", "reload");
 		return { cancelled: false };

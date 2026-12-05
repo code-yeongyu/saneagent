@@ -28,7 +28,7 @@ import { jsRuntimeInfo } from "./extension/runtime-info.ts";
 import type { CodemodeSessionManager, CreateCodemodeSessionManagerOptions } from "./extension/session-manager.ts";
 import { SessionManagerProxy } from "./extension/session-manager-proxy.ts";
 import { activeBunSkillPath, registerBunSkillContribution } from "./extension/skill-contribution.ts";
-import { StartRecovery, withStartRecovery } from "./extension/start-recovery.ts";
+import { isReloadShutdownEvent, StartRecovery, withStartRecovery } from "./extension/start-recovery.ts";
 import { WAKE_SOURCE_STATE_EVENT, type WakeSourceState } from "./extension/wake-source-state.ts";
 import { HandleRegistry } from "./handles/handle-registry.ts";
 import type { KernelToolsCapability } from "./kernels/js/kernel-tools-types.ts";
@@ -319,8 +319,9 @@ export default function senpiCodemode(pi: CodemodeExtensionAPI, options: SenpiCo
 		registerEvalForRuntime(runtime, activeModelId, cellManager, handles);
 	};
 	pi.on("session_start", async (event, ctx) => await recovery.runStart(event, ctx));
-	pi.on("session_shutdown", async () => {
-		recovery.sessionEnded();
+	pi.on("session_shutdown", async (event) => {
+		if (isReloadShutdownEvent(event)) recovery.sessionReloadShutdown();
+		else recovery.sessionEnded();
 		await dropRuntime();
 	});
 	// A full stop (oh-my-openagent#14390) ends every detached cell, so no background cell keeps spawning children or
