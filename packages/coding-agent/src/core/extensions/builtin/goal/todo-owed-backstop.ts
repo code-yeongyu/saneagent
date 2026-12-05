@@ -18,7 +18,7 @@ import { type Goal, goalDisplayStatus } from "./types.ts";
 export const TODO_OWED_CUSTOM_TYPE = "senpi.todo-owed";
 export const TODO_OWED_REMINDER_EVENT = "todo_owed_reminder";
 export const TODO_OWED_CHAIN_LIMIT = 2;
-export const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
+const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
 
 /** One-shot, non-interactive runs; the same set `terminal/notify.ts` never wakes. */
 const NON_INTERACTIVE_MODES: ReadonlySet<ExtensionMode> = new Set(["print", "json"]);
@@ -124,7 +124,9 @@ function readTurnEndBackstopSetting(ctx: ExtensionContext): boolean {
  * clause holds except the per-chain cap. Child sessions are untagged today (their header
  * carries no `parentSession`), so they pass the main-session clause and are treated as main.
  */
-export function firstTodoOwedSuppression(input: TodoOwedInput): Exclude<TodoOwedSuppression, "cap"> | undefined {
+export async function firstTodoOwedSuppression(
+	input: TodoOwedInput,
+): Promise<Exclude<TodoOwedSuppression, "cap"> | undefined> {
 	const { ctx, event } = input;
 	// Optional call: session managers that predate `getHeader` (and the goal test
 	// harness fakes) expose no parent tag, which reads as "main session" - the same
@@ -133,7 +135,7 @@ export function firstTodoOwedSuppression(input: TodoOwedInput): Exclude<TodoOwed
 	if (NON_INTERACTIVE_MODES.has(ctx.mode)) return "non-interactive";
 	if (event.aborted === true || !didAgentEndCleanly(event.messages)) return "not-clean";
 	if (lastAssistantMessage(event.messages)?.stopReason === "length") return "length";
-	if (openTodoTaskContents(ctx.sessionManager.getBranch()).length === 0) return "no-open-tasks";
+	if (openTodoTaskContents(await ctx.sessionManager.getBranch()).length === 0) return "no-open-tasks";
 	if (collectOnDutySources(input).length > 0) return "waiting";
 	// A stopped goal already shows its own stop notice and resume action; a todo nudge or a
 	// "waiting" footer on top of it would contradict that notice.
@@ -169,14 +171,14 @@ export class TodoOwedBackstop {
 		this.#openTasksAtLastNudge = undefined;
 	}
 
-	afterAgentEnd(input: TodoOwedInput): TodoOwedOutcome {
-		const suppression = firstTodoOwedSuppression(input);
+	async afterAgentEnd(input: TodoOwedInput): Promise<TodoOwedOutcome> {
+		const suppression = await firstTodoOwedSuppression(input);
 		if (suppression !== undefined) {
 			const sources = suppression === "waiting" ? collectOnDutySources(input) : undefined;
 			this.#logSuppression(input.ctx, suppression, sources);
 			if (sources !== undefined) {
 				const { ctx } = input;
-				const branch = ctx.sessionManager.getBranch();
+				const branch = await ctx.sessionManager.getBranch();
 				const anchors = describeAskNowNext(getLatestTodoStateFromBranchEntries(branch));
 				ctx.ui.setStatus("todo-waiting", `waiting: ${sources.join(", ")}`);
 				this.#emit({
@@ -192,7 +194,7 @@ export class TodoOwedBackstop {
 			return suppression;
 		}
 		const { ctx } = input;
-		const branch = ctx.sessionManager.getBranch();
+		const branch = await ctx.sessionManager.getBranch();
 		const openTaskContents = openTodoTaskContents(branch);
 		const openTasks = openTaskContents.length;
 		const stillOpen = new Set(openTaskContents);

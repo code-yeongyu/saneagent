@@ -401,7 +401,7 @@ function signedInNotice(
 	return `[This host is listed for signed-in reads, but it was read anonymously; ${skipped.reason}: ${skipped.message}${detail}.]`;
 }
 
-export function parseWebfetchFormat(value: unknown): WebfetchFormat {
+function parseWebfetchFormat(value: unknown): WebfetchFormat {
 	if (value === undefined) return "markdown";
 	for (const format of WEBFETCH_FORMATS) {
 		if (value === format) return format;

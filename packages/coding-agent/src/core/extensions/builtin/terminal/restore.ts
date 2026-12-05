@@ -12,7 +12,7 @@ import type { ChildProcessIdentity } from "./process-identity.ts";
 import { sessionActivityBeforeMs } from "./session-activity.ts";
 import type { ManifestBackgroundSession, ManifestMonitor, TerminalManifest } from "./terminal-manifest.ts";
 
-export { InvalidTerminalManifestError, parseTerminalManifest } from "./terminal-manifest-parse.ts";
+export { InvalidTerminalManifestError } from "./terminal-manifest-parse.ts";
 
 export type RestoreOutcome = "restored" | "lost" | "muted" | "completed" | "attachedElsewhere";
 

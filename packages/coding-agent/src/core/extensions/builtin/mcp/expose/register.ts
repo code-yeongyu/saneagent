@@ -7,12 +7,16 @@ import { redactResolvedReferenceData, redactResolvedReferenceValues } from "../.
 import type { ToolDefinition } from "../../../types.ts";
 import { forgetDispatchApproval } from "../../permission-system/dispatch.ts";
 import { registerDispatchIdentity } from "../../permission-system/dispatch-metadata.ts";
+import { registerToolNameAliases } from "../../permission-system/tool-name-aliases.ts";
+import { deriveMcpRegistrationId } from "../../tool-search/engine/marker.ts";
 import type { McpToolCatalogEntry } from "../catalog.ts";
 import type { McpToolResult } from "../tool-contracts.ts";
 import { ToolExecError } from "../errors.ts";
 import { applyMcpOutputGuard } from "../guard/output-guard.ts";
 import type { McpInvocation, McpInvocationError } from "../invocation.ts";
+import { McpToolSchemaError } from "../modern/tool-schema.ts";
 import { callMcpTool } from "./call.ts";
+import { assertMcpToolNames, buildMcpToolNameAliases } from "./naming.ts";
 import {
 	buildMcpToolNames,
 	convertJsonSchemaToTypeBox,
@@ -45,14 +49,37 @@ export interface McpNamedCatalogEntry {
 
 /** Pair each catalog entry with its stable, collision-resolved mcp tool name.
  * Shared by the full-tool builder and the Tier-B search catalog so names never
- * drift between the two. */
+ * drift between the two. A stored permission for a tool's pre-D-42 name follows it to the current one. */
 export function mapMcpCatalogNames(entries: readonly McpToolCatalogEntry[], warn?: WarnFn): McpNamedCatalogEntry[] {
 	const sorted = [...entries].sort(compareCatalogEntries);
-	const names = buildMcpToolNames(
-		sorted.map((entry) => ({ serverName: entry.server, toolName: entry.tool })),
-		warn,
-	);
+	const nameEntries = sorted.map((entry) => ({ serverName: entry.server, toolName: entry.tool }));
+	const names = buildMcpToolNames(nameEntries, warn);
+	assertMcpToolNames(names);
+	registerToolNameAliases(buildMcpToolNameAliases(nameEntries, names));
 	return sorted.map((entry, index) => ({ entry, name: names[index] ?? "" }));
+}
+
+export interface McpLegacyToolName {
+	readonly current: string;
+	readonly registrationId: string;
+}
+
+/** Pre-D-42 name -> the registered tool it now names, for every tool whose name changed. */
+export function mapMcpLegacyToolNames(
+	tools: readonly { readonly name: string; readonly server: string; readonly toolName: string }[],
+): Map<string, McpLegacyToolName> {
+	const aliases = buildMcpToolNameAliases(
+		tools.map((tool) => ({ serverName: tool.server, toolName: tool.toolName })),
+		tools.map((tool) => tool.name),
+	);
+	const byName = new Map(tools.map((tool) => [tool.name, tool] as const));
+	const resolved = new Map<string, McpLegacyToolName>();
+	for (const [legacy, current] of aliases) {
+		const tool = byName.get(current);
+		if (tool !== undefined)
+			resolved.set(legacy, { current, registrationId: deriveMcpRegistrationId(tool.server, tool.toolName) });
+	}
+	return resolved;
 }
 
 export function buildMcpToolDefinitions(entries: readonly McpToolCatalogEntry[], warn?: WarnFn): McpToolDefinition[] {
@@ -60,7 +87,9 @@ export function buildMcpToolDefinitions(entries: readonly McpToolCatalogEntry[],
 }
 
 function createMcpToolDefinition(entry: McpToolCatalogEntry, name: string): McpToolDefinition {
-	const converted = convertJsonSchemaToTypeBox(entry.schema, entry.modern);
+	const converted = convertJsonSchemaToTypeBox(entry.schema, entry.modern, (error) =>
+		entry.connection.reportSkippedTool(entry.tool, error),
+	);
 	const label = `${entry.server}/${entry.tool}`;
 	registerDispatchIdentity(converted.schema, () => entry.invocation?.identity(entry));
 	return {
@@ -148,6 +177,14 @@ export async function executeMcpCatalogEntry(
 				tool: entry.tool,
 			}),
 		};
+	} catch (error) {
+		// A cached tool's schema is compiled on first use; one that cannot compile is reported like a skipped tool.
+		const cause = error instanceof Error ? error.cause : undefined;
+		const schemaError =
+			error instanceof McpToolSchemaError ? error : cause instanceof McpToolSchemaError ? cause : undefined;
+		if (schemaError !== undefined && schemaError.code !== "MCP_OUTPUT_SCHEMA_MISMATCH")
+			entry.connection.reportSkippedTool(entry.tool, schemaError);
+		throw error;
 	} finally {
 		if (invocation !== undefined) forgetDispatchApproval(invocation.input);
 	}
