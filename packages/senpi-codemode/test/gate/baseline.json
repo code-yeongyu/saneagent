@@ -8043,7 +8043,11 @@
       "test/js-unawaited-helper.test.ts/JavaScript kernel Promise honesty and tool_schema refusal (C5, #8064, #6215) emits one bounded notice (<= 300 B) when helper Promises remain un-awaited at cell end": "passed",
       "test/js-unawaited-helper.test.ts/JavaScript kernel Promise honesty and tool_schema refusal (C5, #8064, #6215) refuses tool_schema() for an unknown tool name at the call site (#6215)": "passed",
       "test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture suppresses echo for a final declaration without a trailing comment": "passed",
-      "test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture suppresses echo for a final declaration with a trailing comment": "passed"
+      "test/kernel-js-last-expression.test.ts/JavaScript kernel last-expression capture suppresses echo for a final declaration with a trailing comment": "passed",
+      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) suppresses parenthesized destructuring assignment with leading and trailing comments": "passed",
+      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) suppresses comma sequence whose final sub-expression is an assignment": "passed",
+      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps comma sequence whose final sub-expression is not an assignment": "passed",
+      "test/js-last-expression-display.test.ts/JavaScript kernel last-expression display bounds (C4) keeps parenthesized comma sequence ending in a non-assignment expression": "passed"
     }
   },
   "unmeasured": []

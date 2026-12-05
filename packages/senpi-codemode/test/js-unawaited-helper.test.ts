@@ -93,6 +93,14 @@ describe("JavaScript kernel Promise honesty and tool_schema refusal (C5, #8064, 
 					);
 					expect(clean.result.ok).toBe(true);
 					expect(stderrOf(clean)).toBe("");
+
+					const cyclic = await runJavaScriptCell(
+						kernel,
+						'const o = { p: read("sample.txt") }; o.self = o; display(o);',
+					);
+					expect(cyclic.result.ok).toBe(true);
+					expect(stderrOf(cyclic)).toContain("read");
+					expect(stderrOf(cyclic)).toContain("await");
 				},
 				{ cwd },
 			);

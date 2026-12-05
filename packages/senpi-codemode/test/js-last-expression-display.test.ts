@@ -45,6 +45,18 @@ describe("JavaScript kernel last-expression display bounds (C4)", () => {
 			probe: "c4Decl",
 			expected: { payload: "large" },
 		},
+		{
+			name: "suppresses parenthesized destructuring assignment with leading and trailing comments",
+			code: "let c4ComA = 0, c4ComB = 0;\n/* unpack */ ({ a: c4ComA, b: c4ComB } = { a: 5, b: 6 }) // trailing",
+			probe: "[c4ComA, c4ComB]",
+			expected: [5, 6],
+		},
+		{
+			name: "suppresses comma sequence whose final sub-expression is an assignment",
+			code: "let c4SeqA = 0, c4SeqB = 0;\nc4SeqA = 1, c4SeqB = 2",
+			probe: "[c4SeqA, c4SeqB]",
+			expected: [1, 2],
+		},
 	]) {
 		it(name, async () => {
 			await withJavaScriptKernel(async (kernel) => {
@@ -64,6 +76,16 @@ describe("JavaScript kernel last-expression display bounds (C4)", () => {
 		{ name: "keeps parenthesized object literal", code: "({ a: 1, b: 2 })", expected: { a: 1, b: 2 } },
 		{ name: "keeps call with inner default/assignment expression", code: "((x = 41) => x + 1)()", expected: 42 },
 		{ name: "keeps explicit return of assignment", code: "let c4Ret = 0; return (c4Ret = 99);", expected: 99 },
+		{
+			name: "keeps comma sequence whose final sub-expression is not an assignment",
+			code: "let c4CommaVal = 0;\nc4CommaVal = 40, c4CommaVal + 2",
+			expected: 42,
+		},
+		{
+			name: "keeps parenthesized comma sequence ending in a non-assignment expression",
+			code: "let c4ParenComma = 0;\n(c4ParenComma = [1, 2, 3], c4ParenComma.length)",
+			expected: 3,
+		},
 	]) {
 		it(name, async () => {
 			await withJavaScriptKernel(async (kernel) => {

@@ -300,21 +300,23 @@ export class JsWorkerRuntime {
 			const ops = resolveDisplayOps(value);
 			if (ops !== undefined) return this.#applyDisplayOps(ops);
 			try {
-				let sawPromise = false;
+				const seenPromises = [];
 				const serialized = JSON.stringify(value, (_key, entry) => {
 					if (!isPromiseLike(entry)) return entry;
-					sawPromise = true;
-					markPromiseNoticed(entry);
+					seenPromises.push(entry);
 					return promisePlaceholder(entry);
 				});
+				for (const entry of seenPromises) markPromiseNoticed(entry);
 				this.#hooks?.emit({ type: "display", mimeType: "application/json", dataBase64: encodeBase64(serialized) });
-				if (sawPromise) {
-					const notice = this.#promiseTracker?.formatLoggedNotice([value]);
+				if (seenPromises.length > 0) {
+					const notice = this.#promiseTracker?.formatLoggedNotice(seenPromises);
 					if (notice !== undefined) this.#emitText("stderr", notice);
 				}
 			} catch (error) {
 				if (!(error instanceof TypeError)) throw error;
 				this.#emitText("stdout", `${inspect(value, { colors: false, depth: 5 })}\n`);
+				const notice = this.#promiseTracker?.formatLoggedNotice([value]);
+				if (notice !== undefined) this.#emitText("stderr", notice);
 			}
 			return;
 		}
