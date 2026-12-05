@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { childRuntimeFacts } from "../../scenarios/fused-equivalence/cases/support/host.mjs";
 import { createNormalizer, diffNormalized, directoryRoots } from "./equivalence-normalize.mjs";
 
 const U1 = "01a18140-5eea-72cf-aab6-4bbe9aa427cc";
@@ -32,6 +34,13 @@ test("an id seen under an id key gets the same token where it is embedded in oth
 	const normalize = createNormalizer();
 	const out = normalize([{ id: "d1303e80" }, { turnKey: "1:d1303e80" }, { id: "reader" }, { text: "the reader" }]);
 	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "the reader" }]);
+});
+
+// senpi#7409: entry ids are random hex, so about 1 in 2600 has no digit and stayed raw inside turnKey.
+test("a digit-less hex id seen under an id key is masked where it is embedded; short hex words stay prose", () => {
+	const normalize = createNormalizer();
+	const out = normalize([{ id: "dbddbabc" }, { turnKey: "1:dbddbabc" }, { id: "facade" }, { text: "a facade" }]);
+	assert.deepEqual(out, [{ id: "<id:1>" }, { turnKey: "1:<id:1>" }, { id: "<id:2>" }, { text: "a facade" }]);
 });
 
 test("a value under an id key that is not a bare uuid is one id, owner ids with a pid prefix included", () => {
@@ -157,6 +166,21 @@ test("the detached-cell elapsed label in a status text becomes <elapsed>; nothin
 	);
 });
 
+test("nested timing ranks compare their shape, not which handler happened to run slowest", () => {
+	const normalize = createNormalizer();
+	const calls = (ms, extensionPath) => ({
+		nestedCalls: { calls: [{ preflightMs: ms, executeMs: ms, afterMs: ms, slowestHandlers: [
+			{ extensionPath, hookName: "PreToolUse", durationMs: ms },
+		] }] },
+	});
+	const first = calls(1, "first");
+	const second = calls(5, "second");
+	assert.deepEqual(normalize(first), normalize(second));
+	second.nestedCalls.calls[0].slowestHandlers.pop();
+	assert.notDeepEqual(normalize(first), normalize(second));
+	assert.notDeepEqual(normalize({ details: { afterMs: 1 } }), normalize({ details: { afterMs: 2 } }));
+});
+
 test("roots and host facts are replaced longest first; other text is never masked", () => {
 	const normalize = createNormalizer({
 		roots: [
@@ -181,6 +205,37 @@ test("roots and host facts are replaced longest first; other text is never maske
 		os: "- OS: darwin (kernel <host:kernel>)",
 		hex: "deadbeef cafe0001",
 	});
+});
+
+// senpi#7672: the codemode eval description names the child runtime as `Bun <version>`, so a golden recorded on one Bun
+// patch failed 24 cases on a host with another.
+test("the child runtime is masked in both the CLI's and the eval description's spelling; other text stays", () => {
+	const description = (version) => `JS runs in-process on Bun ${version}: top-level await work; bun ${version} child`;
+	const normalizeFor = (version) => createNormalizer({ hostFacts: childRuntimeFacts(`bun@${version}`) });
+	assert.equal(normalizeFor("1.4.4")(description("1.4.4")), normalizeFor("1.4.5")(description("1.4.5")));
+	assert.equal(
+		normalizeFor("1.4.5")(description("1.4.5")),
+		"JS runs in-process on <child-runtime>: top-level await work; <child-runtime> child",
+	);
+	assert.notEqual(
+		normalizeFor("1.4.4")("JS runs in-process on Bun 1.4.4: top-level await work"),
+		normalizeFor("1.4.4")("JS runs out-of-process on Bun 1.4.4: top-level await work"),
+	);
+});
+
+test("a tool result's runtime version and the prompt cache key do not tie a golden to one Bun; equal cache keys stay equal", () => {
+	const observe = (version, key) => [
+		{ details: { runtime: { name: "bun", version }, cells: [{ runtime: { name: "bun", version } }] } },
+		{ body: { prompt_cache_key: key } },
+		{ body: { prompt_cache_key: key } },
+		{ package: { version } },
+	];
+	const a = createNormalizer()(observe("1.4.4", "senpi-responses-prefix-v1-aaa"));
+	const b = createNormalizer()(observe("1.4.5", "senpi-responses-prefix-v1-bbb"));
+	assert.deepEqual(diffNormalized(a.slice(0, 3), b.slice(0, 3)), []);
+	assert.equal(a[1].body.prompt_cache_key, "<cacheKey:1>");
+	assert.equal(a[2].body.prompt_cache_key, "<cacheKey:1>");
+	assert.notDeepEqual(a[3], b[3]);
 });
 
 test("a directory root reached through a symlink tokenizes in its allocated and its resolved form", (t) => {
@@ -215,4 +270,55 @@ test("diffNormalized reports array order, missing keys and value changes by path
 	]);
 	assert.deepEqual(diffNormalized({ a: 1 }, { a: 1, b: 2 }), [{ path: "$.b", golden: undefined, actual: 2 }]);
 	assert.deepEqual(diffNormalized({ a: [1] }, { a: [] }), [{ path: "$.a[0]", golden: 1, actual: undefined }]);
+});
+
+// #5682 made a tool call's `session_lifecycle` (activity `tool`) follow the assistant `message_end` and `entry_appended`
+// it reflects. A golden recorded before that change still has the lifecycle first; #5764 (E29) slipped through a manual
+// re-record, so every golden on every platform is checked here. Only runs with a non-empty `events` stream count as checked.
+function staleLifecycleOrder(goldenRoot) {
+	const stale = [];
+	let checked = 0;
+	for (const platform of readdirSync(goldenRoot)) {
+		for (const file of readdirSync(join(goldenRoot, platform)).filter((name) => /^E\d+\.json$/.test(name))) {
+			const observations = JSON.parse(readFileSync(join(goldenRoot, platform, file), "utf8")).observations ?? {};
+			for (const [key, runs] of Object.entries(observations)) {
+				for (const [run, entry] of (Array.isArray(runs) ? runs : []).entries()) {
+					const events = entry?.events;
+					if (!Array.isArray(events) || events.length === 0) continue;
+					checked += 1;
+					for (let index = 0; index + 1 < events.length; index++) {
+						const event = events[index];
+						const next = events[index + 1];
+						if (
+							event?.type === "session_lifecycle" &&
+							event.lifecycle?.activity?.kind === "tool" &&
+							next?.type === "message_end" &&
+							next.message?.role === "assistant"
+						)
+							stale.push(`${platform}/${file} ${key}[${run}].events[${index}]`);
+					}
+				}
+			}
+		}
+	}
+	return { checked, stale };
+}
+
+test("every EQ golden puts a tool-activity session_lifecycle after the assistant message_end it reflects", () => {
+	const { checked, stale } = staleLifecycleOrder(
+		join(dirname(fileURLToPath(import.meta.url)), "../../scenarios/fused-equivalence/golden"),
+	);
+	assert.ok(checked > 0, "no golden event streams were checked");
+	assert.deepEqual(stale, []);
+});
+
+test("the golden order check counts only runs it actually inspected", () => {
+	const root = mkdtempSync(join(tmpdir(), "eq-golden-order-"));
+	try {
+		mkdirSync(join(root, "linux-x64"));
+		writeFileSync(join(root, "linux-x64", "E99.json"), JSON.stringify({ observations: { O6: [{}, { events: [] }], O1: [{ method: "GET" }] } }));
+		assert.deepEqual(staleLifecycleOrder(root), { checked: 0, stale: [] });
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

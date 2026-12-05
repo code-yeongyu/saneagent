@@ -267,50 +267,29 @@ describe("Claude SDK OAuth output-limit continuation", () => {
 	for (const scenario of scenarios) {
 		it(`streams ${scenario.name} as one sequential assistant message`, async () => {
 			overrideSdkBoundary({ query: scriptedQuery(scenario.messages) });
-			const inner = streamAnthropicSubscription(
-				model,
-				{ messages: [] },
-				{ cwd: process.cwd() },
-			);
+			const inner = streamAnthropicSubscription(model, { messages: [] }, { cwd: process.cwd() });
 			const stream = wrapStreamWithModelRecovery(inner, model, tools);
 			const events = await collect(stream);
 			const errors = events.filter((event) => event.type === "error");
-			expect(
-				errors.map(
-					(event) => (event as { error: AssistantMessage }).error.errorMessage,
-				),
-			).toEqual([]);
+			expect(errors.map((event) => (event as { error: AssistantMessage }).error.errorMessage)).toEqual([]);
 			const message = await stream.result();
 			expect(message.stopReason).toBe("stop");
-			expect(
-				message.content
-					.filter((block) => block.type === "thinking")
-					.map((block) => block.thinking),
-			).toEqual(scenario.thinking);
-			expect(
-				message.content
-					.filter((block) => block.type === "text")
-					.map((block) => block.text),
-			).toEqual(["Done."]);
+			expect(message.content.filter((block) => block.type === "thinking").map((block) => block.thinking)).toEqual(
+				scenario.thinking,
+			);
+			expect(message.content.filter((block) => block.type === "text").map((block) => block.text)).toEqual(["Done."]);
 			const thinkingStarts = events
 				.filter((event) => event.type === "thinking_start")
 				.map((event) => event.contentIndex);
-			expect(thinkingStarts).toEqual(
-				scenario.thinking.map((_, index) => index),
-			);
-			const ends = events.filter(
-				(event) => event.type === "thinking_end" || event.type === "text_end",
-			);
+			expect(thinkingStarts).toEqual(scenario.thinking.map((_, index) => index));
+			const ends = events.filter((event) => event.type === "thinking_end" || event.type === "text_end");
 			expect(ends).toHaveLength(scenario.thinking.length + 1);
 			// One diagnostic per later response: how many SDK-left-open blocks the provider had to end for it.
 			const restarts = (message.diagnostics ?? []).filter(
 				(diagnostic) => diagnostic.type === RESPONSE_RESTART_DIAGNOSTIC,
 			);
-			expect(
-				restarts.map((diagnostic) => diagnostic.details?.closedBlocks),
-			).toEqual(scenario.restarts);
-			if (restarts.length > 0)
-				expect(restarts[0]?.details?.previousStopReason).toBe("length");
+			expect(restarts.map((diagnostic) => diagnostic.details?.closedBlocks)).toEqual(scenario.restarts);
+			if (restarts.length > 0) expect(restarts[0]?.details?.previousStopReason).toBe("length");
 		});
 	}
 
@@ -321,15 +300,9 @@ describe("Claude SDK OAuth output-limit continuation", () => {
 		// request-start resets the per-request counters, so the message carries the continuation's own numbers
 		// (its message_start input and cache tokens, its message_delta output tokens) as the request context.
 		overrideSdkBoundary({
-			query: scriptedQuery(
-				scenario.messages.filter((entry) => entry.type !== "result"),
-			),
+			query: scriptedQuery(scenario.messages.filter((entry) => entry.type !== "result")),
 		});
-		const stream = streamAnthropicSubscription(
-			model,
-			{ messages: [] },
-			{ cwd: process.cwd() },
-		);
+		const stream = streamAnthropicSubscription(model, { messages: [] }, { cwd: process.cwd() });
 		await collect(stream);
 		const message = await stream.result();
 		expect(message.usage).toMatchObject({
@@ -346,11 +319,7 @@ describe("Claude SDK OAuth output-limit continuation", () => {
 		// With the terminal result: its usage sums every response of the query and becomes the billing, while the
 		// request context stays the latest response's.
 		overrideSdkBoundary({ query: scriptedQuery(scenario.messages) });
-		const billedStream = streamAnthropicSubscription(
-			model,
-			{ messages: [] },
-			{ cwd: process.cwd() },
-		);
+		const billedStream = streamAnthropicSubscription(model, { messages: [] }, { cwd: process.cwd() });
 		await collect(billedStream);
 		const billed = await billedStream.result();
 		expect(billed.usage).toMatchObject({

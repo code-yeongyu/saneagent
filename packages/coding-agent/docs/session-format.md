@@ -92,6 +92,8 @@ interface UserMessage {
 
 A `message` entry holding a user message the session admitted through `prompt`, `steer` or `followUp` (including an extension's `sendUserMessage`) also carries `inputSource` on the entry itself: `"interactive"`, `"rpc"` or `"extension"`, the same value the message's `input` event reported. It is stored on the entry and never on the message, so it is not part of any provider request. Queued input restored after a host restart keeps the source its durable record carries. Input whose record has no source, input requeued by a session move, and edited input have no `inputSource`; treat an absent value as unknown origin, never as typed input.
 
+**Call keys (senpi#5374).** Every `toolCall` part of an assistant `message` entry carries `runtimeItemKey`, the opaque key of its call: `blk:<messageId>:<contentIndex>` for a block, or `exe:<uuid>` for a call whose execution started before its block streamed. A `toolResult` `message` entry carries `runtimeItemKey` on the entry itself when its `toolCallId` names exactly one toolCall part of the latest assistant entry before it that no earlier result closed. Every other toolResult entry carries `callUnknown: true` instead and no key: an id that assistant message holds on more than one part, a call an earlier result already closed, or an id with no keyed part. It never carries a guessed key, and an entry written since senpi#5374 never carries neither. Both are session-file data only: loading takes them out of the entries into a side table, so they never reach an in-memory message, a provider request or a legacy RPC answer, and every rewrite of the file (migration, branch) writes them back. A key is a string written once, never derived again from a stored id: a branch, a fork, a compaction, a migration and an export copy each key as it is, so no two toolCall parts of one session share a key, and a later message gets a fresh `messageId`. A reload reuses each persisted key. Sessions written before senpi#5374 have neither field and load unchanged with no migration; nothing mints a key for their parts, at load or on a rewrite, and a result appended to such a session for one of those calls carries `callUnknown: true`. A reader that does not know the fields ignores them: every session reader since v0.12.14 parses a line with plain `JSON.parse`.
+
 ```typescript
 
 interface AssistantMessage {
@@ -491,7 +493,7 @@ Key methods for working with sessions programmatically.
 ### Instance Methods - Session Management
 - `newSession(options?)` - Start a new session (options: `{ id?: string, parentSession?: string }`)
 - `setSessionFile(path)` - Switch to a different session file
-- `createBranchedSession(leafId)` - Extract branch to new session file
+- `createBranchedSession(leafId)` - Extract branch to new session file (async)
 
 ### Instance Methods - Appending (all return entry ID)
 - `appendMessage(message)` - Add message (the session history keeps its own JSON copy)
@@ -505,22 +507,28 @@ Key methods for working with sessions programmatically.
 - `appendCustomMessageEntry(customType, content, display, details?)` - Extension message (in context)
 - `appendLabelChange(targetId, label)` - Set/clear label
 
+### Reading entries
+
+An opened session keeps entry bodies in its file, not in memory. Every method that can return an entry body is async, takes an optional `{ signal?: AbortSignal }` as its last argument, and resolves to a snapshot of the history as of the call. A read pending when the session is disposed rejects with `SessionDisposedError`; a body the file no longer holds rejects with `SessionTranscriptUnreadableError` (with `entryId`). `entries({ branch?, signal? })` streams the history (or root to `branch`) one entry at a time. See [Extensions](extensions.md#ctxsessionmanager) for the full table and migration notes.
+
 ### Instance Methods - Tree Navigation
 - `getLeafId()` - Current position
-- `getLeafEntry()` - Get current leaf entry
-- `getEntry(id)` - Get entry by ID
-- `getBranch(fromId?)` - Walk from entry to root
-- `getTree()` - Get full tree structure
-- `getChildren(parentId)` - Get direct children
+- `getLeafEntry()` - Get current leaf entry (async)
+- `getEntry(id)` - Get entry by ID (async)
+- `getBranch(fromId?)` - Walk from entry to root (async)
+- `getTree()` - Get full tree structure (async)
+- `getChildren(parentId)` - Get direct children (async)
 - `getLabel(id)` - Get label for entry
 - `branch(entryId)` - Move leaf to earlier entry
 - `resetLeaf()` - Reset leaf to null (before any entries)
 - `branchWithSummary(entryId, summary, details?, fromHook?, usage?)` - Branch with context summary; `entryId` may be `null` to branch from the root
 
 ### Instance Methods - Context & Info
-- `buildContextEntries()` - Get active branch entries with compaction applied
-- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM
-- `getEntries()` - All entries (excluding header)
+- `buildContextEntries()` - Get active branch entries with compaction applied (async)
+- `buildSessionContext()` - Get messages, thinkingLevel, and model for LLM (async)
+- `getEntries()` - All entries (excluding header) (async)
+- `entries({ branch?, signal? })` - Stream entries one at a time (async iterator)
+- `getEntryCount()` - Number of entries (excluding header), without reading bodies
 - `getHeader()` - Session header metadata
 - `getSessionName()` - Get display name from latest session_info entry
 - `getCwd()` - Working directory

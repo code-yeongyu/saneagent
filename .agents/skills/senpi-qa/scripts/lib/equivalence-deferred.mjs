@@ -5,9 +5,10 @@
 //   - golden exists                    -> compare it (a listed cell whose golden exists is STALE and fails the run)
 //   - golden missing, cell listed      -> DEFERRED(<owner>, <issue>): never a PASS, never a failure
 //   - golden missing, cell not listed  -> missing: the case FAILS
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeIfClean } from "./equivalence-record-guard.mjs";
 
 const EQ_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "scenarios", "fused-equivalence");
 const MODES = ["rpc", "tui"];
@@ -81,20 +82,23 @@ export function finishRecord({ dir, results, leaveUnrecorded, manifest }) {
 				.map((name) => name.slice(0, -".json".length))
 		: [];
 	const unrecorded = unrecordedGoldens({ goldenIds, results, leaveUnrecorded });
-	if (unrecorded.length === 0) writeFileSync(join(dir, "baseline.json"), `${JSON.stringify(manifest, null, 1)}\n`);
-	return unrecorded;
+	if (unrecorded.length > 0) return unrecorded;
+	const refusal = writeIfClean(join(dir, "baseline.json"), `${JSON.stringify(manifest, null, 1)}\n`);
+	return refusal ? [refusal] : [];
 }
 
 /**
- * The run's summary line and exit code. DEFERRED cells are counted on their own and do not fail the run; a failed
- * case, a stale deferred entry or a golden a record run left unrecorded does, and so does a run with nothing selected.
+ * The run's summary line and exit code. DEFERRED and SKIPPED (host-capability, senpi#5265) cells are counted on their own
+ * and do not fail the run, unless every selected case was skipped (nothing ran); a failed case, a stale deferred entry or
+ * a golden a record run left unrecorded does, and so does a run with nothing selected.
  */
 export function summarizeRun(results, staleEntries, mode, unrecorded = []) {
 	const passed = results.filter((r) => r.pass).length;
 	const deferred = results.filter((r) => r.deferred).length;
-	const failed = results.length - passed - deferred + staleEntries.length + unrecorded.length;
+	const skipped = results.filter((r) => r.skipped).length;
+	const failed = results.length - passed - deferred - skipped + staleEntries.length + unrecorded.length;
 	return {
-		line: `fused-equivalence-qa ${mode}: ${passed}/${results.length} passed, ${deferred} deferred, ${failed} failed`,
-		exitCode: failed === 0 && results.length > 0 ? 0 : 1,
+		line: `fused-equivalence-qa ${mode}: ${passed}/${results.length} passed, ${deferred} deferred, ${failed} failed${skipped ? `, ${skipped} skipped` : ""}`,
+		exitCode: failed === 0 && results.length > skipped ? 0 : 1,
 	};
 }

@@ -1,13 +1,23 @@
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import { loadNativePty, type NativePtyLoadResult, type NativePtyUnavailableDiagnostic } from "./native-loader.ts";
+import { preferAsOomVictim } from "./oom-score.ts";
 import { PipeFallbackSession, shouldUsePipeFallback } from "./pipe-fallback.ts";
+import {
+	type DescendantSnapshot,
+	signalDescendants,
+	signalSurvivingDescendants,
+	snapshotDescendants,
+} from "./process-descendants.ts";
+import { stopLeftoverGroup } from "./process-tree.ts";
 import { createBunTerminalSession, isBunTerminalEnabled } from "./session-bun.ts";
 import {
 	exitedOperation,
+	normalizeGraceMs,
 	normalizeOperationResult,
 	normalizeTerminalExit,
 	notStartedOperation,
+	settledExitWithin,
 } from "./session-exit.ts";
 import { getNativeSessionFactory } from "./session-native.ts";
 import { defaultCommand, normalizeRawTailBytes, toNativeOptions, toPipeFallbackOptions } from "./session-options.ts";
@@ -41,6 +51,7 @@ export class TerminalSession {
 	private readonly env: Readonly<Record<string, string | undefined>>;
 	private readonly runtimeVersions: import("./session-bun.ts").BunRuntimeVersions;
 	private readonly bunRuntime: import("./session-bun.ts").BunRuntime | undefined;
+	private readonly onTreeKillFallback: TerminalSessionDependencies["onTreeKillFallback"];
 	private readonly rawOutput: RawOutputTail;
 	private readonly dataHandlers = new Set<TerminalSessionDataHandler>();
 	private readonly exitHandlers = new Set<() => void>();
@@ -52,6 +63,8 @@ export class TerminalSession {
 	// boolean) keeps repeated kills idempotent while still letting an escalation
 	// (e.g. SIGKILL after an ignored SIGTERM) reach the process.
 	private lastSignal: TerminalSessionSignal | null = null;
+	/** The descendants the last tree kill signalled, kept so an escalation still reaches those that were reparented. */
+	private signalledDescendants: DescendantSnapshot | undefined;
 	private unsubscribeBackendData: (() => void) | null = null;
 
 	constructor(options: TerminalSessionOptions = {}, dependencies: TerminalSessionDependencies = {}) {
@@ -66,6 +79,7 @@ export class TerminalSession {
 		this.runtimeVersions =
 			dependencies.runtimeVersions ?? (process.versions as import("./session-bun.ts").BunRuntimeVersions);
 		this.bunRuntime = dependencies.bunRuntime;
+		this.onTreeKillFallback = dependencies.onTreeKillFallback;
 		this.rawOutput = new RawOutputTail(normalizeRawTailBytes(options.rawTailBytes));
 	}
 
@@ -153,6 +167,7 @@ export class TerminalSession {
 		if (backendHandle === null || backendValue === null) {
 			throw new Error("Terminal session backend did not initialize");
 		}
+		preferAsOomVictim(this.pid);
 
 		if (backendValue === "native" && backendHandle.onData) {
 			this.unsubscribeBackendData = backendHandle.onData((chunk) => this.emitData(chunk));
@@ -189,6 +204,9 @@ export class TerminalSession {
 	kill(signal: TerminalSessionSignal = "SIGTERM"): TerminalSessionOperationResult {
 		const handle = this.backendHandle;
 		if (this.settledExit !== null) {
+			// Settled is not stopped: what the command left in its process group stays reachable (senpi#6201).
+			if (handle?.leftoverAlive?.() === true)
+				return normalizeOperationResult(handle.kill(signal), `Sent ${signal}.`);
 			return {
 				ok: true,
 				idempotent: true,
@@ -211,8 +229,36 @@ export class TerminalSession {
 		return result;
 	}
 
-	stop(): TerminalSessionOperationResult {
-		return this.kill();
+	stop(): Promise<TerminalSessionOperationResult> {
+		return this.killTree();
+	}
+
+	/**
+	 * kill() plus every descendant of the running command, found by the parent chain rather than the process
+	 * group: a child that left the group (`timeout` calls setpgid, `setsid`, daemons) is signalled too (senpi#7863).
+	 * The snapshot is taken right before the signals and bounded in time; when it cannot be read the group kill
+	 * still goes out and the note says so. Pids from an earlier tree kill are signalled again only while they are
+	 * provably the same processes. Windows keeps the backend's own `taskkill /T` tree kill.
+	 */
+	async killTree(signal: TerminalSessionSignal = "SIGTERM"): Promise<TerminalSessionOperationResult> {
+		const pid = this.pid;
+		if (process.platform === "win32" || pid === undefined) return this.kill(signal);
+		// Only an unsettled root is still unreaped, so only then does its pid still name the command's shell.
+		const rootLive = this.settledExit === null;
+		const snapshot = rootLive ? await snapshotDescendants(pid) : undefined;
+		const result = this.kill(signal);
+		if (snapshot !== undefined) signalDescendants(snapshot, signal);
+		const earlier = this.signalledDescendants;
+		if (snapshot !== undefined) this.signalledDescendants = snapshot;
+		if (earlier !== undefined && earlier !== snapshot) await signalSurvivingDescendants(earlier, signal);
+		if (rootLive && snapshot === undefined) {
+			this.onTreeKillFallback?.({ pid, signal });
+			return {
+				...result,
+				note: `${result.note} Descendant snapshot unavailable; signalled the process group only.`,
+			};
+		}
+		return result;
 	}
 
 	/**
@@ -222,15 +268,33 @@ export class TerminalSession {
 	 * never started).
 	 */
 	async terminate(options: TerminalSessionTerminateOptions = {}): Promise<TerminalSessionExit | null> {
-		if (this.settledExit !== null) return this.settledExit;
+		if (this.settledExit !== null) {
+			await this.stopLeftover(options);
+			return this.settledExit;
+		}
 		if (this.backendHandle === null) return null;
 
-		this.kill(options.signal ?? "SIGTERM");
-		const graceful = await this.waitExitWithin(normalizeGraceMs(options.graceMs, DEFAULT_TERMINATE_GRACE_MS));
-		if (graceful !== null) return graceful;
+		await this.killTree(options.signal ?? "SIGTERM");
+		const graceful = await this.exitWithin(normalizeGraceMs(options.graceMs, DEFAULT_TERMINATE_GRACE_MS));
+		if (graceful !== null) {
+			await this.stopLeftover(options);
+			return graceful;
+		}
 
-		this.kill(FORCE_SIGNAL);
-		return await this.waitExitWithin(normalizeGraceMs(options.forcedGraceMs, DEFAULT_FORCED_GRACE_MS));
+		await this.killTree(FORCE_SIGNAL);
+		return await this.exitWithin(normalizeGraceMs(options.forcedGraceMs, DEFAULT_FORCED_GRACE_MS));
+	}
+
+	/**
+	 * TERM, grace, KILL for what a settled session left in its process group; a no-op while it runs, once the
+	 * group is empty, and on backends that keep no leftover group (native, Bun).
+	 */
+	async stopLeftover(options: TerminalSessionTerminateOptions = {}): Promise<void> {
+		const handle = this.backendHandle;
+		if (this.settledExit === null || handle === null) return;
+		const graceMs = normalizeGraceMs(options.graceMs, DEFAULT_TERMINATE_GRACE_MS);
+		const forcedGraceMs = normalizeGraceMs(options.forcedGraceMs, DEFAULT_FORCED_GRACE_MS);
+		await stopLeftoverGroup(handle, options.signal ?? "SIGTERM", graceMs, forcedGraceMs);
 	}
 
 	async waitExit(): Promise<TerminalSessionExit> {
@@ -249,25 +313,10 @@ export class TerminalSession {
 		return normalizeTerminalExit(exit, backend, this.lastSignal !== null);
 	}
 
-	/** Await the settled exit for at most `graceMs`; `null` means it did not settle in time. */
-	private async waitExitWithin(graceMs: number): Promise<TerminalSessionExit | null> {
-		if (this.settledExit !== null) return this.settledExit;
-		const exitPromise = this.exitPromise;
-		if (exitPromise === null || graceMs <= 0) return this.settledExit;
-
-		let graceTimer: ReturnType<typeof setTimeout> | undefined;
-		try {
-			return await Promise.race([
-				// Attaching the catch here also keeps a late backend rejection from
-				// surfacing as an unhandled rejection once the grace timer wins.
-				exitPromise.catch(() => null),
-				new Promise<null>((resolve) => {
-					graceTimer = setTimeout(() => resolve(null), graceMs);
-				}),
-			]);
-		} finally {
-			if (graceTimer !== undefined) clearTimeout(graceTimer);
-		}
+	private exitWithin(graceMs: number): Promise<TerminalSessionExit | null> {
+		return this.settledExit !== null
+			? Promise.resolve(this.settledExit)
+			: settledExitWithin(this.exitPromise, graceMs);
 	}
 
 	private settleExit(exit: TerminalSessionExit): TerminalSessionExit {
@@ -285,11 +334,6 @@ export class TerminalSession {
 		this.rawOutput.append(buffer);
 		for (const handler of this.dataHandlers) handler(buffer);
 	}
-}
-
-function normalizeGraceMs(value: number | undefined, fallback: number): number {
-	if (value === undefined || !Number.isFinite(value) || value < 0) return fallback;
-	return value;
 }
 
 export function createTerminalSession(

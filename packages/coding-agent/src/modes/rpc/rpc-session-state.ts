@@ -2,10 +2,10 @@
  * The wire projection of one session's state - `get_state`, `open_session`, a worker's snapshot and
  * the TUI control endpoint all answer through this one function, so no surface can drift from another.
  */
-import { existsSync } from "node:fs";
 import { sanitizeProviderDiagnostic } from "@earendil-works/pi-ai";
 import type { AgentAbortSource } from "../../core/agent-abort-provenance.ts";
 import type { AgentSession } from "../../core/agent-session.ts";
+import { permissionModeOf } from "../../core/permission-mode.ts";
 import { ProjectTrustStore } from "../../core/trust-manager.ts";
 import { clientFacingIdentity } from "./client-admission-record.ts";
 import { sessionQuestionBridges } from "./connection-question-bridge.ts";
@@ -26,6 +26,8 @@ import { sessionDialogRequests } from "./session-extension-ui-requests.ts";
  * who owned the abort.
  */
 export function buildRpcSessionState(session: AgentSession, lastAbortSource?: AgentAbortSource): RpcSessionState {
+	// A session whose file is not written yet carries the entries the file would hold; they are still in memory.
+	const unwritten = session.sessionFile ? session.sessionManager.getUnwrittenEntries() : undefined;
 	const cwd = session.sessionManager.getCwd();
 	// Trust gates project-source settings (shell prefixes, project resources), so every
 	// session state projection must have an authoritative store to consult.
@@ -39,9 +41,12 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		paused: session.paused ?? false,
 		pausedNoticeCount: session.pausedNoticeCount ?? 0,
 		holds: session.holds ?? [],
+		...(session.engineTurnCap === undefined ? {} : { engineTurnCap: session.engineTurnCap }),
+		...(session.blockedByHistory === undefined ? {} : { blockedByHistory: session.blockedByHistory }),
 		lifecycle: observeLifecycle(session.lifecycle),
 		pendingQuestions: sessionQuestionBridges.get(session)?.pendingQuestions(),
 		pendingDialogs: sessionDialogRequests.get(session)?.snapshot() ?? [],
+		...permissionModeOf(session),
 		model: session.model,
 		pendingModelSwitch: session.pendingModelSwitch
 			? {
@@ -55,16 +60,21 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		...(typeof session.getSessionModelThinkingLevels === "function"
 			? { sessionModelThinkingLevels: session.getSessionModelThinkingLevels() }
 			: {}),
+		...(session.currentTurnId === undefined ? {} : { currentTurnId: session.currentTurnId }),
 		...(lastAbortSource ? { lastAbortSource } : {}),
 		...(lastProviderDiagnostic ? { lastProviderDiagnostic } : {}),
 		serviceTier: session.effectiveServiceTier,
 		fastMode: session.isFastModeActive(),
 		isStreaming: session.isStreaming,
+		activity: session.ownedActivity,
 		pausedHeldInputCount: session.pausedHeldInputCount,
 		runPaused: session.runPaused,
 		pause: session.pauseView,
 		isCompacting: session.isCompacting,
 		retryAttempt: session.retryAttempt,
+		...(session.retryWait === undefined ? {} : { retryWait: session.retryWait }),
+		// Read live: the interactive settings handler reassigns it mid-session.
+		streamStartTimeoutMs: session.agent.streamStartTimeoutMs ?? 0,
 		isBashRunning: session.isBashRunning,
 		steeringMode: session.steeringMode,
 		followUpMode: session.followUpMode,
@@ -73,17 +83,13 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		sessionName: session.sessionName,
 		cwd,
 		projectTrusted,
-		...(session.sessionFile &&
-		!existsSync(session.sessionFile) &&
-		session.sessionManager
-			.getEntries()
-			.some(
-				(entry) =>
-					entry.type !== "model_change" &&
-					entry.type !== "model_change_rejected" &&
-					entry.type !== "thinking_level_change",
-			)
-			? { entries: session.sessionManager.getEntries() }
+		...(unwritten?.some(
+			(entry) =>
+				entry.type !== "model_change" &&
+				entry.type !== "model_change_rejected" &&
+				entry.type !== "thinking_level_change",
+		) === true
+			? { entries: unwritten }
 			: {}),
 		steering: typeof session.getSteeringMessages === "function" ? [...session.getSteeringMessages()] : [],
 		followUp: typeof session.getFollowUpMessages === "function" ? [...session.getFollowUpMessages()] : [],

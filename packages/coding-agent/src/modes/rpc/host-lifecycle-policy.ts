@@ -18,6 +18,14 @@ export const DEFAULT_HOST_IDLE_EXIT_MS = 15 * 60_000;
 export const HANDOFF_GRACE_MS_ENV = "SENPI_RPC_HANDOFF_GRACE_MS";
 export const DEFAULT_HANDOFF_GRACE_MS = 10 * 60_000;
 
+/**
+ * The handoff grace in effect. The supervisor's overdue alarm and the draining host's preflight deadline (senpi#8061)
+ * both read it here, so the two budgets cannot drift apart.
+ */
+export function handoffGraceMs(env: Readonly<Record<string, string | undefined>>): number {
+	return parseIdleExitMs(env[HANDOFF_GRACE_MS_ENV]) ?? DEFAULT_HANDOFF_GRACE_MS;
+}
+
 /** The policy fields ensureHost() records in rpc-host-daemon/settings.json. */
 export interface HostLifecyclePolicyInput {
 	readonly coldStart?: HostColdStart;
@@ -29,7 +37,7 @@ export interface HostLifecyclePolicy {
 	readonly idleExitMs: number;
 }
 
-export function parseColdStart(value: string | undefined): HostColdStart | undefined {
+function parseColdStart(value: string | undefined): HostColdStart | undefined {
 	return value === "transient" || value === "persistent" ? value : undefined;
 }
 
@@ -69,18 +77,34 @@ export type IdleExitDecision = "active" | "idle" | "exit";
  * Pure idle-window decision core. `update()` must be called with the CURRENT
  * activity state; the window only counts continuously idle time and any
  * activity resets it, so a busy host can never cross the threshold.
+ *
+ * `firstClientWithinMs` is the launcher's decision budget on a coordinated start (senpi#6001): until the
+ * first client attaches, or that budget has passed, the window has not begun, so a host whose own startup
+ * outlasts its idle window cannot exit before the ensure that started it has probed it.
  */
 export class IdleExitDecider {
 	private idleSince: number | undefined;
+	private firstClientBy: number | undefined;
 	private readonly now: () => number;
 	readonly idleExitMs: number;
 
-	constructor(idleExitMs: number, now: () => number = Date.now) {
+	constructor(idleExitMs: number, now: () => number = Date.now, firstClientWithinMs?: number) {
 		this.idleExitMs = idleExitMs;
 		this.now = now;
+		this.firstClientBy = firstClientWithinMs === undefined ? undefined : now() + firstClientWithinMs;
+	}
+
+	/** A client attached: the window starts over, even while it holds nothing yet (oh-my-openagent#14272). */
+	restart(): void {
+		this.idleSince = undefined;
+		this.firstClientBy = undefined;
 	}
 
 	update(activity: HostActivity): IdleExitDecision {
+		// Only a client ends the wait for the first one: an unknown observer counts as an active turn at startup.
+		if (activity.connections > 0) this.firstClientBy = undefined;
+		if (this.firstClientBy !== undefined && this.now() < this.firstClientBy) return "active";
+		this.firstClientBy = undefined;
 		// Any attachment or active turn both holds the host open and resets the
 		// window, so only CONTINUOUS idle can ever cross the threshold.
 		if (activity.connections > 0 || activity.activeTurns > 0) {

@@ -1,5 +1,6 @@
 import { ACCOUNT_POOL_REFUSAL_NOTE } from "../../../credential-pool/classify.ts";
-import type { PinSource, UnavailableAccount } from "./affinity.ts";
+import { CLAUDE_POOL_BLOCKED_HEADING } from "../../../retry-fallback/classification-text.ts";
+import type { BlockedAccountState, PinSource, UnavailableAccount } from "./affinity.ts";
 import type { SdkErrorKind } from "./errors.ts";
 import type { ClaudeCodeRun } from "./executable.ts";
 
@@ -20,7 +21,39 @@ export function noAccountGuidance(hasAnthropicCredential: boolean): string {
 	return lines.join("\n");
 }
 
-export function allAccountsBlockedGuidance(soonestUnblockAt: number | undefined, blockReason?: "auth_error"): string {
+/** One line per pool member, naming the account that needs /login (senpi#4671). */
+function accountStateLines(accounts: readonly BlockedAccountState[]): string[] {
+	return accounts.map((account) => {
+		const until = account.until === undefined ? "re-login" : new Date(account.until).toISOString();
+		const login = account.reason === "auth_error" ? ` - run /login ${PROVIDER} for this account` : "";
+		return `  ${account.name}: ${account.reason} until ${until}${login}`;
+	});
+}
+
+/**
+ * The pool context of a failure that left no other account (senpi#4671): the failure stays the error, and this
+ * names the soonest retry (which goal mode reads) and every account's state. No refusal note: the pool did not
+ * refuse the request, the account failed it.
+ */
+export function exhaustedPoolGuidance(
+	soonestUnblockAt: number | undefined,
+	accounts: readonly BlockedAccountState[],
+): string {
+	const eta =
+		soonestUnblockAt !== undefined && Number.isFinite(soonestUnblockAt)
+			? new Date(soonestUnblockAt).toISOString()
+			: "after re-login";
+	return [
+		`  No other Claude account is available. Soonest automatic retry: ${eta}.`,
+		...accountStateLines(accounts),
+	].join("\n");
+}
+
+export function allAccountsBlockedGuidance(
+	soonestUnblockAt: number | undefined,
+	blockReason?: "auth_error",
+	accounts: readonly BlockedAccountState[] = [],
+): string {
 	if (blockReason === "auth_error") {
 		// omo#8383: name the authentication failure; the recovery is a re-login. Only a pool whose every
 		// account is auth-blocked says so (senpi#2081), and the outer credential pool reads the refusal note
@@ -30,8 +63,9 @@ export function allAccountsBlockedGuidance(soonestUnblockAt: number | undefined,
 				? [`  Next automatic re-check: ${new Date(soonestUnblockAt).toISOString()}.`]
 				: [];
 		return [
-			`All Claude accounts for ${PROVIDER} are currently blocked (authentication error).`,
+			`${CLAUDE_POOL_BLOCKED_HEADING}authentication error).`,
 			...recheck,
+			...accountStateLines(accounts),
 			`  /login ${PROVIDER}  - re-authenticate to refresh the blocked account`,
 			`  /claude-account list  - inspect account states`,
 			ACCOUNT_POOL_REFUSAL_NOTE,
@@ -42,8 +76,9 @@ export function allAccountsBlockedGuidance(soonestUnblockAt: number | undefined,
 			? new Date(soonestUnblockAt).toISOString()
 			: "after re-login";
 	return [
-		`All Claude accounts for ${PROVIDER} are currently blocked (rate limit or auth errors).`,
+		`${CLAUDE_POOL_BLOCKED_HEADING}rate limit or auth errors).`,
 		`  Soonest automatic retry: ${eta}.`,
+		...accountStateLines(accounts),
 		`  /claude-account list  - inspect account states`,
 		`  /login ${PROVIDER}  - add another account`,
 		ACCOUNT_POOL_REFUSAL_NOTE,
@@ -154,6 +189,8 @@ export function sdkErrorGuidance(kind: SdkErrorKind): string | undefined {
 			return "This organization's policy disallows subscription OAuth use here. Use an API key (ANTHROPIC_API_KEY) or an account from an allowed organization.";
 		case "billing":
 			return "The selected Claude account has a billing problem. Check the plan at claude.com or switch accounts with /claude-account pin <name>.";
+		case "login_unreadable":
+			return `Claude Code could not read this account's login. If your Mac's keychain is locked, unlock it (security unlock-keychain) and retry; otherwise run /login ${PROVIDER}.`;
 		case "auth_error":
 			return `The account's OAuth token was rejected. Re-run /login ${PROVIDER} to refresh it, or remove the account with /claude-account remove <name>.`;
 		case "entitlement":

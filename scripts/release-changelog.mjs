@@ -17,7 +17,7 @@ export const DEFAULT_UNRELEASED_SUBSECTIONS = [
 	"### Removed",
 ];
 
-export function extractUnreleasedSubsections(content) {
+function extractUnreleasedSubsections(content) {
 	const lines = content.split("\n");
 	const start = lines.findIndex((line) => line.trim() === "## [Unreleased]");
 	if (start === -1) {

@@ -4,7 +4,7 @@ import type { EvalToolCallSummary } from "./types.ts";
 export const MAX_ENRICHED_TOOL_CALLS = 30;
 export const MAX_AGGREGATED_TOOL_NAMES = 64;
 export const MAX_CAPTURED_IDENTIFIER_CODE_POINTS = 128;
-export const MAX_CAPTURED_TOOL_NAME_CODE_POINTS = 128;
+const MAX_CAPTURED_TOOL_NAME_CODE_POINTS = 128;
 export const MAX_RPC_EVENT_BYTES = 32 * 1024;
 
 const MAX_ARGUMENT_STRING_CODE_POINTS = 512;
@@ -12,6 +12,8 @@ const MAX_ARGUMENT_ENTRIES = 32;
 const MAX_ARGUMENT_DEPTH = 6;
 const MAX_SERIALIZED_ARGUMENT_LENGTH = 4096;
 const MAX_RESULT_PREVIEW_CODE_POINTS = 160;
+/** The serialized size above which a nested result's details are not kept for its renderer (the eval result persists them). */
+const MAX_CAPTURED_DETAILS_CHARACTERS = 16_384;
 
 type BoundedValue = {
 	readonly value: unknown;
@@ -113,7 +115,7 @@ export function createToolCallMetric(name: string, startedAt: number): EvalToolC
 	};
 }
 
-export function settleToolCallMetric(metric: EvalToolCallMetric, ok: boolean, completedAt: number): void {
+function settleToolCallMetric(metric: EvalToolCallMetric, ok: boolean, completedAt: number): void {
 	metric.ok = ok;
 	metric.durationMs = Math.max(0, completedAt - metric.startedAt);
 }
@@ -124,6 +126,7 @@ export function recordToolCall(
 	capture: ToolCallCapture,
 	resultPreview: string | undefined,
 	error: string | undefined,
+	details?: unknown,
 ): void {
 	const completedAt = Date.now();
 	settleToolCallMetric(capture.metric, ok, completedAt);
@@ -144,12 +147,31 @@ export function recordToolCall(
 		args: capture.args,
 		...(capture.argsTruncated === true ? { argsTruncated: true } : {}),
 		...(resultPreview === undefined ? {} : { resultPreview }),
+		...(details === undefined ? {} : { details }),
 	});
+}
+
+/**
+ * A plain JSON copy of a nested result's details for the tool's own renderResult, or undefined when there are none, they
+ * are not JSON, or they serialize past MAX_CAPTURED_DETAILS_CHARACTERS: the summary then keeps only its text preview.
+ */
+export function toolCallResultDetails(result: AgentToolResult<unknown>): unknown {
+	if (result.details === undefined) return undefined;
+	let serialized: string | undefined;
+	try {
+		serialized = JSON.stringify(result.details);
+	} catch {
+		return undefined;
+	}
+	if (serialized === undefined || serialized.length > MAX_CAPTURED_DETAILS_CHARACTERS) return undefined;
+	const copy: unknown = JSON.parse(serialized);
+	return copy;
 }
 
 export function toolCallResultPreview(result: AgentToolResult<unknown>): string | undefined {
 	for (const part of result.content) {
-		if (part.type !== "text") continue;
+		// A preview is a UI line: model-only parts (placeholders, notices, injected context) stay out of it.
+		if (part.type !== "text" || part.audience === "model") continue;
 		const preview = sanitizeTerminalLabel(part.text).replace(/\s+/gu, " ").trim();
 		return preview.length === 0 ? undefined : capCodePoints(preview, MAX_RESULT_PREVIEW_CODE_POINTS);
 	}

@@ -7,10 +7,11 @@ import { fileURLToPath } from "url";
 import { getBaiModels } from "./generate-models-bai.ts";
 import { fetchOpenGatewayModels } from "./generate-models-opengateway.ts";
 import { applyOpenAiInputCap } from "../src/utils/openai-input-cap.ts";
-import { FABLE55_LAUNCH, isFable55ModelId } from "../src/utils/fable55-launch.ts";
 import { MODEL_SHARD_SUFFIX, importedModelShards, isPrunableModelShard } from "./model-shards.ts";
+import { GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES } from "./github-copilot-thinking-overrides.ts";
 import { getEffortThinkingLevelMap, type ModelsDevReasoningOption } from "./models-dev-reasoning-options.ts";
 import { buildOpenRouterCatalog, type OpenRouterCatalog, type OpenRouterModelListItem } from "./openrouter-catalog.ts";
+import { CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS, OPENAI_PRIORITY_TIER_MODEL_IDS } from "./openai-priority-tier.ts";
 import {
 	CLOUDFLARE_AI_GATEWAY_ANTHROPIC_BASE_URL,
 	CLOUDFLARE_AI_GATEWAY_COMPAT_BASE_URL,
@@ -361,7 +362,7 @@ const EAGER_TOOL_INPUT_STREAMING_UNSUPPORTED_ANTHROPIC_MODELS = new Set([
 	"github-copilot:claude-sonnet-4.5",
 ]);
 const ANTHROPIC_ALLOWED_FALLBACK_MODELS = {
-	[FABLE55_LAUNCH.modelId]: [...FABLE55_LAUNCH.refusalFallbackModels],
+	"claude-fable-5-2": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-fable-5-1": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-fable-5": ["claude-opus-4-8", "claude-opus-5"],
 	"claude-opus-5-5": ["claude-opus-4-8", "claude-opus-5"],
@@ -506,6 +507,8 @@ const OPENAI_TOOL_SEARCH_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -519,6 +522,8 @@ const CHATGPT_SUBSCRIPTION_ADDITIONAL_TOOLS_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6.1-terra",
@@ -536,39 +541,58 @@ const OPENAI_LONG_CONTEXT_INPUT_THRESHOLD = 272000;
 const OPENAI_MAX_CONTEXT_INPUT_CAP = 922000;
 // Flagship default context windows. OpenAI documents a 1,050,000-token window for every one of
 // these models; the project deliberately ships cost-tier prompt budgets (users widen through model
-// overrides): GPT-5.6 Sol keeps 650,000; GPT-6 Astra keeps 600,000; GPT-6 Sol and GPT-6.1 Sol
-// ship 400,000 (same price tier, developers.openai.com/api/docs/models/gpt-6.1-sol documents the
-// same 1,050,000 window and 922,000 input cap); GPT-6 Luna ships the full 922,000 input cap.
+// overrides): GPT-5.6 Sol keeps 650,000; GPT-6 Astra and GPT-6.2 Astra keep 600,000; GPT-6 Sol,
+// GPT-6.1 Sol and GPT-6.2 Sol ship 400,000 (same price tier, developers.openai.com/api/docs/models/gpt-6.1-sol
+// and gpt-6.2-sol document the same 1,050,000 window and 922,000 input cap); GPT-6 Luna ships the full
+// 922,000 input cap.
 const GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW = 600000;
 const GPT_6_SOL_DEFAULT_CONTEXT_WINDOW = 400000;
 // Live Codex catalog, 2026-10-12T00:15Z: subscription default only; API budgets stay unchanged (#3150).
 // GPT-6.1 Terra ships with the same 500k on the subscription, as upstream pi's Codex list does (#4578).
+// GPT-6.2 Sol takes the same 500k: openai/codex's models.json gives it context_window 500000, as it does 6.1 Sol.
 const CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW = 500000;
 const GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW = OPENAI_MAX_CONTEXT_INPUT_CAP;
 const OPENAI_FLAGSHIP_DEFAULT_CONTEXT_WINDOWS: ReadonlyMap<string, number> = new Map([
 	["gpt-5.6-sol", 650000],
 	["gpt-6-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6.1-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-luna", GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW],
 ]);
 const GPT_56_SOL_DEFAULT_CONTEXT_WINDOW = 650000;
 // Every GPT-6 tier id, in the order a prefixed or suffixed id is matched (gpt-6-astra-fast,
 // openai/gpt-6-sol, openai-gpt-6-luna, openai/gpt-6.1-sol). Venice drops the point-release dot
-// (openai-gpt-61-sol, as it does for openai-gpt-56-sol), so the dotless marker is listed too.
-// Bare "gpt-6" and "gpt-6.1" stay out so an unknown sibling is not stamped with a tier it
-// does not have.
+// (openai-gpt-61-sol, openai-gpt-62-astra, as it does for openai-gpt-56-sol), so the dotless markers
+// are listed too. Bare "gpt-6", "gpt-6.1" and "gpt-6.2" stay out so an unknown sibling is not stamped
+// with a tier it does not have.
 const GPT_6_FAMILY_DEFAULT_CONTEXT_WINDOWS: ReadonlyArray<readonly [marker: string, contextWindow: number]> = [
 	["gpt-6-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
+	["gpt-62-astra", GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6.1-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-61-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-6.2-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
+	["gpt-62-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-sol", GPT_6_SOL_DEFAULT_CONTEXT_WINDOW],
 	["gpt-6-luna", GPT_6_LUNA_DEFAULT_CONTEXT_WINDOW],
 ];
 
-/** GPT-6.1 Sol under either id spelling: `gpt-6.1-sol` or Venice's dotless `gpt-61-sol`. */
-function isGpt61SolId(modelId: string): boolean {
-	return modelId.includes("gpt-6.1-sol") || modelId.includes("gpt-61-sol");
+// GPT-6 Astra, GPT-6.1 Sol and both GPT-6.2 tiers document no `none` effort; the dotless entries are
+// Venice's spellings of the point releases.
+const GPT_6_NO_NONE_EFFORT_MARKERS = [
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-61-sol",
+	"gpt-6.2-astra",
+	"gpt-62-astra",
+	"gpt-6.2-sol",
+	"gpt-62-sol",
+];
+
+function isGpt6NoNoneEffortId(modelId: string): boolean {
+	return GPT_6_NO_NONE_EFFORT_MARKERS.some((marker) => modelId.includes(marker));
 }
 
 function gpt6FamilyDefaultContextWindow(modelId: string): number | undefined {
@@ -585,6 +609,8 @@ const OPENAI_SHORT_CONTEXT_CAPPED_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -598,6 +624,8 @@ const OPENAI_LONG_CONTEXT_PRICING_MODEL_IDS = new Set([
 	"gpt-5.6-sol",
 	"gpt-5.6-terra",
 	"gpt-5.6-luna",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
 	"gpt-6-astra",
 	"gpt-6.1-sol",
 	"gpt-6-sol",
@@ -631,11 +659,15 @@ function withOpenAiLongContextPricing(cost: Model<Api>["cost"]): Model<Api>["cos
 
 // GPT-6 Sol / Luna list prices (developers.openai.com/api/docs/models/gpt-6-sol, gpt-6-luna).
 // GPT-6.1 Sol (2026-09-29) keeps Sol's input/output rates and halves cached input to 0.10
-// (developers.openai.com/api/docs/models/gpt-6.1-sol).
+// (developers.openai.com/api/docs/models/gpt-6.1-sol). GPT-6.2 Sol (2026-11-17) keeps 6.1 Sol's rates; GPT-6.2
+// Astra lists 8 / 40 with cached input 0.4 and cache writes 10 (developers.openai.com/api/docs/models/gpt-6.2-sol,
+// gpt-6.2-astra).
 // GPT-6.1 Terra list price (models.dev, matches upstream pi). Only the subscription row reads it here;
 // the API row keeps its models.dev metadata.
 const CHATGPT_SUBSCRIPTION_GPT_61_TERRA_COST: ModelCost = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
 const OPENAI_GPT_6_STANDARD_COSTS: Record<string, ModelCost> = {
+	"gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+	"gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"gpt-6.1-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	"gpt-6-sol": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
 	"gpt-6-luna": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
@@ -664,46 +696,6 @@ const OPENAI_RESPONSES_NONE_REASONING_MODELS = new Set([
 	"gpt-5.6-luna",
 	"gpt-6-sol",
 	"gpt-6-luna",
-]);
-// OpenAI models with Priority processing support, per the OpenAI pricing page's
-// Priority table. `-fast` catalog variants are generated for exactly this set.
-const OPENAI_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
-	"gpt-5.5",
-	"gpt-5.4",
-	"gpt-5.4-mini",
-	"gpt-5.2",
-	"gpt-5.1",
-	"gpt-5",
-	"gpt-5-mini",
-	"gpt-4.1",
-	"gpt-4.1-mini",
-	"gpt-4.1-nano",
-	"gpt-4o",
-	"gpt-4o-2024-05-13",
-	"gpt-4o-mini",
-	"o3",
-	"o4-mini",
-]);
-
-// Codex backend models eligible for Priority-tier -fast variants. Mirrors the
-// OpenAI priority list but restricted to GPT-5.6 reasoning models that ship on
-// the Codex Responses API; older Codex-only SKUs (gpt-5.3-codex-spark) are
-// Priority-ineligible.
-const CHATGPT_SUBSCRIPTION_PRIORITY_TIER_MODEL_IDS = new Set([
-	"gpt-6-astra",
-	"gpt-6.1-sol",
-	"gpt-6-sol",
-	"gpt-6-luna",
-	"gpt-5.6-sol",
-	"gpt-5.6-terra",
-	"gpt-5.6-luna",
 ]);
 const XAI_BUILTIN_EXCLUDED_MODEL_IDS = new Set([
 	"grok-3",
@@ -786,15 +778,6 @@ const GITHUB_COPILOT_EXTENDED_CONTEXT_MODELS = new Set([
 	"gpt-6-luna",
 	"gpt-6-sol",
 ]);
-
-// Checked manually against the authenticated GitHub Copilot /models endpoint on 2026-06-15.
-// Keep this to narrow corrections over models.dev metadata instead of snapshotting Copilot's catalog.
-const GITHUB_COPILOT_THINKING_LEVEL_OVERRIDES = {
-	"claude-opus-4.7": { minimal: "low" },
-	"claude-opus-4.8": { minimal: "low" },
-	"claude-opus-5": { minimal: "low" },
-	"claude-sonnet-4.6": { minimal: "low", max: "max" },
-} satisfies Record<string, NonNullable<Model<Api>["thinkingLevelMap"]>>;
 
 function mergeThinkingLevelMap(model: Model<any>, map: NonNullable<Model<any>["thinkingLevelMap"]>): void {
 	model.thinkingLevelMap = { ...model.thinkingLevelMap, ...map };
@@ -961,10 +944,9 @@ const MID_CONVO_EFFORT_UNSUPPORTED_ANTHROPIC_MODELS = new Set(["openrouter:anthr
 function supportsAnthropicMidConvoEffort(modelId: string): boolean {
 	const id = modelId.toLowerCase().replace(/^~?anthropic\//, "");
 	return (
-		isFable55ModelId(id) ||
 		/^claude-opus-5(?:[.-]5)?(?:-\d{8})?$/.test(id) ||
 		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(id) ||
-		/^claude-(?:fable|mythos)-5(?:[.-]1)(?:-\d{8})?$/.test(id)
+		/^claude-(?:fable|mythos)-5[.-][12](?:-\d{8})?$/.test(id)
 	);
 }
 
@@ -976,8 +958,8 @@ function supportsAnthropicMidConvoEffort(modelId: string): boolean {
 // whose thinking-off shape (unset + effort `low`) is valid either way.
 function isAnthropicAdaptiveOnlyModel(modelId: string): boolean {
 	return (
-		isFable55ModelId(modelId) ||
 		modelId.includes("fable-5") ||
+		modelId.includes("mythos-5") ||
 		modelId.includes("opus-5-5") ||
 		modelId.includes("opus-5.5") ||
 		modelId.includes("sonnet-5-5") ||
@@ -989,16 +971,15 @@ function isAnthropicAdaptiveOnlyModel(modelId: string): boolean {
 
 function supportsAnthropicMidConvoSystemMessages(modelId: string): boolean {
 	return (
-		isFable55ModelId(modelId) ||
 		/^claude-opus-(?:4[.-]8|5(?:[.-]5)?)(?:-\d{8})?$/.test(modelId) ||
 		/^claude-(?:sonnet|haiku)-5[.-]5(?:-\d{8})?$/.test(modelId) ||
-		/^claude-(?:fable|mythos)-5(?:[.-]1)?(?:-\d{8})?$/.test(modelId)
+		/^claude-(?:fable|mythos)-5(?:[.-][12])?(?:-\d{8})?$/.test(modelId)
 	);
 }
 
 function isAnthropicAdaptiveThinkingModel(modelId: string): boolean {
 	return (
-		isFable55ModelId(modelId) ||
+		modelId.includes("mythos-5") ||
 		modelId.includes("opus-4-6") ||
 		modelId.includes("opus-4.6") ||
 		modelId.includes("opus-4-7") ||
@@ -1388,10 +1369,15 @@ function applyOpenAIExplicitPromptCacheMetadata(model: Model<Api>): void {
 // prefix; a new top-level `reasoning.effort` reports `reasoning_effort_changed` and caches 0.
 // The direct API accepts the item on the same GPT-5.6+ family that prices cache writes
 // (measured 2026-09-24 on gpt-6-luna and gpt-5.6-luna). The Codex backend was verified on
-// gpt-6-astra; gpt-6.1-sol joins because openai/codex's models.json flags exactly these two ids
-// `supports_reasoning_effort_updates: true` (gpt-6-sol and gpt-6-luna are not flagged), so the
+// gpt-6-astra; gpt-6.1-sol, gpt-6.2-astra and gpt-6.2-sol join because openai/codex's models.json flags
+// them `supports_reasoning_effort_updates: true` (gpt-6-sol and gpt-6-luna are not flagged), so the
 // ChatGPT subscription lane stays limited to those ids.
-const CHATGPT_SUBSCRIPTION_CONFIGURATION_UPDATE_MODEL_IDS = new Set(["gpt-6-astra", "gpt-6.1-sol"]);
+const CHATGPT_SUBSCRIPTION_CONFIGURATION_UPDATE_MODEL_IDS = new Set([
+	"gpt-6-astra",
+	"gpt-6.1-sol",
+	"gpt-6.2-astra",
+	"gpt-6.2-sol",
+]);
 
 function applyOpenAIConfigurationUpdateMetadata(model: Model<Api>): void {
 	const isOpenAI = model.provider === "openai" && model.api === "openai-responses" && model.cost.cacheWrite > 0;
@@ -1412,7 +1398,7 @@ function applyOpenAIConfigurationUpdateMetadata(model: Model<Api>): void {
 // first-party OpenAI catalogs carry the input cap, so the effective Astra budget
 // changed with the provider that routed the request.
 function applyGpt6ContextWindow(model: Model<Api>): void {
-	if (model.provider === "chatgpt-subscription" && model.id === "gpt-6.1-sol") {
+	if (model.provider === "chatgpt-subscription" && (model.id === "gpt-6.1-sol" || model.id === "gpt-6.2-sol")) {
 		model.contextWindow = CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW;
 		return;
 	}
@@ -1428,10 +1414,10 @@ const GPT_6_THINKING_LEVEL_APIS = new Set<Api>([
 	"openai-completions",
 ]);
 
-// The documented GPT-6 ladder is low/medium/high/xhigh/max with no `minimal`; Astra and GPT-6.1 Sol
-// also omit `none` (GPT-6 guide, Limitations), so `off` stays whatever the provider rules set for
-// GPT-6 Sol and Luna ("none" on the direct OpenAI provider, absent elsewhere) and is forced off for
-// Astra and GPT-6.1 Sol.
+// The documented GPT-6 ladder is low/medium/high/xhigh/max with no `minimal`; Astra, GPT-6.1 Sol, GPT-6.2
+// Astra and GPT-6.2 Sol also omit `none` (GPT-6 guide, Limitations; GPT-6.2 model pages), so `off` stays
+// whatever the provider rules set for GPT-6 Sol and Luna ("none" on the direct OpenAI provider, absent
+// elsewhere) and is forced off for those ids.
 function applyGpt6ThinkingLevels(model: Model<Api>): void {
 	if (!isGpt6FamilyId(model.id) || !GPT_6_THINKING_LEVEL_APIS.has(model.api)) return;
 	mergeThinkingLevelMap(model, {
@@ -1442,7 +1428,7 @@ function applyGpt6ThinkingLevels(model: Model<Api>): void {
 		xhigh: "xhigh",
 		max: "max",
 	});
-	if (model.id.includes("gpt-6-astra") || isGpt61SolId(model.id)) {
+	if (isGpt6NoNoneEffortId(model.id)) {
 		mergeThinkingLevelMap(model, { off: null });
 	}
 }
@@ -1517,14 +1503,16 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 		(model.id === "gpt-6-astra" ||
 			model.id === "gpt-6-sol" ||
 			model.id === "gpt-6-luna" ||
-			model.id === "gpt-6.1-sol") &&
+			model.id === "gpt-6.1-sol" ||
+			model.id === "gpt-6.2-astra" ||
+			model.id === "gpt-6.2-sol") &&
 		(model.api === "openai-responses" ||
 			model.api === "azure-openai-responses" ||
 			model.api === "openai-codex-responses")
 	) {
 		mergeThinkingLevelMap(model, {
-			// GPT-6 Astra and GPT-6.1 Sol reject reasoning.effort "none".
-			off: model.id === "gpt-6-astra" || model.id === "gpt-6.1-sol" ? null : "none",
+			// GPT-6 Astra, GPT-6.1 Sol and both GPT-6.2 tiers reject reasoning.effort "none".
+			off: isGpt6NoNoneEffortId(model.id) ? null : "none",
 			minimal: null,
 			low: "low",
 			medium: "medium",
@@ -3413,15 +3401,39 @@ const CLOUDFLARE_WORKERS_AI_CLASSIFIER_MODELS: ClassifierModel<"cloudflare-worke
 // Static OpenAI image models. OpenRouter's image listing stays the only live
 // source; these entries are hand-authored because OpenAI's own API exposes no
 // public image-model catalog to fetch from.
-// Source: platform.openai.com model pages, verified 2026-09-09:
+// Source: platform.openai.com model pages, verified 2026-09-09 (2.6 entries 2026-11-05):
+// https://platform.openai.com/docs/models/gpt-image-2.6-sunburst
+// https://platform.openai.com/docs/models/gpt-image-2.6-flare
 // https://platform.openai.com/docs/models/gpt-image-2.5-sunburst
 // https://platform.openai.com/docs/models/gpt-image-2.5-flare
 // https://platform.openai.com/docs/models/gpt-image-2
-// GPT Image 2/2.5: $5 text input / $8 image input / $30 image output / $1.25
+// GPT Image 2/2.5/2.6: $5 text input / $8 image input / $30 image output / $1.25
 // cache-read per 1M tokens (`imageInput` prices reference and edit inputs).
 // Keep the existing gpt-image-1.5 zero-filled pricing unchanged.
-// GPT Image 2/2.5 accept text generation and reference images via /images/edits.
+// GPT Image 2/2.5/2.6 accept text generation and reference images via /images/edits.
 const OPENAI_IMAGE_MODELS: ImageModel<"openai-images">[] = [
+	{
+		type: "image",
+		id: "gpt-image-2.6-sunburst",
+		name: "GPT Image 2.6 Sunburst",
+		api: "openai-images",
+		provider: "openai",
+		baseUrl: "https://api.openai.com/v1",
+		input: ["text", "image"],
+		output: ["image"],
+		cost: { input: 5, output: 30, cacheRead: 1.25, cacheWrite: 0, imageInput: 8 },
+	},
+	{
+		type: "image",
+		id: "gpt-image-2.6-flare",
+		name: "GPT Image 2.6 Flare",
+		api: "openai-images",
+		provider: "openai",
+		baseUrl: "https://api.openai.com/v1",
+		input: ["text", "image"],
+		output: ["image"],
+		cost: { input: 5, output: 30, cacheRead: 1.25, cacheWrite: 0, imageInput: 8 },
+	},
 	{
 		type: "image",
 		id: "gpt-image-2.5-sunburst",
@@ -4194,6 +4206,30 @@ async function generateModels() {
 			maxTokens: CODEX_MAX_TOKENS,
 		},
 		{
+			id: "gpt-6.2-astra",
+			name: "GPT-6.2 Astra",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			input: ["text", "image"],
+			cost: withOpenAiLongContextPricing(OPENAI_GPT_6_STANDARD_COSTS["gpt-6.2-astra"]),
+			contextWindow: GPT_6_ASTRA_DEFAULT_CONTEXT_WINDOW,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
+			id: "gpt-6.2-sol",
+			name: "GPT-6.2 Sol",
+			api: "openai-codex-responses",
+			provider: "chatgpt-subscription",
+			baseUrl: CODEX_BASE_URL,
+			reasoning: true,
+			input: ["text", "image"],
+			cost: withOpenAiLongContextPricing(OPENAI_GPT_6_STANDARD_COSTS["gpt-6.2-sol"]),
+			contextWindow: CHATGPT_SUBSCRIPTION_GPT_61_CONTEXT_WINDOW,
+			maxTokens: CODEX_MAX_TOKENS,
+		},
+		{
 			id: "gpt-6-astra",
 			name: "GPT-6 Astra",
 			api: "openai-codex-responses",
@@ -4458,7 +4494,9 @@ async function generateModels() {
 	// Clone after metadata application, just like the Priority variants above.
 	const codexUltrafastVariants: Model<Api>[] = [];
 	for (const model of allModels) {
-		if (model.provider !== "chatgpt-subscription" || model.id !== "gpt-6.1-sol") continue;
+		if (model.provider !== "chatgpt-subscription" || (model.id !== "gpt-6.1-sol" && model.id !== "gpt-6.2-sol")) {
+			continue;
+		}
 		codexUltrafastVariants.push({
 			...model,
 			id: `${model.id}-ultrafast`,

@@ -13,7 +13,8 @@ import {
 	type TruncationResult,
 	truncateHead,
 } from "../utils/truncate.ts";
-import { detectSupportedImageMimeType, encodeBase64 } from "./image.ts";
+import { encodeBase64 } from "../../execution/device-files.ts";
+import { detectSupportedImageMimeType } from "./image.ts";
 import { resolveReadToolPath } from "./path-utils.ts";
 import type { ExecutionToolContext } from "./tool-context.ts";
 
@@ -55,7 +56,7 @@ export function createReadTool<TContext extends ExecutionToolContext = Execution
 	return {
 		name: "read",
 		label: "read",
-		description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.`,
+		description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp; bmp only when an imageProcessor is configured). Images are sent as attachments. For text files, output is truncated to ${DEFAULT_MAX_LINES} lines or ${DEFAULT_MAX_BYTES / 1024}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. A .js or .json file of 100+ lines read without offset/limit may come back folded: bodies are replaced by markers and a footer lists the offset/limit ranges to reread; markers are not source, so reread those ranges before quoting or editing them.`,
 		parameters: readSchema,
 		async execute(_toolCallId, { path, offset, limit }, _onUpdate, { env }, _invocation, context) {
 			const absolutePath = await resolveReadToolPath(env, path, context);

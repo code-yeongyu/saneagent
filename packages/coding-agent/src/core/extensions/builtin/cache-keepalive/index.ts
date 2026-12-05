@@ -2,9 +2,9 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
 	type Context,
 	costCardAt,
-	isAnthropicApiBaseUrl,
 	type Model,
 	resolvePromptCacheTtlSeconds,
+	supportsAnthropicCacheWarming,
 	type Tool,
 	type WarmPromptCacheOptions,
 	type WarmPromptCacheResult,
@@ -186,7 +186,9 @@ export function createCacheKeepAliveExtension(
 								.getAllTools()
 								.filter((tool) => activeToolNames.has(tool.name))
 								.map(({ name, description, parameters }) => ({ name, description, parameters }));
-				const auth = await current.modelRegistry.getApiKeyAndHeaders(current.model);
+				const auth = await current.modelRegistry.getApiKeyAndHeaders(current.model, {
+					sessionId: current.sessionManager.getSessionId(),
+				});
 				if (pingGeneration !== generation) {
 					inFlight = false;
 					arm();
@@ -249,14 +251,14 @@ export function createCacheKeepAliveExtension(
 			}
 		}
 
-		pi.on("session_start", (event, nextCtx) => {
+		pi.on("session_start", async (event, nextCtx) => {
 			if (event.sizesOnly) return;
 			prewarm.start(nextCtx);
 			stop("session-restart");
 			ctx = nextCtx;
 			attempts = 0;
 			cumulativeEstimatedUsd = 0;
-			lastMessages = nextCtx.sessionManager.buildSessionContext().messages;
+			lastMessages = (await nextCtx.sessionManager.buildSessionContext()).messages;
 			const usage = lastAssistantUsage(lastMessages);
 			lastUsage = usage;
 			lastCompletedAtMs = lastAssistantTimestamp(lastMessages);
@@ -312,7 +314,7 @@ export function createCacheKeepAliveExtension(
 }
 
 function isWarmSupportedModel(model: Model<any>): model is Model<"anthropic-messages"> {
-	return model.api === "anthropic-messages" && isAnthropicApiBaseUrl(model.baseUrl);
+	return model.api === "anthropic-messages" && supportsAnthropicCacheWarming(model);
 }
 
 function lastAssistantUsage(

@@ -116,43 +116,286 @@ describe("reasoning builtin extension (/reasoning + /efforts)", () => {
 	}
 
 	// =====================================================================
-	// /reasoning — status
+	// Command matrix: one row per model class, starting level and command line
 	// =====================================================================
 
-	it("reports reasoning off for a graded model sitting at off", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("off");
+	interface CommandCase {
+		name: string;
+		given: Parameters<typeof createReasoningHarness>[0];
+		start?: Parameters<Harness["session"]["setSessionThinkingLevel"]>[0];
+		command: string;
+		/** Level after the command; `unchanged` is the level the session held before it. Omitted: not asserted. */
+		level?: string;
+		/** The last notification; `<key>` stands for the model's `provider/id`. */
+		notify: [message: string, type: "info" | "error"];
+	}
 
-		// when
-		await harness.session.prompt("/reasoning");
+	const FULL_EFFORTS = "minimal, low, medium, high, xhigh, max";
+	const NO_XHIGH_EFFORTS = "minimal, low, medium, high";
+	const REASONING_USAGE = "Usage: /reasoning [on|off]";
+	const EFFORTS_USAGE = "Usage: /efforts [minimal|low|medium|high|xhigh|max]";
+	const NOT_REASONING = "Model <key> does not support reasoning.";
+	const ON_OFF_ONLY =
+		"Reasoning effort is not configurable for <key>; this model supports on/off only. Use /reasoning on or /reasoning off.";
 
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning: off.", "info"]);
-	});
+	const COMMAND_CASES: readonly CommandCase[] = [
+		// /reasoning: status
+		{
+			name: "reports reasoning off for a graded model sitting at off",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "off",
+			command: "/reasoning",
+			notify: ["Reasoning: off.", "info"],
+		},
+		{
+			name: "reports the active level for a graded model with reasoning on",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning",
+			notify: ["Reasoning: on (high).", "info"],
+		},
+		{
+			name: "reports reasoning off for a model that cannot reason at all",
+			given: { reasoning: false },
+			command: "/reasoning",
+			notify: ["Reasoning: off.", "info"],
+		},
+		{
+			name: "treats a whitespace-only /reasoning argument as the status form",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/reasoning    ",
+			notify: ["Reasoning: on (medium).", "info"],
+		},
+		// /reasoning on
+		{
+			name: "falls back to the non-off global default when the model has no memory",
+			given: { thinkingLevelMap: GRADED_FULL_MAP, settings: { defaultThinkingLevel: "low" } },
+			start: "off",
+			command: "/reasoning on",
+			level: "low",
+			notify: ["Reasoning: on (low).", "info"],
+		},
+		{
+			name: "falls back to medium when neither memory nor a non-off default exists",
+			given: { thinkingLevelMap: GRADED_FULL_MAP, settings: { defaultThinkingLevel: "off" } },
+			start: "off",
+			command: "/reasoning on",
+			level: "medium",
+			notify: ["Reasoning: on (medium).", "info"],
+		},
+		{
+			name: "keeps the current level when /reasoning on runs while reasoning is already on",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning on",
+			level: "high",
+			notify: ["Reasoning: on (high).", "info"],
+		},
+		{
+			name: "errors on /reasoning on for a non-reasoning model",
+			given: { reasoning: false },
+			command: "/reasoning on",
+			level: "off",
+			notify: [NOT_REASONING, "error"],
+		},
+		// /reasoning off
+		{
+			name: "turns reasoning off on a graded model",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning off",
+			level: "off",
+			notify: ["Reasoning: off.", "info"],
+		},
+		{
+			name: "is idempotent for /reasoning off on a non-reasoning model",
+			given: { reasoning: false },
+			command: "/reasoning off",
+			level: "off",
+			notify: ["Reasoning: off.", "info"],
+		},
+		{
+			name: "refuses /reasoning off on an always-on model",
+			given: { thinkingLevelMap: ALWAYS_ON_MAP },
+			command: "/reasoning off",
+			level: "unchanged",
+			notify: ["Reasoning cannot be disabled for <key>.", "error"],
+		},
+		// /reasoning: malformed arguments change nothing
+		{
+			name: "rejects an unknown /reasoning argument without changing state",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning maybe",
+			level: "high",
+			notify: [REASONING_USAGE, "error"],
+		},
+		{
+			name: "rejects extra /reasoning arguments",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning on now",
+			level: "high",
+			notify: [REASONING_USAGE, "error"],
+		},
+		// Casing is not silently normalized: `ON` is a typo, and answering it with success would
+		// teach users a grammar the completions never offer.
+		{
+			name: "rejects a case-shifted /reasoning argument",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/reasoning ON",
+			level: "high",
+			notify: [REASONING_USAGE, "error"],
+		},
+		// /efforts: status
+		{
+			name: "lists available efforts for a graded model with xhigh and max",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "high",
+			command: "/efforts",
+			notify: [`Reasoning effort: high. Available: ${FULL_EFFORTS}.`, "info"],
+		},
+		{
+			name: "omits xhigh and max for a graded model that does not support them",
+			given: { thinkingLevelMap: GRADED_NO_XHIGH_MAP },
+			start: "high",
+			command: "/efforts",
+			notify: [`Reasoning effort: high. Available: ${NO_XHIGH_EFFORTS}.`, "info"],
+		},
+		{
+			name: "reports effort off when a graded model has reasoning disabled",
+			given: { thinkingLevelMap: GRADED_NO_XHIGH_MAP },
+			start: "off",
+			command: "/efforts",
+			notify: [`Reasoning effort: off. Available: ${NO_XHIGH_EFFORTS}.`, "info"],
+		},
+		{
+			name: "treats a whitespace-only effort argument as the status form",
+			given: { thinkingLevelMap: GRADED_NO_XHIGH_MAP },
+			start: "medium",
+			command: "/efforts   ",
+			notify: [`Reasoning effort: medium. Available: ${NO_XHIGH_EFFORTS}.`, "info"],
+		},
+		{
+			name: "refuses /efforts status on an on/off-only model",
+			given: { thinkingLevelMap: ON_OFF_MAP },
+			command: "/efforts",
+			notify: [ON_OFF_ONLY, "error"],
+		},
+		{
+			name: "refuses /efforts status on a non-reasoning model",
+			given: { reasoning: false },
+			command: "/efforts",
+			notify: [NOT_REASONING, "error"],
+		},
+		// /efforts <level>
+		{
+			name: "sets a supported effort on a graded model",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "off",
+			command: "/efforts high",
+			level: "high",
+			notify: [`Reasoning effort: high. Available: ${FULL_EFFORTS}.`, "info"],
+		},
+		{
+			name: "rejects an unsupported effort with the available list",
+			given: { thinkingLevelMap: GRADED_NO_XHIGH_MAP },
+			start: "medium",
+			command: "/efforts xhigh",
+			level: "medium",
+			notify: [`Reasoning effort "xhigh" is not supported by <key>. Available: ${NO_XHIGH_EFFORTS}.`, "error"],
+		},
+		{
+			name: "rejects an unsupported effort on an always-on model",
+			given: { thinkingLevelMap: ALWAYS_ON_MAP },
+			start: "medium",
+			command: "/efforts max",
+			level: "medium",
+			notify: [`Reasoning effort "max" is not supported by <key>. Available: ${NO_XHIGH_EFFORTS}.`, "error"],
+		},
+		// `off` is not an effort: it is the on/off axis, owned by /reasoning.
+		{
+			name: "rejects the off pseudo-level and points at /reasoning off",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/efforts off",
+			level: "medium",
+			notify: [`Reasoning effort "off" is not supported by <key>. Available: ${FULL_EFFORTS}.`, "error"],
+		},
+		{
+			name: "refuses /efforts <level> on an on/off-only model",
+			given: { thinkingLevelMap: ON_OFF_MAP },
+			start: "off",
+			command: "/efforts high",
+			level: "off",
+			notify: [ON_OFF_ONLY, "error"],
+		},
+		{
+			name: "refuses /efforts <level> on a non-reasoning model",
+			given: { reasoning: false },
+			command: "/efforts high",
+			level: "off",
+			notify: [NOT_REASONING, "error"],
+		},
+		// /efforts: malformed arguments change nothing
+		{
+			name: "rejects an unknown effort token with the usage line",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/efforts turbo",
+			level: "medium",
+			notify: [EFFORTS_USAGE, "error"],
+		},
+		{
+			name: "rejects a case-shifted effort with the usage line",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/efforts HIGH",
+			level: "medium",
+			notify: [EFFORTS_USAGE, "error"],
+		},
+		{
+			name: "rejects extra effort arguments with the usage line",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/efforts high extra-arg",
+			level: "medium",
+			notify: [EFFORTS_USAGE, "error"],
+		},
+		{
+			name: "rejects a unicode effort argument with the usage line",
+			given: { thinkingLevelMap: GRADED_FULL_MAP },
+			start: "medium",
+			command: "/efforts 高",
+			level: "medium",
+			notify: [EFFORTS_USAGE, "error"],
+		},
+	];
 
-	it("reports the active level for a graded model with reasoning on", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
+	for (const {
+		name,
+		given,
+		start,
+		command,
+		level,
+		notify: [message, type],
+	} of COMMAND_CASES) {
+		it(name, async () => {
+			// given
+			const { harness, notify, key } = await createReasoningHarness(given);
+			if (start) harness.session.setSessionThinkingLevel(start);
+			const before = harness.session.thinkingLevel;
 
-		// when
-		await harness.session.prompt("/reasoning");
+			// when
+			await harness.session.prompt(command);
 
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning: on (high).", "info"]);
-	});
-
-	it("reports reasoning off for a model that cannot reason at all", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ reasoning: false });
-
-		// when
-		await harness.session.prompt("/reasoning");
-
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning: off.", "info"]);
-	});
+			// then
+			if (level) expect(harness.session.thinkingLevel).toBe(level === "unchanged" ? before : level);
+			expect(lastNotify(notify)).toEqual([message.replace("<key>", key), type]);
+		});
+	}
 
 	// =====================================================================
 	// /reasoning on
@@ -208,22 +451,6 @@ describe("reasoning builtin extension (/reasoning + /efforts)", () => {
 		expect(afterRestart).toBe(withoutRestart);
 	});
 
-	it("falls back to the non-off global default when the model has no memory", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({
-			thinkingLevelMap: GRADED_FULL_MAP,
-			settings: { defaultThinkingLevel: "low" },
-		});
-		harness.session.setSessionThinkingLevel("off");
-
-		// when
-		await harness.session.prompt("/reasoning on");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("low");
-		expect(lastNotify(notify)).toEqual(["Reasoning: on (low).", "info"]);
-	});
-
 	// senpi#2196: an endpoint-advertised model default outranks the global last-used level.
 	it("prefers the model's non-off default over the global default when the model has no memory", async () => {
 		// given
@@ -240,22 +467,6 @@ describe("reasoning builtin extension (/reasoning + /efforts)", () => {
 		// then
 		expect(harness.session.thinkingLevel).toBe("low");
 		expect(lastNotify(notify)).toEqual(["Reasoning: on (low).", "info"]);
-	});
-
-	it("falls back to medium when neither memory nor a non-off default exists", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({
-			thinkingLevelMap: GRADED_FULL_MAP,
-			settings: { defaultThinkingLevel: "off" },
-		});
-		harness.session.setSessionThinkingLevel("off");
-
-		// when
-		await harness.session.prompt("/reasoning on");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual(["Reasoning: on (medium).", "info"]);
 	});
 
 	it("clamps a stale restored level without rewriting the durable preference", async () => {
@@ -277,213 +488,9 @@ describe("reasoning builtin extension (/reasoning + /efforts)", () => {
 		expect(lastNotify(notify)).toEqual(["Reasoning: on (high).", "info"]);
 	});
 
-	it("keeps the current level when /reasoning on runs while reasoning is already on", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/reasoning on");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("high");
-		expect(lastNotify(notify)).toEqual(["Reasoning: on (high).", "info"]);
-	});
-
-	it("errors on /reasoning on for a non-reasoning model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ reasoning: false });
-
-		// when
-		await harness.session.prompt("/reasoning on");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(lastNotify(notify)).toEqual([`Model ${key} does not support reasoning.`, "error"]);
-	});
-
-	// =====================================================================
-	// /reasoning off
-	// =====================================================================
-
-	it("turns reasoning off on a graded model", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/reasoning off");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(lastNotify(notify)).toEqual(["Reasoning: off.", "info"]);
-	});
-
-	it("is idempotent for /reasoning off on a non-reasoning model", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ reasoning: false });
-
-		// when
-		await harness.session.prompt("/reasoning off");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(lastNotify(notify)).toEqual(["Reasoning: off.", "info"]);
-	});
-
-	it("refuses /reasoning off on an always-on model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: ALWAYS_ON_MAP });
-		const before = harness.session.thinkingLevel;
-
-		// when
-		await harness.session.prompt("/reasoning off");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe(before);
-		expect(lastNotify(notify)).toEqual([`Reasoning cannot be disabled for ${key}.`, "error"]);
-	});
-
-	it("rejects an unknown /reasoning argument without changing state", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/reasoning maybe");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("high");
-		expect(lastNotify(notify)).toEqual(["Usage: /reasoning [on|off]", "error"]);
-	});
-
-	it("rejects extra /reasoning arguments", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/reasoning on now");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("high");
-		expect(lastNotify(notify)).toEqual(["Usage: /reasoning [on|off]", "error"]);
-	});
-
-	it("treats a whitespace-only /reasoning argument as the status form", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/reasoning    ");
-
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning: on (medium).", "info"]);
-	});
-
-	it("rejects a case-shifted /reasoning argument", async () => {
-		// given
-		// Casing is not silently normalized: `ON` is a typo, and answering it with success would
-		// teach users a grammar the completions never offer.
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/reasoning ON");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("high");
-		expect(lastNotify(notify)).toEqual(["Usage: /reasoning [on|off]", "error"]);
-	});
-
-	// =====================================================================
-	// /efforts — status
-	// =====================================================================
-
-	it("lists available efforts for a graded model with xhigh and max", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/efforts");
-
-		// then
-		expect(lastNotify(notify)).toEqual([
-			"Reasoning effort: high. Available: minimal, low, medium, high, xhigh, max.",
-			"info",
-		]);
-	});
-
-	it("omits xhigh and max for a graded model that does not support them", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_NO_XHIGH_MAP });
-		harness.session.setSessionThinkingLevel("high");
-
-		// when
-		await harness.session.prompt("/efforts");
-
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning effort: high. Available: minimal, low, medium, high.", "info"]);
-	});
-
-	it("reports effort off when a graded model has reasoning disabled", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_NO_XHIGH_MAP });
-		harness.session.setSessionThinkingLevel("off");
-
-		// when
-		await harness.session.prompt("/efforts");
-
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning effort: off. Available: minimal, low, medium, high.", "info"]);
-	});
-
-	it("refuses /efforts status on an on/off-only model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: ON_OFF_MAP });
-
-		// when
-		await harness.session.prompt("/efforts");
-
-		// then
-		expect(lastNotify(notify)).toEqual([
-			`Reasoning effort is not configurable for ${key}; this model supports on/off only. Use /reasoning on or /reasoning off.`,
-			"error",
-		]);
-	});
-
-	it("refuses /efforts status on a non-reasoning model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ reasoning: false });
-
-		// when
-		await harness.session.prompt("/efforts");
-
-		// then
-		expect(lastNotify(notify)).toEqual([`Model ${key} does not support reasoning.`, "error"]);
-	});
-
 	// =====================================================================
 	// /efforts <level>
 	// =====================================================================
-
-	it("sets a supported effort on a graded model", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("off");
-
-		// when
-		await harness.session.prompt("/efforts high");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("high");
-		expect(lastNotify(notify)).toEqual([
-			"Reasoning effort: high. Available: minimal, low, medium, high, xhigh, max.",
-			"info",
-		]);
-	});
 
 	it("sets xhigh when the model supports it", async () => {
 		// given
@@ -506,147 +513,6 @@ describe("reasoning builtin extension (/reasoning + /efforts)", () => {
 		// then
 		await harness.settingsManager.flush();
 		expect(harness.settingsManager.getModelThinkingLevel(model.provider, model.id)).toBe("high");
-	});
-
-	it("rejects an unsupported effort with the available list", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: GRADED_NO_XHIGH_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts xhigh");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual([
-			`Reasoning effort "xhigh" is not supported by ${key}. Available: minimal, low, medium, high.`,
-			"error",
-		]);
-	});
-
-	it("rejects an unsupported effort on an always-on model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: ALWAYS_ON_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts max");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual([
-			`Reasoning effort "max" is not supported by ${key}. Available: minimal, low, medium, high.`,
-			"error",
-		]);
-	});
-
-	it("refuses /efforts <level> on an on/off-only model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: ON_OFF_MAP });
-		harness.session.setSessionThinkingLevel("off");
-
-		// when
-		await harness.session.prompt("/efforts high");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(lastNotify(notify)).toEqual([
-			`Reasoning effort is not configurable for ${key}; this model supports on/off only. Use /reasoning on or /reasoning off.`,
-			"error",
-		]);
-	});
-
-	it("refuses /efforts <level> on a non-reasoning model", async () => {
-		// given
-		const { harness, notify, key } = await createReasoningHarness({ reasoning: false });
-
-		// when
-		await harness.session.prompt("/efforts high");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("off");
-		expect(lastNotify(notify)).toEqual([`Model ${key} does not support reasoning.`, "error"]);
-	});
-
-	it("rejects an unknown effort token with the usage line", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts turbo");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual(["Usage: /efforts [minimal|low|medium|high|xhigh|max]", "error"]);
-	});
-
-	it("rejects a case-shifted effort with the usage line", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts HIGH");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual(["Usage: /efforts [minimal|low|medium|high|xhigh|max]", "error"]);
-	});
-
-	it("rejects extra effort arguments with the usage line", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts high extra-arg");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual(["Usage: /efforts [minimal|low|medium|high|xhigh|max]", "error"]);
-	});
-
-	it("rejects a unicode effort argument with the usage line", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts 高");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual(["Usage: /efforts [minimal|low|medium|high|xhigh|max]", "error"]);
-	});
-
-	it("treats a whitespace-only effort argument as the status form", async () => {
-		// given
-		const { harness, notify } = await createReasoningHarness({ thinkingLevelMap: GRADED_NO_XHIGH_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts   ");
-
-		// then
-		expect(lastNotify(notify)).toEqual(["Reasoning effort: medium. Available: minimal, low, medium, high.", "info"]);
-	});
-
-	it("rejects the off pseudo-level and points at /reasoning off", async () => {
-		// given
-		// `off` is not an effort: it is the on/off axis, owned by /reasoning.
-		const { harness, notify, key } = await createReasoningHarness({ thinkingLevelMap: GRADED_FULL_MAP });
-		harness.session.setSessionThinkingLevel("medium");
-
-		// when
-		await harness.session.prompt("/efforts off");
-
-		// then
-		expect(harness.session.thinkingLevel).toBe("medium");
-		expect(lastNotify(notify)).toEqual([
-			`Reasoning effort "off" is not supported by ${key}. Available: minimal, low, medium, high, xhigh, max.`,
-			"error",
-		]);
 	});
 
 	// =====================================================================

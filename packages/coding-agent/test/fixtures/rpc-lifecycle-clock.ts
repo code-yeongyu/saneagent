@@ -3,9 +3,16 @@ import net from "node:net";
 import { mock } from "node:test";
 import { type HostActivity, IdleExitDecider, runHostSupervisor } from "../../src/modes/rpc/host-lifecycle.ts";
 import { HOST_IDLE_EXIT_MS_ENV } from "../../src/modes/rpc/host-lifecycle-policy.ts";
+import { createServerArgs } from "../helpers/net-server-args.ts";
+import { signalEndpointReady } from "../helpers/rpc-endpoint-ready.ts";
+import { recordShutdownReasonOnExit } from "../helpers/record-shutdown-reason.ts";
 
 // Drive the real supervisor's clock and timer independently of socket I/O. The
 // child runs in its own process, with the normal clock and transport implementation.
+const socket = process.argv[2];
+const agentDir = process.argv[3];
+if (!socket || !agentDir) throw new Error("socket and agent directory required");
+recordShutdownReasonOnExit();
 let now = 0;
 let tick: (() => void) | undefined;
 let shuttingDown = false;
@@ -33,14 +40,16 @@ mock.method(IdleExitDecider.prototype, "update", function (this: IdleExitDecider
 	return decision;
 });
 const createServer = net.createServer;
-mock.method(net, "createServer", (accept: (socket: net.Socket) => void) => {
-	const server = createServer((socket) => {
+const onServer = signalEndpointReady(socket, () => process.send?.({ type: "ready" }));
+mock.method(net, "createServer", (...args: Parameters<typeof createServerArgs>) => {
+	const { options, accept } = createServerArgs(...args);
+	const server = createServer(options, (socket) => {
 		accept(socket);
 		// Register after the supervisor, so detached means its occupancy changed.
 		socket.once("close", () => process.send?.({ type: "detached" }));
 		process.send?.({ type: "attached" });
 	});
-	server.once("listening", () => process.send?.({ type: "ready" }));
+	onServer(server);
 	return server;
 });
 syncBuiltinESMExports();
@@ -55,9 +64,6 @@ process.on("message", (message: unknown) => {
 	}
 	process.send?.({ type: "clock", shuttingDown, activity: currentActivity, decision: currentDecision, now });
 });
-const socket = process.argv[2];
-const agentDir = process.argv[3];
-if (!socket || !agentDir) throw new Error("socket and agent directory required");
 await runHostSupervisor({
 	socket,
 	agentDir,

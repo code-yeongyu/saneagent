@@ -283,12 +283,12 @@ describe("SessionManager resident store wiring", () => {
 			const session = SessionManager.create(dir, sessionDir);
 			session.appendMessage({ role: "user", content: [{ type: "text", text: "hello" }], timestamp: Date.now() });
 
-			const before = session.getEntries();
+			const before = await session.getEntries();
 			expect(before).toHaveLength(1);
 
 			session.dropMaterializedCaches();
 
-			const after = session.getEntries();
+			const after = await session.getEntries();
 			expect(after).toHaveLength(1);
 			expect(after[0]!.id).toBe(before[0]!.id);
 			expect(session.getResidentStoreStats().blobCount).toBe(0);

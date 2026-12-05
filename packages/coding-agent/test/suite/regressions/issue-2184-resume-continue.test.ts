@@ -94,7 +94,7 @@ describe("issue #2184 /resume choice", () => {
 
 	it("reports the process that still holds the session instead of moving it", async () => {
 		const { oldCwd, cwd, sessionFile, readIdentity } = sameRepoElsewhere();
-		const hold = holdSessionFile(sessionFile, SESSION_ID, { cwd: oldCwd, expectExisting: true });
+		const hold = await holdSessionFile(sessionFile, SESSION_ID, { cwd: oldCwd, expectExisting: true });
 
 		await expect(
 			resolveResumeTarget({ sessionPath: sessionFile, cwd, readIdentity, confirm: async () => true }),
@@ -124,14 +124,18 @@ async function continueIn(cwd: string, appMode: "interactive" | "print", answer?
 			"process.stdout.isTTY = true;",
 			`const { createSessionManager } = await import(${JSON.stringify(mainUrl)});`,
 			`const sm = await createSessionManager({ continue: true }, ${JSON.stringify(cwd)}, undefined, undefined, ${JSON.stringify(appMode)});`,
-			"const result = { file: sm.getSessionFile(), cwd: sm.getCwd(), entries: sm.getEntries().map((e) => e.id) };",
+			"const result = { file: sm.getSessionFile(), cwd: sm.getCwd(), entries: (await sm.getEntries()).map((e) => e.id) };",
 			'process.stdout.write("RESULT " + JSON.stringify(result) + "\\n", () => process.exit(0));',
 		].join("\n"),
 		{},
 		cwd,
 	);
-	if (answer !== undefined) child.send(answer);
-	const line = await child.line("RESULT ");
+	const result = child.line("RESULT ");
+	if (answer !== undefined) {
+		await child.waitForOutput(`${REBIND_PROMPT} [y/N] `);
+		child.send(answer);
+	}
+	const line = await result;
 	await child.exit();
 	return {
 		output: child.output(),

@@ -7,8 +7,42 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { terminateProcessTrees } from "../../../../senpi-codemode/src/kernels/js/process-tree-host.ts";
-import { createInternalSocketPath, runHostSupervisor } from "../../../src/modes/rpc/host-lifecycle.ts";
+import {
+	SUPERVISOR_EXIT_DEADLINE_MS,
+	STDERR_DRAIN_MS,
+	settleWithin,
+	earlyExitError,
+	stopSupervisor,
+} from "./1370-supervisor-cleanup-support.ts";
+function reasonOf(cause: unknown): string {
+	if (!(cause instanceof Error)) return String(cause);
+	return cause.cause instanceof Error ? cause.cause.message : cause.message;
+}
+
+/**
+ * Settles with `work`, or fails by name with the supervisor output so far: `${failure} within <ms> ms`
+ * when the deadline passes, `${failure} (<reason>)` when the work itself rejects.
+ */
+async function withinDeadline<T>(ms: number, failure: string, output: () => string, work: Promise<T>): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			work.catch((cause: unknown) => {
+				throw new Error(`${failure} (${reasonOf(cause)}):\n${output()}`, { cause });
+			}),
+			new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => reject(new Error(`${failure} within ${ms} ms:\n${output()}`)), ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+import {
+	createInternalSocketPath,
+	HOST_CHILD_LISTEN_MS,
+	runHostSupervisor,
+} from "../../../src/modes/rpc/host-lifecycle.ts";
 import {
 	createSocketSecret,
 	readSocketSecret,
@@ -28,30 +62,15 @@ vi.mock("node:child_process", async (importOriginal) => {
 // Each wait in the direct-route case has its own deadline, sized for a loaded host, and fails with a named
 // error carrying the supervisor's captured stderr. Readiness gets the TEST's own allowance for the
 // supervisor's start (the product sets no deadline on it) plus the product's budget for the host child:
-// the supervisor holds that child to 30 s to start listening (`waitForListener` in host-lifecycle.ts) and
+// the supervisor holds that child to `HOST_CHILD_LISTEN_MS` to start listening (host-lifecycle.ts) and
 // exits when it misses. The case ceiling sits above every deadline, so a hang always fails by name, and the
 // supervisor tree is stopped on every path (senpi#4689).
 const SUPERVISOR_START_ALLOWANCE_MS = 30_000;
-const HOST_CHILD_LISTEN_MS = 30_000;
 const READINESS_DEADLINE_MS = SUPERVISOR_START_ALLOWANCE_MS + HOST_CHILD_LISTEN_MS;
 const ENDPOINT_DEADLINE_MS = 15_000;
-const DIRECT_ROUTE_CEILING_MS = READINESS_DEADLINE_MS + 2 * ENDPOINT_DEADLINE_MS + 15_000;
 
-/** Settles with `work`, or fails as `${failure} within <ms> ms` with the supervisor output so far. */
-async function withinDeadline<T>(ms: number, failure: string, output: () => string, work: Promise<T>): Promise<T> {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	try {
-		return await Promise.race([
-			work,
-			new Promise<never>((_resolve, reject) => {
-				timer = setTimeout(() => reject(new Error(`${failure} within ${ms} ms:\n${output()}`)), ms);
-			}),
-		]);
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
+const DIRECT_ROUTE_CEILING_MS =
+	READINESS_DEADLINE_MS + 2 * ENDPOINT_DEADLINE_MS + 3 * SUPERVISOR_EXIT_DEADLINE_MS + STDERR_DRAIN_MS + 5_000;
 // Regression coverage for https://github.com/code-yeongyu/senpi/issues/1370
 describe("createInternalSocketPath", () => {
 	const created: string[] = [];
@@ -123,12 +142,17 @@ describe("createInternalSocketPath", () => {
 						SENPI_RPC_HOST_COLD_START: "persistent",
 					},
 					stdio: ["ignore", "ignore", "pipe"],
+					// Its own process group: cleanup can still end the whole tree (the CLI re-executes itself under
+					// another runtime, then starts the host child) when the process table cannot be read.
+					detached: process.platform !== "win32",
 				},
 			);
 			const exited = once(supervisor, "exit");
 			const stderr = createInterface({ input: supervisor.stderr });
+			const stderrClosed = once(stderr, "close");
 			let output = "";
 			const captured = () => output;
+			let failure: unknown;
 			const ready = new Promise<void>((resolveReady) => {
 				stderr.on("line", (line) => {
 					output = `${output}${line}\n`.slice(-16_000);
@@ -146,21 +170,22 @@ describe("createInternalSocketPath", () => {
 				);
 				if (earlyExit) {
 					const [code, signal] = earlyExit;
-					throw new Error(`supervisor exited (code ${code}, signal ${signal}) before readiness:\n${output}`);
+					throw await earlyExitError(code, signal, stderrClosed, captured);
 				}
 				const secret = process.platform === "win32" ? await readSocketSecret(secretPath) : undefined;
 				const socket = createConnection(resolveSocketTransportAddress(socketPath, process.platform, secret));
 				const lines = createInterface({ input: socket });
+				// Both waits below also end when the connection closes: a refused or vanished endpoint can
+				// close the socket without an 'error' event, and a closed endpoint never connects or answers.
+				const closed = new AbortController();
+				socket.once("close", () => closed.abort(new Error("the connection closed")));
 				try {
 					await withinDeadline(
 						ENDPOINT_DEADLINE_MS,
 						"public endpoint did not accept a connection",
 						captured,
-						once(socket, "connect"),
+						once(socket, "connect", { signal: closed.signal }),
 					);
-					// The answer or the connection's end, whichever comes first; a closed endpoint never answers.
-					const closed = new AbortController();
-					socket.once("close", () => closed.abort(new Error("public endpoint closed before answering")));
 					const response = once(lines, "line", { signal: closed.signal });
 					if (secret) sendSocketHandshake(socket, secret);
 					socket.write(`${JSON.stringify({ id: "bootstrap", type: "get_protocol_info" })}\n`);
@@ -176,19 +201,52 @@ describe("createInternalSocketPath", () => {
 					lines.close();
 					socket.destroy();
 				}
-			} finally {
-				try {
-					if (supervisor.pid !== undefined) {
-						await terminateProcessTrees([supervisor.pid], { ownerPid: process.pid, graceMs: 1000 });
-					}
-					await exited;
-				} finally {
-					stderr.close();
-				}
+			} catch (cause) {
+				failure = cause;
 			}
+			// Cleanup runs on every path; a cleanup failure never hides why the case itself failed.
+			let cleanupFailure: unknown;
+			try {
+				await stopSupervisor(supervisor, exited, captured);
+			} catch (cause) {
+				cleanupFailure = cause;
+			} finally {
+				stderr.close();
+			}
+			if (failure !== undefined && cleanupFailure !== undefined)
+				throw new AggregateError(
+					[failure, cleanupFailure],
+					"the case failed, then its supervisor outlived cleanup",
+				);
+			if (failure !== undefined) throw failure;
+			if (cleanupFailure !== undefined) throw cleanupFailure;
 		},
 		DIRECT_ROUTE_CEILING_MS,
 	);
+
+	it("reports how a bounded wait ended without throwing on a rejection", async () => {
+		const cause = new Error("spawn failed");
+		expect(await settleWithin(1_000, Promise.resolve())).toEqual({ kind: "settled" });
+		expect(await settleWithin(1_000, Promise.reject(cause))).toEqual({ kind: "failed", cause });
+		vi.useFakeTimers();
+		try {
+			const pending = settleWithin(1_000, new Promise<never>(() => {}));
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(await pending).toEqual({ kind: "late" });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the named early-exit message when the stderr drain fails, with that failure as its cause", async () => {
+		const drainFailure = new Error("stderr input failed");
+		const failed = await earlyExitError(1, null, Promise.reject(drainFailure), () => "last line\n");
+		expect(failed.message).toBe("supervisor exited (code 1, signal null) before readiness:\nlast line\n");
+		expect(failed.cause).toBe(drainFailure);
+		const drained = await earlyExitError(null, "SIGTERM", Promise.resolve(), () => "");
+		expect(drained.message).toBe("supervisor exited (code null, signal SIGTERM) before readiness:\n");
+		expect(drained.cause).toBeUndefined();
+	});
 
 	it("creates the win32 internal directory when rpc-host-daemon does not exist yet", async () => {
 		const agentDir = mkdtempSync(join(tmpdir(), "senpi-hlc-win32-"));
@@ -206,8 +264,9 @@ describe("createInternalSocketPath", () => {
 		expect(internal.secretPath).toBe(join(dir, "secret"));
 	});
 
-	it("keeps the posix internal directory in the OS temp dir", async () => {
-		const internal = await createInternalSocketPath(join(tmpdir(), "senpi-hlc-unused"), "linux");
+	it("falls back to the OS temp dir when the daemon dir is too deep for the posix socket path", async () => {
+		// senpi#7452: the hop normally lives in the daemon dir; one too deep for sun_path keeps the temp-dir placement.
+		const internal = await createInternalSocketPath(join(tmpdir(), "d".repeat(120)), "linux");
 
 		const dir = internal.dir;
 		if (dir === undefined) throw new Error("expected an internal socket directory");

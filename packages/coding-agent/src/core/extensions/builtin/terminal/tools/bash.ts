@@ -1,5 +1,10 @@
 import { type Static, Type } from "typebox";
+import { getAgentDir } from "../../../../../config.ts";
+import { annotateShellTrust } from "../../../../../engine-trust/shell-trust.ts";
+import { createSessionLogger, type SessionLogger } from "../../../../session-log.ts";
+import { stallThresholdMs, watchForStall } from "../../../../stall-warning.ts";
 import type { AgentToolUpdateCallback } from "../../../types.ts";
+import { emptyOutputPlaceholder } from "../../../../tools/model-only-text.ts";
 import { formatTerminalToolOutput } from "../output-format.ts";
 import type { TerminalRuntimeSession } from "../runtime-session.ts";
 import {
@@ -17,12 +22,13 @@ import {
 	type TerminalToolResult,
 	textResult,
 } from "./context.ts";
+import { backgroundStart, trackBackgroundSession } from "./background-auto-reap.ts";
 import { createForegroundDetachGate } from "./foreground-detach.ts";
 import { resolveForegroundWindowSeconds, SLEEP_WAIT_WINDOW_SECONDS } from "./foreground-window.ts";
 import { classifySleepWait, type SleepWaitClassification } from "./sleep-wait.ts";
-import { describeExit, spawnCommandSession } from "./spawn.ts";
+import { describeExit, type SpawnRequest, spawnCommandSession } from "./spawn.ts";
 
-export const ptyBashSchema = Type.Object({
+const ptyBashSchema = Type.Object({
 	command: Type.String({ description: "Shell command to execute in a PTY-backed session." }),
 	timeout: Type.Optional(
 		Type.Number({
@@ -35,6 +41,12 @@ export const ptyBashSchema = Type.Object({
 		Type.Boolean({
 			description:
 				"Run as a persistent background session: returns a bash_id immediately (read with bash_output, steer with bash_input, stop with kill_bash). A plain & job dies with the call's PTY hangup (native backend), and nohup at best leaves an untracked orphan (no bash_id, no log) that the call's timeout still group-kills. This flag is the only reliable way a job outlives the call.",
+		}),
+	),
+	auto_reap_minutes: Type.Optional(
+		Type.Number({
+			description:
+				"Background sessions only: stop this session (TERM, then KILL to its process group) once it has run this many minutes. Defaults to the terminal.backgroundAutoReapMinutes setting, which is off; 0 turns it off for this call.",
 		}),
 	),
 	cols: Type.Optional(Type.Number({ description: "PTY width in columns (default 120)." })),
@@ -111,6 +123,41 @@ export function createThrottledEmitter(emit: () => void, throttleMs = BASH_UPDAT
 }
 
 type ForegroundWaitOutcome = "exited" | "abort_grace" | "timeout_grace";
+
+let defaultSessionLogger: SessionLogger | undefined;
+
+/**
+ * Spawn, logging once if the spawn outlives the call's own timeout (capped at the stall threshold). The call's
+ * kill timer and detach gate are armed only after spawn returns, so a spawn that never returns is otherwise
+ * silent (senpi#6189). The spawn itself is awaited exactly as before.
+ */
+async function spawnReportingStall(
+	ctx: TerminalToolContext,
+	request: SpawnRequest,
+	toolCallId: string,
+	execCtx: SessionEnvSource | undefined,
+) {
+	const thresholdMs = stallThresholdMs(request.timeoutMs === undefined ? undefined : request.timeoutMs / 1000);
+	const sessionId = (execCtx ?? ctx.getSessionContext?.())?.sessionManager?.getSessionId();
+	const watch = watchForStall(thresholdMs, (elapsedMs) => {
+		const logger = ctx.sessionLogger ?? (defaultSessionLogger ??= createSessionLogger(getAgentDir()));
+		logger.warn("bash_spawn_stalled", {
+			toolCallId,
+			toolName: TERMINAL_BASH_TOOL,
+			...(sessionId === undefined ? {} : { sessionId }),
+			thresholdMs,
+			elapsedMs,
+		});
+	});
+	try {
+		return await spawnCommandSession(
+			sessionSpawnContext(ctx),
+			sessionId === undefined ? request : { ...request, sessionId },
+		);
+	} finally {
+		watch.stop();
+	}
+}
 
 type SessionEnvSource = {
 	sessionManager?: { getSessionId: () => string; getSessionFile: () => string | undefined };
@@ -257,18 +304,24 @@ async function runForeground(
 	signal: AbortSignal | undefined,
 	cwd: string | undefined,
 	onUpdate: AgentToolUpdateCallback | undefined,
+	toolCallId: string,
 	execCtx?: SessionEnvSource,
 ): Promise<TerminalToolResult> {
 	if (signal?.aborted) return errorResult("Command aborted");
 	const timeoutMs = input.timeout !== undefined ? Math.trunc(input.timeout * 1000) : undefined;
-	const { id, runtime } = await spawnCommandSession(sessionSpawnContext(ctx), {
-		command: input.command,
-		cols,
-		rows,
-		timeoutMs,
-		cwd,
-		envOverrides: { ...sessionEnvOverrides(ctx, execCtx), ...FOREGROUND_ENV_OVERRIDES },
-	});
+	const { id, runtime } = await spawnReportingStall(
+		ctx,
+		{
+			command: input.command,
+			cols,
+			rows,
+			timeoutMs,
+			cwd,
+			envOverrides: { ...sessionEnvOverrides(ctx, execCtx), ...FOREGROUND_ENV_OVERRIDES },
+		},
+		toolCallId,
+		execCtx,
+	);
 	const startedAt = Date.now();
 	const activity = `running ${input.command.slice(0, 80)}`;
 	const emitOutputUpdate = () => {
@@ -285,8 +338,9 @@ async function runForeground(
 	if (detachDelayMs === undefined) {
 		// Interrupt means "stop now": SIGKILL the whole process group in one shot.
 		// kill() is one-shot idempotent, so a gentle SIGTERM first would block any
-		// escalation, and a SIGTERM-ignoring command would pin the agent forever.
-		const onAbort = () => runtime.session.kill("SIGKILL");
+		// escalation, and a SIGTERM-ignoring command would pin the agent forever. The tree kill also reaches
+		// descendants that left the group (`timeout`, `setsid`), within the kill grace (senpi#7863).
+		const onAbort = () => void runtime.session.killTree("SIGKILL");
 		if (signal) {
 			if (signal.aborted) onAbort();
 			else signal.addEventListener("abort", onAbort, { once: true });
@@ -302,7 +356,7 @@ async function runForeground(
 	} else {
 		const abortGate = new AbortController();
 		const onAbort = () => {
-			runtime.session.kill("SIGKILL");
+			void runtime.session.killTree("SIGKILL");
 			abortGate.abort();
 		};
 		if (signal) {
@@ -331,8 +385,7 @@ async function runForeground(
 
 	if (outcome === "detached") {
 		scheduleDetachedSweep(ctx, id, runtime, timeoutMs, startedAt);
-		ctx.onBackgroundStart?.(id, input.description ?? input.command, startedAt, input.command);
-		if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+		trackBackgroundSession(ctx, id, runtime, backgroundStart(input, ctx.backgroundAutoReapMinutes, startedAt));
 		const delta = runtime.readDelta();
 		const partialOutput = formatTerminalToolOutput(delta.text).text || "(no output yet)";
 		const timeoutNote =
@@ -376,14 +429,17 @@ async function runForeground(
 	}
 	const status = describeExit(runtime);
 	if (exit && exit.exitCode !== 0 && exit.exitCode !== null) {
-		return errorResult(`${output ? `${output}\n\n` : ""}Command exited with code ${exit.exitCode}`);
+		const text = `${output ? `${output}\n\n` : ""}Command exited with code ${exit.exitCode}`;
+		const annotation = annotateShellTrust({ exitCode: exit.exitCode, output: runtime.fullOutput() });
+		if (annotation === undefined) return errorResult(text);
+		return textResult(annotation.text === undefined ? text : `${text}\n\n${annotation.text}`, {
+			details: { trust: annotation.trust },
+			isError: true,
+		});
 	}
-	return noticedResult(output || "(no output)", [formatted.marker], {
-		details: {
-			status,
-			...(formatted.truncated ? { truncation: formatted.truncation } : {}),
-		},
-	});
+	const details = { status, ...(formatted.truncated ? { truncation: formatted.truncation } : {}) };
+	if (!output) return { content: [emptyOutputPlaceholder()], details };
+	return noticedResult(output, [formatted.marker], { details });
 }
 
 async function runBackground(
@@ -392,19 +448,24 @@ async function runBackground(
 	cols: number,
 	rows: number,
 	cwd: string | undefined,
+	toolCallId: string,
 	execCtx?: SessionEnvSource,
 ): Promise<TerminalToolResult> {
 	// Background sessions are NEVER killed by `timeout` (bash-timeout injects a default into
 	// every bash call); they live until exit or kill_bash, so no timeoutMs is passed.
-	const { id, runtime } = await spawnCommandSession(sessionSpawnContext(ctx), {
-		command: input.command,
-		cols,
-		rows,
-		cwd,
-		envOverrides: sessionEnvOverrides(ctx, execCtx),
-	});
-	ctx.onBackgroundStart?.(id, input.description ?? input.command, Date.now(), input.command);
-	if (ctx.onBackgroundExit) runtime.session.onExit(() => ctx.onBackgroundExit?.(id, runtime));
+	const { id, runtime } = await spawnReportingStall(
+		ctx,
+		{
+			command: input.command,
+			cols,
+			rows,
+			cwd,
+			envOverrides: sessionEnvOverrides(ctx, execCtx),
+		},
+		toolCallId,
+		execCtx,
+	);
+	trackBackgroundSession(ctx, id, runtime, backgroundStart(input, ctx.backgroundAutoReapMinutes, Date.now()));
 
 	// Capture any output the command emits within a short grace window (or its exit).
 	await Promise.race([delay(BACKGROUND_START_GRACE_MS), runtime.session.waitExit()]);
@@ -427,10 +488,11 @@ export function createPtyBashTool(ctx: TerminalToolContext) {
 		description:
 			"Execute a shell command in a persistent PTY-backed session. Set run_in_background:true for long-lived or interactive sessions; steer them with bash_input, snapshot with bash_output, tear down with kill_bash. To wait on observable state (a build finishing, a server coming up, a log line), never run sleep or poll loops: subscribe with the monitor tool instead. Foreground blocking stops at the ~60s window and a still-running command auto-detaches to a live background session; `timeout` is the process kill deadline in seconds.",
 		promptSnippet: "Run shell commands; run_in_background:true for long-lived/interactive PTY sessions",
-		promptGuidelines: ["You can inspect PI_* environment variables for current model and session details."],
+		promptGuidelines: ["PI_* env vars = current model + session details."],
+		fullPromptGuidelines: ["You can inspect PI_* environment variables for current model and session details."],
 		parameters: ptyBashSchema,
 		async execute(
-			_toolCallId: string,
+			toolCallId: string,
 			input: PtyBashInput,
 			signal?: AbortSignal,
 			onUpdate?: AgentToolUpdateCallback,
@@ -439,8 +501,8 @@ export function createPtyBashTool(ctx: TerminalToolContext) {
 			const cols = resolveDimension(input.cols, ctx.defaultCols || DEFAULT_COLS);
 			const rows = resolveDimension(input.rows, ctx.defaultRows || DEFAULT_ROWS);
 			const cwd = execCtx?.cwd;
-			if (input.run_in_background) return runBackground(ctx, input, cols, rows, cwd, execCtx);
-			return runForeground(ctx, input, cols, rows, signal, cwd, onUpdate, execCtx);
+			if (input.run_in_background) return runBackground(ctx, input, cols, rows, cwd, toolCallId, execCtx);
+			return runForeground(ctx, input, cols, rows, signal, cwd, onUpdate, toolCallId, execCtx);
 		},
 	};
 }

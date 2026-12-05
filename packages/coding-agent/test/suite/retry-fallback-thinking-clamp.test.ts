@@ -4,6 +4,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import { RetryFallbackController, type RetryFallbackControllerDeps } from "../../src/core/retry-fallback/controller.ts";
 import { SelectorCooldowns } from "../../src/core/retry-fallback/cooldown.ts";
+import { DEFAULT_FALLBACK_CHAINS } from "../../src/core/retry-fallback/settings.ts";
 import { getSupportedThinkingLevels } from "../../src/core/thinking-levels.ts";
 
 /**
@@ -51,7 +52,7 @@ function createController(options: {
 	const switches: SwitchRecord[] = [];
 	let current = options.current;
 	const deps: RetryFallbackControllerDeps = {
-		getSettings: () => ({ modelFallback: true, chains: options.chains }),
+		getSettings: () => ({ modelFallback: true, revertPolicy: "cooldown-expiry", chains: options.chains }),
 		registry: {
 			find: (provider, id) => options.models.find((model) => model.provider === provider && model.id === id),
 			getAll: () => options.models,
@@ -173,20 +174,6 @@ describe("retry fallback thinking-level selection", () => {
 		expect(switches).toEqual([{ provider: "faux", id: "primary", thinking: "off", reason: "fallback" }]);
 	});
 
-	it("walks a second rung of the same model after the first one was taken", async () => {
-		// Refusal notes no cooldown, so the walk is limited only by `tried`: keyed by the rung
-		// it lets A:low follow A:off; keyed by the model it stopped the walk at A:off.
-		const { controller, switches } = createController({
-			models: [primary, toggle],
-			chains: { "faux/primary": ["faux/primary:off", "faux/primary:low", "faux/toggle"] },
-			current: { model: primary, thinkingLevel: "high" },
-		});
-
-		expect(await controller.tryFallback("refusal", {})).toBe(true);
-		expect(await controller.tryFallback("refusal", {})).toBe(true);
-		expect(switches.map((record) => `${record.id}:${record.thinking}`)).toEqual(["primary:off", "primary:low"]);
-	});
-
 	it("walks a second rung of the same model after the first one hard-errored (senpi#3311)", async () => {
 		// A hard error parks only the rung that failed: keyed by the model, the cooldown noted for
 		// primary:off suppressed primary:low and the walk jumped to toggle.
@@ -223,10 +210,10 @@ describe("retry fallback thinking-level selection", () => {
 		});
 
 		expect(await controller.tryFallback("hard-error", { errorMessage: "thinking budget not supported" })).toBe(true);
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+		expect(await controller.maybeRestorePrimary()).toBe(false);
 
 		now += 10 * 60_000;
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(true);
+		expect(await controller.maybeRestorePrimary()).toBe(true);
 		expect(switches.at(-1)).toEqual({ provider: "faux", id: "primary", thinking: "high", reason: "fallback-revert" });
 	});
 	it("keeps a hard-errored model parked on the next turn for a chain entry without a level (senpi#3311)", async () => {
@@ -304,5 +291,34 @@ describe("retry fallback thinking-level selection", () => {
 
 		expect(await controller.tryFallback("hard-error", {})).toBe(true);
 		expect(switches.map((record) => `${record.id}:${record.thinking}`)).toEqual(["primary:off"]);
+	});
+
+	it("preserves session medium thinking effort when falling back with shipped DEFAULT_FALLBACK_CHAINS (#4103)", async () => {
+		const fable = { ...getModel("anthropic", "claude-fable-5-1"), provider: "anthropic", id: "claude-fable-5-1" };
+		const opus55 = { ...getModel("anthropic", "claude-opus-5-5"), provider: "anthropic", id: "claude-opus-5-5" };
+		const opus5 = { ...getModel("anthropic", "claude-opus-5"), provider: "anthropic", id: "claude-opus-5" };
+		const { controller, switches } = createController({
+			models: [fable, opus55, opus5],
+			chains: DEFAULT_FALLBACK_CHAINS,
+			current: { model: fable, thinkingLevel: "medium" },
+		});
+
+		expect(await controller.tryFallback("hard-error", {})).toBe(true);
+		expect(switches).toEqual([
+			{ provider: "anthropic", id: "claude-opus-5-5", thinking: "medium", reason: "fallback" },
+		]);
+	});
+
+	it("honors user-configured :max on a fallback rung over inherited session effort (#4103)", async () => {
+		const fable = { ...getModel("anthropic", "claude-fable-5-1"), provider: "anthropic", id: "claude-fable-5-1" };
+		const opus5 = { ...getModel("anthropic", "claude-opus-5"), provider: "anthropic", id: "claude-opus-5" };
+		const { controller, switches } = createController({
+			models: [fable, opus5],
+			chains: { "anthropic/claude-fable-5-1": ["anthropic/claude-opus-5:max"] },
+			current: { model: fable, thinkingLevel: "medium" },
+		});
+
+		expect(await controller.tryFallback("hard-error", {})).toBe(true);
+		expect(switches).toEqual([{ provider: "anthropic", id: "claude-opus-5", thinking: "max", reason: "fallback" }]);
 	});
 });

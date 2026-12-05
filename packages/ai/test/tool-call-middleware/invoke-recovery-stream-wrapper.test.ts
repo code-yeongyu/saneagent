@@ -87,7 +87,7 @@ describe("wrapStreamWithInvokeRecovery", () => {
 						blocks: 2,
 						activeIndex: 0,
 						activeKind: "thinking",
-						lastEndedIndex: -1,
+						lastStartedIndex: 0,
 					},
 				},
 			},

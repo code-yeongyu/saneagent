@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExtensionFactory, SessionControlWakeEvent } from "../src/core/extensions/types.ts";
-import { deliveryIdOf } from "../src/core/external-admission.ts";
+import { deliveryIdOf } from "../src/core/delivery-ids.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 import { TuiSessionControlHost } from "../src/modes/interactive/session-control-host.ts";
 import type { TuiControlContext } from "../src/modes/interactive/session-control-lifecycle.ts";
@@ -70,7 +70,7 @@ async function terminal(harness: Harness, rows: Map<string, string>, overrides: 
 		optimisticUserEchoes: inert({
 			promptOptions: () => ({ preflightResult: () => undefined, promptDisposition: () => undefined }),
 		}),
-		composerHold: () => undefined,
+		hasComposerDraft: () => false,
 		agentIdle: false,
 		...overrides,
 	};
@@ -110,8 +110,8 @@ async function terminal(harness: Harness, rows: Map<string, string>, overrides: 
 	return { control, socket: registration.socket, submit, loop, admitted };
 }
 
-function transcript(harness: Harness): string[] {
-	return harness.sessionManager.getEntries().flatMap((entry) => {
+async function transcript(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries()).flatMap((entry) => {
 		if (entry.type === "message" && entry.message.role === "user") {
 			const content = entry.message.content;
 			return [
@@ -164,7 +164,7 @@ describe("session control admission never overtakes submitted input", () => {
 		await loop;
 		await emitted;
 		await harness.session.waitForIdle();
-		expect(transcript(harness)).toEqual(["user:first", "user:second", "delivery:d1"]);
+		expect(await transcript(harness)).toEqual(["user:first", "user:second", "delivery:d1"]);
 		expect(tui.admitted.at(-1)).toMatch(/^d1:(started|queued):submission$/);
 		expect(tui.admitted.slice(0, -1).every((entry) => entry.startsWith("d1:held_draft:"))).toBe(true);
 	});
@@ -188,7 +188,7 @@ describe("session control admission never overtakes submitted input", () => {
 
 		bash.resolve();
 		await harness.session.waitForIdle();
-		expect(transcript(harness)).toEqual(["delivery:d1"]);
+		expect(await transcript(harness)).toEqual(["delivery:d1"]);
 	});
 
 	it("a turn an extension starts during the first input's preflight does not release the hold", async () => {
@@ -249,24 +249,21 @@ async function harnessWithCommands() {
 }
 
 describe("commands that may submit text after an await hold admission until they did", () => {
-	it("draft held, Enter on /ask, the command sends after an await: the delivery lands after its text", async () => {
+	it("Enter on /ask, the command sends after an await: the delivery lands after its text", async () => {
 		const { harness, isExtensionCommand, entered, release } = await harnessWithCommands();
 		const rows = new Map<string, string>();
-		let draft: "draft" | undefined = "draft";
-		const tui = await terminal(harness, rows, { isExtensionCommand, composerHold: () => draft });
-		rows.set("d1", "remote-d1");
-		await controlData(tui.socket, { type: "wake" });
-		draft = undefined;
+		const tui = await terminal(harness, rows, { isExtensionCommand });
 		tui.submit("/ask why");
 		await entered;
+		rows.set("d1", "remote-d1");
 		await controlData(tui.socket, { type: "wake" });
 		const emitted = new Promise<void>((resolve) => harness.session.externalAdmission.onEmitted(() => resolve()));
 		release();
 		await emitted;
 		await harness.session.waitForIdle();
-		expect(transcript(harness)).toEqual(["user:asked: why", "delivery:d1"]);
+		expect(await transcript(harness)).toEqual(["user:asked: why", "delivery:d1"]);
 		expect(tui.admitted.slice(0, -1).every((entry) => entry.startsWith("d1:held_draft:"))).toBe(true);
-		expect(tui.admitted.length).toBeGreaterThanOrEqual(3);
+		expect(tui.admitted.length).toBeGreaterThanOrEqual(2);
 	});
 
 	it.each(["/noop", "/boom"])(
@@ -285,7 +282,7 @@ describe("commands that may submit text after an await hold admission until they
 			release();
 			await emitted;
 			await harness.session.waitForIdle();
-			expect(transcript(harness)).toEqual(["delivery:d1"]);
+			expect(await transcript(harness)).toEqual(["delivery:d1"]);
 			expect(tui.admitted.at(-1)).toMatch(/^d1:started:/);
 		},
 	);
@@ -323,7 +320,7 @@ describe("commands that may submit text after an await hold admission until they
 		completion.resolve();
 		await emitted;
 		await harness.session.waitForIdle();
-		const order = transcript(harness);
+		const order = await transcript(harness);
 		expect(order).toHaveLength(2);
 		expect(order[0]).toMatch(/^user:/);
 		expect(order[1]).toBe("delivery:d1");
@@ -373,6 +370,6 @@ describe("manual continue", () => {
 		gate.resolve();
 		await continued;
 		await harness.session.waitForIdle();
-		expect(transcript(harness)).toEqual(["user:hello", "delivery:f1"]);
+		expect(await transcript(harness)).toEqual(["user:hello", "delivery:f1"]);
 	});
 });

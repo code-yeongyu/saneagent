@@ -45,6 +45,14 @@ const PROVIDERS: readonly SearchProvider[] = [
 	"exa-mcp",
 	"searxng",
 	"keenable",
+	"parallel",
+	"firecrawl",
+	"openrouter",
+	"public",
+	"jina",
+	"tinyfish",
+	"synthetic",
+	"ollama",
 ];
 /** Engines that need no key or account; a block on any of them puts it on a per-session cooldown. */
 export const KEYLESS_PROVIDERS: ReadonlySet<SearchProvider> = new Set<SearchProvider>([
@@ -56,6 +64,9 @@ export const KEYLESS_PROVIDERS: ReadonlySet<SearchProvider> = new Set<SearchProv
 	"exa-mcp",
 	"searxng",
 	"keenable",
+	"parallel",
+	"firecrawl",
+	"public",
 ]);
 // These entries may omit apiKey: the search then uses the matching senpi login.
 const SESSION_LOGIN_PROVIDERS: readonly SearchProvider[] = ["chatgpt-subscription", "google"];
@@ -230,6 +241,14 @@ export function validateProviderConfig(config: SearchProviderEntry): ProviderVal
 		return { ok: false, reason: "invalid_config", message: "Provider timeoutMs must be greater than 0." };
 	}
 
+	if (config.provider === "public" && config.baseUrl) {
+		return {
+			ok: false,
+			reason: "invalid_config",
+			message: "Provider public searches the built-in engines and takes no baseUrl.",
+		};
+	}
+
 	if (config.provider === "searxng") {
 		if (!config.baseUrl) {
 			return { ok: false, reason: "invalid_config", message: "Provider searxng requires baseUrl." };
@@ -272,10 +291,19 @@ export function validateProviderConfig(config: SearchProviderEntry): ProviderVal
 		return { ok: false, reason: "missing_api_key", message: `Provider ${config.provider} requires apiKey.` };
 	}
 
+	// The web plugin runs on a chat model, so an entry without one would post an unusable request.
+	if (config.provider === "openrouter" && !config.model) {
+		return {
+			ok: false,
+			reason: "invalid_config",
+			message: "Provider openrouter requires model, the OpenRouter chat model the web plugin runs on.",
+		};
+	}
+
 	return { ok: true, config };
 }
 
-export function validateWebsearchConfig(
+function validateWebsearchConfig(
 	config: WebsearchConfig,
 ): ProviderValidationResult | { ok: true; config: WebsearchConfig } {
 	if (!STRATEGIES.includes(config.strategy)) {

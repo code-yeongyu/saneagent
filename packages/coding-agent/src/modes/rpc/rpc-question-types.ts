@@ -1,3 +1,5 @@
+import type { RpcRemoteOrigin } from "./remote-origin.ts";
+
 // ============================================================================
 // Extension UI Events (stdout)
 // ============================================================================
@@ -32,6 +34,8 @@ export type RpcQuestionUiRequest = {
 	questions: RpcQuestionSpec[];
 	/** The connection whose command raised the question, or `"agent"` when no connection's command was dispatching. */
 	raisedBy?: string;
+	/** The remote device the raising connection speaks for (senpi#5475); absent for a local connection. */
+	remoteOrigin?: RpcRemoteOrigin;
 	timeout: number;
 	askedAtMs: number;
 	deadlineAtMs: number;
@@ -44,20 +48,32 @@ export type RpcExtensionUIRequest =
 			type: "extension_ui_request";
 			id: string;
 			method: "select";
+			remoteOrigin?: RpcRemoteOrigin;
 			/** Permanent MCP env grant; only a grant_select presentation may answer. */
 			grantSelect?: boolean;
 			title: string;
 			options: string[];
+			/** Login choices: stable provider ids in the same order as the display labels. */
+			optionIds?: string[];
 			timeout?: number;
 			/** The tool call this dialog approves, when it is a permission request. */
 			toolCallId?: string;
 			parentToolCallId?: string;
 	  }
-	| { type: "extension_ui_request"; id: string; method: "confirm"; title: string; message: string; timeout?: number }
+	| {
+			type: "extension_ui_request";
+			id: string;
+			method: "confirm";
+			title: string;
+			message: string;
+			timeout?: number;
+			remoteOrigin?: RpcRemoteOrigin;
+	  }
 	| {
 			type: "extension_ui_request";
 			id: string;
 			method: "input";
+			remoteOrigin?: RpcRemoteOrigin;
 			secret?: boolean;
 			deadlineAtMs?: number;
 			title: string;
@@ -66,7 +82,14 @@ export type RpcExtensionUIRequest =
 			toolCallId?: string;
 			parentToolCallId?: string;
 	  }
-	| { type: "extension_ui_request"; id: string; method: "editor"; title: string; prefill?: string }
+	| {
+			type: "extension_ui_request";
+			id: string;
+			method: "editor";
+			title: string;
+			prefill?: string;
+			remoteOrigin?: RpcRemoteOrigin;
+	  }
 	| {
 			type: "extension_ui_request";
 			id: string;
@@ -120,6 +143,8 @@ export type RpcExtensionUIResponseFrame = {
 	id: string;
 	uiRequestId?: string;
 	answerId?: string;
+	/** The run's answer key, for an answer sent on a connection that is not the run's answerer (senpi#7572). */
+	answerKey?: string;
 };
 
 export type RpcSecretInputSettledEvent = {
@@ -141,6 +166,8 @@ export type RpcExtensionUIProgress = {
 	answers?: RpcQuestionAnswers;
 	comment?: string;
 	sessionId?: string;
+	/** As on `extension_ui_response` (senpi#7572). */
+	answerKey?: string;
 };
 
 /** Outbound deadline refresh for an open `question` request. */

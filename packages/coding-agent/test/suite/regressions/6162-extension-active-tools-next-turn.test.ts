@@ -24,6 +24,8 @@ function registerSwitchTools(pi: ExtensionAPI): void {
 		label: "Switch Tools",
 		description: "Switch the active extension tool set",
 		promptSnippet: "Switch to the next extension tool",
+		// Described tools get no snippet line (senpi#5335); a guideline sentinel makes the prompt track the active set.
+		promptGuidelines: ["SWITCH_TOOLS_GUIDELINE_SENTINEL"],
 		parameters: Type.Object({}),
 		execute: async () => {
 			pi.setActiveTools(["after_switch"]);
@@ -35,6 +37,7 @@ function registerSwitchTools(pi: ExtensionAPI): void {
 		label: "After Switch",
 		description: "Tool that should be available after switching",
 		promptSnippet: "Run after the active tool set changes",
+		promptGuidelines: ["AFTER_SWITCH_GUIDELINE_SENTINEL"],
 		parameters: Type.Object({}),
 		execute: async () => ({ content: [{ type: "text", text: "after" }], details: {} }),
 	});
@@ -177,7 +180,7 @@ describe("extension active tools next-turn refresh", () => {
 			harness.setResponses([fauxAssistantMessage("seed response")]);
 			await harness.session.prompt("seed in-flight compaction context");
 			if (!capturedContext) throw new Error("Expected an ExtensionContext from agent_settled");
-			const firstEntry = harness.sessionManager.getEntries()[0];
+			const firstEntry = (await harness.sessionManager.getEntries())[0];
 			if (!firstEntry) throw new Error("Expected a persisted source entry");
 			const expectedRevision = capturedContext.getMessageRevision();
 			const signal = capturedContext.beginCompaction?.({ reason: "extension" });
@@ -194,7 +197,9 @@ describe("extension active tools next-turn refresh", () => {
 			);
 
 			expect(result).toEqual({ applied: false, reason: "stale" });
-			expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(0);
+			expect(
+				(await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction"),
+			).toHaveLength(0);
 		} finally {
 			capturedContext?.endCompaction?.({ reason: "extension" });
 			harness.cleanup();

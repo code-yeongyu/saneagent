@@ -2,72 +2,72 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  # No pull_request trigger: merges are decided on a local whole-suite receipt, so hosted PR CI runs only for a PR
-  # labelled run-full-ci, through ci-full-label.yml, which calls this workflow on the label and on every later push of
-  # the labelled PR, whatever its base (senpi#2759, senpi#3957, senpi#4968).
+    # senpi#7839: a hotfix/v<version> branch is pushed by the hotfix release route; its full matrix runs here after the
+    # publish.
+    branches: [main, 'hotfix/v*']
+  # Pull requests run this workflow through ci-pr.yml, whose `ci` job calls it, so the required check keeps its name
+  # `ci / Check and test` (senpi#7969). The event decides the set: a pull request runs the light checks, every other
+  # event the full set.
   workflow_call:
+  # Checkpoint run (senpi#7914): the latest main commit every 30 minutes, in its own group that main pushes never replace,
+  # so a stream of merges cannot keep every main commit from reaching a settled "Check and test".
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
 
 # A pull request has one run group (its ref is refs/pull/<n>/merge): a push or restack cancels the run it
 # supersedes. A main push gets its own group per commit, so its run never waits behind another main run and is
 # never cancelled or replaced by a later merge: every main commit ends with its own "Check and test" result, which
 # the release reuses as its test evidence (senpi#2960). After the fixed per-file prefix comes the workflow name, which is
-# the caller's when ci-full-label.yml calls this workflow, so the label run's other called workflows (their own
-# prefixes) never cancel this one (senpi#3957), and a newer push of the labelled PR cancels its superseded run.
+# the caller's when ci-pr.yml calls this workflow, so a newer push of the pull request cancels its superseded run.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
+  # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
+  # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
+  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   SENPI_TEST_TEMP_GUARD: "1"
+  CODING_AGENT_BUN_VERSION: "1.4.4"
 
 jobs:
-  # Hosted macOS and Windows runners are scarce, so a pull request runs the jobs that need one only when its diff
-  # touches platform-specific paths (scripts/ci-platform-scope.mjs, senpi#3957). A push to main and the run-full-ci
-  # label (ci-full-label.yml) always run the full set.
+  # Measured 2026-11-21 over 51 CI runs: tuned job caps are ceil(2 × runner-duration p95), with a 5-minute floor.
+  # Hosted macOS and Windows runners are scarce, so a pull request never runs the jobs that need one
+  # (scripts/ci-platform-scope.mjs, senpi#6834). A push to main always runs the full set, and auto-revert.yml opens a
+  # revert of the culprit merge when that run is red (senpi#7969).
   platform-scope:
     name: Platform scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       full: ${{ steps.classify.outputs.full }}
+      # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
+      # run after it (senpi#7904). The heavy Linux jobs below run on every other event, and on the catalog refresh pull
+      # requests (automation/* branches): those auto-merge with no lane run, so their PR CI must run the catalog tests.
+      heavy: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: |
-            scripts/ci-platform-scope.mjs
-            .github/workflows/ci.yml
+          sparse-checkout: scripts/ci-platform-scope.mjs
           sparse-checkout-cone-mode: false
-
-      - name: List the pull request's changed files
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          if gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files"; then
-            echo "CHANGED_FILES=$RUNNER_TEMP/changed-files" >> "$GITHUB_ENV"
-          else
-            echo "::warning::could not list the changed files; running the full macOS/Windows set"
-          fi
 
       - name: Classify
         id: classify
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME" --labels "$PR_LABELS" --changed "${CHANGED_FILES:-}" --workflow .github/workflows/ci.yml
+        run: node scripts/ci-platform-scope.mjs classify --event "$EVENT_NAME"
 
   codemode-gate:
     name: codemode-gate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 22
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,8 +107,6 @@ jobs:
 
       - name: Eval regression gate
         run: node scripts/run-tests.mjs bun run --cwd packages/senpi-codemode gate --baseline test/gate/baseline.json
-      - name: Codemode package tests (including gate regressions)
-        run: bun run --cwd packages/senpi-codemode test -- test/gate
       - name: Gate harness types
         run: bun check --no-script --all -p packages/senpi-codemode/scripts/tsconfig.gate.json
       - name: Upload gate report
@@ -123,11 +121,101 @@ jobs:
         shell: bash
         run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
+  # The whole senpi-codemode package suite, in parallel with the eval regression gate above (senpi#6620). It reads
+  # nothing the gate writes (the gate's only output is gate-report.json, which only the upload step reads), so it
+  # needs the same toolchains and workspace build but not the history the baseline review compares against. This is
+  # the one CI run of this package's `test` script; test-workspaces does not list it.
+  codemode-tests:
+    name: codemode-tests
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+      - name: Setup Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        with:
+          ruby-version: "4.0"
+      - name: Setup Julia
+        uses: julia-actions/setup-julia@e89cce584bf1958661244c90fdf08fea80dadbd1 # v3.0.2 + 16 commits (includes upstream #416)
+        with:
+          version: "1.12"
+      - name: Install Ruby prelude dependency
+        run: gem install base64 --version 0.3.0 --no-document
+      - name: Install dependencies
+        run: bun install --ignore-scripts --frozen-lockfile
+      - name: Build workspace entries
+        run: bun packages/senpi-codemode/scripts/gate-build.ts
+      - name: Snapshot OS temp before tests
+        id: test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+
+      # How this runner handles a crashing process: a piped core-dump handler keeps a crashed kernel child alive
+      # until its dump is consumed, which the process-mode SIGSEGV case waits on.
+      - name: Show the crash-handling environment
+        shell: bash
+        run: |
+          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || sysctl -n kern.corefile 2>/dev/null || echo n/a)"
+          echo "ulimit -c: $(ulimit -c)"
+          ( bun -e 'process.kill(process.pid, "SIGSEGV")' >/dev/null 2>&1; echo "bun SIGSEGV exit status: $?" ) &
+          start=$(date +%s); wait; echo "bun SIGSEGV took $(( $(date +%s) - start ))s to exit"
+
+      # The JSON report feeds the process-mode check below; dot and github-actions are the config's CI reporters.
+      - name: Codemode package tests (including gate regressions)
+        run: bun run --cwd packages/senpi-codemode test -- test/gate --reporter=dot --reporter=github-actions --reporter=json --outputFile.json=vitest-codemode.json
+
+      # This job is the Linux run of test/js-process-kernel.test.ts (senpi#7700; the separate process-kernel job ran
+      # that file a second time). Runs whatever the suite's outcome: a failed run is when a kernel child is most likely
+      # to leak.
+      - name: Fail on any orphaned kernel child
+        if: always()
+        shell: bash
+        run: |
+          orphans=$(ps -eo pid,ppid,command | grep '[p]rocess-entry.js' | awk '$2 == 1' || true)
+          if [ -n "$orphans" ]; then echo "$orphans"; echo "::error::kernel children outlived the suite"; exit 1; fi
+
+      # Process mode spawns its kernel child with bun; a platform where the child cannot start (senpi#2706: a Linux
+      # spawn's stdout is a socket) must fail here, not skip.
+      - name: Require the process-mode suite to have executed
+        if: always()
+        shell: bash
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-codemode.json", "utf8"));
+            const results = r.testResults.filter((file) => file.name.endsWith("/test/js-process-kernel.test.ts")).flatMap((file) => file.assertionResults);
+            const passed = results.filter((a) => a.status === "passed").length;
+            const failed = results.filter((a) => a.status === "failed").length;
+            const skipped = results.filter((a) => a.status !== "passed" && a.status !== "failed");
+            console.log("process-mode suite: passed=" + passed + " failed=" + failed + " skipped=" + skipped.length);
+            for (const a of skipped) console.log("unexpected skip: " + a.title);
+            if (passed < 30 || failed !== 0 || skipped.length !== 0) process.exit(1);
+          '
+        working-directory: packages/senpi-codemode
+      - name: Check OS temp after tests
+        if: always() && steps.test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
+
 
   check:
     name: Static checks
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 6
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,10 +228,12 @@ jobs:
 
       - name: Install system dependencies
         timeout-minutes: 5
-        run: |
-          bash scripts/install-ci-system-deps.sh \
-            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
-          sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+        uses: ./.github/actions/install-ci-system-deps
+        with:
+          packages: libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
+
+      - name: Link fd
+        run: sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -218,24 +308,28 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # `npm run build` (scripts/build-all.mjs) is a pure function of the checked-out tree and writes only
-  # `packages/**/dist`, yet each of the four shards below used to run it: 4 x ~35 s of identical work on a
+  # `packages/**/dist`, yet each of the (then four) shards below used to run it: 4 x ~35 s of identical work on a
   # congested runner pool (senpi#4610). It runs once here and the shards unpack its output.
   #
   # The outputs travel as ONE tarball, not as a bare artifact path: `packages/*/dist` is thousands of small
   # files (slow to upload one by one) and actions/upload-artifact does not preserve the executable bit that
   # the committed CLI stubs carry.
   #
-  # `node_modules` is NOT shared. Restoring it would mean either an artifact or an actions/cache entry
-  # holding a ~1 GB tree with workspace symlinks and platform-specific optional dependencies, which is both
-  # slower to transfer than this repository's `npm ci --ignore-scripts` (measured 12-13 s per shard with
-  # setup-node's npm cache) and unsafe to reuse across runners. Each shard therefore keeps its own `npm ci`.
+  # Pilot an exact Linux npm-tree cache for this build and its coding-agent shards. Seed it before
+  # building so that it contains only npm ci output, never generated files from a different revision.
   build-coding-agent:
     name: Build (coding-agent shards)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CODING_AGENT_SHARD_COUNT: "10"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -243,11 +337,46 @@ jobs:
           node-version: "24"
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Install dependencies (npm tree cache)
+        uses: ./.github/actions/install-ci-npm-tree
+        with:
+          bun-version: ${{ env.CODING_AGENT_BUN_VERSION }}
+          seed: "true"
 
       - name: Build workspace package entries
         run: npm run build
+
+      # Restore once so concurrent main pushes cannot give different shards different snapshots.
+      - name: Restore coding-agent timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: local-ignore/coding-agent-timings.json
+          key: coding-agent-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: coding-agent-timings-v1-
+
+      - name: Snapshot OS temp before discovery
+        id: test_temp_snapshot
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+
+      - name: Plan coding-agent shards
+        working-directory: packages/coding-agent
+        run: |
+          node ../../scripts/run-tests.mjs vitest list --filesOnly --json="$RUNNER_TEMP/coding-agent-files.json"
+          node ../../scripts/ci-coding-agent-shards.mjs plan "$RUNNER_TEMP/coding-agent-files.json" \
+            ../../local-ignore/coding-agent-timings.json "$RUNNER_TEMP/coding-agent-plan.json" "$CODING_AGENT_SHARD_COUNT"
+
+      - name: Check OS temp after discovery
+        if: always() && steps.test_temp_snapshot.outcome == 'success'
+        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
+
+      - name: Upload coding-agent shard plan
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coding-agent-plan
+          path: ${{ runner.temp }}/coding-agent-plan.json
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
       # Every `dist` directory the build writes, including the nested packages/session-backends/* ones.
       - name: Pack the build outputs
@@ -266,22 +395,25 @@ jobs:
           if-no-files-found: error
 
   # The coding-agent vitest suite dominates CI wall time (2467+ files; three
-  # shards reached 27-minute jobs). Sharding it across four
-  # runners divides that wall while each shard keeps the CI fork-pool settings
+  # shards reached 27-minute jobs). Four shards later ran 15-25 min against the 25-minute step timeout
+  # (senpi#5855), so the suite runs on ten runners and every shard fails its "Shard time budget" step
+  # once its tests ran past 15 min, naming that time, long before the timeout. Sharding divides that wall while each shard keeps the CI fork-pool settings
   # from vitest.config.ts (forks pool, capped workers) that prevent the historical
   # subprocess-suite pool hang.
   test-coding-agent:
-    name: Test (coding-agent ${{ matrix.shard }}/4)
+    name: Test (coding-agent ${{ matrix.shard }}/10)
     needs: build-coding-agent
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
 
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -291,13 +423,17 @@ jobs:
 
       - name: Install system dependencies
         timeout-minutes: 5
-        run: |
-          bash scripts/install-ci-system-deps.sh \
-            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
-          sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+        uses: ./.github/actions/install-ci-system-deps
+        with:
+          packages: libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Link fd
+        run: sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+
+      - name: Install dependencies (npm tree cache)
+        uses: ./.github/actions/install-ci-npm-tree
+        with:
+          bun-version: ${{ env.CODING_AGENT_BUN_VERSION }}
 
       - name: Download the workspace build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -309,27 +445,54 @@ jobs:
         shell: bash
         run: tar -xzmf "$RUNNER_TEMP/workspace-dist.tar.gz"
 
+      - name: Download coding-agent shard plan
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: coding-agent-plan
+          path: ${{ runner.temp }}
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.4"
+          bun-version: ${{ env.CODING_AGENT_BUN_VERSION }}
 
       - name: Snapshot OS temp before tests
         id: test_temp_snapshot
         shell: bash
         run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
 
+      - name: Start the shard budget clock
+        shell: bash
+        run: echo "SHARD_BUDGET_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Test shard
         timeout-minutes: 25
-        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/4
+        env:
+          CODING_AGENT_SHARD_PLAN: ${{ runner.temp }}/coding-agent-plan.json
+          CODING_AGENT_SHARD_REPORT: ${{ runner.temp }}/report-${{ matrix.shard }}.json
+        run: node ../../scripts/run-tests.mjs vitest run --shard=${{ matrix.shard }}/10 --config=../../scripts/ci-coding-agent-vitest.config.mjs
         working-directory: packages/coding-agent
+
+      - name: Shard time budget
+        env:
+          SHARD_LABEL: Test (coding-agent ${{ matrix.shard }}/10)
+        run: node scripts/ci-shard-budget.mjs
+
+      - name: Upload coding-agent shard report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coding-agent-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/report-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
 
       - name: Workflow summary
         if: always()
         shell: bash
         run: |
           {
-            echo "## Test (coding-agent ${{ matrix.shard }}/4)"
+            echo "## Test (coding-agent ${{ matrix.shard }}/10)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check OS temp after tests
@@ -341,8 +504,10 @@ jobs:
   # server and must match the B0 goldens recorded for this platform; the Z1.n smoke compares a Node and a Bun child.
   fused-equivalence:
     name: Fused equivalence (EQ E01-E20, Node smoke)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.heavy == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -374,11 +539,45 @@ jobs:
         run: |
           # tui-smoke.test.mjs drives the real tmux driver (senpi#4986 regression); make sure tmux exists.
           command -v tmux >/dev/null || { sudo apt-get update && sudo apt-get install -y tmux; }
-          node --test .agents/skills/senpi-qa/scripts/lib/equivalence-normalize.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-tui-compare.test.mjs .agents/skills/senpi-qa/scripts/lib/tui-smoke.test.mjs
+          node --test .agents/skills/senpi-qa/scripts/lib/equivalence-normalize.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-tui-compare.test.mjs .agents/skills/senpi-qa/scripts/lib/tui-smoke.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-mutations.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-codemode-settings.test.mjs .agents/skills/senpi-qa/scripts/lib/equivalence-record-guard.test.mjs
+
+      # E29 (example extension gondolin) starts a real micro-VM, so the runner needs QEMU and a gondolin image store with
+      # alpine-base:latest pulled ahead of time (the senpi#4751 M0 readiness recipe). Provisioned here so E29 runs on CI
+      # instead of reporting SKIPPED(host-capability) (#5265). KVM is enabled when the runner exposes /dev/kvm; gondolin
+      # falls back to TCG otherwise.
+      - name: Enable KVM for the E29 micro-VM
+        shell: bash
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          fi
+
+      - name: Install QEMU for E29
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils
+
+      - name: Cache the gondolin image store for E29
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gondolin-images
+          key: gondolin-images-alpine-base-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Pull alpine-base into the gondolin image store and smoke-test a VM
+        shell: bash
+        env:
+          GONDOLIN_IMAGE_STORE: ${{ runner.temp }}/gondolin-images
+        run: |
+          set -euo pipefail
+          gondolin=node_modules/@earendil-works/gondolin/dist/bin/gondolin.js
+          node "$gondolin" image pull alpine-base:latest --arch x86_64
+          timeout 900 node "$gondolin" exec -- /bin/sh -c 'uname -m; echo VM_OK' | tee gondolin-smoke.log
+          grep -q '^VM_OK' gondolin-smoke.log
+          echo "EQ_GONDOLIN_IMAGE_STORE=$GONDOLIN_IMAGE_STORE" >> "$GITHUB_ENV"
 
       - name: EQ compare against the B0 goldens
-        timeout-minutes: 25
-        run: node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare --pipeline legacy --placement fused --evidence eq-ci
+        timeout-minutes: 10
+        run: node .agents/skills/senpi-qa/scripts/scenarios/fused-equivalence-qa.mjs --compare --placement fused --evidence eq-ci
 
       - name: Z1.n Node smoke (node vs bun)
         timeout-minutes: 10
@@ -410,7 +609,9 @@ jobs:
 
       - name: Install system dependencies
         timeout-minutes: 5
-        run: bash scripts/install-ci-system-deps.sh ripgrep
+        uses: ./.github/actions/install-ci-system-deps
+        with:
+          packages: ripgrep
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -466,88 +667,20 @@ jobs:
         run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
 
-  hooks-trust-storage-windows:
-    name: Hooks trust storage (Windows)
+  # One Windows runner for the Windows-only suites that need no build, with an independent temp owner for each
+  # former job, as macos-combined does for macOS (senpi#3130, senpi#7700). Each former job spent 40-110 s of its
+  # 57-410 s in checkout, Node/Bun setup and npm ci.
+  windows-combined:
+    name: Windows combined
     needs: platform-scope
     if: needs.platform-scope.outputs.full == 'true'
     runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run hooks trust-storage regressions
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/hooks-trust.test.ts test/suite/hooks-trust-storage-errors.test.ts test/suite/hooks-trust-storage-release-errors.test.ts test/suite/hooks-trust-storage-aba.test.ts
-        working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  # senpi#3604: main-screen mouse tracking is gated on WT_SESSION on win32, and the ask-user hint
-  # names Windows Terminal's Shift selection bypass. Run the wheel-yield and hint tests on Windows.
-  tui-mouse-windows:
-    name: TUI mouse wheel and hint (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run main-screen mouse tests
-        run: node ../../scripts/run-tests.mjs node --test --import tsx --import ./test/setup-multiplexer-env.mjs test/tui-main-screen-mouse.test.ts
-        working-directory: packages/tui
-
-      - name: Run ask-user widget mouse tests
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts
-        working-directory: packages/coding-agent
-
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-  # Durable scheduled prompts: rename claims, runner leases, ungated delivery locks, taskkill
-  # timeouts and cmd.exe `--exec` hooks all behave differently on Windows.
-  # senpi#3566 todo 4 (Windows half): the tool child's Job Object containment against the real kernel32. These tests need
-  # bun:ffi, so vitest runs under Bun here; under Node they skip themselves, which the last step refuses.
-  tool-child-windows:
-    name: Tool child Job Object (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
+    # Each suite step's cap is twice its slowest step time over the last 10 completed main CI runs of its former
+    # job, rounded up to whole minutes, with a 2-minute floor (measured 2026-11-29, runs 46232701167..46240346777):
+    # a slow Windows runner stays inside it, while a hung suite fails within minutes. The job cap is the sum of the
+    # suite step caps plus 10 minutes of shared setup, so one hung suite holds the runner only for its own budget
+    # and the later suites still run (#7192).
+    timeout-minutes: 28
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -564,26 +697,243 @@ jobs:
           bun-version: "1.4.4"
 
       - name: Install dependencies
+        id: install
         run: npm ci --ignore-scripts
 
-      - name: Build workspace package entries
-        run: npm run build
-
       - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: hooks_trust_test_temp_snapshot
         shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/hooks-trust-test-temp-before.json --export-env
+
+      - name: Run hooks trust-storage regressions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.hooks_trust_test_temp_snapshot.outcome == 'success' }}
+        id: hooks_trust
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/hooks-trust.test.ts test/suite/hooks-trust-storage-errors.test.ts test/suite/hooks-trust-storage-release-errors.test.ts test/suite/hooks-trust-storage-aba.test.ts
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.hooks_trust_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/hooks-trust-test-temp-before.json
+
+      # senpi#3604: main-screen mouse tracking is gated on WT_SESSION on win32, and the ask-user hint
+      # names Windows Terminal's Shift selection bypass. Run the wheel-yield and hint tests on Windows.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: tui_mouse_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/tui-mouse-test-temp-before.json --export-env
+
+      - name: Run main-screen mouse tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tui_mouse_test_temp_snapshot.outcome == 'success' }}
+        id: tui_main_screen_mouse
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs node --test --import tsx --import ./test/setup-multiplexer-env.mjs test/tui-main-screen-mouse.test.ts
+        working-directory: packages/tui
+
+      - name: Run ask-user widget mouse tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tui_mouse_test_temp_snapshot.outcome == 'success' }}
+        id: tui_ask_user_mouse
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/ask-user-widget-mouse.test.ts
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.tui_mouse_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/tui-mouse-test-temp-before.json
+
+      # omo#8700: npm installs Claude Code on Windows as a claude.cmd shim around bin\claude.exe. The
+      # shim-resolution test only runs on a real Windows host, under Node and under Bun (the omo engine
+      # runtime); the JSON check fails the job if that file was skipped instead of executed.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: claude_executable_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/claude-executable-test-temp-before.json --export-env
+
+      - name: Run Claude executable resolution tests (Node)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.claude_executable_test_temp_snapshot.outcome == 'success' }}
+        id: claude_node
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-path-lookup.test.ts test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-node.json
+        working-directory: packages/coding-agent
+
+      - name: Run Claude executable shim test (Bun)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.claude_executable_test_temp_snapshot.outcome == 'success' }}
+        id: claude_bun
+        timeout-minutes: 2
+        shell: bash
+        run: bun ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-bun.json
+        working-directory: packages/coding-agent
+
+      - name: Require the Windows shim test to have executed
+        if: ${{ !cancelled() && steps.claude_node.outcome == 'success' && steps.claude_bun.outcome == 'success' }}
+        shell: bash
+        run: |
+          for report in vitest-node.json vitest-bun.json; do
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("anthropic-subscription-executable-windows.test.ts"));
+              const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
+              const other = file ? file.assertionResults.filter((a) => a.status !== "passed").length : 0;
+              console.log(process.argv[1] + ": windows shim test passed=" + passed + " other=" + other);
+              if (passed === 0 || other !== 0) process.exit(1);
+            ' "$report"
+          done
+        working-directory: packages/coding-agent
+
+      # Whether the bundled CLI runs a .cmd BROWSER helper decides the Windows default sign-in method; a skipped
+      # test must fail the job, not pass it.
+      - name: Run Claude CLI BROWSER=<.cmd> sign-in test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.claude_executable_test_temp_snapshot.outcome == 'success' }}
+        id: claude_cli_auth
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-claude-cli-auth-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-cli-auth.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-cli-auth.json", "utf8"));
+            const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("anthropic-subscription-claude-cli-auth-windows.test.ts"));
+            const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
+            console.log("claude cli BROWSER .cmd test passed=" + passed);
+            if (passed === 0) process.exit(1);
+          '
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.claude_executable_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/claude-executable-test-temp-before.json
+
+      # omo#7691: a bash-tool command whose node starts its own child must not open a visible console when senpi
+      # runs without one. The probe detaches its own console (an IDE/GUI-launched host), so only a Windows runner
+      # can measure it; the JSON check fails the job if the suite was skipped instead of run.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: bash_console_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/bash-console-test-temp-before.json --export-env
+
+      - name: Run the bash grandchild console probe
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.bash_console_test_temp_snapshot.outcome == 'success' }}
+        id: bash_console
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json
+        working-directory: packages/coding-agent
+        env:
+          SENPI_CONSOLE_PROBE_RESULTS: console-probe-results.jsonl
+
+      - name: Require the console probe to have executed
+        if: always() && steps.bash_console_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-console.json", "utf8"));
+            const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("bash-grandchild-console-windows.test.ts"));
+            const ran = file ? file.assertionResults.filter((a) => a.status === "passed" || a.status === "failed").length : 0;
+            console.log("bash grandchild console probe cases run=" + ran);
+            if (ran !== 12) process.exit(1);
+          '
+          echo "--- raw console probe results ---"
+          cat console-probe-results.jsonl || echo "(no results file)"
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.bash_console_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/bash-console-test-temp-before.json
+
+      # On Linux the PTY suite runs in test-workspaces and these coding-agent files run in the test-coding-agent shards
+      # (senpi#6637, senpi#7700); macos-combined runs them on macOS.
+      # The persistent-terminal TS runtime + tool suite must pass on all three OS. Native
+      # ConPTY/PTY behavior is proven separately by the Native Prebuilds cargo job; here the
+      # loader falls back to the child_process pipe backend when no host prebuild is present,
+      # so these tests exercise the cross-OS TS layer (loader, session, screen, tools).
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: terminal_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/terminal-test-temp-before.json --export-env
+
+      - name: PTY package tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.terminal_test_temp_snapshot.outcome == 'success' }}
+        id: terminal_pty
+        timeout-minutes: 2
+        run: npm run test --workspace @earendil-works/pi-pty
+
+      - name: Terminal extension + shell resolution tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.terminal_test_temp_snapshot.outcome == 'success' }}
+        id: terminal_extension
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.terminal_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/terminal-test-temp-before.json
+
+  # One Windows runner for the Windows-only suites that run against the workspace build, with an independent temp
+  # owner for each former job (senpi#3130, senpi#7700). RPC runs last: it is the longest part.
+  windows-combined-build:
+    name: Windows combined (build)
+    needs: platform-scope
+    if: needs.platform-scope.outputs.full == 'true'
+    runs-on: windows-latest
+    # Caps as in windows-combined: 2x the slowest step time over the last 10 main runs, floor 2 minutes (RPC host
+    # ensure 79 s -> 3, lifecycle 107 s -> 4, host CLI 69 s -> 3; every other suite 2). Job cap = suite step caps + 10.
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install dependencies and build workspace entries
+        id: install
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      # senpi#3566 todo 4 (Windows half): the tool child's Job Object containment against the real kernel32. These tests need
+      # bun:ffi, so vitest runs under Bun here; under Node they skip themselves, which the next step refuses.
+      # senpi#6125 rides the same part: the EcoQoS opt-out reads the real kernel32 power-throttling state of this process
+      # and of spawned children.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: tool_child_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/tool-child-test-temp-before.json --export-env
 
       - name: Run tool child Windows tests under Bun
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tool_child_test_temp_snapshot.outcome == 'success' }}
+        id: tool_child
+        timeout-minutes: 2
         shell: bash
-        run: node ../../scripts/run-tests.mjs bun --bun ../../node_modules/vitest/vitest.mjs run src/modes/rpc/tool-child/windows-job.win32.test.ts src/modes/rpc/tool-child/launch-barrier.win32.test.ts src/modes/rpc/tool-child/child-containment.test.ts src/modes/rpc/tool-child/windows-breakaway.test.ts src/modes/rpc/tool-child/windows-command-line.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tool-child-win32.json
+        run: node ../../scripts/run-tests.mjs bun --bun ../../node_modules/vitest/vitest.mjs run src/modes/rpc/tool-child/windows-job.win32.test.ts src/modes/rpc/tool-child/launch-barrier.win32.test.ts src/modes/rpc/tool-child/child-containment.test.ts src/modes/rpc/tool-child/windows-breakaway.test.ts src/modes/rpc/tool-child/windows-command-line.test.ts src/core/windows-power-throttling.test.ts src/core/windows-power-throttling.win32.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tool-child-win32.json
         working-directory: packages/coding-agent
 
       # A skipped suite exits 0: fail unless both real-kernel files executed and every test in them passed.
       - name: Require the real-kernel tests to have executed
+        if: ${{ !cancelled() && steps.tool_child.outcome == 'success' }}
         shell: bash
         run: |
-          for name in windows-job.win32.test.ts launch-barrier.win32.test.ts; do
+          for name in windows-job.win32.test.ts launch-barrier.win32.test.ts windows-power-throttling.win32.test.ts; do
             node -e '
               const r = JSON.parse(require("fs").readFileSync("vitest-tool-child-win32.json", "utf8"));
               const file = r.testResults.find((t) => t.name.split("\\").join("/").endsWith(process.argv[1]));
@@ -596,7 +946,7 @@ jobs:
         working-directory: packages/coding-agent
 
       - name: Summary
-        if: always()
+        if: always() && steps.tool_child_test_temp_snapshot.outcome == 'success'
         shell: bash
         run: |
           {
@@ -610,45 +960,184 @@ jobs:
         working-directory: packages/coding-agent
 
       - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
+        if: always() && steps.tool_child_test_temp_snapshot.outcome == 'success'
         shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-  schedule-windows:
-    name: Scheduled prompts (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        run: node scripts/test-temp-guard.mjs check local-ignore/tool-child-test-temp-before.json
 
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
+      # Durable scheduled prompts: rename claims, runner leases, ungated delivery locks, taskkill
+      # timeouts and cmd.exe `--exec` hooks all behave differently on Windows.
       # schedule-cli spawns the source CLI, which resolves workspace packages through their dist.
-      - name: Build workspace package entries
-        run: npm run build
-
       - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: schedule_test_temp_snapshot
         shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/schedule-test-temp-before.json --export-env
 
       - name: Run scheduled-prompt suites
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.schedule_test_temp_snapshot.outcome == 'success' }}
+        id: schedule
+        timeout-minutes: 2
         run: node ../../scripts/run-tests.mjs vitest run test/suite/schedule-runner.test.ts test/suite/schedule-extension.test.ts test/suite/schedule-cli.test.ts
         working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
+      - name: Check OS temp after tests
+        if: always() && steps.schedule_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/schedule-test-temp-before.json
+
+      # No archive tool install: scripts/build-binaries.sh writes the Windows zip with the bsdtar Windows ships (senpi#7473).
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: compiled_extensions_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/compiled-extensions-test-temp-before.json --export-env
+
+      - name: Verify native importer
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.compiled_extensions_test_temp_snapshot.outcome == 'success' }}
+        id: compiled_importer
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/extensions/bun-extension-importer.test.ts test/extensions/bun-extension-regressions.test.ts
+        working-directory: packages/coding-agent
+
+      - name: Verify relocated compiled extensions
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.compiled_extensions_test_temp_snapshot.outcome == 'success' }}
+        id: compiled_relocated
+        timeout-minutes: 2
+        shell: bash
+        run: node scripts/run-tests.mjs bun test scripts/compiled-extension-platform.test.ts scripts/compiled-extension-load.test.ts
+
+      - name: Check OS temp after tests
+        if: always() && steps.compiled_extensions_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/compiled-extensions-test-temp-before.json
+
+      # On Linux the test-coding-agent shards run this file (senpi#7700); macos-combined runs it on macOS.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: inspector_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/inspector-test-temp-before.json --export-env
+
+      - name: Run Inspector handoff regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.inspector_test_temp_snapshot.outcome == 'success' }}
+        id: inspector
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/inspector-endpoint-handoff.test.ts
+        working-directory: packages/coding-agent
+
+      - name: Summarize Inspector handoff
+        if: always() && steps.inspector_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: |
+          {
+            echo "## Inspector handoff"
+            echo "- OS: ${{ runner.os }}"
+            echo "- Node: 24"
+            echo "- Test: inspector-endpoint-handoff.test.ts"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check OS temp after tests
+        if: always() && steps.inspector_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/inspector-test-temp-before.json
+
+      # Each suite runs in its own process; lifecycle failures are not retried in-process. The verbose
+      # reporter names every test in the log, so a Windows-only case is provably run, not just counted.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: rpc_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/rpc-test-temp-before.json --export-env
+
+      - name: Run RPC host ensure tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_ensure
+        timeout-minutes: 3
+        run: node ../../scripts/run-tests.mjs vitest run test/rpc-host-ensure.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      # Exact-version proof invalidates on every Bun bump. Re-run the frozen old-parser
+      # control together with the compiled-runtime pair proof before re-enabling it.
+      - name: Run Windows private descriptor pair proof and compatibility control
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_private_fds
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/host-private-fds-pair.test.ts test/suite/host-private-fds-pair-inherit.test.ts test/suite/host-private-fds-proof-gate.test.ts test/suite/host-private-fd-inherit.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      - name: Run RPC host lifecycle tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_lifecycle
+        timeout-minutes: 4
+        run: node ../../scripts/run-tests.mjs vitest run test/rpc-host-lifecycle.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      - name: Run RPC socket transport tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_socket_transport
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/rpc-socket-transport.test.ts --reporter=verbose --reporter=json --outputFile=vitest-socket-transport.json
+        working-directory: packages/coding-agent
+
+      # The `senpi host` contract over the named-pipe transport: a second ensure reuses the daemon
+      # on the pipe, and a generation handoff refuses (a pipe can be neither renamed nor drained).
+      - name: Run senpi host CLI tests (named pipes)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_host_cli
+        timeout-minutes: 3
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/host-cli-win32.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      - name: Run shared process identity tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_process_identity
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/process-identity.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      # endpoint.json written and read back on Windows paths: registry_version, endpoint_kind, and a
+      # legacy record read as rpc_host.
+      - name: Run endpoint registry tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_endpoint_registry
+        timeout-minutes: 2
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/rpc-endpoint-registry.test.ts --reporter=verbose
+        working-directory: packages/coding-agent
+
+      # An interactive TUI on win32 registers its control endpoint over a named pipe: host status --all
+      # lists it as a live tui endpoint, and a client attaches and drives it (senpi#4267).
+      - name: Run interactive TUI control endpoint tests (win32)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        id: rpc_tui_control
+        timeout-minutes: 2
+        shell: bash
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/interactive-session-control-win32.test.ts src/modes/rpc/tui-socket.observer.test.ts src/modes/interactive/attach.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tui-control-win32.json
+        working-directory: packages/coding-agent
+
+      # A skipped suite exits 0: fail unless the win32-only cases (the named-pipe wrong-secret test and
+      # the TUI pipe-endpoint suite) executed and every test in those files passed.
+      - name: Require the win32 gateway parity tests to have executed
+        if: ${{ !cancelled() && steps.rpc_socket_transport.outcome == 'success' && steps.rpc_tui_control.outcome == 'success' }}
+        shell: bash
+        run: |
+          for pair in vitest-socket-transport.json:rpc-socket-transport.test.ts vitest-tui-control-win32.json:interactive-session-control-win32.test.ts vitest-tui-control-win32.json:attach.test.ts; do
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+              const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith(process.argv[2]));
+              const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
+              const other = file ? file.assertionResults.filter((a) => a.status !== "passed").length : 0;
+              console.log(process.argv[1] + ": " + process.argv[2] + " passed=" + passed + " other=" + other);
+              if (passed === 0 || other !== 0) process.exit(1);
+            ' "${pair%%:*}" "${pair#*:}"
+          done
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/rpc-test-temp-before.json
 
   # sisyphuslabs/omo-desktop-app#4199: native receipts 27 (PID-4 kernel-session identity) and 28
   # (FileFsDriverPathInformation locality) need a real Windows kernel; this job's RECEIPT_ lines are
@@ -788,306 +1277,6 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  rpc-windows:
-    name: RPC named pipes (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build workspace package entries
-        run: npm run build
-
-      # Each suite runs in its own process; lifecycle failures are not retried in-process. The verbose
-      # reporter names every test in the log, so a Windows-only case is provably run, not just counted.
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run RPC host ensure tests
-        run: node ../../scripts/run-tests.mjs vitest run test/rpc-host-ensure.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      # Exact-version proof invalidates on every Bun bump. Re-run the frozen old-parser
-      # control together with the compiled-runtime pair proof before re-enabling it.
-      - name: Run Windows private descriptor pair proof and compatibility control
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/host-private-fds-pair.test.ts test/suite/host-private-fds-pair-inherit.test.ts test/suite/host-private-fds-proof-gate.test.ts test/suite/host-private-fd-inherit.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      - name: Run RPC host lifecycle tests
-        run: node ../../scripts/run-tests.mjs vitest run test/rpc-host-lifecycle.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      - name: Run RPC socket transport tests
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/rpc-socket-transport.test.ts --reporter=verbose --reporter=json --outputFile=vitest-socket-transport.json
-        working-directory: packages/coding-agent
-
-      # The `senpi host` contract over the named-pipe transport: a second ensure reuses the daemon
-      # on the pipe, and a generation handoff refuses (a pipe can be neither renamed nor drained).
-      - name: Run senpi host CLI tests (named pipes)
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/host-cli-win32.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      - name: Run shared process identity tests
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/process-identity.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      # endpoint.json written and read back on Windows paths: registry_version, endpoint_kind, and a
-      # legacy record read as rpc_host.
-      - name: Run endpoint registry tests
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/rpc-endpoint-registry.test.ts --reporter=verbose
-        working-directory: packages/coding-agent
-
-      # An interactive TUI on win32 registers its control endpoint over a named pipe: host status --all
-      # lists it as a live tui endpoint, and a client attaches and drives it (senpi#4267).
-      - name: Run interactive TUI control endpoint tests (win32)
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/interactive-session-control-win32.test.ts src/modes/rpc/tui-socket.observer.test.ts src/modes/interactive/attach.test.ts --reporter=verbose --reporter=json --outputFile=vitest-tui-control-win32.json
-        working-directory: packages/coding-agent
-
-      # A skipped suite exits 0: fail unless the win32-only cases (the named-pipe wrong-secret test and
-      # the TUI pipe-endpoint suite) executed and every test in those files passed.
-      - name: Require the win32 gateway parity tests to have executed
-        shell: bash
-        run: |
-          for pair in vitest-socket-transport.json:rpc-socket-transport.test.ts vitest-tui-control-win32.json:interactive-session-control-win32.test.ts vitest-tui-control-win32.json:attach.test.ts; do
-            node -e '
-              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-              const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith(process.argv[2]));
-              const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
-              const other = file ? file.assertionResults.filter((a) => a.status !== "passed").length : 0;
-              console.log(process.argv[1] + ": " + process.argv[2] + " passed=" + passed + " other=" + other);
-              if (passed === 0 || other !== 0) process.exit(1);
-            ' "${pair%%:*}" "${pair#*:}"
-          done
-        working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  compiled-extensions-windows:
-    name: Compiled extensions (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install archive tool
-        shell: pwsh
-        run: |
-          # Chocolatey can report "installed 0/0 packages" and exit 0 when its feed is down (#3088),
-          # so retry a few times and fail this step unless zip is actually on PATH.
-          for ($attempt = 1; $attempt -le 4; $attempt++) {
-            choco install zip --no-progress -y
-            if (Get-Command zip -ErrorAction SilentlyContinue) { break }
-            if ($attempt -lt 4) {
-              Write-Host "zip not installed (attempt $attempt); retrying in $($attempt * 15)s"
-              Start-Sleep -Seconds ($attempt * 15)
-            }
-          }
-          $zip = Get-Command zip -ErrorAction SilentlyContinue
-          if (-not $zip) {
-            Write-Error "zip is not on PATH after 4 Chocolatey attempts; the Chocolatey community feed is likely unavailable."
-            exit 1
-          }
-          Write-Host "zip: $($zip.Source)"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build workspace package entries
-        run: npm run build
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Verify native importer
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/extensions/bun-extension-importer.test.ts test/extensions/bun-extension-regressions.test.ts
-        working-directory: packages/coding-agent
-
-      - name: Verify relocated compiled extensions
-        shell: bash
-        run: node scripts/run-tests.mjs bun test scripts/compiled-extension-platform.test.ts scripts/compiled-extension-load.test.ts
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  # omo#8700: npm installs Claude Code on Windows as a claude.cmd shim around bin\claude.exe. The
-  # shim-resolution test only runs on a real Windows host, under Node and under Bun (the omo engine
-  # runtime); the JSON check fails the job if that file was skipped instead of executed.
-  claude-executable-windows:
-    name: Claude Code executable (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run Claude executable resolution tests (Node)
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-path-lookup.test.ts test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-node.json
-        working-directory: packages/coding-agent
-
-      - name: Run Claude executable shim test (Bun)
-        shell: bash
-        run: bun ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-executable-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-bun.json
-        working-directory: packages/coding-agent
-
-      - name: Require the Windows shim test to have executed
-        shell: bash
-        run: |
-          for report in vitest-node.json vitest-bun.json; do
-            node -e '
-              const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-              const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("anthropic-subscription-executable-windows.test.ts"));
-              const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
-              const other = file ? file.assertionResults.filter((a) => a.status !== "passed").length : 0;
-              console.log(process.argv[1] + ": windows shim test passed=" + passed + " other=" + other);
-              if (passed === 0 || other !== 0) process.exit(1);
-            ' "$report"
-          done
-        working-directory: packages/coding-agent
-
-      # Whether the bundled CLI runs a .cmd BROWSER helper decides the Windows default sign-in method; a skipped
-      # test must fail the job, not pass it.
-      - name: Run Claude CLI BROWSER=<.cmd> sign-in test
-        shell: bash
-        run: |
-          node ../../scripts/run-tests.mjs vitest run test/anthropic-subscription-claude-cli-auth-windows.test.ts --reporter=default --reporter=json --outputFile=vitest-cli-auth.json
-          node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-cli-auth.json", "utf8"));
-            const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("anthropic-subscription-claude-cli-auth-windows.test.ts"));
-            const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
-            console.log("claude cli BROWSER .cmd test passed=" + passed);
-            if (passed === 0) process.exit(1);
-          '
-        working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  # omo#7691: a bash-tool command whose node starts its own child must not open a visible console when senpi
-  # runs without one. The probe detaches its own console (an IDE/GUI-launched host), so only a Windows runner
-  # can measure it; the JSON check fails the job if the suite was skipped instead of run.
-  bash-grandchild-console-windows:
-    name: Bash grandchild consoles (Windows)
-    needs: platform-scope
-    if: needs.platform-scope.outputs.full == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run the bash grandchild console probe
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/bash-grandchild-console-windows.test.ts --reporter=verbose --reporter=json --outputFile=vitest-console.json
-        working-directory: packages/coding-agent
-        env:
-          SENPI_CONSOLE_PROBE_RESULTS: console-probe-results.jsonl
-
-      - name: Require the console probe to have executed
-        if: always()
-        shell: bash
-        run: |
-          node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-console.json", "utf8"));
-            const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("bash-grandchild-console-windows.test.ts"));
-            const ran = file ? file.assertionResults.filter((a) => a.status === "passed" || a.status === "failed").length : 0;
-            console.log("bash grandchild console probe cases run=" + ran);
-            if (ran !== 12) process.exit(1);
-          '
-          echo "--- raw console probe results ---"
-          cat console-probe-results.jsonl || echo "(no results file)"
-        working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
   # senpi#2248: Bun builds Chrome-backed WebViews only on the process main thread, so eval cells
   # reach them through the main-thread service. The suites need Bun and a real Chrome (preinstalled
   # on hosted runners) and are skipped elsewhere; the JSON check fails the job if they were skipped.
@@ -1100,7 +1289,7 @@ jobs:
         # Windows only for a full run (senpi#3957); Linux always.
         os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1130,17 +1319,44 @@ jobs:
 
       - name: Run eval kernel WebView suites (Bun)
         shell: bash
-        timeout-minutes: 12
+        timeout-minutes: 7
         env:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984), kept identical to the macos-combined
+      # copy: the senpi#4174 test needs an exclusive Chrome launch window (see there), so its file runs alone, last.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.test_temp_snapshot.outcome == 'success' }}
+        shell: bash
+        timeout-minutes: 5
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1164,8 +1380,8 @@ jobs:
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",
@@ -1190,92 +1406,12 @@ jobs:
         run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
 
-  process-kernel:
-    name: Eval kernel process isolation (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # How this runner handles a crashing process: a piped core-dump handler keeps a crashed kernel child alive
-      # until its dump is consumed, which the SIGSEGV case waits on.
-      - name: Show the crash-handling environment
-        shell: bash
-        run: |
-          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern 2>/dev/null || sysctl -n kern.corefile 2>/dev/null || echo n/a)"
-          echo "ulimit -c: $(ulimit -c)"
-          ( bun -e 'process.kill(process.pid, "SIGSEGV")' >/dev/null 2>&1; echo "bun SIGSEGV exit status: $?" ) &
-          start=$(date +%s); wait; echo "bun SIGSEGV took $(( $(date +%s) - start ))s to exit"
-
-      # Process mode spawns its kernel child with bun on both platforms; a platform where the child cannot start
-      # (senpi#2706: a Linux spawn's stdout is a socket) fails here instead of shipping.
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run the process-mode kernel suite
-        timeout-minutes: 12
-        run: node ../../scripts/run-tests.mjs vitest run test/js-process-kernel.test.ts --reporter=verbose --reporter=json --outputFile=vitest-process.json
-        working-directory: packages/senpi-codemode
-
-      # Runs whatever the suite's outcome: a failed run is when a kernel child is most likely to leak.
-      - name: Fail on any orphaned kernel child
-        if: always()
-        shell: bash
-        run: |
-          orphans=$(ps -eo pid,ppid,command | grep '[p]rocess-entry.js' | awk '$2 == 1' || true)
-          if [ -n "$orphans" ]; then echo "$orphans"; echo "::error::kernel children outlived the suite"; exit 1; fi
-
-      - name: Require the process-mode suite to have executed
-        if: always()
-        shell: bash
-        run: |
-          node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-process.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
-            const passed = results.filter((a) => a.status === "passed").length;
-            const failed = results.filter((a) => a.status === "failed").length;
-            const skipped = results.filter((a) => a.status !== "passed" && a.status !== "failed");
-            // A skip is allowed only for a Linux-only case off Linux (named, so a newly skipped test still fails here).
-            const linuxOnly = /When a Linux kernel child|SENPI_KERNEL_CORE_DUMPS=1|parent is a subreaper/;
-            const unexpected = skipped.filter((a) => process.platform === "linux" || !linuxOnly.test(a.title));
-            console.log("process-mode suite: passed=" + passed + " failed=" + failed + " skipped=" + skipped.length);
-            for (const a of unexpected) console.log("unexpected skip: " + a.title);
-            if (passed < 30 || failed !== 0 || unexpected.length !== 0) process.exit(1);
-          '
-        working-directory: packages/senpi-codemode
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
   python-kernel-windows:
     name: Python kernel cold startup (Windows)
     needs: platform-scope
     if: needs.platform-scope.outputs.full == 'true'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -1343,8 +1479,98 @@ jobs:
         run: bun scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
 
 
+  # The non-coding-agent workspace suites, split across parallel runners (senpi#6620). Each leg runs the same
+  # run-workspaces command for its group. Groups are sized from main run 43347262747, where the suites ran one after
+  # another in one 13-minute step: ai 148 s; agent 58 s, tui 56 s, pty 19 s and the small packages under 10 s together.
+  # packages/senpi-codemode is not listed: the codemode-tests job runs its whole `test` script, so listing it here ran
+  # that 8-minute suite twice per run. packages/coding-agent runs in test-coding-agent.
+  # scripts/ci-workspace-coverage.test.mjs fails when a workspace with a `test` script is in no CI job or in two.
+  # Some suites import workspace packages through their built `dist` (pi-ai's lazy-module probes load
+  # pi-realm-registry's dist/index.js), so each leg restores the build test-coding-agent uses.
   test-workspaces:
-    name: Test (workspaces + scripts)
+    name: Test (workspaces ${{ matrix.group }})
+    needs: build-coding-agent
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: ai
+            workspaces: --workspace packages/ai
+          - group: agent, tui and the rest
+            workspaces: >-
+              --workspace packages/agent
+              --workspace packages/client
+              --workspace packages/machine-ops
+              --workspace packages/protocol
+              --workspace packages/pty
+              --workspace packages/realm-registry
+              --workspace packages/server
+              --workspace packages/telemetry
+              --workspace packages/tui
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install system dependencies
+        timeout-minutes: 5
+        uses: ./.github/actions/install-ci-system-deps
+        with:
+          packages: fd-find ripgrep
+
+      - name: Link fd
+        run: sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Download the workspace build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: workspace-dist
+          path: ${{ runner.temp }}
+
+      - name: Restore the workspace build
+        shell: bash
+        run: tar -xzmf "$RUNNER_TEMP/workspace-dist.tar.gz"
+
+      - name: Snapshot OS temp before tests
+        id: test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
+
+      # The workspace runner is the same code path root `npm run test` / `bun run test` use.
+      - name: Workspace tests
+        timeout-minutes: 7
+        run: node scripts/run-workspaces.mjs --if-present ${{ matrix.workspaces }} test
+
+      - name: Workflow summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## Test (workspaces ${{ matrix.group }})"
+            echo "- Status: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check OS temp after tests
+        if: always() && steps.test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
+
+  test-scripts:
+    name: Test (scripts)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1364,10 +1590,12 @@ jobs:
 
       - name: Install system dependencies
         timeout-minutes: 5
-        run: |
-          bash scripts/install-ci-system-deps.sh \
-            libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev fd-find ripgrep
-          sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
+        uses: ./.github/actions/install-ci-system-deps
+        with:
+          packages: fd-find ripgrep
+
+      - name: Link fd
+        run: sudo ln -sf "$(which fdfind)" /usr/local/bin/fd
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
@@ -1381,7 +1609,6 @@ jobs:
 
       - name: Fresh release entry graphs (codemode and exclusions)
         run: |
-          npm rebuild canvas --foreground-scripts
           node scripts/run-tests.mjs bun test scripts/release-graph-codemode.test.ts
           node scripts/run-tests.mjs bun test scripts/release-graph-exclusions.test.ts
 
@@ -1391,8 +1618,10 @@ jobs:
           node scripts/run-tests.mjs bun test scripts/node-bundle-smoke.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-cursor-exec.test.ts
           node scripts/run-tests.mjs bun test scripts/node-bundle-reinstall.test.ts
+          node scripts/run-tests.mjs bun test scripts/packed-global-default-extensions.test.ts
           node scripts/run-tests.mjs bun test scripts/bun-bundle-provider-coverage.test.ts
           node scripts/run-tests.mjs bun test scripts/compiled-provider-probe.test.ts
+          node scripts/run-tests.mjs bun test scripts/compiled-global-default-extensions.test.ts
 
       # The native grep probe tests load the senpi-grep addon. Build it once here, with the Rust
       # cache, and hand its path to both script-test steps; the test refuses to build it inside a
@@ -1425,81 +1654,14 @@ jobs:
       - name: Script tests (bun)
         run: bun run test:scripts
 
-      # The workspace runner is the same code path root `npm run test` / `bun run test` use.
-      - name: Workspace tests (all but coding-agent)
-        timeout-minutes: 25
-        run: >
-          node scripts/run-workspaces.mjs
-          --if-present
-          --workspace packages/agent
-          --workspace packages/ai
-          --workspace packages/client
-          --workspace packages/protocol
-          --workspace packages/pty
-          --workspace packages/senpi-codemode
-          --workspace packages/server
-          --workspace packages/telemetry
-          --workspace packages/tui
-          test
-
       - name: Workflow summary
         if: always()
         shell: bash
         run: |
           {
-            echo "## Test (workspaces + scripts)"
+            echo "## Test (scripts)"
             echo "- Status: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  rpc-owner-lifetime:
-    name: RPC supervisor exit (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Require the POSIX exit-event compiler
-        shell: bash
-        run: |
-          command -v cc >/dev/null || { echo "::error::Missing C compiler 'cc' on PATH for POSIX process-exit tests"; exit 1; }
-          cc --version
-      # 3044's bun-owner case spawns `bun` as the RPC owner (#4845), so this job needs the pinned bun on PATH.
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.4.4"
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-      - name: Build workspace package entries
-        run: npm run build
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Supervisor owner, normal-stop and compiler regressions
-        working-directory: packages/coding-agent
-        run: >
-          node ../../scripts/run-tests.mjs vitest run
-          test/suite/regressions/3044-rpc-owner-lifetime.test.ts
-          test/suite/regressions/3045-owner-review.test.ts
-          test/suite/regressions/3054-supervisor-child-exit.test.ts
-          test/suite/regressions/3054-process-exit-compiler.test.ts
-          test/suite/regressions/3054-legacy-drain-deadline.test.ts
       - name: Check OS temp after tests
         if: always() && steps.test_temp_snapshot.outcome == 'success'
         shell: bash
@@ -1516,23 +1678,18 @@ jobs:
         platform-scope,
         check,
         codemode-gate,
+        codemode-tests,
         test-coding-agent,
         fused-equivalence,
-        rpc-owner-lifetime,
         macos-combined,
         grep-native-contract,
-        hooks-trust-storage-windows,
-        tui-mouse-windows,
-        schedule-windows,
-        rpc-windows,
+        windows-combined,
+        windows-combined-build,
         socket-secret-native-windows,
-        tool-child-windows,
-        compiled-extensions-windows,
-        claude-executable-windows,
         webview-kernel,
         python-kernel-windows,
-        bash-grandchild-console-windows,
         test-workspaces,
+        test-scripts,
       ]
     if: always()
     runs-on: ubuntu-latest
@@ -1541,16 +1698,50 @@ jobs:
       - name: Checkout the gate verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: scripts/ci-platform-scope.mjs
+          sparse-checkout: |
+            scripts/ci-platform-scope.mjs
+            scripts/ci-coding-agent-shards.mjs
           sparse-checkout-cone-mode: false
+
+      - name: Download coding-agent shard plan
+        if: needs.test-coding-agent.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: coding-agent-plan
+          path: ${{ runner.temp }}
+
+      - name: Download coding-agent shard reports
+        if: needs.test-coding-agent.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: coding-agent-report-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/coding-agent-reports
+
+      - name: Verify coding-agent shard coverage
+        id: shard-coverage
+        if: needs.test-coding-agent.result == 'success'
+        run: |
+          mkdir -p local-ignore
+          node scripts/ci-coding-agent-shards.mjs verify "$RUNNER_TEMP/coding-agent-plan.json" \
+            "$RUNNER_TEMP/coding-agent-reports" local-ignore/coding-agent-timings.json
 
       # Every job must succeed; a macOS/Windows-only job may be skipped only when platform-scope decided this run
       # is not full (senpi#3957). A failed or missing scope decision allows no skips.
       - name: Verify all gates
+        if: always()
         shell: bash
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}"
+        run: node scripts/ci-platform-scope.mjs verify --full "${{ needs.platform-scope.outputs.full }}" --heavy "${{ needs.platform-scope.outputs.heavy }}"
+
+      # Default-branch caches are available to PR runs. Save only after all gates succeed, never from a PR.
+      - name: Save verified coding-agent timings
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: local-ignore/coding-agent-timings.json
+          key: coding-agent-timings-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Workflow summary
         if: always()
@@ -1561,20 +1752,19 @@ jobs:
             echo "- platform-scope: ${{ needs.platform-scope.result }} (full=${{ needs.platform-scope.outputs.full }})"
             echo "- check: ${{ needs.check.result }}"
             echo "- codemode-gate: ${{ needs.codemode-gate.result }}"
+            echo "- codemode-tests: ${{ needs.codemode-tests.result }}"
             echo "- test-coding-agent: ${{ needs.test-coding-agent.result }}"
+            echo "- coding-agent shard coverage: ${{ steps.shard-coverage.outcome }}"
             echo "- fused-equivalence: ${{ needs.fused-equivalence.result }}"
-            echo "- rpc-owner-lifetime: ${{ needs.rpc-owner-lifetime.result }}"
             echo "- macos-combined: ${{ needs.macos-combined.result }}"
             echo "- grep-native-contract: ${{ needs.grep-native-contract.result }}"
-            echo "- hooks-trust-storage-windows: ${{ needs.hooks-trust-storage-windows.result }}"
-            echo "- schedule-windows: ${{ needs.schedule-windows.result }}"
-            echo "- rpc-windows: ${{ needs.rpc-windows.result }}"
-            echo "- compiled-extensions-windows: ${{ needs.compiled-extensions-windows.result }}"
-            echo "- claude-executable-windows: ${{ needs.claude-executable-windows.result }}"
+            echo "- windows-combined: ${{ needs.windows-combined.result }}"
+            echo "- windows-combined-build: ${{ needs.windows-combined-build.result }}"
+            echo "- socket-secret-native-windows: ${{ needs.socket-secret-native-windows.result }}"
             echo "- webview-kernel: ${{ needs.webview-kernel.result }}"
             echo "- python-kernel-windows: ${{ needs.python-kernel-windows.result }}"
-            echo "- bash-grandchild-console-windows: ${{ needs.bash-grandchild-console-windows.result }}"
             echo "- test-workspaces: ${{ needs.test-workspaces.result }}"
+            echo "- test-scripts: ${{ needs.test-scripts.result }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # One runner per head, with an independent temp owner for each former macOS leg (#3130).
@@ -1587,8 +1777,8 @@ jobs:
     # Each suite step keeps the cap it had on its old leg: its own step timeout where it had one
     # (process and WebView: 12), else its old job cap (the terminal part's two steps share its 30).
     # The job cap is the sum of those step caps plus 10 minutes of shared setup, so one hung suite
-    # holds the macOS runner only for its own budget and the later suites still run.
-    timeout-minutes: 99
+    # holds the macOS runner only for its own budget and the later suites still run (#7192).
+    timeout-minutes: 104
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1694,6 +1884,13 @@ jobs:
           test/suite/regressions/3054-process-exit-compiler.test.ts
           test/suite/regressions/3054-legacy-drain-deadline.test.ts
 
+      # A host launched with a launchd-style PATH reaches /usr/sbin and /sbin; its darwin case runs only here (senpi#8027).
+      - name: Host system PATH regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/coding-agent
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/8027-host-system-path.test.ts
+
       - name: Check OS temp after tests
         if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'
         shell: bash
@@ -1768,12 +1965,42 @@ jobs:
           SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
         run: |
           out="$RUNNER_TEMP/vitest-webview.txt"
-          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-launch.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview.test.ts test/js-kernel-webview-lifecycle.test.ts test/js-kernel-webview-resilience.test.ts test/js-kernel-webview-readiness.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview.json > "$out" 2>&1 &
           suite=$!
           for _ in $(seq 1 540); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
           if kill -0 "$suite" 2>/dev/null; then
             cat "$out"
             echo "::error::WebView suites still running after 9 minutes; the last finished test is above"
+            if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
+            cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
+            kill "$suite" 2>/dev/null || true
+            exit 1
+          fi
+          status=0
+          wait "$suite" || status=$?
+          cat "$out"
+          exit "$status"
+        working-directory: packages/senpi-codemode
+
+      # The one exception to running the WebView files together (senpi#7984): the senpi#4174 test names the
+      # code_sign_clone its Chrome made as the one entry new in the host-wide clone folder across its launch, and no
+      # process attribute ties a clone to its browser. It needs an exclusive launch window, so its file runs alone,
+      # after every other Chrome-launching WebView file has finished.
+      - name: Run the WebView launch suite alone (Bun, exclusive Chrome launches)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.webview_test_temp_snapshot.outcome == 'success' }}
+        id: webview_launch
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SENPI_WEBVIEW_READINESS_LOG: ${{ runner.temp }}/webview-readiness.log
+        run: |
+          out="$RUNNER_TEMP/vitest-webview-launch.txt"
+          bun ../../scripts/run-tests.mjs vitest run test/js-kernel-webview-launch.test.ts --reporter=verbose --reporter=hanging-process --reporter=json --outputFile=vitest-webview-launch.json > "$out" 2>&1 &
+          suite=$!
+          for _ in $(seq 1 180); do kill -0 "$suite" 2>/dev/null || break; sleep 1; done
+          if kill -0 "$suite" 2>/dev/null; then
+            cat "$out"
+            echo "::error::WebView launch suite still running after 3 minutes; the last finished test is above"
             if command -v tasklist >/dev/null; then tasklist //FO CSV | grep -iE 'chrome|bun|node|powershell|tasklist|taskkill' || true; else ps -axo pid,ppid,etime,command | grep -iE 'chrom|bun|node' || true; fi
             cat "$SENPI_WEBVIEW_READINESS_LOG" 2>/dev/null || true
             kill "$suite" 2>/dev/null || true
@@ -1793,14 +2020,14 @@ jobs:
         run: cat "$RUNNER_TEMP/webview-readiness.log" 2>/dev/null || echo "no readiness log"
 
       # Skips are allowed by full test name, per platform; any other skip fails the step. Keep in sync
-      # with the eval-kernel-webview copy.
+      # with the eval-kernel-webview copy. Here the launch suite reports to its own file (see the step above).
       - name: Require the WebView suites to have executed
-        if: ${{ !cancelled() && steps.webview.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.webview.outcome == 'success' && steps.webview_launch.outcome == 'success' }}
         shell: bash
         run: |
           node -e '
-            const r = JSON.parse(require("fs").readFileSync("vitest-webview.json", "utf8"));
-            const results = r.testResults.flatMap((file) => file.assertionResults);
+            const reports = ["vitest-webview.json", "vitest-webview-launch.json"].map((path) => JSON.parse(require("fs").readFileSync(path, "utf8")));
+            const results = reports.flatMap((r) => r.testResults.flatMap((file) => file.assertionResults));
             const expectedSkips = new Set([
               ...(process.platform === "darwin" ? [] : [
                 "Bun.WebView from an eval cell the macOS default (WebKit) backend serves a fresh view after the kernel that opened the first one resets",
@@ -1824,98 +2051,3 @@ jobs:
         if: always() && steps.webview_test_temp_snapshot.outcome == 'success'
         shell: bash
         run: node scripts/test-temp-guard.mjs check local-ignore/webview-test-temp-before.json
-
-  terminal-cross-os:
-    name: Terminal tools (${{ matrix.os }})
-    needs: platform-scope
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows only for a full run (senpi#3957); Linux always.
-        os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      # The persistent-terminal TS runtime + tool suite must pass on all three OS. Native
-      # ConPTY/PTY behavior is proven separately by the Native Prebuilds cargo job; here the
-      # loader falls back to the child_process pipe backend when no host prebuild is present,
-      # so these tests exercise the cross-OS TS layer (loader, session, screen, tools).
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: PTY package tests
-        run: npm run test --workspace @earendil-works/pi-pty
-
-      - name: Terminal extension + shell resolution tests
-        shell: bash
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/terminal-extension.test.ts test/suite/terminal-settings-notify.test.ts test/suite/shell-config-kind.test.ts test/suite/regressions/issue-1229-win-fswatch-noncanonical-abort.test.ts
-        working-directory: packages/coding-agent
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json
-
-
-  inspector-handoff:
-    name: Inspector handoff (${{ matrix.os }})
-    needs: platform-scope
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows only for a full run (senpi#3957); Linux always.
-        os: ${{ fromJSON(needs.platform-scope.outputs.full == 'true' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "24"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Build workspace package entries
-        run: npm run build
-
-      - name: Snapshot OS temp before tests
-        id: test_temp_snapshot
-        shell: bash
-        run: node scripts/test-temp-guard.mjs snapshot local-ignore/test-temp-before.json --export-env
-
-      - name: Run Inspector handoff regression
-        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/inspector-endpoint-handoff.test.ts
-        working-directory: packages/coding-agent
-
-      - name: Summarize Inspector handoff
-        if: always()
-        shell: bash
-        run: |
-          {
-            echo "## Inspector handoff"
-            echo "- OS: ${{ matrix.os }}"
-            echo "- Node: 24"
-            echo "- Test: inspector-endpoint-handoff.test.ts"
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: Check OS temp after tests
-        if: always() && steps.test_temp_snapshot.outcome == 'success'
-        shell: bash
-        run: node scripts/test-temp-guard.mjs check local-ignore/test-temp-before.json

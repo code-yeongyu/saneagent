@@ -31,7 +31,7 @@ export type RecoveryFailureEvent = {
 	blocks: number;
 	activeIndex: number | null;
 	activeKind: string | null;
-	lastEndedIndex: number;
+	lastStartedIndex: number;
 };
 
 export function terminateRecoveryStreamForFailure(

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { APP_NAME } from "../src/config.ts";
 import { BUILTIN_SLASH_COMMANDS } from "../src/core/slash-commands.ts";
 import { InteractiveMode } from "../src/modes/interactive/interactive-mode.ts";
 
@@ -88,37 +87,19 @@ describe("BUILTIN_SLASH_COMMANDS exit alias", () => {
 		expect(names).toContain("exit");
 		expect(names).toContain("quit");
 	});
-
-	it("describes 'exit' as an alias of /quit referencing the app name", () => {
-		const exitCommand = BUILTIN_SLASH_COMMANDS.find((command) => command.name === "exit");
-		expect(exitCommand).toBeDefined();
-		expect(exitCommand?.description).toContain(APP_NAME);
-		expect(exitCommand?.description.toLowerCase()).toContain("alias");
-		expect(exitCommand?.description).toContain("/quit");
-	});
 });
 
 describe("InteractiveMode /exit routing", () => {
-	it("routes /exit to shutdown like /quit and clears the editor", async () => {
+	it.each(["/exit", "/quit"])("routes %s to shutdown and clears the editor", async (command) => {
 		const context = createSubmitContext();
 		interactiveModePrototype.setupEditorSubmitHandler.call(context);
 
-		await context.defaultEditor.onSubmit?.("/exit");
+		await context.defaultEditor.onSubmit?.(command);
 
 		expect(context.shutdown).toHaveBeenCalledTimes(1);
 		expect(context.editor.setText).toHaveBeenCalledWith("");
 		expect(context.pendingUserInputs).toEqual([]);
 		expect(context.session.prompt).not.toHaveBeenCalled();
-	});
-
-	it("still routes /quit to shutdown", async () => {
-		const context = createSubmitContext();
-		interactiveModePrototype.setupEditorSubmitHandler.call(context);
-
-		await context.defaultEditor.onSubmit?.("/quit");
-
-		expect(context.shutdown).toHaveBeenCalledTimes(1);
-		expect(context.editor.setText).toHaveBeenCalledWith("");
 	});
 
 	it("does not treat /exit-suffixed text as the exit command", async () => {

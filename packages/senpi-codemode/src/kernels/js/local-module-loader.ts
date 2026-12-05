@@ -11,7 +11,8 @@ import {
 } from "../../bridge/reserved.ts";
 import { type KernelPreludePlan, KernelPreludeTracker } from "../shared/kernel-prelude-plan.ts";
 import type { JavaScriptKernelOptions as BaseJavaScriptKernelOptions } from "./kernel-contract.ts";
-import { hasDynamicCodeCapability, rewriteImports } from "./rewrite-imports.ts";
+import { hasDynamicCodeCapability } from "./rewrite-imports.ts";
+import { javaScriptCellSource } from "./typescript-cell.ts";
 
 const PREPARED_CELL_PREFIX = "/*senpi:prepared-cell*/";
 
@@ -19,6 +20,8 @@ export interface LocalModuleLoaderOptions {
 	readonly cwd: string;
 	readonly localRoots?: Readonly<Record<string, string>>;
 	readonly artifactsDir?: string;
+	/** `jsCells.typescript`: run cells written in TypeScript with their types erased. */
+	readonly typescriptCells?: boolean;
 }
 
 export type JavaScriptKernelOptions = BaseJavaScriptKernelOptions & LocalModuleLoaderOptions;
@@ -91,7 +94,11 @@ function loaderPrelude(context: RuntimeModuleContext): string {
 		"  }",
 		"  const match = /^([a-z][a-z0-9+.-]*):\\/\\/(.*)$/i.exec(specifier);",
 		"  let target = specifier;",
-		"  if (match) {",
+		// A file URL names an absolute module path, exactly like the absolute-path branch below, so it loads as written
+		// (senpi#4111); every other `scheme://` must map onto a registered local root.
+		"  if (match && match[1].toLowerCase() === 'file') {",
+		"    target = new URL(specifier).href;",
+		"  } else if (match) {",
 		"    const scheme = match[1].toLowerCase();",
 		"    const root = context.localRootUrls[scheme];",
 		"    if (!root) throw new Error('Unsupported module protocol: ' + specifier);",
@@ -113,7 +120,7 @@ function loaderPrelude(context: RuntimeModuleContext): string {
 		"  const run = (resolved) => (options === undefined ? import(resolved) : import(resolved, options));",
 		"  const load = (resolved) => (permissionLoad ? permissionLoad(() => run(resolved)) : run(resolved));",
 		"  const resolvePackage = globalThis[Symbol.for('senpi.kernel.resolvePackage')];",
-		"  if (target === specifier && typeof resolvePackage === 'function') {",
+		"  if (!match && target === specifier && typeof resolvePackage === 'function') {",
 		"    const resolved = resolvePackage(specifier, [context.cwdUrl, context.packageRootUrl]);",
 		"    if (resolved !== undefined) return await load(resolved);",
 		"  }",
@@ -135,11 +142,13 @@ function contributionPrelude(plan: KernelPreludePlan): string {
 export class LocalModuleLoader {
 	readonly #prelude: string;
 	readonly #cwdUrl: string;
+	readonly #typescriptCells: boolean;
 	readonly #contributions = new KernelPreludeTracker();
 
 	constructor(options: LocalModuleLoaderOptions) {
 		this.#prelude = loaderPrelude(runtimeContext(options));
 		this.#cwdUrl = directoryUrl(options.cwd);
+		this.#typescriptCells = options.typescriptCells === true;
 	}
 
 	prepareCell(
@@ -152,6 +161,6 @@ export class LocalModuleLoader {
 		const cwdUrl = sourceFile === undefined ? this.#cwdUrl : directoryUrl(dirname(sourceFile));
 		const base = `\nglobalThis.__senpi_module_context__ = { ...globalThis.__senpi_module_context__, cwdUrl: ${JSON.stringify(cwdUrl)}, packageRootUrl: ${JSON.stringify(packageRoot === undefined ? null : directoryUrl(packageRoot))} };`;
 		const prelude = `${this.#prelude}${base}\n${contributionPrelude(this.#contributions.plan(contributions))}`;
-		return `${PREPARED_CELL_PREFIX}${JSON.stringify({ prelude, code: rewriteImports(code), dynamicCodeCapability: hasDynamicCodeCapability(code), ...(sourceFile === undefined ? {} : { sourceFile }) })}`;
+		return `${PREPARED_CELL_PREFIX}${JSON.stringify({ prelude, code: javaScriptCellSource(code, this.#typescriptCells), dynamicCodeCapability: hasDynamicCodeCapability(code), ...(sourceFile === undefined ? {} : { sourceFile }) })}`;
 	}
 }
