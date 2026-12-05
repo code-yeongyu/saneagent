@@ -17,11 +17,11 @@ afterEach(() => {
 	}
 });
 
-function coreCompactEvent(
+async function coreCompactEvent(
 	harness: ReturnType<typeof createBlockingContext>,
 	overrides: Partial<SessionBeforeCompactEvent> = {},
-): SessionBeforeCompactEvent {
-	const branchEntries = harness.sessionManager.getBranch();
+): Promise<SessionBeforeCompactEvent> {
+	const branchEntries = await harness.sessionManager.getBranch();
 	const preparation = prepareCompaction(branchEntries, harness.ctx.getCompactionSettings());
 	if (!preparation) throw new Error("fixture is not compactable");
 	return {
@@ -58,7 +58,7 @@ describe("Given a completed idle warm summary and a core-route compaction", () =
 		await new Promise((resolve) => setImmediate(resolve));
 
 		// When: the core route asks the extension for a summary.
-		const result = await handlers.sessionBeforeCompact(coreCompactEvent(harness), harness.ctx);
+		const result = await handlers.sessionBeforeCompact(await coreCompactEvent(harness), harness.ctx);
 
 		// Then: the warm result is handed over, so only the warm-up was billed.
 		expect(result?.compaction?.summary).toContain("warm summary paid for while the user was away");
@@ -78,7 +78,7 @@ describe("Given a completed idle warm summary and a core-route compaction", () =
 		await new Promise((resolve) => setImmediate(resolve));
 
 		// When: core's own preparation cuts somewhere the warm summary does not cover.
-		const event = coreCompactEvent(harness);
+		const event = await coreCompactEvent(harness);
 		const mismatched: SessionBeforeCompactEvent = {
 			...event,
 			preparation: { ...event.preparation, firstKeptEntryId: "a-boundary-the-warm-summary-never-covered" },
@@ -104,7 +104,7 @@ describe("Given a completed idle warm summary and a core-route compaction", () =
 
 		// When: the user asks for a compaction with their own instructions.
 		const result = await handlers.sessionBeforeCompact(
-			coreCompactEvent(harness, { reason: "manual", customInstructions: "focus on the API decisions" }),
+			await coreCompactEvent(harness, { reason: "manual", customInstructions: "focus on the API decisions" }),
 			harness.ctx,
 		);
 
@@ -128,7 +128,7 @@ describe("Given a completed idle warm summary and a core-route compaction", () =
 		// When: another route commits a compaction before this one is admitted.
 		harness.sessionManager.appendCompaction(
 			"a boundary committed by another route",
-			harness.sessionManager.getBranch()[0].id,
+			(await harness.sessionManager.getBranch())[0].id,
 			1_000,
 		);
 		// prepareCompaction refuses a branch whose tip is a compaction record, so the
@@ -138,7 +138,7 @@ describe("Given a completed idle warm summary and a core-route compaction", () =
 			content: [{ type: "text", text: "work after the new boundary" }],
 			timestamp: 9,
 		});
-		const event = coreCompactEvent(harness);
+		const event = await coreCompactEvent(harness);
 		const result = await handlers.sessionBeforeCompact(event, harness.ctx);
 
 		// Then: the warm summary describes history that no longer exists.

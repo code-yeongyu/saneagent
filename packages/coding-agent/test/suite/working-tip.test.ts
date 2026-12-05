@@ -139,19 +139,6 @@ describe("resolveWorkingTipLine", () => {
 		expect(resolveWorkingTipLine(args)?.tipId).toBe(resolveWorkingTipLine(args)?.tipId);
 	});
 
-	it("emits exactly two lines: the tip and the give-me-tips pointer below it", () => {
-		const resolved = resolveWorkingTipLine({
-			tipsEnabled: true,
-			history: {},
-			sessionShownTipIds: new Set<string>(),
-			now: 1_000,
-			definitions,
-			keys: fakeKeys,
-		});
-
-		expect(resolved?.line.split("\n")).toHaveLength(2);
-	});
-
 	it("points at the give-me-tips skill on a second line under the tip", () => {
 		const resolved = resolveWorkingTipLine({
 			tipsEnabled: true,

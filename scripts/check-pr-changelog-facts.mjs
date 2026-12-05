@@ -19,7 +19,7 @@ import {
 } from "./changes-md-git.mjs";
 
 
-export const CHANGELOG_PATTERN = /(^|\/)CHANGELOG\.md$/i;
+const CHANGELOG_PATTERN = /(^|\/)CHANGELOG\.md$/i;
 const TRACKER_PATTERN = /(^|\/)changes\.md$/;
 
 export function isChangelogChange(path) {

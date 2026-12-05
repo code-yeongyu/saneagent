@@ -31,7 +31,7 @@ export interface GatedLaunch {
 	readonly acked: Promise<void>;
 }
 
-export class LaunchGateError extends Error {
+class LaunchGateError extends Error {
 	readonly code: string;
 	constructor(code: string, message: string) {
 		super(`${code}: ${message}`);
