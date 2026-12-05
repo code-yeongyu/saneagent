@@ -172,6 +172,7 @@ export function createGitRunner(
 			} = inheritedEnv();
 			const detached = process.platform !== "win32";
 			let settled = false;
+			let terminating = false;
 			let timedOut = false;
 			let outputExceeded = false;
 			let totalBytes = 0;
@@ -198,7 +199,9 @@ export function createGitRunner(
 			});
 
 			const terminateAndSettle = () => {
-				if (settled) return;
+				if (settled || terminating) return;
+				terminating = true;
+				cancelDeadline?.();
 				signalChildTree(child, "SIGTERM", detached);
 				cancelKillGrace = scheduleTimeout(killGraceMs, () => {
 					if (settled) return;

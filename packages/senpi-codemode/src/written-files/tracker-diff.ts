@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { FileOwnership, Owner } from "./ownership.ts";
-import { collectRecordedWrites, type RecordedWritesContext } from "./recorded-writes.ts";
+import type { RecordedWritesContext } from "./recorded-writes.ts";
 import { type FileSignature, sameSignature } from "./scan-boundaries.ts";
 import { type ChangedFile, withoutCeded, type WrittenFilesChange, type WrittenFilesSelection } from "./window.ts";
 import type { ScannedFiles } from "./workspace-scan.ts";
@@ -16,7 +16,6 @@ export async function diffAndClaimScan(
 	owner: Owner,
 	select: (changed: readonly ChangedFile[]) => Promise<WrittenFilesSelection>,
 	taken: ReadonlySet<string>,
-	recorded: ReadonlySet<string>,
 ): Promise<{ readonly change: WrittenFilesChange; readonly nextBaseline: ScannedFiles }> {
 	const next = new Map(scan.files);
 	const files: ChangedFile[] = [];
@@ -42,7 +41,6 @@ export async function diffAndClaimScan(
 		}
 		files.push({ path, absolutePath });
 	}
-	if (recorded.size > 0) await collectRecordedWrites(ctx, recorded, taken, files, next);
 	files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 	const selected = await select(files);
 	const ceded = selected.listed.filter((file) => taken.has(file.path) || ctx.ownership.owned(file.path));

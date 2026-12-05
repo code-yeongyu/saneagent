@@ -23,7 +23,7 @@ export interface WrittenFilesTrackerOptions {
 	readonly stat: ScanFs["stat"];
 	readonly realpath: FsAccess["realpath"];
 	readonly cwdCache?: CwdVerdictCache;
-	readonly hasGitAncestor?: () => boolean;
+	readonly nearestGitRoot?: () => string | null;
 }
 
 const SKIPS_BEFORE_OFF = 3;
@@ -34,7 +34,7 @@ export class WrittenFilesTracker {
 	readonly #stat: ScanFs["stat"];
 	readonly #realpath: FsAccess["realpath"];
 	readonly #cwdCache: CwdVerdictCache | undefined;
-	readonly #hasGitAncestor: () => boolean;
+	readonly #nearestGitRoot: () => string | null;
 	readonly #hooked = new Map<string, FileSignature>();
 	readonly #ownership = new FileOwnership();
 	#queue: Promise<void> = Promise.resolve();
@@ -51,7 +51,7 @@ export class WrittenFilesTracker {
 		this.#stat = options.stat;
 		this.#realpath = options.realpath;
 		this.#cwdCache = options.cwdCache;
-		this.#hasGitAncestor = options.hasGitAncestor ?? (() => false);
+		this.#nearestGitRoot = options.nearestGitRoot ?? (() => null);
 		if (options.cwdCache?.get(options.cwd)?.kind === "over_budget") {
 			this.#disabled = true;
 			this.#skipped = "over_budget";
@@ -232,7 +232,7 @@ export class WrittenFilesTracker {
 			return { kind: "unchecked", reason: scan.reason, disabled: this.#disabled };
 		}
 		this.#skips = 0;
-		const settled = await diffAndClaimScan(this.#recordedContext(), baseline, scan, owner, select, taken, recorded);
+		const settled = await diffAndClaimScan(this.#recordedContext(), baseline, scan, owner, select, taken);
 		this.#baseline = settled.nextBaseline;
 		return settled.change;
 	}
@@ -242,8 +242,9 @@ export class WrittenFilesTracker {
 		this.#skips += 1;
 		if (reason !== "git_unavailable" && !permanent && this.#skips < SKIPS_BEFORE_OFF) return;
 		this.#disabled = true;
-		if (reason === "over_budget")
-			this.#cwdCache?.set(this.#cwd, { kind: "over_budget", hasGit: this.#hasGitAncestor() });
+		if (reason === "over_budget") {
+			this.#cwdCache?.set(this.#cwd, { kind: "over_budget", gitRoot: this.#nearestGitRoot() });
+		}
 	}
 
 	async #safeScan(previous: ScannedFiles | undefined): Promise<WorkspaceScan> {

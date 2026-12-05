@@ -7,7 +7,6 @@ function isSafePyCallable(name: string): boolean {
 		case "log":
 		case "phase":
 		case "read":
-		case "write":
 		case "env":
 		case "output":
 		case "tool_schema":
@@ -116,29 +115,58 @@ function isPyKeyword(name: string): boolean {
 	}
 }
 
-function isUnsafePyMethod(name: string): boolean {
+function isSafePyMethod(name: string): boolean {
 	switch (name) {
-		case "write":
-		case "write_text":
-		case "write_bytes":
-		case "writelines":
-		case "mkdir":
-		case "unlink":
-		case "rmdir":
-		case "rename":
-		case "replace":
-		case "touch":
-		case "symlink_to":
-		case "hardlink_to":
-		case "save":
-		case "dump":
+		case "split":
+		case "splitlines":
+		case "strip":
+		case "lstrip":
+		case "rstrip":
+		case "join":
+		case "lower":
+		case "upper":
+		case "startswith":
+		case "endswith":
+		case "find":
+		case "count":
+		case "items":
+		case "keys":
+		case "values":
+		case "get":
+		case "append":
+		case "extend":
+		case "sort":
+		case "index":
+		case "format":
+		case "encode":
+		case "decode":
+		case "loads":
+		case "dumps":
+		case "match":
+		case "search":
+		case "findall":
+		case "sub":
+		case "group":
+		case "groups":
 			return true;
 		default:
-			return name.startsWith("to_");
+			return false;
 	}
 }
 
+function hasUnsafeShellOrMagic(code: string): boolean {
+	for (const line of code.split(/\r?\n/u)) {
+		const trimmed = line.trim();
+		if (trimmed === "" || trimmed.startsWith("#")) continue;
+		if (trimmed.startsWith("!") || trimmed.startsWith("%")) return true;
+		if (/=\s*!/u.test(trimmed)) return true;
+	}
+	return false;
+}
+
 export function pyMayWrite(code: string, isolated: boolean): boolean {
+	if (!isolated && hasUnsafeShellOrMagic(code)) return true;
+	if (/(?<![A-Za-z0-9_])[fFrRbBuU]*[fF](?:"""|'''|"|')/u.test(code)) return true;
 	const stripped = code
 		.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/gu, '""')
 		.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/gu, '""')
@@ -148,24 +176,35 @@ export function pyMayWrite(code: string, isolated: boolean): boolean {
 		if (match[1] !== undefined) localDefs.add(match[1]);
 	}
 	if (!isolated) {
-		for (const match of stripped.matchAll(/^\s*import\s+([^\n;#]+)/gmu)) {
+		let matchedImports = 0;
+		for (const match of stripped.matchAll(/(?:^|[;\n])\s*import\s+([^;\n]+)/gu)) {
+			matchedImports += 1;
 			for (const part of (match[1] ?? "").split(",")) {
 				const mod = part.trim().split(/\s+/u)[0]?.split(".")[0] ?? "";
 				if (mod !== "" && !isSafePyModule(mod)) return true;
 			}
 		}
-		for (const match of stripped.matchAll(/^\s*from\s+([A-Za-z_][\w.]*)\s+import\b/gmu)) {
+		for (const match of stripped.matchAll(/(?:^|[;\n])\s*from\s+([A-Za-z_][\w.]*)\s+import\b/gu)) {
+			matchedImports += 1;
 			const mod = (match[1] ?? "").split(".")[0] ?? "";
 			if (mod !== "" && !isSafePyModule(mod)) return true;
 		}
+		const totalImportKeywords = stripped.match(/\bimport\b/gu)?.length ?? 0;
+		if (totalImportKeywords !== matchedImports) return true;
+	}
+	if (/\btool\s*\[/u.test(stripped)) return true;
+	for (const match of stripped.matchAll(/(?<![.\w])tool\b(?!\.[A-Za-z_]\w*\s*\()/gu)) {
+		if (match[0] !== undefined) return true;
 	}
 	for (const match of stripped.matchAll(/\btool\.([A-Za-z_]\w*)\s*\(/gu)) {
 		if (!isSafeToolName(match[1] ?? "")) return true;
 	}
-	if (/\btool\s*\[/u.test(stripped)) return true;
 	if (isolated) return /\bagent\s*\(/u.test(stripped);
-	for (const match of stripped.matchAll(/\.([A-Za-z_]\w*)\s*\(/gu)) {
-		if (isUnsafePyMethod(match[1] ?? "")) return true;
+	for (const match of stripped.matchAll(/([A-Za-z_]\w*)?\.([A-Za-z_]\w*)\s*\(/gu)) {
+		const receiver = match[1] ?? "";
+		const method = match[2] ?? "";
+		if (receiver === "tool" && isSafeToolName(method)) continue;
+		if (!isSafePyMethod(method)) return true;
 	}
 	for (const match of stripped.matchAll(/(?<![.\w])([A-Za-z_]\w*)\s*\(/gu)) {
 		const name = match[1] ?? "";

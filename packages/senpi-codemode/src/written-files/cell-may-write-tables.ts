@@ -29,7 +29,6 @@ export function isSafeJsCallable(name: string): boolean {
 		case "log":
 		case "phase":
 		case "read":
-		case "write":
 		case "env":
 		case "output":
 		case "tool_schema":
@@ -119,57 +118,117 @@ export function isSafeJsModule(name: string): boolean {
 	}
 }
 
-export function isUnsafeJsMethod(name: string): boolean {
+export function isSafeJsMethod(name: string): boolean {
 	switch (name) {
-		case "write":
-		case "writer":
-		case "writeFile":
-		case "writeFileSync":
-		case "appendFile":
-		case "appendFileSync":
-		case "createWriteStream":
-		case "unlink":
-		case "unlinkSync":
-		case "rm":
-		case "rmSync":
-		case "rmdir":
-		case "rmdirSync":
-		case "rename":
-		case "renameSync":
-		case "copyFile":
-		case "copyFileSync":
-		case "cp":
-		case "cpSync":
-		case "mkdir":
-		case "mkdirSync":
-		case "mkdtemp":
-		case "mkdtempSync":
-		case "truncate":
-		case "truncateSync":
-		case "symlink":
-		case "symlinkSync":
-		case "link":
-		case "linkSync":
-		case "open":
-		case "openSync":
-		case "chmod":
-		case "chmodSync":
-		case "chown":
-		case "chownSync":
-		case "utimes":
-		case "utimesSync":
-		case "spawn":
-		case "spawnSync":
-		case "exec":
-		case "execSync":
-		case "execFile":
-		case "execFileSync":
-		case "fork":
-		case "getBuiltinModule":
-		case "dlopen":
-		case "binding":
-		case "outputFile":
-		case "outputFileSync":
+		case "split":
+		case "slice":
+		case "trim":
+		case "trimStart":
+		case "trimEnd":
+		case "toLowerCase":
+		case "toUpperCase":
+		case "includes":
+		case "startsWith":
+		case "endsWith":
+		case "indexOf":
+		case "lastIndexOf":
+		case "replace":
+		case "replaceAll":
+		case "match":
+		case "matchAll":
+		case "padStart":
+		case "padEnd":
+		case "repeat":
+		case "charAt":
+		case "charCodeAt":
+		case "map":
+		case "filter":
+		case "reduce":
+		case "reduceRight":
+		case "forEach":
+		case "find":
+		case "findIndex":
+		case "some":
+		case "every":
+		case "flat":
+		case "flatMap":
+		case "join":
+		case "concat":
+		case "sort":
+		case "reverse":
+		case "at":
+		case "push":
+		case "pop":
+		case "shift":
+		case "unshift":
+		case "splice":
+		case "entries":
+		case "keys":
+		case "values":
+		case "has":
+		case "get":
+		case "set":
+		case "stringify":
+		case "parse":
+		case "isArray":
+		case "from":
+		case "of":
+		case "assign":
+		case "freeze":
+		case "fromEntries":
+		case "log":
+		case "info":
+		case "warn":
+		case "error":
+		case "debug":
+		case "dir":
+		case "table":
+		case "all":
+		case "allSettled":
+		case "race":
+		case "any":
+		case "resolve":
+		case "reject":
+		case "then":
+		case "catch":
+		case "finally":
+		case "floor":
+		case "ceil":
+		case "round":
+		case "max":
+		case "min":
+		case "abs":
+		case "pow":
+		case "sqrt":
+		case "trunc":
+		case "now":
+		case "toISOString":
+		case "getTime":
+		case "test":
+		case "toString":
+		case "valueOf":
+		case "toFixed":
+		case "decode":
+		case "encode":
+		case "subarray":
+			return true;
+		default:
+			return false;
+	}
+}
+
+export function isRestrictedJsGlobal(name: string): boolean {
+	switch (name) {
+		case "Bun":
+		case "globalThis":
+		case "window":
+		case "self":
+		case "Reflect":
+		case "process":
+		case "Proxy":
+		case "eval":
+		case "Function":
+		case "require":
 			return true;
 		default:
 			return false;

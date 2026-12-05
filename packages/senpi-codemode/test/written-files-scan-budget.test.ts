@@ -227,7 +227,7 @@ describe("written-files scan budget, caching, and write-skipping (L8 / senpi#733
 		expect(outcome).toEqual({ kind: "skipped", reason: "over_budget" });
 	});
 
-	it("kills a SIGTERM-ignoring git child and settles within 600 ms", async () => {
+	it.skipIf(process.platform === "win32")("kills a SIGTERM-ignoring git child and settles within 600 ms", async () => {
 		const root = makeTempDir("senpi-sigterm-git-");
 		const pidFile = join(root, "child.pid");
 		const fakeGit = join(root, "git");

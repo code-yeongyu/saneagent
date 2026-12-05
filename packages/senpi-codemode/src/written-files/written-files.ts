@@ -1,6 +1,6 @@
 import { type ExtensionToolContext, resolveToCwd } from "@code-yeongyu/senpi";
 import type { TimeoutPauseHandle } from "../timeouts/idle-timeout.ts";
-import { createDiskCwdVerdictCache, type CwdVerdictCache, hasGitAncestor } from "./cwd-verdict-cache.ts";
+import { createDiskCwdVerdictCache, type CwdVerdictCache, nearestGitRoot } from "./cwd-verdict-cache.ts";
 import type { CellWrittenFilesOutcome } from "./report.ts";
 import type { FsAccess, RunGit, ScheduleTimeout } from "./scan-boundaries.ts";
 import { WrittenFilesTracker } from "./tracker.ts";
@@ -83,7 +83,7 @@ export class WrittenFiles {
 			stat: (path) => fs.stat(path),
 			realpath: (path) => options.fs.realpath(path),
 			...(cwdCache === undefined ? {} : { cwdCache }),
-			hasGitAncestor: () => hasGitAncestor(options.cwd),
+			nearestGitRoot: () => nearestGitRoot(options.cwd),
 		});
 	}
 

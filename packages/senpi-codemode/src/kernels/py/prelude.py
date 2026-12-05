@@ -400,7 +400,7 @@ def write(path: str | Path, content: str) -> Path:
     target = _resolve_helper_path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    emit_status("write", force=True, path=str(target), chars=len(content))
+    emit_status("write", force=True, path=os.path.abspath(target), chars=len(content))
     return target
 
 

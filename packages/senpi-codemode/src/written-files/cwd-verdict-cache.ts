@@ -2,9 +2,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 
 export type CwdVerdict =
-	| { readonly kind: "over_budget"; readonly hasGit: boolean }
-	| { readonly kind: "plain" }
-	| { readonly kind: "repository"; readonly prefix: string };
+	| { readonly kind: "over_budget"; readonly gitRoot: string | null }
+	| { readonly kind: "plain"; readonly gitRoot: string | null }
+	| { readonly kind: "repository"; readonly prefix: string; readonly gitRoot: string | null };
 
 export interface CwdVerdictCache {
 	get(cwd: string): CwdVerdict | undefined;
@@ -15,30 +15,30 @@ export interface DiskCwdVerdictCacheOptions {
 	readonly now?: () => number;
 	readonly ttlMs?: number;
 	readonly maxEntries?: number;
-	readonly hasGitAncestor?: (cwd: string) => boolean;
+	readonly nearestGitRoot?: (cwd: string) => string | null;
 }
 
 interface StoredEntry {
 	readonly kind: CwdVerdict["kind"];
-	readonly hasGit: boolean;
+	readonly gitRoot: string | null;
 	readonly prefix?: string;
 	readonly updatedAtMs: number;
 }
 
 interface StoredCache {
-	readonly version: 1;
+	readonly version: 2;
 	readonly entries: Record<string, StoredEntry>;
 }
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1_000;
 const DEFAULT_MAX_ENTRIES = 256;
 
-export function hasGitAncestor(cwd: string): boolean {
+export function nearestGitRoot(cwd: string): string | null {
 	let current = resolve(cwd);
 	for (;;) {
-		if (existsSync(join(current, ".git"))) return true;
+		if (existsSync(join(current, ".git"))) return current;
 		const parent = dirname(current);
-		if (parent === current) return false;
+		if (parent === current) return null;
 		current = parent;
 	}
 }
@@ -50,7 +50,7 @@ export function createDiskCwdVerdictCache(
 	const now = options.now ?? Date.now;
 	const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
 	const maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
-	const checkGit = options.hasGitAncestor ?? hasGitAncestor;
+	const findGitRoot = options.nearestGitRoot ?? nearestGitRoot;
 
 	return {
 		get(cwd) {
@@ -59,13 +59,11 @@ export function createDiskCwdVerdictCache(
 			const entry = stored.entries[key];
 			if (entry === undefined) return undefined;
 			if (now() - entry.updatedAtMs > ttlMs) return undefined;
-			const gitNow = checkGit(key);
-			if (entry.kind === "over_budget" && !entry.hasGit && gitNow) return undefined;
-			if (entry.kind === "plain" && gitNow) return undefined;
-			if (entry.kind === "repository" && !gitNow) return undefined;
-			if (entry.kind === "over_budget") return { kind: "over_budget", hasGit: entry.hasGit };
-			if (entry.kind === "plain") return { kind: "plain" };
-			return { kind: "repository", prefix: entry.prefix ?? "" };
+			const currentGitRoot = findGitRoot(key);
+			if (entry.gitRoot !== currentGitRoot) return undefined;
+			if (entry.kind === "over_budget") return { kind: "over_budget", gitRoot: entry.gitRoot };
+			if (entry.kind === "plain") return { kind: "plain", gitRoot: entry.gitRoot };
+			return { kind: "repository", prefix: entry.prefix ?? "", gitRoot: entry.gitRoot };
 		},
 		set(cwd, verdict) {
 			const key = resolve(cwd);
@@ -73,12 +71,12 @@ export function createDiskCwdVerdictCache(
 			const entries: Record<string, StoredEntry> = { ...stored.entries };
 			entries[key] = {
 				kind: verdict.kind,
-				hasGit: verdict.kind === "over_budget" ? verdict.hasGit : verdict.kind === "repository",
+				gitRoot: verdict.gitRoot,
 				...(verdict.kind === "repository" ? { prefix: verdict.prefix } : {}),
 				updatedAtMs: now(),
 			};
 			const trimmed = pruneEntries(entries, maxEntries);
-			writeCacheAtomic(cachePath, { version: 1, entries: trimmed });
+			writeCacheAtomic(cachePath, { version: 2, entries: trimmed });
 		},
 	};
 }
@@ -86,16 +84,16 @@ export function createDiskCwdVerdictCache(
 function readCache(cachePath: string): StoredCache {
 	try {
 		const parsed: unknown = JSON.parse(readFileSync(cachePath, "utf8"));
-		if (!isStoredCache(parsed)) return { version: 1, entries: {} };
+		if (!isStoredCache(parsed)) return { version: 2, entries: {} };
 		return parsed;
 	} catch {
-		return { version: 1, entries: {} };
+		return { version: 2, entries: {} };
 	}
 }
 
 function isStoredCache(value: unknown): value is StoredCache {
 	if (typeof value !== "object" || value === null) return false;
-	if (Reflect.get(value, "version") !== 1) return false;
+	if (Reflect.get(value, "version") !== 2) return false;
 	const entries = Reflect.get(value, "entries");
 	if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return false;
 	for (const entry of Object.values(entries)) {
@@ -107,12 +105,12 @@ function isStoredCache(value: unknown): value is StoredCache {
 function isStoredEntry(value: unknown): value is StoredEntry {
 	if (typeof value !== "object" || value === null) return false;
 	const kind = Reflect.get(value, "kind");
-	const hasGit = Reflect.get(value, "hasGit");
+	const gitRoot = Reflect.get(value, "gitRoot");
 	const updatedAtMs = Reflect.get(value, "updatedAtMs");
 	const prefix = Reflect.get(value, "prefix");
 	return (
 		(kind === "over_budget" || kind === "plain" || kind === "repository") &&
-		typeof hasGit === "boolean" &&
+		(gitRoot === null || typeof gitRoot === "string") &&
 		typeof updatedAtMs === "number" &&
 		Number.isFinite(updatedAtMs) &&
 		(prefix === undefined || typeof prefix === "string")

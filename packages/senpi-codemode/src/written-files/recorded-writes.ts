@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { FileOwnership, Owner } from "./ownership.ts";
 import { type FileSignature, sameSignature } from "./scan-boundaries.ts";
+import { SOURCE_FILE_MAX_BYTES } from "./source-file.ts";
 import { type ChangedFile, withoutCeded, type WrittenFilesChange, type WrittenFilesSelection } from "./window.ts";
 import type { ScanFs } from "./workspace-fs.ts";
 
@@ -12,7 +13,7 @@ export interface RecordedWritesContext {
 	readonly workspacePath: (absolutePath: string) => string | undefined;
 }
 
-export async function collectRecordedWrites(
+async function collectRecordedWrites(
 	ctx: RecordedWritesContext,
 	recorded: ReadonlySet<string>,
 	taken: ReadonlySet<string>,
@@ -26,7 +27,7 @@ export async function collectRecordedWrites(
 		if (ctx.ownership.owned(path) || taken.has(path)) continue;
 		const absolutePath = join(ctx.cwd, path);
 		const current = await ctx.stat(absolutePath);
-		if (current === undefined) continue;
+		if (current === undefined || current.size > SOURCE_FILE_MAX_BYTES) continue;
 		const hooked = ctx.hooked.get(path);
 		if (hooked !== undefined) {
 			ctx.hooked.delete(path);

@@ -1,5 +1,5 @@
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { CwdVerdictCache } from "./cwd-verdict-cache.ts";
+import { type CwdVerdictCache, nearestGitRoot } from "./cwd-verdict-cache.ts";
 import { parseNameStatus, parseStatus } from "./git-status-parse.ts";
 import {
 	defaultScheduleTimeout,
@@ -41,6 +41,7 @@ export interface WorkspaceScannerOptions {
 	readonly now?: () => number;
 	readonly scheduleTimeout?: ScheduleTimeout;
 	readonly cwdCache?: CwdVerdictCache;
+	readonly nearestGitRoot?: () => string | null;
 }
 
 type StatBatchOutcome =
@@ -58,6 +59,7 @@ export class WorkspaceScanner {
 	readonly #now: () => number;
 	readonly #scheduleTimeout: ScheduleTimeout;
 	readonly #cwdCache: CwdVerdictCache | undefined;
+	readonly #nearestGitRoot: () => string | null;
 	#mode: ScanMode | undefined;
 	#scratchReady = false;
 
@@ -74,6 +76,7 @@ export class WorkspaceScanner {
 		this.#now = options.now ?? Date.now;
 		this.#scheduleTimeout = options.scheduleTimeout ?? defaultScheduleTimeout;
 		this.#cwdCache = options.cwdCache;
+		this.#nearestGitRoot = options.nearestGitRoot ?? (() => nearestGitRoot(options.cwd));
 	}
 
 	async scan(previous?: ScannedFiles): Promise<WorkspaceScan> {
@@ -93,15 +96,16 @@ export class WorkspaceScanner {
 	}
 
 	async #detectMode(deadlineMs: number): Promise<ScanMode | ScanSkipReason> {
+		const gitRoot = this.#nearestGitRoot();
 		const located = await this.#git(["rev-parse", "--show-toplevel", "--show-prefix"], deadlineMs);
 		if (located.kind === "unavailable" || located.kind === "over_budget") return skipReason(located);
 		if (located.kind === "exit") {
-			this.#cwdCache?.set(this.#cwd, { kind: "plain" });
+			this.#cwdCache?.set(this.#cwd, { kind: "plain", gitRoot });
 			return { kind: "plain" };
 		}
 		const prefix = located.stdout.split("\n")[1] ?? "";
 		if (prefix === "") {
-			this.#cwdCache?.set(this.#cwd, { kind: "repository", prefix });
+			this.#cwdCache?.set(this.#cwd, { kind: "repository", prefix, gitRoot });
 			return { kind: "repository", prefix };
 		}
 		const ignored = await this.#git(["check-ignore", "--quiet", "."], deadlineMs);
@@ -109,7 +113,9 @@ export class WorkspaceScanner {
 		const resolved: ScanMode = ignored.kind === "ok" ? { kind: "plain" } : { kind: "repository", prefix };
 		this.#cwdCache?.set(
 			this.#cwd,
-			resolved.kind === "plain" ? { kind: "plain" } : { kind: "repository", prefix: resolved.prefix },
+			resolved.kind === "plain"
+				? { kind: "plain", gitRoot }
+				: { kind: "repository", prefix: resolved.prefix, gitRoot },
 		);
 		return resolved;
 	}
