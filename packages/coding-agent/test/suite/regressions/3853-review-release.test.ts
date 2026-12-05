@@ -23,7 +23,7 @@ it.each(["input+resume", "input+replay", "resume+replay", "resume+resume"])(
 		try {
 			// Restart replay observes the same persisted ledger, not in-flight process memory.
 			const replay = new EngineTurnHold(
-				h.sessionManager.getEntries(),
+				await h.sessionManager.getEntries(),
 				true,
 				() => {},
 				() => {},

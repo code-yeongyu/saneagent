@@ -109,9 +109,8 @@ async function createGoalTodoHarness(): Promise<Harness> {
 	return harness;
 }
 
-function todoResultTexts(harness: Harness): string[] {
-	return harness.sessionManager
-		.getEntries()
+async function todoResultTexts(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.map((entry) => entry.message)
 		.filter((message): message is typeof message & { role: "toolResult"; toolName: string } => {
@@ -138,7 +137,7 @@ describe("stale-goal todo reminder end-to-end through the real AgentSession", ()
 		]);
 		await harness.session.prompt("track this work");
 
-		const texts = todoResultTexts(harness);
+		const texts = await todoResultTexts(harness);
 		expect(texts).toHaveLength(1);
 		expect(texts[0]).toContain("<system-reminder>");
 		expect(texts[0]).toContain("create_goal");
@@ -160,7 +159,7 @@ describe("stale-goal todo reminder end-to-end through the real AgentSession", ()
 		]);
 		await harness.session.prompt("finish the goal then queue new work");
 
-		const texts = todoResultTexts(harness);
+		const texts = await todoResultTexts(harness);
 		expect(texts).toHaveLength(1);
 		expect(texts[0]).toContain("<system-reminder>");
 		expect(texts[0]).toContain("create_goal");
@@ -181,7 +180,7 @@ describe("stale-goal todo reminder end-to-end through the real AgentSession", ()
 		]);
 		await harness.session.prompt("set the goal, work, and finish");
 
-		const texts = todoResultTexts(harness);
+		const texts = await todoResultTexts(harness);
 		expect(texts).toHaveLength(2);
 		expect(reminderCount(texts)).toBe(0);
 	}, 20_000);
@@ -201,7 +200,7 @@ describe("stale-goal todo reminder end-to-end through the real AgentSession", ()
 		]);
 		await harness.session.prompt("track this work");
 
-		const texts = todoResultTexts(harness);
+		const texts = await todoResultTexts(harness);
 		expect(texts).toHaveLength(2);
 		expect(reminderCount(texts)).toBe(1);
 		expect(texts[0]).toContain("<system-reminder>");

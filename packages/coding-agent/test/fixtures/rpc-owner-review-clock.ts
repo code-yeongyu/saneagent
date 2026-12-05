@@ -7,7 +7,9 @@ import { mock } from "node:test";
 import { callerHostOwner } from "../../src/modes/rpc/host-daemon-state.ts";
 import { runHostSupervisor } from "../../src/modes/rpc/host-lifecycle.ts";
 import { type SupervisorActivity, SupervisorOwner } from "../../src/modes/rpc/host-lifecycle-activity.ts";
+import { createServerArgs } from "../helpers/net-server-args.ts";
 import { signalEndpointReady } from "../helpers/rpc-endpoint-ready.ts";
+import { recordShutdownReasonOnExit } from "../helpers/record-shutdown-reason.ts";
 
 const [mode, socket, agentDir, generationDir, ownerPid, watchMode] = process.argv.slice(2);
 if (mode === "owner") {
@@ -15,6 +17,7 @@ if (mode === "owner") {
 	process.on("message", () => process.disconnect?.());
 } else {
 	if (!socket || !agentDir || !generationDir) throw new Error("supervisor paths required");
+	recordShutdownReasonOnExit();
 	let now = 0;
 	let tick: (() => void) | undefined;
 	mock.method(performance, "now", () => now);
@@ -48,8 +51,9 @@ if (mode === "owner") {
 	});
 	const createServer = net.createServer;
 	const onServer = signalEndpointReady(socket, () => process.send?.({ type: "ready" }));
-	mock.method(net, "createServer", (accept: (peer: net.Socket) => void) => {
-		const server = createServer((peer) => {
+	mock.method(net, "createServer", (...args: Parameters<typeof createServerArgs>) => {
+		const { options, accept } = createServerArgs(...args);
+		const server = createServer(options, (peer) => {
 			accept(peer);
 			peer.once("close", () => process.send?.({ type: "detached" }));
 		});

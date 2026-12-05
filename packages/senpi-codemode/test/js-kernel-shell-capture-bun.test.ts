@@ -106,6 +106,49 @@ describe.skipIf(!bunAvailable)("JavaScript kernel under Bun keeps child output o
 		expect(textOf(run.report.messages, "stdout")).toBe("");
 	});
 
+	// senpi#8026: a failed `Bun.$` cell carries the command, the exit code and a bounded output tail.
+	it("Given a cell whose `Bun.$` exits non-zero when it fails then the error names the command, exit code and stderr", async () => {
+		const run = await runCellUnderBun("await Bun.$`sh -c 'printf SHELL_FAIL_ERR >&2; exit 3'`.text()");
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			expect(run.report.result.error.message.split("\n")).toEqual([
+				"Failed with exit code 3",
+				"command: sh -c 'printf SHELL_FAIL_ERR >&2; exit 3'",
+				"stderr: SHELL_FAIL_ERR",
+			]);
+		}
+	});
+
+	it("Given a failing `Bun.$` with no stderr and long stdout when it fails then the error keeps a bounded stdout tail", async () => {
+		const run = await runCellUnderBun("await Bun.$`sh -c 'seq 1 5000; exit 2'`.quiet()");
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			const message = run.report.result.error.message;
+			expect(message).toContain("Failed with exit code 2");
+			expect(message).toMatch(/stdout:\n\[last \d+ of \d+ chars\]\n4981\n/);
+			expect(message).toContain("\n5000");
+			expect(message).not.toContain("\n4980\n");
+			expect(message.length).toBeLessThan(2_600);
+		}
+	});
+
+	it("Given parallel() with a finished thunk and a failing `Bun.$` when it fails then both outcomes are reported", async () => {
+		const run = await runCellUnderBun(
+			"await parallel([() => Bun.$`echo first-thunk-finished`.text(), () => Bun.$`definitely-not-a-command-zz --flag`.text()])",
+		);
+
+		expect(run.report.result.ok).toBe(false);
+		if (!run.report.result.ok) {
+			const message = run.report.result.error.message;
+			expect(message).toContain('[0] ok: "first-thunk-finished\\n"');
+			expect(message).toContain("[1] failed: ShellError: Failed with exit code 1");
+			expect(message).toContain("command: definitely-not-a-command-zz --flag");
+			expect(message).toContain("command not found");
+		}
+	});
+
 	it("Given a cell spawning a child with the default stderr when it runs then the child's stderr stays off fd 2", async () => {
 		const run = await runCellUnderBun(
 			'const child = Bun.spawn(["sh", "-c", "printf SPAWN_LEAK_MARKER >&2"]); return await child.exited',

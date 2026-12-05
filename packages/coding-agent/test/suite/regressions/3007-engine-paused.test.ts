@@ -20,10 +20,10 @@ async function setup(options: Parameters<typeof createHarness>[0] = {}) {
 	return harness;
 }
 
-function paused(harness: Harness) {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === "engine-paused");
+async function paused(harness: Harness) {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === "engine-paused",
+	);
 }
 
 function nextIdle(harness: Harness): Promise<void> {
@@ -47,20 +47,17 @@ async function promptToIdle(harness: Harness, text: string) {
 	await idle;
 }
 
-function checkReplay(harness: Harness) {
+async function checkReplay(harness: Harness) {
 	const file = harness.sessionManager.getSessionFile();
 	if (!file) throw new Error("expected persisted session");
-	const stopEntries = harness.sessionManager
-		.getEntries()
-		.filter(
-			(entry) =>
-				entry.type === "custom" && ["engine-paused", "goal-continuation-stopped"].includes(entry.customType),
-		);
+	const stopEntries = (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && ["engine-paused", "goal-continuation-stopped"].includes(entry.customType),
+	);
 	expect(stopEntries.length).toBeGreaterThan(0);
 	expect(
-		SessionManager.open(file)
-			.getEntries()
-			.filter((entry) => stopEntries.some((stop) => stop.id === entry.id)),
+		(await SessionManager.open(file).getEntries()).filter((entry) =>
+			stopEntries.some((stop) => stop.id === entry.id),
+		),
 	).toEqual(stopEntries);
 	expect(
 		harness
@@ -92,16 +89,16 @@ describe("senpi#3007 durable engine pause signals", () => {
 		});
 		harness.setResponses(Array.from({ length: 5 }, (_, n) => fauxAssistantMessage(`distinct response ${n}`)));
 		await promptToIdle(harness, "start");
-		expect(paused(harness)).toHaveLength(1);
-		expect(paused(harness)[0]).toMatchObject({
+		expect(await paused(harness)).toHaveLength(1);
+		expect((await paused(harness))[0]).toMatchObject({
 			data: { reason, customType: "auto-work", count: 2, at: expect.any(Number) },
 		});
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === "engine-turn-limit"),
+			(await harness.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === "engine-turn-limit",
+			),
 		).toHaveLength(1);
-		checkReplay(harness);
+		await checkReplay(harness);
 	});
 
 	it("emits repetition once when a stream rule repeats after its correction", async () => {
@@ -111,16 +108,16 @@ describe("senpi#3007 durable engine pause signals", () => {
 			fauxAssistantMessage(`again ${"!".repeat(600)}`),
 		]);
 		await promptToIdle(harness, "work");
-		expect(paused(harness)).toHaveLength(1);
-		expect(paused(harness)[0]).toMatchObject({
+		expect(await paused(harness)).toHaveLength(1);
+		expect((await paused(harness))[0]).toMatchObject({
 			data: { reason: "repetition", rule: expect.any(String), customType: "ttsr-injection", at: expect.any(Number) },
 		});
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped"),
+			(await harness.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom" && entry.customType === "ttsr-loop-stopped",
+			),
 		).toHaveLength(1);
-		checkReplay(harness);
+		await checkReplay(harness);
 	});
 
 	it("records a repetitive-turns correction only at final idle, not when another turn starts", async () => {
@@ -154,16 +151,16 @@ describe("senpi#3007 durable engine pause signals", () => {
 			]);
 			await promptToIdle(harness, "start");
 			await promptToIdle(harness, "continue");
-			const corrections = harness.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "custom_message" && entry.customType === "ttsr-injection");
+			const corrections = (await harness.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "custom_message" && entry.customType === "ttsr-injection",
+			);
 			expect(corrections).toHaveLength(1);
 			if (continueAgain) {
 				// The correction did not self-stop when another owner started a turn.
-				expect(paused(harness)).toEqual([]);
+				expect(await paused(harness)).toEqual([]);
 			} else {
-				expect(paused(harness)).toHaveLength(1);
-				expect(paused(harness)[0]).toMatchObject({
+				expect(await paused(harness)).toHaveLength(1);
+				expect((await paused(harness))[0]).toMatchObject({
 					data: {
 						reason: "repetition",
 						rule: "repetitive-turns",
@@ -171,7 +168,7 @@ describe("senpi#3007 durable engine pause signals", () => {
 						at: expect.any(Number),
 					},
 				});
-				checkReplay(harness);
+				await checkReplay(harness);
 			}
 		}
 	});
@@ -212,10 +209,10 @@ describe("senpi#3007 durable engine pause signals", () => {
 		const harness = await setup({ extensionFactories: [extension] });
 		harness.setResponses([fauxAssistantMessage("done")]);
 		await promptToIdle(harness, "start");
-		expect(paused(harness)).toHaveLength(1);
-		expect(paused(harness)[0]).toMatchObject({
+		expect(await paused(harness)).toHaveLength(1);
+		expect((await paused(harness))[0]).toMatchObject({
 			data: { reason: "goal-stale", customType: "goal-continuation", count: 2, at: expect.any(Number) },
 		});
-		checkReplay(harness);
+		await checkReplay(harness);
 	});
 });

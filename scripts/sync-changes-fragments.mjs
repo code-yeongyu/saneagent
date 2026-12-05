@@ -70,7 +70,7 @@ const minus = (lines, remove) => {
 	});
 };
 
-export function fromDiff({ base, pr, log = console.log }) {
+function fromDiff({ base, pr, log = console.log }) {
 	const mergeBase = runGit(["merge-base", base, "HEAD"], "resolving merge base").trim();
 	const changed = runGit(["diff", "--name-status", "--no-renames", mergeBase, "--"], "listing changed logs")
 		.split("\n")
@@ -130,7 +130,7 @@ export function fromDiff({ base, pr, log = console.log }) {
 	log(`changes-fragments: moved ${changed.length} log edit(s) into ${target}; review it, then commit`);
 }
 
-export function main(argv) {
+function main(argv) {
 	const value = (name) => argv[argv.indexOf(`--${name}`) + 1];
 	try {
 		process.chdir(runGit(["rev-parse", "--show-toplevel"], "finding the repository root").trim());
