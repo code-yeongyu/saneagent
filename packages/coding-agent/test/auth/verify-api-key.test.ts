@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelRegistry } from "../../src/core/model-registry.ts";
 import { storedKeyHint, verifyApiKey } from "../../src/core/verify-api-key.ts";
 
-const KEY = "sk-test-0123456789abcd";
+const KEY = "not-a-real-key-abcd";
 
 const model = (provider: string, api: Api, baseUrl: string) =>
 	({ id: "m", name: "m", provider, api, baseUrl }) as unknown as Model<Api>;
@@ -95,6 +95,36 @@ describe("verifyApiKey (desktop #2510)", () => {
 		await verify("anthropic", provider.fetch);
 		expect(provider.seen[0]?.url).toBe("https://anthropic.example.test/v1/models");
 		expect(provider.seen[0]?.headers["x-api-key"]).toBe(KEY);
+	});
+
+	// senpi#5649: the RPC layer resolves a region to its host and passes it here, so a
+	// kimi.ai key is checked on kimi.ai instead of the catalog's kimi.com host.
+	it("probes a caller-resolved regional base URL instead of the catalog host", async () => {
+		const provider = answering(200);
+		expect(
+			await verifyApiKey({
+				models: MODELS,
+				provider: "openai",
+				key: KEY,
+				baseUrl: "https://regional.example.test/v1",
+				signal: AbortSignal.timeout(5_000),
+				fetch: provider.fetch,
+			}),
+		).toEqual({ ok: true });
+		expect(provider.seen[0]?.url).toBe("https://regional.example.test/v1/models");
+	});
+
+	it("keeps the /v1 join under a regional base URL", async () => {
+		const provider = answering(200);
+		await verifyApiKey({
+			models: MODELS,
+			provider: "anthropic",
+			key: KEY,
+			baseUrl: "https://regional.example.test/v1",
+			signal: AbortSignal.timeout(5_000),
+			fetch: provider.fetch,
+		});
+		expect(provider.seen[0]?.url).toBe("https://regional.example.test/v1/models");
 	});
 
 	it("tells a rejected key from an unreachable provider and an unchecked one", async () => {

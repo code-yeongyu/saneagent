@@ -26,7 +26,7 @@ export type OmoLocalWorkerSpawnOutcome =
 
 export type OmoLocalSpawnWorker = (request: OmoLocalWorkerSpawnRequest) => OmoLocalWorkerSpawnOutcome;
 
-export function omoLocalUpdateWorkerLogPath(agentDir: string): string {
+function omoLocalUpdateWorkerLogPath(agentDir: string): string {
 	return join(agentDir, "omo-local-update", "worker.log");
 }
 

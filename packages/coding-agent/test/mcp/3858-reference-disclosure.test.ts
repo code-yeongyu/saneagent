@@ -4,8 +4,9 @@ import { readMcpCatalogCache, writeMcpCachedServer } from "../../src/core/extens
 import { diagnoseCapturedMcpConnectFailure } from "../../src/core/extensions/builtin/mcp/diagnose.ts";
 import { createMcpLogger } from "../../src/core/extensions/builtin/mcp/log.ts";
 import {
-	ensureMcpResourceSubscriptions,
 	expandMcpResourceMentions,
+	readMcpResourceAsText,
+	trackMcpResourceInterest,
 } from "../../src/core/extensions/builtin/mcp/resources.ts";
 import { McpService } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { buildMcpServerSnapshot } from "../../src/core/extensions/builtin/mcp/service-snapshot.ts";
@@ -51,16 +52,23 @@ describe("reference disclosure boundaries", () => {
 		const uri = `fixture://${SECRET}`;
 		const resources = [{ name: "resource", uri }];
 		const subscribed: string[] = [];
-		await Reflect.apply(ensureMcpResourceSubscriptions, undefined, [
-			{
-				getServerCapabilities: () => ({ resources: { subscribe: true } }),
-				subscribeResource: async ({ uri: target }: { uri: string }) => {
-					subscribed.push(target);
-					return {};
-				},
+		// D-46: the subscription follows a read of the resource, not the listing.
+		const client = {
+			getServerCapabilities: () => ({ resources: { subscribe: true } }),
+			setNotificationHandler: () => undefined,
+			readResource: async ({ uri: target }: { uri: string }) => ({ contents: [{ uri: target, text: "body" }] }),
+			subscribeResource: async ({ uri: target }: { uri: string }) => {
+				subscribed.push(target);
+				return {};
 			},
-			resources,
+		};
+		const connection = { state: "connected", client };
+		Reflect.apply(trackMcpResourceInterest, undefined, [
+			connection,
+			client,
+			createMcpLogger("subscriptions", { logDir: files.root }),
 		]);
+		await Reflect.apply(readMcpResourceAsText, undefined, [{ server: "fixture", connection, resources }, uri]);
 		await writeMcpCachedServer(files.root, "fixture", {
 			configHash: "synthetic-hmac",
 			credentialIdentity: "none",
@@ -80,7 +88,7 @@ describe("reference disclosure boundaries", () => {
 		const snapshot = Reflect.apply(buildMcpServerSnapshot, undefined, [
 			"fixture",
 			undefined,
-			{ state: "degraded", generation: 1, getRootPid: () => null, lastError: error },
+			{ state: "degraded", generation: 1, getRootPid: () => null, lastError: error, skippedTools: new Map() },
 			undefined,
 		]);
 		expect(JSON.stringify(snapshot)).not.toContain(SECRET);

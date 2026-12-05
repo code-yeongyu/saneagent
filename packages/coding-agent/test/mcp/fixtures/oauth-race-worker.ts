@@ -27,6 +27,8 @@ async function main(): Promise<void> {
 		serverUrl: mcpUrl ?? "",
 		store,
 		clientId: "race-client",
+		// As resolveServerAuth builds it for a background connect: a redirect URL selects the authorization-code flow.
+		redirectUrl: "http://127.0.0.1:0/callback",
 	});
 
 	// Single-shot mode (barrier arg "-"): perform exactly one refresh attempt and
@@ -79,6 +81,7 @@ async function runtimeAttempt(
 	ok: boolean;
 	refreshHash?: string;
 	kind?: string;
+	detail?: string;
 }> {
 	const config: McpServerConfig = {
 		args: [],
@@ -114,7 +117,7 @@ async function runtimeAttempt(
 	try {
 		await connectAndRefreshMcpCatalog(entry, config);
 		if (entry.connection.state !== "connected" || entry.cachedCatalog === undefined) {
-			return { ok: false, kind: entry.connection.state };
+			return { ok: false, kind: entry.connection.state, detail: entry.connection.lastError?.message };
 		}
 		const stored = store.read();
 		const refreshHash = stored?.refreshToken === undefined ? undefined : tokenFingerprint(stored.refreshToken);

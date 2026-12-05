@@ -77,8 +77,10 @@ describe.skipIf(!(await hasPython3()))("PythonKernel live", () => {
 				valueRepr: "42",
 			});
 			const failed = await runCell(kernel, "raise RuntimeError('kaput')");
-			expect(failed.ok).toBe(false);
-			if (!failed.ok) expect(failed.error.stack).toContain("RuntimeError: kaput");
+			expect(failed, JSON.stringify(failed)).toMatchObject({
+				ok: false,
+				error: { stack: expect.stringContaining("RuntimeError: kaput") },
+			});
 		} finally {
 			await kernel.close();
 		}
@@ -301,10 +303,11 @@ parallel([lambda index=index: work(index) for index in range(4)])`,
 		}
 	});
 
-	it("propagates the lowest-index parallel error after every worker settles", async () => {
+	// senpi#8026: parity with the JS kernel; every thunk settles and one error lists each outcome in input order.
+	it("reports every parallel outcome in input order after every worker settles", async () => {
 		const kernel = await liveKernel();
 		try {
-			// Given: a lower-index thunk waiting for a higher-index thunk to fail.
+			// Given: a lower-index thunk waiting for a higher-index thunk to fail, and one that succeeds.
 			const result = await runCell(
 				kernel,
 				`from threading import Event
@@ -314,14 +317,44 @@ def low():
     raise ValueError("idx0")
 def high():
     gate.set()
-    raise ValueError("idx1")
-parallel([low, high])`,
+    raise ValueError("idx2")
+parallel([low, lambda: "done-1", high])`,
 			);
 
-			// When: both thunks raise in controlled opposite completion order.
-			// Then: the observable cell error is from the lowest input index.
+			// When: both failing thunks raise in controlled opposite completion order.
+			// Then: the cell error names each item's outcome in input order.
 			expect(result.ok).toBe(false);
-			if (!result.ok) expect(result.error.message).toContain("idx0");
+			if (!result.ok) {
+				expect(result.error.name).toBe("ParallelError");
+				expect(result.error.message.split("\n")).toEqual([
+					"parallel(): 2 of 3 thunks failed",
+					"[0] failed: ValueError: idx0",
+					"[1] ok: 'done-1'",
+					"[2] failed: ValueError: idx2",
+				]);
+			}
+		} finally {
+			await kernel.close();
+		}
+	});
+
+	it("exposes the settled parallel results on the error and returns the plain list when all succeed", async () => {
+		const kernel = await liveKernel();
+		try {
+			const result = await runCell(
+				kernel,
+				`ok = parallel([lambda: 1, lambda: "two"])
+try:
+    parallel([lambda: "kept", lambda: 1 / 0])
+except Exception as error:
+    settled = [(r["status"], r.get("value", type(r.get("reason")).__name__)) for r in error.results]
+(ok, settled)`,
+			);
+
+			expect(result).toMatchObject({
+				ok: true,
+				valueRepr: "([1, 'two'], [('fulfilled', 'kept'), ('rejected', 'ZeroDivisionError')])",
+			});
 		} finally {
 			await kernel.close();
 		}
