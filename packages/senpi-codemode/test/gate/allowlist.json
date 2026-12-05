@@ -8300,6 +8300,15 @@
 			],
 			"reason": "senpi#8167 (refs #8072 K3): records up to the 12 most recent succeeded %load paths per kernel generation in KernelGlobalsLedger (persisted alongside globals in <artifacts>/kernels/<lang>-globals.json) and lists them once in restart/reload/idle-park loss notices, cleared on reset(). Adds 4 regression contracts in test/kernel-load-path-memory.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
 			"changes": []
+		},
+		"senpi#7471": {
+			"additions": [
+				"imports/extension/node:stream",
+				"imports/firstKernel/node:stream",
+				"legacyContracts/test/py-kernel.test.ts/PythonKernel live gives a cell's child process EOF on stdin instead of the control pipe (#2980)"
+			],
+			"reason": "senpi#7471 (fixes senpi#2980): the Python kernel's control pipe is private by the spawn contract. process.ts now spawns the interpreter with stdin on the null device and host frames on fd 3, and checks that fd 3 is a Writable with a value import of node:stream, a Node builtin, so node:stream enters the extension and first-kernel import scopes through kernels/py/process.ts; no host runtime module enters either scope. The contract row is the new live regression test: a cell's child process reads EOF on stdin instead of inheriting the control pipe, which on Windows hung the child at startup (RED 10/10 on windows-latest before the fix, GREEN 10/10 after). No prompt cell moves.",
+			"changes": []
 		}
 	}
 }
