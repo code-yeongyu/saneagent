@@ -229,7 +229,9 @@ describe("Context overflow error handling", () => {
 
 	describe.skipIf(!process.env.GEMINI_API_KEY)("Google", () => {
 		it("gemini-2.5-flash - should detect overflow via isContextOverflow", async () => {
-			const model = catalogModel("google", "google-generative-ai", (candidate) => candidate.id.startsWith("gemini-"));
+			const model = catalogModel("google", "google-generative-ai", (candidate) =>
+				candidate.id.startsWith("gemini-"),
+			);
 			const result = await testContextOverflow(model, process.env.GEMINI_API_KEY!);
 			logResult(result);
 
