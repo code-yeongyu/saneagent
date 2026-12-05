@@ -71,7 +71,7 @@ export interface PythonTransportOptions {
 	readonly spawnProcess?: KernelSpawnProcess;
 	readonly isOwned: () => boolean;
 	readonly onRetirementFailure: (transport: PythonKernelTransport, error: Error) => void;
-	readonly onLateRetire?: (transport: PythonKernelTransport) => void;
+	readonly onLateRetire?: (transport: PythonKernelTransport, cleanup: Promise<void> | null) => void;
 	readonly onResult: (transport: PythonKernelTransport, result: PythonTransportResult) => void;
 	readonly onError: (transport: PythonKernelTransport, error: Error) => void;
 	readonly onExit: (
@@ -185,7 +185,9 @@ export class PythonKernelTransport {
 	}
 
 	run(input: PythonTransportRunInput): void {
-		this.#lateRetirePending = false;
+		if (this.#lateRetireCleanup !== null || !this.#active) {
+			throw new Error("Python kernel transport is retiring");
+		}
 		const preludes = input.preludePlan && {
 			install: input.preludePlan.install.map(({ exports, python }) => ({ exports: [...exports], python })),
 			remove: [...input.preludePlan.remove],
@@ -414,13 +416,18 @@ export class PythonKernelTransport {
 		if (message.type === "closed" && this.#lateRetirePending) {
 			this.#lateRetirePending = false;
 			this.#active = false;
-			this.#lateRetireCleanup = this.#finishLateRetire();
+			const cleanup = this.#finishLateRetire();
+			this.#lateRetireCleanup = cleanup;
+			this.#options.onLateRetire?.(this, cleanup);
 			return;
 		}
 		if (message.type === "text") this.#startup?.activity();
 		if (message.type === "ready") this.#settleStartup();
 		else if (message.type === "init-failed") this.#settleStartup(new Error(message.error.message));
-		else if (message.type === "result") this.#options.onResult(this, message);
+		else if (message.type === "result") {
+			this.#lateRetirePending = false;
+			this.#options.onResult(this, message);
+		}
 		this.#options.onMessage?.(message);
 	}
 
@@ -454,7 +461,6 @@ export class PythonKernelTransport {
 			return;
 		}
 		this.#detachListeners();
-		this.#options.onLateRetire?.(this);
 	}
 
 	#resolveRetireOffer(offer: NonNullable<PythonKernelTransport["#retireOffer"]>, retired: boolean): void {
@@ -495,7 +501,7 @@ export class PythonKernelTransport {
 			this.#lateRetirePending = false;
 			if (code === 0 && signal === null) {
 				sweepProcessGroup(this.#child, this.#options.killProcessGroup);
-				this.#options.onLateRetire?.(this);
+				this.#options.onLateRetire?.(this, null);
 				return;
 			}
 		}

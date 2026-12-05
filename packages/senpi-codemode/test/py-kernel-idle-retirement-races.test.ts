@@ -148,4 +148,97 @@ describe("Python retire-offer transport and lifecycle races (K1, #8132)", () => 
 		expect(spawns).toBe(2);
 		expect(onDeath).not.toHaveBeenCalled();
 	});
+
+	it("re-queues an active cell when late closed arrives right after retireOfferTimeoutMs and transport.run()", async () => {
+		let spawns = 0;
+		const offerSeen = Promise.withResolvers<void>();
+		const runSeen = Promise.withResolvers<void>();
+		const quietFirst = new FakeChild({
+			autoRun: false,
+			onRun: () => {
+				runSeen.resolve();
+			},
+		});
+		quietFirst.stdin.on("data", (chunk) => {
+			for (const line of String(chunk).split("\n").filter(Boolean)) {
+				const decoded = decodeBridgeFrame(`${line}\n`);
+				if (decoded.ok && decoded.message.type === "retire-offer") offerSeen.resolve();
+			}
+		});
+		const second = new FakeChild();
+		const queue = [quietFirst, second];
+		const onDeath = vi.fn();
+
+		const kernel = await PythonKernel.start({
+			interpreterPath: "python3",
+			sessionId: "k1-race-run-then-late-closed",
+			cwd: process.cwd(),
+			connection: { port: 1, token: "unused" },
+			retireOfferTimeoutMs: 25,
+			spawnProcess: () => {
+				spawns += 1;
+				const next = queue.shift();
+				if (next === undefined) throw new Error("unexpected spawn");
+				return next;
+			},
+			killProcessGroup: () => {},
+			onDeath,
+		});
+		cleanups.push(() => kernel.close());
+
+		expect(await kernel.retireIfIdle()).toBe(false);
+		await offerSeen.promise;
+
+		const runningCell = kernel.run({ cellId: "during-late-retire", code: "1 + 1" });
+		await runSeen.promise;
+
+		quietFirst.emitMessage({ type: "closed" });
+		quietFirst.finish(0, null);
+
+		const result = await runningCell;
+		expect(result).toMatchObject({ ok: true, valueRepr: "fake" });
+		expect(spawns).toBe(2);
+		expect(onDeath).not.toHaveBeenCalled();
+	});
+
+	it("waits for #finishLateRetire cleanup before spawning replacement when a cell arrives mid-cleanup", async () => {
+		let spawns = 0;
+		const offerSeen = Promise.withResolvers<void>();
+		const first = new OfferControllableChild(() => {
+			offerSeen.resolve();
+		});
+		const second = new FakeChild();
+		const queue = [first, second];
+		const onDeath = vi.fn();
+
+		const kernel = await PythonKernel.start({
+			interpreterPath: "python3",
+			sessionId: "k1-race-mid-late-cleanup",
+			cwd: process.cwd(),
+			connection: { port: 1, token: "unused" },
+			retireOfferTimeoutMs: 25,
+			spawnProcess: () => {
+				spawns += 1;
+				const next = queue.shift();
+				if (next === undefined) throw new Error("unexpected spawn");
+				return next;
+			},
+			killProcessGroup: () => {},
+			onDeath,
+		});
+		cleanups.push(() => kernel.close());
+
+		expect(await kernel.retireIfIdle()).toBe(false);
+		await offerSeen.promise;
+
+		first.emitMessage({ type: "closed" });
+		const pendingCell = kernel.run({ cellId: "arrived-mid-cleanup", code: "3 + 3" });
+		expect(spawns).toBe(1);
+
+		first.finish(0, null);
+		const result = await pendingCell;
+		expect(result).toMatchObject({ ok: true, valueRepr: "fake" });
+		expect(spawns).toBe(2);
+		expect(onDeath).not.toHaveBeenCalled();
+	});
 });

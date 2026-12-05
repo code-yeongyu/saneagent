@@ -408,12 +408,30 @@ export class PythonKernel {
 				if (!this.#transport) this.#transport = transport;
 				this.#recoverWhenGone(transport, this.#recordFailure(error));
 			},
-			onLateRetire: (transport) => {
+			onLateRetire: (transport, cleanup) => {
 				if (this.#transport !== transport || this.#closed) return;
 				this.#transport = null;
 				this.#lastMemory = undefined;
 				this.#memory?.processReplaced();
 				this.#tools.retire("tools_unavailable", "Python kernel retired while idle");
+				const active = this.#active;
+				if (active !== null) {
+					if (active.timeoutTimer) clearTimeout(active.timeoutTimer);
+					if (active.escalationTimer) clearTimeout(active.escalationTimer);
+					active.timeoutTimer = null;
+					active.escalationTimer = undefined;
+					active.startedAt = null;
+					this.#active = null;
+					this.#queue.unshift(active);
+				}
+				if (cleanup !== null) {
+					const retirement = cleanup.finally(() => {
+						if (this.#retirement === retirement) this.#retirement = null;
+						this.#startNext();
+					});
+					this.#retirement = retirement;
+					return;
+				}
 				this.#startNext();
 			},
 			onResult: (transport, result) => this.#onResult(transport, result),

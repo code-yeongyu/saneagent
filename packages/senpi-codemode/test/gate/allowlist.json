@@ -8264,7 +8264,9 @@
 				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) treats exit(0) before stdout drains closed as accepted retirement without crash respawn",
 				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) rejects offerRetire cleanly when hardKill fails after accepted closed frame without hanging",
 				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) settles cells queued during an accepted retireIfIdle and coordinates concurrent close cleanly",
-				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell"
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) handles a late closed frame after retireOfferTimeoutMs as clean retirement without crash and respawns on next cell",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) re-queues an active cell when late closed arrives right after retireOfferTimeoutMs and transport.run()",
+				"legacyContracts/test/py-kernel-idle-retirement-races.test.ts/Python retire-offer transport and lifecycle races (K1, #8132) waits for #finishLateRetire cleanup before spawning replacement when a cell arrives mid-cleanup"
 			],
 			"reason": "senpi#8132 (refs #8072 K1, #7770): adds Python retire-offer / retireIfIdle with 10-minute default idle retirement when zero user globals and no live background work remain (trimming with GC + malloc_trim when declining), preserving JS 30-minute retirement and adding 5 regression contracts in test/py-kernel-idle-retirement.test.ts. No new src modules, no prompt or input-schema changes, and no extension/session-manager.ts edits.",
 			"changes": []
