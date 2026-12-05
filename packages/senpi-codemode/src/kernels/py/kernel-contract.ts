@@ -31,6 +31,8 @@ export interface PythonKernelStartOptions extends KernelLifecycle {
 	readonly startupTimeoutMs?: number;
 	/** Total startup backstop for an interpreter that stays busy but never becomes ready. */
 	readonly startupCeilingMs?: number;
+	/** How long a `retire-offer` waits for the interpreter to reply before timing out; defaults to 5 s. */
+	readonly retireOfferTimeoutMs?: number;
 	/** Reads the interpreter's CPU time; the default reads the process group (Unix) or the process (Windows). */
 	readonly readCpuTime?: (pid: number | undefined) => bigint | undefined;
 	/** Signals the interpreter's process group when it is retired; the default is `process.kill(-pid, signal)`. */
