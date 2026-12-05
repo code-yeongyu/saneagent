@@ -1638,18 +1638,24 @@ export interface SessionBeforeCompactEvent {
 }
 
 /**
- * Fired by manual compaction (`/compact`, RPC, `ctx.compact()`) when native preparation finds nothing to
- * summarize, so `session_before_compact` cannot fire. An extension that owns compaction returns a
- * `compaction` to serve the request; with no result the native "Already compacted" / "Nothing to compact"
- * refusal stands. Additive: `session_before_compact` is unchanged.
+ * Fired by manual compaction (`/compact`, RPC) and `ctx.compact()` when native preparation finds nothing to
+ * summarize, so `session_before_compact` cannot fire. It fires inside the compaction lifecycle, after the active
+ * turn is aborted and `compaction_start`. An extension that owns compaction returns a `compaction` to serve the
+ * request; with no result the native "Already compacted" / "Nothing to compact" refusal stands. Additive:
+ * `session_before_compact` is unchanged.
  */
 export interface SessionCompactRequestedEvent {
 	type: "session_compact_requested";
-	reason: "manual";
+	/** `manual` for `/compact` and RPC (and `ctx.compact()` in interactive mode), `extension` for headless `ctx.compact()`. */
+	reason: "manual" | "extension";
+	/** The compaction request this event serves; `compaction_start` and `compaction_end` carry the same id. */
+	requestId: string;
 	/** Why native preparation is empty: the branch already ends in a compaction, or it is too small. */
 	nativeOutcome: "already-compacted" | "too-small";
 	branchEntries: SessionEntry[];
 	customInstructions?: string;
+	/** Aborted when the compaction is aborted or superseded; an owner stops its own summarization on it. */
+	signal: AbortSignal;
 }
 
 /**
