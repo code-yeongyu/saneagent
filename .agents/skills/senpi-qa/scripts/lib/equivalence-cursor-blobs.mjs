@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 
 /** The run request fields that name blobs, in observation order. */
-export const BLOB_ID_FIELDS = ["rootPromptMessagesJson", "turns"];
+const BLOB_ID_FIELDS = ["rootPromptMessagesJson", "turns"];
 /** Fields whose blobs are JSON model input, observed as content as well as by hash. */
 const CONTENT_FIELDS = new Set(["rootPromptMessagesJson"]);
 export const HASH_MATCH = "sha256-match";
