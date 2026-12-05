@@ -78,7 +78,7 @@ describe("AgentSession failed reload preserves extension lifecycle and codemode 
 			});
 			expect(pyAfter.content[0]?.type === "text" ? pyAfter.content[0].text : "").toContain("42");
 		}
-	}, 60_000);
+	});
 
 	it("emits paired session_start(reload) even on headless reload without bindExtensions", async () => {
 		const events: string[] = [];
@@ -115,5 +115,5 @@ describe("AgentSession failed reload preserves extension lifecycle and codemode 
 			summary: "headless after reload",
 		});
 		expect(after.content[0]?.type === "text" ? after.content[0].text : "").toContain("42");
-	}, 60_000);
+	});
 });
