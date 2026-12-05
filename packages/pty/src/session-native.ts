@@ -8,11 +8,12 @@ import type {
 	TerminalSessionSignal,
 } from "./session-types.ts";
 
-type NativeSessionCreator = (options: TerminalSessionNativeOptions, onData: TerminalSessionDataHandler) => unknown;
-type NativeSessionConstructor = new (
-	options: TerminalSessionNativeOptions,
-	onData: TerminalSessionDataHandler,
-) => unknown;
+/** What the addon reads: napi skips an `undefined` property, so an unset name travels as `null`. */
+type NativeAddonOptions = Omit<TerminalSessionNativeOptions, "env"> & {
+	readonly env?: Readonly<Record<string, string | null>>;
+};
+type NativeSessionCreator = (options: NativeAddonOptions, onData: TerminalSessionDataHandler) => unknown;
+type NativeSessionConstructor = new (options: NativeAddonOptions, onData: TerminalSessionDataHandler) => unknown;
 type NativeWrite = (data: string | Uint8Array) => unknown;
 type NativeResize = (cols: number, rows: number) => unknown;
 type NativeKill = (signal?: TerminalSessionSignal) => unknown;
@@ -23,13 +24,22 @@ export function getNativeSessionFactory(loadResult: NativePtyLoadResult): Create
 	if (loadResult.native === null) return null;
 	const create = loadResult.native.createPtySession ?? loadResult.native.startPtySession;
 	if (isNativeSessionCreator(create)) {
-		return (options, onData) => normalizeTerminalSessionHandle(create(options, onData));
+		return (options, onData) => normalizeTerminalSessionHandle(create(toNativeAddonOptions(options), onData));
 	}
 	const PtySession = loadResult.native.PtySession;
 	if (isNativeSessionConstructor(PtySession)) {
-		return (options, onData) => normalizeTerminalSessionHandle(new PtySession(options, onData));
+		return (options, onData) => normalizeTerminalSessionHandle(new PtySession(toNativeAddonOptions(options), onData));
 	}
 	return null;
+}
+
+/** An `undefined` env entry unsets the name in the child, including one this process inherited. */
+function toNativeAddonOptions(options: TerminalSessionNativeOptions): NativeAddonOptions {
+	const { env, ...rest } = options;
+	if (env === undefined) return rest;
+	const addonEnv: Record<string, string | null> = {};
+	for (const [name, value] of Object.entries(env)) addonEnv[name] = value ?? null;
+	return { ...rest, env: addonEnv };
 }
 
 function normalizeTerminalSessionHandle(value: unknown): TerminalSessionHandle {

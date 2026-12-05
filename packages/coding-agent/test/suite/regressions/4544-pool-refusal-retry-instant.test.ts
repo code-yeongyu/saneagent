@@ -89,6 +89,6 @@ describe("pool refusals keep the unblock instant their prose scanners read (#454
 		const event: AgentEndEvent = { type: "agent_end", messages, willRetry: false };
 
 		expect(providerRetryAt(messages, NOW)).toBe(retryAt);
-		expect(collectTurnEndLivenessInput(livenessCtx, event, livenessState).providerRetryAtMs).toBe(retryAt);
+		expect((await collectTurnEndLivenessInput(livenessCtx, event, livenessState)).providerRetryAtMs).toBe(retryAt);
 	});
 });

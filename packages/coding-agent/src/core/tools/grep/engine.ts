@@ -21,6 +21,8 @@ export interface GrepEngineRequest {
 	lineStart?: number; // 1-based inclusive; only valid with exactly one file path
 	lineEnd?: number;
 	pcre2?: boolean; // rg-engine only; native rejects with UNSUPPORTED_REGEX when true
+	excludeEntry?: (canonicalPath: string) => boolean; // rg-engine only: true drops a walked file before it is counted or searched
+	resumeAfter?: string; // a result's resumeAfter: search only candidates whose display path sorts (bytes) after it; filesSearched/filesTotal still count the whole ordered walk
 }
 export interface GrepEngineMatch {
 	path: string;
@@ -44,11 +46,11 @@ export interface GrepEngineResult {
 	matches: GrepEngineMatch[]; // content mode only; sorted by (path bytes, line, column); context rows deduped, match wins
 	fileCounts: GrepEngineFileCount[]; // count/files modes (count null in files mode); sorted by path bytes
 	counts: { matches: number | null; files: number; exact: boolean }; // admitted results; exact=false when a cap/timeout truncated
-	filesSearched: number;
+	filesSearched: number; // ordered-walk position: candidates up to here (including any before request.resumeAfter) are fully covered
+	filesTotal: number | null; // candidates in the whole ordered walk; null when the walk itself did not finish
+	resumeAfter: string | null; // when the walk stopped early: display path of the last covered candidate (or request.resumeAfter when none was); null once filesSearched === filesTotal
 	limitReached: boolean;
 	perFileLimitReached: boolean;
-	skippedOversized: number;
-	prefixSearched: number;
 	skippedBinary: number;
 	missingPaths: string[]; // ENOENT roots (only when at least one root existed)
 	warnings: GrepEngineWarning[];

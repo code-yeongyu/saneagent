@@ -16,7 +16,7 @@ interface InProcessCall {
 }
 
 /** A refused or unrun in-process call: the same codes a child's caller reads from `.code`. */
-export class InProcessHostCallError extends Error {
+class InProcessHostCallError extends Error {
 	readonly code: string;
 	constructor(code: string, message: string) {
 		super(`${code}: ${message}`);

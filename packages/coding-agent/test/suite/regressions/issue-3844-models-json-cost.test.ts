@@ -230,7 +230,7 @@ describe("models.json model prices (senpi#3844)", () => {
 		expect(fullModel?.cost.output).toBe(5);
 	});
 
-	it("#given one model's turns include an unpriced one #when the per-model breakdown is built #then that row carries costUnknown", () => {
+	it("#given one model's turns include an unpriced one #when the per-model breakdown is built #then that row carries costUnknown", async () => {
 		// given
 		const sessionManager = SessionManager.inMemory();
 		for (const turn of [
@@ -249,7 +249,7 @@ describe("models.json model prices (senpi#3844)", () => {
 			});
 
 		// when
-		const rows = getUsageCostBreakdown(sessionManager.getEntries());
+		const rows = getUsageCostBreakdown(await sessionManager.getEntries());
 
 		// then
 		expect(rows).toEqual([{ key: "my-gateway/house-model", cost: 0.5, costUnknown: true, tokens: 30 }]);

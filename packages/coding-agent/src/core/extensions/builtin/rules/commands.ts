@@ -20,6 +20,7 @@ export function registerSlashCommands(pi: ExtensionAPI, engine: Engine): void {
 		handler: async (args, ctx) => {
 			const tokens = args.trim().length === 0 ? [] : args.trim().split(/\s+/);
 			const subcommand = tokens[0] ?? "";
+			engine.config.instructionScope = ctx.instructionScope;
 			const loaded = engine.loadStaticRules(ctx.cwd);
 
 			if (subcommand === "" || subcommand === "status") {
@@ -62,6 +63,7 @@ export function registerSlashCommands(pi: ExtensionAPI, engine: Engine): void {
 		description: "Reload pi-rules for the current session.",
 		handler: async (_args, ctx) => {
 			engine.resetSession(ctx.cwd);
+			engine.config.instructionScope = ctx.instructionScope;
 			const loaded = engine.loadStaticRules(ctx.cwd);
 			notify(ctx, buildReloadText(loaded.rules, loaded.diagnostics));
 		},
