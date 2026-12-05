@@ -44,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	resetExecutableDeps();
+	vi.unstubAllEnvs();
 });
 
 describe("readAmbientClaudeAuthStatus", () => {
@@ -52,6 +53,7 @@ describe("readAmbientClaudeAuthStatus", () => {
 
 		await expect(probeAmbientClaudeAuthStatus()).resolves.toBe(true);
 		expect(spawnMock).toHaveBeenCalledWith(executable, ["auth", "status"], {
+			env: expect.any(Object),
 			stdio: "ignore",
 			windowsHide: true,
 		});
@@ -62,6 +64,18 @@ describe("readAmbientClaudeAuthStatus", () => {
 	it("returns false for a non-zero exit", async () => {
 		spawnMock.mockReturnValue(fakeChild(1));
 		await expect(probeAmbientClaudeAuthStatus()).resolves.toBe(false);
+	});
+
+	// senpi#5132: in Claude Code's bare mode the probe never reads the OAuth login and reports the provider unconfigured.
+	it("spawns the probe without the host's bare mode and keeps the rest of the environment", async () => {
+		vi.stubEnv("CLAUDE_CODE_SIMPLE", "1");
+		vi.stubEnv("KEEP_ME", "kept");
+		spawnMock.mockReturnValue(fakeChild(0));
+
+		await expect(probeAmbientClaudeAuthStatus()).resolves.toBe(true);
+		const environment = spawnMock.mock.calls[0]?.[2]?.env;
+		expect(environment).toMatchObject({ KEEP_ME: "kept" });
+		expect(environment).not.toHaveProperty("CLAUDE_CODE_SIMPLE");
 	});
 
 	it("returns false when the probe cannot spawn", async () => {
