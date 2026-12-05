@@ -43,13 +43,13 @@ function engineTurnsHeld(ctx: ExtensionContext): boolean {
 }
 
 /** Builds the decision input from session state; shared with lifecycle consumers so there is one collector. */
-export function collectTurnEndLivenessInput(
+export async function collectTurnEndLivenessInput(
 	ctx: ExtensionContext,
 	event: AgentEndEvent,
 	state: TurnEndLivenessState,
-): TurnEndLivenessInput {
+): Promise<TurnEndLivenessInput> {
 	const { goal, todoOutcome, monitor } = state;
-	const openTodos = openTodoTaskContents(ctx.sessionManager.getBranch()).length;
+	const openTodos = openTodoTaskContents(await ctx.sessionManager.getBranch()).length;
 	const openWork: OpenWork =
 		goal?.status === "active"
 			? { kind: "active-goal", goalId: goal.id }
@@ -90,16 +90,16 @@ export function collectTurnEndLivenessInput(
 }
 
 /** Publishes the turn-end verdict and records a stall once; a refused write is logged, never thrown. */
-export function reportTurnEndLiveness(
+export async function reportTurnEndLiveness(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	event: AgentEndEvent,
 	state: TurnEndLivenessState,
-): void {
-	const input = collectTurnEndLivenessInput(ctx, event, state);
+): Promise<void> {
+	const input = await collectTurnEndLivenessInput(ctx, event, state);
 	const verdict = evaluateTurnEndLiveness(input);
 	publishGoalContinuationEvent(pi, TURN_END_LIVENESS_EVENT, { sessionId: ctx.sessionManager.getSessionId(), verdict });
-	if (verdict.kind !== "stalled" || repeatsLastStall(ctx.sessionManager.getBranch(), verdict)) return;
+	if (verdict.kind !== "stalled" || repeatsLastStall(await ctx.sessionManager.getBranch(), verdict)) return;
 	const logger = createSessionLogger(ctx.agentDir);
 	try {
 		pi.appendEntry(TURN_END_LIVENESS_ENTRY_TYPE, { verdict, openWork: input.openWork });

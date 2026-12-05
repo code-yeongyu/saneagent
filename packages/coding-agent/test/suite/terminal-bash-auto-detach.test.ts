@@ -44,7 +44,7 @@ type Exit = {
 
 class FakeRuntime {
 	readonly session = {
-		kill: vi.fn(),
+		killTree: vi.fn(async () => ({ ok: true, note: "fake tree kill" })),
 		waitExit: () => this.exitPromise,
 		onExit: (listener: () => void) => {
 			if (this.exited) queueMicrotask(listener);
@@ -244,7 +244,7 @@ describe("terminal bash foreground window auto-detach", () => {
 			isError: undefined,
 		});
 		expect(runtime.readDeltaCalls).toBe(1);
-		expect(runtime.session.kill).not.toHaveBeenCalled();
+		expect(runtime.session.killTree).not.toHaveBeenCalled();
 		expect(backgroundExit).not.toHaveBeenCalled();
 
 		await vi.advanceTimersByTimeAsync(900_000);
@@ -281,7 +281,7 @@ describe("terminal bash foreground window auto-detach", () => {
 		await execution;
 
 		controller.abort();
-		expect(runtime.session.kill).not.toHaveBeenCalled();
+		expect(runtime.session.killTree).not.toHaveBeenCalled();
 		runtime.exit({ cancelled: true, exitCode: null, signal: "SIGKILL" });
 		await flushMicrotasks();
 		expect(backgroundExit).toHaveBeenCalledTimes(1);
@@ -295,7 +295,7 @@ describe("terminal bash foreground window auto-detach", () => {
 		const execution = bash.execute("abort-at-deadline", { command: "wait for it", timeout: 900 }, controller.signal);
 		await flushMicrotasks();
 		await vi.advanceTimersByTimeAsync(60_000);
-		expect(runtime.session.kill).toHaveBeenCalledWith("SIGKILL");
+		expect(runtime.session.killTree).toHaveBeenCalledWith("SIGKILL");
 		expect(runtime.readDeltaCalls).toBe(0);
 
 		runtime.exit({ cancelled: true, exitCode: null, signal: "SIGKILL" });
@@ -330,7 +330,7 @@ describe("terminal bash foreground window auto-detach", () => {
 		expect(text).toContain("end your turn");
 		expect(text).toContain("monitor(");
 		expect(result.details).toMatchObject({ auto_detached: true, sleep_wait: true, status: "running" });
-		expect(runtime.session.kill).not.toHaveBeenCalled();
+		expect(runtime.session.killTree).not.toHaveBeenCalled();
 	});
 
 	it("keeps the full window for a settle sleep below the sleep-wait threshold", async () => {

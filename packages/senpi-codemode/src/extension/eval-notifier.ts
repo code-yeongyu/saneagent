@@ -17,7 +17,7 @@ export interface EvalNotifierDeps {
 	/** Deliver a model-visible notification without rendering synthetic user input. */
 	readonly sendMessage: (
 		message: { customType: string; content: EvalNotificationContent; display: boolean },
-		options: { triggerTurn: boolean; deliverAs: "steer" | "followUp" },
+		options: { triggerTurn: boolean; deliverAs: "steer" | "followUp" | "nextTurn" },
 	) => void;
 	readonly getContext: () => ExtensionContext | undefined;
 	readonly getMode: () => EvalNotifyMode;
@@ -49,13 +49,17 @@ export class EvalNotifier implements EvalDetachedCellNotifier {
 		const pending = cells.filter((cell) => !this.#notified.has(cell.cellId));
 		if (pending.length === 0) return;
 		for (const cell of pending) this.#notified.add(cell.cellId);
+		// Cells a client's background stop ended wait for the next turn; one still owed a wake wakes the batch.
+		const quiet = pending.every((cell) => cell.nextTurn === true);
 		this.#deps.sendMessage(
 			{
 				customType: EVAL_NOTIFICATION_CUSTOM_TYPE,
 				content: notificationContent(pending),
 				display: false,
 			},
-			{ triggerTurn: true, deliverAs: mode === "wake" ? "steer" : "followUp" },
+			quiet
+				? { triggerTurn: false, deliverAs: "nextTurn" }
+				: { triggerTurn: true, deliverAs: mode === "wake" ? "steer" : "followUp" },
 		);
 	}
 }
