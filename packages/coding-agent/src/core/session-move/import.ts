@@ -41,7 +41,7 @@ export interface ImportMovedSessionOptions {
 	readonly probeNameFolding?: (folder: string) => Promise<NameFolding>;
 }
 
-export class MoveTargetOccupiedError extends Error {
+class MoveTargetOccupiedError extends Error {
 	readonly code = "move_target_occupied";
 
 	constructor(target: string) {
@@ -62,7 +62,7 @@ const movedInFor = async (file: string, moveId: MoveId): Promise<boolean> =>
 
 const importOutcome = async (file: string, moveId: MoveId) => outcomeIn(await loadEntriesFromFileAsync(file), moveId);
 
-export class StatusPathMismatchError extends Error {
+class StatusPathMismatchError extends Error {
 	readonly code = "move_mismatch";
 
 	constructor(moveId: MoveId, sessionFile: string) {

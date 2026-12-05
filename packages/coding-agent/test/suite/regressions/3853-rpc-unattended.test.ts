@@ -67,7 +67,7 @@ it("open_session attended:false holds an active goal, and a subsequent attach re
 	expect(a.faux.state.callCount).toBe(before);
 	// The first session ended between runs (its goal continuations replaced each run without an idle()), so nothing
 	// was interrupted: the unattended hold alone keeps the goal from continuing (senpi#4435).
-	const state = buildRpcSessionState(resumed.session);
+	const state = await buildRpcSessionState(resumed.session);
 	expect(state).toMatchObject({
 		paused: true,
 		pausedNoticeCount: 1,
