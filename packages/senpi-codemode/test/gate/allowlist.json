@@ -8119,6 +8119,44 @@
 			],
 			"reason": "senpi#8088 (fixes #8019; #8072 K4): normalize Python exception codes to string in prelude.py, narrow bridge validation errors to the matching variant field in protocol-validation.ts, and settle invalid result frames immediately with BridgeProtocolError in py/transport.ts while preserving Python globals. No prompt cell or schema moves.",
 			"changes": []
+		},
+		"senpi#8078": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/written-files/cell-may-write-js.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/cell-may-write-py.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/cell-may-write-tables.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/cell-may-write.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/cwd-verdict-cache.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/git-status-parse.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/model-call-hold.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/recorded-writes.ts",
+				"imports/extension/packages/senpi-codemode/src/written-files/tracker-diff.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/cell-may-write-js.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/cell-may-write-py.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/cell-may-write-tables.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/cell-may-write.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/cwd-verdict-cache.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/git-status-parse.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/model-call-hold.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/recorded-writes.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/written-files/tracker-diff.ts",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) does not re-inject .gitignore'd files written via write() when the repository scan is active",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) excludes oversized files written via write() without emitting a spurious hook failure",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) hooks a relative Python write() once in a real Python kernel even when scan is disabled and cwd !== process.cwd()",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) invalidates a cached repository prefix when a nested .git boundary is created or removed",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) treats JS local aliases, isolated tools aliases, and unguarded methods as mayWrite",
+				"legacyContracts/test/written-files-review-regressions.test.ts/written-files review regressions (senpi#8078) treats Python shell bangs, non-leading magics, f-strings, semicolon imports, and stateful methods as mayWrite",
+				"legacyContracts/test/written-files-s3-hooks.test.ts/written-files hooks safety parity (S3 / senpi#7334) does not hand a file with invalid UTF-8 beyond the first 8 KiB to write hooks",
+				"legacyContracts/test/written-files-s3-hooks.test.ts/written-files hooks safety parity (S3 / senpi#7334) hooks a file written via tool.write with a file:// URL exactly once (not a second time by the scan)",
+				"legacyContracts/test/written-files-s3-hooks.test.ts/written-files hooks safety parity (S3 / senpi#7334) hooks files written via prelude write() exactly once even after the workspace scan is disabled for the session",
+				"legacyContracts/test/written-files-s3-hooks.test.ts/written-files hooks safety parity (S3 / senpi#7334) releases a model write hold when tool_execution_end arrives before realpath resolves (senpi#7334)",
+				"legacyContracts/test/written-files-scan-budget.test.ts/written-files scan budget, caching, and write-skipping (L8 / senpi#7334) caches an over-budget cwd verdict on disk so a new session waits 0 ms and spawns 0 git processes on cell 1",
+				"legacyContracts/test/written-files-scan-budget.test.ts/written-files scan budget, caching, and write-skipping (L8 / senpi#7334) enforces one combined deadline across git and stat phases and counts a slow stat phase as over budget",
+				"legacyContracts/test/written-files-scan-budget.test.ts/written-files scan budget, caching, and write-skipping (L8 / senpi#7334) kills a SIGTERM-ignoring git child and settles within 600 ms",
+				"legacyContracts/test/written-files-scan-budget.test.ts/written-files scan budget, caching, and write-skipping (L8 / senpi#7334) spawns zero git processes for cells with no possible workspace write"
+			],
+			"reason": "senpi#8078 (fixes #7334, refs #8072 L8/S3): splits written-files conservative cell-may-write analysis, disk-backed cwd verdict cache, git status parsing, recorded-writes settlement, diff/claim helper, and model-call hold helper into dedicated <=250 LOC modules under src/written-files/, importing only @babel/parser and Node builtins already loaded in both extension and firstKernel scopes. The 14 legacyContracts entries are the new tests covering L8/S3, #7334 items 1-4, and the PR review regressions. No prompt cell, schema, or existing baseline measurement moves.",
+			"changes": []
 		}
 	}
 }

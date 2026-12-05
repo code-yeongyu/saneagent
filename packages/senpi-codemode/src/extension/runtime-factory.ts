@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
 	activeKillGuardEnvironment,
 	agentChildEnvironmentOf,
@@ -108,6 +110,9 @@ export async function createRuntime(
 		artifactsDir: artifacts.dir,
 		git: createGitRunner(inheritedEnv),
 		fs: createNodeFsAccess(),
+		...(typeof ctx.agentDir === "string" && ctx.agentDir !== "" && existsSync(ctx.agentDir)
+			? { cwdCachePath: join(ctx.agentDir, "cache", "codemode-written-files-cwd.json") }
+			: {}),
 		hooksRunHere: () => pi.isLoopRemote?.() !== true,
 	});
 	const executeTool = createExecuteTool(pi, activeTools, (toolName, params) =>
