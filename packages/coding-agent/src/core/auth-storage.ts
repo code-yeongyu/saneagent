@@ -57,6 +57,7 @@ import {
 	backfillAccountLinks,
 	relinkAfterStaleWrite,
 } from "./extensions/builtin/anthropic-subscription/claude-cli-account-link.ts";
+import { retireDuplicateAccountDirs } from "./extensions/builtin/anthropic-subscription/claude-cli-account-retire.ts";
 import {
 	resolveReadOnlyCredential,
 	resolveStoredCredential,
@@ -998,6 +999,20 @@ export class AuthStorage implements CredentialStore {
 		// A store that never loaded has nothing to settle, and waiting out a held lock would stall startup.
 		if (this.loadError !== undefined || this.dataFromBusyRead) return;
 		await this.readLatestData();
+		// Duplicate Claude CLI account dirs are signed out and removed after the read, outside its lock (senpi#5600).
+		if (!this.authPath) return;
+		const claudeAccounts = async () =>
+			(
+				(await this.readLatestData())[ANTHROPIC_SUBSCRIPTION_PROVIDER_ID] as
+					| AnthropicSubscriptionCredential
+					| undefined
+			)?.accounts ?? [];
+		await retireDuplicateAccountDirs({
+			agentDir: dirname(this.authPath),
+			readAccounts: claudeAccounts,
+			env: process.env,
+			report: (error) => this.recordError(error),
+		});
 	}
 
 	takePendingNotices(options: { persistSeen: boolean }): ReadonlyArray<AuthNotice> {

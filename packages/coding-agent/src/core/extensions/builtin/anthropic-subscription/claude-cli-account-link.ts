@@ -99,7 +99,7 @@ export async function backfillAccountLinks(agentDir: string, accounts: readonly 
 	return unrecorded.flat();
 }
 
-async function readAccountLinks(agentDir: string): Promise<AccountDirLink[]> {
+export async function readAccountLinks(agentDir: string): Promise<AccountDirLink[]> {
 	let dirIds: string[];
 	try {
 		dirIds = await readdir(join(agentDir, "anthropic-subscription-claude"));
