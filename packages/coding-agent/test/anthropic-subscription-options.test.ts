@@ -110,9 +110,10 @@ describe("Claude SDK OAuth provider settings", () => {
 		["settingSources", "SENPI_CLAUDE_SDK_OAUTH_SETTING_SOURCES", ["user"], ["project"], "local,user", "bad"],
 		["pinnedAccount", "SENPI_CLAUDE_SDK_OAUTH_PINNED_ACCOUNT", "global", "project", "env", ""],
 		["compactionOwner", "SENPI_CLAUDE_SDK_OAUTH_COMPACTION_OWNER", "sdk", "senpi", "sdk", "bad"],
+		["claudeAiConnectors", "SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS", true, false, "true", "bad"],
 	] as const)("applies env > project > global > default for %s", (key, envName, global, project, env, invalid) => {
 		const manager = layeredSettings({ [key]: global }, { [key]: project });
-		const expectedEnv = key === "settingSources" ? ["local", "user"] : env;
+		const expectedEnv = key === "settingSources" ? ["local", "user"] : key === "claudeAiConnectors" ? true : env;
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: env })[key]).toEqual(expectedEnv);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, { [envName]: invalid })[key]).toEqual(project);
 		expect(loadAnthropicSubscriptionProviderSettings(manager, {})[key]).toEqual(project);

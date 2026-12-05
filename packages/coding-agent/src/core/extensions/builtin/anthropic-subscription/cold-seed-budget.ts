@@ -7,6 +7,7 @@ import {
 	type Model,
 	TURN_RETRY_SUPPRESSION_PREFIX,
 } from "@earendil-works/pi-ai";
+import { plannedContextWindow } from "./context-window.ts";
 import { serializedPayloadBytes } from "./prompt-directive-dedupe.ts";
 import type { ContentBlockParam } from "./sdk-boundary.ts";
 
@@ -100,11 +101,19 @@ export function fixedOverheadOverflow(
 	context: Pick<Context, "systemPrompt" | "tools">,
 	calibration = 1,
 ): FixedOverheadOverflowError | undefined {
-	if (!(model.contextWindow > 0)) return undefined;
+	const window = plannedContextWindow(model);
+	if (!(window > 0)) return undefined;
 	const breakdown = estimateFixedOverheadTokens(context);
-	const calibratedTokens = Math.ceil(breakdown.totalTokens * Math.max(1, calibration));
-	return calibratedTokens > model.contextWindow
-		? new FixedOverheadOverflowError(calibratedTokens, model.contextWindow, breakdown)
+	const scale = Math.max(1, calibration);
+	const systemPromptTokens = Math.ceil(breakdown.systemPromptTokens * scale);
+	const toolSchemaTokens = Math.ceil(breakdown.toolSchemaTokens * scale);
+	const totalTokens = systemPromptTokens + toolSchemaTokens;
+	return totalTokens > window
+		? new FixedOverheadOverflowError(totalTokens, window, {
+				systemPromptTokens,
+				toolSchemaTokens,
+				totalTokens,
+			})
 		: undefined;
 }
 
