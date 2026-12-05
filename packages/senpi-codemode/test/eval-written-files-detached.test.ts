@@ -114,11 +114,12 @@ describe("files a detached eval cell writes (senpi#7232)", () => {
 		const writer = await detachedWriter();
 		writer.releaseHook.open();
 		writer.finish();
+		await writer.manager.waitForTerminal("detached");
 		await writer.manager.flushNotifications();
 
 		const later = await writer.tool.execute(
 			"later",
-			{ language: "js", code: "1", summary: "writes nothing" },
+			{ language: "js", code: "work()", summary: "writes nothing" },
 			undefined,
 			undefined,
 			writer.contextOf("later"),

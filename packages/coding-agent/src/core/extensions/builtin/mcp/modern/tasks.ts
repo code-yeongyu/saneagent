@@ -1,4 +1,4 @@
-import type { MrtrInputResponse } from "./elicitation.ts";
+import type { McpInputResponse } from "./url-elicitation.ts";
 import { McpMrtrError } from "./errors.ts";
 import { isRecord } from "./form-schema.ts";
 import { parseInputs } from "./inputs.ts";
@@ -48,7 +48,7 @@ export async function followMcpTask(
 		signal: AbortSignal;
 		timeoutMs: number;
 		send: (method: string, params: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
-		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, MrtrInputResponse>>;
+		inputs: (result: Record<string, unknown>, signal: AbortSignal) => Promise<Record<string, McpInputResponse>>;
 		progress: (task: { taskId: string; status: string; statusMessage?: string }) => void;
 	},
 ): Promise<Record<string, unknown>> {

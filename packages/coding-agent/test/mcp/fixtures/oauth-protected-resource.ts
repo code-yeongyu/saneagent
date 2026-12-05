@@ -8,6 +8,8 @@ import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 
 export const MCP_URL = "https://mcp.example.com/mcp";
 export const AS_ISSUER = "https://as.example.com";
+/** A second authorization server with its own metadata, for a resource server that moved. */
+export const NEW_AS_ISSUER = "https://new-as.example";
 /** Where a challenge-only server publishes its protected resource metadata (no well-known document). */
 export const CHALLENGE_PRM_URL = "https://mcp.example.com/meta/protected-resource";
 const WELL_KNOWN_PRM_URL = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp";
@@ -17,6 +19,8 @@ export interface ProtectedResourceState {
 	prmResource: string;
 	/** `challenge-only`: both well-known PRM URLs answer 404; only the challenge names the metadata URL. */
 	prmLocation: "well-known" | "challenge-only";
+	/** The authorization server the protected resource metadata names. */
+	prmIssuer: string;
 	/** Injected failure of every protected resource metadata request. */
 	prmFault: "network" | 503 | undefined;
 	scopesSupported: string[] | undefined;
@@ -41,14 +45,14 @@ export interface ProtectedResource {
 	tokenRequests(grantType: string): URLSearchParams[];
 }
 
-const asMetadata = {
-	issuer: AS_ISSUER,
-	authorization_endpoint: `${AS_ISSUER}/authorize`,
-	token_endpoint: `${AS_ISSUER}/token`,
-	registration_endpoint: `${AS_ISSUER}/register`,
+const asMetadata = (issuer: string) => ({
+	issuer,
+	authorization_endpoint: `${issuer}/authorize`,
+	token_endpoint: `${issuer}/token`,
+	registration_endpoint: `${issuer}/register`,
 	response_types_supported: ["code"],
 	code_challenge_methods_supported: ["S256"],
-};
+});
 
 function bodyText(body: RequestInit["body"]): string {
 	if (typeof body === "string") return body;
@@ -60,6 +64,7 @@ export function protectedResource(overrides: Partial<ProtectedResourceState> = {
 	const state: ProtectedResourceState = {
 		prmResource: MCP_URL,
 		prmLocation: "well-known",
+		prmIssuer: AS_ISSUER,
 		prmFault: undefined,
 		scopesSupported: undefined,
 		challengeScope: undefined,
@@ -77,7 +82,7 @@ export function protectedResource(overrides: Partial<ProtectedResourceState> = {
 		if (state.prmFault === 503) return new Response("unavailable", { status: 503 });
 		return Response.json({
 			resource: state.prmResource,
-			authorization_servers: [AS_ISSUER],
+			authorization_servers: [state.prmIssuer],
 			...(state.scopesSupported === undefined ? {} : { scopes_supported: state.scopesSupported }),
 		});
 	};
@@ -125,8 +130,8 @@ export function protectedResource(overrides: Partial<ProtectedResourceState> = {
 			if (url.href === MCP_URL && init?.method === "POST") return mcp(init);
 			return new Response(null, { status: 404 });
 		}
-		if (url.origin === AS_ISSUER) {
-			if (url.pathname.startsWith("/.well-known/")) return Response.json(asMetadata);
+		if (url.origin === AS_ISSUER || url.origin === NEW_AS_ISSUER) {
+			if (url.pathname.startsWith("/.well-known/")) return Response.json(asMetadata(url.origin));
 			if (url.pathname === "/token") return issue();
 			if (url.pathname === "/register") return Response.json({ client_id: "registered", redirect_uris: [] });
 		}

@@ -1,3 +1,5 @@
+import { sessionGrantsError } from "./session-grants.ts";
+
 /**
  * A session's own persona (`open_session.persona`): the instructions appended to its system prompt and the tool
  * policy it runs under, as `--append-system-prompt`, `--tools` / `--no-tools` and `--exclude-tools` give one to a
@@ -11,6 +13,11 @@ export interface SessionPersona {
 	readonly tools?: readonly string[];
 	/** Tools the session never has, whatever else allows them. */
 	readonly excludeTools?: readonly string[];
+	/**
+	 * The session's policy (senpi#7944, `session-grants.ts`): absent, unrestricted; present, only these grants hold
+	 * (`[]` grants nothing). Its extensions read it as `ctx.session.grants`.
+	 */
+	readonly grants?: readonly string[];
 }
 
 /** The bytes one argv entry holds on POSIX with headroom: what a per-process child could have been given. */
@@ -24,11 +31,11 @@ const MAX_TOOL_NAME_LENGTH = 128;
  */
 export function sessionPersonaError(value: unknown): string | undefined {
 	if (value === undefined) return undefined;
-	const shape = "persona must be { appendSystemPrompt?: string, tools?: string[], excludeTools?: string[] }.";
+	const shape =
+		"persona must be { appendSystemPrompt?: string, tools?: string[], excludeTools?: string[], grants?: string[] }.";
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return shape;
 	const record = value as Record<string, unknown>;
-	if (Object.keys(record).some((key) => key !== "appendSystemPrompt" && key !== "tools" && key !== "excludeTools"))
-		return shape;
+	if (Object.keys(record).some((key) => !isPersonaKey(key))) return shape;
 	const prompt = record.appendSystemPrompt;
 	if (prompt !== undefined) {
 		if (typeof prompt !== "string" || prompt.length === 0) return shape;
@@ -42,7 +49,11 @@ export function sessionPersonaError(value: unknown): string | undefined {
 		if (names.length > MAX_SESSION_PERSONA_TOOLS)
 			return `persona.${key} allows at most ${MAX_SESSION_PERSONA_TOOLS} tool names.`;
 	}
-	return undefined;
+	return sessionGrantsError(record.grants);
+}
+
+function isPersonaKey(key: string): boolean {
+	return key === "appendSystemPrompt" || key === "tools" || key === "excludeTools" || key === "grants";
 }
 
 // A padded name would match no tool, so a deny entry like " write" would deny nothing: refused, never trimmed.
@@ -116,13 +127,15 @@ export function frozenPersona(persona: SessionPersona): SessionPersona {
 		...(persona.appendSystemPrompt === undefined ? {} : { appendSystemPrompt: persona.appendSystemPrompt }),
 		...(persona.tools === undefined ? {} : { tools: Object.freeze([...persona.tools]) }),
 		...(persona.excludeTools === undefined ? {} : { excludeTools: Object.freeze([...persona.excludeTools]) }),
+		...(persona.grants === undefined ? {} : { grants: Object.freeze([...persona.grants]) }),
 	});
 }
 
 /** Whether two opens name the same persona; a session's persona never changes once it is open. */
-function samePersona(a: SessionPersona | undefined, b: SessionPersona | undefined): boolean {
+export function samePersona(a: SessionPersona | undefined, b: SessionPersona | undefined): boolean {
 	return (
 		a?.appendSystemPrompt === b?.appendSystemPrompt &&
+		sameNames(a?.grants, b?.grants) &&
 		sameNames(a?.tools, b?.tools) &&
 		sameNames(a?.excludeTools, b?.excludeTools)
 	);

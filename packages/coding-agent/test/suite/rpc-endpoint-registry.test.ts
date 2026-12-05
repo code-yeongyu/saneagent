@@ -76,22 +76,38 @@ describe("endpoint.json registry schema", () => {
 	});
 });
 
+/**
+ * Each case pairs the silent terminal with a silent HOST endpoint as a witness: the host row's probe runs on the
+ * caller's budget, so the terminal probe hanging up while the witness probe is still open proves the terminal row
+ * was cut at its own budget - an ordering of two events, never an elapsed-time bound a loaded runner can miss
+ * (senpi#7923). The witness then hangs up on every connection so the listing returns.
+ */
 describe.skipIf(process.platform === "win32")("status --all with a registered-but-silent tui endpoint", () => {
-	it("returns every row in under 2 s, the tui row reported live_unresponsive", async () => {
+	it("cuts the tui row at its own budget while a host row still holds the default one, the tui row reported live_unresponsive", async () => {
 		const qa = endpointScratch("stall");
 		const tui = join(qa.root, "rpc", "tui", "t-stall.sock");
+		const witness = join(qa.root, "rpc", "witness.sock");
 		await legacyRecord(qa.agentDir, qa.legacy);
 		await createDaemonDirectories(createHostDaemonPaths({ socket: qa.shard, agentDir: qa.agentDir }));
-		await silentSocket(tui);
+		const terminal = await silentSocket(tui);
 		await registered(qa.agentDir, tui, "tui", await liveRecord());
+		const host = await silentSocket(witness);
+		await registered(qa.agentDir, witness, "rpc_host", await liveRecord());
 
-		const started = Date.now();
-		const { exitCode, endpoints } = await statusAll(qa);
-		const elapsed = Date.now() - started;
+		const listing = statusAll(qa);
+		const [terminalProbe, hostProbe] = await Promise.all([terminal.accepted, host.accepted]);
+		await terminalProbe.hungUp;
+		expect(hostProbe.open()).toBe(true);
+		host.hangUp();
+		const { exitCode, endpoints } = await listing;
 
-		expect(elapsed).toBeLessThan(2_000);
 		expect(exitCode).toBe(3);
-		expect(endpoints).toHaveLength(3);
+		expect(endpoints).toHaveLength(4);
+		expect(endpointRow(endpoints, witness)).toMatchObject({
+			endpoint_kind: "rpc_host",
+			alive: false,
+			reason: "live_unresponsive",
+		});
 		expect(endpointRow(endpoints, tui)).toMatchObject({
 			endpoint_kind: "tui",
 			reachable: false,
@@ -113,14 +129,21 @@ describe.skipIf(process.platform === "win32")("status --all with a registered-bu
 	it("caps a tui row at its own budget even when the caller grants every row a longer one", async () => {
 		const qa = endpointScratch("cap");
 		const tui = join(qa.root, "rpc", "tui", "t-cap.sock");
-		await silentSocket(tui);
+		const witness = join(qa.root, "rpc", "witness.sock");
+		const terminal = await silentSocket(tui);
 		await registered(qa.agentDir, tui, "tui", await liveRecord());
+		const host = await silentSocket(witness);
+		await registered(qa.agentDir, witness, "rpc_host", await liveRecord());
 
-		const started = Date.now();
-		const rows = await readAllHostStatus({ agentDir: qa.agentDir, includeWorkers: true, timeoutMs: 60_000 });
+		const reading = readAllHostStatus({ agentDir: qa.agentDir, includeWorkers: true, timeoutMs: 60_000 });
+		const [terminalProbe, hostProbe] = await Promise.all([terminal.accepted, host.accepted]);
+		await terminalProbe.hungUp;
+		expect(hostProbe.open()).toBe(true);
+		host.hangUp();
+		const rows = await reading;
 
-		expect(Date.now() - started).toBeLessThan(2_000);
-		expect(rows).toEqual([expect.objectContaining({ socket: tui, reason: "live_unresponsive", session_rows: [] })]);
+		expect(endpointRow(rows, tui)).toMatchObject({ reason: "live_unresponsive", session_rows: [] });
+		expect(endpointRow(rows, witness)).toMatchObject({ endpoint_kind: "rpc_host", reason: "live_unresponsive" });
 	});
 });
 

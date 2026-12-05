@@ -198,13 +198,17 @@ async function waitForSuccessorReopen(qa: EndpointScratch, sessionPath: string):
 				type: "list_sessions",
 				include_workers: true,
 			})) as WireRecord;
-			const rows = (listed.data as { sessions?: Array<{ sessionPath?: string; status?: string }> })?.sessions ?? [];
+			const rows =
+				(listed.data as { sessions?: Array<{ sessionPath?: string; status?: string; dormant?: boolean }> })
+					?.sessions ?? [];
 			if (
 				rows.some(
 					(row) =>
 						row.sessionPath !== undefined &&
 						canonicalPath(row.sessionPath) === canonical &&
-						row.status === "open",
+						row.status === "open" &&
+						// A dormant row is listed `open` before the successor loads it (senpi#8013): only a loaded row is reopened.
+						row.dormant !== true,
 				)
 			)
 				return;

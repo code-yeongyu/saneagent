@@ -11,6 +11,8 @@ export interface PendingDetachedNotification {
 	readonly ready?: Promise<void>;
 	/** Called once the notification was handed to the notifier, or its delivery failed. */
 	readonly onDelivered?: () => void;
+	/** Deliver the notice at the next turn without starting one. */
+	readonly nextTurn?: () => boolean;
 }
 
 type QueuedNotification = Omit<PendingDetachedNotification, "ready">;
@@ -76,7 +78,10 @@ export class DetachedNotificationQueue {
 
 	async #deliver(pending: readonly QueuedNotification[]): Promise<void> {
 		const notifications = await Promise.all(
-			pending.map(async (item) => buildDetachedCellNotification(await item.snapshot())),
+			pending.map(async (item) => {
+				const notification = buildDetachedCellNotification(await item.snapshot());
+				return item.nextTurn?.() === true ? { ...notification, nextTurn: true as const } : notification;
+			}),
 		);
 		this.#notifier?.notify(notifications);
 	}

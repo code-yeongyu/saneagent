@@ -6,7 +6,7 @@ Model fallback chains and hint-aware 429 retry policy for `agent-session.ts`. Pu
 
 | File | Role |
 |---|---|
-| `controller.ts` | `RetryFallbackController`: turn-scoped tried-selector set, `ActiveFallbackState`, `tryFallback` / `maybeRestorePrimary(revertPolicy)` / `notifyCompactionApplied` / `clearForManualModelChange`, content-keyed memo of canonicalized chains |
+| `controller.ts` | `RetryFallbackController`: turn-scoped tried-selector set, `ActiveFallbackState`, `tryFallback` / `maybeRestorePrimary(boundary)` (policy from settings) / `clearForManualModelChange`, content-keyed memo of canonicalized chains |
 | `candidates.ts` | `firstUsableCandidate`: the chain scan after the current entry (unknown/self/tried/suppressed/unauthenticated/circuit-open skips; an all-open chain returns its first open entry as the probe) |
 | `circuit-probes.ts` | `CircuitProbes`: a session's single probe token (admit / accept / noteFailure / release) and `isHealthExhaustionFailure` (billing + quota exhaustion) |
 | `controller-types.ts` | Controller type declarations (`ActiveFallbackState`, deps, reasons) |
@@ -17,10 +17,10 @@ Model fallback chains and hint-aware 429 retry policy for `agent-session.ts`. Pu
 | `probe-scheduler.ts` | ONE armed probe plan per session, max two probes (half-hint, then deadline), injected `setTimeout`/`clearTimeout` |
 | `limit-reset.ts` | `limitResetAt`: the wall-clock reset a failed request names (structured diagnostic, usage-limit reset, Retry-After); the session reports the soonest one on `agent_settled.fallbackExhausted` (senpi#3709) |
 | `cooldown.ts` | `SelectorCooldowns`: runtime-only selector suppression, injected `now`/`random`, honors `retryAfterMs` |
-| `billing.ts` | Billing-class failure detection — billing fallbacks are PINNED (never revert on cooldown expiry) when the billing hit the chain's original model or its account |
-| `pin.ts` | `pinAfterSwitch`: pin provenance after one switch (refusal pins; billing pins only when it hit the original or its account) |
+| `billing.ts` | Billing-class failure detection — under a staying revert policy, billing fallbacks are PINNED (never revert on cooldown expiry) when the billing hit the chain's original model or its account |
+| `pin.ts` | `pinAfterSwitch`: pin provenance after one switch (nothing pins under `turn`; otherwise billing pins only when it hit the original or its account) |
 | `unusable.ts` | `UnusableEntries`: providers (account limit/billing) and entries (model-scoped exhaustion) this session saw refuse to serve, on the session cooldowns; the chain tries spent providers last and never rests on an unusable fallback |
-| `settings.ts` | `RetrySettings` shape (chains, `fallbackRevertPolicy`, provider retry timeouts) resolved via `settings-manager.ts` |
+| `settings.ts` | `RetrySettings` shape (chains, `fallbackRevertPolicy` `turn` \| `cooldown-expiry` \| `never`, provider retry timeouts) resolved via `settings-manager.ts` |
 | `validate.ts` | Chain validation with per-selector warnings (unknown models, unsupported thinking levels) |
 | `log.ts` | `fallback.log` writer: 5 MiB cap, key allow/blocklists, secret scrubbing |
 
@@ -39,7 +39,8 @@ Model fallback chains and hint-aware 429 retry policy for `agent-session.ts`. Pu
 
 - Everything time- or randomness-dependent is injected (`now`, `random`, `setTimeout`/`clearTimeout`) — tests drive it deterministically with fake timers; never read `Date.now()` directly here.
 - Cooldowns and circuits are runtime-only and deliberately never persisted to settings or session files. Cooldowns are per session; circuits are shared by every session in the process on one agent dir (`/new`, `/resume`, `/fork` and in-process subagents included), open only on `transient`/`billing` fall-out, and never make a chain refuse a turn.
-- Billing-class errors on the chain's original model (or its account) pin the fallback candidate as the session model and NEVER release; billing on a fallback target from another account never pins, and a session parked on an unusable fallback returns to the original at the next turn boundary regardless of cooldown or revert policy (senpi#2376); refusal pins release when a senpi-owned compaction successfully applies (context changed => one fresh primary attempt); `transient`/`hard-error` fallbacks revert per `fallbackRevertPolicy` (`cooldown-expiry` | `never`).
+- `FallbackReason` is outage-only (`transient` | `hard-error` | `billing`): a provider policy refusal never reaches the controller; the session ends the turn and leaves the refused exchange out of later requests (senpi#7989).
+- Under the default `fallbackRevertPolicy: "turn"` every fallback ends with its turn: the next turn boundary reverts whatever the cooldown, nothing pins, and the turn-start circuit skip does not move the session (`retry_fallback_applied.scope: "turn"`). The staying policies (`cooldown-expiry` | `never`, `scope: "session"`) keep the older rules: billing-class errors on the chain's original model (or its account) pin the fallback candidate until a sign-in or the stated reset; billing on a fallback target from another account never pins, and a session parked on an unusable fallback returns to the original at the next turn boundary regardless of cooldown or revert policy (senpi#2376); `transient`/`hard-error` fallbacks revert per the policy.
 - `canonicalizeFallbackChains` is memoized on chains content — provider-error handling calls it several times per error.
 - `fallback.log` scrubs by construction: blocked keys (`headers`, `env`, `authorization`, …), allowlisted data keys only, bearer/api-key text patterns truncated.
 - Consumers: `agent-session.ts` (controller wiring), `settings-manager.ts` (resolution), `builtin/model-fallback/` (validate + canonicalize for `/model-fallback`), `builtin/cursor-cli-oauth/settings.ts` (`isFallbackEligible` probe).
