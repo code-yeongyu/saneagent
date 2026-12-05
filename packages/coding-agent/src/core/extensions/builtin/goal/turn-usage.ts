@@ -3,7 +3,7 @@ import { isRecord } from "./types.ts";
 
 const USAGE_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
 
-export function emptyUsage(): TokenUsageSnapshot {
+function emptyUsage(): TokenUsageSnapshot {
 	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 }
 

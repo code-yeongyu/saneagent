@@ -53,6 +53,8 @@ export type RpcExtensionUIRequest =
 			grantSelect?: boolean;
 			title: string;
 			options: string[];
+			/** Login choices: stable provider ids in the same order as the display labels. */
+			optionIds?: string[];
 			timeout?: number;
 			/** The tool call this dialog approves, when it is a permission request. */
 			toolCallId?: string;
@@ -141,6 +143,8 @@ export type RpcExtensionUIResponseFrame = {
 	id: string;
 	uiRequestId?: string;
 	answerId?: string;
+	/** The run's answer key, for an answer sent on a connection that is not the run's answerer (senpi#7572). */
+	answerKey?: string;
 };
 
 export type RpcSecretInputSettledEvent = {
@@ -162,6 +166,8 @@ export type RpcExtensionUIProgress = {
 	answers?: RpcQuestionAnswers;
 	comment?: string;
 	sessionId?: string;
+	/** As on `extension_ui_response` (senpi#7572). */
+	answerKey?: string;
 };
 
 /** Outbound deadline refresh for an open `question` request. */
