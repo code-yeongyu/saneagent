@@ -1,6 +1,7 @@
 import { judgeCommand } from "../../../kill-guard/command.ts";
 import { hostKillGuardContext, killGuardProtectedPids, readKillGuardSetting } from "../../../kill-guard/host.ts";
 import { activateKillGuardRuntime, releaseKillGuardRuntime } from "../../../kill-guard/runtime.ts";
+import { refuse } from "../../../kill-guard/verdict.ts";
 import type { ExtensionAPI, ToolCallEventResult } from "../../types.ts";
 
 const SUBMIT_KEYS = new Set(["enter", "return"]);
@@ -10,6 +11,36 @@ const isControl = (char: string) => {
 	const code = char.codePointAt(0) ?? 0;
 	return code < 0x20 || (code >= 0x7f && code <= 0x9f);
 };
+const isNonAscii = (char: string) => (char.codePointAt(0) ?? 0) >= 0x80;
+
+/**
+ * The terminal's locale when it is not UTF-8: the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set (`""` for none,
+ * the C locale), or `undefined` for a UTF-8 locale. The PTY shell inherits senpi's environment.
+ */
+function nonUtf8Locale(env: NodeJS.ProcessEnv): string | undefined {
+	const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || "";
+	return /utf-?8/i.test(locale) ? undefined : locale;
+}
+
+/**
+ * Refuses a `bash_input` call whose text holds a character >= U+0080 under a locale that is not UTF-8 (senpi#5373).
+ * Every byte of such a character is >= 0x80, and a line editor there may read each one as a meta key (readline's
+ * `convert-meta`: `KILL -9 -1` followed by M-b M-b M-l runs `kill -9 -1`) or insert it literally, depending on its
+ * version and configuration. The line the shell runs cannot be known before it is written, and an agent never means
+ * those bytes as keys (`keys` names meta keys), so the guard fails closed instead of judging the text as typed.
+ */
+function metaByteRefusal(input: Record<string, unknown>): ToolCallEventResult | undefined {
+	const text = typeof input.input === "string" ? input.input : "";
+	if (![...text].some(isNonAscii)) return undefined;
+	const locale = nonUtf8Locale(process.env);
+	if (locale === undefined) return undefined;
+	const verdict = refuse(
+		"R5",
+		`bash_input text holds a non-ASCII character and the terminal's locale (${locale || "unset"}) is not UTF-8, so the line editor may read its bytes as meta keys and the line it runs is not known`,
+		"Type the text as ASCII (bash's $'\\xNN' writes any byte), run the command with the bash tool, or start senpi under a UTF-8 locale.",
+	);
+	return { block: true, reason: verdict.message };
+}
 
 /** The command text of a `bash` or `monitor` call, or `undefined` for any other tool. */
 function commandOf(toolName: string, input: Record<string, unknown>): string | undefined {
@@ -92,6 +123,8 @@ export default function killGuardExtension(pi: ExtensionAPI): void {
 		if (!enabled) return undefined;
 		if (event.toolName === "bash_input") {
 			// Each submitted line runs, each line break a command separator; a refused call writes nothing.
+			const metaBytes = metaByteRefusal(event.input);
+			if (metaBytes !== undefined) return metaBytes;
 			const lines = plainSubmittedLines(event.input);
 			return lines === undefined || lines.length === 0 ? undefined : refusal(lines.join("\n"));
 		}

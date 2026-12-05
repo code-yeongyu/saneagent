@@ -3,7 +3,7 @@
 // only records what it was asked to send.
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { builtinExtensions } from "../../src/core/extensions/builtin/index.ts";
 import { ExecuteToolError } from "../../src/core/extensions/types.ts";
 import { createHarness, createTestUiContext, type Harness } from "./harness.ts";
@@ -12,7 +12,14 @@ const killGuard = builtinExtensions.find((extension) => extension.id === "kill-g
 const harnesses: Harness[] = [];
 afterEach(() => {
 	while (harnesses.length > 0) harnesses.pop()?.cleanup();
+	vi.unstubAllEnvs();
 });
+
+function useLocale(locale: { LC_ALL?: string; LC_CTYPE?: string; LANG?: string }): void {
+	vi.stubEnv("LC_ALL", locale.LC_ALL ?? "");
+	vi.stubEnv("LC_CTYPE", locale.LC_CTYPE ?? "");
+	vi.stubEnv("LANG", locale.LANG ?? "");
+}
 
 async function send(params: Record<string, unknown>): Promise<{ blocked: boolean; text: string; sent: number }> {
 	if (killGuard === undefined) throw new Error("missing builtin extension: kill-guard");
@@ -71,5 +78,47 @@ describe("kill guard on bash_input", () => {
 		const outcome = await send(params);
 
 		expect(outcome).toEqual({ blocked: false, text: "", sent: 1 });
+	});
+});
+
+// senpi#5373: under a locale that is not UTF-8, readline with convert-meta reads each byte >= 0x80 as a meta key, so
+// "KILL -9 -1" followed by U+20A2 twice (bytes e2 82 a2: M-b) and U+0322 (bytes cc a2: M-L, downcase-word) runs
+// `kill -9 -1` while its text names no kill command. The guard cannot know whether the line editor converts, so it
+// refuses non-ASCII text there (security contract: fail closed); UTF-8 locales keep judging the text as typed.
+describe("kill guard on bash_input under the terminal's locale", () => {
+	const metaEdited = "KILL -9 -1\u20a2\u20a2\u0322";
+
+	it.each([
+		["meta-edited text under LC_ALL=C", { LC_ALL: "C" }, { input: metaEdited }],
+		["unsubmitted non-ASCII text under LANG=POSIX", { LANG: "POSIX" }, { input: "\u00e9", submit: false }],
+		["non-ASCII text sent with other keys", { LC_ALL: "C" }, { input: "\u00e2b", keys: ["escape"] }],
+		[
+			"meta-edited text when LC_CTYPE=C overrides a UTF-8 LANG",
+			{ LC_CTYPE: "C", LANG: "C.UTF-8" },
+			{ input: metaEdited },
+		],
+		["meta-edited text with no locale set", {}, { input: metaEdited }],
+	])("refuses %s before it is written", async (_shape, locale, params) => {
+		useLocale(locale);
+
+		const outcome = await send(params);
+
+		expect(outcome.blocked).toBe(true);
+		expect(outcome.text).toContain("[senpi:kill-guard]");
+		expect(outcome.text).toContain("not UTF-8");
+		expect(outcome.sent).toBe(0);
+	});
+
+	it("judges non-ASCII text as typed under a UTF-8 locale", async () => {
+		useLocale({ LANG: "en_US.UTF-8" });
+
+		expect(await send({ input: metaEdited })).toEqual({ blocked: false, text: "", sent: 1 });
+		expect((await send({ input: "kill -9 -1 # caf\u00e9" })).blocked).toBe(true);
+	});
+
+	it("does not refuse ASCII text under LC_ALL=C", async () => {
+		useLocale({ LC_ALL: "C" });
+
+		expect(await send({ input: "echo ok" })).toEqual({ blocked: false, text: "", sent: 1 });
 	});
 });
