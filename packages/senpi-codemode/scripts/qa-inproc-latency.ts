@@ -37,7 +37,7 @@ export async function probeInProcess(row: ProbeRow, tool: ProbeTools, schema: (n
 			bridge: () => schema("read"),
 			todo: () => checked("todo", { op: "view" }),
 			read: () => checked("read", { path: file }, "needle"),
-			"read-missing": () => checked("read", { path: join(dir, "absent.txt") }, undefined, true),
+			"read-missing": () => checked("read", { path: join(dir, "absent.txt") }, "absent.txt", true),
 			grep: () => checked("grep", { path: dir, pattern: "needle" }, "three.txt"),
 			glob: () => checked("glob", { path: dir, pattern: "*.txt" }, "three.txt"),
 			bash: () => checked("bash", { command: "true" }),

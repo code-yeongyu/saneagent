@@ -29,6 +29,9 @@ the target checkout's `AgentSession` and its `ctx.executeTool` pipeline.
 Setup is outside the window. A sample requires both a pre-tool and a post-tool
 handler to witness the nested read. One read per repetition keeps the benchmark
 from tripping the repeated-call guard; no hook is disabled.
+`--scenario hooked-roundtrip` measures just this scenario across the selected
+runtimes with the usual paired blocks, calibration and thresholds. The report
+names its scope; it is not a verdict on the full suite.
 
 For installed-session latency, load `scripts/qa-inproc-latency.ts` inside a
 JavaScript eval cell and call `probeInProcess(row, tool, tool_schema, version)`,

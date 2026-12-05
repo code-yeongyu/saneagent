@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { sampleLatency } from "../../scripts/qa-inproc-latency.ts";
+import { probeInProcess, sampleLatency } from "../../scripts/qa-inproc-latency.ts";
+
+it("does not count a missing tool as the expected missing-file result", async () => {
+	const tool = { read: async () => ({ text: "Tool read not found", hasError: true }) };
+	await expect(probeInProcess("read-missing", tool, async () => ({}), "fixture")).rejects.toThrow(
+		"Unexpected read-missing",
+	);
+});
 
 it("drops twenty warm-ups and reports nearest-rank percentiles for two hundred real calls", async () => {
 	let clock = 0;
