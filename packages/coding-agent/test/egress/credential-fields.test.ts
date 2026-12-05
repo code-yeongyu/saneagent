@@ -14,6 +14,7 @@ describe("stored credential fields", () => {
 		["oauth", "refresh", "device-only"],
 		["oauth", "idToken", "device-only"],
 		["oauth", "scopes", "device-only"],
+		["oauth", "refreshContinuity", "device-only"],
 		["oauth", "planUsageEnabled", "public"],
 		["oauth", "route", "public"],
 	] as const)("%s.%s is %s", (type, key, expected) => {

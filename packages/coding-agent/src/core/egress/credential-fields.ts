@@ -26,6 +26,8 @@ const OAUTH_CREDENTIAL_FIELDS = {
 	planUsageEnabled: "public",
 	// The ChatGPT sign-in route: a two-value protocol selector ("siwc" | "codex") the request needs, no secret material.
 	route: "public",
+	// A hash over the refresh input and output tokens, read only by the on-device refresh, like `refresh` itself.
+	refreshContinuity: "device-only",
 	loginId: "device-only",
 } as const satisfies Classified<OAuthCredential>;
 
@@ -39,6 +41,7 @@ export const CREDENTIAL_SLOT_FIELDS = {
 	expires: "public",
 	// The slot's ChatGPT sign-in route: a two-value protocol selector ("siwc" | "codex"), no secret material.
 	route: "public",
+	refreshContinuity: "device-only",
 	env: "forces-device",
 } as const satisfies Classified<CredentialSlot>;
 
