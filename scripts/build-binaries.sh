@@ -191,12 +191,16 @@ for platform in "${PLATFORMS[@]}"; do
     # Stage the persistent-terminal PTY addon next to the compiled binary at the sidecar path its
     # loader probes: native/prebuilds/<host>/senpi_pty.<host>.node (bun --compile does not embed
     # .node files). It comes from the CI-built native-prebuild artifact of this commit, the bytes
-    # npm publishes, never from the checked-in packages/pty prebuild (senpi#7902).
+    # npm publishes, never from the checked-in packages/pty prebuild (senpi#7902). The native grep engine
+    # lands beside it, at the native/prebuilds/<host>/senpi_grep.<host>.node its loader probes next to the
+    # executable; a required target without it fails the build (senpi#3527).
     pty_host="${platform/windows-/win32-}"
     if [[ -n "$NATIVE_PREBUILDS" ]]; then
-        node "../../scripts/copy-native-pty-prebuilds.mjs" --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "$pty_host"
+        for addon in pty grep; do
+            node "../../scripts/copy-native-pty-prebuilds.mjs" --addon "$addon" --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "$pty_host"
+        done
     else
-        echo "  (no --native-prebuilds: pi-$platform ships no PTY addon and uses the pipe fallback)"
+        echo "  (no --native-prebuilds: pi-$platform ships no PTY or grep addon and uses the pipe and rg fallbacks)"
     fi
 
     # Copy the selected architecture's native platform helpers next to the executable.
@@ -253,9 +257,11 @@ for platform in "${PLATFORMS[@]}"; do
     else
         tar -xzf pi-$platform.tar.gz && mv pi "$platform"
     fi
-    # The archive must carry the artifact's exact PTY bytes (senpi#7902).
+    # The archive must carry the artifact's exact PTY and grep bytes (senpi#7902, senpi#3527).
     if [[ -n "$NATIVE_PREBUILDS" ]]; then
-        node "$REPO_ROOT/scripts/copy-native-pty-prebuilds.mjs" --verify --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "${platform/windows-/win32-}"
+        for addon in pty grep; do
+            node "$REPO_ROOT/scripts/copy-native-pty-prebuilds.mjs" --verify --addon "$addon" --artifacts "$NATIVE_PREBUILDS" --dest "$OUTPUT_DIR/$platform" --targets "${platform/windows-/win32-}"
+        done
     fi
 done
 

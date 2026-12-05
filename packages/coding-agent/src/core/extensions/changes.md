@@ -1,3 +1,21 @@
+## 2026-12-04 - `ExternalDeliverAs` takes `notice` (senpi#7964)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalDeliverAs` adds `"notice"`, and `isSessionControlDeliveryDetails` accepts it.
+
+### Why
+
+- `pi.session.admitExternalMessage` can deliver a message that never starts or adds a turn.
+
+### Why an extension could not handle it
+
+- The type and predicate are the public admission contract.
+
+### Expected merge conflict zones
+
+- LOW: `ExternalDeliverAs` and `isSessionControlDeliveryDetails`.
+
 ## 2026-12-01 - Revert policy `"turn"` on the extension settings surface (senpi#7989)
 
 ### What changed

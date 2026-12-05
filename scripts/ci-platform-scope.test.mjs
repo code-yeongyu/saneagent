@@ -192,8 +192,8 @@ describe("ci.yml wiring", () => {
 		assert.match(verify.run, /--heavy "\$\{\{ needs\.platform-scope\.outputs\.heavy \}\}"/);
 	});
 
-	it("runs the heavy Linux jobs on every event but a pull request (senpi#7904)", () => {
-		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' }}");
+	it("runs the heavy Linux jobs on every event but a pull request, and on catalog refresh pull requests (senpi#7904, senpi#8035)", () => {
+		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}");
 		for (const name of ["build-coding-agent", "codemode-tests", "fused-equivalence"]) {
 			assert.equal(jobs[name].if, "needs.platform-scope.outputs.heavy == 'true'", name);
 		}

@@ -24,7 +24,9 @@ concurrency:
   # One group per branch (senpi#7910): a main or hotfix push run is never cancelled once it starts, but a newer push
   # replaces a run still waiting in the queue, so the hosted pool runs the latest commit instead of every commit. A red
   # result then covers the commits since the last green run; the release gate moves to the newer commit on its own.
-  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'main-checkpoint' || github.ref }}
+  # The checkpoint group holds the schedule and a dispatch on main; a dispatch on any other ref gets its own group, so
+  # a branch diagnostic and the main checkpoint never replace each other's queued run (senpi#8047).
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && 'main-checkpoint' || (github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.ref)) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -45,8 +47,9 @@ jobs:
     outputs:
       full: ${{ steps.classify.outputs.full }}
       # A pull request runs the light checks only: the whole suite is the lane's own run before merge and the main push
-      # run after it (senpi#7904). The heavy Linux jobs below run on every other event.
-      heavy: ${{ github.event_name != 'pull_request' }}
+      # run after it (senpi#7904). The heavy Linux jobs below run on every other event, and on the catalog refresh pull
+      # requests (automation/* branches): those auto-merge with no lane run, so their PR CI must run the catalog tests.
+      heavy: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1880,6 +1883,13 @@ jobs:
           test/suite/regressions/3054-supervisor-child-exit.test.ts
           test/suite/regressions/3054-process-exit-compiler.test.ts
           test/suite/regressions/3054-legacy-drain-deadline.test.ts
+
+      # A host launched with a launchd-style PATH reaches /usr/sbin and /sbin; its darwin case runs only here (senpi#8027).
+      - name: Host system PATH regression
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.rpc_test_temp_snapshot.outcome == 'success' }}
+        timeout-minutes: 10
+        working-directory: packages/coding-agent
+        run: node ../../scripts/run-tests.mjs vitest run test/suite/regressions/8027-host-system-path.test.ts
 
       - name: Check OS temp after tests
         if: always() && steps.rpc_test_temp_snapshot.outcome == 'success'

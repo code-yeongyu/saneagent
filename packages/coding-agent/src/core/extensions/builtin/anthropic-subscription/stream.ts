@@ -11,7 +11,7 @@ import { LONG_CONTEXT_FALLBACK_DIAGNOSTIC, LONG_CONTEXT_FALLBACK_NOTICE } from "
 import { getSessionClaudeAccountPin } from "./account-command.ts";
 import { accountLabel } from "./account-context.ts";
 import { queryWithAuthLane } from "./auth-lane.ts";
-import { markColdSeedOverflow } from "./cold-seed-budget.ts";
+import { coldSeedCalibration, fixedOverheadOverflow, markColdSeedOverflow } from "./cold-seed-budget.ts";
 import { CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW } from "./context-window.ts";
 import { buildCustomToolServers } from "./custom-tools.ts";
 import { resolveQuerySettingsEnv } from "./claude-settings-env.ts";
@@ -192,6 +192,8 @@ export function streamAnthropicSubscription(
 					recordContinuity,
 				);
 			}
+			const fixedOverflow = fixedOverheadOverflow(model, context, coldSeedCalibration(options?.sessionId));
+			if (fixedOverflow) throw fixedOverflow;
 			const messages = useResidentSession
 				? residentSessionMessages({
 						model,

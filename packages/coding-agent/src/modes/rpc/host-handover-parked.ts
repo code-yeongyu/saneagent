@@ -236,6 +236,20 @@ export function parkWithoutWork(daemonDir: string, read: HandoverParkedEntry): P
 	}).then(() => rewritten);
 }
 
+/**
+ * Clears the park `read` only while the entry on disk is still exactly `read`: an open that re-recorded the session in
+ * between (an explicit reopen of a retired session) keeps its new record (senpi#8094 review).
+ */
+export function clearParkedSessionIfUnchanged(daemonDir: string, read: HandoverParkedEntry): Promise<void> {
+	return enqueueMutation(async () => {
+		const file = entryFile(daemonDir, read.sessionPath);
+		const recorded: unknown = await readFile(file, "utf8")
+			.then((text): unknown => JSON.parse(text))
+			.catch(() => undefined);
+		if (JSON.stringify(recorded) === JSON.stringify(read)) await rm(file, { force: true });
+	});
+}
+
 export function dropHandoverParkedSessionIfFileGone(daemonDir: string, sessionPath: string): Promise<void> {
 	if (automountTriggerPathSync(sessionPath) === undefined && existsSync(sessionPath)) return Promise.resolve();
 	return clearHandoverParkedSession(daemonDir, sessionPath);

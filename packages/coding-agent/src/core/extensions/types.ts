@@ -938,6 +938,9 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * errors come back as `isError: true`.
 	 */
 	executeTool(name: string, args: unknown, options?: ExecuteToolOptions): Promise<AgentToolCallOutcome>;
+	/** The session API's execution semantics (including lazy activation and thrown errors), recorded on this
+	 * invocation when the host owns its transcript. Absent on hosts without session-side attribution. */
+	readonly executeSessionTool?: ExecuteToolHandler;
 	/**
 	 * Run the session's `tool_result` handlers for work this call already did outside the tool pipeline, for example
 	 * a file a codemode cell wrote on its own. No tool runs and no `tool_call` handler is asked: nothing is left to
@@ -1948,6 +1951,11 @@ export interface HandlerRegistrationOptions {
 	 * where one process is both sides, registers every handler whatever this says.
 	 */
 	runs?: ExtensionSide;
+}
+
+/** Omit `tools` to observe every call. Targets are exact tool names, not patterns. */
+export interface ToolHookOptions extends HandlerRegistrationOptions {
+	tools?: readonly string[];
 }
 
 /**
@@ -3132,7 +3140,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_call",
 		handler: ExtensionHandler<ToolCallEvent, ToolCallEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "tool_call_ready",
@@ -3142,7 +3150,7 @@ export interface ExtensionAPI {
 	on(
 		event: "tool_result",
 		handler: ExtensionHandler<ToolResultEvent, ToolResultEventResult>,
-		options?: HandlerRegistrationOptions,
+		options?: ToolHookOptions,
 	): () => void;
 	on(
 		event: "user_bash",
@@ -4182,7 +4190,9 @@ export interface ExtensionContextActions {
 		args: unknown,
 		options: ExecuteToolOptions,
 	) => Promise<AgentToolCallOutcome>;
-	/** Backs `ExtensionToolContext.tools`. */
+	/** Binds attribution when the host creates this particular tool invocation. */
+	executeSessionTool?: (callerId: string) => ExecuteToolHandler;
+	/** Tools this session makes callable from the current tool. */
 	getCallableTools?: () => readonly AgentTool[];
 	/** Backs `ExtensionToolContext.issuedByModel`. Without it, no call counts as issued by the model. */
 	isModelIssuedToolCall?: (toolCallId: string) => boolean;
@@ -4269,6 +4279,8 @@ export interface Extension {
 	handlerSides?: WeakMap<HandlerFn, ExtensionSide>;
 	/** The declared providers of each provider hook registered with `{ providers }`; undeclared hooks have no entry. */
 	handlerProviders?: WeakMap<HandlerFn, readonly ProviderId[]>;
+	/** Only tool hooks with explicit name declarations have entries. */
+	handlerTools?: WeakMap<HandlerFn, ReadonlySet<string>>;
 	tools: Map<string, RegisteredTool>;
 	/** Optional for compatibility with extension records created before child modules. */
 	childModules?: Map<string, RegisteredChildModule>;

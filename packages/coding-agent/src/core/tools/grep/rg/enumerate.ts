@@ -3,7 +3,6 @@ import { basename, dirname, relative, resolve } from "node:path";
 import { GrepEngineError, type GrepEngineRequest, type GrepEngineResult } from "../engine.ts";
 import { argvBudget, argvCost, packArgv, roomAfter } from "./argv.ts";
 import { pathOrder, slashPath } from "./paths.ts";
-import { MAX_FILE_BYTES } from "./prefix-pass.ts";
 import type { RgRun } from "./process.ts";
 
 export interface Root {
@@ -92,10 +91,7 @@ export async function enumerateCandidates({
 		}
 	}
 	const binaryPaths = new Set<string>();
-	// rg ignores --max-filesize for explicit file roots (the facade's second phase).
-	// Oversized roots must be classified solely by the bounded prefix pass.
-	const scanned = roots.filter((root) => (candidates.get(root.path)?.size ?? 0) <= MAX_FILE_BYTES);
-	const files = scanned.filter((root) => root.file);
+	const files = roots.filter((root) => root.file);
 	// Explicit files share one scan per batch; a directory root keeps its own anchored walk.
 	const nulScan = [
 		"-a",
@@ -105,8 +101,7 @@ export async function enumerateCandidates({
 		"path",
 		"--encoding",
 		"none",
-		"--max-filesize",
-		String(MAX_FILE_BYTES),
+		"--no-mmap",
 		...walk,
 		"-e",
 		"\\x00",
@@ -118,7 +113,7 @@ export async function enumerateCandidates({
 			cwd: batch[0].cwd,
 			paths: batch.map((root) => root.path),
 		})),
-		...scanned.filter((root) => !root.file).map((root) => ({ cwd: root.cwd, paths: [root.path] })),
+		...roots.filter((root) => !root.file).map((root) => ({ cwd: root.cwd, paths: [root.path] })),
 	];
 	// Scan the entire normal-size file, including NULs after rg's first search buffer.
 	for (const scan of scans) {

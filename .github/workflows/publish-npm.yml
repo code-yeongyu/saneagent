@@ -282,6 +282,23 @@ jobs:
             cp "${prebuild}" "packages/coding-agent/native/socket-secret/prebuilds/${target}/"
           done
 
+      # senpi#3513: the grep tool's loader probes <senpi package>/native/prebuilds/<target>/senpi_grep.<target>.node;
+      # without it every installed runtime falls back to the rg engine. This copies every downloaded target; the
+      # publish step's pack check (--require-native-prebuilds) fails the release when a required one is missing.
+      # Kept inline, not in a script, so a publish-only retry of an older release commit still runs it.
+      - name: Stage grep prebuilds into the coding-agent package
+        if: inputs.publish-only == true
+        run: |
+          set -euo pipefail
+          artifacts="packages/pty/.native-prebuild-artifacts"
+          for prebuild in "${artifacts}"/native/prebuilds/*/senpi_grep.*.node; do
+            test -f "${prebuild}" || continue
+            target="$(basename "$(dirname "${prebuild}")")"
+            mkdir -p "packages/coding-agent/native/prebuilds/${target}"
+            cp "${prebuild}" "packages/coding-agent/native/prebuilds/${target}/senpi_grep.${target}.node"
+            echo "native grep ${target}: sha256 $(sha256sum "${prebuild}" | cut -d' ' -f1)"
+          done
+
       # coding-agent tool tests resolve rg/fd via system binaries first and only
       # download from GitHub releases as a fallback. Unauthenticated downloads
       # are rate-limited on shared runner egress IPs, which flakes the release

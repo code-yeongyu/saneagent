@@ -1515,6 +1515,7 @@ export async function main(args: string[], options?: MainOptions) {
 						modelsPath: join(agentDir, "models.json"),
 						signal: AbortSignal.timeout(15_000),
 					});
+		void hostModelRuntime?.startBackgroundCatalogRefresh();
 		// The multi-session host below never returns, so the initTheme() call further
 		// down main() is unreachable on this path. Extensions load per open_session and
 		// read the theme proxy: the worker runtime initializes the theme inside each

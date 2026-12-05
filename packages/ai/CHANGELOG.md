@@ -12,6 +12,39 @@
 
 ### Removed
 
+## [2026.12.5] - 2026-12-05
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The OpenGateway model catalog now matches the gateway: it adds `minimax/MiniMax-M4`.
+
+### Fixed
+
+- OAuth loopback callbacks check `state` before acting on an `error` redirect and reject the pending login with a typed `OAuthAuthorizationError` carrying `error` and `error_description` ([#8060](https://github.com/code-yeongyu/senpi/pull/8060))
+- A signed-out OAuth registration (every account `signedOut`) no longer passes `checkAuth`, so its provider's models leave `getAvailable` ([#6884](https://github.com/code-yeongyu/senpi/issues/6884))
+
+### Removed
+
+## [2026.12.3] - 2026-12-03
+
+### Breaking Changes
+
+### Added
+
+### Changed
+
+- The OpenGateway model catalog now matches the gateway: it removes `openai/gpt-5.6`, `openai/gpt-5.6-sol`, `openai/gpt-5.6-terra`, `openai/gpt-6-astra`, `openai/gpt-6-sol`, `openai/gpt-6.1-sol`, `openai/gpt-6.1-terra`.
+- The OpenGateway model catalog now matches the gateway: it adds `z-ai/glm-5.4`.
+- The OpenGateway model catalog now matches the gateway: it updates limits, prices, or capabilities for 1 models.
+
+### Fixed
+
+### Removed
+
 ## [2026.12.1-6] - 2026-12-02
 
 ### Breaking Changes

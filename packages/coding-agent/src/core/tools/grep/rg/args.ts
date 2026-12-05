@@ -1,9 +1,6 @@
-import { relative } from "node:path";
 import type { GrepEngineRequest } from "../engine.ts";
 import { argvCost } from "./argv.ts";
 import type { Candidate } from "./enumerate.ts";
-import { slashPath } from "./paths.ts";
-import { MAX_FILE_BYTES } from "./prefix-pass.ts";
 
 export function walkerFlags(request: GrepEngineRequest): string[] {
 	const args: string[] = [];
@@ -38,25 +35,17 @@ export function matcherFlags(request: GrepEngineRequest): string[] {
 	return args;
 }
 
-/** The per-file argument a segment launch spends on this candidate: the path itself, or an anchored include glob. */
-function candidateArgument(candidate: Candidate): string {
-	if (candidate.root.file) return candidate.root.path;
-	return `/${slashPath(relative(candidate.root.cwd, candidate.absolute)).replace(/[\\*?[\]{}!]/g, "\\$&")}`;
-}
-
 export function argumentCost(candidate: Candidate, platform: NodeJS.Platform = process.platform): number {
-	const argument = argvCost(candidateArgument(candidate), platform);
-	return candidate.root.file ? argument : argument + argvCost("-g", platform);
+	return argvCost(candidate.absolute, platform);
 }
 
+/**
+ * One launch over enumerated candidates named as explicit paths. rg searches a named file
+ * as-is (no walk, ignore, glob, type or size filter), so enumeration stays the only filter
+ * and no launch re-walks a root (senpi#8024).
+ */
 export function segmentFlags(segment: Candidate[], pattern: string, walk: string[], matcher: string[]): string[] {
-	const first = segment[0];
-	const limits = ["--sort", "path", "--max-filesize", String(MAX_FILE_BYTES), ...walk];
-	// rg searches named files unfiltered, so explicit file roots need no include whitelist.
-	if (first.root.file) return [...matcher, ...limits, "--", pattern, ...segment.map(candidateArgument)];
-	// Original positive globs would otherwise OR with the include list. Reset file
-	// admission, allow traversal, then whitelist precisely the enumerated segment.
-	const includes = ["-g", "!**/*", "-g", "**/"];
-	for (const candidate of segment) includes.push("-g", candidateArgument(candidate));
-	return [...matcher, ...limits, ...includes, "--", pattern, first.root.path];
+	// A memory map would make a large file's resident size grow to the whole file; the read buffer keeps it bounded.
+	const limits = ["--sort", "path", "--no-mmap", ...walk];
+	return [...matcher, ...limits, "--", pattern, ...segment.map((candidate) => candidate.absolute)];
 }

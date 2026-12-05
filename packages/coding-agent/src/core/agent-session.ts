@@ -91,6 +91,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { getCursorContextLimit } from "@earendil-works/pi-ai/utils/cursor-context-limit";
 import { isOAuthRefreshUnavailableError } from "@earendil-works/pi-ai/utils/oauth-refresh-error";
+import { isNonRecoverableFixedOverheadOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { retryTransientCall } from "@earendil-works/pi-ai/utils/retry";
 import { extract429RetryAfterMs, parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
 import { retryBackoffDelayMs } from "@earendil-works/pi-ai/utils/retry-profile/backoff";
@@ -311,7 +312,7 @@ import type {
 } from "./extensions/types.ts";
 import { normalizeToolExposure, RUNTIME_EXTENSION_PATH, SESSION_CONTROL_DELIVERY_TYPE } from "./extensions/types.ts";
 import { createUserActivitySource, emitUserActivity, type UserActivityKind } from "./extensions/user-activity.ts";
-import { deliveryIdOf, writtenDeliveryIds } from "./delivery-ids.ts";
+import { deliveryIdOf, isNoticeDelivery, writtenDeliveryIds } from "./delivery-ids.ts";
 import { ExternalAdmission, type InputHold } from "./external-admission.ts";
 import { holdsKeepingPeerDelivery } from "./peer-delivery-hold.ts";
 import { HELD_INPUT_ENTRY, type HeldInput, HeldInputs, type HoldInputResult, heldInputHistory } from "./held-inputs.ts";
@@ -390,6 +391,7 @@ import {
 	selectedModelOf,
 } from "./provider-failure.ts";
 import { refusedExchangeEdits } from "./policy-refusal-exchange.ts";
+import { type BlockedByHistory, BLOCKED_BY_HISTORY_HOLD_KEY, PolicyRefusalStreak } from "./policy-refusal-streak.ts";
 import { rejectedImageSources } from "./provider-rejected-images.ts";
 import { createProviderTimeoutRetryPlan, runBoundedRetryContinuation } from "./provider-timeout-retry.ts";
 import { QueuedInputAges } from "./queued-input-age.ts";
@@ -1637,6 +1639,8 @@ export class AgentSession {
 	/** The one continuation a host restart owes this session has been made (senpi#7020). */
 	private _restartContinued = false;
 	private readonly _engineTurnHold: EngineTurnHold;
+	/** Consecutive policy refusals on one model (senpi#8003); two for different inputs mean the history is refused. */
+	private readonly _policyRefusals = new PolicyRefusalStreak();
 	private _lifecycleBinding: LifecycleSessionBinding;
 	/** Itemized batches waiting for the entry their one message is written to (senpi#3811). */
 	private readonly _persistWatchers = new WeakMap<object, PersistWatcher>();
@@ -1739,7 +1743,7 @@ export class AgentSession {
 			if (!this.sessionManager.getSessionFile()) throw new Error("The session has no persistent file");
 			return this.workObligations.admitExternal(
 				`${ENGINE_DELIVERY_KEY_PREFIX}${message.customType}:${message.details.delivery_id}`,
-				{ message, ...(lane === "start" ? {} : { deliverAs: lane }) },
+				{ message, ...(lane === "start" || lane === "notice" ? {} : { deliverAs: lane }) },
 				{ queueOnly, turnMark: turnMark ?? (recordIsDelegated() ? "delegated" : "engine") },
 			);
 		},
@@ -1747,6 +1751,13 @@ export class AgentSession {
 		cappedBy: () => this._peerDeliveryCap(),
 		heldPeerDeliveries: () => this.heldPeerDeliveryIds,
 		enqueue: (message, lane) => (lane === "steer" ? this.agent.steer(message) : this.agent.followUp(message)),
+		note: (message, ticket) => {
+			void this.sendCustomMessage(message, { triggerTurn: false, ticket }).catch((error: unknown) => {
+				this._sessionLogger.warn("external_notice_write_failed", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		},
 		start: async (message, ticket) => {
 			const generation = this._userAbortGeneration;
 			for (let launch = 0; ; launch++) {
@@ -2814,11 +2825,15 @@ export class AgentSession {
 		args: unknown,
 		options: ExecuteToolOptions,
 	): Promise<AgentToolCallOutcome> {
-		this._nestedToolCalls ??= new NestedToolCallRunner({
+		return this._nestedRunner().execute(parentToolCallId, name, args, options);
+	}
+
+	private _nestedRunner(): NestedToolCallRunner {
+		return (this._nestedToolCalls ??= new NestedToolCallRunner({
 			getTools: () => this._getCallableTools(),
 			isSequential: () => this.agent.toolExecution === "sequential",
 			issuerOf: (rootToolCallId) => this._toolCallIssuers.get(rootToolCallId),
-			runToolCall: (toolCall, parentId, signal, onUpdate, issuedBy) => {
+			runToolCall: (toolCall, parentId, signal, onUpdate, issuedBy, onStage) => {
 				// Work that outlives its model-issued call has no recorded issuer and keeps today's transcript lookup.
 				const assistantMessage = issuedBy ?? this._findLastAssistantMessage();
 				if (!assistantMessage) {
@@ -2842,6 +2857,7 @@ export class AgentSession {
 						}),
 					afterToolCall: ({ toolCall: call, args: callArgs, result, isError }) =>
 						this._emitAfterToolCallHooks(call, callArgs, result, isError, parentId),
+					onStage,
 					signal,
 					onUpdate,
 				});
@@ -2857,8 +2873,7 @@ export class AgentSession {
 				await this._extensionRunner.emit(recorded);
 				this._emit(recorded);
 			},
-		});
-		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);
+		}));
 	}
 
 	/**
@@ -4168,8 +4183,9 @@ export class AgentSession {
 			contextUsage.tokens !== null &&
 			shouldCompact(contextUsage.tokens, contextUsage.contextWindow, settings);
 		const isOverflow =
-			(isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
-			this._isCursorPayloadOverflow(message);
+			!isNonRecoverableFixedOverheadOverflow(message) &&
+			((isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
+				this._isCursorPayloadOverflow(message));
 		if (isOverflow) {
 			if (settings.enabled || isTurnStuckOnContextOverflow(message, model.contextWindow)) return "overflow";
 			return undefined;
@@ -4587,6 +4603,7 @@ export class AgentSession {
 			this._lastAssistantMessage = undefined;
 			endedInProviderError = msg.stopReason === "error" && !this._isLocalFailure(msg);
 			if (msg.stopReason !== "error") this._queuedDrainBackoffAttempt = 0;
+			if (msg.stopReason !== "error" && msg.stopReason !== "aborted") this._clearBlockedByHistory();
 			if (msg.stopReason === "error") {
 				const resetAt = limitResetAt(msg, this._fallbackWallNow());
 				if (resetAt !== undefined) this._runLimitResets.push(resetAt);
@@ -4734,6 +4751,7 @@ export class AgentSession {
 				}
 			}
 			if (retryOutcome === "not-handled" && !userAbortSuppressedQueuedContinuation && isClassifierRefusal(msg)) {
+				this._notePolicyRefusal(msg, this.agent.state.messages);
 				await this._commitBoundaryDrafts(
 					refusedExchangeEdits(this.agent.state.messages, (message) => this._entryIdsByMessage.get(message)),
 				);
@@ -5146,7 +5164,8 @@ export class AgentSession {
 				await this._dispatchTurnEndBoundary(event.message, event.toolResults);
 			}
 			this._turnIndex++;
-			this._flushPendingCustomMessages();
+			// A notice written at this tool boundary joins the run: its next request is built from the refreshed state (senpi#7964).
+			if (this._flushPendingCustomMessages()) this._boundaryRefreshedTurns.add(event.message);
 		} else if (event.type === "message_start") {
 			const extensionEvent: MessageStartEvent = {
 				type: "message_start",
@@ -5788,6 +5807,25 @@ export class AgentSession {
 		params: unknown,
 		options?: ExecuteToolOptions<TDetails>,
 	): Promise<AgentToolResult<TDetails>> {
+		return this._executeSessionTool(toolName, params, options);
+	}
+
+	private _executeSessionTool<TDetails>(
+		toolName: string,
+		params: unknown,
+		options?: ExecuteToolOptions<TDetails>,
+		callerId?: string,
+	): Promise<AgentToolResult<TDetails>> {
+		const call: AgentToolCall = {
+			type: "toolCall", id: `codemode-${randomUUID()}`, name: toolName, arguments: params as JsonObject,
+		};
+		if (callerId !== undefined)
+			return this._nestedRunner().observeSessionCall(callerId, call, (stage) => this._runSessionTool(call, options, stage));
+		return this._runSessionTool(call, options);
+	}
+
+	private async _runSessionTool<TDetails>(toolCall: AgentToolCall, options?: ExecuteToolOptions<TDetails>, stage?: (phase: "execute" | "after") => void): Promise<AgentToolResult<TDetails>> {
+		const toolName = toolCall.name;
 		let activeTools = this.getActiveToolNames();
 		let tool = this.agent.state.tools.find((candidate) => candidate.name === toolName);
 		if (!tool && this._isEvalOnlyPolicyArmed() && this._evalOnlyToolNames?.has(toolName)) {
@@ -5815,14 +5853,6 @@ export class AgentSession {
 				activeTools,
 			);
 		}
-
-		const toolCall: AgentToolCall = {
-			type: "toolCall",
-			id: `codemode-${randomUUID()}`,
-			name: toolName,
-			// Tool calls carry JSON arguments (C-AI-4); extension params arrive as parsed JSON.
-			arguments: params as JsonObject,
-		};
 
 		let prepared: PreparedAgentToolCall;
 		try {
@@ -5852,11 +5882,11 @@ export class AgentSession {
 		const { result, hook } = await runExecuteToolOnHost(
 			{
 				agent: this.agent,
-				afterHooks: (call, result, isError) =>
-					this._emitAfterToolCallHooks(call.toolCall, call.args, result, isError),
+				afterHooks: (call, result, isError) => this._emitAfterToolCallHooks(call.toolCall, call.args, result, isError),
 			},
 			prepared,
 			{
+				...(stage === undefined ? {} : { stage }),
 				...(options?.signal === undefined ? {} : { signal: options.signal }),
 				...(options?.onUpdate === undefined
 					? {}
@@ -6447,6 +6477,8 @@ export class AgentSession {
 			submittedByCommand: options?.source === "extension",
 		});
 		this._promptsInFlight++;
+		// A cancelled prompt holds no external delivery back while its preflight is still unwinding (senpi#8061).
+		options?.signal?.addEventListener("abort", () => hold.end(), { once: true });
 		const observedPauseSeq = this._engineTurnHold.currentPauseSeq;
 		let heldByNewerStop = false;
 		try {
@@ -6639,10 +6671,14 @@ export class AgentSession {
 			this._promptStartClaim = claim;
 		};
 		if (!this.isStreaming && !startWasPending) claimStart();
+		// A cancelled preflight stops counting as session work at once, even while an await it cannot leave (a hung
+		// extension handler) still holds it: a draining host can then park the session (senpi#8061).
+		options?.signal?.addEventListener("abort", () => releaseStart(false), { once: true });
 		// Releasing a claim that never started its turn runs the input that joined it, and only that: input
 		// queued on an idle session by default (`whenIdle: "queue"`) still waits for the next turn.
 		const releaseStart = (started: boolean): void => {
-			if (!ownsPromptStart || claim === undefined) return;
+			// Once only: a cancelled prompt releases its claim at the abort, and again in its `finally` (senpi#8061).
+			if (!ownsPromptStart || claim === undefined || claim.started !== undefined) return;
 			claim.started = started;
 			this._promptStartPending = false;
 			this._notifyAdmissionIdle();
@@ -6839,6 +6875,8 @@ export class AgentSession {
 			if (expandPromptTemplates) {
 				const skillExpansion = this._expandSkillCommand(expandedText);
 				expandedText = typeof skillExpansion === "string" ? skillExpansion : await skillExpansion;
+				// The last await before the input may queue: a cancelled prompt must not take a queue slot (senpi#8061).
+				throwIfCancelled();
 				const templateExpansion = expandPromptTemplateWithMetadata(expandedText, [...this.promptTemplates]);
 				expandedText = templateExpansion.text;
 				if (
@@ -6900,6 +6938,13 @@ export class AgentSession {
 					await this._queueSteer(expandedText, currentImages, { ...options, inputId });
 				}
 				noteJoined();
+				// The run this input was meant for settled while it was being admitted and no continuation holds the queue:
+				// nothing else would ever drain it, so it starts its own turn (senpi#8002). A pending prompt start takes the
+				// queue itself when it runs, so the guard leaves it alone rather than racing it into a second run.
+				if (!this._sessionWorkBarrier.hasActiveWork && !this._promptStartPending && this._canRunKeptQueue()) {
+					this._sessionLogger.warn("queued_input_on_idle_session", { mode: options?.streamingBehavior });
+					this._runKeptQueue();
+				}
 				emitPendingCommandInvocation();
 				await this._queuedInputDispositions.queued(inputId);
 				promptDisposition?.("queued");
@@ -7074,6 +7119,8 @@ export class AgentSession {
 				return;
 			}
 			await emitInputDisposition("started");
+			// The last await before the turn starts: a cancelled prompt must never write the transcript (senpi#8061).
+			throwIfCancelled();
 			if (
 				claudeRecheckProvider !== undefined &&
 				!this._pendingModelSwitch &&
@@ -8156,7 +8203,7 @@ export class AgentSession {
 				options?.triggerTurn &&
 				(this._stopEngineTurn(message.customType, releasedWake !== undefined || releasedByPeer) || admittedCapped)
 			) {
-				if (!releasedWake) this._recordRefusedEngineTurnMessage(appMessage);
+				if (!releasedWake) this._recordWithoutTurn(appMessage);
 			} else if (options?.triggerTurn) {
 				finishSessionWork ??= this._sessionWorkBarrier.begin();
 				const environmentContext = this._pendingEnvironmentContextMessage();
@@ -8234,8 +8281,11 @@ export class AgentSession {
 						: {}),
 				});
 			} else if (this.isStreaming) {
-				if (options?.ticket) this.workObligations.passive(options.ticket);
+				// A notice keeps its custody until its entry is written at the next tool boundary (senpi#7964).
+				if (options?.ticket && !isNoticeDelivery(appMessage)) this.workObligations.passive(options.ticket);
 				this._pendingCustomMessages.push(appMessage);
+			} else if (isNoticeDelivery(appMessage)) {
+				this._writeNotice(appMessage);
 			} else {
 				if (options?.ticket) this.workObligations.passive(options.ticket);
 				this._appendCustomMessage(appMessage);
@@ -8782,7 +8832,9 @@ export class AgentSession {
 	automaticInputHoldLive(): boolean {
 		return this._engineTurnHold.holds.some(
 			(hold) =>
-				(hold.kind === "session_hold" && hold.key !== "interrupted-run") || hold.kind === "inherited_hold",
+				(hold.kind === "session_hold" && hold.key !== "interrupted-run") ||
+				hold.kind === "inherited_hold" ||
+				hold.kind === "blocked_by_history",
 		);
 	}
 
@@ -8933,6 +8985,38 @@ export class AgentSession {
 		return this._engineTurnHold.holds;
 	}
 
+	/** Set while the session's history, not its newest input, is what the model's provider refuses (senpi#8003). */
+	get blockedByHistory(): BlockedByHistory | undefined {
+		return this._policyRefusals.blocked;
+	}
+
+	/**
+	 * Records a turn a policy refusal ended. Once the history is the likely cause, automatic turns are held so the engine
+	 * does not send the same refused history again by itself; a person's input, Stop and a model switch stay open.
+	 */
+	private _notePolicyRefusal(message: AssistantMessage, messages: readonly AgentMessage[]): void {
+		const input = messages.findLast((entry) => entry.role === "user");
+		const text =
+			input === undefined || input.role !== "user"
+				? ""
+				: typeof input.content === "string"
+					? input.content
+					: input.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+		const scope = this._policyRefusals.refused({
+			model: `${message.provider}/${message.model}`,
+			input: text,
+			at: new Date().toISOString(),
+		});
+		if (scope === "context")
+			this._engineTurnHold.addHold("blocked_by_history", { key: BLOCKED_BY_HISTORY_HOLD_KEY, data: this._policyRefusals.blocked });
+	}
+
+	/** An answered turn or a model switch ends the streak and lifts its hold. */
+	private _clearBlockedByHistory(): void {
+		this._policyRefusals.reset();
+		this._engineTurnHold.release([BLOCKED_BY_HISTORY_HOLD_KEY], "input");
+	}
+
 	/** The interrupted-run hold; on a reopen after a restart it names why a cut continuation stays held (senpi#7079). */
 	private _addInterruptedRunHold(): void {
 		const data = restartHoldData(this._sessionStartEvent.continued === true, () => this.sessionManager.getBranchStructure());
@@ -8998,10 +9082,11 @@ export class AgentSession {
 	}
 
 	/**
-	 * A refused engine turn still records its message and settles a cross-session delivery it carries. A message
-	 * whose entry the file refuses leaves the context too: its sender redelivers it, and it must not appear twice.
+	 * Records a message no turn runs (a refused engine turn's, a notice's) and settles a cross-session delivery it
+	 * carries. A message whose entry the file refuses leaves the context too: its sender redelivers it, and it must not
+	 * appear twice.
 	 */
-	private _recordRefusedEngineTurnMessage(appMessage: CustomMessage): void {
+	private _recordWithoutTurn(appMessage: CustomMessage): void {
 		try {
 			this._appendCustomMessage(appMessage);
 			this.externalAdmission.observePersisted(appMessage);
@@ -9141,10 +9226,28 @@ export class AgentSession {
 		notify(() => this._emit({ type: "message_end", message: appMessage }));
 	}
 
-	private _flushPendingCustomMessages(): void {
+	/** Writes the custom messages a run held back; true when a notice (senpi#7964) was among them. */
+	private _flushPendingCustomMessages(): boolean {
 		const pending = this._pendingCustomMessages;
 		this._pendingCustomMessages = [];
-		for (const message of pending) this._appendCustomMessage(message);
+		let wroteNotice = false;
+		for (const message of pending) {
+			if (isNoticeDelivery(message)) {
+				this._writeNotice(message);
+				wroteNotice = true;
+			} else this._appendCustomMessage(message);
+		}
+		return wroteNotice;
+	}
+
+	/**
+	 * A notice's entry, written without a turn (senpi#7964). It settles the delivery as a refused engine turn's entry does,
+	 * and only then closes its custody: until here a restart writes it again, still without a turn.
+	 */
+	private _writeNotice(appMessage: CustomMessage): void {
+		this._recordWithoutTurn(appMessage);
+		const ticket = messageTicket(appMessage);
+		if (ticket !== undefined) this.workObligations.passive(ticket);
 	}
 
 	/**
@@ -10579,6 +10682,7 @@ export class AgentSession {
 			// /compact followed by a manual retry applies the switch here, and the stale
 			// hold would compact and re-switch again on the next message.
 			this._clearPendingModelSwitch();
+			this._clearBlockedByHistory();
 			// Emit only after all admission hooks have accepted the candidate.
 			this._emit({
 				type: "model_changed",
@@ -12278,11 +12382,12 @@ export class AgentSession {
 			usageScope.projected &&
 			isRecoverableLength(assistantMessage, limitsModel?.maxTokens ?? 0);
 		const isOverflow =
-			(overflowEvidenceApplies &&
+			!isNonRecoverableFixedOverheadOverflow(assistantMessage) &&
+			((overflowEvidenceApplies &&
 				isContextOverflow(assistantMessage, contextWindow) &&
 				(sameModel || currentContextNeedsCompaction)) ||
-			recoverableLength ||
-			this._isCursorPayloadOverflow(assistantMessage);
+				recoverableLength ||
+				this._isCursorPayloadOverflow(assistantMessage));
 		if (isOverflow && !settings.enabled && !isTurnStuckOnContextOverflow(assistantMessage, contextWindow)) {
 			return false;
 		}
@@ -13106,6 +13211,7 @@ export class AgentSession {
 	private _applyExtensionBindings(runner: ExtensionRunner): void {
 		runner.setUIContext(this._extensionUIContext, this._extensionMode);
 		runner.setToolHookLifecycleObserver((event) => {
+			if (event.phase === "end") this._nestedToolCalls?.recordHook(event);
 			this._emit(event);
 		});
 		runner.setLifecycleAttentionObserver(() => this.refreshLifecycle());
@@ -13535,6 +13641,14 @@ export class AgentSession {
 						options,
 					),
 				executeTool: (callerId, name, args, options) => this._executeNestedToolCall(callerId, name, args, options),
+				executeSessionTool: (callerId) => {
+					const issuer = this._toolCallIssuers.get(callerId);
+					return (name, args, options) => {
+						// A detached caller cannot record into a later turn reusing its call id.
+						const parent = issuer !== undefined && this._toolCallIssuers.get(callerId) === issuer ? callerId : undefined;
+						return this._executeSessionTool(name, args, options, parent);
+					};
+				},
 				getCallableTools: () => this._getCallableTools(),
 				isModelIssuedToolCall: (toolCallId) =>
 					this._toolCallIssuers.has(toolCallId) || this._execBridgeToolCalls.has(toolCallId),
@@ -13789,63 +13903,90 @@ export class AgentSession {
 			reason: "reload",
 		});
 		time("shutdown", "reload");
-		const previousDefaultTools = new Set(
-			this._usesDefaultTools ? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES) : [],
-		);
-		let trustEpoch = this.settingsManager.getTrustEpoch();
-		await this.settingsManager.reload();
-		this._delegatedCompactionKey = undefined;
-		// Activate tools newly added to defaultTools. Removed ones stay active, and tools disabled
-		// during the session stay disabled unless the setting newly adds them.
-		const currentDefaultTools = this._usesDefaultTools
-			? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES)
-			: [];
-		const addedDefaultTools = currentDefaultTools.filter((name) => !previousDefaultTools.has(name));
-		// Builtin extension tools are registered only when configured; a newly added one must pass that filter.
-		if (this._defaultToolNames && addedDefaultTools.length > 0) {
-			this._defaultToolNames = new Set([...this._defaultToolNames, ...addedDefaultTools]);
-		}
-		// Capture the unfiltered request BEFORE the rebuild reassigns it, so a policy that
-		// disarms during this reload can still restore its withheld eval-only tools.
-		const requestedActiveToolNamesBeforeRebuild = [...(this._requestedActiveToolNames ?? this.getActiveToolNames())];
-		// Re-resolve fixed and declared policy (or SDK override); the registry rebuild refreshes declarations again.
-		this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
-		this.syncQueueModesFromSettings();
-		resetApiProviders();
-		time("settings", "reload");
-		await this._modelRuntime.reloadConfig();
-		// Resolving both scopes from the completed refresh avoids two extra availability
-		// scans, but only a snapshot from a SUCCESSFUL refresh may be trusted: refresh()
-		// swallows availability errors, so a failed scan must fall back to the runtime and
-		// keep the previous refresh-and-surface-the-error behavior.
-		const refreshedModels: AvailableModelsSource = this._modelRuntime.hasFreshAvailabilitySnapshot()
-			? {
-					getAvailable: async () => this._modelRuntime.getAvailableSnapshot(),
-				}
-			: this._modelRuntime;
-		this.setScopedModels(
-			await resolveModelScope(
-				getModelNarrowingPatterns({
-					legacyEnabledPatterns: this.settingsManager.getEnabledModels(),
-				}),
-				refreshedModels,
-			),
-		);
-		this.setFavoriteModels(await resolveModelScope(this.settingsManager.getFavoriteModels() ?? [], refreshedModels));
-		time("models", "reload");
-		await this._resourceLoader.reload({
-			settingsAlreadyReloadedFor: this.settingsManager,
-		});
-		// The project trust changed while this rebuild ran (senpi#3420): what it loaded matches the old
-		// trust, so it loads again under the current one. Nothing is installed until a load matches the
-		// trust at install time; the check and the install below run in one synchronous step.
-		while (this.settingsManager.getTrustEpoch() !== trustEpoch) {
-			trustEpoch = this.settingsManager.getTrustEpoch();
+		let addedDefaultTools: string[];
+		let requestedActiveToolNamesBeforeRebuild: string[];
+		try {
+			const previousDefaultTools = new Set(
+				this._usesDefaultTools ? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES) : [],
+			);
+			let trustEpoch = this.settingsManager.getTrustEpoch();
 			await this.settingsManager.reload();
-			await this._resourceLoader.reload({ settingsAlreadyReloadedFor: this.settingsManager });
+			this._delegatedCompactionKey = undefined;
+			// Activate tools newly added to defaultTools. Removed ones stay active, and tools disabled
+			// during the session stay disabled unless the setting newly adds them.
+			const currentDefaultTools = this._usesDefaultTools
+				? (this.settingsManager.getDefaultTools() ?? DEFAULT_TOOL_NAMES)
+				: [];
+			addedDefaultTools = currentDefaultTools.filter((name) => !previousDefaultTools.has(name));
+			// Builtin extension tools are registered only when configured; a newly added one must pass that filter.
+			if (this._defaultToolNames && addedDefaultTools.length > 0) {
+				this._defaultToolNames = new Set([...this._defaultToolNames, ...addedDefaultTools]);
+			}
+			// Capture the unfiltered request BEFORE the rebuild reassigns it, so a policy that
+			// disarms during this reload can still restore its withheld eval-only tools.
+			requestedActiveToolNamesBeforeRebuild = [...(this._requestedActiveToolNames ?? this.getActiveToolNames())];
+			// Re-resolve fixed and declared policy (or SDK override); the registry rebuild refreshes declarations again.
+			this._evalOnlyToolNames = this._resolveEvalOnlyToolNames();
+			this.syncQueueModesFromSettings();
+			resetApiProviders();
+			time("settings", "reload");
+			await this._modelRuntime.reloadConfig();
+			// Resolving both scopes from the completed refresh avoids two extra availability
+			// scans, but only a snapshot from a SUCCESSFUL refresh may be trusted: refresh()
+			// swallows availability errors, so a failed scan must fall back to the runtime and
+			// keep the previous refresh-and-surface-the-error behavior.
+			const refreshedModels: AvailableModelsSource = this._modelRuntime.hasFreshAvailabilitySnapshot()
+				? {
+						getAvailable: async () => this._modelRuntime.getAvailableSnapshot(),
+					}
+				: this._modelRuntime;
+			this.setScopedModels(
+				await resolveModelScope(
+					getModelNarrowingPatterns({
+						legacyEnabledPatterns: this.settingsManager.getEnabledModels(),
+					}),
+					refreshedModels,
+				),
+			);
+			this.setFavoriteModels(await resolveModelScope(this.settingsManager.getFavoriteModels() ?? [], refreshedModels));
+			time("models", "reload");
+			await this._resourceLoader.reload({
+				settingsAlreadyReloadedFor: this.settingsManager,
+			});
+			// The project trust changed while this rebuild ran (senpi#3420): what it loaded matches the old
+			// trust, so it loads again under the current one. Nothing is installed until a load matches the
+			// trust at install time; the check and the install below run in one synchronous step.
+			while (this.settingsManager.getTrustEpoch() !== trustEpoch) {
+				trustEpoch = this.settingsManager.getTrustEpoch();
+				await this.settingsManager.reload();
+				await this._resourceLoader.reload({ settingsAlreadyReloadedFor: this.settingsManager });
+			}
+			time("resources", "reload");
+			this.securityNotices.setResources(this._resourceLoader.getSkills().diagnostics);
+		} catch (error) {
+			if (this._extensionRunner === oldExtensionRunner) {
+				const settleSessionStart = this._beginSessionStartSettlement();
+				this._sessionStartDispatching = true;
+				try {
+					this.syncPromptCacheSafeWaitEnv();
+					await oldExtensionRunner.emit({
+						type: "session_start",
+						reason: "reload",
+					});
+				} catch (recoveryError) {
+					oldExtensionRunner.emitError({
+						extensionPath: "<reload-recovery>",
+						event: "session_start",
+						error: recoveryError instanceof Error ? recoveryError.message : String(recoveryError),
+					});
+				} finally {
+					this._sessionStartDispatching = false;
+					settleSessionStart();
+					this._notifyAdmissionIdle();
+				}
+			}
+			throw error;
 		}
-		time("resources", "reload");
-		this.securityNotices.setResources(this._resourceLoader.getSkills().diagnostics);
 		try {
 			this._buildRuntime({
 				activeToolNames: requestedActiveToolNamesBeforeRebuild,
@@ -13896,22 +14037,20 @@ export class AgentSession {
 			this._extensionCommandContextActions ||
 			this._extensionShutdownHandler ||
 			this._extensionErrorListener;
-		if (hasBindings) {
-			const settleSessionStart = this._beginSessionStartSettlement();
-			this._sessionStartDispatching = true;
-			try {
-				await options?.beforeSessionStart?.();
-				this.syncPromptCacheSafeWaitEnv();
-				await this._extensionRunner.emit({
-					type: "session_start",
-					reason: "reload",
-				});
-				await this.extendResourcesFromExtensions("reload");
-			} finally {
-				this._sessionStartDispatching = false;
-				settleSessionStart();
-				this._notifyAdmissionIdle();
-			}
+		const settleSessionStart = this._beginSessionStartSettlement();
+		this._sessionStartDispatching = true;
+		try {
+			if (hasBindings) await options?.beforeSessionStart?.();
+			this.syncPromptCacheSafeWaitEnv();
+			await this._extensionRunner.emit({
+				type: "session_start",
+				reason: "reload",
+			});
+			if (hasBindings) await this.extendResourcesFromExtensions("reload");
+		} finally {
+			this._sessionStartDispatching = false;
+			settleSessionStart();
+			this._notifyAdmissionIdle();
 		}
 		time("lifecycle", "reload");
 		return { cancelled: false };

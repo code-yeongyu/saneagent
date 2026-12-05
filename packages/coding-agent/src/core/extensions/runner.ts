@@ -49,7 +49,7 @@ import { goalStoreRef } from "./builtin/goal/store-ref.ts";
 import { disableServerSearch } from "./builtin/server-search-fallback.ts";
 import { dispatchContextMessages } from "./context-dispatch.ts";
 import { EXTENSION_EVENT_PLACEMENT } from "./event-placement.ts";
-import { reclaimRunnerHandles, registerRunnerExtensions } from "./extension-handle-ledger.ts";
+import { reclaimRunnerHandles, registerRunnerExtensions, reopenRunnerHandles } from "./extension-handle-ledger.ts";
 import {
 	type BudgetedSequence,
 	type ExtensionHandlerBudget,
@@ -768,6 +768,7 @@ export class ExtensionRunner {
 	private getAgentDirFn: () => string = () => getAgentDir();
 	private getInstructionScopeFn: (() => InstructionScope) | undefined;
 	private executeToolFn: ExtensionContextActions["executeTool"];
+	private sessionToolFor: ExtensionContextActions["executeSessionTool"];
 	private offloadFn: ExtensionContextActions["offload"];
 	private getCallableToolsFn: () => readonly AgentTool[] = () => [];
 	private isModelIssuedToolCallFn: (toolCallId: string) => boolean = () => false;
@@ -1005,6 +1006,7 @@ export class ExtensionRunner {
 		this.getPromptCachePrefixRequestFn = contextActions.getPromptCachePrefixRequest;
 		this.onUserActivityFn = contextActions.onUserActivity;
 		this.executeToolFn = contextActions.executeTool;
+		this.sessionToolFor = contextActions.executeSessionTool;
 		this.getCallableToolsFn = contextActions.getCallableTools ?? (() => []);
 		this.isModelIssuedToolCallFn = contextActions.isModelIssuedToolCall ?? (() => false);
 		this.promptSurfaceOfFn = () => this.getSystemPromptOptionsFn().surface;
@@ -2196,8 +2198,19 @@ export class ExtensionRunner {
 		const runner = this;
 		// One context per call, so this numbers the results the call reports.
 		let reportedResults = 0;
+		const sessionTool = this.sessionToolFor?.(toolCallId);
 		// createContext() returns a fresh object, so adding properties does not affect other contexts.
 		return Object.defineProperties(baseContext as ExtensionToolContext, {
+			...(sessionTool
+				? {
+						executeSessionTool: {
+							value: (name: string, args: unknown, options?: ExecuteToolOptions) => {
+								runner.assertActive();
+								return sessionTool(name, args, options);
+							},
+						},
+					}
+				: {}),
 			issuedByModel: { value: runner.isModelIssuedToolCallFn(toolCallId) },
 			promptSurface: {
 				get() {
@@ -2513,6 +2526,10 @@ export class ExtensionRunner {
 		// The shutdown budget is resolved lazily so runners with no shutdown handler read no settings.
 		const isSessionShutdown = event.type === "session_shutdown";
 		if (isSessionShutdown) this.shutdownStarted = true;
+		else if (event.type === "session_start" && !this.staleMessage) {
+			this.shutdownStarted = false;
+			reopenRunnerHandles(this);
+		}
 		let shutdownBudget: SessionShutdownBudget | undefined;
 		let quitDeadline: QuitDeadline | undefined;
 		const timer = event.type === "session_start" && openTimingEnabled() ? startOpenTimer("session_start") : undefined;
@@ -2668,7 +2685,7 @@ export class ExtensionRunner {
 			const handlers = toolEventHandlers(
 				ext,
 				own,
-				"tool_result",
+				event.toolName,
 				options,
 				(index) => async () => options.forward?.toolResult(ext.path, index, currentEvent),
 			);
@@ -2770,7 +2787,7 @@ export class ExtensionRunner {
 			const handlers = toolEventHandlers(
 				ext,
 				own,
-				"tool_call",
+				event.toolName,
 				options,
 				// The forwarder carries the event only, never the call's signal (senpi#6679 L1): a handler served on the
 				// loop side of a forward sees the loop-hook signal, the exception ToolEventDispatchOptions.signal documents.

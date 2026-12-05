@@ -100,6 +100,7 @@ import { admitInputChain } from "./chain-admission.ts";
 import { handleClientInput } from "./client-input-handler.ts";
 import { ConnectionQuestionBridge, degradeQuestion, sessionQuestionBridges } from "./connection-question-bridge.ts";
 import { refusePromptAtMovedLeaf } from "./prompt-expected-leaf.ts";
+import { PromptPreflights } from "./prompt-preflights.ts";
 import { remoteOriginDeclaration, remoteOriginField } from "./remote-origin.ts";
 import { advertisedCompactCapabilities, sessionDeclaration } from "./compact-negotiation.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
@@ -116,6 +117,7 @@ import {
 	buildCustomUnsupportedRequest,
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DEFAULT_CUSTOM_EXTENSION_LABEL,
+	DELIVERY_NOTICE_CAPABILITY,
 	BACKGROUND_SET_CAPABILITY,
 	EVAL_CELLS_CAPABILITY,
 	EXTENSION_EVENTS_CAPABILITY,
@@ -153,7 +155,7 @@ import { answerGetEntries } from "./get-entries-command.ts";
 import { COMPACT_TRANSPORT_METHODS, compactTransportDisabled } from "./compact-transport-refusal.ts";
 import { runHoldInput } from "./held-input-commands.ts";
 import { HostSessionControl } from "./host-session-control.ts";
-import { createRpcLoginPromptCallbacks } from "./login-prompts.ts";
+import { createRpcLoginPromptCallbacks, type RpcUIContext } from "./login-prompts.ts";
 import { answerMemoryReport } from "./memory-report-command.ts";
 import {
 	readProjectSettings,
@@ -315,6 +317,8 @@ export interface RpcConnectionHandler {
 	 * prompt's preflight ends, so this is the only record of a prompt that has not started its run yet.
 	 */
 	pendingPrompts(): readonly Promise<unknown>[];
+	/** Cancels every input preflight not yet answered and fails it to its client (senpi#8061, `PromptPreflights`). */
+	abandonPreflights(): void;
 	/**
 	 * True once an extension requested shutdown via the shutdown handler. The
 	 * host polls this after each command and decides how to tear down.
@@ -471,6 +475,7 @@ export function createRpcConnectionHandler(
 	let sessionControl: HostSessionControl | undefined;
 	let relocation: RpcSessionRelocation | undefined;
 	const promptCalls = new Set<Promise<unknown>>();
+	const preflights = new PromptPreflights();
 	// Set by the first command that asks this session for a turn; `set_retry_fallback` is refused after it.
 	let turnRequested = false;
 	let unsubscribe: (() => void) | undefined;
@@ -759,7 +764,7 @@ export function createRpcConnectionHandler(
 	/**
 	 * Create an extension UI context that uses the RPC protocol.
 	 */
-	const createExtensionUIContext = (): ExtensionUIContext => ({
+	const createExtensionUIContext = (): RpcUIContext => ({
 		get capabilities() {
 			const answerer = answererPresence.answerer();
 			return answerer === undefined ? { secretInput: true as const } : { secretInput: true as const, answerer };
@@ -772,7 +777,14 @@ export function createRpcConnectionHandler(
 			createDialogPromise(
 				opts,
 				undefined,
-				{ method: "select", title, options, timeout: opts?.timeout, ...dialogCall(opts) },
+				{
+					method: "select",
+					title,
+					options,
+					...(opts?.optionIds && { optionIds: opts.optionIds }),
+					timeout: opts?.timeout,
+					...dialogCall(opts),
+				},
 				(r) => ("cancelled" in r && r.cancelled ? undefined : "value" in r ? r.value : undefined),
 			),
 
@@ -1471,6 +1483,7 @@ export function createRpcConnectionHandler(
 								PERSON_INPUTS_CAPABILITY,
 								ENTRIES_TAIL_CAPABILITY,
 								SET_PERMISSION_PRESET_CAPABILITY,
+								DELIVERY_NOTICE_CAPABILITY,
 								...(options.retryFallbackCommand ? [RETRY_FALLBACK_COMMAND_CAPABILITY] : []),
 								...(options.toolRuntime ? toolRuntimeCapabilities(options.toolRuntime) : []),
 								// Client flags cannot advertise a host guard this classic binding does not run, nor a tool runtime.
@@ -1514,7 +1527,7 @@ export function createRpcConnectionHandler(
 				const admission = handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				promptCalls.add(admission);
@@ -1602,7 +1615,7 @@ export function createRpcConnectionHandler(
 				await handleClientInput(
 					session,
 					command,
-					{ output, promptCalls },
+					{ output, promptCalls, preflights },
 					{ interactiveUser: person, connectionOrigin: turnOrigin() },
 				);
 				return undefined;
@@ -2900,6 +2913,9 @@ export function createRpcConnectionHandler(
 		},
 		pendingPrompts() {
 			return [...promptCalls];
+		},
+		abandonPreflights() {
+			preflights.abandonAll();
 		},
 		setClientCapabilities(capabilities) {
 			replaceClientCapabilities([...capabilities]);

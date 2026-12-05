@@ -1200,6 +1200,8 @@ pi.on("provider_login_start", async (event) => {
 
 Fired after `tool_execution_start`, before the tool executes. **Can block.** Use `isToolCallEventType` to narrow and get typed inputs.
 
+Both `tool_call` and `tool_result` registrations accept `{ tools: ["bash", "powershell"] }` as their third argument. Omit `tools` for a handler that observes every tool. When present, it must be a nonempty list of exact tool names. Direct and nested calls use the same selection and preserve registration order. An unrelated handler receives no context or hook lifecycle event.
+
 Before `tool_call` runs, senpi waits for previously emitted Agent events to finish draining through `AgentSession`. This means `ctx.sessionManager` is up to date through the current assistant tool-calling message.
 
 In the default parallel tool execution mode, sibling tool calls from the same assistant message are preflighted sequentially, then executed concurrently. `tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.

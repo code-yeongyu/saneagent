@@ -42,6 +42,7 @@ export function buildRpcSessionState(session: AgentSession, lastAbortSource?: Ag
 		pausedNoticeCount: session.pausedNoticeCount ?? 0,
 		holds: session.holds ?? [],
 		...(session.engineTurnCap === undefined ? {} : { engineTurnCap: session.engineTurnCap }),
+		...(session.blockedByHistory === undefined ? {} : { blockedByHistory: session.blockedByHistory }),
 		lifecycle: observeLifecycle(session.lifecycle),
 		pendingQuestions: sessionQuestionBridges.get(session)?.pendingQuestions(),
 		pendingDialogs: sessionDialogRequests.get(session)?.snapshot() ?? [],

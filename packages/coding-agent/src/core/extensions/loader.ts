@@ -81,6 +81,7 @@ import type {
 	LazyToolActivator,
 	LoadExtensionsResult,
 	ProviderHookOptions,
+	ToolHookOptions,
 	MarkdownTransformer,
 	MemoryReporter,
 	MessageRenderer,
@@ -511,10 +512,21 @@ function createExtensionAPI(
 		on(
 			event: string,
 			handler: HandlerFn,
-			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions,
+			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions & ToolHookOptions,
 		): () => void {
 			assertActive();
 			const runs = options?.runs;
+			const tools = options?.tools;
+			if (
+				tools !== undefined &&
+				((event !== "tool_call" && event !== "tool_result") ||
+					!Array.isArray(tools) ||
+					tools.length === 0 ||
+					!tools.every((name) => typeof name === "string" && name.trim().length > 0))
+			)
+				throw new Error(
+					`Extension "${extension.path}": tools must be a non-empty list of tool names on tool_call or tool_result.`,
+				);
 			if (runs !== undefined) assertExtensionSide(extension, runs, `"${event}"`);
 			// Checked on every side, also for a handler this side does not register: a malformed declaration always throws.
 			const providers =
@@ -534,6 +546,10 @@ function createExtensionAPI(
 			const list = extension.handlers.get(event) ?? [];
 			list.push(registeredHandler);
 			extension.handlers.set(event, list);
+			if (tools !== undefined) {
+				extension.handlerTools ??= new WeakMap();
+				extension.handlerTools.set(registeredHandler, new Set(tools));
+			}
 			if (runs !== undefined) {
 				extension.handlerSides ??= new WeakMap();
 				extension.handlerSides.set(registeredHandler, runs);
