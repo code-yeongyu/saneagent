@@ -91,12 +91,12 @@ function createNodeScript(dir: string, name: string, body: string): string {
 	return scriptPath;
 }
 
-function seedCompactableSession(harness: Awaited<ReturnType<typeof createHarness>>): void {
+async function seedCompactableSession(harness: Awaited<ReturnType<typeof createHarness>>): Promise<void> {
 	harness.settingsManager.applyOverrides({ compaction: { keepRecentTokens: 1 } });
 	harness.sessionManager.appendMessage(userMsg("message to compact"));
 	harness.sessionManager.appendMessage(assistantMsg("assistant response to compact"));
 	harness.sessionManager.appendMessage(userMsg("message to keep"));
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 function extensionProvidedCompaction(): ExtensionFactory {
@@ -241,7 +241,7 @@ describe("builtin hooks lifecycle adapters", () => {
 			],
 			PostCompact: [{ matcher: "manual", commands: [`${process.execPath} ${cancelledPostScript}`] }],
 		});
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		try {
 			// When / Then
@@ -285,7 +285,7 @@ describe("builtin hooks lifecycle adapters", () => {
 		writeProjectHooks(harness.tempDir, {
 			PreCompact: [{ matcher: "manual", commands: [`${process.execPath} ${script}`] }],
 		});
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		try {
 			// When
@@ -329,7 +329,7 @@ describe("builtin hooks lifecycle adapters", () => {
 		writeProjectHooks(harness.tempDir, {
 			PostCompact: [{ matcher: "manual", commands: [`${process.execPath} ${postScript}`] }],
 		});
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		try {
 			// When
@@ -377,7 +377,7 @@ describe("builtin hooks lifecycle adapters", () => {
 		writeProjectHooks(harness.tempDir, {
 			PostCompact: [{ matcher: "manual", commands: [`${process.execPath} ${postScript}`] }],
 		});
-		seedCompactableSession(harness);
+		await seedCompactableSession(harness);
 
 		try {
 			// When

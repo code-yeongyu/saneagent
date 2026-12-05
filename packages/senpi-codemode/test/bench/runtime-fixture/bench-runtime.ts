@@ -3,7 +3,10 @@ import { CPU_BOUNDARY } from "../../../scripts/bench-cpu-contract.ts";
 import { implementedScenarios } from "../../../scripts/bench-scenarios.ts";
 
 const requests = createInterface({ input: process.stdin });
-const steps = implementedScenarios.flatMap(({ name }) => [-1, 0, 1, 2].map((rep) => ({ name, rep })));
+const selected = process.argv[6];
+const steps = implementedScenarios
+	.filter(({ name }) => selected === undefined || name === selected)
+	.flatMap(({ name }) => [-1, 0, 1, 2].map((rep) => ({ name, rep })));
 let index = 0;
 for await (const _request of requests) {
 	if (process.env.BENCH_FIXTURE_FAILURE === "exit") break;

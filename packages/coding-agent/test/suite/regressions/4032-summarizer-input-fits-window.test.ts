@@ -51,7 +51,7 @@ function isSummaryRequest(context: TranscriptContext): boolean {
 	return text.includes("<conversation>");
 }
 
-function seedHistoryJustUnderTheWindow(harness: Harness): number {
+async function seedHistoryJustUnderTheWindow(harness: Harness): Promise<number> {
 	const model = harness.getModel();
 	let timestamp = 1;
 	for (let turn = 0; turn < 25; turn++) {
@@ -67,7 +67,7 @@ function seedHistoryJustUnderTheWindow(harness: Harness): number {
 			model: model.id,
 		});
 	}
-	const messages = harness.sessionManager.buildSessionContext().messages;
+	const messages = (await harness.sessionManager.buildSessionContext()).messages;
 	harness.session.agent.state.messages = messages;
 	return messages.reduce((total, message) => total + estimateTokens(message), 0);
 }
@@ -86,7 +86,7 @@ describe("#4032 compaction when the summarizer input itself would overflow the w
 			settings: { compaction: { keepRecentTokens: 1 } },
 		});
 		harnesses.push(harness);
-		const seeded = seedHistoryJustUnderTheWindow(harness);
+		const seeded = await seedHistoryJustUnderTheWindow(harness);
 		expect(seeded).toBeLessThan(CONTEXT_WINDOW);
 		expect(seeded + MAX_TOKENS).toBeGreaterThan(CONTEXT_WINDOW);
 		const summaryRequests: number[] = [];

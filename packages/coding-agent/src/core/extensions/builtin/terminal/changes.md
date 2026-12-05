@@ -1,3 +1,79 @@
+## 2026-11-19 - A session stop kills every shell and monitor and empties the restore record (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/stop-all.ts` (new): `stopAllTerminalWork` tree-kills every terminal session and every monitor (command, file and rpc watches), drops each monitor's restore state dir and reports the monitors and the still-running background shells (an already exited shell is not reported); a state dir that cannot be removed is reported as failed (the monitor is still killed and not restored) without skipping the rest.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: answers `session_stop`: waits for a restore in flight, stops all terminal work, then records the manifest closed (the record a graceful close leaves), so a reopen restores nothing.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/tools/kill-bash.ts`: `kill_bash { all: true }` uses the same kill path; its reported count is unchanged, and a monitor state dir it could not remove is named under it.
+
+### Why
+
+Persistent monitors came back after a restart even though the user had asked to stop; only a graceful close removed their restore record.
+
+### Why an extension could not handle it
+
+The terminal builtin owns the sessions, the monitors and the restore manifest.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerRestoreDigestRenderer` in `extension.ts`; the `input.all` branch in `kill-bash.ts`.
+
+## 2026-11-29 - An actionable restore digest tells the model to report and wait (senpi#7690)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/restore-digest.ts`: `deliverRestoreDigest` sends an actionable digest (the one that starts a turn) with `UNATTENDED_RESTORE_REMINDER` (exported) appended. Nobody asked for the turn, so the model tells the user what was lost or is still running, then waits, with no side-effecting call in that turn. The UI notice keeps the status sentence; a digest that starts no turn is delivered as built.
+
+### Why
+
+- The digest wakes the agent with nobody present when a background job survived the restart or a watch was lost; its text gave no rule for that turn, so a lost task could be started again on every restart (senpi#7689).
+
+### Why an extension could not handle it
+
+- This is the terminal builtin's own delivery path.
+
+### Expected merge conflict zones
+
+- LOW: `deliverRestoreDigest` in `restore-digest.ts`.
+
+## 2026-11-29 - A busy monitor watch is paced, never paused, by repeated wakes (senpi#7682)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-wake-streak.ts` (new): the session-wide streak of line-only wakes. The first `monitorWakeBudget` wakes since the last tool call or user input go at the base rate; each later line-only wake waits twice the previous gap, up to the persistent-watch pace (`3600000 / monitorWakesPerHour`, 300 s by default). A quiet spell longer than twice the current gap ends the streak.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-notify.ts`: the wake-budget pause is gone (`pauseMonitors` dep removed). Line-only wakes wait for the streak's next slot, lines in between batch and spill as before, completion summaries are never held, and `noteActivity` (tool call, user input) restores the base rate and reschedules held lines. A runaway-guard pause summary still does not end the streak.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/monitor-notify-format.ts`: `WAKE_BUDGET_PAUSE_NOTICE` is replaced by `pacedWakeNotice(gap)`, which states the next gap and promises no completion; `monitor-wake-fit.ts` reserves its longest form.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/notify.ts`: the `forceWake` delivery option, used only by the pause, is removed.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts`: no longer wires `pauseMonitors`.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/prompt.ts`, `packages/coding-agent/src/core/terminal-settings.ts`: describe pacing instead of the pause.
+
+### Why
+
+- A model that waits correctly (a text-only reply per wake) had its watch paused after five wakes, about 22 s into a busy stream, and the notice promised a completion wake that a never-ending stream never sends. The agent stopped hearing the stream for good.
+
+### Why an extension could not handle it
+
+- Monitor wake delivery is owned by the terminal builtin's notifier.
+
+### Expected merge conflict zones
+
+- LOW: `#flush` and `#scheduleNext` in `monitor-notify.ts`; the monitor paragraph of `prompt.ts`.
+
+## 2026-11-22 - Replay live terminal state on RPC subscription (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension.ts` binds replay to the session lifecycle.
+- `packages/coding-agent/src/core/extensions/builtin/terminal/extension-state.ts` uses the live bundle to report monitor and wake-source snapshots.
+
+### Why
+- Late listeners missed the initial publication, and terminal wake-source changes stayed on the internal bus.
+
+### Why an extension could not handle it
+- The terminal builtin owns the monitor registry and background session state.
+
+### Expected merge conflict zones
+- Terminal state publication and bundle binding.
+
 ## 2026-11-12 - The process boot instant comes from the kernel's boot record (senpi#3152)
 
 ### What changed
