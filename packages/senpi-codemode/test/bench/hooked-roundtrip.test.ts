@@ -16,4 +16,4 @@ it("witnesses each nested read in the target session's pre- and post-tool hooks"
 	} finally {
 		await session.dispose();
 	}
-}, 60_000);
+});
