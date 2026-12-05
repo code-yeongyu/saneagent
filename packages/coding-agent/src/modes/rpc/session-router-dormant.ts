@@ -5,9 +5,15 @@
  * listed handle first. A read does not load it: it answers as for any handle nothing is loaded under.
  */
 import { stat } from "node:fs/promises";
+import { sessionIdFromFile } from "../../core/foreign-session-holders.ts";
 import { parseThreadSettledBy } from "../../core/session-settled.ts";
+import { describeRetirementFailure, readSessionRetirement, RetirementFault } from "../../core/session-retirement.ts";
 import { EMPTY_SESSION_CONTEXT } from "../../core/extensions/types.ts";
-import { type HandoverParkedEntry, readHandoverParkedSessions } from "./host-handover-parked.ts";
+import {
+	clearHandoverParkedSession,
+	type HandoverParkedEntry,
+	readHandoverParkedSessions,
+} from "./host-handover-parked.ts";
 import { residentWriterProbe } from "./host-handover-resident-writer.ts";
 import { classifyRpcMethod } from "./method-classes.ts";
 import type { RpcCommand, RpcResponse } from "./rpc-types.ts";
@@ -26,10 +32,54 @@ const writerProbes = new WeakMap<RouterContext, ReturnType<typeof residentWriter
 
 const key = (sessionPath: string): string => canonicalSessionPath(sessionPath, outsideThisMachine);
 
-/** Parks not held by a process that still runs them (a draining predecessor's resident stamp). */
-async function parksNotHeld(host: RouterContext): Promise<HandoverParkedEntry[]> {
+/**
+ * Parks not held by a process that still runs them (a draining predecessor's resident stamp), and not retired: a retired
+ * session's park is stale, so it is cleared here, where the listing and both wake paths read parks (senpi#8094). A park
+ * whose retirement cannot be read throws the `RetirementFault` for `faults: "throw"` (the listing answers it typed) and is
+ * otherwise left out, never woken unproven, as the restart restore keeps it closed (senpi#7622).
+ */
+async function parksNotHeld(host: RouterContext, faults: "throw" | "skip" = "skip"): Promise<HandoverParkedEntry[]> {
 	const dir = host.handoverParkedDir;
 	if (dir === undefined || host.draining) return [];
+	const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
+	const kept: HandoverParkedEntry[] = [];
+	for (const park of await unheldParks(host, dir)) {
+		let retired: boolean;
+		try {
+			retired = agentDir !== undefined && (await retiredPark(agentDir, park)) !== undefined;
+		} catch (cause) {
+			if (!(cause instanceof RetirementFault) || faults === "throw") throw cause;
+			process.stderr.write(
+				`senpi rpc kept parked session ${park.sessionPath} closed: ${describeRetirementFailure(cause).hostLog}\n`,
+			);
+			continue;
+		}
+		if (retired) await clearHandoverParkedSession(dir, park.sessionPath);
+		else kept.push(park);
+	}
+	return kept;
+}
+
+/** The durable id a park's session file names (the park's own when the file names none), when that session is retired. */
+async function retiredPark(agentDir: string, park: HandoverParkedEntry): Promise<string | undefined> {
+	const id = (await sessionIdFromFile(park.sessionPath)) ?? park.durableSessionId;
+	return id !== undefined && (await readSessionRetirement(agentDir, id)) !== undefined ? id : undefined;
+}
+
+/**
+ * `retire_session` drops the park of the session it retired at once, whichever path spelling the park was recorded under
+ * (it is matched by the id its file names), so no listing or wake reads it again (senpi#8094).
+ */
+export async function clearRetiredParks(host: RouterContext, durableSessionId: string): Promise<void> {
+	const dir = host.handoverParkedDir;
+	const agentDir = host.registry.agentDir ?? host.defaults.agentDir;
+	if (dir === undefined || agentDir === undefined || host.draining) return;
+	for (const park of await unheldParks(host, dir))
+		if ((await retiredPark(agentDir, park).catch(() => undefined)) === durableSessionId)
+			await clearHandoverParkedSession(dir, park.sessionPath);
+}
+
+async function unheldParks(host: RouterContext, dir: string): Promise<HandoverParkedEntry[]> {
 	const parks = await readHandoverParkedSessions(dir);
 	let alive = writerProbes.get(host);
 	if (alive === undefined) {
@@ -76,7 +126,7 @@ export interface ListablePark {
  */
 export async function listableParks(host: RouterContext): Promise<ListablePark[]> {
 	const listable: ListablePark[] = [];
-	for (const park of await parksNotHeld(host)) {
+	for (const park of await parksNotHeld(host, "throw")) {
 		const file = await stat(park.sessionPath).catch(() => undefined);
 		if (file !== undefined) listable.push({ park, mtimeMs: file.mtimeMs });
 	}
