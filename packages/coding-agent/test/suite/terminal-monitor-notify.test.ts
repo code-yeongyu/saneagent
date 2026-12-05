@@ -32,36 +32,34 @@ describe("terminal monitor event delivery", () => {
 		expect(sent[0]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
 	});
 
-	it("forces only the pause-triggering next-turn batch to steer", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
+	it("keeps paced next-turn wakes as follow-ups", () => {
+		const { notifier, scheduler, sent } = createNotifier({
 			mode: "next-turn",
-			settings: { coalesceWindowMs: 10, rateLimitMs: 100, wakeBudget: 2 },
+			settings: { coalesceWindowMs: 10, rateLimitMs: 100, wakeBudget: 1 },
 		});
-		notifier.notifyEvent(line("bash_next_pause", "next-pause", "wake-1"));
-		scheduler.advanceBy(10);
-		expect(sent[0]?.options).toEqual({ triggerTurn: true, deliverAs: "followUp" });
+		for (let index = 1; index <= 3; index++) {
+			notifier.notifyEvent(line("bash_next_paced", "next-paced", `wake-${index}`));
+			scheduler.advanceBy(150);
+		}
+		scheduler.advanceBy(1000);
 
-		notifier.notifyEvent(line("bash_next_pause", "next-pause", "wake-2"));
-		scheduler.advanceBy(100);
-
-		expect(sent).toHaveLength(2);
-		expect(sent[1]?.message.content).toContain("Monitor paused after repeated updates");
-		expect(sent[1]?.options).toEqual({ triggerTurn: true, deliverAs: "steer" });
-		expect(pauseMonitors).toHaveBeenCalledTimes(1);
+		expect(sent.map(({ at }) => at)).toEqual([10, 210, 610]);
+		expect(sent.every(({ options }) => options?.deliverAs === "followUp")).toBe(true);
 	});
 
-	it("mutes only the noisy monitor and still delivers a quiet monitor line", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
-			settings: { coalesceWindowMs: 10, rateLimitMs: 1, wakeBudget: 1 },
+	it("paces every monitor in the session once the streak passes the budget, holding no line back for good", () => {
+		const { notifier, scheduler, sent } = createNotifier({
+			settings: { coalesceWindowMs: 10, rateLimitMs: 100, wakeBudget: 1 },
 		});
 		notifier.notifyEvent(line("A", "noisy", "wake-1"));
 		scheduler.advanceBy(10);
-
-		expect(pauseMonitors).toHaveBeenCalledWith(["A"]);
 		notifier.notifyEvent(line("B", "quiet", "still-running"));
-		scheduler.advanceBy(10);
+		scheduler.advanceBy(150);
+		expect(sent).toHaveLength(1);
 
+		scheduler.advanceBy(50);
 		expect(sent).toHaveLength(2);
+		expect(sent[1]?.at).toBe(210);
 		expect(sent[1]?.message.content).toContain("Monitor event(quiet): still-running");
 	});
 
@@ -79,7 +77,7 @@ describe("terminal monitor event delivery", () => {
 	});
 
 	it("breaks the wake streak after a gap longer than twice the rate limit", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
+		const { notifier, scheduler, sent } = createNotifier({
 			settings: { coalesceWindowMs: 10, rateLimitMs: 100, wakeBudget: 2 },
 		});
 		for (let index = 1; index <= 3; index++) {
@@ -88,9 +86,7 @@ describe("terminal monitor event delivery", () => {
 			if (index < 3) scheduler.advanceBy(201);
 		}
 
-		expect(sent).toHaveLength(3);
-		expect(sent.every(({ message }) => !message.content.includes("Monitor paused"))).toBe(true);
-		expect(pauseMonitors).not.toHaveBeenCalled();
+		expect(sent.map(({ at }) => at)).toEqual([10, 221, 432]);
 	});
 
 	it("coalesces monitors that fire in the same wake window", () => {
@@ -123,21 +119,23 @@ describe("terminal monitor event delivery", () => {
 		expect(oversized.sent[0]?.message.content).toContain("additional event lines omitted");
 	});
 
-	it("pauses after five consecutive monitor wakes and resumes only after explicit rearm", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier();
-		for (let index = 1; index <= 5; index++) {
+	it("doubles the gap after five consecutive monitor wakes and returns to the base rate on rearm", () => {
+		const { notifier, scheduler, sent } = createNotifier();
+		for (let index = 1; index <= 9; index++) {
 			notifier.notifyEvent(line("bash_budget", "budget", `wake-${index}`));
-			scheduler.advanceBy(index === 1 ? 2000 : 5000);
+			scheduler.advanceBy(5000);
 		}
+		scheduler.advanceBy(60_000);
 
-		expect(sent).toHaveLength(5);
-		expect(sent[4]?.message.content).toContain("Monitor event(budget): wake-5");
-		expect(pauseMonitors).toHaveBeenCalledTimes(1);
+		expect(sent.map(({ at }) => at)).toEqual([2000, 7000, 12_000, 17_000, 22_000, 32_000, 52_000]);
+		expect(sent.at(-1)?.message.content).toContain("wake-9");
+
 		notifier.rearm("bash_budget");
+		const rearmedAt = scheduler.now();
 		notifier.notifyEvent(line("bash_budget", "budget", "resumed"));
 		scheduler.advanceBy(2000);
-		expect(sent).toHaveLength(6);
-		expect(sent[5]?.message.content).toContain("resumed");
+		expect(sent.at(-1)?.at).toBe(rearmedAt + 2000);
+		expect(sent.at(-1)?.message.content).toContain("resumed");
 	});
 
 	it("delivers an exit summary even when the injection queue is full", () => {
@@ -164,24 +162,26 @@ describe("terminal monitor event delivery", () => {
 		expect(sent.some(({ message }) => message.content.includes("watcher completed (exit code 0)"))).toBe(true);
 	});
 
-	it("delivers a muted monitor summary without resuming another muted monitor", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
-			settings: { coalesceWindowMs: 10, rateLimitMs: 1, wakeBudget: 1 },
+	it("delivers a completion during a paced streak without releasing another monitor's held lines", () => {
+		const { notifier, scheduler, sent } = createNotifier({
+			settings: { coalesceWindowMs: 10, rateLimitMs: 1000, wakeBudget: 1 },
 		});
-		notifier.notifyEvent(line("A", "muted-a", "wake"));
+		notifier.notifyEvent(line("A", "paced-a", "wake"));
 		scheduler.advanceBy(10);
-		notifier.notifyEvent(line("B", "muted-b", "wake"));
-		scheduler.advanceBy(10);
-		notifier.notifyEvent(summary("A", "muted-a", "completed"));
+		notifier.notifyEvent(line("B", "paced-b", "held"));
+		notifier.notifyEvent(summary("A", "paced-a", "completed"));
 		scheduler.advanceBy(10);
 
-		expect(pauseMonitors).toHaveBeenCalledTimes(2);
+		expect(sent).toHaveLength(2);
+		expect(sent[1]?.message.content).toContain("Monitor event(paced-a): completed");
+		expect(sent[1]?.message.content).not.toContain("held");
+		scheduler.advanceBy(2000);
 		expect(sent).toHaveLength(3);
-		expect(sent[2]?.message.content).toContain("Monitor event(muted-a): completed");
+		expect(sent[2]?.message.content).toContain("Monitor event(paced-b): held");
 	});
 
-	it("delivers a paused monitor completion without rearm", () => {
-		const { notifier, pauseMonitors, scheduler, sent } = createNotifier({
+	it("delivers a paced monitor completion without rearm", () => {
+		const { notifier, scheduler, sent } = createNotifier({
 			settings: { coalesceWindowMs: 10, rateLimitMs: 5000, wakeBudget: 1 },
 		});
 		notifier.notifyEvent(line("bash_wait", "wait", "still running"));
@@ -198,10 +198,9 @@ describe("terminal monitor event delivery", () => {
 		expect(sent).toHaveLength(2);
 		expect(sent[1]?.message.content).toContain("watcher completed (exit code 0)");
 		expect(sent[1]?.options).toMatchObject({ triggerTurn: true });
-		expect(pauseMonitors).toHaveBeenCalledTimes(1);
 	});
 
-	it("delivers completion from a new monitor after the prior wake budget paused", async () => {
+	it("delivers completion from a new monitor while the prior streak is paced", async () => {
 		const { notifier, scheduler, sent } = createNotifier({ settings: { wakeBudget: 1 } });
 		notifier.notifyEvent(line("bash_prior", "prior", "budget exhausted"));
 		scheduler.advanceBy(2000);

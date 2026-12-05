@@ -3,8 +3,12 @@ import type { ToolInfo } from "../../types.ts";
 import type { ToolSearchDocument } from "./engine/document.ts";
 import { deriveExtensionRegistrationId } from "./engine/marker.ts";
 
-/** The search document of a registered extension tool; undefined when it has no name or registration identity. */
-export function extensionDocument(tool: ToolInfo): ToolSearchDocument | undefined {
+/** The search documents of registered extension tools, skipping a tool with no name or registration identity. */
+export function extensionDocuments(tools: readonly ToolInfo[]): ToolSearchDocument[] {
+	return tools.map(extensionDocument).filter((doc) => doc !== undefined);
+}
+
+function extensionDocument(tool: ToolInfo): ToolSearchDocument | undefined {
 	if (tool.name.length === 0) return undefined;
 	const ownerLabel = extensionOwnerLabel(tool);
 	const registrationId = deriveExtensionRegistrationId(tool.sourceInfo, tool.name);

@@ -156,8 +156,7 @@ async function callMcpTool(harness: Harness, value: string, tool = TOOL): Promis
 		fauxAssistantMessage("done"),
 	]);
 	await harness.session.prompt(`call ${tool}`);
-	const result = harness.sessionManager
-		.getEntries()
+	const result = (await harness.sessionManager.getEntries())
 		.filter((entry) => entry.type === "message")
 		.map((entry) => entry.message)
 		.findLast((message) => message.role === "toolResult" && message.toolName === tool);
@@ -866,7 +865,7 @@ async function attachInProjectWithEnv(
 			cwd: project.cwd,
 			isProjectTrusted: () => true,
 			mode: "rpc",
-			sessionManager: { getEntries: () => [], getSessionId: () => sessionId },
+			sessionManager: { getEntries: async () => [], getSessionId: () => sessionId },
 		},
 		pi,
 		{ agentDir: root.agentDir, env },
@@ -1133,7 +1132,7 @@ describe("senpi#2597: a session's MCP status and the service's teardown follow t
 					cwd: owner.cwd,
 					isProjectTrusted: () => true,
 					mode: "rpc",
-					sessionManager: { getEntries: () => [], getSessionId: () => "alpha" },
+					sessionManager: { getEntries: async () => [], getSessionId: () => "alpha" },
 					// Read just before the attach binds; the rest of its turn runs to the cache read before this resolves.
 					getRegisteredMcpServers: () => {
 						bound.resolve();

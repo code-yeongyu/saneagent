@@ -12,7 +12,7 @@
  */
 import type { SessionEntry, SessionManager } from "./session-manager.ts";
 
-const SESSION_ARCHIVED_CUSTOM_TYPE = "session_archived";
+export const SESSION_ARCHIVED_CUSTOM_TYPE = "session_archived";
 
 /**
  * The data of `entry` when it is a `customType` marker written for session `sessionId`, else undefined. Every

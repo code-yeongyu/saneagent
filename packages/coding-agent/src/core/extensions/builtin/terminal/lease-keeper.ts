@@ -8,7 +8,7 @@ import {
 	releaseTerminalLease,
 } from "./manifest-lease.ts";
 
-export const LEASE_KEEPER_INTERVAL_MS = 10_000;
+const LEASE_KEEPER_INTERVAL_MS = 10_000;
 
 export type LeaseKeeperState = "idle" | "waiting" | "owner" | "stopped";
 

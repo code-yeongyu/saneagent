@@ -2,8 +2,10 @@
  * The registry's path claims: the in-process reservation set and the cross-generation claim
  * (`host-reservations.ts`) follow whatever file each entry's runtime is actually writing.
  */
+import { replacementLaunchProfile } from "../../core/opener-approvals.ts";
 import { SESSION_PATH_RETRY_AFTER_MS, type SessionPathReservations } from "./host-reservations.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
+import { outsideThisMachine } from "./session-path-on-this-machine.ts";
 import { type RpcSessionEntry, RpcSessionRegistryError } from "./session-registry-types.ts";
 
 /** Opens between their in-process reservation and their entry, by path: their cross-generation claim is in flight. */
@@ -94,7 +96,7 @@ export function syncRuntimeMetadata(
 		const manager = entry.runtime?.session.sessionManager;
 		if (!manager) continue;
 		const currentPath = manager.getSessionFile();
-		const currentKey = currentPath ? canonicalSessionPath(currentPath) : undefined;
+		const currentKey = currentPath ? canonicalSessionPath(currentPath, outsideThisMachine) : undefined;
 		// Preserve the originally canonicalized key while the runtime still points at
 		// the same path. SessionManager may expose a symlink-resolved spelling after
 		// opening a file that did not exist yet; treating that as replacement would
@@ -121,7 +123,14 @@ export function syncRuntimeMetadata(
 			entry.reservationKey = currentKey;
 			entry.sessionPath = currentPath;
 		}
-		entry.durableSessionId = manager.getSessionId();
+		const sessionId = manager.getSessionId();
+		// A replacement is another session: the opener's approvals label stays with the one it opened, including in
+		// the profile a retained session is recorded and later reopened from.
+		if (entry.durableSessionId !== undefined && entry.durableSessionId !== sessionId) {
+			const profile = replacementLaunchProfile(entry.profile);
+			if (profile !== undefined) entry.profile = profile;
+		}
+		entry.durableSessionId = sessionId;
 		entry.cwd = manager.getCwd();
 	}
 }

@@ -560,7 +560,7 @@ export interface EnsureBuildWorktreeOptions {
  * These are the ONLY git mutations in the module besides `git fetch`, and they touch only
  * the feature-owned worktree registration - never the user's checkout state.
  */
-export async function ensureBuildWorktree(options: EnsureBuildWorktreeOptions): Promise<void> {
+async function ensureBuildWorktree(options: EnsureBuildWorktreeOptions): Promise<void> {
 	const { worktree, repoRoot, sha, run } = options;
 	if (existsSync(worktree)) {
 		const commonDir = await run("git", ["-C", worktree, "rev-parse", "--git-common-dir"], {});
