@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -36,7 +37,7 @@ function harness() {
 	let current: { model: Model<Api> } = { model: models[0] as Model<Api> };
 	const logger = { debug: () => {}, info: () => {}, warn: () => {} };
 	const deps: RetryFallbackControllerDeps = {
-		getSettings: () => ({ modelFallback: true, chains: { [primary]: [fallback] } }),
+		getSettings: () => ({ modelFallback: true, revertPolicy: "cooldown-expiry", chains: { [primary]: [fallback] } }),
 		registry: {
 			find: (provider, id) => models.find((entry) => entry.provider === provider && entry.id === id),
 			getAll: () => models,
@@ -104,11 +105,11 @@ describe("retry fallback: restoring the primary honours its account hold (senpi#
 			).rejects.toThrow("429 rate limited");
 			expect((await repository.listSlots("openai-codex", "stored"))["session-b"]?.blockReason).toBe("rate_limit");
 			advance(31 * MINUTE);
-			expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+			expect(await controller.maybeRestorePrimary()).toBe(false);
 			expect(selector()).toBe(fallback);
 		} finally {
 			unfollow();
-			rmSync(directory, { recursive: true, force: true });
+			await rm(directory, { recursive: true, force: true });
 		}
 	});
 
@@ -120,7 +121,7 @@ describe("retry fallback: restoring the primary honours its account hold (senpi#
 		controller.resetTurn();
 		advance(31 * MINUTE);
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+		expect(await controller.maybeRestorePrimary()).toBe(false);
 		expect(selector()).toBe(fallback);
 	});
 
@@ -131,7 +132,7 @@ describe("retry fallback: restoring the primary honours its account hold (senpi#
 		controller.resetTurn();
 		advance(121 * MINUTE);
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(true);
+		expect(await controller.maybeRestorePrimary()).toBe(true);
 		expect(selector()).toBe(primary);
 	});
 
@@ -144,7 +145,7 @@ describe("retry fallback: restoring the primary honours its account hold (senpi#
 			emitProviderAccountsChanged("openai-codex", remedy);
 			advance(31 * MINUTE);
 
-			expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(true);
+			expect(await controller.maybeRestorePrimary()).toBe(true);
 			expect(selector()).toBe(primary);
 		} finally {
 			unfollow();
@@ -163,7 +164,7 @@ describe("retry fallback: restoring the primary honours its account hold (senpi#
 			emitProviderAccountsChanged(provider, remedy);
 			advance(31 * MINUTE);
 
-			expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+			expect(await controller.maybeRestorePrimary()).toBe(false);
 			expect(selector()).toBe(fallback);
 		} finally {
 			unfollow();

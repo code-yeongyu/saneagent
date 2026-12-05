@@ -48,8 +48,18 @@ export interface RpcSessionIdlePolicy {
 	emptyExitMs?: number;
 	/** Host shutdown hook fired by the empty-exit window; called at most once. */
 	onEmptyExit?: () => void;
+	/**
+	 * Called when a worker told to stop after a telemetry revocation was not seen to stop (senpi#7446). Defaults to
+	 * `exitForTelemetryContainment` (the host process ends); a test injects an observer instead.
+	 */
+	onTelemetryContainmentLost?: (sessionId: string) => void;
 	/** Close connections whose last attached session has finished handoff parking. */
 	onHandoffParked?: (connections: readonly string[]) => Promise<void>;
+	/**
+	 * How long a drain waits on a prompt still in preflight before it fails that prompt to its client and parks the
+	 * session (senpi#8061). The host passes the supervisor's handoff grace; absent, `DEFAULT_HANDOFF_GRACE_MS`.
+	 */
+	handoffGraceMs?: number;
 	/**
 	 * Endpoint daemon directory the drain appends the handoff-parked residency record to
 	 * (senpi#3282), so the successor reopens exactly the set this host held resident. Absent,

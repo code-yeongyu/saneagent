@@ -2,60 +2,60 @@ use super::corpus::{Corpus, PREFIX};
 use crate::GrepMode;
 
 #[test]
-fn prefix_boundary_and_binary_all_modes() {
+fn large_files_are_searched_in_full_and_binary_anywhere_skips() {
     let c = Corpus::new();
     c.put("bin.dat", b"needle\n\0needle\n");
     let mut late = b"needle\n".to_vec();
     late.extend(vec![b'a'; 70_000]);
     late.extend(b"\n\0\nneedle\n");
     c.put("late-nul.bin", late);
-    let mut large = vec![b'x'; 5 * 1024 * 1024];
+    // senpi#8025: a match after byte 4 MiB used to be silently dropped.
+    let mut large = vec![b'x'; 9 * 1024 * 1024];
     large[100..107].copy_from_slice(b"needle\n");
-    large[4_500_000] = 0;
     large[PREFIX + 100..PREFIX + 107].copy_from_slice(b"needle\n");
-    c.put("big-late-nul.txt", &large);
-    // A NUL in the dropped, incomplete line is still in the inspected window.
-    large[1000] = 0;
-    c.put("prefix-nul.txt", &large);
-    c.put("unsearchable.txt", vec![b'x'; PREFIX + 1]);
+    large[8 * 1024 * 1024..8 * 1024 * 1024 + 7].copy_from_slice(b"needle\n");
+    c.put("big.txt", &large);
+    let mut late_nul = large.clone();
+    late_nul[8 * 1024 * 1024 + 500] = 0;
+    c.put("big-late-nul.txt", &late_nul);
     let mut boundary = vec![b'x'; PREFIX + 100];
-    boundary[..2].copy_from_slice(b"x\n");
-    boundary[PREFIX - 6..PREFIX].copy_from_slice(b"needle");
+    boundary[PREFIX - 6..PREFIX + 1].copy_from_slice(b"needle\n");
     c.put("boundary.txt", boundary);
+    c.put("no-line.txt", vec![b'x'; PREFIX + 1]);
     for mode in [GrepMode::Content, GrepMode::Count, GrepMode::Files] {
         let mut o = c.options();
         o.mode = Some(mode);
-        o.paths = vec![c.path("bin.dat"), c.path("late-nul.bin")];
+        o.paths = vec![
+            c.path("bin.dat"),
+            c.path("late-nul.bin"),
+            c.path("big-late-nul.txt"),
+        ];
         let r = c.search(&o);
         assert_eq!(
-            r.skipped_binary, 2,
-            "both early and late NULs skip entire files in {mode:?}"
+            r.skipped_binary, 3,
+            "a NUL anywhere skips the whole file in {mode:?}"
         );
         assert!(r.matches.is_empty());
         assert!(r.file_counts.is_empty());
         assert_eq!(r.counts.files, 0);
-        o.paths = vec![c.path("big-late-nul.txt")];
+        o.paths = vec![c.path("big.txt"), c.path("boundary.txt"), c.path("no-line.txt")];
         let r = c.search(&o);
-        assert_eq!(r.counts.files, 1);
-        assert_eq!(r.prefix_searched, 1);
         assert_eq!(r.skipped_binary, 0);
-        assert_eq!(
-            r.counts.matches,
-            if mode == GrepMode::Files { None } else { Some(1) }
-        );
-        o.paths = vec![
-            c.path("prefix-nul.txt"),
-            c.path("unsearchable.txt"),
-            c.path("boundary.txt"),
-        ];
-        let r = c.search(&o);
-        assert_eq!(
-            r.skipped_binary, 1,
-            "binary scan must precede dropping incomplete tail"
-        );
-        assert_eq!(r.skipped_oversized, 1);
-        assert_eq!(r.prefix_searched, 1);
-        assert_eq!(r.counts.files, 0, "incomplete boundary line must not match");
+        assert_eq!(r.counts.files, 2);
+        let expected = if mode == GrepMode::Files { None } else { Some(4) };
+        assert_eq!(r.counts.matches, expected, "matches past 4 MiB count in {mode:?}");
+        if mode == GrepMode::Content {
+            let lines: Vec<_> = r.matches.iter().map(|m| (m.path.as_str(), m.line)).collect();
+            assert_eq!(
+                lines,
+                [
+                    ("big.txt", 1),
+                    ("big.txt", 2),
+                    ("big.txt", 3),
+                    ("boundary.txt", 1)
+                ]
+            );
+        }
     }
 }
 

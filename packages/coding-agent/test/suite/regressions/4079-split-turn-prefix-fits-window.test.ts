@@ -46,7 +46,7 @@ function isSummaryRequest(context: TranscriptContext): boolean {
 	return text.includes("<conversation>") || text.startsWith("# Conversation\n");
 }
 
-function seedOneLongTurn(harness: Harness): number {
+async function seedOneLongTurn(harness: Harness): Promise<number> {
 	const model = harness.getModel();
 	let timestamp = 1;
 	harness.sessionManager.appendMessage({
@@ -74,7 +74,7 @@ function seedOneLongTurn(harness: Harness): number {
 			timestamp: timestamp++,
 		});
 	}
-	const messages = harness.sessionManager.buildSessionContext().messages;
+	const messages = (await harness.sessionManager.buildSessionContext()).messages;
 	harness.session.agent.state.messages = messages;
 	return messages.reduce((total, message) => total + estimateTokens(message), 0);
 }
@@ -93,7 +93,7 @@ describe("#4079 a split-turn prefix summary fits the window", () => {
 			settings: { compaction: { keepRecentTokens: 1 } },
 		});
 		harnesses.push(harness);
-		const seeded = seedOneLongTurn(harness);
+		const seeded = await seedOneLongTurn(harness);
 		expect(seeded).toBeLessThan(CONTEXT_WINDOW);
 		expect(seeded + MAX_TOKENS).toBeGreaterThan(CONTEXT_WINDOW);
 		const summaryRequests: number[] = [];

@@ -3,6 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { FallbackCircuitAccess } from "./circuit.ts";
 import type { SelectorCooldowns } from "./cooldown.ts";
 import type { FallbackLogger } from "./log.ts";
+import type { FallbackRevertPolicy } from "./settings.ts";
 import type { UsageLimitScope } from "./usage-limit.ts";
 
 export interface ActiveFallbackState {
@@ -10,16 +11,20 @@ export interface ActiveFallbackState {
 	originalSelector: string;
 	originalThinkingLevel?: ThinkingLevel;
 	lastAppliedThinkingLevel?: ThinkingLevel;
-	/** Pin provenance: refusal contributions release on compaction, billing never. */
-	pinnedByRefusal: boolean;
+	/** A billing failure pinned the fallback; only a staying revert policy creates one (senpi#7989). */
 	pinnedByBilling: boolean;
-	/** Derived OR of the two provenance flags - the only field consumers read. */
+	/** Whether the session stays on the fallback at a turn boundary - the only field consumers read. */
 	pinned: boolean;
 	/** The original provider's login id when the episode began; a sign-in moves it and releases a billing pin (senpi#4099). */
 	recoveryRevision?: string;
+	/** Wall-clock reset the usage limit behind a billing pin stated; the pin releases once it passes (senpi#4085). */
+	pinnedUntil?: number;
 }
 
-export type FallbackReason = "transient" | "refusal" | "hard-error" | "billing";
+/** Outage classes only: a provider policy refusal never falls back (senpi#7989). */
+export type FallbackReason = "transient" | "hard-error" | "billing";
+/** `turn`: the fallback ends with its turn. `session`: a staying revert policy keeps it across turns. */
+export type FallbackScope = "turn" | "session";
 /** Absent: the original recovered after its cooldown. `fallback-unusable`: the fallback itself could not serve. */
 export type FallbackRevertCause = "fallback-unusable";
 export type CircuitFailure = { errorMessage?: string; retryAfterMs?: number };
@@ -32,6 +37,7 @@ export interface FallbackRungRefusal {
 export interface FallbackSettings {
 	modelFallback: boolean;
 	chains: Readonly<Record<string, readonly string[]>>;
+	revertPolicy: FallbackRevertPolicy;
 }
 
 export interface RetryFallbackControllerDeps {
@@ -62,6 +68,7 @@ export interface RetryFallbackControllerDeps {
 					to: string;
 					chainKey: string;
 					reason: FallbackReason;
+					scope: FallbackScope;
 					limit?: UsageLimitScope;
 			  }
 			| { type: "retry_fallback_reverted"; from: string; to: string; cause?: FallbackRevertCause }

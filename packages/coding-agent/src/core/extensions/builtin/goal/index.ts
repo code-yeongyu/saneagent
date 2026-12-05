@@ -1,6 +1,4 @@
 import { MANUAL_CONTINUE_CUSTOM_TYPE } from "../../../manual-continue.ts";
-import { GOAL_CONTINUATION_MESSAGE_TYPE } from "../../../messages.ts";
-import type { SessionEntry } from "../../../session-manager.ts";
 import {
 	buildDeadlineStopNotice,
 	type DeadlineStopData,
@@ -18,13 +16,22 @@ import { GoalDirectInputLifecycle } from "./direct-input-lifecycle.ts";
 import { GoalElapsedTicker } from "./elapsed-ticker.ts";
 import { formatGoalForTool, goalStatusLabel } from "./format.ts";
 import { goalLifecycleChanged, registerGoalLifecycleCollector } from "./lifecycle-facts.ts";
-import { GOAL_STALE_STOP_NOTICE, isResumeOfStoppedGoal, queueGoalContinuation } from "./lifecycle-helpers.ts";
+import {
+	GOAL_STALE_STOP_NOTICE,
+	isResumeOfStoppedGoal,
+	recoverMissingGoalContinuationStop,
+} from "./lifecycle-helpers.ts";
 import { GOAL_CONTINUATION_SCHEDULED_EVENT, MonitorAwareGoalContinuation } from "./monitor-continuation.ts";
 import { reengageGoalAfterReload } from "./reload-reengagement.ts";
 import { registerGoalFireNowRequest } from "./rpc-wait-surface.ts";
+import {
+	queueGoalContinuation,
+	readTrailingGoalContinuations,
+	readTrailingProviderFailure,
+} from "./session-start-continuation.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 import { interruptedRunHeld, markStopPaused, markStopResumed, pausedByStop, stopHoldLive } from "./stop-pause.ts";
-import { accountGoalUsage, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
+import { accountGoalUsage, clearGoal, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
 import { GOAL_STORE_CHANGED_EVENT, isGoalStoreChangedEvent } from "./store-changed-event.ts";
 import { goalStoreRef as buildGoalStoreRef } from "./store-ref.ts";
 import { staleGoalTodoReminder, todoResultAddsOpenTasks } from "./todo-gate.ts";
@@ -127,6 +134,20 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		refreshGoalUi,
 	});
 
+	// A full stop (oh-my-openagent#14390) clears the goal rather than pausing it, and cancels any continuation already
+	// scheduled, so nothing resumes the work now or after a reopen. The armed continuation is cancelled before the first
+	// await: a continuation falling due during the store reads, or a handler cut off at its budget, must not resume work.
+	pi.on("session_stop", async (_event, ctx) => {
+		monitorContinuation.syncGoal(null);
+		const goal = await readGoal(goalStoreRef(ctx));
+		if (goal === null) return undefined;
+		await accountCurrentAgentTurn(ctx, "active");
+		await clearGoal(goalStoreRef(ctx));
+		clearAgentGoalAccounting();
+		refreshGoalUiBestEffort(ctx, null);
+		return { stopped: [{ kind: "goal", id: goal.id, label: goal.objective }], failed: [] };
+	});
+
 	const unsubscribeGoalStoreChanged =
 		pi.events?.on(GOAL_STORE_CHANGED_EVENT, async (data) => {
 			if (!isGoalStoreChangedEvent(data)) return;
@@ -169,10 +190,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					...(lastTodoOutcome === undefined ? {} : { todoOutcome: lastTodoOutcome }),
 					...(end
 						? {
-								input: collectTurnEndLivenessInput(ctx, end, {
+								input: await collectTurnEndLivenessInput(ctx, end, {
 									goal,
 									todoOutcome: lastTodoOutcome,
-									deadlineStop: deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined,
+									deadlineStop:
+										deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined,
 									continuationPending,
 									monitor: monitorContinuation,
 								}),
@@ -186,6 +208,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const ref = goalStoreRef(ctx);
 		await migrateLegacyGoal(ref);
 		let goal = await readGoal(goalStoreRef(ctx));
+		// senpi#3015: a crash between the stop claim and the session append leaves the claim
+		// without its entries; re-append the missing ones once on reopen.
+		if (goal) await recoverMissingGoalContinuationStop(pi, ctx, goal);
 		// A process that died mid-turn never ran the quit-time abort that stops an active goal (senpi#5753). Stop it the
 		// same way here, so the resume prompt below asks before any continuation runs (senpi#5755). Opening that session
 		// at launch (`--continue`, `--session`) is the same resume, so it asks too.
@@ -210,7 +235,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		if (await pauseGoalWithHeldSession(ctx)) return;
 		// A goal a live Stop paused (a crashed run included) resumes with the session once the Stop is released, so the
 		// resume prompt would only restart its counter under the hold.
-		if (goal?.status === "paused" && stopHoldLive(ctx) && pausedByStop(ctx, goal.id)) return;
+		if (goal?.status === "paused" && stopHoldLive(ctx) && (await pausedByStop(ctx, goal.id))) return;
 		// Opening the session earns one reminder; renders and extension reloads do not.
 		// Stale stops retain active status, unlike user-paused or blocking stops.
 		if (
@@ -232,15 +257,16 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				ctx,
 				goal,
 				monitor: monitorContinuation,
-				countTrailingContinuations: () => countTrailingGoalContinuationEntries(ctx.sessionManager.getBranch()),
-				queueContinuation: () => queueGoalContinuationForCurrentSession(pi, ctx, goal),
+				readTrailingContinuations: async () => readTrailingGoalContinuations(await ctx.sessionManager.getBranch()),
+				queueContinuation: (limitWait) => queueGoalContinuationForCurrentSession(pi, ctx, goal, limitWait),
 			});
 		} else if (goal) {
 			// Migration-lite admission: a resumed session carrying a trailing flood of
 			// historical continuations must not reignite on load. Skip the auto-queue,
 			// leave the goal active (no status rewrite), and tell the user how to resume.
-			const trailingContinuations = countTrailingGoalContinuationEntries(ctx.sessionManager.getBranch());
-			if (trailingContinuations >= GOAL_CONTINUATION_CAP) {
+			const trailing = readTrailingGoalContinuations(await ctx.sessionManager.getBranch());
+			// A session a host restart interrupted is not a cold resume (senpi#7020): its streak goes on.
+			if (trailing.counted >= GOAL_CONTINUATION_CAP && event.continued !== true) {
 				// The load-time flood suppression parks the goal without rewriting its
 				// status, so the only resume signal left is the user's next message.
 				// Arm the one-shot latch the direct-input lifecycle fires when that
@@ -248,19 +274,37 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				// and the resumed session sits idle until the goal is recreated.
 				directInputLifecycle.armSuppressedLoadResume();
 				ctx.ui.notify(
-					`Goal auto-continuation suppressed for this resumed session (${trailingContinuations} historical continuations). Send a message to resume.`,
+					`Goal auto-continuation suppressed for this resumed session (${trailing.counted} historical continuations). Send a message to resume.`,
 					"info",
 				);
 			} else {
-				await queueGoalContinuationForCurrentSession(pi, ctx, goal);
+				// A run that ended on a provider error was waiting out its retry backoff, not cut by the restart: resume that
+				// wait, so the restart neither asks the provider again at once nor wakes every such session together (senpi#7449).
+				// Held engine turns ask nothing anyway; they keep the held wake the queue path records (senpi#3853).
+				const providerFailure =
+					(event.reason === "startup" || event.reason === "resume") && ctx.engineTurnsHeld?.() !== true
+						? readTrailingProviderFailure(await ctx.sessionManager.getBranch())
+						: undefined;
+				if (providerFailure !== undefined) {
+					monitorContinuation.resumeProviderRetryAfterRestart(ctx, goal, providerFailure);
+				} else {
+					await queueGoalContinuationForCurrentSession(pi, ctx, goal, trailing.waitingOutLimit);
+				}
 			}
 		}
 	});
 
 	// A Stop that lands while no turn runs emits no `session_abort`, so the goal pauses and resumes with the session here.
-	pi.on("session_hold_changed", async (event, ctx) => {
-		if (event.change === "paused") await pauseGoalWithHeldSession(ctx);
-		else await resumeGoalWithReleasedSession(ctx);
+	// Edges are applied one at a time against the hold as it is now: an input that admits no turn (a slash command)
+	// releases the Stop and takes it back within milliseconds, and handling those two edges concurrently let the resume
+	// write land after the pause read, leaving the goal running under a live Stop (senpi#6897).
+	let holdChange: Promise<void> = Promise.resolve();
+	pi.on("session_hold_changed", (_event, ctx) => {
+		const applied = holdChange.then(() =>
+			stopHoldLive(ctx) ? pauseGoalWithHeldSession(ctx).then(() => {}) : resumeGoalWithReleasedSession(ctx),
+		);
+		holdChange = applied.catch(() => {});
+		return applied;
 	});
 
 	pi.on("held_wakes_released", async (event, ctx) => {
@@ -291,14 +335,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// When the model starts tracking new open todo work while the thread has no
 	// goal (or only a stale, already-complete one), append a system reminder to
 	// the todo result so the model registers the goal when the work warrants it.
-	pi.on("tool_result", async (event, ctx) => {
-		if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
-		if (!todoResultAddsOpenTasks(event.details)) return undefined;
-		const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
-		if (reminder === undefined) return undefined;
-		staleGoalReminderSentThisTurn = true;
-		return { content: [...event.content, { type: "text" as const, text: reminder }] };
-	});
+	pi.on(
+		"tool_result",
+		async (event, ctx) => {
+			if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
+			if (!todoResultAddsOpenTasks(event.details)) return undefined;
+			const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
+			if (reminder === undefined) return undefined;
+			staleGoalReminderSentThisTurn = true;
+			return { content: [...event.content, { type: "text" as const, text: reminder }] };
+		},
+		{ tools: ["todo"] },
+	);
 
 	pi.on("agent_start", async (_event, ctx) => {
 		lastAgentEnd = undefined;
@@ -342,7 +390,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		agentTurnInProgress = false;
 		blockedThisTurnGoalId = null;
 		completedThisTurnGoalId = null;
-		if (goal?.status === "paused" && !stopHoldLive(ctx) && pausedByStop(ctx, goal.id)) {
+		if (goal?.status === "paused" && !stopHoldLive(ctx) && (await pausedByStop(ctx, goal.id))) {
 			markStopResumed(pi, goal.id);
 			goal = await updateGoal(goalStoreRef(ctx), { status: "active" }, "user");
 		}
@@ -364,10 +412,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			goal = continuationGoal;
 			syncContinuationGoal(ctx, goal);
 		}
-		const deadlineStop = deadlineStopPendingSinceLastTurn(ctx.sessionManager.getBranch()) !== undefined;
+		const deadlineStop = deadlineStopPendingSinceLastTurn(await ctx.sessionManager.getBranch()) !== undefined;
 		const todoOutcome = deadlineStop
 			? undefined
-			: todoOwedBackstop.afterAgentEnd({
+			: await todoOwedBackstop.afterAgentEnd({
 					ctx,
 					event,
 					goal,
@@ -377,7 +425,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				});
 		lastAgentEnd = event;
 		lastTodoOutcome = todoOutcome;
-		reportTurnEndLiveness(pi, ctx, event, {
+		await reportTurnEndLiveness(pi, ctx, event, {
 			goal,
 			todoOutcome,
 			deadlineStop,
@@ -403,7 +451,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		}
 	});
 
-	pi.on("session_shutdown", async (_event, ctx) => {
+	pi.on("session_shutdown", async (event, ctx) => {
 		retireLifecycleCollector?.();
 		activeContext = undefined;
 		unsubscribeGoalStoreChanged();
@@ -411,6 +459,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			await accountCurrentAgentTurn(ctx, "active");
 		}
 		clearAgentGoalAccounting();
+		// A graceful close stops the goal cleanly (oh-my-openagent#14313): it reopens paused, never mid-continuation.
+		if (event.closed === true && (await readGoal(goalStoreRef(ctx)))?.status === "active")
+			await updateGoal(goalStoreRef(ctx), { status: "paused" }, "user");
 		goalTicker.stop();
 		monitorContinuation.dispose();
 	});
@@ -453,12 +504,14 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		extensionApi: ExtensionAPI,
 		ctx: ExtensionContext,
 		goal: Goal,
+		limitWait = false,
 	): Promise<void> {
 		const continuedGoal = await queueGoalContinuation(extensionApi, ctx, goal, {
 			continuationPending,
 			markContinuationPending: () => {
 				continuationPending = true;
 			},
+			limitWait,
 		});
 		if (continuedGoal === null) {
 			clearAgentGoalAccounting();
@@ -486,7 +539,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	async function resumeGoalWithReleasedSession(ctx: ExtensionContext): Promise<void> {
 		if (stopHoldLive(ctx)) return;
 		const goal = await readGoal(goalStoreRef(ctx));
-		if (goal?.status !== "paused" || !pausedByStop(ctx, goal.id)) return;
+		if (goal?.status !== "paused" || !(await pausedByStop(ctx, goal.id))) return;
 		markStopResumed(pi, goal.id);
 		const resumed = await updateGoal(goalStoreRef(ctx), { status: "active" }, "user");
 		beginAgentGoalAccounting(resumed);
@@ -580,22 +633,6 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		}
 		return goal;
 	}
-}
-
-/**
- * Counts goal-continuation entries queued since the most recent real user message
- * in the current branch (mirrors the todo-gate / todo-bridge backward branch read).
- * A real user message is the only reset: the assistant turns in between are exactly
- * the unattended loop this admission guard exists to stop.
- */
-function countTrailingGoalContinuationEntries(entries: readonly SessionEntry[]): number {
-	let count = 0;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const entry = entries[index];
-		if (entry?.type === "message" && entry.message.role === "user") break;
-		if (entry?.type === "custom_message" && entry.customType === GOAL_CONTINUATION_MESSAGE_TYPE) count += 1;
-	}
-	return count;
 }
 
 function goalStoreRef(ctx: ExtensionContext): GoalStoreRef {

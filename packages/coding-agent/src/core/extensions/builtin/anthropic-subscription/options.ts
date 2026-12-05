@@ -1,25 +1,19 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Api, Context, Model, SimpleStreamOptions, ThinkingBudgets, ThinkingLevel } from "@earendil-works/pi-ai";
-import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
-import {
-	PROJECT_RULES_END_MARKER,
-	PROJECT_RULES_HEADING,
-	PROJECT_RULES_REGION_END_MARKER,
-	PROJECT_RULES_REGION_START_MARKER,
-	PROJECT_RULES_START_MARKER,
-} from "../rules/rules/constants.ts";
+import type { InstructionScope } from "../../../instruction-scope.ts";
+import { grantHolds, SESSION_GRANT, sessionGrantSet } from "../../../session-grants.ts";
+import { claudeSettingSources } from "./claude-setting-sources.ts";
 import { sdkModelId } from "./context-window.ts";
 import { presetAppendDeprecationGuidance } from "./guidance.ts";
-import { claudeCodeQueryEnvironment } from "./query-environment.ts";
+import { extractAgentsAppend, extractProjectRulesAppend, extractSkillsAppend } from "./preset-append.ts";
+import { claudeCodeInlineSettings, claudeCodeQueryEnvironment } from "./query-environment.ts";
 import { requireAnthropicSubscriptionCwd } from "./session-cwd.ts";
-import type { EffortLevel, Options, SettingSource, ThinkingConfig } from "./sdk-boundary.ts";
+import type { EffortLevel, Options, ThinkingConfig } from "./sdk-boundary.ts";
 import {
 	type AnthropicSubscriptionProviderSettings,
-	type AnthropicSubscriptionSystemPromptMode,
 	type AnthropicSubscriptionTokenInjection,
 	loadAnthropicSubscriptionProviderSettingsFromDisk,
+	loadInstructionScopeFromDisk,
+	resolveClaudeAiConnectorsEnabled,
 	resolveCompactionOwner,
 	resolveSystemPromptMode,
 } from "./settings.ts";
@@ -40,6 +34,8 @@ export interface AnthropicSubscriptionQueryOptionsInput {
 	readonly pathToClaudeCodeExecutable?: string;
 	readonly sessionId?: string;
 	readonly onGuidance?: (text: string) => void;
+	/** Where the user's own instructions may come from (omo#15455); read from the agent dir's settings when absent. */
+	readonly instructionScope?: InstructionScope;
 }
 
 const ADAPTIVE_THINKING_MODEL_MARKERS = [
@@ -123,132 +119,6 @@ function mapThinkingTokens(reasoning: ThinkingLevel, thinkingBudgets: ThinkingBu
 		: DEFAULT_THINKING_BUDGETS[budgetLevel];
 }
 
-function findAgentsMdInParents(cwd: string): string | undefined {
-	let current = resolve(cwd);
-	while (true) {
-		const candidate = join(current, "AGENTS.md");
-		if (existsSync(candidate)) return candidate;
-		const parent = dirname(current);
-		if (parent === current) return undefined;
-		current = parent;
-	}
-}
-
-function sanitizeAgentsContent(content: string): string {
-	const configDirectory = CONFIG_DIR_NAME.replace(/^\./, "");
-	const escapedConfigDirectory = configDirectory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return content
-		.replace(new RegExp(`~/${escapedConfigDirectory}\\b`, "gi"), "~/.claude")
-		.replace(new RegExp(`(^|[\\s'"\`])\\.${escapedConfigDirectory}/`, "g"), "$1.claude/")
-		.replace(new RegExp(`\\b${escapedConfigDirectory}\\b`, "gi"), "environment");
-}
-
-function extractAgentsAppend(cwd: string): string | undefined {
-	const agentsPath = findAgentsMdInParents(cwd) ?? join(getAgentDir(), "AGENTS.md");
-	if (!existsSync(agentsPath)) return undefined;
-	try {
-		const content = sanitizeAgentsContent(readFileSync(agentsPath, "utf-8").trim());
-		return content.length > 0 ? `# CLAUDE.md\n\n${content}` : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-function claudeSkillsPath(path: string, cwd: string): string {
-	const targets = [
-		[join(getAgentDir(), "skills"), "~/.claude/skills"],
-		[join(cwd, CONFIG_DIR_NAME, "skills"), ".claude/skills"],
-	] as const;
-	for (const [root, claudeRoot] of targets) {
-		const inside = relative(root, path);
-		if (inside !== "" && (/^\.\.(?:[\\/]|$)/.test(inside) || isAbsolute(inside))) continue;
-		const candidate = inside === "" ? claudeRoot : `${claudeRoot}/${inside.split(sep).join("/")}`;
-		return resolvesToSameFile(candidate, path, cwd, homedir()) ? candidate : path;
-	}
-	return path;
-}
-
-function expandDisplayPath(candidate: string, cwd: string, home: string): string {
-	if (candidate === "~") return home;
-	if (candidate.startsWith("~/")) return join(home, candidate.slice(2));
-	return isAbsolute(candidate) ? candidate : resolve(cwd, candidate);
-}
-
-function resolvesToSameFile(candidate: string, path: string, cwd: string, home: string): boolean {
-	try {
-		return realpathSync(expandDisplayPath(candidate, cwd, home)) === realpathSync(expandDisplayPath(path, cwd, home));
-	} catch {
-		return false;
-	}
-}
-
-// The catalog names each skill root once in `<skill_roots>` and locates skills by `rN/` alias, so the roots carry the
-// paths; a catalog without that table carries absolute `<location>` paths instead.
-function rewriteSkillsLocations(skillsBlock: string, cwd: string): string {
-	const withRoots = skillsBlock.replace(/<skill_roots>[\s\S]*?<\/skill_roots>/, (table) =>
-		table.replace(/<(r\d+)>([^<]+)<\/\1>/g, (_match, alias: string, root: string) => {
-			return `<${alias}>${claudeSkillsPath(root, cwd)}</${alias}>`;
-		}),
-	);
-	return withRoots.replace(/<location>([^<]+)<\/location>/g, (_match, location: string) => {
-		return `<location>${claudeSkillsPath(location, cwd)}</location>`;
-	});
-}
-
-function extractSkillsAppend(systemPrompt: string | undefined, cwd: string): string | undefined {
-	if (!systemPrompt) return undefined;
-	const marker = "The following skills provide specialized instructions for specific tasks.";
-	const start = systemPrompt.indexOf(marker);
-	const end = start === -1 ? -1 : systemPrompt.indexOf("</available_skills>", start);
-	if (end === -1) return undefined;
-	return rewriteSkillsLocations(systemPrompt.slice(start, end + "</available_skills>".length).trim(), cwd);
-}
-
-/**
- * This lane rebuilds the prompt from the `claude_code` preset plus `append`, so any
- * region of senpi's composed prompt without an extractor here never reaches the model.
- *
- * Located by the rules builtin's opaque region sentinels rather than the model-facing
- * `<project_rules>` tags, which surrounding prompt content may legitimately contain.
- * The sentinels are a reserved wire literal but nothing neutralizes them outside the block, so
- * each candidate is structurally validated and rejected candidates are skipped - otherwise a
- * context file carrying one would shadow the real block or cross-match its end sentinel.
- * Fail-closed on a missing end sentinel: never read to end-of-string, or the sections
- * extensions append after this one get relabelled as project rules.
- */
-function extractProjectRulesAppend(systemPrompt: string | undefined): string | undefined {
-	if (!systemPrompt) return undefined;
-	let searchFrom = 0;
-	while (searchFrom <= systemPrompt.length) {
-		const sentinelStart = systemPrompt.indexOf(PROJECT_RULES_REGION_START_MARKER, searchFrom);
-		if (sentinelStart === -1) return undefined;
-		const regionStart = sentinelStart + PROJECT_RULES_REGION_START_MARKER.length;
-		const regionEnd = systemPrompt.indexOf(PROJECT_RULES_REGION_END_MARKER, regionStart);
-		if (regionEnd === -1) return undefined;
-		const region = systemPrompt.slice(regionStart, regionEnd).trim();
-		if (isProjectRulesEnvelope(region)) return region;
-		searchFrom = regionStart;
-	}
-	return undefined;
-}
-
-function isProjectRulesEnvelope(region: string): boolean {
-	return (
-		region.startsWith(`${PROJECT_RULES_START_MARKER}\n${PROJECT_RULES_HEADING}\n`) &&
-		region.endsWith(`\n${PROJECT_RULES_END_MARKER}`)
-	);
-}
-
-function resolveSettingSources(
-	providerSettings: AnthropicSubscriptionProviderSettings,
-	mode: AnthropicSubscriptionSystemPromptMode,
-	authLane: AnthropicSubscriptionAuthLane,
-): SettingSource[] {
-	if (providerSettings.settingSources !== undefined) return [...providerSettings.settingSources];
-	if (mode !== "preset-append" || authLane !== "ambient") return [];
-	return ["user", "project"];
-}
-
 export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscriptionQueryOptionsInput): Options {
 	const cwd = requireAnthropicSubscriptionCwd(input.cwd);
 	const providerSettings = input.providerSettings ?? loadAnthropicSubscriptionProviderSettingsFromDisk(cwd);
@@ -264,10 +134,13 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 		if (deprecation !== undefined) input.onGuidance(deprecation);
 	}
 	const authLane = input.authLane ?? providerSettings.tokenInjection ?? "ambient";
+	const scope = input.instructionScope ?? loadInstructionScopeFromDisk(cwd);
+	// The session's own policy (senpi#7944): without `context.files` no AGENTS.md is appended and no setting source loads.
+	const grants = sessionGrantSet(input.streamOptions?.sessionGrants);
 	const append =
 		mode === "preset-append"
 			? [
-					extractAgentsAppend(cwd),
+					grantHolds(grants, SESSION_GRANT.contextFiles) ? extractAgentsAppend(cwd, scope) : undefined,
 					extractSkillsAppend(input.context.systemPrompt, cwd),
 					extractProjectRulesAppend(input.context.systemPrompt),
 				].filter((part): part is string => part !== undefined)
@@ -282,6 +155,7 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 	const emptyToolContext = (input.context.tools?.length ?? 0) === 0;
 	const strictMcpConfig = toolLessRequest || (providerSettings.strictMcpConfig ?? !appendSystemPrompt);
 	const senpiOwnsCompaction = resolveCompactionOwner(providerSettings) === "senpi";
+	const claudeAiConnectorsEnabled = resolveClaudeAiConnectorsEnabled(providerSettings);
 	const queryOptions: Options = {
 		cwd,
 		model: sdkModelId(input.model),
@@ -293,12 +167,16 @@ export function buildAnthropicSubscriptionQueryOptions(input: AnthropicSubscript
 		systemPrompt,
 		// Exactly one compaction owner: senpi by default, so Claude Code's native auto-compact is off
 		// (senpi's overflow recovery covers the hard limit); `compactionOwner: "sdk"` hands it back.
-		// configFingerprint hashes `settings`, so an owner change restarts the resident process.
-		settings: { autoCompactEnabled: !senpiOwnsCompaction },
-		settingSources: resolveSettingSources(providerSettings, mode, authLane),
+		// configFingerprint hashes `settings`, so an owner or connector change restarts the resident process.
+		settings: claudeCodeInlineSettings(senpiOwnsCompaction, claudeAiConnectorsEnabled),
+		settingSources: claudeSettingSources(providerSettings, { mode, authLane, scope, ...(grants ? { grants } : {}) }),
 	};
-	const environment = claudeCodeQueryEnvironment(input.model, senpiOwnsCompaction);
-	if (environment) queryOptions.env = environment;
+	queryOptions.env = claudeCodeQueryEnvironment(
+		input.model,
+		senpiOwnsCompaction,
+		undefined,
+		claudeAiConnectorsEnabled,
+	);
 	if (input.pathToClaudeCodeExecutable) queryOptions.pathToClaudeCodeExecutable = input.pathToClaudeCodeExecutable;
 	if (toolLessRequest) queryOptions.maxTurns = 1;
 	if (strictMcpConfig) queryOptions.extraArgs = { "strict-mcp-config": null };

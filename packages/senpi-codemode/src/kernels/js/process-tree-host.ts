@@ -23,7 +23,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 	return typeof value === "object" && value !== null;
 }
 
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, 0);
@@ -33,7 +33,7 @@ export function isProcessAlive(pid: number): boolean {
 	}
 }
 
-export function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
+function signalProcess(pid: number, signal: NodeJS.Signals): boolean {
 	if (!Number.isInteger(pid) || pid <= 0) return false;
 	try {
 		process.kill(pid, signal);
@@ -52,7 +52,7 @@ function ps(args: readonly string[]): Promise<string> {
 	});
 }
 
-export async function readProcessTable(): Promise<Map<number, number[]>> {
+async function readProcessTable(): Promise<Map<number, number[]>> {
 	const children = new Map<number, number[]>();
 	if (process.platform === "win32") return children;
 	const stdout = await ps(["-axo", "pid=,ppid="]);
@@ -68,7 +68,7 @@ export async function readProcessTable(): Promise<Map<number, number[]>> {
 	return children;
 }
 
-export function collectDescendants(table: ReadonlyMap<number, readonly number[]>, roots: readonly number[]): number[] {
+function collectDescendants(table: ReadonlyMap<number, readonly number[]>, roots: readonly number[]): number[] {
 	const seen = new Set<number>(roots);
 	const queue = [...roots];
 	const descendants: number[] = [];
@@ -85,7 +85,7 @@ export function collectDescendants(table: ReadonlyMap<number, readonly number[]>
 	return descendants;
 }
 
-export function ownedRoots(
+function ownedRoots(
 	table: ReadonlyMap<number, readonly number[]>,
 	parentPid: number,
 	roots: readonly number[],

@@ -73,6 +73,11 @@ export interface TerminalExitView {
 	readonly exitResult: Pick<TerminalSessionExit, "exitCode" | "signal" | "cancelled" | "timedOut"> | null;
 	/** Set when the opt-in auto-reap stopped the session at this age (senpi#6201). */
 	readonly autoReapedAfterMinutes?: number;
+	/**
+	 * Set when `interrupt { background: "stop" }` stopped the session: its notice does not wake. `turnId` is the interrupted
+	 * turn that started it; absent when the stop took the session's whole background set (senpi#7862).
+	 */
+	readonly stoppedByInterrupt?: { readonly turnId?: string };
 	fullOutput(): string;
 }
 

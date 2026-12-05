@@ -108,13 +108,13 @@ async function countLoopTurnsDuring<T>(work: () => Promise<T>): Promise<{ value:
 	}
 }
 
-function snapshot(manager: SessionManager) {
+async function snapshot(manager: SessionManager) {
 	return {
 		sessionId: manager.getSessionId(),
 		cwd: manager.getCwd(),
 		leafId: manager.getLeafId(),
-		entries: manager.getEntries(),
-		context: manager.buildSessionContext(),
+		entries: await manager.getEntries(),
+		context: await manager.buildSessionContext(),
 	};
 }
 
@@ -125,25 +125,25 @@ describe("issue #3518: opening a large session yields to the event loop", () => 
 		const asyncPath = join(dir, "async.jsonl");
 		writeTranscript(syncPath, dir);
 		writeTranscript(asyncPath, dir);
-		const expected = snapshot(SessionManager.open(syncPath));
+		const expected = await snapshot(SessionManager.open(syncPath));
 
 		const { value: manager, turns } = await countLoopTurnsDuring(() =>
 			SessionManager.openAsync(asyncPath, undefined, undefined, undefined, steppingSlicer()),
 		);
 
 		expect(turns).toBeGreaterThanOrEqual(ENTRY_COUNT / 10);
-		const actual = snapshot(manager);
+		const actual = await snapshot(manager);
 		expect(actual).toEqual(expected);
 		expect(actual.entries).toHaveLength(ENTRY_COUNT);
 		manager.appendMessage({ role: "user", content: [{ type: "text", text: "after reopen" }], timestamp: 1 });
-		expect(SessionManager.open(asyncPath).getEntries()).toHaveLength(ENTRY_COUNT + 1);
+		expect(await SessionManager.open(asyncPath).getEntries()).toHaveLength(ENTRY_COUNT + 1);
 	});
 
 	test("openAsync matches open for a missing, an empty and a non-session file", async () => {
 		const dir = tempDir();
 		const missing = await SessionManager.openAsync(join(dir, "missing.jsonl"), undefined, dir, { id: "caller-id" });
 		expect(missing.getSessionId()).toBe("caller-id");
-		expect(missing.getEntries()).toEqual([]);
+		expect(await missing.getEntries()).toEqual([]);
 
 		writeFileSync(join(dir, "empty.jsonl"), "");
 		const empty = await SessionManager.openAsync(join(dir, "empty.jsonl"), undefined, dir, { id: "empty-id" });
@@ -162,8 +162,8 @@ describe("issue #3518: opening a large session yields to the event loop", () => 
 			writeTranscript(path, dir);
 			appendFileSync(path, '\n{"type":"message","id":"torn","parentId":"entry-1999","mess');
 		}
-		const expected = snapshot(SessionManager.open(syncPath));
-		const actual = snapshot(
+		const expected = await snapshot(SessionManager.open(syncPath));
+		const actual = await snapshot(
 			await SessionManager.openAsync(asyncPath, undefined, undefined, undefined, steppingSlicer()),
 		);
 
@@ -190,7 +190,7 @@ describe("issue #3518: opening a large session yields to the event loop", () => 
 
 		const manager = await SessionManager.openAsync(path, undefined, undefined, undefined, slicer);
 
-		const ids = manager.getEntries().map((entry) => entry.id);
+		const ids = (await manager.getEntries()).map((entry) => entry.id);
 		expect(ids.slice(0, ENTRY_COUNT)).toEqual(Array.from({ length: ENTRY_COUNT }, (_, index) => `entry-${index}`));
 		expect(ids).toHaveLength(ENTRY_COUNT + 1);
 		expect(ids.at(-1)).toBe("late");
@@ -210,7 +210,7 @@ describe("issue #3518: opening a large session yields to the event loop", () => 
 		);
 
 		const reopened = await SessionManager.openAsync(path, undefined, undefined, undefined, steppingSlicer());
-		expect(reopened.getEntries()).toHaveLength(ENTRY_COUNT);
+		expect(await reopened.getEntries()).toHaveLength(ENTRY_COUNT);
 	});
 
 	test("a session worker isolate loads its session file in one blocking pass", async () => {
@@ -238,7 +238,7 @@ describe("issue #3518: opening a large session yields to the event loop", () => 
 		const sessionPath = join(dir, "host.jsonl");
 		writeTranscript(sessionPath, dir);
 		const createRuntime: CreateAgentSessionRuntimeFactory = async (options) => {
-			new ProjectTrustStore(options.agentDir).set(options.cwd, true);
+			await new ProjectTrustStore(options.agentDir).set(options.cwd, true);
 			return {
 				session: {
 					...fakeSessionBase(options),
