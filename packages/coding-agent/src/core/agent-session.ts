@@ -91,6 +91,7 @@ import {
 } from "@earendil-works/pi-ai/compat";
 import { getCursorContextLimit } from "@earendil-works/pi-ai/utils/cursor-context-limit";
 import { isOAuthRefreshUnavailableError } from "@earendil-works/pi-ai/utils/oauth-refresh-error";
+import { isNonRecoverableFixedOverheadOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import { retryTransientCall } from "@earendil-works/pi-ai/utils/retry";
 import { extract429RetryAfterMs, parseRetryAfterMsMarker } from "@earendil-works/pi-ai/utils/retry-hint";
 import { retryBackoffDelayMs } from "@earendil-works/pi-ai/utils/retry-profile/backoff";
@@ -4179,8 +4180,9 @@ export class AgentSession {
 			contextUsage.tokens !== null &&
 			shouldCompact(contextUsage.tokens, contextUsage.contextWindow, settings);
 		const isOverflow =
-			(isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
-			this._isCursorPayloadOverflow(message);
+			!isNonRecoverableFixedOverheadOverflow(message) &&
+			((isContextOverflow(message, model.contextWindow) && (sameModel || currentContextNeedsCompaction)) ||
+				this._isCursorPayloadOverflow(message));
 		if (isOverflow) {
 			if (settings.enabled || isTurnStuckOnContextOverflow(message, model.contextWindow)) return "overflow";
 			return undefined;
@@ -12366,11 +12368,12 @@ export class AgentSession {
 			usageScope.projected &&
 			isRecoverableLength(assistantMessage, limitsModel?.maxTokens ?? 0);
 		const isOverflow =
-			(overflowEvidenceApplies &&
+			!isNonRecoverableFixedOverheadOverflow(assistantMessage) &&
+			((overflowEvidenceApplies &&
 				isContextOverflow(assistantMessage, contextWindow) &&
 				(sameModel || currentContextNeedsCompaction)) ||
-			recoverableLength ||
-			this._isCursorPayloadOverflow(assistantMessage);
+				recoverableLength ||
+				this._isCursorPayloadOverflow(assistantMessage));
 		if (isOverflow && !settings.enabled && !isTurnStuckOnContextOverflow(assistantMessage, contextWindow)) {
 			return false;
 		}

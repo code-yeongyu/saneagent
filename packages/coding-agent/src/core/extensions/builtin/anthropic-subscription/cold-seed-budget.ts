@@ -5,6 +5,7 @@ import {
 	type Context,
 	isContextOverflow,
 	type Model,
+	TURN_RETRY_SUPPRESSION_PREFIX,
 } from "@earendil-works/pi-ai";
 import { serializedPayloadBytes } from "./prompt-directive-dedupe.ts";
 import type { ContentBlockParam } from "./sdk-boundary.ts";
@@ -55,6 +56,56 @@ export class ColdSeedOverflowError extends Error {
 		this.estimatedTokens = estimatedTokens;
 		this.contextWindow = contextWindow;
 	}
+}
+
+export interface FixedOverheadBreakdown {
+	readonly systemPromptTokens: number;
+	readonly toolSchemaTokens: number;
+	readonly totalTokens: number;
+}
+
+export class FixedOverheadOverflowError extends Error {
+	readonly estimatedTokens: number;
+	readonly contextWindow: number;
+	readonly breakdown: FixedOverheadBreakdown;
+
+	constructor(estimatedTokens: number, contextWindow: number, breakdown: FixedOverheadBreakdown) {
+		super(
+			`${TURN_RETRY_SUPPRESSION_PREFIX}Fixed request overhead ` +
+				`(system prompt ~${breakdown.systemPromptTokens} tokens + tool schemas ~${breakdown.toolSchemaTokens} tokens = about ${estimatedTokens} tokens) ` +
+				`exceeds the model context window (${contextWindow} tokens); compaction cannot reduce it. ` +
+				"Disable unused tools or connectors, reduce the system prompt, or switch to a model with a larger context window.",
+		);
+		this.name = "FixedOverheadOverflowError";
+		this.estimatedTokens = estimatedTokens;
+		this.contextWindow = contextWindow;
+		this.breakdown = breakdown;
+	}
+}
+
+export function estimateFixedOverheadTokens(context: Pick<Context, "systemPrompt" | "tools">): FixedOverheadBreakdown {
+	const systemPromptBytes = Buffer.byteLength(context.systemPrompt ?? "", "utf8");
+	const toolSchemaBytes = Buffer.byteLength(JSON.stringify(context.tools ?? []), "utf8");
+	const systemPromptTokens = Math.ceil(systemPromptBytes / UTF8_BYTES_PER_TOKEN_FLOOR);
+	const toolSchemaTokens = Math.ceil(toolSchemaBytes / UTF8_BYTES_PER_TOKEN_FLOOR);
+	return {
+		systemPromptTokens,
+		toolSchemaTokens,
+		totalTokens: Math.ceil((systemPromptBytes + toolSchemaBytes) / UTF8_BYTES_PER_TOKEN_FLOOR),
+	};
+}
+
+export function fixedOverheadOverflow(
+	model: Model<Api>,
+	context: Pick<Context, "systemPrompt" | "tools">,
+	calibration = 1,
+): FixedOverheadOverflowError | undefined {
+	if (!(model.contextWindow > 0)) return undefined;
+	const breakdown = estimateFixedOverheadTokens(context);
+	const calibratedTokens = Math.ceil(breakdown.totalTokens * Math.max(1, calibration));
+	return calibratedTokens > model.contextWindow
+		? new FixedOverheadOverflowError(calibratedTokens, model.contextWindow, breakdown)
+		: undefined;
 }
 
 export function estimateColdSeedTokens(
