@@ -1,6 +1,6 @@
 import { LEGACY_PROVIDER_IDS } from "../../legacy-provider-ids.ts";
 import type { ProviderEnv } from "../../types.ts";
-import type { Credential, OAuthCredentials } from "../types.ts";
+import type { Credential, OAuthCredential, OAuthCredentials } from "../types.ts";
 
 export type { Credential };
 
@@ -8,7 +8,24 @@ export const DEFAULT_SLOT_NAME = "default";
 
 export type CredentialSlotSource = "login" | "import" | "env";
 
-export type CredentialSlot = Partial<OAuthCredentials> & {
+/** The named OAuth fields a slot carries; no index signature, so a misspelled slot field does not compile. */
+type SlotOAuthFields = Pick<
+	OAuthCredential,
+	| "refresh"
+	| "access"
+	| "expires"
+	| "route"
+	| "issuer"
+	| "subject"
+	| "clientId"
+	| "email"
+	| "idToken"
+	| "scopes"
+	| "planUsageEnabled"
+	| "loginId"
+>;
+
+export type CredentialSlot = Partial<SlotOAuthFields> & {
 	/** Immutable operational identity. */
 	name: string;
 	/** Optional presentation metadata; never used for credential selection. */
@@ -20,6 +37,8 @@ export type CredentialSlot = Partial<OAuthCredentials> & {
 	expires?: number;
 	/** Provider-scoped values this account carries (a Kimi region, a Cloudflare account id). */
 	env?: ProviderEnv;
+	/** The account signed out: its tokens are cleared and rotation never hands it to a session. */
+	signedOut?: boolean;
 };
 
 const OAUTH_ACCOUNT_FIELDS = [
