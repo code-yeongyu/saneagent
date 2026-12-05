@@ -120,7 +120,7 @@ describe("#3121 resume with compaction disabled and a registered compaction owne
 		await resumed.session.prompt("continue");
 
 		expect(events).toContainEqual(expect.objectContaining({ type: "compaction_end", accepted: true }));
-		const compactions = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		const compactions = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction");
 		expect(compactions.map((entry) => entry.summary)).toEqual(["owner summary"]);
 		const providerCall = harness.faux.getCallLog().at(-1);
 		if (!providerCall) throw new Error("expected a provider request after the owner compacted");
