@@ -590,13 +590,15 @@ A death is reported however the host first hears of it: a broken control pipe
 with the host's memory state when it can be read (macOS memory pressure level
 and swap in use; Linux available memory and swap in use) and, for Python, the
 kernel's last memory reading. The Python prelude's parent watch names itself
-instead when it stops the kernel. Python results report the user globals
+instead when it stops the kernel. Python and JavaScript results report the user globals
 defined so far (`globalNames`, at most 64, and `globalCount`); the notice lists
-the ones a dead kernel took with it (`Lost: helper, rows`). The session keeps
-that list in `<artifacts>/kernels/py-globals.json`, so the first result of a
+up to 50 of the ones a lost or restarted kernel took with it (`Lost: helper, rows`,
+plus the remaining and total count when more than 50 were defined) and records
+them in `details.kernel`. The session keeps that list in
+`<artifacts>/kernels/<language>-globals.json`, so the first result of a
 kernel started by a later generation of the same session (a reload, including
 the automatic config reload, a host restart, or a resume) says
-`[py kernel is new: ...; every global it held is gone. Lost: ...]`. A reset
+`[<language> kernel is new: ...; every global it held is gone. Lost: ...]`. A reset
 clears the list.
 
 Commands a cell runs through `Bun.$` never read the host's terminal: the worker
