@@ -680,7 +680,7 @@ jobs:
     # a slow Windows runner stays inside it, while a hung suite fails within minutes. The job cap is the sum of the
     # suite step caps plus 10 minutes of shared setup, so one hung suite holds the runner only for its own budget
     # and the later suites still run (#7192).
-    timeout-minutes: 28
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -847,6 +847,38 @@ jobs:
         if: always() && steps.bash_console_test_temp_snapshot.outcome == 'success'
         shell: bash
         run: node scripts/test-temp-guard.mjs check local-ignore/bash-console-test-temp-before.json
+
+      # senpi#2628: a stored tool image is read-only, and deleting a session removes its images. On Windows a read-only
+      # file or folder carries the read-only attribute, which removal has to clear first; on Linux and macOS only POSIX
+      # modes are exercised. The JSON check fails the job if either file was skipped instead of run.
+      - name: Snapshot OS temp before tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        id: tool_media_test_temp_snapshot
+        shell: bash
+        run: node scripts/test-temp-guard.mjs snapshot local-ignore/tool-media-test-temp-before.json --export-env
+
+      - name: Run tool-image media store and session delete tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.tool_media_test_temp_snapshot.outcome == 'success' }}
+        id: tool_media
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          node ../../scripts/run-tests.mjs vitest run test/rpc-tool-media-store.test.ts test/session-selector-delete-media.test.ts --reporter=default --reporter=json --outputFile=vitest-tool-media.json
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-tool-media.json", "utf8"));
+            for (const name of ["rpc-tool-media-store.test.ts", "session-selector-delete-media.test.ts"]) {
+              const file = r.testResults.find((t) => t.name.replace(/\\/g, "/").endsWith("/" + name));
+              const passed = file ? file.assertionResults.filter((a) => a.status === "passed").length : 0;
+              console.log(name + " passed=" + passed);
+              if (passed === 0) process.exit(1);
+            }
+          '
+        working-directory: packages/coding-agent
+
+      - name: Check OS temp after tests
+        if: always() && steps.tool_media_test_temp_snapshot.outcome == 'success'
+        shell: bash
+        run: node scripts/test-temp-guard.mjs check local-ignore/tool-media-test-temp-before.json
 
       # On Linux the PTY suite runs in test-workspaces and these coding-agent files run in the test-coding-agent shards
       # (senpi#6637, senpi#7700); macos-combined runs them on macOS.
