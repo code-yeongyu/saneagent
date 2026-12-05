@@ -206,12 +206,14 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 			let browser: ConnectedBrowser | undefined = signedInBrowser;
 			let renderTruncated = false;
 			let renderedUrl: string | undefined;
+			let renderedHtml: string | undefined;
 
 			if (isHtml && format !== "html") {
 				const convert = format === "markdown" ? htmlToMarkdown : htmlToText;
 				text = await convert(raw, fetched.url);
 				converted = true;
-				if (!signedInPage && (await looksLikeAppShell(raw, fetched.url))) {
+				// A refused response fails below whatever a browser would show, so it opens no browser.
+				if (!signedInPage && fetched.status < 400 && (await looksLikeAppShell(raw, fetched.url))) {
 					const budgetMs = startedAt + timeoutSeconds * 1000 - Date.now();
 					let outcome: RenderOutcome = {
 						skipped: { reason: "disabled", message: `${BROWSER_ENV}=0 turns browser reads off` },
@@ -226,6 +228,7 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 						browser = outcome.browser;
 						renderTruncated = outcome.truncated === true;
 						renderedUrl = outcome.url;
+						renderedHtml = outcome.html;
 					} else {
 						renderSkipped = outcome.skipped;
 					}
@@ -236,7 +239,8 @@ export function createWebfetchTool(options: WebfetchToolOptions = {}) {
 				url: params.url,
 				finalUrl: renderedUrl ?? fetched.url,
 				status: fetched.status,
-				raw,
+				// A rendered read is judged by the page the browser showed, which can be a challenge the static shell was not.
+				raw: renderedHtml ?? raw,
 				isHtml,
 				text,
 				emptyExplained: renderSkipped !== undefined,
@@ -289,6 +293,8 @@ function isBrowserEnabled(): boolean {
 
 interface RenderOutcome {
 	readonly text?: string;
+	/** The rendered page's HTML with its scripts removed. */
+	readonly html?: string;
 	readonly url?: string;
 	readonly browser?: ConnectedBrowser;
 	readonly truncated?: boolean;
@@ -313,11 +319,12 @@ async function readRendered(
 			timeoutMs: budgetMs,
 			...(signal === undefined ? {} : { signal }),
 		});
-		const text = await convert(await stripScripts(page.html, page.url), page.url);
+		const html = await stripScripts(page.html, page.url);
+		const text = await convert(html, page.url);
 		if (text.trim().length <= staticText.trim().length) {
 			return { skipped: { reason: "no_more_text", message: "the rendered page had no more text" } };
 		}
-		return { text, url: page.url, browser, truncated: page.truncated };
+		return { text, html, url: page.url, browser, truncated: page.truncated };
 	} catch (error) {
 		if (signal?.aborted) throw error;
 		if (error instanceof BrowserSkillError) return { skipped: error.skip };
