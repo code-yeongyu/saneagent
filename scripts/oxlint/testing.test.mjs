@@ -11,6 +11,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const sleepCode = "senpi-testing(no-fixed-sleep)";
 const flakeCode = "senpi-testing(no-flake-masking)";
 const mockCode = "senpi-testing(no-module-mock)";
+const catalogCode = "senpi-testing(no-literal-catalog-lookup)";
 
 // Exercise the ratchet configuration (the shipped config that enables these rules), not a
 // test-only visitor: losing its jsPlugins entry must fail too. The fixture tree symlinks the
@@ -21,10 +22,10 @@ const fixtureRoot = () => {
 	return dir;
 };
 
-const lint = (source) => {
+const lint = (source, name = "fixture.test.ts") => {
 	const dir = fixtureRoot();
 	try {
-		const file = join(dir, "fixture.test.ts");
+		const file = join(dir, name);
 		writeFileSync(file, source);
 		const result = spawnSync(
 			process.execPath,
@@ -45,7 +46,7 @@ const lint = (source) => {
 	}
 };
 
-const findings = (source, code) => lint(source).filter((d) => d.code === code);
+const findings = (source, code, name) => lint(source, name).filter((d) => d.code === code);
 
 describe("no-fixed-sleep through the ratchet lint configuration", () => {
 	for (const [name, source] of [
@@ -279,4 +280,37 @@ describe("no-module-mock through the ratchet lint configuration", () => {
 			assert.deepEqual(findings(source, mockCode), []);
 		});
 	}
+});
+
+describe("no-literal-catalog-lookup through the ratchet lint configuration", () => {
+	for (const [name, source] of [
+		["getModel", 'const model = getModel("anthropic", "claude-opus-4-5");'],
+		["getBuiltinModel", 'const model = getBuiltinModel("openai", "gpt-5");'],
+		["a template literal id", "const model = getModel(`openrouter`, `openai/gpt-5`);"],
+		["a member getModel", 'const model = compat.getModel("google", "gemini-3.5-flash");'],
+		["a registry find", 'const model = modelRegistry.find("anthropic", "claude-opus-4-5");'],
+	]) {
+		it(`reports ${name}`, () => {
+			const found = findings(source, catalogCode);
+			assert.equal(found.length, 1);
+			assert.match(found[0].message, /catalogModel\(\)/);
+		});
+	}
+
+	for (const [name, source] of [
+		["a runtime-registered provider", 'const model = getModel("faux", "faux-1");'],
+		["a provider unknown to the catalog", 'const model = getModel("extension-custom", "m-1");'],
+		["a computed id", 'const model = getModel("anthropic", modelId);'],
+		["a computed provider", 'const model = getModel(provider, "claude-opus-4-5");'],
+		["an array find", "const hit = models.find((model) => model.reasoning);"],
+		["a capability pick", 'const model = catalogModel("anthropic", "anthropic-messages");'],
+	]) {
+		it(`allows ${name}`, () => {
+			assert.deepEqual(findings(source, catalogCode), []);
+		});
+	}
+
+	it("leaves production sources alone", () => {
+		assert.deepEqual(findings('const model = getModel("anthropic", "claude-opus-4-5");', catalogCode, "defaults.ts"), []);
+	});
 });
