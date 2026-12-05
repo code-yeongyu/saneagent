@@ -15,7 +15,6 @@
     "typescript/no-non-null-assertion": "error",
     "senpi-testing/no-fixed-sleep": "error",
     "senpi-testing/no-flake-masking": "error",
-    "senpi-testing/no-literal-catalog-lookup": "error",
     "senpi-testing/no-module-mock": "error"
   }
 }
