@@ -19,6 +19,9 @@ import type { RpcSessionModelEntry } from "./rpc-session-state-types.ts";
 // RPC Commands (stdin)
 // ============================================================================
 
+/** `origin: "person"` marks one input as a person's; honored only on a `person_inputs` or `interactive_user` connection. */
+export type RpcInputOrigin = "person";
+
 export type RpcSessionCommand =
 	// Prompting
 	| {
@@ -44,6 +47,7 @@ export type RpcSessionCommand =
 			toolBarrier?: ToolBarrierSpec;
 			/** A thread call from another session: the hop count of its chain (decision K8); refused `chain_count_limit` past the user's `threads.chainCountLimit`. */
 			chainCount?: number;
+			origin?: RpcInputOrigin;
 	  }
 	/** Open the tool barrier armed under `barrierId`; an unknown or cleared id is a successful no-op. */
 	| { id?: string; type: "release_tool_barrier"; barrierId: string }
@@ -77,6 +81,7 @@ export type RpcSessionCommand =
 			message: string;
 			images?: ImageContent[];
 			enqueueOrder?: number;
+			origin?: RpcInputOrigin;
 			/** A thread call from another session: the hop count of its chain (decision K8); refused `chain_count_limit` past the user's `threads.chainCountLimit`. */
 			chainCount?: number;
 			/** `"start"` starts a turn with this message when the session is idle (capability `steer_when_idle`). */
@@ -90,6 +95,7 @@ export type RpcSessionCommand =
 			message: string;
 			images?: ImageContent[];
 			enqueueOrder?: number;
+			origin?: RpcInputOrigin;
 			/** A thread call from another session: the hop count of its chain (decision K8); refused `chain_count_limit` past the user's `threads.chainCountLimit`. */
 			chainCount?: number;
 			/** `"start"` starts a turn with this message when the session is idle (capability `steer_when_idle`). */
@@ -113,8 +119,22 @@ export type RpcSessionCommand =
 			graceMs?: number;
 			/** `stop` is a user Stop: the session is paused until human input or resume_session (senpi#3811). */
 			intent?: "stop" | "abort";
+			/**
+			 * Input queued behind the ended run and not yet delivered to it starts the next turn (capability
+			 * `abort_keep_queued`). With `intent: "stop"` only the person's queued input does, and the answer names it in
+			 * `keptClientMessageIds` (capability `stop_keep_person_queued`, senpi#7983).
+			 */
+			keepQueued?: boolean;
 	  }
-	| { id?: string; type: "interrupt"; turnId?: string; intent?: "stop" | "abort"; background?: "stop" }
+	| {
+			id?: string;
+			type: "interrupt";
+			turnId?: string;
+			intent?: "stop" | "abort";
+			background?: "stop";
+			/** As on `abort`; with `intent: "stop"` the person's queued input runs next (`stop_keep_person_queued`). */
+			keepQueued?: boolean;
+	  }
 	/** Human input held for a paused session, delivered when it resumes; idempotent by inputId (senpi#3811). */
 	| {
 			id?: string;
@@ -377,9 +397,15 @@ export type RpcSessionCommand =
 	| { id?: string; type: "read_user_skill_file"; skill: string }
 	| { id?: string; type: "write_user_skill_file"; skill: string; content: string; ifEtag: string | null }
 	| { id?: string; type: "extension_request"; name: string; data?: unknown }
+	/**
+	 * An observing read of extension state (senpi#7107): reaches only a handler registered with `observe`, never
+	 * attaches, and without `sessionId` is answered by the oldest loaded session.
+	 */
+	| { id?: string; type: "read_extension_state"; name: string; data?: unknown; observe?: boolean }
 	| { id?: string; type: "eval_cells.list" }
 	| { id?: string; type: "eval_cells.peek"; cellId: string; tailBytes?: number }
 	| { id?: string; type: "eval_cells.stop"; cellId: string }
+	| { id?: string; type: "list_background" }
 
 	// Auth (task 13) is additive. get_auth_providers, login_api_key and logout
 	// answer synchronously. login_start responds immediately (flow-started) and
@@ -389,9 +415,10 @@ export type RpcSessionCommand =
 	| { id?: string; type: "login_start"; provider: string; slotId?: string }
 	| { id?: string; type: "login_cancel"; provider: string }
 	| { id?: string; type: "login_api_key"; provider: string; key: string; region?: string }
-	| { id?: string; type: "logout"; provider: string; slotId?: string }
+	// `expectedLoginId` (a `get_auth_providers` row's `loginId`) signs out only that sign-in; else `stale_login` (senpi#7406).
+	| { id?: string; type: "logout"; provider: string; slotId?: string; expectedLoginId?: string }
 	// Checks a key with the provider's model list without storing it (desktop #2510).
-	| { id?: string; type: "verify_api_key"; provider: string; key: string }
+	| { id?: string; type: "verify_api_key"; provider: string; key: string; region?: string }
 
 	// Provider accounts (task 13) are additive. The desktop consumer contract
 	// lives in ../omo-desktop-app/packages/contracts/src/rpc.ts and is updated separately.

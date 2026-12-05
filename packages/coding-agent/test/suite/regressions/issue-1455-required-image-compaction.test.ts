@@ -37,7 +37,7 @@ it("persists required image compaction after a classified summarizer failure (#1
 			isError: false,
 			timestamp: 3,
 		});
-		harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			fauxAssistantMessage("", {
 				stopReason: "error",
@@ -59,7 +59,9 @@ it("persists required image compaction after a classified summarizer failure (#1
 		expect(harness.eventsOfType("compaction_end")).toContainEqual(
 			expect.objectContaining({ accepted: true, aborted: false }),
 		);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction")).toHaveLength(1);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction")).toHaveLength(
+			1,
+		);
 		const retained = harness.session.messages.find((message) => message.role === "toolResult");
 		expect(retained).toMatchObject({ toolCallId: "read-image", content: [image] });
 		expect(readFileSync(sessionFile, "utf8").startsWith(original)).toBe(true);

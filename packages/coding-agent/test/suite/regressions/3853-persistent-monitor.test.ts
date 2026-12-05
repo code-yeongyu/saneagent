@@ -36,7 +36,6 @@ it("holds a persistent monitor restore event without a provider request", async 
 			wakeBudget: 5,
 			wakesPerHour: 12,
 		}),
-		pauseMonitors: () => [],
 		scheduler,
 	});
 	const registry = new MonitorRegistry((event) => notifier.notifyEvent(event));

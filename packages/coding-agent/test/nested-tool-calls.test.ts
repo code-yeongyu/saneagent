@@ -80,13 +80,27 @@ describe("NestedToolCallRunner", () => {
 		]);
 		expect(runner.takeRecord("call")?.calls).toEqual({
 			calls: [
-				{ id: "call/1", name: "echo", arguments: { a: 1 }, status: "ok", durationMs: expect.any(Number) },
+				{
+					id: "call/1",
+					name: "echo",
+					arguments: { a: 1 },
+					status: "ok",
+					durationMs: expect.any(Number),
+					preflightMs: expect.any(Number),
+					executeMs: 0,
+					afterMs: 0,
+					slowestHandlers: [],
+				},
 				{
 					id: "call/2",
 					name: "missing",
 					arguments: {},
 					status: "error",
 					durationMs: expect.any(Number),
+					preflightMs: expect.any(Number),
+					executeMs: 0,
+					afterMs: 0,
+					slowestHandlers: [],
 					error: "Tool missing not found",
 				},
 			],
@@ -201,7 +215,19 @@ describe("NestedCallRecorder", () => {
 		const small = recorder.start(call("a", { x: 1 }));
 		recorder.finish(small, false, "");
 		expect(recorder.snapshot()).toEqual({
-			calls: [{ id: "a", name: "t", arguments: { x: 1 }, status: "ok", durationMs: expect.any(Number) }],
+			calls: [
+				{
+					id: "a",
+					name: "t",
+					arguments: { x: 1 },
+					status: "ok",
+					durationMs: expect.any(Number),
+					preflightMs: expect.any(Number),
+					executeMs: 0,
+					afterMs: 0,
+					slowestHandlers: [],
+				},
+			],
 			complete: true,
 		});
 

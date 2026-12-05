@@ -39,7 +39,7 @@ describe("a session's archived flag (senpi#6677)", () => {
 		return { session, tip, file: persisted(session.getSessionFile()) };
 	}
 
-	it("is read on a trimmed mirror without materializing the history, live and after a reopen", () => {
+	it("is read on a trimmed mirror without materializing the history, live and after a reopen", async () => {
 		const { session, file } = archivedCompactedSession();
 		session.dropMaterializedCaches();
 		expect(session.holdsMaterializedHistory()).toBe(false);
@@ -53,7 +53,7 @@ describe("a session's archived flag (senpi#6677)", () => {
 		expect(isSessionArchived(reopened)).toBe(true);
 		expect(reopened.holdsMaterializedHistory()).toBe(false);
 		// The mirror really is trimmed: a full-history read does hold the history.
-		reopened.getEntries();
+		await reopened.getEntries();
 		expect(reopened.holdsMaterializedHistory()).toBe(true);
 	});
 
@@ -66,10 +66,10 @@ describe("a session's archived flag (senpi#6677)", () => {
 		expect(isSessionArchived(SessionManager.open(file, dir))).toBe(false);
 	});
 
-	it("is not inherited by a branch made with createBranchedSession, and the source keeps it", () => {
+	it("is not inherited by a branch made with createBranchedSession, and the source keeps it", async () => {
 		const { session, tip, file } = archivedCompactedSession();
 
-		const branchFile = session.createBranchedSession(tip);
+		const branchFile = await session.createBranchedSession(tip);
 
 		expect(branchFile).not.toBe(file);
 		expect(isSessionArchived(session)).toBe(false);
