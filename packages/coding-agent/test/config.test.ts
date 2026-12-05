@@ -335,7 +335,7 @@ describe("detectInstallMethod", () => {
 				},
 				{
 					command: "bun",
-					args: ["-e", expect.any(String), expect.any(String), expect.any(String)],
+					args: ["-e", expect.any(String), expect.any(String), expect.any(String), "senpi"],
 				},
 			],
 		});
@@ -471,7 +471,7 @@ describe("detectInstallMethod", () => {
 				},
 				{
 					command: "bun",
-					args: ["-e", expect.any(String), expect.any(String), expect.any(String)],
+					args: ["-e", expect.any(String), expect.any(String), expect.any(String), "senpi"],
 				},
 			],
 		});

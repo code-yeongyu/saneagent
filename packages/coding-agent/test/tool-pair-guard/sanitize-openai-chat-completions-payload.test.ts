@@ -2,29 +2,25 @@ import { describe, expect, it } from "vitest";
 import { sanitizeOpenAIChatCompletionsPayload } from "../../src/core/extensions/builtin/tool-pair-guard/sanitize-openai-chat-completions-payload.ts";
 
 describe("sanitizeOpenAIChatCompletionsPayload", () => {
-	it("returns same reference for payload without messages", () => {
-		const payload = {};
-		expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
-	});
-
-	it("returns same reference for non-object payloads", () => {
-		expect(sanitizeOpenAIChatCompletionsPayload(null)).toBeNull();
-		expect(sanitizeOpenAIChatCompletionsPayload("text")).toBe("text");
-		expect(sanitizeOpenAIChatCompletionsPayload(42)).toBe(42);
-	});
-
-	it("returns same reference when all tool pairs are valid", () => {
-		const payload = {
-			messages: [
-				{
-					role: "assistant",
-					content: null,
-					tool_calls: [{ id: "call-1", type: "function", function: { name: "bash", arguments: "{}" } }],
-				},
-				{ role: "tool", tool_call_id: "call-1", content: "ok" },
-			],
-		};
-
+	it.each([
+		{ name: "a payload without messages", payload: {} },
+		{ name: "a null payload", payload: null },
+		{ name: "a string payload", payload: "text" },
+		{ name: "a number payload", payload: 42 },
+		{
+			name: "a payload whose tool pairs are all valid",
+			payload: {
+				messages: [
+					{
+						role: "assistant",
+						content: null,
+						tool_calls: [{ id: "call-1", type: "function", function: { name: "bash", arguments: "{}" } }],
+					},
+					{ role: "tool", tool_call_id: "call-1", content: "ok" },
+				],
+			},
+		},
+	])("returns the same reference for $name", ({ payload }) => {
 		expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
 	});
 

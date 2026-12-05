@@ -30,7 +30,7 @@ compaction/
 ## CONVENTIONS
 
 - **The barrel is deliberately selective** (three files). `lifecycle.ts`, `stream-watchdog.ts`, and `warm-anchor.ts` are imported by path from `agent-session.ts` and tests — do not widen `index.ts` into a blanket subtree export.
-- **Never cut at a tool result.** Cut-point selection must land on a message boundary that leaves no orphaned tool_use/tool_result pair; `extensions/builtin/tool-pair-guard/` and `compaction/repair-tool-pairs.ts` exist because violations are expensive.
+- **Never cut at a tool result.** Cut-point selection must land on a message boundary that leaves no orphaned tool_use/tool_result pair; `extensions/builtin/tool-pair-guard/` and pi-ai's `repairOrphanedToolResults` (`packages/ai/src/utils/tool-pair-repair.ts`) exist because violations are expensive.
 - A defined preparation must never carry empty summarizable content — return undefined instead.
 - Adaptive threshold and effective keep-recent-cap updates move together; splitting them desynchronizes admission.
 - Provider streams must be returned/consumed under both idle and duration watchdogs; an unwatched stream can hang a turn indefinitely.

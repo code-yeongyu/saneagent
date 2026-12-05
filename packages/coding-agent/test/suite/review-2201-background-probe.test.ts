@@ -13,6 +13,7 @@ it("does not overlap an in-flight probe-back with a foreground probe from the sa
 				maxRetries: 0,
 				baseDelayMs: 0,
 				hintedWaitCapMs: 1000,
+				fallbackRevertPolicy: "cooldown-expiry",
 				fallbackChains: { "faux/faux-1": ["faux/faux-2"] },
 			},
 		},

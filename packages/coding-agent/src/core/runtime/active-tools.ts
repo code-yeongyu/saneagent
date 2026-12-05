@@ -154,6 +154,18 @@ export interface DirectActiveTools {
 	readonly withheld: string[];
 }
 
+/**
+ * The session's tool ceiling, applied to every activation whatever the registry holds (senpi#7979): only names its
+ * allowlist (`--tools` narrowed by a persona's `tools`) admits, and none its denylist excludes.
+ */
+export function withinToolCeiling(
+	requested: readonly string[],
+	allowed: ReadonlySet<string> | undefined,
+	excluded: ReadonlySet<string> | undefined,
+): string[] {
+	return requested.filter((name) => (allowed === undefined || allowed.has(name)) && !excluded?.has(name));
+}
+
 /** Narrows requested names to the model's direct tools: registered, not hidden, and not routed through eval. */
 export function directActiveToolNames(
 	requested: readonly string[],

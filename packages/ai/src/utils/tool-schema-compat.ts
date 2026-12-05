@@ -303,16 +303,26 @@ export function resolveRootObjectSchema(schema: Record<string, unknown>): Record
 	return mergeRootObjectUnion(structuredClone(schema)) ?? schema;
 }
 
-/** Bedrock Converse rejects root combiners, including allOf, even with an object type (#1947). */
+/**
+ * Bedrock Converse (and Devin's Cascade, senpi#3119) rejects root combiners, including allOf, even
+ * with an object type (#1947). Tool arguments are always a JSON object, so a root branch that cannot
+ * be one (`{ type: "null" }`, a boolean schema, a scalar type) never matches a call: it is dropped
+ * so the object branches still merge, and a combiner left with no branch is removed.
+ */
 export function normalizeToolParametersForBedrock(schema: Record<string, unknown>): Record<string, unknown> {
 	let normalized = structuredClone(schema);
 	for (const combiner of COMBINER_KEYS) {
 		const branches = normalized[combiner];
-		if (Array.isArray(branches)) {
-			normalized[combiner] = branches.map((branch) =>
-				isJsonObject(branch) ? normalizeToolParametersForBedrock(branch) : branch,
-			);
+		if (!Array.isArray(branches)) continue;
+		const objectBranches = branches.filter(
+			(branch): branch is Record<string, unknown> =>
+				isJsonObject(branch) && (branch.type === undefined || branch.type === "object"),
+		);
+		if (objectBranches.length === 0) {
+			delete normalized[combiner];
+			continue;
 		}
+		normalized[combiner] = objectBranches.map((branch) => normalizeToolParametersForBedrock(branch));
 		normalized = mergeRootObjectUnion(normalized, combiner) ?? normalized;
 	}
 	return { type: "object", ...normalized };

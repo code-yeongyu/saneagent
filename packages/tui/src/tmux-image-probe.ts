@@ -40,7 +40,7 @@ export interface TmuxDetectedState extends TmuxBaseState {
 
 export type TmuxImageState = TmuxOutsideState | TmuxUnavailableState | TmuxDetectedState;
 
-export const TMUX_IMAGE_FORMAT =
+const TMUX_IMAGE_FORMAT =
 	"#{version}|#{allow-passthrough}|#{focus-events}|#{pane_active}|#{window_active}|#{session_attached}|#{client_termname}|#{client_cell_width}|#{client_cell_height}|#{client_termfeatures}";
 
 const DISABLED_STATE = {
@@ -110,7 +110,7 @@ function isNestedClient(clientTermname: string): boolean {
 	return term.startsWith("tmux") || term.startsWith("screen");
 }
 
-export function parseTmuxImageState(output: string): TmuxImageState {
+function parseTmuxImageState(output: string): TmuxImageState {
 	const fields = output.trim().split("|");
 	if (fields.length !== 10) {
 		return { kind: "unavailable", reason: "malformed-output", ...DISABLED_STATE };

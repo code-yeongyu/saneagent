@@ -10,9 +10,14 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createBunLauncherRepairCommand } from "../../../src/bun-global-launcher.ts";
 import { getSelfUpdateCommand } from "../../../src/config.ts";
+
+/** The bin the published package declares; `files` ships only what is under it. */
+const shippedBin: string = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "..", "package.json"), "utf8"))
+	.bin.senpi;
 
 const originalExecPath = process.execPath;
 const originalPath = process.env.PATH;
@@ -46,10 +51,12 @@ test("preserves Bun execution when a Bun global self-update replaces the launche
 	const bunRoot = join(fixtureRoot, ".bun");
 	const binDir = join(bunRoot, "bin");
 	const packageDir = join(bunRoot, "install", "global", "node_modules", "@code-yeongyu", "senpi");
-	const entrypoint = join(packageDir, "dist", "cli.js");
+	// The package as it ships: its bin names the bundled entrypoint, and no other cli.js exists (senpi#7873).
+	const entrypoint = join(packageDir, shippedBin);
 	const launcher = join(binDir, "senpi");
-	mkdirSync(join(packageDir, "dist"), { recursive: true });
+	mkdirSync(dirname(entrypoint), { recursive: true });
 	mkdirSync(binDir, { recursive: true });
+	writeFileSync(join(packageDir, "package.json"), JSON.stringify({ bin: { senpi: shippedBin } }));
 	writeFileSync(entrypoint, "#!/usr/bin/env node\n");
 	symlinkSync(entrypoint, launcher);
 	const fakeBun = join(binDir, "bun");
@@ -76,4 +83,22 @@ test("preserves Bun execution when a Bun global self-update replaces the launche
 	expect(result.status, result.stderr).toBe(0);
 	expect(lstatSync(launcher).isSymbolicLink()).toBe(false);
 	expect(readFileSync(launcher, "utf8")).toContain(`exec '${originalExecPath}' '${entrypoint}' "$@"`);
+});
+
+test("the launcher repair refuses an entrypoint the installed package does not have, leaving the launcher", () => {
+	fixtureRoot = mkdtempSync(join(tmpdir(), "senpi-bun-launcher-missing-"));
+	const binDir = join(fixtureRoot, ".bun", "bin");
+	const packageDir = join(fixtureRoot, ".bun", "install", "global", "node_modules", "@code-yeongyu", "senpi");
+	const launcher = join(binDir, "senpi");
+	mkdirSync(packageDir, { recursive: true });
+	mkdirSync(binDir, { recursive: true });
+	writeFileSync(join(packageDir, "package.json"), JSON.stringify({ bin: { senpi: shippedBin } }));
+	writeFileSync(launcher, "#!/bin/sh\nexec old\n");
+
+	const repair = createBunLauncherRepairCommand(binDir, "@code-yeongyu/senpi", "senpi");
+	const result = spawnSync(originalExecPath, repair.args, { encoding: "utf8" });
+
+	expect(result.status).not.toBe(0);
+	expect(result.stderr).toContain("Bun launcher entrypoint missing");
+	expect(readFileSync(launcher, "utf8")).toBe("#!/bin/sh\nexec old\n");
 });

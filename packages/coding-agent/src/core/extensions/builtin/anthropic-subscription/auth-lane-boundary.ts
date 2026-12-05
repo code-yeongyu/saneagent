@@ -11,6 +11,8 @@ type AuthLaneBoundary = {
 	now: () => number;
 	/** `claude auth status` for one CLI-store account dir: the auth-block re-probe of a `claude-cli` slot. */
 	claudeCliAuthStatus: (configDir: string, env: NodeJS.ProcessEnv) => Promise<ClaudeCliAuthStatus>;
+	/** The wait before a transient retry on the same account; `undefined` is the failover's own abortable timer. */
+	sleep: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined;
 };
 
 const defaultBoundary: AuthLaneBoundary = {
@@ -24,6 +26,7 @@ const defaultBoundary: AuthLaneBoundary = {
 			configDir,
 			parentEnv: env,
 		}),
+	sleep: undefined,
 };
 export let activeBoundary = defaultBoundary;
 
