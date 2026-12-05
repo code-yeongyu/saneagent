@@ -698,9 +698,11 @@ function isInRealConfigDirInTests(path: string, activeConfigDirName: string, env
 	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
 	const home = realHomeDir();
 	if (!home) return false;
-	const target = resolve(path);
+	// Both sides in one canonical form: absolute, and case-folded where the file system is (Windows).
+	const canonical = (value: string): string => (process.platform === "win32" ? value.toLowerCase() : value);
+	const target = canonical(resolve(path));
 	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
-		const root = join(home, configDir);
+		const root = canonical(resolve(home, configDir));
 		if (target === root || target.startsWith(root + sep)) return true;
 	}
 	return false;

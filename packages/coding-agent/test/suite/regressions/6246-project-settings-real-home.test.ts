@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import type * as NodeOs from "node:os";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { RealAgentDirInTestError } from "../../../src/config.ts";
+import { assertSettingsWriteAllowedInTests, RealAgentDirInTestError } from "../../../src/config.ts";
 import { SettingsManager } from "../../../src/core/settings-manager.ts";
 
 // senpi#6246: a settings-manager fixture (`npm:test-pkg`) landed in a real `~/.senpi/settings.json`, the PROJECT
@@ -11,7 +11,8 @@ import { SettingsManager } from "../../../src/core/settings-manager.ts";
 // home is faked here (the guard reads it from the account database, like the config walk), so even a pre-fix run
 // writes into a temp dir and never into the real home.
 const fakeAccount = vi.hoisted(() => ({
-	home: `${process.env.TMPDIR ?? "/tmp"}/senpi-6246-home-${process.pid}-${Math.random().toString(36).slice(2)}`,
+	// `node:os` is mocked below, so the temp base comes from the environment: TMPDIR on POSIX, TEMP or TMP on Windows.
+	home: `${process.env.TMPDIR ?? process.env.TEMP ?? process.env.TMP ?? "/tmp"}/senpi-6246-home-${process.pid}-${Math.random().toString(36).slice(2)}`,
 }));
 
 async function withFakeAccountHome(original: () => Promise<typeof NodeOs>) {
@@ -53,6 +54,20 @@ describe("project settings writes in a guarded senpi test run (senpi#6246)", () 
 
 		expect(existsSync(join(fakeAccount.home, ".senpi", "settings.json"))).toBe(false);
 		expect(manager.drainErrors().map(({ error }) => error)).toContainEqual(expect.any(RealAgentDirInTestError));
+	});
+
+	test("refuses a write into the account home's config dir even when the account home reads back relative", () => {
+		vi.stubEnv("SENPI_TEST_AGENT_DIR_GUARD", "1");
+		vi.stubEnv("SENPI_TEST_USE_REAL_AGENT_DIR", "");
+		const absoluteHome = fakeAccount.home;
+		fakeAccount.home = relative(process.cwd(), absoluteHome);
+		try {
+			expect(() => assertSettingsWriteAllowedInTests(join(absoluteHome, ".senpi", "settings.json"))).toThrow(
+				RealAgentDirInTestError,
+			);
+		} finally {
+			fakeAccount.home = absoluteHome;
+		}
 	});
 
 	test("still writes the project settings of a temp project", async () => {
