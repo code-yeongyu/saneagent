@@ -61,9 +61,9 @@ describe("goal creation continuation", () => {
 		expect(harness.faux.getCallLog()).toHaveLength(4);
 		expect(harness.getPendingResponseCount()).toBe(0);
 		expect(
-			harness.sessionManager
-				.getEntries()
-				.some((entry) => entry.type === "custom_message" && entry.customType === "goal-continuation"),
+			(await harness.sessionManager.getEntries()).some(
+				(entry) => entry.type === "custom_message" && entry.customType === "goal-continuation",
+			),
 		).toBe(true);
 	}, 20_000);
 });

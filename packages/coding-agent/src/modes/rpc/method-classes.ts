@@ -28,6 +28,7 @@
  * At runtime a record the table does not classify (unknown type, non-string type, not an object) is treated as more
  * dangerous than every class: `rpcMethodPermitted` refuses it whatever is granted.
  */
+// allow: SIZE_OK - This is the exhaustive wire-method classification table; each method must have one visible entry.
 
 import { createHash } from "node:crypto";
 import type { SessionEntry, SessionMessageEntry } from "../../core/session-manager.ts";
@@ -107,10 +108,11 @@ function namesAny(record: object, fields: ReadonlyArray<string>): boolean {
 /**
  * Opening by id is a thread operation; naming a session file, a cwd, a permission preset, a browser engine (the
  * user's own signed-in browser) or an environment for the session's tool subprocesses (`env`, version 2) acts on
- * the device.
+ * the device. A fork (`forkFrom`, version 3, omo#13031) reads another session's file on this host, by its path or
+ * by the id `find_session` would look up, so it acts on the device whichever form names it.
  */
 function openSessionClass(record: object): RpcMethodClass {
-	return namesAny(record, ["sessionPath", "cwd", "permissionPreset", "browserEngine", "env"])
+	return namesAny(record, ["sessionPath", "cwd", "permissionPreset", "browserEngine", "env", "forkFrom"])
 		? "device_admin"
 		: "thread";
 }
@@ -118,6 +120,11 @@ function openSessionClass(record: object): RpcMethodClass {
 /** `scope: "turn"` changes only this turn; any other scope remembers the model's level device-wide. */
 function thinkingLevelClass(record: object): RpcMethodClass {
 	return Reflect.get(record, "scope") === "turn" ? "drive" : "device_admin";
+}
+
+/** `scope: "session"` switches only this session's model; any other scope persists the device's default model. */
+function setModelClass(record: object): RpcMethodClass {
+	return Reflect.get(record, "scope") === "session" ? "drive" : "device_admin";
 }
 
 /** An effect looked up by session id is a read; one looked up in a named session file opens a host path. */
@@ -160,9 +167,11 @@ export const RPC_METHOD_CLASS = {
 	get_protocol_info: "observe",
 	get_subscription_limits: "observe",
 	list_sessions: "observe",
+	list_hands: "observe",
 	get_state: "observe",
 	get_snapshot: "observe",
 	get_entries: "observe",
+	read_extension_state: "observe",
 	get_messages: "observe",
 	get_tree: "observe",
 	get_fork_messages: "observe",
@@ -175,6 +184,8 @@ export const RPC_METHOD_CLASS = {
 	get_steering_messages: "observe",
 	get_commands: "observe",
 	get_loaded_surfaces: "observe",
+	// the session's own effective trust and saved decision, as get_state already shows projectTrusted
+	get_project_trust: "observe",
 	get_available_models: "observe",
 	get_available_thinking_levels: "observe",
 	get_model_thinking_level: "observe",
@@ -183,6 +194,7 @@ export const RPC_METHOD_CLASS = {
 	memory_report: "observe",
 	"eval_cells.list": "observe",
 	"eval_cells.peek": "observe",
+	list_background: "observe",
 	// drive
 	// drive for text; device_admin when the text can run a slash command (rule prompt@1)
 	prompt: { classify: promptClass, version: 1 },
@@ -206,14 +218,22 @@ export const RPC_METHOD_CLASS = {
 	navigate_tree: "drive",
 	set_label: "drive",
 	set_session_name: "drive",
+	set_session_archived: "drive",
+	set_session_settled: "drive",
 	// drive only for this turn's level; otherwise it remembers the model's level in the device-wide settings
 	set_thinking_level: { classify: thinkingLevelClass, version: 1 },
+	// drive only for this session's model; otherwise it persists the default model in the device-wide settings
+	set_model: { classify: setModelClass, version: 1 },
 	// a session override; set_steering_mode, set_follow_up_mode and set_auto_retry write global settings (device_admin)
 	set_auto_compaction: "drive",
+	// like a preset-naming open_session: it changes what the agent may do without asking
+	set_permission_preset: "device_admin",
 	set_retry_fallback: "drive",
 	pause_for_run: "drive",
 	resume_for_run: "drive",
 	wake: "drive",
+	// the engine writes its own fixed delivery entry: no role=user, input event, command or template expansion (senpi#6233)
+	admit_external_message: "drive",
 	release_tool_barrier: "drive",
 	request_self_settle: "drive",
 	"eval_cells.stop": "drive",
@@ -225,15 +245,23 @@ export const RPC_METHOD_CLASS = {
 	// thread
 	// thread by id; device_admin when the record names a host path, a permission preset or a tool environment
 	new_session: { classify: newSessionClass, version: 1 },
-	open_session: { classify: openSessionClass, version: 2 },
+	open_session: { classify: openSessionClass, version: 3 },
+	// Both commands require a cwd; claim has the same device authority as a cwd-naming open.
+	claim_session: "device_admin",
+	park_session: "device_admin",
 	resume_session: "thread",
 	fork: "thread",
 	clone: "thread",
 	close_session: "thread",
+	// By id only, like a by-id open_session: it names no host path and answers none (oh-my-openagent#15268).
+	retire_session: "thread",
 	unload_session: "thread",
 	set_session_context: "thread",
+	set_telemetry_consent: "thread",
 	attach_session: "thread",
 	// device_admin
+	// Moves where the session's tools run (onto another machine): it changes what the agent can reach.
+	select_hand: "device_admin",
 	bash: "device_admin",
 	abort_bash: "device_admin",
 	record_bash_result: "device_admin",
@@ -242,6 +270,8 @@ export const RPC_METHOD_CLASS = {
 	reload: "device_admin",
 	check_reload_veto: "device_admin",
 	resolve_path: "device_admin",
+	// Answers a session file's path and its folder, which is what makes a path-naming open_session device_admin.
+	find_session: "device_admin",
 	login_start: "device_admin",
 	login_cancel: "device_admin",
 	login_api_key: "device_admin",
@@ -258,15 +288,30 @@ export const RPC_METHOD_CLASS = {
 	test_provider_account: "device_admin",
 	set_favorite_models: "device_admin",
 	set_scoped_models: "device_admin",
-	// each writes the device-wide settings file, not a session override (set_model and cycle_model persist the default
-	// model, set_fast_mode the service tier)
-	set_model: "device_admin",
+	// each writes the device-wide settings file, not a session override (cycle_model persists the default model,
+	// set_fast_mode the service tier)
 	cycle_model: "device_admin",
 	cycle_thinking_level: "device_admin",
 	set_fast_mode: "device_admin",
 	set_steering_mode: "device_admin",
 	set_follow_up_mode: "device_admin",
 	set_auto_retry: "device_admin",
+	// a consent decision saved in the device's trust store: it decides whether project code runs on the device
+	set_project_trust: "device_admin",
+	// reads a file from the session's cwd; writes one into it
+	get_project_settings: "device_admin",
+	set_project_setting: "device_admin",
+	// reads or replaces an instruction file in the session's cwd (AGENTS.md, CLAUDE.md, .omo/rules/**)
+	read_project_file: "device_admin",
+	write_project_file: "device_admin",
+	// reads or edits the session folder's project MCP file, or the file of a skill the engine lists inside that folder
+	get_project_mcp_servers: "device_admin",
+	set_project_mcp_servers: "device_admin",
+	read_project_skill_file: "device_admin",
+	write_project_skill_file: "device_admin",
+	// reads or edits the file of a user-global skill the engine lists; a write from another device needs this device's approval
+	read_user_skill_file: "device_admin",
+	write_user_skill_file: "device_admin",
 	// switch_session opens (and appends to) the named session file; import_jsonl reads any host file into a session
 	// both write what the model reads as engine work: an assistant reply it never gave, a custom context message
 	// (append_session_entry classes the same entries appended directly as device_admin)
@@ -278,6 +323,7 @@ export const RPC_METHOD_CLASS = {
 	export_html: "device_admin",
 	export_jsonl: "device_admin",
 	// connection_local
+	drain_if_idle: "connection_local",
 	set_client_info: "connection_local",
 	// a forwarder serves session streams itself; per-connection subscription state cannot be forwarded
 	subscribe_sessions: "connection_local",

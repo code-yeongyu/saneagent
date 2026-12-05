@@ -20,7 +20,7 @@ import type { RpcHostRequest, RpcHostResponse, RpcRelocationDueEvent } from "./r
 import type { HostResponseOutcome, RelocationChannel } from "./session-relocation-channel.ts";
 
 /** Longest the session waits for the host's answer before refusing the request itself. */
-export const HOST_ANSWER_TIMEOUT_MS = 60_000;
+const HOST_ANSWER_TIMEOUT_MS = 60_000;
 
 type Answer = { readonly data: unknown } | RelocationRefused;
 type Pending = { readonly connection: string; readonly finish: (answer: Answer) => void };
@@ -90,6 +90,13 @@ export class RpcSessionRelocation implements SessionRelocationHost {
 			if (this.settling?.running.size === 0) this.settling.settled();
 			// A run the user stopped takes its scheduled move with it: the user chose to stay here.
 			if (event.type === "agent_end" && deps.session.currentAbortSource === "user" && this.scheduled !== undefined)
+				this.scheduled = { ...this.scheduled, dropReason: "aborted" };
+			// A user abort can also join the agent_end boundary after agent_end was seen (senpi#4129): read it again here.
+			if (
+				event.type === "agent_settled" &&
+				this.scheduled !== undefined &&
+				deps.session.currentAbortSource === "user"
+			)
 				this.scheduled = { ...this.scheduled, dropReason: "aborted" };
 			// agent_end still streams: wait until settlement so the correction is appended, not parked.
 			if (event.type === "agent_settled" && this.scheduled?.dropReason !== undefined)

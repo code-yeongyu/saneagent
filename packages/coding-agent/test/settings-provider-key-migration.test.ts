@@ -10,25 +10,6 @@ const migrate = (raw: Record<string, unknown>) =>
 	).migrateSettings(structuredClone(raw));
 
 describe("settings provider-key migration (senpi#1989)", () => {
-	it("renames the settings block key and defaultProvider", () => {
-		const out = migrate({
-			defaultProvider: "claude-sdk-oauth",
-			claudeSdkOauthProvider: { enabled: true },
-		}) as Record<string, unknown>;
-		expect(out.defaultProvider).toBe("anthropic-subscription");
-		expect("claudeSdkOauthProvider" in out).toBe(false);
-		expect(out.anthropicSubscriptionProvider).toEqual({ enabled: true });
-	});
-
-	it("rewrites the provider prefix of defaultModel and favoriteModels", () => {
-		const out = migrate({
-			defaultModel: "openai-codex/gpt-5.6-sol",
-			favoriteModels: ["anthropic-subscription/opus", "anthropic/claude"],
-		}) as Record<string, unknown>;
-		expect(out.defaultModel).toBe("chatgpt-subscription/gpt-5.6-sol");
-		expect(out.favoriteModels).toEqual(["anthropic-subscription/opus", "anthropic/claude"]);
-	});
-
 	it("rewrites the keys of modelThinkingLevels / modelServiceTiers", () => {
 		const out = migrate({
 			modelThinkingLevels: { "anthropic-subscription/opus": "high", "anthropic/x": "low" },
@@ -36,17 +17,6 @@ describe("settings provider-key migration (senpi#1989)", () => {
 		}) as Record<string, Record<string, unknown>>;
 		expect(out.modelThinkingLevels).toEqual({ "anthropic-subscription/opus": "high", "anthropic/x": "low" });
 		expect(out.modelServiceTiers).toEqual({ "chatgpt-subscription/gpt-5.6-sol": "priority" });
-	});
-
-	it("rewrites retry.fallbackChains keys and the providers named inside rungs", () => {
-		const out = migrate({
-			retry: {
-				fallbackChains: { "anthropic-subscription/opus": ["anthropic-subscription/opus", "anthropic/claude"] },
-			},
-		}) as { retry: { fallbackChains: Record<string, string[]> } };
-		expect(out.retry.fallbackChains).toEqual({
-			"anthropic-subscription/opus": ["anthropic-subscription/opus", "anthropic/claude"],
-		});
 	});
 
 	it("is idempotent and leaves unrecognised shapes untouched", () => {

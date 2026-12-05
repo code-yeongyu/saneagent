@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { Model } from "@earendil-works/pi-ai";
+import type { Model, OAuthRevocationResult } from "@earendil-works/pi-ai";
 
 import type { PromptDisposition, QueuedInput, QueuedInputDisposition } from "../../core/agent-session.ts";
 
@@ -10,11 +10,18 @@ import type { CompactionResult } from "../../core/compaction/index.ts";
 
 import type { ServiceTier } from "../../core/extensions/builtin/service-tier.ts";
 import type { SessionControlAdmission } from "../../core/extensions/types.ts";
+import type { PermissionModeReply } from "../../core/permission-mode.ts";
 
 import type { ApiKeyVerification } from "../../core/verify-api-key.ts";
+import type { InterruptOutcome } from "./session-control-actions-data.ts";
 
 import type { ClientMessageAdmission } from "./client-admission-record.ts";
-import type { RpcAbortQuiesce, RpcEffectAnswer, RpcQueuedInputChange } from "./rpc-effect-answer-types.ts";
+import type { RpcProjectFile } from "./project-file-commands.ts";
+import type { RpcProjectMcpServers } from "./project-mcp-commands.ts";
+import type { RpcProjectSkillFile } from "./project-skill-commands.ts";
+import type { RpcUserSkillFile } from "./user-skill-commands.ts";
+import type { RpcProjectSettings, RpcProjectTrust } from "./project-workspace-commands.ts";
+import type { RpcAbortQuiesce, RpcEffectAnswer, RpcQueuedInputChange, RpcStopKept } from "./rpc-effect-answer-types.ts";
 import type { EditAssistantMessageResult, EditUserMessageResult, NavigateTreeResult } from "./rpc-result-types.ts";
 import type { RpcProviderAccount } from "./rpc-session-state-types.ts";
 import type { RpcMoveSessionResponse } from "./session-move-wire.ts";
@@ -34,6 +41,8 @@ export type RpcMutationResponse =
 			success: true;
 			data?: ClientMessageIdentity & {
 				disposition?: PromptDisposition;
+				/** Authoritative engine turn captured when this input starts it. */
+				turnId?: string;
 				admission?: ClientMessageAdmission;
 				/** Kept as a notice: automatic input while the user's Stop holds the session (senpi#3811). */
 				heldAsNotice?: boolean;
@@ -49,6 +58,7 @@ export type RpcMutationResponse =
 			success: true;
 			data?: ClientMessageIdentity & {
 				disposition?: QueuedInputDisposition;
+				turnId?: string;
 				admission?: ClientMessageAdmission;
 				heldAsNotice?: boolean;
 			};
@@ -60,6 +70,7 @@ export type RpcMutationResponse =
 			success: true;
 			data?: ClientMessageIdentity & {
 				disposition?: QueuedInputDisposition;
+				turnId?: string;
 				admission?: ClientMessageAdmission;
 				heldAsNotice?: boolean;
 			};
@@ -69,7 +80,7 @@ export type RpcMutationResponse =
 			type: "response";
 			command: "abort";
 			success: true;
-			data?: RpcEffectAnswer | (Partial<RpcEffectAnswer> & RpcAbortQuiesce);
+			data?: ((RpcEffectAnswer | (Partial<RpcEffectAnswer> & RpcAbortQuiesce)) & Partial<RpcStopKept>) | RpcStopKept;
 	  }
 	| {
 			id?: string;
@@ -91,7 +102,7 @@ export type RpcMutationResponse =
 			type: "response";
 			command: "interrupt";
 			success: true;
-			data: { interrupted: boolean; turnId?: string };
+			data: InterruptOutcome & Partial<RpcStopKept>;
 	  }
 	| { id?: string; type: "response"; command: "abort_compaction"; success: true }
 	| { id?: string; type: "response"; command: "reload"; success: true; data: { cancelled: boolean; reason?: string } }
@@ -148,9 +159,22 @@ export type RpcMutationResponse =
 			data: { enabled: boolean; serviceTier: ServiceTier; provider: string; modelId: string };
 	  }
 	| { id?: string; type: "response"; command: "set_steering_mode"; success: true }
+	| { id?: string; type: "response"; command: "set_project_trust"; success: true; data: RpcProjectTrust }
+	| { id?: string; type: "response"; command: "set_project_setting"; success: true; data: RpcProjectSettings }
+	| { id?: string; type: "response"; command: "write_project_file"; success: true; data: RpcProjectFile }
+	| { id?: string; type: "response"; command: "set_project_mcp_servers"; success: true; data: RpcProjectMcpServers }
+	| { id?: string; type: "response"; command: "write_project_skill_file"; success: true; data: RpcProjectSkillFile }
+	| { id?: string; type: "response"; command: "write_user_skill_file"; success: true; data: RpcUserSkillFile }
 	| { id?: string; type: "response"; command: "set_follow_up_mode"; success: true }
 	| { id?: string; type: "response"; command: "compact"; success: true; data: CompactionResult }
 	| { id?: string; type: "response"; command: "set_auto_compaction"; success: true }
+	| {
+			id?: string;
+			type: "response";
+			command: "set_permission_preset";
+			success: true;
+			data: PermissionModeReply;
+	  }
 	| { id?: string; type: "response"; command: "set_auto_retry"; success: true }
 	| { id?: string; type: "response"; command: "abort_retry"; success: true }
 	| { id?: string; type: "response"; command: "set_retry_fallback"; success: true }
@@ -196,6 +220,8 @@ export type RpcMutationResponse =
 	  }
 	| { id?: string; type: "response"; command: "clone"; success: true; data: { cancelled: boolean } }
 	| { id?: string; type: "response"; command: "set_session_name"; success: true }
+	| { id?: string; type: "response"; command: "set_session_archived"; success: true }
+	| { id?: string; type: "response"; command: "set_session_settled"; success: true }
 	| { id?: string; type: "response"; command: "record_user_activity"; success: true }
 	| { id?: string; type: "response"; command: "import_jsonl"; success: true; data: { cancelled: boolean } }
 	| {
@@ -215,7 +241,13 @@ export type RpcMutationResponse =
 			/** Present when the key replaced a login of the other kind; `backupPath` holds the previous file (senpi#3448). */
 			data?: { replaced: "oauth" | "api_key"; backupPath?: string };
 	  }
-	| { id?: string; type: "response"; command: "logout"; success: true; data?: { notices: string[] } }
+	| {
+			id?: string;
+			type: "response";
+			command: "logout";
+			success: true;
+			data?: { notices?: string[]; status?: OAuthRevocationResult["status"] };
+	  }
 	| {
 			id?: string;
 			type: "response";
@@ -225,7 +257,13 @@ export type RpcMutationResponse =
 	  }
 	| RpcMoveSessionResponse
 	| { id?: string; type: "response"; command: "account_pin"; success: true }
-	| { id?: string; type: "response"; command: "account_remove"; success: true; data?: { notice: string } }
+	| {
+			id?: string;
+			type: "response";
+			command: "account_remove";
+			success: true;
+			data?: { notice?: string; next?: { name: string } | null };
+	  }
 	| { id?: string; type: "response"; command: "account_reset"; success: true }
 	| { id?: string; type: "response"; command: "account_order"; success: true }
 	| {

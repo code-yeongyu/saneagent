@@ -1,6 +1,7 @@
 import { finalizeClose, tryClaimClose } from "./session-router-close.ts";
 import type { RouterContext } from "./session-router-context.ts";
 import { connectionLeft } from "./session-router-relocation.ts";
+import { forgetAnswererConnection, syncAnswererPresence } from "./prompt-answerer-gate.ts";
 /** Disconnect semantics shared by socket loss and release_attachment. True means settlement owns the final release. */
 export async function releaseDisconnectAttachment(host: RouterContext, sessionId: string): Promise<boolean> {
 	// Headless completion contract: a turn survives its client's death and
@@ -64,6 +65,7 @@ export function recordAttachment(host: RouterContext, owner: string, sessionId: 
  * their running turn settles, or every owned one while the host drains.
  */
 export function releaseConnection(host: RouterContext, connectionId: string): Promise<string[]> {
+	host.routes.release(connectionId);
 	// Not async: with the flag off the caller gets the legacy body's own promise, with no extra microtask hop.
 	if (!host.admissions) return releaseConnectionHolds(host, connectionId);
 	return releaseAdmittedConnection(host, host.admissions, connectionId);
@@ -91,10 +93,17 @@ async function releaseConnectionHolds(host: RouterContext, connectionId: string)
 		connectionLeft(host, sessionId, connectionId);
 	}
 	// The socket is gone (dropped, not `detach_connection`): nothing will ever open with its capabilities again.
-	if (!host.writer.hasConnection(connectionId)) host.pendingCapabilities.delete(connectionId);
+	// The delegation record and its claims end here too (omo-relay-daemon#307): a `detach_connection` never reaches this.
+	if (!host.writer.hasConnection(connectionId)) {
+		host.pendingCapabilities.delete(connectionId);
+		host.writer.delegations.forget(connectionId);
+		host.connectionRoles.forget(connectionId);
+		forgetAnswererConnection(host, connectionId);
+	}
 	const opens = host.opensByConnection.get(connectionId);
 	const owned = host.sessionsByConnection.get(connectionId);
 	host.sessionsByConnection.delete(connectionId);
+	for (const sessionId of owned?.keys() ?? []) syncAnswererPresence(host, sessionId);
 	if (host.draining) {
 		// Drain owns teardown now, even when a client reacts to the announcement early.
 		// Its attachment-draining claim releases these counts once work settles.
@@ -167,11 +176,13 @@ export function releaseOwnerAttachment(host: RouterContext, owner: string, sessi
 		connectionLeft(host, sessionId, owner);
 	} else owned.set(sessionId, count - 1);
 	if (owned.size === 0) host.sessionsByConnection.delete(owner);
+	syncAnswererPresence(host, sessionId);
 }
 
 /** Drops per-connection records for a handle the host closed on its own. */
 export function forgetSessionOwnership(host: RouterContext, sessionId: string): void {
 	host.attachOrder.forgetSession(sessionId);
+	host.answerers.forgetSession(sessionId);
 	for (const [connection, owned] of host.sessionsByConnection) {
 		owned.delete(sessionId);
 		if (owned.size === 0) host.sessionsByConnection.delete(connection);

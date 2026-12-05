@@ -24,10 +24,10 @@ function agentIdle(harness: Harness): Promise<void> {
 	});
 }
 
-function customEntries(harness: Harness, customType: string) {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom" && entry.customType === customType);
+async function customEntries(harness: Harness, customType: string) {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom" && entry.customType === customType,
+	);
 }
 
 const RUN = "!".repeat(600);
@@ -49,11 +49,11 @@ describe("collapse-repetition hit pair (a second hit in one turn stops the run)"
 
 		// The documented bound: one correction, then the run stops and waits for a person.
 		expect(harness.getPendingResponseCount()).toBe(1);
-		expect(customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
-		expect(customEntries(harness, "engine-paused")).toHaveLength(1);
+		expect(await customEntries(harness, "ttsr-loop-stopped")).toHaveLength(1);
+		expect(await customEntries(harness, "engine-paused")).toHaveLength(1);
 
 		// Each hit says what fired, so a runaway loop can be told from a false positive afterwards.
-		const activations = customEntries(harness, "rule-activation").map((entry) =>
+		const activations = (await customEntries(harness, "rule-activation")).map((entry) =>
 			parseRuleActivationDetails(entry.type === "custom" ? entry.data : undefined),
 		);
 		expect(activations).toHaveLength(2);

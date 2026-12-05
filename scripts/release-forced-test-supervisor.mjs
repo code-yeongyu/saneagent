@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
- * Runs the release's forced test suite as the leader of its own process group and, when the budget runs out,
- * SIGKILLs the whole group, so a hung vitest worker (a grandchild of npm) cannot outlive the release step
- * (senpi#2291). `release-test-gate.mjs` `runForcedTestSuite` calls it synchronously and maps exit 124 to the
- * named timeout error.
+ * Runs one step of the release's forced test suite as the leader of its own process group and, when the budget
+ * runs out, SIGKILLs that group and exits, so a hung step cannot hold the release past its budget (senpi#2291).
+ * The kill reaches only processes still in that group: run-workspaces (package-manager.mjs) and run-tests.mjs spawn
+ * npm and vitest detached, in groups of their own, so a hung vitest worker can outlive it (senpi#6141).
+ * `release-forced-test-suite.mjs` `runForcedTestSuite` runs one per step (the coding-agent shards at once) and maps
+ * exit 124 to the timeout error naming that step.
  *
  * Usage: node release-forced-test-supervisor.mjs <timeoutMs> <bin> [args...]
  */
 import { spawn } from "node:child_process";
 
-export const SUPERVISOR_TIMEOUT_EXIT = 124;
+const SUPERVISOR_TIMEOUT_EXIT = 124;
 
 const [timeoutArg, bin, ...args] = process.argv.slice(2);
 const timeoutMs = Number(timeoutArg);

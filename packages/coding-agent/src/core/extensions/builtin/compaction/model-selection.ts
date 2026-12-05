@@ -18,7 +18,7 @@ function matchesSelectedModel(snapshot: SpeculativeCompactionSnapshot | undefine
 	);
 }
 
-export function handleCompactionModelSelect(input: {
+export async function handleCompactionModelSelect(input: {
 	event: ModelSelectEvent;
 	ctx: ExtensionContext;
 	state: CompactionExtensionState;
@@ -26,8 +26,8 @@ export function handleCompactionModelSelect(input: {
 	laneOwnsCompaction: boolean;
 	breakerTripped: boolean;
 	invalidate: () => void;
-	start: () => void;
-}): void {
+	start: () => Promise<void>;
+}): Promise<void> {
 	if (input.laneOwnsCompaction) {
 		input.invalidate();
 		return;
@@ -53,5 +53,5 @@ export function handleCompactionModelSelect(input: {
 			leadTokens,
 		)
 	)
-		input.start();
+		await input.start();
 }

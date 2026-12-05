@@ -1,19 +1,16 @@
 import { mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { expandPath, resolveReadPath, resolveToCwd } from "../src/core/tools/path-utils.ts";
 
 describe("path-utils", () => {
 	describe("expandPath", () => {
-		it("should expand ~ to home directory", () => {
-			const result = expandPath("~");
-			expect(result).not.toContain("~");
-		});
-
-		it("should expand ~/path to home directory", () => {
-			const result = expandPath("~/Documents/file.txt");
-			expect(result).not.toContain("~/");
+		it.each([
+			["~", homedir()],
+			["~/Documents/file.txt", join(homedir(), "Documents/file.txt")],
+		])("should expand %s against the home directory", (input, expected) => {
+			expect(expandPath(input)).toBe(expected);
 		});
 
 		it("should keep tilde-prefixed filenames literal", () => {

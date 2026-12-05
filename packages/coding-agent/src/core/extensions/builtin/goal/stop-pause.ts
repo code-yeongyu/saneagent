@@ -1,14 +1,27 @@
 import type { HistoryReducer } from "../../../session-history-reduce.ts";
 import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 
-export const GOAL_STOP_PAUSED_ENTRY = "goal-stop-paused";
-export const GOAL_STOP_RESUMED_ENTRY = "goal-stop-resumed";
+const GOAL_STOP_PAUSED_ENTRY = "goal-stop-paused";
+const GOAL_STOP_RESUMED_ENTRY = "goal-stop-resumed";
 
 type Marker = { goalId: string };
 
+/** A user Stop, or a parent's Stop inherited by this child, holds the session paused; an interrupted run does not. */
 export function stopHoldLive(ctx: ExtensionContext): boolean {
 	return (
-		ctx.getPauseState?.().holds.some((hold) => hold.kind === "session_hold" && hold.key !== "interrupted-run") ===
+		ctx
+			.getPauseState?.()
+			.holds.some(
+				(hold) =>
+					(hold.kind === "session_hold" && hold.key !== "interrupted-run") || hold.kind === "inherited_hold",
+			) === true
+	);
+}
+
+/** The session reopened over a run that never finished: its process died mid-turn (senpi#4683, senpi#5755). */
+export function interruptedRunHeld(ctx: ExtensionContext): boolean {
+	return (
+		ctx.getPauseState?.().holds.some((hold) => hold.kind === "session_hold" && hold.key === "interrupted-run") ===
 		true
 	);
 }
@@ -35,6 +48,6 @@ const stopPausedGoals: HistoryReducer<Map<string, boolean>> = {
 };
 
 /** A goal the user's Stop paused (not `/goal pause`) resumes with the session (senpi#3811). */
-export function pausedByStop(ctx: ExtensionContext, goalId: string): boolean {
-	return ctx.sessionManager.reduceHistory(stopPausedGoals).get(goalId) === true;
+export async function pausedByStop(ctx: ExtensionContext, goalId: string): Promise<boolean> {
+	return (await ctx.sessionManager.reduceHistory(stopPausedGoals)).get(goalId) === true;
 }

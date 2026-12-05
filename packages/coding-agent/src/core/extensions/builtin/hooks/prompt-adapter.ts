@@ -2,7 +2,7 @@ import type { HookDispatchResult } from "./dispatcher.ts";
 import type { HookDiagnostic, HookInputWire } from "./types.ts";
 
 export const HOOK_CUSTOM_MESSAGE_TYPE = "senpi.hook";
-export const USER_PROMPT_BLOCK_REASON = "UserPromptSubmit hook blocked the prompt.";
+const USER_PROMPT_BLOCK_REASON = "UserPromptSubmit hook blocked the prompt.";
 
 export type UserPromptHookInputOptions = {
 	readonly cwd: string;
@@ -22,6 +22,7 @@ export function buildUserPromptHookInput(options: UserPromptHookInputOptions): H
 	return {
 		cwd: options.cwd,
 		event: "UserPromptSubmit",
+		hook_event_name: "UserPromptSubmit",
 		permission_mode: options.permissionMode,
 		prompt: options.prompt,
 		session_id: options.sessionId,

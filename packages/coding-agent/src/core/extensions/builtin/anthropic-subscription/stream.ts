@@ -9,10 +9,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { LONG_CONTEXT_FALLBACK_DIAGNOSTIC, LONG_CONTEXT_FALLBACK_NOTICE } from "../../../provider-notices.ts";
 import { getSessionClaudeAccountPin } from "./account-command.ts";
+import { accountLabel } from "./account-context.ts";
 import { queryWithAuthLane } from "./auth-lane.ts";
-import { markColdSeedOverflow } from "./cold-seed-budget.ts";
+import { coldSeedCalibration, fixedOverheadOverflow, markColdSeedOverflow } from "./cold-seed-budget.ts";
 import { CLAUDE_CODE_DEFAULT_CONTEXT_WINDOW } from "./context-window.ts";
 import { buildCustomToolServers } from "./custom-tools.ts";
+import { resolveQuerySettingsEnv } from "./claude-settings-env.ts";
 import { sdkAssistantFailure, sdkResultFailure, sdkResultFailureUsage } from "./errors.ts";
 import { type ClaudeCodeRun, defaultExecutableDeps, resolveClaudeCodeRun } from "./executable.ts";
 import { estimateLongContextFallbackTokens } from "./long-context-budget.ts";
@@ -20,7 +22,7 @@ import { buildAnthropicSubscriptionQueryOptions } from "./options.ts";
 import { buildDeferredPromptStream, buildPromptBlocks } from "./prompt-bridge.ts";
 import { type PromptCacheTtl, pinOneShotPromptCacheTtl } from "./prompt-cache-ttl.ts";
 import { dedupeUltraworkBlocks } from "./prompt-directive-dedupe.ts";
-import { refusalError } from "./refusal.ts";
+import { refusalError, sdkRefusalOf } from "./refusal.ts";
 import { getSdkBoundary, loadClaudeAgentSdk, type SdkQueryHandle } from "./sdk-boundary.ts";
 import { type ContinuityObservation, emitContinuityObservation } from "./session-observability.ts";
 import { forgetBinding } from "./session-reattach.ts";
@@ -33,6 +35,7 @@ import {
 	resumeModeSource,
 } from "./settings.ts";
 import { applyStreamEvent } from "./stream-events.ts";
+import { ClaudeSignInRequiredError } from "./sign-in-again.ts";
 import { withAuthGuidance } from "./stream-guidance.ts";
 import { emptyOutput, errorMessage, mapStopReason, type StreamBlock, updateUsage } from "./stream-protocol.ts";
 import { toolWatch } from "./tool-watch.ts";
@@ -45,6 +48,7 @@ export function streamAnthropicSubscription(
 	model: Model<Api>,
 	context: Context,
 	options?: SimpleStreamOptions,
+	recheckedAccounts?: Set<string>,
 ): AssistantMessageEventStream {
 	const stream = createAssistantMessageEventStream();
 	void (async () => {
@@ -94,6 +98,10 @@ export function streamAnthropicSubscription(
 			if (sessionKey) toolWatch.reconcileWithContext(sessionKey, context);
 			const toolWatchNote = toolWatch.buildPromptNote(sessionKey, context, resolvedTools.customToolNameToSdk);
 			const providerSettings = loadAnthropicSubscriptionProviderSettingsFromDisk(cwd);
+			// The effective `env` block of the settings files this stream's queries load (senpi#2988 item 4): a
+			// lifetime set there is what Claude Code will actually use, so the pin must see it. Resolved once per
+			// stream; the pin only receives it for attempts whose settingSources are non-empty.
+			const settingsEnv = await resolveQuerySettingsEnv(cwd, providerSettings);
 			const senpiOwnsCompaction = resolveCompactionOwner(providerSettings) === "senpi";
 			const toolLessRequest = options?.toolChoice === "none";
 			const mcpServers = toolLessRequest ? undefined : await buildCustomToolServers(resolvedTools.customTools);
@@ -125,6 +133,11 @@ export function streamAnthropicSubscription(
 						queryOptions,
 						authLane ?? providerSettings.tokenInjection ?? "ambient",
 						{ ...process.env, ...options?.env },
+						// Only the settings files this attempt loads can set its lifetime: managed lanes load
+						// none, so nothing is passed there (senpi#2988).
+						queryOptions.settingSources !== undefined && queryOptions.settingSources.length > 0
+							? settingsEnv
+							: undefined,
 					);
 				}
 				return queryOptions;
@@ -179,11 +192,14 @@ export function streamAnthropicSubscription(
 					recordContinuity,
 				);
 			}
+			const fixedOverflow = fixedOverheadOverflow(model, context, coldSeedCalibration(options?.sessionId));
+			if (fixedOverflow) throw fixedOverflow;
 			const messages = useResidentSession
 				? residentSessionMessages({
 						model,
 						context,
 						streamOptions: options,
+						recheckedAccounts,
 						providerSettings,
 						pinnedAccount: getSessionClaudeAccountPin(options.sessionId),
 						buildOptions,
@@ -221,6 +237,7 @@ export function streamAnthropicSubscription(
 						onAttemptStart,
 						providerSettings,
 						env: options?.env,
+						recheckedAccounts,
 						signal: options?.signal,
 						sessionId: affinityKey,
 						model: model.id,
@@ -326,6 +343,12 @@ export function streamAnthropicSubscription(
 			const billed = sdkResultFailureUsage(error);
 			if (billed) updateUsage(model, output, billed, "query");
 			output.errorMessage = withAuthGuidance(error, errorMessage(error), claudeCodeRun);
+			// A policy refusal keeps its type, so the session ends the turn instead of walking the fallback chain (senpi#7989).
+			const refusal = output.stopReason === "error" ? sdkRefusalOf(error) : undefined;
+			if (refusal) output.stopDetails = { type: "refusal", explanation: refusal.message };
+			if (output.stopReason === "error" && error instanceof ClaudeSignInRequiredError) {
+				output.errorCause = { type: "sign_in_required", accountNames: error.accountNames.map(accountLabel) };
+			}
 			const diagnostic = output.stopReason === "error" ? anthropicSubscriptionDiagnostic(error) : undefined;
 			if (diagnostic !== undefined) output.providerDiagnostic = diagnostic;
 			markColdSeedOverflow(output, model, coldSeedAttempt, coldSeedEstimate, options?.sessionId);
