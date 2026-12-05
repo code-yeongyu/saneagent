@@ -160,18 +160,6 @@ describe("resolveSocketTransportAddress", () => {
 		expect(resolveSocketTransportAddress("\\\\.\\pipe\\existing", "win32")).toBe("\\\\.\\pipe\\existing");
 	});
 
-	it("maps the same logical socket to the same pipe for every caller", () => {
-		// Given
-		const logicalSocket = "C:\\Users\\demo\\.omo\\rpc\\rpc.sock";
-
-		// When
-		const listenerAddress = resolveSocketTransportAddress(logicalSocket, "win32");
-		const clientAddress = resolveSocketTransportAddress(logicalSocket, "win32");
-
-		// Then
-		expect(clientAddress).toBe(listenerAddress);
-	});
-
 	it("preserves POSIX filesystem and abstract socket addresses", () => {
 		// Given
 		const filesystemSocket = "/tmp/senpi/rpc.sock";

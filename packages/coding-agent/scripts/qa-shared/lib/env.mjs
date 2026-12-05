@@ -7,13 +7,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { shouldDetachChildren, trackChild, trackCloser, untrackCloser } from "./cleanup.mjs";
 
-export { cleanupAll, cleanupAllAndWait, installCleanupHooks } from "./cleanup.mjs";
+export {  cleanupAllAndWait, installCleanupHooks } from "./cleanup.mjs";
 export { startFakeModelServer } from "./fake-model.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const packageDir = resolve(here, "..", "..", "..");
 export const repoRoot = resolve(packageDir, "..", "..");
-export const qaPortRange = Object.freeze([18990, 18991, 18992, 18993, 18994, 18995, 18996, 18997, 18998, 18999]);
+const qaPortRange = Object.freeze([18990, 18991, 18992, 18993, 18994, 18995, 18996, 18997, 18998, 18999]);
 
 const providerEnvKeys = Object.freeze([
 	"ANTHROPIC_API_KEY",
@@ -130,7 +130,7 @@ export function writeMockModelsJson(agentDir, fake) {
 	);
 }
 
-export async function findQaPort(preferred) {
+async function findQaPort(preferred) {
 	const ports = preferred ? [preferred] : qaPortRange;
 	for (const port of ports) {
 		if (await canBind(port)) return port;
@@ -138,7 +138,7 @@ export async function findQaPort(preferred) {
 	throw new Error(`No free QA port in ${ports.join(", ")}`);
 }
 
-export function uniqueLabel(prefix) {
+function uniqueLabel(prefix) {
 	return `${prefix}-${randomUUID()}`;
 }
 

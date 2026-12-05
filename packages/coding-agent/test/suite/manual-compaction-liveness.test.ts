@@ -100,7 +100,7 @@ describe("manual compaction liveness", () => {
 			model: model.id,
 			usage: createUsage(700),
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 
 		let autoCompactionAccepted = false;
 		harness.session.subscribe((event) => {

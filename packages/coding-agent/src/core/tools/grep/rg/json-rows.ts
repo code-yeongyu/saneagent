@@ -34,14 +34,14 @@ function decode(value: RgText | undefined): string {
 	throw new GrepEngineError("ENGINE_UNAVAILABLE", "Invalid ripgrep JSON text/bytes field");
 }
 
-export function collectSegmentRows(segment: Candidate[], request: GrepEngineRequest, oversized: boolean) {
+export function collectSegmentRows(segment: Candidate[], request: GrepEngineRequest) {
 	const first = segment[0];
 	const files = new Map<string, FileRows>();
 	const byPath = new Map(segment.map((candidate) => [candidate.absolute, candidate]));
 	const segmentBinary = new Set<string>();
 	const onEvent = (event: RgEvent) => {
 		if (event.type === "summary") return;
-		const candidate = oversized ? first : byPath.get(resolve(first.root.cwd, decode(event.data.path)));
+		const candidate = byPath.get(resolve(first.root.cwd, decode(event.data.path)));
 		if (!candidate) throw new Error("ripgrep searched a file outside the ordered segment");
 		if (event.type === "begin") {
 			files.set(candidate.display, { candidate, rows: new Map() });

@@ -8,7 +8,7 @@ import {
 	textResult,
 } from "./context.ts";
 
-export const bashInputSchema = Type.Object({
+const bashInputSchema = Type.Object({
 	bash_id: Type.String({ description: "Session id returned by a run_in_background bash call." }),
 	input: Type.Optional(Type.String({ description: "Literal text to write to the session's stdin." })),
 	keys: Type.Optional(

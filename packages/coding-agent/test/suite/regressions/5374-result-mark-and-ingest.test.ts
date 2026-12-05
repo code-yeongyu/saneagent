@@ -52,14 +52,15 @@ it("RULING-126 (2) #5374 a result of a closed call or of no keyed part says call
 	]);
 });
 
-it("RULING-127 (c) #5374 entries ingested into an in-memory session lose their keys in memory and keep them persisted", () => {
+it("RULING-127 (c) #5374 entries ingested into an in-memory session lose their keys in memory and keep them persisted", async () => {
 	const entries = JSON.parse(JSON.stringify(sessionLines(dir, true))) as FileEntry[];
 	const session = SessionManager.inMemory(dir, undefined, entries);
-	expect(JSON.stringify(session.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
-	const persisted = (id: string) => session.persistedEntry(session.getEntry(id) ?? expect.unreachable(id));
-	expect(persisted("a1")).toMatchObject({
+	expect(JSON.stringify(await session.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
+	const persisted = async (id: string) =>
+		session.persistedEntry((await session.getEntry(id)) ?? expect.unreachable(id));
+	expect(await persisted("a1")).toMatchObject({
 		message: { content: [{ runtimeItemKey: "k:1.0" }, { runtimeItemKey: "k:1.1" }, { runtimeItemKey: "k:1.2" }] },
 	});
-	expect(persisted("r1")).toMatchObject({ callUnknown: true });
-	expect(persisted("r3")).toMatchObject({ runtimeItemKey: "k:1.2" });
+	expect(await persisted("r1")).toMatchObject({ callUnknown: true });
+	expect(await persisted("r3")).toMatchObject({ runtimeItemKey: "k:1.2" });
 });
