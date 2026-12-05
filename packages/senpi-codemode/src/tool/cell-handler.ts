@@ -73,6 +73,7 @@ export class CellHandler {
 		this.#resultBuilder = new CellResultBuilder({
 			state,
 			headBytes: settings.headBytes,
+			tailBytes: settings.tailBytes,
 			maxColumns: settings.maxColumns,
 			model: runtime.ctx.model,
 			...(runtime.artifactPath === undefined ? {} : { artifactPath: runtime.artifactPath }),

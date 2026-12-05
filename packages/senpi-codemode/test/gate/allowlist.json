@@ -8157,6 +8157,27 @@
 			],
 			"reason": "senpi#8078 (fixes #7334, refs #8072 L8/S3): splits written-files conservative cell-may-write analysis, disk-backed cwd verdict cache, git status parsing, recorded-writes settlement, diff/claim helper, and model-call hold helper into dedicated <=250 LOC modules under src/written-files/, importing only @babel/parser and Node builtins already loaded in both extension and firstKernel scopes. The 14 legacyContracts entries are the new tests covering L8/S3, #7334 items 1-4, and the PR review regressions. No prompt cell, schema, or existing baseline measurement moves.",
 			"changes": []
+		},
+		"senpi#8092": {
+			"additions": [
+				"imports/firstKernel/packages/senpi-codemode/src/kernels/js/image-payload-guard.js",
+				"imports/extension/packages/senpi-codemode/src/tool/image-integrity.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/tool/image-integrity.ts",
+				"imports/extension/packages/senpi-codemode/src/output/artifact-writer.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/output/artifact-writer.ts",
+				"legacyContracts/test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) omits 440 KB dataBase64 from returned values and logs so text stays <= 2 KB (omo#12185)",
+				"legacyContracts/test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) ends the cell cleanly as an error without retaining a truncated or corrupted PNG in content (omo#14884)",
+				"legacyContracts/test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) caps a 100 MiB spilled artifact at 16 MiB + 4 KiB (3 MiB head + tail) with an omitted-bytes marker (C8)",
+				"legacyContracts/test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) caps inline eval text at 36,864 B (20,480 head + 16,384 tail) on a 10 MB cell with sizes and artifact path (C6)",
+				"imports/extension/node:zlib",
+				"imports/firstKernel/node:zlib",
+				"legacyContracts/test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) rejects a PNG decompression bomb cleanly via bounded inflateSync without OOM",
+				"legacyContracts/test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) does not falsely redact BM-prefixed text buffers or non-image dataBase64 payloads",
+				"legacyContracts/test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) preserves UTF-8 boundaries and tail when multibyte chunks cross the artifact head limit (C8)",
+				"legacyContracts/test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) keeps the head intact and stays within cap when outputSink.tailBytes is 0 (C6)"
+			],
+			"reason": "senpi#8092 (#8072 C7, C8, C6; omo#12185, omo#14884): redact image base64/bytes from text serialization (image-payload-guard.js), verify encoded image integrity before retaining display images and end broken display cells cleanly (image-integrity.ts), cap spilled artifacts at 16 MiB (artifact-writer.ts), and reduce eval inline output tail budget to 16,384 B (36,864 B total with 20,480 B head). No prompt cell or schema moves.",
+			"changes": []
 		}
 	}
 }
