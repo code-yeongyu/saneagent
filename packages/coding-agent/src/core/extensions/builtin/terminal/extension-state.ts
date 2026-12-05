@@ -75,10 +75,12 @@ function monitorState(snapshot: readonly MonitorSnapshotEntry[]) {
 	};
 }
 
-function monitorWakeState(snapshot: readonly MonitorSnapshotEntry[]) {
+/** `durable`: the session has a terminal state dir, so its persistent watches are persisted and re-armed on a reopen. */
+function monitorWakeState(snapshot: readonly MonitorSnapshotEntry[], durable: boolean) {
 	return {
 		source: "terminal-monitors",
 		activeCount: snapshot.length,
+		restorableCount: durable ? snapshot.filter((entry) => entry.persistent).length : 0,
 		monitors: snapshot.map((entry) => ({
 			id: entry.monitorId ?? entry.id,
 			description: entry.description,
@@ -91,10 +93,14 @@ function backgroundWakeState(items: ReturnType<TerminalSessionBundle["background
 	return { source: "terminal-background-sessions", activeCount: items.length, items };
 }
 
-export function replayTerminalState(bundle: TerminalSessionBundle, reply: (event: ExtensionRpcEvent) => void): void {
+export function replayTerminalState(
+	bundle: TerminalSessionBundle,
+	durable: boolean,
+	reply: (event: ExtensionRpcEvent) => void,
+): void {
 	const monitors = bundle.monitors.snapshot();
 	reply({ name: TERMINAL_MONITOR_STATE_EVENT, data: monitorState(monitors) });
-	reply({ name: WAKE_SOURCE_STATE_EVENT, data: monitorWakeState(monitors) });
+	reply({ name: WAKE_SOURCE_STATE_EVENT, data: monitorWakeState(monitors, durable) });
 	reply({ name: WAKE_SOURCE_STATE_EVENT, data: backgroundWakeState(bundle.backgroundSnapshot()) });
 }
 
@@ -136,7 +142,8 @@ export function bundleSinks(pi: ExtensionAPI, state: TerminalExtensionState): Te
 			pi.events?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			pi.rpc?.emit(TERMINAL_MONITOR_STATE_EVENT, payload);
 			if (!transition) return;
-			const wake = monitorWakeState(snapshot);
+			const durable = withTerminalContext(() => terminalStateDir(state.ctx), retire) !== undefined;
+			const wake = monitorWakeState(snapshot, durable);
 			pi.events?.emit(WAKE_SOURCE_STATE_EVENT, wake);
 			pi.rpc?.emit(WAKE_SOURCE_STATE_EVENT, wake);
 			if (state.manifestWriter) void state.manifestWriter.observeMonitorState(snapshot);

@@ -5358,6 +5358,11 @@ export class AgentSession {
 		return this._wakeSources.activeSources;
 	}
 
+	/** Active wake sources with work a reopen would not re-arm: what an unload must not tear down unasked. */
+	get unrestorableWakeSources(): readonly string[] {
+		return this._wakeSources.unrestorableSources;
+	}
+
 	/** Live in-session activity signals; see `session-activity.ts` for the contract. */
 	get activitySnapshot(): SessionActivitySnapshot {
 		return {

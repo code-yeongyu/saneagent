@@ -214,8 +214,10 @@ export function registerTerminalExtension(pi: ExtensionAPI): void {
 		state.bundle.monitors.setRunawayGuard(state.settings.monitorRunaway);
 		state.bundle.bind(bundleSinks(pi, state));
 		stopReplay?.();
+		const durable = terminalStateDir(ctx) !== undefined;
 		stopReplay = pi.events?.on(EXTENSION_RPC_SUBSCRIBED_CHANNEL, (reply) => {
-			if (typeof reply === "function" && state.bundle) replayTerminalState(state.bundle, (event) => reply(event));
+			if (typeof reply === "function" && state.bundle)
+				replayTerminalState(state.bundle, durable, (event) => reply(event));
 		});
 		const holdsLease = sessionKey !== undefined && currentLeaseToken(encodedSessionId(sessionKey)) !== undefined;
 		if (event.reason === "reload" && holdsLease) {
