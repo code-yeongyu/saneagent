@@ -704,7 +704,12 @@ export function createRpcConnectionHandler(
 		if (opts?.signal?.aborted) return Promise.resolve(defaultValue);
 
 		const id = crypto.randomUUID();
-		const raised = { ...request, ...remoteOriginField(raiserOrigin()) };
+		// Every dialog names the connection whose command raised it, as a question does (senpi#5703).
+		const raised = {
+			...request,
+			raisedBy: options.clientInfo?.connectionId() ?? "agent",
+			...remoteOriginField(raiserOrigin()),
+		};
 		return new Promise((resolve, reject) => {
 			let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
@@ -943,6 +948,7 @@ export function createRpcConnectionHandler(
 				title,
 				prefill,
 				...dialogCall(opts),
+				raisedBy: options.clientInfo?.connectionId() ?? "agent",
 				...remoteOriginField(raiserOrigin()),
 			};
 			return new Promise((resolve, reject) => {
