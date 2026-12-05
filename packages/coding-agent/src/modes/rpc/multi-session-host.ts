@@ -26,6 +26,7 @@ import type { LaunchProofSource } from "./delegated-connection.ts";
 import { parseClientCapabilities } from "./custom-capability.ts";
 import { ClientOccupancy } from "./host-client-occupancy.ts";
 import { HostCoreGate, type HostCoreHooks } from "./host-core-gate.ts";
+import { answerLine } from "./host-line-answer.ts";
 import { bindRegisteredEndpoint } from "./host-bare-endpoint-registration.ts";
 import { createHostDaemonPaths } from "./host-daemon-paths.ts";
 import { ENDPOINT_OWNER_FENCE_CAPABILITY, GENERATION_HANDOFF_CAPABILITY } from "./host-decision.ts";
@@ -36,10 +37,12 @@ import { publishHostInstanceId } from "./host-identity-env.ts";
 import { listenForSuccessor } from "./predecessor-endpoint.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
 import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
+import { runningInstallPath } from "./host-install.ts";
 import { type HostIdleOverrides, RPC_CLOSE_GRACE_MS_ENV, resolveHostIdlePolicy } from "./host-idle-policy.ts";
 import { guardInternalHop } from "./host-internal-hop-guard.ts";
 import { hostWatchdogBinding, internalHostTransport } from "./host-internal-transport.ts";
 import { parseIdleExitMs } from "./host-lifecycle.ts";
+import { handoffGraceMs } from "./host-lifecycle-policy.ts";
 import { prepareSocketPath } from "./host-lifecycle-proxy.ts";
 import { isHostOccupancyWatch } from "./host-observe-request.ts";
 import { createZeroSessionTrim, startHostObservers } from "./host-observers.ts";
@@ -47,6 +50,7 @@ import { HostOccupancyWatch } from "./host-occupancy-watch.ts";
 import { closeHostConnections, type HostConnection } from "./host-shutdown-connections.ts";
 import { endAfterPeerFin, PendingReplies } from "./host-peer-end.ts";
 import { runAsHostGenerationProcess } from "./host-process-role.ts";
+import { normalizeHostSystemPath } from "./host-system-path.ts";
 import { createEndpointReservations } from "./host-reservations.ts";
 import { hostChildDrainRequestFile, watchDrainRequest } from "./host-stop-intent.ts";
 import { armHostWatchdog, type HostWatchdogConfig } from "./host-watchdog.ts";
@@ -72,6 +76,7 @@ import {
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
 import { logListenerLoss } from "./host-listener-log.ts";
 import { formatSocketAddress, listen, resolveSocketPath } from "./host-socket-bind.ts";
+import { closeRouteForHandoff } from "./route-handoff-close.ts";
 import { socketSink } from "./socket-sink.ts";
 import type { SocketClosingCode } from "./socket-closing.ts";
 import { ensureSocketSecret, SOCKET_SECRET_FILE_ENV, socketSecretPath } from "./socket-transport.ts";
@@ -140,6 +145,8 @@ const WINDOWS_SHUTDOWN_DISPOSE_BOUND_MS = 10_000;
  */
 
 export async function runMultiSessionHost(options: MultiSessionHostOptions): Promise<never> {
+	// Before any session exists, so every child the host ever starts inherits the system directories (senpi#8027).
+	await normalizeHostSystemPath();
 	return runAsHostGenerationProcess(() =>
 		options.listen === undefined || options.listen === "stdio://"
 			? runStdioHost(options)
@@ -207,6 +214,8 @@ export function createHostCore(
 							idle.onEmptyExit?.();
 						},
 			onHandoffParked: idle.onHandoffParked,
+			// The supervisor's grace, read from the same environment it hands this child (senpi#8061).
+			handoffGraceMs: handoffGraceMs(process.env),
 			...(endpointSocket === undefined
 				? {}
 				: {
@@ -247,6 +256,20 @@ export function createHostCore(
 	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
+		conditionalDrain: (instanceId) => {
+			const decision = router.closeIdleDrainAdmission(instanceId);
+			switch (decision.action) {
+				case "drained":
+					machineOps.hold();
+					if (hooks.onConditionalDrain) hooks.onConditionalDrain();
+					else router.beginDrain();
+					return decision;
+				case "refuse":
+					return decision;
+				default:
+					throw new Error("Unknown conditional drain decision", { cause: decision satisfies never });
+			}
+		},
 	});
 	const handle = async (line: string): Promise<void> => {
 		const connection = writer.currentConnection();
@@ -314,16 +337,23 @@ export function createHostCore(
 			return;
 		}
 		const command = parsed as RpcCommand;
-		const response = await gate.dispatch(withOpenRetention(command, delegated, machineOwned));
-		if (
-			connection &&
-			command.type === "set_client_info" &&
-			!command.sessionId &&
-			authRecord(response)?.success === true
-		)
-			await router.configureRoutes(connection, command);
-		if (response) await writer.enqueueControl(response);
-		writer.delegations.lineAnswered(connection);
+		const retained = withOpenRetention(command, delegated, machineOwned);
+		if (connection && command.type === "set_client_info" && !command.sessionId) {
+			await answerLine(
+				writer,
+				connection,
+				{
+					dispatch: async (input) => {
+						const response = await gate.dispatch(input);
+						if (authRecord(response)?.success === true) await router.configureRoutes(connection, command);
+						return response;
+					},
+				},
+				retained,
+			);
+		} else {
+			await answerLine(writer, connection, gate, retained);
+		}
 	};
 	return {
 		router,
@@ -359,6 +389,7 @@ async function runStdioHost(options: MultiSessionHostOptions): Promise<never> {
 		undefined,
 		{
 			...(runtimeBuildId === undefined ? {} : { runtimeBuildId }),
+			installPath: runningInstallPath(),
 			onSessionCountChange: (size) => trim.observe(size),
 		},
 	);
@@ -458,10 +489,12 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 				// A session the host closed itself (eviction, park) has left its owners' records by now.
 				occupancyWatch.refresh();
 			},
+			onConditionalDrain: () => drainForHandoff(),
 			// A draining predecessor parks its retained sessions for the successor and must not reopen
 			// them into its own registry (senpi#3282). Gate the reopen watch on not draining.
 			shouldReopenParked: () => !draining,
 			...(runtimeBuildId !== undefined && { runtimeBuildId }),
+			installPath: runningInstallPath(),
 			...(canHandOver && {
 				endpoint: {
 					agentDir: options.agentDir,
@@ -619,8 +652,19 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 			});
 		};
 		// An announced close half-closes so `socket_closing` is flushed first (SOCKET_CUT_GRACE_MS bounds it).
+		// A successor's route is closed the ordered way whatever ends it (handoff or the shutdown after the drain), and
+		// once: a shutdown that meets a handoff close still settling waits for it instead of cutting it (senpi#8043).
+		let routeClose: Promise<void> | undefined;
 		const close = (code: SocketClosingCode) =>
-			writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
+			routed
+				? (routeClose ??= closeRouteForHandoff({
+						stopReading: detachReader,
+						answered: () => replies.settled(),
+						flush: () => writer.flushConnection(id),
+						writeRaw: (chunk) => sink.writeRaw(chunk),
+						halfClose: () => sink.close?.(),
+					}))
+				: writer.closeConnection(id, code, (announced) => (announced ? sink.close?.() : socket.destroy()));
 		connections.set(id, { id, sink, socket, detach, close });
 		socket.once("close", detach);
 		socket.once("error", () => detach());

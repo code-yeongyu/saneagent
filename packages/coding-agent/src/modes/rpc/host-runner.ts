@@ -39,9 +39,9 @@ import {
 } from "./host-outcome.ts";
 import { isIdentityRefusal, probeOrIdentityRefusal } from "./host-identity-refusal.ts";
 import { probeProtocolInfo } from "./host-probe.ts";
-import { readHostStatus, readSessionCounts } from "./host-status.ts";
+import { readHostStatus } from "./host-status.ts";
 import { readAllHostStatus } from "./host-status-all.ts";
-import { occupancyRefusal, staleStopGeneration, stopHost } from "./host-stop.ts";
+import { identityRefusal, stopOutcome } from "./host-stop-outcome.ts";
 import { hostUnitPayload } from "./host-unit-placement.ts";
 import type { HostStopGeneration } from "./host-stop-generation.ts";
 
@@ -81,6 +81,7 @@ export type HostRequest =
 			readonly action: "stop";
 			readonly target: HostTarget;
 			readonly drain: boolean;
+			readonly ifIdle?: boolean;
 			readonly force: boolean;
 			/** An owner's stop: no stall wait for the child (senpi#7811). */
 			readonly immediate?: boolean;
@@ -174,60 +175,6 @@ async function statusAllOutcome(target: HostTarget, includeWorkers: boolean): Pr
 function shardPathOutcome(kind: ShardKind, owner: string, root: string): HostOutcome {
 	const key = shardKey(kind, owner);
 	return { exitCode: HOST_EXIT_OK, payload: { kind, key, socket: shardSocketPathForKey(root, kind, key) } };
-}
-
-/**
- * A hard stop ends every session the daemon holds, including the ones other clients are attached to,
- * so it is gated on the host's own count and refuses with those counts rather than a bare "busy".
- * A DRAIN ends no work - the host stops accepting and leaves when it is empty - so it is never gated.
- */
-function identityRefusal(
-	target: HostTarget,
-	refused: { readonly refused: string; readonly detail: string },
-): HostOutcome {
-	return refusal("refuse", undefined, { reason: refused.refused, socket: target.socket, detail: refused.detail });
-}
-
-async function stopOutcome(request: Extract<HostRequest, { action: "stop" }>): Promise<HostOutcome> {
-	const { target, drain, force, immediate, instanceId, waitMs } = request;
-	if (request.expectedGeneration !== undefined) {
-		const stale = await staleStopGeneration(target.socket, target.agentDir, request.expectedGeneration);
-		if (stale !== undefined) return refusal("refuse", undefined, { reason: stale.reason, socket: target.socket });
-	}
-	// The runner's own reads prove the host first: one that cannot be proven is a typed refusal, never a host_error.
-	const host = await probeOrIdentityRefusal(() => probeProtocolInfo(target.socket, HOST_PROBE_TIMEOUT_MS));
-	if (isIdentityRefusal(host)) return identityRefusal(target, host);
-	// `null` when the host did not answer its count: unknown, never an empty host (senpi#7132).
-	const sessions = (await readSessionCounts(target.socket, true)) ?? null;
-	const occupancy = sessions === null ? undefined : sessions.foreign_attached + sessions.foreign_retained;
-	const occupied = occupancyRefusal(drain || force, host !== undefined, occupancy);
-	if (occupied !== undefined) {
-		return refusal("refuse", host, { reason: occupied.reason, socket: target.socket, sessions });
-	}
-	const result = await stopHost({
-		socket: target.socket,
-		agentDir: target.agentDir,
-		drain,
-		force,
-		...(immediate === true && { immediate }),
-		...(request.expectedGeneration !== undefined && { expectedGeneration: request.expectedGeneration }),
-		...(instanceId !== undefined && { instanceId }),
-		...(waitMs !== undefined && { waitMs }),
-	});
-	if (result.action === "refuse") {
-		return refusal("refuse", host, { reason: result.reason, socket: target.socket, sessions });
-	}
-	return {
-		exitCode: HOST_EXIT_OK,
-		payload: {
-			action: result.action,
-			socket: target.socket,
-			pid: result.pid,
-			...("instanceId" in result && result.instanceId !== undefined && { instanceId: result.instanceId }),
-			...("exited" in result && result.exited !== undefined && { exited: result.exited }),
-			sessions,
-		},
-	};
 }
 
 async function handoffOutcome(

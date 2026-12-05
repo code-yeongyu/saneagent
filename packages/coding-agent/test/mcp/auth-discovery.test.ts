@@ -68,4 +68,44 @@ describe("discoverMcpAuthorization", () => {
 			terminal: false,
 		});
 	});
+
+	// Batch B (audit D-13): a configured authorization server metadata document skips every lookup.
+	it("#given oauth.authServerMetadataUrl #then only that document is fetched and its issuer is used", async () => {
+		const requests: string[] = [];
+		const issuer = "https://idp.example.com";
+		const fetchFn = async (input: string | URL): Promise<Response> => {
+			const url = new URL(String(input));
+			requests.push(url.href);
+			if (url.pathname !== "/custom/meta.json") return new Response("not found", { status: 404 });
+			return Response.json({
+				issuer,
+				authorization_endpoint: `${issuer}/authorize`,
+				token_endpoint: `${issuer}/token`,
+				response_types_supported: ["code"],
+				code_challenge_methods_supported: ["S256"],
+			});
+		};
+
+		const result = await discoverMcpAuthorization(MCP_URL, {
+			authServerMetadataUrl: `${issuer}/custom/meta.json`,
+			fetchFn,
+		});
+
+		expect(result.kind).toBe("configured");
+		expect(result.info.authorizationServerUrl).toBe(issuer);
+		expect(result.info.authorizationServerMetadata?.authorization_endpoint).toBe(`${issuer}/authorize`);
+		expect(requests).toEqual([`${issuer}/custom/meta.json`]);
+	});
+
+	it("#given an http authServerMetadataUrl off loopback #then it is refused before any request", async () => {
+		const requests: string[] = [];
+		const fetchFn = async (input: string | URL): Promise<Response> => {
+			requests.push(String(input));
+			return new Response("", { status: 404 });
+		};
+		await expect(
+			discoverMcpAuthorization(MCP_URL, { authServerMetadataUrl: "http://example.com/meta.json", fetchFn }),
+		).rejects.toMatchObject({ oauthKind: "needs_auth" });
+		expect(requests).toEqual([]);
+	});
 });

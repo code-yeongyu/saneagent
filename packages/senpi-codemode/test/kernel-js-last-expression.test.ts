@@ -10,14 +10,14 @@ describe("JavaScript kernel last-expression capture", () => {
 			expected: 42,
 		},
 		{
-			name: "echoes a final declaration without a trailing comment",
+			name: "suppresses echo for a final declaration without a trailing comment",
 			code: "const captureFinalPlain = 9",
-			expected: 9,
+			expected: undefined,
 		},
 		{
-			name: "echoes a final declaration with a trailing comment",
+			name: "suppresses echo for a final declaration with a trailing comment",
 			code: "const captureFinalCommented = 7 // note",
-			expected: 7,
+			expected: undefined,
 		},
 		{
 			name: "keeps a division continuation split across lines as one statement",

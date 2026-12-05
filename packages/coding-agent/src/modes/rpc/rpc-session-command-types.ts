@@ -119,7 +119,11 @@ export type RpcSessionCommand =
 			graceMs?: number;
 			/** `stop` is a user Stop: the session is paused until human input or resume_session (senpi#3811). */
 			intent?: "stop" | "abort";
-			/** Input queued behind the ended run and not yet delivered to it starts the next turn (capability `abort_keep_queued`). */
+			/**
+			 * Input queued behind the ended run and not yet delivered to it starts the next turn (capability
+			 * `abort_keep_queued`). With `intent: "stop"` only the person's queued input does, and the answer names it in
+			 * `keptClientMessageIds` (capability `stop_keep_person_queued`, senpi#7983).
+			 */
 			keepQueued?: boolean;
 	  }
 	| {
@@ -128,7 +132,7 @@ export type RpcSessionCommand =
 			turnId?: string;
 			intent?: "stop" | "abort";
 			background?: "stop";
-			/** As on `abort`; refused with `intent: "stop"`. */
+			/** As on `abort`; with `intent: "stop"` the person's queued input runs next (`stop_keep_person_queued`). */
 			keepQueued?: boolean;
 	  }
 	/** Human input held for a paused session, delivered when it resumes; idempotent by inputId (senpi#3811). */
@@ -393,9 +397,15 @@ export type RpcSessionCommand =
 	| { id?: string; type: "read_user_skill_file"; skill: string }
 	| { id?: string; type: "write_user_skill_file"; skill: string; content: string; ifEtag: string | null }
 	| { id?: string; type: "extension_request"; name: string; data?: unknown }
+	/**
+	 * An observing read of extension state (senpi#7107): reaches only a handler registered with `observe`, never
+	 * attaches, and without `sessionId` is answered by the oldest loaded session.
+	 */
+	| { id?: string; type: "read_extension_state"; name: string; data?: unknown; observe?: boolean }
 	| { id?: string; type: "eval_cells.list" }
 	| { id?: string; type: "eval_cells.peek"; cellId: string; tailBytes?: number }
 	| { id?: string; type: "eval_cells.stop"; cellId: string }
+	| { id?: string; type: "list_background" }
 
 	// Auth (task 13) is additive. get_auth_providers, login_api_key and logout
 	// answer synchronously. login_start responds immediately (flow-started) and

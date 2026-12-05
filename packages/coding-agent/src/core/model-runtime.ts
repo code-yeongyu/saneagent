@@ -68,7 +68,7 @@ import {
 	wrapStreamWithModelRecovery,
 } from "@earendil-works/pi-ai";
 import { isLinkedSignInStore } from "./linked-sign-in.ts";
-import type { PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
+import { isSignedOutRegistration, type PooledCredential } from "@earendil-works/pi-ai/auth/pool/slots";
 import * as builtinProviderCatalog from "@earendil-works/pi-ai/providers/all";
 import { setOAuthPageBrand } from "@earendil-works/pi-ai/utils/oauth-page";
 import {
@@ -464,7 +464,7 @@ export class ModelRuntime implements Models {
 			modelsPath,
 			modelsStore,
 			providers,
-			options.allowModelNetwork ?? false,
+			envValue("OFFLINE") === undefined && options.allowModelNetwork === true,
 			options.modelRefreshTimeoutMs ?? 15_000,
 			options.agentDir
 				? join(options.agentDir, "credential-pool-state.json")
@@ -622,7 +622,7 @@ export class ModelRuntime implements Models {
 				configuredProviders.delete(providerId);
 				authByProvider.delete(providerId);
 			}
-			if (credential) storedProviders.add(providerId);
+			if (credential && !isSignedOutRegistration(credential)) storedProviders.add(providerId);
 			else storedProviders.delete(providerId);
 			const all = [...this.models.getModels()];
 			const availableById = new Map(
@@ -893,10 +893,25 @@ export class ModelRuntime implements Models {
 		return this.getAuth(model, (await this.sessionSlotAuth(model, sessionId)) ?? {});
 	}
 
+	/**
+	 * The account this session's next turn on `model` starts on: the rotation stream's own first pick. Undefined when
+	 * the stream would not rotate this provider (its lane picks the account per request); throws the stream's refusal
+	 * when no account could serve the turn.
+	 */
+	async getSessionNextAccount(model: Model<Api>, sessionId: string): Promise<string | undefined> {
+		return (await this.sessionSlot(model, sessionId))?.name;
+	}
+
 	private async sessionSlotAuth(
 		model: Model<Api>,
 		sessionId: string,
 	): Promise<{ apiKey?: string; slotName?: string } | undefined> {
+		const slot = await this.sessionSlot(model, sessionId);
+		if (!slot) return undefined;
+		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+	}
+
+	private async sessionSlot(model: Model<Api>, sessionId: string) {
 		// The stream's own synchronous admission check, so a provider the stream would not rotate costs
 		// nothing beyond getAuth. Remote compaction's before_provider_request hook calls this on every
 		// request to such a model; there a pooled provider pays one extra credential read and two slot
@@ -940,8 +955,7 @@ export class ModelRuntime implements Models {
 			},
 			now,
 		);
-		if (!slot) return undefined;
-		return slot.lane === "env" ? { apiKey: slot.envKey } : { slotName: slot.name };
+		return slot;
 	}
 
 	private enqueueCredentialOperation<T>(providerId: string, signal: AbortSignal, task: () => Promise<T>): Promise<T> {
@@ -1570,6 +1584,25 @@ export class ModelRuntime implements Models {
 		if ((await ModelConfig.load(this.modelsPath)).readsSameFileAs(this.config)) return false;
 		await this.refresh(options);
 		return true;
+	}
+
+	/**
+	 * Refresh model catalogs over the network without blocking the caller, so ids published after
+	 * this build reach sessions without /login or /model. OFFLINE (PI_OFFLINE, --offline) keeps it
+	 * off. Failures are reported to stderr and never reject; the promise settles once the
+	 * refreshed catalog is visible.
+	 */
+	startBackgroundCatalogRefresh(): Promise<void> {
+		if (envValue("OFFLINE") !== undefined) return Promise.resolve();
+		return this.refresh({ allowNetwork: true, signal: AbortSignal.timeout(this.modelRefreshTimeoutMs) }).then(
+			() => {},
+			(error: unknown) => {
+				process.stderr.write(
+					`Background model catalog refresh failed: ${error instanceof Error ? error.message : String(error)}
+`,
+				);
+			},
+		);
 	}
 
 	async refresh(options: ModelsRefreshOptions = {}): Promise<ModelsRefreshResult> {

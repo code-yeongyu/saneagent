@@ -5,7 +5,6 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { latestPlatformResults, releaseBlockers } from "./ci-platform-red.mjs";
 import { captureOutput } from "./release-capture.mjs";
 import { captureCommand, dryRunLog, log, runCommand } from "./release-commands.mjs";
 import { assertForcedSuiteResults } from "./release-forced-suite-results.mjs";
@@ -27,7 +26,7 @@ export function lookupCiCheckRuns(sha) {
 			: Array.isArray(pages.check_runs)
 				? pages.check_runs
 				: [];
-		return runs.map((run) => {
+		const checkRuns = runs.map((run) => {
 			const checkRun = {
 				id: run.id,
 				name: run.name,
@@ -42,9 +41,27 @@ export function lookupCiCheckRuns(sha) {
 			}
 			return checkRun;
 		});
+		if (checkRuns.some((run) => run.name === REQUIRED_CHECK_NAME)) return checkRuns;
+		const pushRuns = JSON.parse(
+			captureOutput("gh", ["api", `repos/{owner}/{repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=5`]),
+		).workflow_runs;
+		return [...checkRuns, ...replacedBeforeStart(sha, pushRuns)];
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * A main push run that a newer push replaced while it still waited in the queue (one CI group per branch, senpi#7910)
+ * ends cancelled before any job, so no "Check and test" check run ever reports for its commit. Report it as a
+ * cancelled fan-in, which the test gate treats as superseded and follows to the newer main commit.
+ * @param {string} sha
+ * @param {Array<{status: string, conclusion: string|null}>|undefined} pushRuns ci.yml push runs for `sha`, newest first
+ */
+export function replacedBeforeStart(sha, pushRuns) {
+	const latest = pushRuns?.[0];
+	if (latest?.status !== "completed" || latest.conclusion !== "cancelled") return [];
+	return [{ name: REQUIRED_CHECK_NAME, status: "completed", conclusion: "cancelled", head_sha: sha }];
 }
 
 function lookupWorkflowRun(checkSuiteId) {
@@ -83,18 +100,13 @@ function remoteMain() {
 	};
 }
 
-/** Why a release with a CI-basis receipt stops on a red hosted run; the dry run previews the same words. */
-function receiptRefusal(sha, reason) {
-	return `CI failed on ${sha.slice(0, 12)}: ${reason}; a ci_basis_receipt waives only the wait for hosted CI, not a red result`;
-}
-
 /**
  * The release's test evidence is CI's sharded run, never a second serial run of the suite here (senpi#2943).
  * The release ships the model catalog main committed, which that CI run tested; catalog changes reach main only through
- * the refresh workflows' own pull requests (senpi#2287). The release waits for its commit's green "Check and test",
- * unless the release workflow accepted a CI-basis receipt for the pinned commit (`ciBasisReceipt`, senpi#6859).
+ * the refresh workflows' own pull requests (senpi#2287). The release waits for its commit's green "Check and test", which
+ * on main is the full set, macOS/Windows included.
  */
-export function secureCiEvidence(dryRun, forceTests, pinnedSha, ciBasisReceipt) {
+export function secureCiEvidence(dryRun, forceTests, pinnedSha) {
 	if (dryRun) {
 		const sha = pinnedSha ?? captureCommand("git", ["rev-parse", "HEAD"]).trim();
 		const plan = planCiEvidence({ sha, checkRuns: lookupCiCheckRuns(sha) });
@@ -102,11 +114,7 @@ export function secureCiEvidence(dryRun, forceTests, pinnedSha, ciBasisReceipt) 
 		dryRunLog(
 			forceTests
 				? "no CI wait (--force-tests runs the suite in this job)"
-				: ciBasisReceipt
-					? plan.action === "stop"
-						? `the live run would refuse: ${receiptRefusal(sha, plan.reason)}`
-						: `no CI wait (hosted CI wait waived by ci_basis_receipt ${ciBasisReceipt})`
-					: 'wait for the release commit\'s green "Check and test"',
+				: 'wait for the release commit\'s green "Check and test"',
 		);
 		return;
 	}
@@ -114,16 +122,6 @@ export function secureCiEvidence(dryRun, forceTests, pinnedSha, ciBasisReceipt) 
 		log(
 			"test gate: --force-tests given; the suite runs in this job on the release code, before version and changelog stamping",
 		);
-		return;
-	}
-	if (ciBasisReceipt) {
-		// The receipt waives the wait, not a known result: hosted CI is read once, and a red run still stops the release.
-		const plan = planCiEvidence({ sha: pinnedSha, checkRuns: lookupCiCheckRuns(pinnedSha) });
-		log(`test gate: ${plan.reason}`);
-		if (plan.action === "stop") {
-			throw new Error(receiptRefusal(pinnedSha, plan.reason));
-		}
-		log(`test gate: hosted CI wait waived by ci_basis_receipt ${ciBasisReceipt} for the pinned commit ${pinnedSha}`);
 		return;
 	}
 	awaitCiEvidence(
@@ -156,27 +154,4 @@ export function verifyTestedRelease({ sha, shardResults }) {
 	assertReleasableCommit(sha, runCommand, log, captureCommand);
 	const parts = assertForcedSuiteResults({ dir: shardResults, testedSha: sha });
 	log(`test gate: ${parts.length} forced-suite matrix jobs passed on ${sha.slice(0, 12)}`);
-}
-
-/** Each red macOS/Windows job in the latest settled main runs, one line per job (senpi#6834). */
-export function platformBlockers() {
-	return releaseBlockers(latestPlatformResults((args) => captureOutput("gh", args)));
-}
-
-/**
- * Pull requests run Linux only (senpi#6834), so macOS and Windows are tested on main after each merge. Whatever its
- * test evidence, a release refuses while the latest settled main run of any workflow with macOS/Windows legs has a
- * failed macOS/Windows job (platform-red.yml has filed the tracking issue for it). A dry run only reports it.
- */
-export function assertPlatformsGreen(dryRun) {
-	const blockers = platformBlockers();
-	if (blockers.length === 0) {
-		(dryRun ? dryRunLog : log)("platform gate: no macOS/Windows job is red in the latest main runs");
-		return;
-	}
-	if (dryRun) {
-		for (const blocker of blockers) dryRunLog(`platform gate would refuse: ${blocker}`);
-		return;
-	}
-	throw new Error(`a macOS/Windows job is red on main; fix it before releasing:\n${blockers.map((line) => `  ${line}`).join("\n")}`);
 }
