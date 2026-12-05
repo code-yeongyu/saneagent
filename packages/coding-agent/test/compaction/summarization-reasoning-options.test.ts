@@ -147,4 +147,24 @@ describe("summarization reasoning overrides", () => {
 		expect(options?.thinkingEnabled).toBeUndefined();
 		expect(options?.reasoningEffort).toBeUndefined();
 	});
+
+	it("keeps thinking enabled for anthropic-messages models that cannot disable it", async () => {
+		const options = await captureSummarizationOptions("anthropic-messages", [reasoningModel], {
+			off: null,
+			low: "low",
+			high: "high",
+			max: "max",
+		});
+		expect(options?.thinkingEnabled).toBeUndefined();
+		expect(options?.reasoning).toBe("low");
+	});
+
+	it("still disables thinking for anthropic-messages models that allow it", async () => {
+		const options = await captureSummarizationOptions("anthropic-messages", [reasoningModel], {
+			off: "off",
+			low: "low",
+		});
+		expect(options?.thinkingEnabled).toBe(false);
+		expect(options?.reasoning).toBeUndefined();
+	});
 });
