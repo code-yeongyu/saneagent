@@ -34,10 +34,10 @@ import onExit from "signal-exit";
 import { DISPLAY_VERSION, VERSION } from "../config.ts";
 
 /** Crash records kept per agent dir. A crash loop rewrites the file down to this many. */
-export const PROCESS_CRASH_RECORD_LIMIT = 50;
+const PROCESS_CRASH_RECORD_LIMIT = 50;
 
 /** How often a live process refreshes its marker, which bounds the error of a recorded uptime. */
-export const PROCESS_MARKER_HEARTBEAT_MS = 60_000;
+const PROCESS_MARKER_HEARTBEAT_MS = 60_000;
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;

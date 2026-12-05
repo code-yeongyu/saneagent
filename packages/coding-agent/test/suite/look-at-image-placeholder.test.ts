@@ -19,7 +19,7 @@ const TEXT_ONLY_MODEL = {
 describe("look_at image placeholders in the request context", () => {
 	// Context stages that derive a message keep its session entry identity (senpi#2525): later
 	// stages find checkpoint-owned messages by it.
-	it("keeps the session entry identity of a message whose image it replaces", () => {
+	it("keeps the session entry identity of a message whose image it replaces", async () => {
 		const session = SessionManager.inMemory();
 		const entryId = session.appendMessage({
 			role: "user",
@@ -29,7 +29,7 @@ describe("look_at image placeholders in the request context", () => {
 			],
 			timestamp: 1,
 		});
-		const messages = session.buildSessionContext().messages;
+		const messages = (await session.buildSessionContext()).messages;
 
 		const [replaced] = replaceImagesNamingTool(messages, TEXT_ONLY_MODEL, "look_at");
 

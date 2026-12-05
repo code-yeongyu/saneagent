@@ -83,7 +83,7 @@ export function applyServerFallbackContinuation(
 
 /**
  * Rewrites an aborted turn into the same shape a pre-output classifier refusal
- * has, so `isClassifierRefusal()` routes it through the caller's fallback chain.
+ * has, so `isClassifierRefusal()` reports it as a policy refusal that ends the turn.
  * Content is dropped: the substitute model's partial output was never requested,
  * and replaying a half-turn containing a fallback marker breaks Anthropic replay.
  */

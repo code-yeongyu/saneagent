@@ -133,7 +133,7 @@ describe("summarization empty-stop retry on the openai-completions wire", () => 
 			expect(summarization[0]?.body.reasoning_effort).toBe("low");
 			expect("reasoning_effort" in (summarization[1]?.body ?? {})).toBe(false);
 			expect(result.summary).toBe(WIRE_SUMMARY);
-			const compactionEntry = sessionManager.getBranch().find((entry) => entry.type === "compaction");
+			const compactionEntry = (await sessionManager.getBranch()).find((entry) => entry.type === "compaction");
 			expect(compactionEntry && "summary" in compactionEntry ? compactionEntry.summary : undefined).toBe(
 				WIRE_SUMMARY,
 			);

@@ -181,11 +181,33 @@ describe("remote catalog provider", () => {
 		const store = new InMemoryModelsStore();
 
 		await refreshProvider(provider, store);
-		expect(provider.getModels().map((entry) => entry.id)).toEqual(["static"]);
+		expect(provider.getModels().map((entry) => entry.id)).toEqual(["static", "old"]);
 
 		await refreshProvider(provider, store, { force: true });
 		expect(provider.getModels().map((entry) => entry.id)).toEqual(["static", "newer"]);
 		expect(await store.read(provider.id)).toMatchObject({ lastModified: Date.parse(newerHeader) });
+	});
+
+	it("keeps remote-only ids from an older stored catalog while overlapping rows keep bundled capabilities", async () => {
+		const localGeneratedAt = Date.parse("2026-07-23T10:00:00.000Z");
+		const provider = testProvider(localGeneratedAt);
+		const store = new InMemoryModelsStore();
+		await store.write(provider.id, {
+			models: [
+				{ ...model("remote-only"), provider: "test-provider" },
+				{ ...model("static"), provider: "test-provider", contextWindow: 999_999, reasoning: true },
+			],
+			checkedAt: Date.now(),
+			lastModified: localGeneratedAt - 60_000,
+		});
+
+		await refreshProvider(provider, store, { allowNetwork: false });
+
+		expect(provider.getModels().map((entry) => entry.id)).toEqual(["static", "remote-only"]);
+		expect(provider.getModels().find((entry) => entry.id === "static")).toMatchObject({
+			contextWindow: 1000,
+			reasoning: false,
+		});
 	});
 
 	it("revalidates a stored catalog with its etag and keeps the overlay on 304", async () => {

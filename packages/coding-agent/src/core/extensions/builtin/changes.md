@@ -1,3 +1,39 @@
+## 2026-11-19 - The stop builtin: /stop all and stop_session (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/stop/index.ts` (new): registers `/stop all` (a person; ends a turn in flight first) and the search-exposed `stop_session` tool (the model). Both call `ctx.stopSession()` and print what each owner stopped, then what could not be stopped and why; an owner is named by its builtin id, its file name, or its folder for an `index` entry file.
+- `packages/coding-agent/src/core/extensions/builtin/index.ts`: registers the `stop` builtin.
+- `packages/coding-agent/src/core/extensions/builtin/command-names.ts`: reserves the `stop` command name.
+- `packages/coding-agent/src/core/extensions/builtin/moved-path-guard/tool-classes.ts`: classifies `stop_session` (it names no path).
+
+### Why
+
+A user who said "do this, then stop" had to know `/goal clear`, `kill_bash` per watch and `/tasks`; one command and one tool now stop everything a session owns.
+
+### Why an extension could not handle it
+
+This is a builtin extension: it adds a command and a tool through the public API and changes no core path.
+
+### Expected merge conflict zones
+
+- LOW: the import block and `builtinExtensions` array in `builtin/index.ts`; the name list in `command-names.ts`; the tool class table in `tool-classes.ts`.
+
+## 2026-11-23 - Job widget state goes to the new subscriber only (senpi#4669)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/extension.ts` answers a new RPC subscriber through the subscription's reply with the current `job_widget_state`, instead of republishing to every subscriber.
+- `packages/coding-agent/src/core/extensions/builtin/job-widgets/session-host.ts` drops `resendJobWidgetState`, which only that republish used.
+
+### Why
+- A republish reached clients that already had the state and every in-process listener; a client that just attached needs it for itself.
+
+### Why an extension could not handle it
+- This is the builtin's own resend path.
+
+### Expected merge conflict zones
+- The job-widgets `session_start` subscription wiring.
+
 ## 2026-11-22 - A text-only model is told about look_at, and tool-result images are described for it (senpi#7260)
 
 ### What changed

@@ -17,7 +17,7 @@ export interface DiscoveredResourcePath {
 
 type ContributingExtension = Pick<Extension, "path" | "sourceInfo">;
 
-export function getExtensionSourceLabel(extensionPath: string): string {
+function getExtensionSourceLabel(extensionPath: string): string {
 	if (extensionPath.startsWith("<")) {
 		return `extension:${extensionPath.replace(/[<>]/g, "")}`;
 	}

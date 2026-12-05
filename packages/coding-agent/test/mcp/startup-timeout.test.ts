@@ -31,13 +31,8 @@ describe("resolveMcpStartupTimeoutMs", () => {
 		expect(resolveMcpStartupTimeoutMs(500)).toBe(750);
 	});
 
-	it("ignores a non-numeric env value and keeps the configured value", () => {
-		process.env[MCP_STARTUP_TIMEOUT_ENV] = "not-a-number";
-		expect(resolveMcpStartupTimeoutMs(500)).toBe(500);
-	});
-
-	it("ignores a negative env value and keeps the configured value", () => {
-		process.env[MCP_STARTUP_TIMEOUT_ENV] = "-10";
+	it.each(["not-a-number", "-10"])("ignores the invalid env value %j and keeps the configured value", (value) => {
+		process.env[MCP_STARTUP_TIMEOUT_ENV] = value;
 		expect(resolveMcpStartupTimeoutMs(500)).toBe(500);
 	});
 

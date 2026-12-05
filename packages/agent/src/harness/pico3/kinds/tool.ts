@@ -63,7 +63,7 @@ const synthetic = (text: string, code: string): ToolResult => ({
 	diagnostics: [{ severity: "error", message: text, code }],
 });
 /** Validate arguments with the tool's real schema (TypeBox 1.x). */
-export function invalid(declaration: AnyToolDeclaration, call: StoredToolCall): string | undefined {
+function invalid(declaration: AnyToolDeclaration, call: StoredToolCall): string | undefined {
 	const errors = [...Errors(declaration.parameters as TSchema, call.arguments)];
 	return errors.length === 0 ? undefined : errors.map((e) => `${e.instancePath || "/"}: ${e.message}`).join("; ");
 }
@@ -244,7 +244,7 @@ async function beforeTool(
 	return { call: current };
 }
 
-export const DEFAULT_BOUNDS = { maxBytes: 64 * 1024, maxLines: 200, retain: "head" as const };
+const DEFAULT_BOUNDS = { maxBytes: 64 * 1024, maxLines: 200, retain: "head" as const };
 
 async function invoke(
 	task: T,

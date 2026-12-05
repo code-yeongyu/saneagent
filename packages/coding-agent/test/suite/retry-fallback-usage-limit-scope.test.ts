@@ -18,7 +18,11 @@ function createController(chain: readonly string[], now: () => number = () => 0,
 	let current: { model: Model<Api> } = { model: fable };
 	const events: unknown[] = [];
 	const deps: RetryFallbackControllerDeps = {
-		getSettings: () => ({ modelFallback: true, chains: { "anthropic-subscription/claude-fable-5-1": chain } }),
+		getSettings: () => ({
+			modelFallback: true,
+			revertPolicy: "cooldown-expiry",
+			chains: { "anthropic-subscription/claude-fable-5-1": chain },
+		}),
 		registry: {
 			find: (provider, id) => models.find((entry) => entry.provider === provider && entry.id === id),
 			getAll: () => models,

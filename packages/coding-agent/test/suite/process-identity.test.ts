@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	parseDaemonPidFile,
 	processMatchesPidFile,
+	readProcessIdentity,
 	readProcessStartTime,
 	stopValidatedPid,
 	waitForStartTime,
@@ -36,6 +37,25 @@ describe("process identity", () => {
 		expect(matches).toBe(true);
 		expect(stale).toBe(false);
 	});
+
+	// senpi#7823: the bound IS the behaviour here, so this case runs on the real clock (execFile's own kill timer).
+	it.skipIf(process.platform === "win32")(
+		"a POSIX ps that never answers ends as an unknown identity at the default bound",
+		async () => {
+			const bin = await mkdtemp(join(tmpdir(), "senpi-hung-ps-"));
+			roots.push(bin);
+			await writeFile(join(bin, "ps"), "#!/bin/sh\nexec sleep 3600\n");
+			await chmod(join(bin, "ps"), 0o755);
+			const path = process.env.PATH;
+			process.env.PATH = `${bin}:${path ?? ""}`;
+			try {
+				const result = await readProcessIdentity(process.pid, process.platform);
+				expect(result.kind).toBe("error");
+			} finally {
+				process.env.PATH = path;
+			}
+		},
+	);
 
 	it("retries transient process identity errors while waiting for startup", async () => {
 		vi.useFakeTimers();

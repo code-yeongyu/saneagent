@@ -129,10 +129,14 @@ describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
 		},
 	);
 
-	it("maps an org refusal to a typed reason", async () => {
-		const { options } = setup("login-org-denied");
+	it.each([
+		["login-org-denied", "org_not_allowed"],
+		// senpi#8059: the CLI's no-code exit after an error redirect (account_on_hold) is its own reason.
+		["login-no-code", "no_authorization_code"],
+	] as const)("maps %s to the typed reason %s", async (mode, reason) => {
+		const { options } = setup(mode);
 
-		expect(await startClaudeCliLogin(options()).result).toEqual({ outcome: "failed", reason: "org_not_allowed" });
+		expect(await startClaudeCliLogin(options()).result).toEqual({ outcome: "failed", reason });
 	});
 
 	it("copy-code login discards the one-click URL", async () => {
