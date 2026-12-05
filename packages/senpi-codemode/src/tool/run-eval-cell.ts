@@ -222,6 +222,10 @@ async function executeCell(
 	const written = options.writtenFiles?.open(invocation.ctx, { mayWrite });
 	try {
 		const kernel = await execution.wait(options.kernelManager.getKernel(invocation.input.language, onMessage));
+		if (invocation.input.isolate !== true) {
+			const resolvedRuntime = options.runtimes?.[invocation.input.language];
+			if (resolvedRuntime !== undefined) state.runtime = resolvedRuntime;
+		}
 		// Computed before the handler so its construction-time snapshot captures this cell's capability.
 		// Worker messages later restore that snapshot before calling host tools (#1754, #2512).
 		const kernelTools = kernelToolsFor(kernel);
