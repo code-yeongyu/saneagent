@@ -189,8 +189,7 @@ describe("Venice models", () => {
 		const sent = payload.max_completion_tokens;
 
 		expect(sent).toBeDefined();
-		expect(sent).not.toBe(262144);
-		expect(sent).toBeLessThanOrEqual(131072);
+		expect(sent).toBe(131072);
 	});
 
 	it("resolves VENICE_API_KEY from the environment", () => {

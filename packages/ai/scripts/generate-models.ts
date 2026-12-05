@@ -233,7 +233,6 @@ const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
 const VENICE_COMPAT: OpenAICompletionsCompat = {
 	veniceParameters: { include_venice_system_prompt: false },
 };
-// Venice rejects larger requests even though models.dev advertises 262144 for this row.
 const VENICE_DEEPSEEK_V41_FLASH_1017_MAX_TOKENS = 131072;
 
 const TOGETHER_BASE_URL = "https://api.together.ai/v1";
