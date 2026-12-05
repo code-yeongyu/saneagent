@@ -938,6 +938,9 @@ export interface ExtensionToolContext extends ExtensionContext {
 	 * errors come back as `isError: true`.
 	 */
 	executeTool(name: string, args: unknown, options?: ExecuteToolOptions): Promise<AgentToolCallOutcome>;
+	/** The session API's execution semantics (including lazy activation and thrown errors), recorded on this
+	 * invocation when the host owns its transcript. Absent on hosts without session-side attribution. */
+	readonly executeSessionTool?: ExecuteToolHandler;
 	/**
 	 * Run the session's `tool_result` handlers for work this call already did outside the tool pipeline, for example
 	 * a file a codemode cell wrote on its own. No tool runs and no `tool_call` handler is asked: nothing is left to
@@ -4187,7 +4190,9 @@ export interface ExtensionContextActions {
 		args: unknown,
 		options: ExecuteToolOptions,
 	) => Promise<AgentToolCallOutcome>;
-	/** Backs `ExtensionToolContext.tools`. */
+	/** Binds attribution when the host creates this particular tool invocation. */
+	executeSessionTool?: (callerId: string) => ExecuteToolHandler;
+	/** Tools this session makes callable from the current tool. */
 	getCallableTools?: () => readonly AgentTool[];
 	/** Backs `ExtensionToolContext.issuedByModel`. Without it, no call counts as issued by the model. */
 	isModelIssuedToolCall?: (toolCallId: string) => boolean;

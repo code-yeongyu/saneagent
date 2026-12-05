@@ -28,6 +28,7 @@ export async function routeBridgeToolCall(
 	evalHandleHost?: EvalHandleHost,
 	toolUpdates?: CellToolUpdateSink,
 ): Promise<unknown> {
+	const executeTool = toolUpdates?.executeTool ?? options.executeTool;
 	if (!isReservedToolName(request.toolName)) {
 		const live =
 			toolUpdates === undefined
@@ -38,7 +39,7 @@ export async function routeBridgeToolCall(
 					};
 		try {
 			return marshalToolResult(
-				await options.executeTool(request.toolName, request.args, { signal: request.signal, ...live }),
+				await executeTool(request.toolName, request.args, { signal: request.signal, ...live }),
 			);
 		} finally {
 			toolUpdates?.nestedToolSettled(request.callId);
@@ -48,7 +49,7 @@ export async function routeBridgeToolCall(
 	return await runReservedTool(request.toolName, {
 		callId: request.callId,
 		args: request.args,
-		executeTool: options.executeTool,
+		executeTool,
 		taskToolName: taskTools.task,
 		taskOutputToolName: taskTools.output,
 		listTools: options.listTools,

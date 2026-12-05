@@ -129,7 +129,7 @@ export async function runEvalCell(
 	};
 	steeringSignal?.addEventListener("abort", onSteering, { once: true });
 	const running = executeCell(
-		options,
+		options.executeToolFor ? { ...options, executeTool: options.executeToolFor(invocation.ctx) } : options,
 		invocation,
 		cellManager,
 		cell,
@@ -221,6 +221,7 @@ async function executeCell(
 		// Worker messages later restore that snapshot before calling host tools (#1754, #2512).
 		const kernelTools = kernelToolsFor(kernel);
 		const bridgeCell = bindBridgeCell(options.kernelManager, invocation.input.language, kernelTools, {
+			executeTool: options.executeTool,
 			nestedToolUpdate: (callId, partial) => handler?.toolUpdates.nestedToolUpdate(callId, partial),
 			nestedToolSettled: (callId) => handler?.toolUpdates.nestedToolSettled(callId),
 		});

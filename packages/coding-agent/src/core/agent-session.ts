@@ -2824,7 +2824,11 @@ export class AgentSession {
 		args: unknown,
 		options: ExecuteToolOptions,
 	): Promise<AgentToolCallOutcome> {
-		this._nestedToolCalls ??= new NestedToolCallRunner({
+		return this._nestedRunner().execute(parentToolCallId, name, args, options);
+	}
+
+	private _nestedRunner(): NestedToolCallRunner {
+		return (this._nestedToolCalls ??= new NestedToolCallRunner({
 			getTools: () => this._getCallableTools(),
 			isSequential: () => this.agent.toolExecution === "sequential",
 			issuerOf: (rootToolCallId) => this._toolCallIssuers.get(rootToolCallId),
@@ -2868,8 +2872,7 @@ export class AgentSession {
 				await this._extensionRunner.emit(recorded);
 				this._emit(recorded);
 			},
-		});
-		return this._nestedToolCalls.execute(parentToolCallId, name, args, options);
+		}));
 	}
 
 	/**
@@ -5802,6 +5805,25 @@ export class AgentSession {
 		params: unknown,
 		options?: ExecuteToolOptions<TDetails>,
 	): Promise<AgentToolResult<TDetails>> {
+		return this._executeSessionTool(toolName, params, options);
+	}
+
+	private _executeSessionTool<TDetails>(
+		toolName: string,
+		params: unknown,
+		options?: ExecuteToolOptions<TDetails>,
+		callerId?: string,
+	): Promise<AgentToolResult<TDetails>> {
+		const call: AgentToolCall = {
+			type: "toolCall", id: `codemode-${randomUUID()}`, name: toolName, arguments: params as JsonObject,
+		};
+		if (callerId !== undefined)
+			return this._nestedRunner().observeSessionCall(callerId, call, (stage) => this._runSessionTool(call, options, stage));
+		return this._runSessionTool(call, options);
+	}
+
+	private async _runSessionTool<TDetails>(toolCall: AgentToolCall, options?: ExecuteToolOptions<TDetails>, stage?: (phase: "execute" | "after") => void): Promise<AgentToolResult<TDetails>> {
+		const toolName = toolCall.name;
 		let activeTools = this.getActiveToolNames();
 		let tool = this.agent.state.tools.find((candidate) => candidate.name === toolName);
 		if (!tool && this._isEvalOnlyPolicyArmed() && this._evalOnlyToolNames?.has(toolName)) {
@@ -5829,14 +5851,6 @@ export class AgentSession {
 				activeTools,
 			);
 		}
-
-		const toolCall: AgentToolCall = {
-			type: "toolCall",
-			id: `codemode-${randomUUID()}`,
-			name: toolName,
-			// Tool calls carry JSON arguments (C-AI-4); extension params arrive as parsed JSON.
-			arguments: params as JsonObject,
-		};
 
 		let prepared: PreparedAgentToolCall;
 		try {
@@ -5866,11 +5880,11 @@ export class AgentSession {
 		const { result, hook } = await runExecuteToolOnHost(
 			{
 				agent: this.agent,
-				afterHooks: (call, result, isError) =>
-					this._emitAfterToolCallHooks(call.toolCall, call.args, result, isError),
+				afterHooks: (call, result, isError) => this._emitAfterToolCallHooks(call.toolCall, call.args, result, isError),
 			},
 			prepared,
 			{
+				...(stage === undefined ? {} : { stage }),
 				...(options?.signal === undefined ? {} : { signal: options.signal }),
 				...(options?.onUpdate === undefined
 					? {}
@@ -13624,6 +13638,14 @@ export class AgentSession {
 						options,
 					),
 				executeTool: (callerId, name, args, options) => this._executeNestedToolCall(callerId, name, args, options),
+				executeSessionTool: (callerId) => {
+					const issuer = this._toolCallIssuers.get(callerId);
+					return (name, args, options) => {
+						// A detached caller cannot record into a later turn reusing its call id.
+						const parent = issuer !== undefined && this._toolCallIssuers.get(callerId) === issuer ? callerId : undefined;
+						return this._executeSessionTool(name, args, options, parent);
+					};
+				},
 				getCallableTools: () => this._getCallableTools(),
 				isModelIssuedToolCall: (toolCallId) =>
 					this._toolCallIssuers.has(toolCallId) || this._execBridgeToolCalls.has(toolCallId),
