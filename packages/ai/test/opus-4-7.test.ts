@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { getModel } from "../src/compat.ts";
+import { getBuiltinModels } from "../src/providers/all.ts";
 import { supportsXhigh } from "../src/models.ts";
 import "../src/providers/register-builtins.ts";
 import { streamSimple } from "../src/stream.ts";
 import type { Context, Model } from "../src/types.ts";
+import { catalogModel } from "./catalog-models.ts";
 
 interface AnthropicThinkingPayload {
 	thinking?: { type: string; budget_tokens?: number; display?: string };
@@ -44,78 +45,101 @@ async function capturePayloadWithReasoning(
 	return capturedPayload;
 }
 
-describe("Claude Opus 4.7 model catalog", () => {
-	it("exposes claude-opus-4-7 on anthropic provider with 1M context and 128k max tokens", () => {
-		const model = getModel("anthropic", "claude-opus-4-7");
-		expect(model).toBeDefined();
-		expect(model!.id).toBe("claude-opus-4-7");
-		expect(model!.api).toBe("anthropic-messages");
-		expect(model!.reasoning).toBe(true);
-		expect(model!.contextWindow).toBe(1_000_000);
-		expect(model!.maxTokens).toBe(128_000);
+// Picked by capability so the daily catalog refresh can retire ids without breaking the suite
+// (senpi#2584): an Opus with the native xhigh effort tier (Opus 4.7 today), an adaptive model whose
+// ladder tops out at max (Opus/Sonnet 4.6), and a reasoning model on budget-based thinking.
+const nativeXhighOpus = catalogModel(
+	"anthropic",
+	"anthropic-messages",
+	(m) =>
+		m.id.includes("opus") &&
+		m.thinkingLevelMap?.xhigh === "xhigh" &&
+		m.compat?.forceAdaptiveThinking === true &&
+		m.compat.supportsMidConvoEffort !== true &&
+		m.compat.supportsDisabledThinking !== false,
+	"Opus with native xhigh that can disable thinking",
+);
+const maxOnlyAdaptiveOpus = catalogModel(
+	"anthropic",
+	"anthropic-messages",
+	(m) =>
+		m.id.includes("opus") &&
+		m.compat?.forceAdaptiveThinking === true &&
+		m.thinkingLevelMap?.max === "max" &&
+		m.thinkingLevelMap.xhigh === undefined,
+	"adaptive Opus without native xhigh",
+);
+const budgetThinkingModel = catalogModel(
+	"anthropic",
+	"anthropic-messages",
+	(m) => m.reasoning && m.thinkingLevelMap === undefined && m.compat?.forceAdaptiveThinking === undefined,
+	"reasoning model on budget-based thinking",
+);
+
+describe("native-xhigh Claude Opus model catalog", () => {
+	it("exposes a native-xhigh Opus on the anthropic provider with 1M context and 128k max tokens", () => {
+		expect(nativeXhighOpus.reasoning).toBe(true);
+		expect(nativeXhighOpus.contextWindow).toBe(1_000_000);
+		expect(nativeXhighOpus.maxTokens).toBe(128_000);
 	});
 
-	it("exposes Bedrock cross-region Opus 4.7 profiles (us, eu, global)", () => {
-		const us = getModel("amazon-bedrock", "us.anthropic.claude-opus-4-7");
-		const eu = getModel("amazon-bedrock", "eu.anthropic.claude-opus-4-7");
-		const global = getModel("amazon-bedrock", "global.anthropic.claude-opus-4-7");
-		expect(us).toBeDefined();
-		expect(eu).toBeDefined();
-		expect(global).toBeDefined();
+	it("exposes Bedrock cross-region profiles (us, eu, global) of the same Opus", () => {
+		const bedrockIds = new Set(getBuiltinModels("amazon-bedrock").map((model) => model.id));
+		for (const region of ["us", "eu", "global"]) {
+			expect(bedrockIds).toContain(`${region}.anthropic.${nativeXhighOpus.id}`);
+		}
 	});
 });
 
-describe("supportsXhigh for Opus 4.7", () => {
-	it("returns true for Anthropic Opus 4.7", () => {
-		const model = getModel("anthropic", "claude-opus-4-7");
-		expect(model).toBeDefined();
-		expect(supportsXhigh(model!)).toBe(true);
+describe("supportsXhigh for a native-xhigh Opus", () => {
+	it("returns true", () => {
+		expect(supportsXhigh(nativeXhighOpus)).toBe(true);
 	});
 });
 
-describe("Anthropic adaptive thinking for Opus 4.7", () => {
+describe("Anthropic adaptive thinking for a native-xhigh Opus", () => {
 	it("maps reasoning=xhigh to adaptive effort=xhigh", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-7"), "xhigh");
+		const payload = await capturePayloadWithReasoning(nativeXhighOpus, "xhigh");
 		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
 		expect(payload.output_config).toEqual({ effort: "xhigh" });
 	});
 
 	it("maps reasoning=high to adaptive effort=high", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-7"), "high");
+		const payload = await capturePayloadWithReasoning(nativeXhighOpus, "high");
 		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
 		expect(payload.output_config).toEqual({ effort: "high" });
 	});
 
 	it("disables thinking when no reasoning provided", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-7"), undefined);
+		const payload = await capturePayloadWithReasoning(nativeXhighOpus, undefined);
 		expect(payload.thinking).toEqual({ type: "disabled" });
 		expect(payload.output_config).toBeUndefined();
 	});
 });
 
-describe("Anthropic Opus 4.6 xhigh keeps mapping to effort=max", () => {
-	it("still maps xhigh to max for Opus 4.6", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-6"), "xhigh");
+describe("Anthropic adaptive Opus without native xhigh keeps mapping xhigh to effort=max", () => {
+	it("still maps xhigh to max", async () => {
+		const payload = await capturePayloadWithReasoning(maxOnlyAdaptiveOpus, "xhigh");
 		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
 		expect(payload.output_config).toEqual({ effort: "max" });
 	});
 });
 
-describe("Anthropic Opus 4.7 native max effort", () => {
-	it("maps reasoning=max to adaptive effort=max on Opus 4.7", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-7"), "max");
+describe("Anthropic native max effort", () => {
+	it("maps reasoning=max to adaptive effort=max on a native-xhigh Opus", async () => {
+		const payload = await capturePayloadWithReasoning(nativeXhighOpus, "max");
 		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
 		expect(payload.output_config).toEqual({ effort: "max" });
 	});
 
-	it("maps reasoning=max to adaptive effort=max on Opus 4.6 too (legacy parity)", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-opus-4-6"), "max");
+	it("maps reasoning=max to adaptive effort=max on an adaptive Opus without native xhigh (legacy parity)", async () => {
+		const payload = await capturePayloadWithReasoning(maxOnlyAdaptiveOpus, "max");
 		expect(payload.thinking).toEqual({ type: "adaptive", display: "summarized" });
 		expect(payload.output_config).toEqual({ effort: "max" });
 	});
 
 	it("clamps reasoning=max to budget-based thinking on non-adaptive Anthropic models", async () => {
-		const payload = await capturePayloadWithReasoning(getModel("anthropic", "claude-sonnet-4-5"), "max");
+		const payload = await capturePayloadWithReasoning(budgetThinkingModel, "max");
 		expect(payload.thinking?.type).toBe("enabled");
 		expect(payload.output_config).toBeUndefined();
 	});

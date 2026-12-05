@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { completeSimple, getModel } from "../src/compat.ts";
+import { completeSimple } from "../src/compat.ts";
+import { catalogModel } from "./catalog-models.ts";
 
 function createLongSystemPrompt(): string {
 	const nonce = `${Date.now()}-${Math.random()}`;
@@ -17,7 +18,12 @@ describe.skipIf(!process.env.OPENROUTER_API_KEY || process.env.PI_ENABLE_OPENROU
 			retry: 2,
 			timeout: 90000,
 		}, async () => {
-			const model = getModel("openrouter", "google/gemini-2.5-flash");
+			const model = catalogModel(
+				"openrouter",
+				"openai-completions",
+				(m) => m.id.startsWith("google/gemini-") && m.id.includes("flash") && m.compat?.cacheControlFormat === "anthropic",
+				"cache-control Gemini Flash",
+			);
 			const context = {
 				systemPrompt: createLongSystemPrompt(),
 				messages: [

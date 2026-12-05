@@ -1,7 +1,11 @@
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
-import { complete, getEnvApiKey, getModel } from "../src/compat.ts";
+import { complete, getEnvApiKey } from "../src/compat.ts";
 import type { AssistantMessage, Context, Message, Tool, ToolCall } from "../src/types.ts";
+import { catalogModel } from "./catalog-models.ts";
+
+const reasoningOpenAI = (exceptId?: string) =>
+	catalogModel("openai", "openai-responses", (m) => m.reasoning && m.id !== exceptId, "reasoning model");
 
 const testToolSchema = Type.Object({
 	value: Type.Number({ description: "A number to double" }),
@@ -17,7 +21,7 @@ describe.skipIf(!process.env.OPENAI_API_KEY || !process.env.ANTHROPIC_API_KEY)(
 	"OpenAI Responses reasoning replay e2e",
 	() => {
 		it("skips reasoning-only history after an aborted turn", { retry: 2 }, async () => {
-			const model = getModel("openai", "gpt-5-mini");
+			const model = reasoningOpenAI();
 
 			const apiKey = getEnvApiKey("openai");
 			if (!apiKey) {
@@ -82,15 +86,15 @@ describe.skipIf(!process.env.OPENAI_API_KEY || !process.env.ANTHROPIC_API_KEY)(
 
 		it("handles same-provider different-model handoff with tool calls", { retry: 2 }, async () => {
 			// This tests the scenario where:
-			// 1. Model A (gpt-5-mini) generates reasoning + function_call
-			// 2. User switches to Model B (gpt-5.2-codex) - same provider, different model
+			// 1. Model A (a reasoning model) generates reasoning + function_call
+			// 2. User switches to Model B (another reasoning model) - same provider, different model
 			// 3. transform-messages: isSameModel=false, thinking converted to text
 			// 4. But tool call ID still has OpenAI pairing history (fc_xxx paired with rs_xxx)
 			// 5. Without fix: OpenAI returns 400 "function_call without required reasoning item"
 			// 6. With fix: tool calls/results converted to text, conversation continues
 
-			const modelA = getModel("openai", "gpt-5-mini");
-			const modelB = getModel("openai", "gpt-5.5");
+			const modelA = reasoningOpenAI();
+			const modelB = reasoningOpenAI(modelA.id);
 
 			const apiKey = getEnvApiKey("openai");
 			if (!apiKey) {
@@ -188,8 +192,8 @@ describe.skipIf(!process.env.OPENAI_API_KEY || !process.env.ANTHROPIC_API_KEY)(
 			// 4. Tool call ID is Anthropic format (toolu_xxx), no OpenAI pairing history
 			// 5. Should work because foreign IDs have no pairing expectation
 
-			const anthropicModel = getModel("anthropic", "claude-sonnet-4-5");
-			const codexModel = getModel("openai", "gpt-5.5");
+			const anthropicModel = catalogModel("anthropic", "anthropic-messages", (m) => m.reasoning, "reasoning model");
+			const codexModel = reasoningOpenAI();
 
 			const anthropicApiKey = getEnvApiKey("anthropic");
 			const openaiApiKey = getEnvApiKey("openai");
