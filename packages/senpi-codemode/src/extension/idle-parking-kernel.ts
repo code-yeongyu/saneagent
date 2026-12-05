@@ -1,6 +1,8 @@
 import type { HostToKernelMessage } from "../bridge/protocol.ts";
 import { kernelToolError } from "../kernels/js/kernel-tools-errors.ts";
 import {
+	appendLoadedPath,
+	hasLostState,
 	isReplacedKernelNotice,
 	type LostGlobals,
 	lostGlobalNames,
@@ -59,7 +61,9 @@ export class IdleParkingKernel implements EvalKernel {
 	#starting: Promise<EvalKernel> | null = null;
 	#announce: string | null = null;
 	#announceLost: readonly string[] = [];
+	#announceHasState = false;
 	#lastGlobals: LostGlobals | undefined;
+	#lastLoadedPaths: readonly string[] = [];
 	#lostAtPark: LostGlobals | undefined;
 	#resetWhileParked = false;
 	readonly #waiting = new Map<string, WaitingCell>();
@@ -126,7 +130,9 @@ export class IdleParkingKernel implements EvalKernel {
 	async reset(): Promise<void> {
 		this.#announce = null;
 		this.#announceLost = [];
+		this.#announceHasState = false;
 		this.#lastGlobals = undefined;
+		this.#lastLoadedPaths = [];
 		this.#lostAtPark = undefined;
 		if (this.#parking !== null) await this.#parking;
 		if (this.#starting !== null) await this.#starting.catch(() => undefined);
@@ -135,6 +141,7 @@ export class IdleParkingKernel implements EvalKernel {
 			this.#resetWhileParked = false;
 			this.#announce = null;
 			this.#announceLost = [];
+			this.#announceHasState = false;
 			await kernel.reset();
 			return;
 		}
@@ -176,8 +183,11 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 
 	#runOnCurrent(input: EvalKernelRunInput): Promise<EvalKernelResult> {
+		const loadedPath = input.loadedPath ?? input.sourceFile;
 		const kernel = this.#kernel;
-		if (kernel !== null && this.#parking === null) return kernel.run(input).then((result) => this.#announced(result));
+		if (kernel !== null && this.#parking === null) {
+			return kernel.run(input).then((result) => this.#announced(result, loadedPath));
+		}
 		return new Promise((settle, reject) => {
 			let cancelled = false;
 			this.#waiting.set(input.cellId, {
@@ -190,7 +200,7 @@ export class IdleParkingKernel implements EvalKernel {
 				(current) => {
 					this.#waiting.delete(input.cellId);
 					if (cancelled) return;
-					current.run(input).then((result) => settle(this.#announced(result)), reject);
+					current.run(input).then((result) => settle(this.#announced(result, loadedPath)), reject);
 				},
 				(error: unknown) => {
 					this.#waiting.delete(input.cellId);
@@ -223,6 +233,7 @@ export class IdleParkingKernel implements EvalKernel {
 					this.#lostAtPark = undefined;
 					this.#announce = null;
 					this.#announceLost = [];
+					this.#announceHasState = false;
 					return kernel;
 				}
 				this.#kernel = kernel;
@@ -230,6 +241,7 @@ export class IdleParkingKernel implements EvalKernel {
 				this.#lostAtPark = undefined;
 				this.#announce = restartNotice(this.#language, this.#parkReason(), lost);
 				this.#announceLost = lostGlobalNames(lost);
+				this.#announceHasState = hasLostState(lost);
 				return kernel;
 			})
 			.finally(() => {
@@ -238,24 +250,32 @@ export class IdleParkingKernel implements EvalKernel {
 		return await this.#starting;
 	}
 
-	#announced(result: EvalKernelResult): EvalKernelResult {
+	#announced(result: EvalKernelResult, loadedPath?: string): EvalKernelResult {
+		if (result.kernelState === "restarted") {
+			this.#lastLoadedPaths = [];
+		}
 		if (result.globalNames !== undefined) {
 			this.#lastGlobals = {
 				names: result.globalNames,
 				count: result.globalCount ?? result.globalNames.length,
 			};
 		}
+		if (result.ok && loadedPath !== undefined && loadedPath.length > 0) {
+			this.#lastLoadedPaths = appendLoadedPath(this.#lastLoadedPaths, loadedPath);
+		}
 		const notice = this.#announce;
 		if (notice === null) return result;
 		const lost = this.#announceLost;
+		const hasState = this.#announceHasState;
 		this.#announce = null;
 		this.#announceLost = [];
+		this.#announceHasState = false;
 		const redundantInherited = result.notice !== undefined && isReplacedKernelNotice(this.#language, result.notice);
 		const combinedNotice =
 			result.notice === undefined
 				? notice
 				: redundantInherited
-					? lost.length > 0
+					? hasState
 						? notice
 						: result.notice
 					: `${notice}\n${result.notice}`;
@@ -312,8 +332,18 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 
 	#parked(): void {
-		this.#lostAtPark = this.#lastGlobals;
+		const globals = this.#lastGlobals;
+		const loadedPaths = this.#lastLoadedPaths;
+		this.#lostAtPark =
+			globals !== undefined || loadedPaths.length > 0
+				? {
+						names: globals?.names ?? [],
+						count: globals?.count ?? 0,
+						...(loadedPaths.length > 0 ? { loadedPaths } : {}),
+					}
+				: undefined;
 		this.#lastGlobals = undefined;
+		this.#lastLoadedPaths = [];
 		this.#kernel = null;
 		this.#onParked();
 	}

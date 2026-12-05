@@ -1,6 +1,7 @@
 import type { HostToKernelMessage } from "../bridge/protocol.ts";
 import { type HostMemoryReader, readHostMemoryState } from "../kernels/shared/host-memory-state.ts";
 import {
+	hasLostState,
 	type KernelLifecycle,
 	KernelUnavailableError,
 	type LostGlobals,
@@ -85,6 +86,7 @@ export class ReplaceableKernel implements EvalKernel {
 		this.#language = language;
 		this.#start = start;
 		this.#ledger = options.ledger ?? KernelGlobalsLedger.inMemory();
+		this.#ledger.discardCurrent();
 		this.#readHostMemory = options.readHostMemory ?? readHostMemoryState;
 		this.#kernel = first;
 		// Python is the one subprocess kernel with kernel tools; rb and jl only carry tools_unavailable stubs to hide.
@@ -209,7 +211,8 @@ export class ReplaceableKernel implements EvalKernel {
 			if (kernel.isAlive?.() === false)
 				return result.kernelState === undefined ? { ...result, kernelState: "lost" } : result;
 			this.#recovering = null;
-			this.#ledger.observe(result);
+			const loadedPath = input.loadedPath ?? input.sourceFile;
+			this.#ledger.observe(result, result.ok ? loadedPath : undefined);
 			const inherited = this.#ledger.takeInherited();
 			if (this.#announce !== null) {
 				const notice = this.#announce;
@@ -223,7 +226,7 @@ export class ReplaceableKernel implements EvalKernel {
 					...(lostGlobals.length > 0 ? { lostGlobals: [...lostGlobals] } : {}),
 				};
 			}
-			if (inherited.count > 0) {
+			if (hasLostState(inherited)) {
 				const lostGlobals = lostGlobalNames(inherited);
 				return {
 					...result,
