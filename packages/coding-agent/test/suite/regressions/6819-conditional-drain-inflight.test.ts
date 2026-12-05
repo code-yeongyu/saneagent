@@ -34,9 +34,7 @@ it.each(["opening", "request", "reopen"] as const)(
 						entered.resolve();
 						await finish.promise;
 					}
-					const created = await factory.createRuntime(options);
-					Object.assign(created.session, { abortForHostShutdown: () => created.session.abort() });
-					return created;
+					return factory.createRuntime(options);
 				},
 				createBinding: async () => ({
 					handle: async () => {

@@ -16,5 +16,10 @@ export function fakeSessionBase(options: { cwd: string; agentDir: string; sessio
 		toolChildRow: () => ({ state: "none" as const }),
 		// AgentSessionRuntime.dispose() awaits this before releasing the session hold (#3576); a fake has no child.
 		whenToolChildClosed: () => Promise.resolve(),
+		// The host stop ends each running turn with this (senpi#6190). Like `AgentSession`, it does nothing while no turn
+		// streams and otherwise ends the turn through the fake's own `abort` (senpi#6244).
+		async abortForHostShutdown(this: { readonly isStreaming?: boolean; abort?: () => Promise<void> }): Promise<void> {
+			if (this.isStreaming) await this.abort?.();
+		},
 	};
 }
