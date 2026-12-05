@@ -38,7 +38,7 @@ it("an idle-swept session reopens dormant, and the first peer delivery starts an
 	await host.idleSweep();
 
 	const successor = await reopenOnSuccessor(dir, daemonDir, await parkedEntry(daemonDir, sessionPath));
-	expect(successor.session.sessionManager.reduceHistory(engineTurnHistory).starts.length).toBeGreaterThan(8);
+	expect((await successor.session.sessionManager.reduceHistory(engineTurnHistory)).starts.length).toBeGreaterThan(8);
 	const callsAtReopen = successor.harness.faux.state.callCount;
 	expect(callsAtReopen).toBe(0);
 	expect(successor.session.paused).toBe(true);

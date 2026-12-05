@@ -84,7 +84,7 @@ it("RULING-127 #5374 a branch and a fork copy every block key, and the next turn
 	const before = partKeys(source);
 	const opened = SessionManager.open(source, dirname(source));
 	const branched =
-		opened.createBranchedSession(opened.getLeafId() ?? expect.unreachable("no leaf")) ?? expect.unreachable();
+		(await opened.createBranchedSession(opened.getLeafId() ?? expect.unreachable("no leaf"))) ?? expect.unreachable();
 	const forked = fileOf(SessionManager.forkFrom(source, dirname(source), join(dirname(source), "forks")));
 	for (const copy of [branched, forked]) {
 		expectCopiedFrom(copy, before);
@@ -103,15 +103,15 @@ it("RULING-127 #5374 a compaction keeps every key in the file and none in memory
 	const file = fileOf(manager);
 	const before = partKeys(file);
 	expectOneKeyPerBlock(file);
-	expect(JSON.stringify(manager.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
+	expect(JSON.stringify(await manager.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
 	const reopened = SessionManager.open(file, dirname(file));
-	expect(JSON.stringify(reopened.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
-	expect(JSON.stringify(reopened.getEntry(String(first)))).not.toMatch(/runtimeItemKey/);
-	expect(persistedPartKeys(reopened, String(first))).toEqual(
+	expect(JSON.stringify(await reopened.getEntries())).not.toMatch(/runtimeItemKey|callUnknown/);
+	expect(JSON.stringify(await reopened.getEntry(String(first)))).not.toMatch(/runtimeItemKey/);
+	expect(await persistedPartKeys(reopened, String(first))).toEqual(
 		[0, 1, 2].map((index) => before.get(`${first}:${index}`)),
 	);
 	const branched =
-		reopened.createBranchedSession(reopened.getLeafId() ?? expect.unreachable()) ?? expect.unreachable();
+		(await reopened.createBranchedSession(reopened.getLeafId() ?? expect.unreachable())) ?? expect.unreachable();
 	expectCopiedFrom(branched, before);
 	expect(partKeys(branched).size).toBe(6);
 });
@@ -119,7 +119,7 @@ it("RULING-127 #5374 a compaction keeps every key in the file and none in memory
 it("RULING-127 #5374 an exported session keeps every block's key", async () => {
 	const harness = await keyedRun();
 	const file = fileOf(harness.sessionManager);
-	const exported = harness.session.exportToJsonl(join(dirname(file), "export.jsonl"));
+	const exported = await harness.session.exportToJsonl(join(dirname(file), "export.jsonl"));
 	expectCopiedFrom(exported, partKeys(file));
 	expect(partKeys(exported).size).toBe(3);
 	expectOneKeyPerBlock(exported);

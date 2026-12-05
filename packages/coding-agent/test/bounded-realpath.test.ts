@@ -2,6 +2,7 @@ import { vi } from "vitest";
 
 const fsState = vi.hoisted(() => ({
 	hangRealpath: false,
+	onHungRealpath: undefined as (() => void) | undefined,
 	holdStat: undefined as ((path: unknown) => Promise<void>) | undefined,
 	readlinks: 0,
 }));
@@ -18,7 +19,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 			return actual.readlink(...args);
 		},
 		realpath: async (...args: Parameters<typeof actual.realpath>) => {
-			if (fsState.hangRealpath) return await new Promise<never>(() => {});
+			if (fsState.hangRealpath) {
+				fsState.onHungRealpath?.();
+				return await new Promise<never>(() => {});
+			}
 			return actual.realpath(...args);
 		},
 	};
@@ -32,7 +36,7 @@ import { foldPathForCaseInsensitiveFilesystem } from "../src/core/tools/bounded-
 import { withFileMutationQueue } from "../src/core/tools/file-mutation-queue.ts";
 import { canonicalizeFilesystemPath } from "../src/core/tools/filesystem-policy.ts";
 import { realpathWithoutOpenStrictAsync } from "../../machine-ops/src/files/realpath-without-open.ts";
-import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../src/utils/paths.ts";
+import { realpathWithoutOpen, realpathWithoutOpenStrict } from "../src/utils/realpath-without-open.ts";
 
 const isWindows = process.platform === "win32";
 const isRoot = process.getuid?.() === 0;
@@ -42,6 +46,7 @@ let root = "";
 
 afterEach(() => {
 	fsState.hangRealpath = false;
+	fsState.onHungRealpath = undefined;
 	fsState.holdStat = undefined;
 	fsState.readlinks = 0;
 	vi.useRealTimers();
@@ -120,10 +125,14 @@ describe("bounded resolution", () => {
 				await release.promise;
 			}
 		};
+		const realpathHung = Promise.withResolvers<void>();
+		fsState.onHungRealpath = realpathHung.resolve;
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
 		// when
 		const canonical = canonicalizeFilesystemPath(join(dir, "logs", "out.log"));
+		// The deadline is armed with the realpath call; advance only once that call is in flight.
+		await realpathHung.promise;
 		await vi.advanceTimersToNextTimerAsync();
 
 		// then

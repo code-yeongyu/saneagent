@@ -234,13 +234,18 @@ describe("builtin providers", () => {
 			["openrouter", "moonshotai/kimi-k3"],
 			["openrouter", "openai/gpt-5.6-terra:batch"],
 		] as const;
-		for (const [provider, modelId] of supported) {
+		// Verified rows retire upstream; each list is checked against the rows the catalog still ships.
+		const shippedSupported = supported.filter(([provider, modelId]) => models.getModel(provider, modelId));
+		const shippedUnsupported = unsupported.filter(([provider, modelId]) => models.getModel(provider, modelId));
+		expect(shippedSupported.length).toBeGreaterThan(0);
+		expect(shippedUnsupported.length).toBeGreaterThan(0);
+		for (const [provider, modelId] of shippedSupported) {
 			expect(models.getModel(provider, modelId), `${provider}/${modelId}`).toHaveProperty(
 				"compat.supportsMidConvoSystemMessages",
 				true,
 			);
 		}
-		for (const [provider, modelId] of unsupported) {
+		for (const [provider, modelId] of shippedUnsupported) {
 			expect(models.getModel(provider, modelId), `${provider}/${modelId}`).not.toHaveProperty(
 				"compat.supportsMidConvoSystemMessages",
 			);
@@ -255,10 +260,14 @@ describe("builtin providers", () => {
 
 	it("routes proxied tool changes through verified transports only", () => {
 		const models = builtinModels();
-		for (const [provider, modelId] of [
-			["opencode", "gpt-5.6-terra"],
-			["github-copilot", "gpt-5.6-terra"],
-		] as const) {
+		const proxiedTerra = (
+			[
+				["opencode", "gpt-5.6-terra"],
+				["github-copilot", "gpt-5.6-terra"],
+			] as const
+		).filter(([provider, modelId]) => models.getModel(provider, modelId));
+		expect(proxiedTerra.length).toBeGreaterThan(0);
+		for (const [provider, modelId] of proxiedTerra) {
 			// Proxies pass `additional_tools` through to OpenAI but are not verified for tool search.
 			expect(models.getModel(provider, modelId)?.compat, `${provider}/${modelId}`).toMatchObject({
 				supportsAdditionalTools: true,
@@ -269,9 +278,13 @@ describe("builtin providers", () => {
 		}
 		// Proxied Anthropic endpoints reject `tool_addition`/`tool_removal` blocks.
 		for (const provider of ["opencode", "github-copilot"] as const) {
-			expect(models.getModel(provider, "claude-opus-5")?.compat, provider).not.toHaveProperty(
-				"supportsMidConvoToolChanges",
-			);
+			const opusRows = models
+				.getModels(provider)
+				.filter((model) => model.api === "anthropic-messages" && model.id.startsWith("claude-opus-"));
+			expect(opusRows.length, provider).toBeGreaterThan(0);
+			for (const model of opusRows) {
+				expect(model, `${provider}/${model.id}`).not.toHaveProperty("compat.supportsMidConvoToolChanges");
+			}
 		}
 		expect(models.getModel("anthropic", "claude-opus-5")?.compat).toMatchObject({
 			supportsMidConvoToolChanges: true,
@@ -523,6 +536,28 @@ describe("builtin providers", () => {
 			auth: {},
 			env: { GOOGLE_CLOUD_PROJECT: "project-id", GOOGLE_CLOUD_LOCATION: "us-central1" },
 		});
+	});
+
+	it.each([
+		["adc", "", "us-central1", "project"],
+		["adc", "project-id", " \t", "location"],
+		["service-account", " \t", "us-central1", "project"],
+		["service-account", "project-id", "", "location"],
+	])("rejects %s login with project %j and location %j", async (method, project, location, field) => {
+		const answers = [method, project, location, "/test/credentials.json"];
+		const login = googleVertexProvider().auth.apiKey?.login;
+		if (login === undefined) throw new Error("google-vertex must expose an API-key login");
+		await expect(
+			login({
+				signal: neverAbortedSignal,
+				prompt: async () => {
+					const answer = answers.shift();
+					if (answer === undefined) throw new Error("login asked more questions than the test answers");
+					return answer;
+				},
+				notify: () => {},
+			}),
+		).rejects.toThrow(new RegExp(field, "i"));
 	});
 
 	it("resolves vertex via ADC file plus project and location", async () => {

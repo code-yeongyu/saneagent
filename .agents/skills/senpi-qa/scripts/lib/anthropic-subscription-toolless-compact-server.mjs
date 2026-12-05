@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { loopbackSseBody } from "./anthropic-subscription-fullstack-support.mjs";
 import { track } from "./common.mjs";
 
-export function toolUseSseBody(toolName, sequence, modelId) {
+function toolUseSseBody(toolName, sequence, modelId) {
 	const input = JSON.stringify({ file_path: "/dev/null" });
 	const events = [
 		[
