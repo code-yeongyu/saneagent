@@ -66,6 +66,22 @@ export const scenarios: Readonly<Record<string, Scenario>> = {
 			turns: 2,
 		},
 	},
+	"unknown-tool hint only where no removed-tool hint covers the name": {
+		calls: [call("c0", "missing"), call("c1", "gone")],
+		setup: (agent) => {
+			agent.removedToolHints = { gone: "Use echo instead." };
+			agent.unknownToolHint = (name) => `Call echo, not ${name}.`;
+		},
+		expected: {
+			starts: ["c0 missing", "c1 gone"],
+			calls: { c0: "start end! msg", c1: "start end! msg" },
+			results: [
+				"c0 missing error Tool missing not found. Call echo, not missing.",
+				"c1 gone error Tool gone not found. Use echo instead.",
+			],
+			turns: 2,
+		},
+	},
 	"lazy tool activated by resolveUnknownToolCall": {
 		calls: [call("c0", "lazy", { n: 0 })],
 		setup: (agent) => {

@@ -175,6 +175,7 @@ export interface AgentOptions {
 	commitStep?: AgentLoopConfig["commitStep"];
 	onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
 	removedToolHints?: Record<string, string>;
+	unknownToolHint?: AgentLoopConfig["unknownToolHint"];
 	resolveUnknownToolCall?: AgentLoopConfig["resolveUnknownToolCall"];
 	abortServerSideFallback?: boolean;
 	/** Cursor exec-channel tool handlers; see {@link AgentLoopConfig.cursorExecHandlers}. */
@@ -365,6 +366,8 @@ export class Agent {
 	public onExecutionPipeline?: AgentLoopConfig["onExecutionPipeline"];
 	/** Migration guidance returned when a removed tool name is called. */
 	public removedToolHints: Record<string, string>;
+	/** Guidance for an unknown tool name that no removed-tool hint covers. */
+	public unknownToolHint?: AgentLoopConfig["unknownToolHint"];
 	/** Optional call-time resolver for tools absent from the request context. */
 	public resolveUnknownToolCall?: AgentLoopConfig["resolveUnknownToolCall"];
 	/** Forwarded to the stream function; providers without server-side fallback ignore it. */
@@ -416,6 +419,7 @@ export class Agent {
 		this.commitStep = runtimeOptions.commitStep;
 		this.onExecutionPipeline = runtimeOptions.onExecutionPipeline;
 		this.removedToolHints = runtimeOptions.removedToolHints ?? {};
+		this.unknownToolHint = runtimeOptions.unknownToolHint;
 		this.resolveUnknownToolCall = runtimeOptions.resolveUnknownToolCall;
 		this.abortServerSideFallback = runtimeOptions.abortServerSideFallback;
 		this.cursorExecHandlers = runtimeOptions.cursorExecHandlers;
@@ -843,6 +847,7 @@ export class Agent {
 			...(this.commitStep ? { commitStep: this.commitStep } : {}),
 			onExecutionPipeline: this.onExecutionPipeline,
 			removedToolHints: this.removedToolHints,
+			unknownToolHint: this.unknownToolHint,
 			resolveUnknownToolCall: this.resolveUnknownToolCall,
 			beforeToolCall: this.beforeToolCall,
 			afterToolCall: this.afterToolCall,

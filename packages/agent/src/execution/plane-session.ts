@@ -78,6 +78,7 @@ type LoopToolSource = Pick<
 	| "beforeToolCall"
 	| "afterToolCall"
 	| "removedToolHints"
+	| "unknownToolHint"
 	| "afterToolFreeze"
 	| "batchStoreFactory"
 >;
@@ -103,6 +104,7 @@ function pick(agent: LoopToolSource) {
 		beforeToolCall: agent.beforeToolCall,
 		afterToolCall: agent.afterToolCall,
 		removedToolHints: agent.removedToolHints,
+		unknownToolHint: agent.unknownToolHint,
 	};
 }
 

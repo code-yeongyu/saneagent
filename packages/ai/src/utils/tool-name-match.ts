@@ -83,11 +83,19 @@ const DESTRUCTIVE_PREFIX_WORDS: ReadonlySet<string> = new Set([
  * destructive verb (`delete_write`) or itself names a registered tool
  * (`read_write`). Namespaced names are excluded so `mcp__sandbox__run_bash`
  * still never falls through to a local `bash`, and two suffix matches
- * (`x_read_file` against `read_file` and `file`) refuse.
+ * (`x_read_file` against `read_file` and `file`) refuse. `candidates` narrows
+ * the tools the suffix may name; every tool still counts as a meaningful word.
  */
-function strayPrefixMatch(requested: string, names: readonly string[]): string | undefined {
+function strayPrefixMatch(
+	requested: string,
+	names: readonly string[],
+	candidates: readonly string[] = names,
+): string | undefined {
 	if (toolNameForms(requested).length > 1) return undefined;
-	const match = uniqueMatch(names, (name) => requested.length > name.length + 1 && requested.endsWith(`_${name}`));
+	const match = uniqueMatch(
+		candidates,
+		(name) => requested.length > name.length + 1 && requested.endsWith(`_${name}`),
+	);
 	if (match === undefined) return undefined;
 	const prefix = requested.slice(0, requested.length - match.length - 1);
 	const registered = new Set(names.map(foldToolName));
@@ -96,6 +104,30 @@ function strayPrefixMatch(requested: string, names: readonly string[]): string |
 		return DESTRUCTIVE_PREFIX_WORDS.has(key) || registered.has(key);
 	});
 	return meaningful ? undefined : match;
+}
+
+/** Registered tools that carry a namespace of their own (`mcp_opencua_run_steps`, `mcp__srv__Tool`). */
+function namespacedToolNames(names: readonly string[]): string[] {
+	return names.filter((name) => toolNameForms(name).length > 1);
+}
+
+/**
+ * A stray word prefix under a gateway namespace: a gateway that renames tools
+ * to `mcp__<gw>__<word>_<tool>` teaches the model that shape, and the model
+ * copies it onto a tool the gateway has not renamed yet
+ * (`mcp__hope_jeans__ensure_mcp_opencua_run_steps` for the deferred
+ * `mcp_opencua_run_steps`). The remainder resolves like a plain stray prefix,
+ * but only to a tool that is itself namespaced, so a gateway name never falls
+ * through to a local tool (`mcp__srv__trophy_eval` stays unresolved).
+ */
+function gatewayStrayPrefixMatch(requested: string, names: readonly string[]): string | undefined {
+	if (!GATEWAY_NAMESPACE.test(requested)) return undefined;
+	const namespaced = namespacedToolNames(names);
+	for (const form of toolNameForms(requested).slice(1)) {
+		const match = strayPrefixMatch(form, names, namespaced);
+		if (match !== undefined) return match;
+	}
+	return undefined;
 }
 
 /** Resolve `requested` to the one available tool it names, or `undefined` when none or several match. */
@@ -113,5 +145,25 @@ export function resolveToolNameMatch(requested: string, available: Iterable<stri
 		);
 		if (unprefixed !== undefined) return unprefixed;
 	}
-	return strayPrefixMatch(requested, names);
+	return strayPrefixMatch(requested, names) ?? gatewayStrayPrefixMatch(requested, names);
+}
+
+/**
+ * Tools an unresolved name most likely meant, most specific first, for a
+ * "not found" message to name: the tools whose full name ends the requested
+ * name or one of its unprefixed forms, else those whose unprefixed name does.
+ * Only suggests, never runs; a gateway name is offered only namespaced tools,
+ * as in the matcher.
+ */
+export function suggestToolNames(requested: string, available: Iterable<string>, limit = 3): string[] {
+	const names = [...new Set(available)];
+	const pool = GATEWAY_NAMESPACE.test(requested) ? namespacedToolNames(names) : names;
+	const keys = toolNameForms(requested).map(foldToolName);
+	const ends = (form: string) => {
+		const key = foldToolName(form);
+		return key.length >= 3 && keys.some((requestedKey) => requestedKey.endsWith(key));
+	};
+	const full = pool.filter(ends);
+	const matched = full.length > 0 ? full : pool.filter((name) => toolNameForms(name).slice(1).some(ends));
+	return matched.sort((a, b) => b.length - a.length).slice(0, limit);
 }
