@@ -25,7 +25,8 @@ function resolveNestedToolDeadlineMs(args: unknown, defaultMs: number): number {
 	if (typeof args === "object" && args !== null && !Array.isArray(args)) {
 		const seconds = positiveFiniteNumber(Reflect.get(args, "timeout"));
 		if (seconds !== undefined) return Math.max(1, Math.floor(seconds * 1_000));
-		const ms = positiveFiniteNumber(Reflect.get(args, "timeoutMs")) ?? positiveFiniteNumber(Reflect.get(args, "timeout_ms"));
+		const ms =
+			positiveFiniteNumber(Reflect.get(args, "timeoutMs")) ?? positiveFiniteNumber(Reflect.get(args, "timeout_ms"));
 		if (ms !== undefined) return Math.max(1, Math.floor(ms));
 	}
 	return Math.max(1, Math.floor(defaultMs));
