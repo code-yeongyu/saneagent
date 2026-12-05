@@ -1,5 +1,6 @@
 import { getAgentDir } from "../../../../../config.ts";
 import { getShellConfig } from "../../../../../utils/shell.ts";
+import { commandForShell } from "../../../../tools/windows-nul-redirect.ts";
 import { createSessionLogger } from "../../../../session-log.ts";
 import { attestSessionSpawn } from "../../../../session-spawn-attestation.ts";
 import type { CreatedTerminalSession } from "../manager.ts";
@@ -29,8 +30,13 @@ export async function spawnCommandSession(
 	request: SpawnRequest,
 ): Promise<CreatedTerminalSession> {
 	const shell = getShellConfig(ctx.shellPath);
+	const command = commandForShell(
+		request.command,
+		() => process.platform,
+		() => shell,
+	);
 	const useStdin = shell.commandTransport === "stdin";
-	const args = useStdin ? [...shell.args] : [...shell.args, request.command];
+	const args = useStdin ? [...shell.args] : [...shell.args, command];
 
 	const launch = ctx.launchBarrier?.wrap(shell.shell, args) ?? { command: shell.shell, args };
 	const created = await ctx.manager.create(shell.shell, {
@@ -70,7 +76,7 @@ export async function spawnCommandSession(
 		}
 	}
 	if (useStdin) {
-		created.runtime.session.write(`${request.command}\n`);
+		created.runtime.session.write(`${command}\n`);
 	}
 	return created;
 }

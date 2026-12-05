@@ -23,7 +23,7 @@ import {
 } from "./bash-schema.ts";
 import { defaultToolMachine, type ToolMachine } from "./machine.ts";
 import { createTempFileSpill } from "./output-accumulator.ts";
-import { mapWindowsNulRedirects } from "./windows-nul-redirect.ts";
+import { commandForShell } from "./windows-nul-redirect.ts";
 import { createShellRenderers } from "./renderers/bash.ts";
 import { type BashOperations, createShellOperations } from "./shell-operations.ts";
 import { wrapToolDefinition } from "./tool-definition-wrapper.ts";
@@ -78,12 +78,18 @@ export function createLocalShellOperations(
  * standard local shell behavior while wrapping or rewriting commands.
  */
 export function createLocalBashOperations(options?: { shellPath?: string; machine?: ToolMachine }): BashOperations {
-	const operations = createLocalShellOperations("bash", () => getShellConfig(options?.shellPath), options?.machine);
-	if (process.platform !== "win32") return operations;
-	// Git Bash turns a cmd.exe-style `>nul` into a literal `nul` file (senpi#3765).
+	const resolveShell = () => getShellConfig(options?.shellPath);
+	const machine = options?.machine ?? defaultToolMachine();
+	const operations = createLocalShellOperations("bash", resolveShell, machine);
+	// The machine that runs the shell decides, so a session's device on Windows gets the mapping (senpi#3765).
 	return {
 		...operations,
-		exec: (command, cwd, execOptions) => operations.exec(mapWindowsNulRedirects(command), cwd, execOptions),
+		exec: async (command, cwd, execOptions) =>
+			operations.exec(
+				commandForShell(command, () => machine.ops.info.host().os, resolveShell),
+				cwd,
+				execOptions,
+			),
 	};
 }
 
