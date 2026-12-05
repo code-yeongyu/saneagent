@@ -21,14 +21,14 @@ function readHeader(file: string | undefined) {
 	return JSON.parse(readFileSync(file, "utf8").split("\n")[0]);
 }
 
-it("writes the running engine identity separately from the format version in new and forked files", () => {
+it("writes the running engine identity separately from the format version in new and forked files", async () => {
 	const dir = directory();
 	const session = SessionManager.create(dir, dir);
 	const leaf = session.appendMessage({ role: "user", content: "hello", timestamp: 1 });
 	const source = session.getSessionFile();
 	if (!source) throw new Error("missing source file");
 	const fork = SessionManager.forkFrom(source, dir, dir);
-	const branch = session.createBranchedSession(leaf);
+	const branch = await session.createBranchedSession(leaf);
 	for (const file of [source, fork.getSessionFile(), branch]) {
 		expect(readHeader(file)).toMatchObject({
 			version: CURRENT_SESSION_VERSION,
