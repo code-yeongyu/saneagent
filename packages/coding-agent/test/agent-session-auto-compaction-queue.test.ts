@@ -23,7 +23,10 @@ describe("AgentSession auto-compaction queue resume", () => {
 		tempDir = join(tmpdir(), `pi-auto-compaction-queue-${Date.now()}`);
 		mkdirSync(tempDir, { recursive: true });
 
-		const model = catalogModel("anthropic", "anthropic-messages");
+		// The usage fixtures (190_000 tokens) sit over the threshold only for a 200_000-token window; a larger
+		// window would let the "does not compact" cases pass for the wrong reason.
+		const model = catalogModel("anthropic", "anthropic-messages", (m) => m.contextWindow === 200_000);
+		expect(model.contextWindow).toBe(200_000);
 		const agent = new Agent({
 			streamFn: streamSimple,
 			initialState: {
