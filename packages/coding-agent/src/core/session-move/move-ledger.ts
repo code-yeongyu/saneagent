@@ -230,10 +230,12 @@ export class MoveLedger {
 			// `prepare` can outlast the lock's stale bound: whoever took the lock may have settled the move since the first
 			// look. The stamp's own write refuses a holder that was told its lock is gone.
 			const landing = await this.#file.assertLandsAt(moveId, target, this.#sameTarget);
+			// The rename lands at `target`, one file with the recorded target however it is spelled: the record keeps its own.
+			const recorded = landing.target ?? target;
 			const stamp = await this.#file.write(
 				moveId,
 				{ state: "receiving" },
-				{ ...settledAt(landing, target), committing: true },
+				{ ...settledAt(landing, recorded), committing: true },
 			);
 			moveStep("import:stamped");
 			const stampStands = () => this.#file.assertStampStands(moveId, stamp);
@@ -242,7 +244,7 @@ export class MoveLedger {
 			this.#locks.assertHeld(this.#file.path(moveId));
 			const result = await rename(stampStands);
 			moveStep("import:renamed");
-			await this.#file.write(moveId, { state: "accepted" }, settledAt(landing, target));
+			await this.#file.write(moveId, { state: "accepted" }, settledAt(landing, recorded));
 			return result;
 		});
 	}
@@ -264,7 +266,7 @@ export class MoveLedger {
 			await this.#file.write(
 				moveId,
 				revoked ? { state: "accepted", revoked: true } : { state: "accepted" },
-				settledAt(landing, target),
+				settledAt(landing, landing.target ?? target),
 			);
 		});
 	}

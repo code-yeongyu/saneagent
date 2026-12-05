@@ -3,7 +3,7 @@
  * to it. Compared as text, a retry into the same session folder spelled another way (through a symbolic link, or in
  * another letter case on a file system that folds case) was refused `move_fenced`, though it names the same file.
  */
-import { realpathSync, symlinkSync } from "node:fs";
+import { readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getDefaultSessionDir } from "../../src/core/session-manager.ts";
@@ -26,6 +26,9 @@ const importInto = (world: World, sessionDir: string) =>
 			refused: typeof error === "object" && error !== null && "code" in error ? String(error.code) : String(error),
 		}),
 	);
+
+const recordedTarget = (world: World) =>
+	(JSON.parse(readFileSync(join(world.ledger.dir, `${MOVE}.json`), "utf8")) as { target?: string }).target;
 
 function folderAndLink(world: World) {
 	const folder = getDefaultSessionDir(world.cwdB);
@@ -51,6 +54,32 @@ describe("a retry into the same session folder spelled through a symbolic link (
 
 		expect(await importInto(world, link)).toEqual({ landedAt: landing });
 		expect(await world.ledger.answerStatus(MOVE, { movedIn: false })).toEqual({ state: "accepted" });
+		// The record keeps the spelling it was first given: the link can go, and status still reads the landed file.
+		expect(recordedTarget(world)).toBe(landing);
+	});
+
+	it("#given a record that names the target through the folder's own path #when the landed file is confirmed through a link #then the record keeps its own spelling", async () => {
+		const world = await setup();
+		const { link, landing } = folderAndLink(world);
+		await world.ledger.beginReceive(MOVE, landing);
+
+		await world.ledger.confirmLanded(MOVE, join(link, basename(world.source)), false);
+
+		expect(await world.ledger.answerStatus(MOVE, { movedIn: false })).toEqual({ state: "accepted" });
+		expect(recordedTarget(world)).toBe(landing);
+	});
+
+	it("#given a move receiving into a session folder not made yet, named through a link #when the import is sent again naming it through the link's target #then it is the same landing", async () => {
+		const world = await setup();
+		const { folder, link } = folderAndLink(world);
+		await world.ledger.beginReceive(MOVE, join(link, "not-made-yet", "landed.jsonl"));
+
+		const received = world.ledger.beginReceive(MOVE, join(folder, "not-made-yet", "landed.jsonl")).then(
+			() => "receiving",
+			(error: unknown) => (typeof error === "object" && error !== null && "code" in error ? error.code : error),
+		);
+
+		expect(await received).toBe("receiving");
 	});
 });
 
