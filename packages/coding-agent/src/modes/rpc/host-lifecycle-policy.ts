@@ -18,6 +18,14 @@ export const DEFAULT_HOST_IDLE_EXIT_MS = 15 * 60_000;
 export const HANDOFF_GRACE_MS_ENV = "SENPI_RPC_HANDOFF_GRACE_MS";
 export const DEFAULT_HANDOFF_GRACE_MS = 10 * 60_000;
 
+/**
+ * The handoff grace in effect. The supervisor's overdue alarm and the draining host's preflight deadline (senpi#8061)
+ * both read it here, so the two budgets cannot drift apart.
+ */
+export function handoffGraceMs(env: Readonly<Record<string, string | undefined>>): number {
+	return parseIdleExitMs(env[HANDOFF_GRACE_MS_ENV]) ?? DEFAULT_HANDOFF_GRACE_MS;
+}
+
 /** The policy fields ensureHost() records in rpc-host-daemon/settings.json. */
 export interface HostLifecyclePolicyInput {
 	readonly coldStart?: HostColdStart;
@@ -29,7 +37,7 @@ export interface HostLifecyclePolicy {
 	readonly idleExitMs: number;
 }
 
-export function parseColdStart(value: string | undefined): HostColdStart | undefined {
+function parseColdStart(value: string | undefined): HostColdStart | undefined {
 	return value === "transient" || value === "persistent" ? value : undefined;
 }
 
@@ -84,6 +92,12 @@ export class IdleExitDecider {
 		this.idleExitMs = idleExitMs;
 		this.now = now;
 		this.firstClientBy = firstClientWithinMs === undefined ? undefined : now() + firstClientWithinMs;
+	}
+
+	/** A client attached: the window starts over, even while it holds nothing yet (oh-my-openagent#14272). */
+	restart(): void {
+		this.idleSince = undefined;
+		this.firstClientBy = undefined;
 	}
 
 	update(activity: HostActivity): IdleExitDecision {

@@ -143,7 +143,7 @@ export const BUILTIN_CONTEXT_REDUCTION_OPTIONS: ReduceContextOptions = {
 	},
 };
 
-export const BUILTIN_CONTEXT_REDUCTION_GATE_RATIO = 0.5;
+const BUILTIN_CONTEXT_REDUCTION_GATE_RATIO = 0.5;
 
 export interface ShouldApplyContextReductionInput {
 	usageTokens: number | null;

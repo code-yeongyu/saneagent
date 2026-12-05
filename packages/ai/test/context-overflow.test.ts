@@ -27,6 +27,7 @@ import {
 	QWEN_TOKEN_PLAN_LIVE_TEST_FLAG,
 } from "./live-api-gates.ts";
 import { resolveApiKey } from "./oauth.ts";
+import { catalogModel } from "./catalog-model.ts";
 
 // Resolve OAuth tokens at module level (async, runs before tests)
 const oauthTokens = await Promise.all([resolveApiKey("github-copilot"), resolveApiKey("chatgpt-subscription")]);
@@ -399,8 +400,8 @@ describe("Context overflow error handling", () => {
 	// =============================================================================
 
 	describe.skipIf(!process.env.MISTRAL_API_KEY)("Mistral", () => {
-		it("devstral-medium-latest - should detect overflow via isContextOverflow", async () => {
-			const model = getModel("mistral", "devstral-medium-latest");
+		it("should detect overflow via isContextOverflow", async () => {
+			const model = catalogModel("mistral", "mistral-conversations");
 			const result = await testContextOverflow(model, process.env.MISTRAL_API_KEY!);
 			logResult(result);
 

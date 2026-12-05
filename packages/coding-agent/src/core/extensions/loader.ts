@@ -25,7 +25,6 @@ import { CONFIG_DIR_NAME, getAgentDir, isBunBinary, isBundledNode, isBunRuntime,
 // NOTE: This import works because loader.ts exports are NOT re-exported from index.ts,
 // avoiding a circular dependency. Extensions can import from @code-yeongyu/senpi.
 import * as _bundledPiCodingAgent from "../../index.ts";
-import * as _bundledSessionWorkerData from "../../modes/rpc/session-worker-data.ts";
 import { resolvePath } from "../../utils/paths.ts";
 import { createEventBus, type EventBus, EXTENSION_RPC_EVENT_CHANNEL, type ExtensionRpcEvent } from "../event-bus.ts";
 import type { ExecOptions } from "../exec.ts";
@@ -44,10 +43,12 @@ import type { ModelRouteRequest, VirtualModelDefinition } from "../virtual-model
 import { validateMcpServerDeclaration } from "./builtin/mcp/config-schema.ts";
 import { type RpcRemoteSource, registerRpcRemoteSource } from "./builtin/terminal/rpc-remote-source.ts";
 import { McpServerRegistry } from "./mcp-server-registry.ts";
+import { SENPI_SUBPATH_MODULES } from "./senpi-subpath-modules.ts";
 import { readPermissionPreset } from "./builtin/permission-system/preset-registry.ts";
 import type { PermissionPresetName } from "./builtin/permission-system/types.ts";
 import type { EvalHandleHost } from "./eval-handle-host.ts";
 import { ownedBy, runOwnedBy } from "./extension-handle-ledger.ts";
+import { resolveGeneratedDefaultExtensionFactory } from "./generated-default-shim.ts";
 import { recordExtensionLoadKey } from "./extension-load-key.ts";
 import {
 	cachedExtensionFactory,
@@ -76,9 +77,11 @@ import type {
 	ExtensionSide,
 	ExtensionVirtualModel,
 	FilesystemPolicy,
+	FilesystemPolicyRegistration,
 	LazyToolActivator,
 	LoadExtensionsResult,
 	ProviderHookOptions,
+	ToolHookOptions,
 	MarkdownTransformer,
 	MemoryReporter,
 	MessageRenderer,
@@ -97,7 +100,13 @@ import type {
 	SessionKind,
 	ToolDefinition,
 } from "./types.ts";
-import { DEFAULT_EXTENSION_SESSION_PROFILE, EMPTY_SESSION_CONTEXT } from "./types.ts";
+import type { ToolMachine } from "../tools/machine.ts";
+import {
+	SecretResolverConflictError,
+	type SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
+import { DEFAULT_EXTENSION_SESSION_PROFILE, DeviceMachineConflictError, EMPTY_SESSION_CONTEXT } from "./types.ts";
 
 /** Per-session extension inputs a caller may name; every absent one takes its classic default. */
 export interface ExtensionSessionOptions {
@@ -141,8 +150,11 @@ function declaredProviders(extension: Extension, providers: unknown, registratio
 	);
 }
 
-/** Modules available to extensions via virtualModules (for compiled binaries) */
-const VIRTUAL_MODULES: Record<string, Record<string, unknown>> = {
+/**
+ * Modules available to extensions via virtualModules (for compiled binaries). The bundle build publishes its keys as
+ * `extensionModules` in `dist/bundle/runtime-manifest.json`, for embedders that stage an extension's dependencies.
+ */
+export const VIRTUAL_MODULES: Record<string, Record<string, unknown>> = {
 	typebox: _bundledTypebox,
 	"typebox/compile": _bundledTypeboxCompile,
 	"typebox/value": _bundledTypeboxValue,
@@ -167,7 +179,7 @@ const VIRTUAL_MODULES: Record<string, Record<string, unknown>> = {
 	"@mariozechner/pi-ai/providers/all": _bundledPiAiProviders,
 	"@mariozechner/pi-coding-agent": _bundledPiCodingAgent,
 	"@code-yeongyu/senpi": _bundledPiCodingAgent,
-	"@code-yeongyu/senpi/session-worker-data": _bundledSessionWorkerData,
+	...SENPI_SUBPATH_MODULES,
 };
 
 const require = createRequire(import.meta.url);
@@ -321,6 +333,9 @@ export function createExtensionRuntime(): ExtensionRuntime {
 	};
 
 	const runtime: ExtensionRuntime = {
+		secretResolvers: new SecretResolvers(),
+		deviceMachine: undefined,
+		isLoopRemote: () => false,
 		sendMessage: notInitialized,
 		sendUserMessage: notInitialized,
 		appendEntry: notInitialized,
@@ -471,11 +486,15 @@ function createExtensionAPI(
 		}
 		runtime.assertActive();
 	};
+	let deviceMachineStaged = false;
+	const stagedSecretPrefixes = new Set<string>();
 	const applyRuntimeChange = (change: () => void) => {
 		if (state === "loading") pendingRuntimeChanges.push(change);
 		else change();
 	};
 	const clearPending = () => {
+		deviceMachineStaged = false;
+		stagedSecretPrefixes.clear();
 		pendingFlagValues.clear();
 		pendingRuntimeChanges.length = 0;
 		loadingUnsubscribers.length = 0;
@@ -485,15 +504,29 @@ function createExtensionAPI(
 		cwd,
 		sessionKind: session.sessionKind,
 		sessionContext: session.sessionContext,
+		get engine() {
+			return _bundledPiCodingAgent;
+		},
 
 		// Registration methods - write to extension
 		on(
 			event: string,
 			handler: HandlerFn,
-			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions,
+			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions & ToolHookOptions,
 		): () => void {
 			assertActive();
 			const runs = options?.runs;
+			const tools = options?.tools;
+			if (
+				tools !== undefined &&
+				((event !== "tool_call" && event !== "tool_result") ||
+					!Array.isArray(tools) ||
+					tools.length === 0 ||
+					!tools.every((name) => typeof name === "string" && name.trim().length > 0))
+			)
+				throw new Error(
+					`Extension "${extension.path}": tools must be a non-empty list of tool names on tool_call or tool_result.`,
+				);
 			if (runs !== undefined) assertExtensionSide(extension, runs, `"${event}"`);
 			// Checked on every side, also for a handler this side does not register: a malformed declaration always throws.
 			const providers =
@@ -513,6 +546,10 @@ function createExtensionAPI(
 			const list = extension.handlers.get(event) ?? [];
 			list.push(registeredHandler);
 			extension.handlers.set(event, list);
+			if (tools !== undefined) {
+				extension.handlerTools ??= new WeakMap();
+				extension.handlerTools.set(registeredHandler, new Set(tools));
+			}
 			if (runs !== undefined) {
 				extension.handlerSides ??= new WeakMap();
 				extension.handlerSides.set(registeredHandler, runs);
@@ -524,6 +561,10 @@ function createExtensionAPI(
 			if (event === "before_agent_start" && options?.previewSafe === true) {
 				extension.previewSafeHandlers ??= new WeakSet();
 				extension.previewSafeHandlers.add(registeredHandler);
+			}
+			if ((event === "before_agent_start" || event === "model_select") && options?.policySafe === true) {
+				extension.policySafeHandlers ??= new WeakSet();
+				extension.policySafeHandlers.add(registeredHandler);
 			}
 			if (event === "before_agent_start" && options?.runLast === true) {
 				extension.runLastHandlers ??= new WeakSet();
@@ -542,6 +583,30 @@ function createExtensionAPI(
 				handlers.splice(handlerIndex, 1);
 				if (handlers.length === 0) extension.handlers.delete(event);
 			};
+		},
+
+		registerDeviceMachine(machine: ToolMachine): void {
+			assertActive();
+			if (runtime.deviceMachine !== undefined) {
+				throw new DeviceMachineConflictError(runtime.deviceMachine.extensionPath, extension.path);
+			}
+			if (deviceMachineStaged) throw new DeviceMachineConflictError(extension.path, extension.path);
+			deviceMachineStaged = true;
+			// Staged like provider registrations: a factory that throws after registering leaves no device behind.
+			applyRuntimeChange(() => {
+				runtime.deviceMachine = { machine, extensionPath: extension.path };
+			});
+		},
+
+		registerSecretResolver(registration: SecretResolverRegistration): void {
+			runtime.assertActive();
+			runtime.secretResolvers.assertRegistrable(registration, extension.path);
+			if (stagedSecretPrefixes.has(registration.prefix)) {
+				throw new SecretResolverConflictError(registration.prefix, extension.path, extension.path);
+			}
+			// Staged like providers: an extension that fails to load leaves no resolver behind.
+			if (state === "loading") stagedSecretPrefixes.add(registration.prefix);
+			applyRuntimeChange(() => runtime.secretResolvers.register(registration, extension.path));
 		},
 
 		registerTool(tool: ToolDefinition): void {
@@ -596,11 +661,18 @@ function createExtensionAPI(
 			extension.childModules = modules;
 		},
 
-		registerFilesystemPolicy(policy: FilesystemPolicy): void {
+		registerFilesystemPolicy(policy: FilesystemPolicy): FilesystemPolicyRegistration {
 			runtime.assertActive();
+			// Recording it would report a policy no tool consults (omo#15251): refuse loudly instead.
+			if (runtime.filesystemPoliciesComposed) {
+				const reason = `Extension "${extension.path}" registered a filesystem policy after the session's tools composed their policies, so it would never apply; register it while the extension loads.`;
+				console.warn(`[extensions] ${reason}`);
+				return { applied: false, reason };
+			}
 			const policies = extension.filesystemPolicies ?? [];
 			policies.push(policy);
 			extension.filesystemPolicies = policies;
+			return { applied: true, entryPruning: true };
 		},
 
 		registerCommand(name: string, options: Omit<RegisteredCommand, "name" | "sourceInfo">): void {
@@ -793,6 +865,8 @@ function createExtensionAPI(
 			runtime.sendUserMessage(content, options);
 		},
 
+		isLoopRemote: () => runtime.isLoopRemote(),
+
 		appendEntry(customType: string, data?: unknown, options?: AppendEntryOptions): void {
 			assertActive();
 			runtime.appendEntry(customType, data, options);
@@ -931,6 +1005,14 @@ function createExtensionAPI(
 				runtime.assertActive();
 				return sessionControlOf(runtime).listAdmittedDeliveries();
 			},
+			reserveTurnsThrough(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).reserveTurnsThrough(epoch);
+			},
+			restoreTurnEpoch(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).restoreTurnEpoch(epoch);
+			},
 			persistHeaderNow() {
 				runtime.assertActive();
 				return sessionControlOf(runtime).persistHeaderNow();
@@ -959,7 +1041,7 @@ function createExtensionAPI(
 					data,
 				} satisfies ExtensionRpcEvent);
 			},
-			handle(name, handler) {
+			handle(name, handler, options) {
 				runtime.assertActive();
 				const normalizedName = name.trim();
 				if (normalizedName.length === 0) throw new Error("RPC extension request name must not be empty");
@@ -969,6 +1051,11 @@ function createExtensionAPI(
 				}
 				handlers.set(normalizedName, ownedBy(extension, handler));
 				extension.rpcHandlers = handlers;
+				if (options?.observe !== undefined) {
+					const scopes = extension.rpcObserveScopes ?? new Map();
+					scopes.set(normalizedName, options.observe);
+					extension.rpcObserveScopes = scopes;
+				}
 			},
 		},
 
@@ -1008,6 +1095,11 @@ function createExtensionAPI(
 		commit: () => {
 			if (state !== "loading") return;
 			runtime.assertActive();
+			// Checked before anything is applied: another extension may have registered a device machine while this load's
+			// registration was staged (from an event fired during this factory). The load then fails whole, nothing half-applied.
+			if (deviceMachineStaged && runtime.deviceMachine !== undefined) {
+				throw new DeviceMachineConflictError(runtime.deviceMachine.extensionPath, extension.path);
+			}
 			for (const [name, value] of pendingFlagValues) {
 				if (!runtime.flagValues.has(name)) runtime.flagValues.set(name, value);
 			}
@@ -1388,5 +1480,8 @@ export async function discoverAndLoadExtensions(
 		addPaths([resolved]);
 	}
 
-	return loadExtensions(allPaths, resolvedCwd, eventBus);
+	return loadExtensions(allPaths, resolvedCwd, eventBus, undefined, {
+		factoryResolver: (_extensionPath, resolvedPath) =>
+			resolveGeneratedDefaultExtensionFactory(resolvedPath, resolvedAgentDir),
+	});
 }

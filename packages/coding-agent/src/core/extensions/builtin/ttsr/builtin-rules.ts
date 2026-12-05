@@ -1,6 +1,6 @@
 import type { TtsrRule } from "./types.ts";
 
-export const FABRICATED_UNAVAILABLE_TOOL_CALL_RULE_NAME = "fabricated-unavailable-tool-call";
+const FABRICATED_UNAVAILABLE_TOOL_CALL_RULE_NAME = "fabricated-unavailable-tool-call";
 
 export const BUILTIN_TTSR_RULES: readonly TtsrRule[] = [
 	{

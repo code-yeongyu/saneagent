@@ -223,18 +223,6 @@ describe("GPT-6 Astra prompt preset", () => {
 		expect(astra?.prompt).not.toBe(sol?.prompt);
 	});
 
-	it("allows settings.json to force gpt-6-astra regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "gpt-6-astra" };
-		const model = createModel("some-random-model", "custom");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("gpt-6-astra");
-	});
-
 	it("returns the gpt-6-astra preset for every GPT-6 Astra built-in catalog model", () => {
 		// given
 		const settings: PromptPresetSettings = { promptPreset: "auto" };

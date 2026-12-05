@@ -1,5 +1,42 @@
 # core/tools/renderers changes
 
+## 2026-12-03 - grep renderer leads an incomplete search with INCOMPLETE (senpi#7252, senpi#8031)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/renderers/grep.ts`: a result with status `partial` starts with the shared `incompleteHeadline` from `grep/format.ts` (why, files searched out of the candidate total, how to continue) instead of "No matches found in searched portion"; a complete search resumed with `resume` and no matches reads "No matches found after <cursor>".
+
+### Why
+
+- A timed-out grep looked like a no-match answer, so readers concluded the pattern was absent when most of the tree was never searched.
+
+### Why an extension could not handle it
+
+- The grep tool and its renderer are core tools; the renderer must show the same first line the model receives from the tool.
+
+### Expected merge conflict zones
+
+- LOW: `noMatchText` and the start of `formatGroupedResult` in `renderers/grep.ts`.
+
+## 2026-11-15 - Renderers follow the moved bash throttle and edit preview (senpi#6740)
+
+### What changed
+
+- `packages/coding-agent/src/core/tools/renderers/bash.ts`: `BASH_UPDATE_THROTTLE_MS` moves to `shell-output.ts`, which owns the throttled updates.
+- `packages/coding-agent/src/core/tools/renderers/edit.ts`: imports `computeEditsDiff` from `edit-preview.ts`.
+
+### Why
+
+- A host that runs the built-in tools in a Worker / non-Node host through an injected ToolMachine (senpi#6739) must offer the model the same bash, read, write and edit tools as a local session; their modules reached Node builtins (tools-manager, photon, the TUI renderers, cross-spawn, the temp-file spill), so they could not be bundled for such a host.
+
+### Why an extension could not handle it
+
+- The renderers are part of the built-in tool definitions.
+
+### Expected merge conflict zones
+
+- LOW: the constant line in `renderers/bash.ts` and the imports of `renderers/edit.ts`.
+
 ## 2026-09-30 - Sync with upstream v0.99.1 (6a4af07d6): tools and shell utilities
 
 ### What changed

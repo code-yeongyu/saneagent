@@ -11,6 +11,7 @@ import {
 	isActionable,
 	RESTORE_DIGEST_CUSTOM_TYPE,
 	type RestoreDigestDetails,
+	UNATTENDED_RESTORE_REMINDER,
 	type RestoreDigestMessage,
 	registerRestoreDigestRenderer,
 } from "../../src/core/extensions/builtin/terminal/restore-digest.ts";
@@ -175,7 +176,10 @@ describe("restore digest message", () => {
 		expect(slot.flush((pendingMessage) => deliverRestoreDigest(pi, ctx, pendingMessage))).toBe(true);
 		expect(slot.flush((pendingMessage) => deliverRestoreDigest(pi, ctx, pendingMessage))).toBe(false);
 		expect(pi.sent).toHaveLength(1);
-		expect(pi.sent[0]?.message).toBe(message);
+		expect(pi.sent[0]?.message).toEqual({
+			...message,
+			content: expect.stringMatching(/^Terminal state after restart/),
+		});
 	});
 
 	it("(d) wakes the agent only when the digest is actionable", () => {
@@ -191,6 +195,11 @@ describe("restore digest message", () => {
 			{ triggerTurn: true, deliverAs: "followUp" },
 			{ triggerTurn: false, deliverAs: "nextTurn" },
 		]);
+		// senpi#7689: the turn an actionable digest starts has nobody to ask, so the model reports and waits; a
+		// digest that starts no turn is delivered as built.
+		const [woken, quiet] = pi.sent.map((call) => (call.message as RestoreDigestMessage).content);
+		expect(woken).toBe(`${mixedMessage().content}\n\n${UNATTENDED_RESTORE_REMINDER}`);
+		expect(quiet).toBe(quietMessage().content);
 	});
 
 	it("(e) notifies the user once with the sentence", () => {

@@ -34,6 +34,19 @@ export const RPC_ERROR_RESPONSE_TOO_LARGE = "response_too_large";
  */
 export const RPC_ERROR_RESPONSE_UNWRITABLE = "response_unwritable";
 
+/**
+ * A host-level command's handler failed unexpectedly; `errorData.detail` carries the message. Sent in place of the reply
+ * so the caller is never left waiting (senpi#6483).
+ */
+export const RPC_ERROR_INTERNAL = "internal_error";
+
+/**
+ * A project write stated the folder its caller means (`expectedCwd`) and the session is in another one: nothing is
+ * written. A client that names a session by a key that may since point at another session states the folder it
+ * means, so a write never lands in the wrong project.
+ */
+export const RPC_ERROR_PROJECT_CWD_MISMATCH = "project_cwd_mismatch";
+
 export const RPC_ERROR_OPEN_FAILED = "open_failed";
 
 export const RPC_ERROR_OWNER_CHANGED = "owner_changed";
@@ -68,6 +81,30 @@ export const RPC_ERROR_PROJECT_FILE_TOO_LARGE = "project_file_too_large";
 
 /** `write_project_file` whose write failed (permissions, disk). */
 export const RPC_ERROR_PROJECT_FILE_WRITE_FAILED = "project_file_write_failed";
+
+/** A folder-file write over RPC the machine's own permission decision for that edit refused (senpi#6485). */
+export const RPC_ERROR_PROJECT_FILE_PERMISSION_DENIED = "project_file_permission_denied";
+
+/** `set_project_mcp_servers` while the stored project MCP file does not parse; `errorData.parseError` says why. */
+export const RPC_ERROR_PROJECT_MCP_CONFIG_UNPARSEABLE = "project_mcp_config_unparseable";
+
+/** `set_project_mcp_servers` whose merged file the engine's MCP config loader would reject. */
+export const RPC_ERROR_PROJECT_MCP_CONFIG_INVALID = "project_mcp_config_invalid";
+
+/** `read_project_skill_file`/`write_project_skill_file` for a skill the engine does not list for the session. */
+export const RPC_ERROR_PROJECT_SKILL_NOT_LISTED = "project_skill_not_listed";
+
+/** `read_user_skill_file`/`write_user_skill_file` for a skill the engine does not list for the session. */
+export const RPC_ERROR_USER_SKILL_NOT_LISTED = "user_skill_not_listed";
+
+/** A listed skill whose file is outside every user skills root, or reached through a link or a `..` path. */
+export const RPC_ERROR_USER_SKILL_FILE_NOT_ALLOWED = "user_skill_file_not_allowed";
+
+/** A user skill write from another device that the user on the skill's machine denied. */
+export const RPC_ERROR_USER_SKILL_WRITE_DECLINED = "user_skill_write_declined";
+
+/** A user skill write from another device that nobody on the skill's machine answered (no app open there, or no answer). */
+export const RPC_ERROR_USER_SKILL_WRITE_UNCONFIRMED = "user_skill_write_unconfirmed";
 
 /** `open_session.context` broke a documented cap (key count, key syntax, value or total bytes). */
 export const RPC_ERROR_INVALID_SESSION_CONTEXT = "invalid_session_context";
@@ -196,6 +233,12 @@ export const RPC_ERROR_RELEASE_FAILED = "release_failed";
 /** A draining host parks every session itself; `release_session` and `open_session` are refused meanwhile. */
 export const RPC_ERROR_HOST_DRAINING = "host_draining";
 
+/**
+ * A draining host's `prompt` answer when the prompt was still in preflight as the handoff grace ended: it was cancelled
+ * before its turn started and nothing of it was recorded, so the client sends it again to the successor (senpi#8061).
+ */
+export const RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED = "handoff_preflight_expired";
+
 /** The supervisor has closed admission; a launch-owning caller may ensure a successor. */
 export const RPC_ERROR_HOST_STOPPING = "host_stopping";
 
@@ -226,6 +269,10 @@ export type RpcErrorCode =
 	| typeof RPC_ERROR_PROJECT_FILE_CONFLICT
 	| typeof RPC_ERROR_PROJECT_FILE_TOO_LARGE
 	| typeof RPC_ERROR_PROJECT_FILE_WRITE_FAILED
+	| typeof RPC_ERROR_PROJECT_FILE_PERMISSION_DENIED
+	| typeof RPC_ERROR_PROJECT_MCP_CONFIG_UNPARSEABLE
+	| typeof RPC_ERROR_PROJECT_MCP_CONFIG_INVALID
+	| typeof RPC_ERROR_PROJECT_SKILL_NOT_LISTED
 	| typeof RPC_ERROR_INVALID_SESSION_CONTEXT
 	| typeof RPC_ERROR_INVALID_SUBSCRIPTION
 	| typeof RPC_ERROR_UNKNOWN_SUBSCRIPTION
@@ -263,4 +310,7 @@ export type RpcErrorCode =
 	| typeof RPC_ERROR_RELEASE_UNSUPPORTED
 	| typeof RPC_ERROR_RELEASE_FAILED
 	| typeof RPC_ERROR_HOST_DRAINING
-	| typeof RPC_ERROR_RESPONSE_UNWRITABLE;
+	| typeof RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED
+	| typeof RPC_ERROR_RESPONSE_UNWRITABLE
+	| typeof RPC_ERROR_INTERNAL
+	| typeof RPC_ERROR_PROJECT_CWD_MISMATCH;

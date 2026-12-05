@@ -13,6 +13,7 @@ import {
 	renameSlotDisplayName,
 } from "@earendil-works/pi-ai/auth/pool/slots";
 import type { AuthStorage } from "./auth-storage.ts";
+import { CredentialAccountRemoveError } from "./credential-account-remove-error.ts";
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
@@ -24,16 +25,18 @@ import {
 } from "./credential-pool/state-store.ts";
 import { emitProviderAccountsChanged } from "./extensions/builtin/anthropic-subscription/account-events.ts";
 import {
+	type AccountSlot,
 	isForeignAuthBlock,
 	isListedStoredSlot,
 	SENTINEL_OAUTH_FIELDS,
 } from "./extensions/builtin/anthropic-subscription/accounts.ts";
-import { isAccountBlocked } from "./extensions/builtin/anthropic-subscription/affinity.ts";
+import { isAccountBlocked, isLimitLiftedEarly } from "./extensions/builtin/anthropic-subscription/affinity.ts";
 import {
 	accountDirFor,
 	isValidAccountDirId,
 	removeAccountDir,
 } from "./extensions/builtin/anthropic-subscription/claude-cli-account-dir.ts";
+import { renameAccountLink } from "./extensions/builtin/anthropic-subscription/claude-cli-account-link.ts";
 import {
 	defaultExecutableDeps,
 	resolveClaudeCodeExecutable,
@@ -46,6 +49,24 @@ export type CredentialAccountSource = "login" | "import" | "env";
  * until its re-probe time, `rate_limit` is a cooldown, `disabled` lasts until the credential is replaced.
  */
 export type CredentialAccountBlockedReason = "auth_error" | "rate_limit" | "disabled";
+
+/**
+ * The accounts no usage reading can bring back, so usage they report must not release a session's hold on the
+ * provider (senpi#6536): a slot of the other credential kind (senpi#3486), a signed-out account, and every account
+ * blocked for anything but a usage limit. A usage limit is a `rate_limit` block or a `paused` one (a ChatGPT
+ * subscription's usage-limit pause, which carries no reason). The Claude lane's billing and organization blocks also
+ * reach a summary with no reason but are not paused, so they count as needing the user.
+ */
+export function accountsNeedingUser(summaries: readonly CredentialAccountSummary[]): string[] {
+	return summaries
+		.filter(
+			(account) =>
+				account.unused === true ||
+				account.signedOut === true ||
+				(account.blocked && account.blockedReason !== "rate_limit" && account.paused !== true),
+		)
+		.map((account) => account.name);
+}
 
 /**
  * Whether a pooled account can serve `modelId` now: not blocked, not signed out (the pool skips those slots), and
@@ -222,6 +243,8 @@ function liveBlock(reason: string | undefined, blockedUntil: number | undefined,
 function sidecarBlock(sidecar: CredentialSlotState | undefined, now: number): SlotBlock {
 	if (sidecar?.usageLimit) return { blocked: true, paused: true, usageUrl: "https://chatgpt.com/settings/usage" };
 	if (sidecar === undefined || isAvailable(sidecar, now)) return UNBLOCKED;
+	if (sidecar.blockReason === "auth_error" && sidecar.blockedUntil === undefined)
+		return { blocked: true, blockedReason: "auth_error" };
 	return liveBlock(sidecar?.blockReason, sidecar?.blockedUntil, now);
 }
 
@@ -239,7 +262,16 @@ function storedSlotBlock(provider: string, slot: object, now: number): SlotBlock
 	if (normalizeProviderId(provider) === "anthropic-subscription" && isForeignAuthBlock(slot)) return UNBLOCKED;
 	const skipped =
 		normalizeProviderId(provider) === "anthropic-subscription"
-			? isAccountBlocked({ blockedUntil }, now)
+			? isAccountBlocked({ blockedUntil }, now) &&
+				!isLimitLiftedEarly(
+					{
+						name: stringField(slot, "name") ?? "",
+						blockReason,
+						blockedAt: numberField(slot, "blockedAt"),
+						blockedUntil,
+					},
+					now,
+				)
 			: isSlotBlocked({ blockReason, blockedUntil }, now);
 	if (!skipped) return UNBLOCKED;
 	return {
@@ -422,7 +454,12 @@ export async function renameCredentialAccount(
 		) {
 			throw new Error(`Stored provider account not found: ${name}`);
 		}
-		return renameSlotDisplayName(current, name, displayName);
+		const renamed = renameSlotDisplayName(current, name, displayName);
+		await renameAccountLink(
+			claudeCliAgentDir(storage),
+			(renamed.accounts as AccountSlot[] | undefined)?.find((slot) => slot.name === name),
+		);
+		return renamed;
 	});
 	emitProviderAccountsChanged(provider);
 }
@@ -483,9 +520,9 @@ export async function removeCredentialAccount(
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
-	if (!account) throw new Error(`Provider account not found: ${name}`);
+	if (!account) throw new CredentialAccountRemoveError("account_not_found", `Provider account not found: ${name}`);
 	if (account.source === "env") {
-		throw new Error(`Environment provider account cannot be removed: ${name}`);
+		throw new CredentialAccountRemoveError("env_account", `Environment provider account cannot be removed: ${name}`);
 	}
 	const notice = await signOutAndDropSlot(storage, provider, name, env, repo);
 	emitProviderAccountsChanged(provider);

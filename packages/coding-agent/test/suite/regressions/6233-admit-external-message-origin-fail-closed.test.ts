@@ -39,7 +39,7 @@ describe("admit_external_message origin and provenance", () => {
 	it("refuses a delegated connection that names no remote device instead of admitting it as local", async () => {
 		const { session } = await setup();
 
-		const answer = admitExternalMessage(session, record({ sender: { kind: "command_line" } }), {
+		const answer = await admitExternalMessage(session, record({ sender: { kind: "command_line" } }), {
 			origin: undefined,
 			connectionOrigin: "delegated",
 		});
@@ -62,7 +62,7 @@ describe("admit_external_message origin and provenance", () => {
 		const sender = "sender" in row ? row.sender : undefined;
 		const origin = "origin" in row ? row.origin : DEVICE;
 
-		const answer = admitExternalMessage(session, record({ sender }), { ...REMOTE, origin });
+		const answer = await admitExternalMessage(session, record({ sender }), { ...REMOTE, origin });
 
 		expect(answer).toMatchObject({ ok: true, data: { kind: "queued" } });
 		const [queued] = session.agent.peekQueuedMessages({ all: true });
@@ -75,8 +75,8 @@ describe("admit_external_message origin and provenance", () => {
 		const remote = await setup();
 		const sender = { kind: "agent", session_id: "peer-session", name: "Boss" } as const;
 
-		admitExternalMessage(local.session, record({ sender }), { origin: undefined, connectionOrigin: "local" });
-		admitExternalMessage(remote.session, record({ sender }), REMOTE);
+		await admitExternalMessage(local.session, record({ sender }), { origin: undefined, connectionOrigin: "local" });
+		await admitExternalMessage(remote.session, record({ sender }), REMOTE);
 
 		const content = (session: typeof local.session) => {
 			const [queued] = session.agent.peekQueuedMessages({ all: true });
@@ -112,7 +112,7 @@ describe("admit_external_message origin and provenance", () => {
 			await runGate.promise;
 			return stream(model, context, options);
 		};
-		const answer = admitExternalMessage(session, record({ whenIdle: "start" }), REMOTE);
+		const answer = await admitExternalMessage(session, record({ whenIdle: "start" }), REMOTE);
 		expect(answer).toMatchObject({ ok: true, data: { kind: "started" } });
 		await headerReached.promise;
 

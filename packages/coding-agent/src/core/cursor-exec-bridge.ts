@@ -16,6 +16,7 @@
  */
 
 import {
+	type AfterToolCallResult,
 	type AgentEvent,
 	type AgentTool,
 	type AgentToolCall,
@@ -53,14 +54,19 @@ export interface CursorExecBridgeOptions {
 	 * tool card for a synthesized call never resolves.
 	 */
 	emitEvent: (event: AgentEvent, runSignal: AbortSignal) => Promise<void>;
-	/** Same tool_result hook the local tool loop emits; plan-touch trackers listen here. */
+	/**
+	 * The session's tool_result chain, as the local tool loop runs it. Its answer replaces fields of the result exactly
+	 * as for a model-issued call (the prepared host's after-hook merge), so the frame carries what the chain decided.
+	 */
 	emitToolResult?: (event: {
 		toolName: string;
 		toolCallId: string;
 		args: unknown;
 		result: AgentToolResult<unknown>;
 		isError: boolean;
-	}) => Promise<void>;
+	}) => Promise<AfterToolCallResult | undefined>;
+	/** Called once a call that reached the prepared pipeline ended, on every path: run, blocked, aborted or thrown. */
+	settleToolCall?: (toolCallId: string) => void;
 	/** Run the session's vetoable extension preflight before tool execution. */
 	preflightToolCall?: (event: ToolCallEvent) => Promise<ToolCallEventResult | undefined>;
 	/** Abort signal for in-flight bridge executions (the active run's signal). */
@@ -196,29 +202,34 @@ async function executeTool(
 					? { block: true, reason: preflight.reason || "Tool execution was blocked" }
 					: undefined;
 			},
-			afterToolCall: async ({ args: input, result, isError }) => {
-				await options.emitToolResult?.({ toolName, toolCallId, args: input, result, isError });
-				return undefined;
-			},
+			// An extension may replace the result (omo#12466: a memory guard denying what a walk found); the frame must
+			// answer with the replacement, never with the result it replaced.
+			afterToolCall: async ({ args: input, result, isError }) =>
+				options.emitToolResult?.({ toolName, toolCallId, args: input, result, isError }),
 			removedToolHints: {},
 		},
 		options.openBatchStore,
 	);
-	const { messages } = await host.execute(
-		{ scope: options.getExecutionScope(), calls: [toolCall], mode: "sequential" },
-		{
-			signal: runSignal,
-			emit: async (event) => {
-				if (!isToolResultMessageEvent(event)) await options.emitEvent(event, runSignal);
+	try {
+		const { messages } = await host.execute(
+			{ scope: options.getExecutionScope(), calls: [toolCall], mode: "sequential" },
+			{
+				signal: runSignal,
+				emit: async (event) => {
+					if (!isToolResultMessageEvent(event)) await options.emitEvent(event, runSignal);
+				},
+				...(options.recordWitness === undefined ? {} : { recordWitness: options.recordWitness }),
+				local: {
+					context: { systemPrompt: "", messages: [], tools: [ownedTool] },
+					assistantMessage: issuingMessage(toolCall),
+				},
 			},
-			...(options.recordWitness === undefined ? {} : { recordWitness: options.recordWitness }),
-			local: {
-				context: { systemPrompt: "", messages: [], tools: [ownedTool] },
-				assistantMessage: issuingMessage(toolCall),
-			},
-		},
-	);
-	return messages[0] ?? errorResult(toolCallId, toolName, NO_ACTIVE_RUN);
+		);
+		return messages[0] ?? errorResult(toolCallId, toolName, NO_ACTIVE_RUN);
+	} finally {
+		// A block after a passing preflight (the run ended) or an abort skips afterToolCall, so the end is reported here.
+		options.settleToolCall?.(toolCallId);
+	}
 }
 
 /**
