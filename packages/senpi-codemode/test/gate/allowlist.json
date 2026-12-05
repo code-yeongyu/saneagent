@@ -8252,6 +8252,23 @@
 			],
 			"reason": "senpi#8106 (refs #8072 K2): adds src/kernels/js/js-globals-lifecycle.ts (wired into JavaScriptKernel; imports only existing kernel-globals-ledger.ts and kernel-death.ts, no external dependencies and no extension/session-manager.ts edits), raises NAMED_LOST_GLOBALS to 50 with total count, populates EvalToolDetails.kernel, and adds 8 regression contracts in test/js-kernel-globals-ledger.test.ts. No prompt or input-schema changes.",
 			"changes": []
+		},
+		"senpi#8110": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/extension/lazy-bridge.ts",
+				"imports/extension/packages/senpi-codemode/src/interpreters/probe-cache.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/extension/lazy-bridge.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/interpreters/probe-cache.ts",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) does not cache transient probe failures or rejections and isolates detect() from detectExplicit()",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) probes at most once per (path, mtime) across sessions and child sessions, and re-probes on mtime change",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) refreshes runtime.runtimes.py and resolves PythonEnvironments lazily past failing stubs",
+				"legacyContracts/test/interpreter-lazy-probe.test.ts/L10 lazy and (path, mtime)-cached interpreter detection (senpi#8072) spawns zero interpreter probe processes during createRuntime / session_start",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) opens zero listening bridge sockets during a JS-only session",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) propagates handle.close() rejection when close() races an in-flight ensure()",
+				"legacyContracts/test/session-manager-lazy-bridge.test.ts/L11 lazy bridge HTTP server (senpi#8072) starts the bridge HTTP server lazily once when ensureBridgeEndpoint is requested"
+			],
+			"reason": "senpi#8110 (refs #8072 Wave 2D L10/L11/L12): adds interpreters/probe-cache.ts (host-process (path, mtime) probe cache, per-copy-safe in realm-census.json) and extension/lazy-bridge.ts (deferred bridge HTTP server) plus 7 unit contracts. Only Node builtins and existing bridge/http-server.ts enter either import scope; no prompt cell or schema changes.",
+			"changes": []
 		}
 	}
 }
