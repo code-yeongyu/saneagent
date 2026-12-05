@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { getModel } from "@earendil-works/pi-ai/compat";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { catalogModel } from "../../../../ai/test/catalog-model.ts";
 import { emitSessionShutdownEvent } from "../../../src/core/extensions/runner.ts";
 import { DefaultResourceLoader } from "../../../src/core/resource-loader.ts";
 import { createAgentSession } from "../../../src/core/sdk.ts";
@@ -141,7 +141,7 @@ describe("cache keep-alive ping matches the turn's tools (#2389)", () => {
 			cwd,
 			agentDir,
 			resourceLoader,
-			model: getModel("anthropic", "claude-sonnet-4-5"),
+			model: catalogModel("anthropic", "anthropic-messages"),
 			thinkingLevel: "off",
 		});
 		try {
