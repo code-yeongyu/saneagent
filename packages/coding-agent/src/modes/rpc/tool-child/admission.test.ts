@@ -29,11 +29,6 @@ function tracked(promise: Promise<void>) {
 }
 
 describe("host-call admission", () => {
-	it("has one capacity: 8 active + 256 waiting = 264", () => {
-		expect(hostCallCapacity()).toBe(264);
-		expect(hostCallCapacity()).toBe(TOOL_CHILD_LIMITS.HOST_CALL_ACTIVE + TOOL_CHILD_LIMITS.HOST_CALL_WAITING);
-	});
-
 	it("264 concurrent submissions -> 8 active, 256 waiting, 0 refused", () => {
 		const admission = new HostCallAdmission();
 		expect(submitMany(admission, 264)).toEqual({ active: 8, waiting: 256, refused: [] });

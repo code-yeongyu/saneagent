@@ -181,7 +181,7 @@ export async function metadataFromLegacyV3Header(
 	return metadata;
 }
 
-export async function normalizeLegacyV3Header(
+async function normalizeLegacyV3Header(
 	fileSystem: FileSystem,
 	header: LegacyV3SessionHeader,
 	context: Context,
