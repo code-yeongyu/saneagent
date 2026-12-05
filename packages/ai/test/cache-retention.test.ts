@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
 import { stream as streamOpenAICompletions } from "../src/api/openai-completions.ts";
 import { stream as streamOpenAIResponses } from "../src/api/openai-responses.ts";
-import { getModel, normalizeContext, stream } from "../src/compat.ts";
-import { MODELS } from "../src/models.generated.ts";
-import type { Model } from "../src/types.ts";
+import { normalizeContext, stream } from "../src/compat.ts";
+import { getBuiltinModels } from "../src/providers/all.ts";
+import type { Api, Model } from "../src/types.ts";
+import { catalogModel } from "./catalog-models.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
@@ -36,6 +37,36 @@ interface AnthropicCachePayload {
 	system?: Array<{ cache_control?: { type: string; ttl?: string } }>;
 }
 
+const isExplicitPromptCacheMode = (model: Model<"openai-responses">) =>
+	model.compat?.supportsExplicitPromptCacheMode === true && model.compat.siwc !== true;
+
+/** An OpenAI Responses model on the implicit prompt cache (`prompt_cache_retention`, no `prompt_cache_options`). */
+const implicitCacheModel = () =>
+	catalogModel(
+		"openai",
+		"openai-responses",
+		(model) => !isExplicitPromptCacheMode(model) && model.compat?.supportsLongCacheRetention !== false,
+		"implicit prompt cache mode with long retention",
+	);
+
+/** An OpenAI Responses model on the explicit prompt cache mode (`prompt_cache_options`). */
+const explicitCacheModel = () =>
+	catalogModel(
+		"openai",
+		"openai-responses",
+		(model) => isExplicitPromptCacheMode(model) && model.compat?.supportsLongCacheRetention !== false,
+		"explicit prompt cache mode with long retention",
+	);
+
+function builtinModelsOn<TApi extends Api>(provider: "openai" | "opencode" | "cerebras", api: TApi): Model<TApi>[] {
+	return (getBuiltinModels(provider) as Model<Api>[]).filter((model): model is Model<TApi> => model.api === api);
+}
+
+const explicitCacheModels = builtinModelsOn("openai", "openai-responses").filter(isExplicitPromptCacheMode);
+const opencodeShortCacheModels = builtinModelsOn("opencode", "openai-completions").filter(
+	(model) => model.compat?.supportsLongCacheRetention === false,
+);
+
 describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 	const originalEnv = process.env.PI_CACHE_RETENTION;
 
@@ -60,7 +91,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		it.skipIf(!process.env.ANTHROPIC_API_KEY)(
 			"should use default 5m cache TTL when PI_CACHE_RETENTION is not set",
 			async () => {
-				const model = getModel("anthropic", "claude-haiku-4-5");
+				const model = catalogModel("anthropic", "anthropic-messages");
 				let capturedPayload: any = null;
 
 				const s = stream(model, context, {
@@ -82,7 +113,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 
 		it.skipIf(!process.env.ANTHROPIC_API_KEY)("should use 1h cache TTL when PI_CACHE_RETENTION=long", async () => {
 			process.env.PI_CACHE_RETENTION = "long";
-			const model = getModel("anthropic", "claude-haiku-4-5");
+			const model = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: any = null;
 
 			const s = stream(model, context, {
@@ -103,7 +134,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("defaults to 5m cache TTL on the canonical Anthropic API when cacheRetention is omitted", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: AnthropicCachePayload | undefined;
 
 			try {
@@ -127,7 +158,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 
 		it("uses short cache retention when PI_CACHE_RETENTION explicitly opts out", async () => {
 			process.env.PI_CACHE_RETENTION = "short";
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: AnthropicCachePayload | undefined;
 
 			try {
@@ -153,7 +184,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 			process.env.PI_CACHE_RETENTION = "long";
 
 			// Create a model with a different baseUrl (simulating a proxy)
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			const proxyModel = {
 				...baseModel,
 				baseUrl: "https://my-proxy.example.com/v1",
@@ -190,7 +221,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should send the one-hour ttl for a proxy that opts into long cache retention", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			const proxyModel = {
 				...baseModel,
 				baseUrl: "https://my-proxy.example.com/v1",
@@ -222,7 +253,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should omit ttl when supportsLongCacheRetention is false", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			const proxyModel = {
 				...baseModel,
 				baseUrl: "https://my-proxy.example.com/v1",
@@ -253,7 +284,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should omit cache_control when cacheRetention is none", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: any = null;
 
 			const { streamAnthropic } = await import("../src/providers/anthropic.ts");
@@ -279,7 +310,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should add cache_control to string user messages", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: any = null;
 
 			const { streamAnthropic } = await import("../src/providers/anthropic.ts");
@@ -307,7 +338,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should set 1h cache TTL when cacheRetention is long", async () => {
-			const baseModel = getModel("anthropic", "claude-haiku-4-5");
+			const baseModel = catalogModel("anthropic", "anthropic-messages");
 			let capturedPayload: any = null;
 
 			const { streamAnthropic } = await import("../src/providers/anthropic.ts");
@@ -334,7 +365,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 
 		it("uses model cacheRetention when request options omit cacheRetention", async () => {
 			const model = {
-				...getModel("anthropic", "claude-haiku-4-5"),
+				...catalogModel("anthropic", "anthropic-messages"),
 				cacheRetention: "long",
 			} satisfies Model<"anthropic-messages">;
 			let capturedPayload: Record<string, unknown> | undefined;
@@ -360,17 +391,18 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 	});
 
 	describe("OpenAI Responses Provider", () => {
-		it.each(["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol"] as const)(
-			"does not enable cache warming from the documented TTL alone for %s",
-			(modelId) => {
-				expect(getModel("openai", modelId).promptCache).toBeUndefined();
-			},
-		);
+		it("lists explicit prompt cache mode models", () => {
+			expect(explicitCacheModels.length).toBeGreaterThan(0);
+		});
+
+		it.each(explicitCacheModels)("does not enable cache warming from the documented TTL alone for $id", (model) => {
+			expect(model.promptCache).toBeUndefined();
+		});
 
 		it.skipIf(!process.env.OPENAI_API_KEY)(
 			"should not set prompt_cache_retention when PI_CACHE_RETENTION is not set",
 			async () => {
-				const model = getModel("openai", "gpt-4o-mini");
+				const model = implicitCacheModel();
 				let capturedPayload: any = null;
 
 				const s = stream(model, context, {
@@ -393,7 +425,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 			"should set prompt_cache_retention to 24h when PI_CACHE_RETENTION=long",
 			async () => {
 				process.env.PI_CACHE_RETENTION = "long";
-				const model = getModel("openai", "gpt-4o-mini");
+				const model = implicitCacheModel();
 				let capturedPayload: any = null;
 
 				const s = stream(model, context, {
@@ -416,7 +448,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 			process.env.PI_CACHE_RETENTION = "long";
 
 			// Create a model with a different baseUrl (simulating a proxy)
-			const baseModel = getModel("openai", "gpt-4o-mini");
+			const baseModel = implicitCacheModel();
 			const proxyModel = {
 				...baseModel,
 				baseUrl: "https://my-proxy.example.com/v1",
@@ -448,7 +480,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 
 		it("should omit prompt_cache_retention when supportsLongCacheRetention is false", async () => {
 			const model = {
-				...getModel("openai", "gpt-4o-mini"),
+				...implicitCacheModel(),
 				compat: { supportsLongCacheRetention: false },
 			};
 			let capturedPayload: any = null;
@@ -477,7 +509,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should omit prompt_cache_key and disable implicit writes when cacheRetention is none", async () => {
-			const model = getModel("openai", "gpt-5.6-sol");
+			const model = explicitCacheModel();
 			let capturedPayload: OpenAIResponsesCachePayload | undefined;
 
 			const { streamOpenAIResponses } = await import("../src/providers/openai-responses.ts");
@@ -506,7 +538,7 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it("should omit prompt_cache_options for models that reject it", async () => {
-			const model = getModel("openai", "gpt-4o-mini");
+			const model = implicitCacheModel();
 			let capturedPayload: OpenAIResponsesCachePayload | undefined;
 
 			try {
@@ -532,43 +564,44 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 		});
 
 		it.each([
-			["gpt-4o-mini", "24h", undefined],
+			["implicit prompt cache mode", implicitCacheModel, "24h", undefined],
 			// senpi#6290: "long" buys the longest documented lifetime; "30m" is the default and bought nothing.
-			["gpt-6-astra", undefined, { ttl: "12h" }],
-			["gpt-6-sol", undefined, { ttl: "12h" }],
-			["gpt-6-luna", undefined, { ttl: "12h" }],
-		] as const)("should use the supported long cache field for %s", async (modelId, retention, cacheOptions) => {
-			const model = getModel("openai", modelId);
-			let capturedPayload: OpenAIResponsesCachePayload | undefined;
+			["explicit prompt cache mode", explicitCacheModel, undefined, { ttl: "12h" }],
+		] as const)(
+			"should use the supported long cache field for %s",
+			async (_mode, pickModel, retention, cacheOptions) => {
+				const model = pickModel();
+				let capturedPayload: OpenAIResponsesCachePayload | undefined;
 
-			const { streamOpenAIResponses } = await import("../src/providers/openai-responses.ts");
+				const { streamOpenAIResponses } = await import("../src/providers/openai-responses.ts");
 
-			try {
-				const s = streamOpenAIResponses(model, context, {
-					apiKey: "fake-key",
-					cacheRetention: "long",
-					sessionId: "session-2",
-					onPayload: stopAfterPayload<OpenAIResponsesCachePayload>((payload) => {
-						capturedPayload = payload;
-					}),
-				});
+				try {
+					const s = streamOpenAIResponses(model, context, {
+						apiKey: "fake-key",
+						cacheRetention: "long",
+						sessionId: "session-2",
+						onPayload: stopAfterPayload<OpenAIResponsesCachePayload>((payload) => {
+							capturedPayload = payload;
+						}),
+					});
 
-				for await (const event of s) {
-					if (event.type === "error") break;
+					for await (const event of s) {
+						if (event.type === "error") break;
+					}
+				} catch {
+					// Expected to fail
 				}
-			} catch {
-				// Expected to fail
-			}
 
-			expect(capturedPayload?.prompt_cache_key).toEqual(expect.stringMatching(/^.{1,64}$/));
-			expect(capturedPayload?.prompt_cache_key).not.toBe("session-2");
-			expect(capturedPayload?.prompt_cache_retention).toBe(retention);
-			expect(capturedPayload?.prompt_cache_options).toEqual(cacheOptions);
-		});
+				expect(capturedPayload?.prompt_cache_key).toEqual(expect.stringMatching(/^.{1,64}$/));
+				expect(capturedPayload?.prompt_cache_key).not.toBe("session-2");
+				expect(capturedPayload?.prompt_cache_retention).toBe(retention);
+				expect(capturedPayload?.prompt_cache_options).toEqual(cacheOptions);
+			},
+		);
 
 		it("uses model cacheRetention when request options omit cacheRetention", async () => {
 			const model = {
-				...getModel("openai", "gpt-4o-mini"),
+				...implicitCacheModel(),
 				cacheRetention: "long",
 			} satisfies Model<"openai-responses">;
 			let capturedPayload: Record<string, unknown> | undefined;
@@ -692,15 +725,11 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 			});
 		});
 
-		it.each([
-			MODELS.opencode["deepseek-v4-flash"],
-			MODELS.opencode["deepseek-v4-pro"],
-			MODELS.opencode["kimi-k2.5"],
-			MODELS.opencode["kimi-k2.6"],
-			MODELS.opencode["kimi-k2.7-code"],
-			MODELS.opencode["minimax-m2.7"],
-		] as const)("should omit long cache retention for $provider/$id", async (metadata) => {
-			const model = metadata as Model<"openai-completions">;
+		it("lists opencode completions models that opt out of long cache retention", () => {
+			expect(opencodeShortCacheModels.length).toBeGreaterThan(0);
+		});
+
+		it.each(opencodeShortCacheModels)("should omit long cache retention for $provider/$id", async (model) => {
 			let capturedPayload: OpenAICompletionsCachePayload | undefined;
 
 			try {
@@ -720,17 +749,14 @@ describe("Cache Retention (PI_CACHE_RETENTION)", () => {
 				// Expected to fail
 			}
 
-			expect(model.compat?.supportsLongCacheRetention).toBe(false);
 			expect(capturedPayload).toBeDefined();
 			expect(capturedPayload?.prompt_cache_key).toBeUndefined();
 			expect(capturedPayload?.prompt_cache_retention).toBeUndefined();
 		});
 
-		it.each([MODELS.cerebras["gpt-oss-120b"], MODELS.cerebras["qwen-3.8-27b"]] as const)(
+		it.each(builtinModelsOn("cerebras", "openai-completions"))(
 			"should omit strict field on tools for cerebras/$id",
-			async (metadata) => {
-				const model = metadata as Model<"openai-completions">;
-
+			async (model) => {
 				const contextWithTools = {
 					messages: [
 						{

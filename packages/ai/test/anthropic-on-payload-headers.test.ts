@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getBuiltinModel as getModel } from "../src/providers/all.ts";
 import { streamAnthropic } from "../src/providers/anthropic.ts";
 import type { Context } from "../src/types.ts";
 
 import { normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-models.ts";
 
 const mockState = vi.hoisted(() => ({
 	createParams: undefined as Record<string, unknown> | undefined,
@@ -12,7 +12,7 @@ const mockState = vi.hoisted(() => ({
 }));
 const unsupportedNativeComputerToolModels = [["claude-opus-4-6"], ["claude-opus-4-7"], ["claude-opus-4-8"]] as const;
 const cloudflareAnthropicModel = {
-	...getModel("anthropic", "claude-sonnet-4-5"),
+	...catalogModel("anthropic", "anthropic-messages"),
 	provider: "cloudflare-ai-gateway",
 	baseUrl: "https://gateway.ai.cloudflare.com/v1/account/gateway/anthropic",
 } as const;
@@ -70,7 +70,7 @@ describe("Anthropic onPayload request metadata", () => {
 	});
 
 	it("forwards hook-added headers to SDK request options without leaking metadata into the body", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages");
 
 		const stream = streamAnthropic(model, normalizeContext(context), {
 			apiKey: "fake-key",
@@ -91,7 +91,8 @@ describe("Anthropic onPayload request metadata", () => {
 	it.each(unsupportedNativeComputerToolModels)(
 		"strips native computer-use tools that %s rejects after payload hooks run",
 		async (modelId) => {
-			const model = getModel("anthropic", modelId);
+			// The rejection is keyed on the model family in the id, so a catalog row renamed to that family stands in.
+			const model = { ...catalogModel("anthropic", "anthropic-messages"), id: modelId, name: modelId };
 
 			const stream = streamAnthropic(model, normalizeContext(context), {
 				apiKey: "fake-key",
@@ -124,8 +125,14 @@ describe("Anthropic onPayload request metadata", () => {
 		},
 	);
 
-	it("normalizes hook-returned legacy thinking for Claude Opus 4.6 before SDK request", async () => {
-		const model = getModel("anthropic", "claude-opus-4-6");
+	it("normalizes hook-returned legacy thinking for adaptive models before SDK request", async () => {
+		const model = catalogModel(
+			"anthropic",
+			"anthropic-messages",
+			(candidate) =>
+				candidate.compat?.forceAdaptiveThinking === true && candidate.compat.supportsMidConvoEffort !== true,
+			"adaptive thinking with request-level effort",
+		);
 
 		const stream = streamAnthropic(model, normalizeContext(context), {
 			apiKey: "fake-key",
@@ -145,7 +152,12 @@ describe("Anthropic onPayload request metadata", () => {
 	});
 
 	it("preserves hook-returned legacy thinking for non-adaptive models", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel(
+			"anthropic",
+			"anthropic-messages",
+			(candidate) => candidate.reasoning && candidate.compat?.forceAdaptiveThinking !== true,
+			"budget (non-adaptive) thinking",
+		);
 
 		const stream = streamAnthropic(model, normalizeContext(context), {
 			apiKey: "fake-key",
@@ -169,7 +181,12 @@ describe("Anthropic onPayload request metadata", () => {
 
 	it("strips caller-supplied interleaved thinking beta for adaptive models", async () => {
 		const model = {
-			...getModel("anthropic", "claude-opus-4-6"),
+			...catalogModel(
+				"anthropic",
+				"anthropic-messages",
+				(candidate) => candidate.compat?.forceAdaptiveThinking === true,
+				"adaptive thinking",
+			),
 			headers: {
 				"anthropic-beta": "interleaved-thinking-2025-05-14, fine-grained-tool-streaming-2025-05-14",
 			},

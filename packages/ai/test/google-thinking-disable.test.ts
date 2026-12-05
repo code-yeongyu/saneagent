@@ -1,10 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { getModel, streamSimple } from "../src/compat.ts";
+import { usesGoogleThinkingLevel } from "../src/api/google-shared.ts";
+import { streamSimple } from "../src/compat.ts";
 import type { Api, Context, Model, SimpleStreamOptions } from "../src/types.ts";
+import { catalogModel } from "./catalog-models.ts";
 import { getLiveEnvApiKey, OPENROUTER_LIVE_TEST_FLAG } from "./live-api-gates.ts";
 
 type SimpleOptionsWithExtras = SimpleStreamOptions & Record<string, unknown>;
 const openRouterApiKey = getLiveEnvApiKey("OPENROUTER_API_KEY", OPENROUTER_LIVE_TEST_FLAG);
+
+type GoogleApi = "google-generative-ai" | "google-vertex";
+
+const budgetGemini = () =>
+	catalogModel(
+		"google",
+		"google-generative-ai",
+		(model) => model.reasoning && model.id.startsWith("gemini-") && !usesGoogleThinkingLevel(model),
+		"budget-controlled Gemini",
+	);
+
+/**
+ * Vertex no longer lists a budget-controlled Gemini; a models.json row of that family still takes the budget
+ * path, and the control is chosen from the id, so a Vertex row renamed to that family stands in.
+ */
+function vertexBudgetGemini(): Model<"google-vertex"> {
+	const { thinkingLevelMap: _levelMap, ...vertexRow } = minimalLevelGemini("google-vertex", "google-vertex");
+	return { ...vertexRow, id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" };
+}
+
+function minimalLevelGemini<TApi extends GoogleApi>(provider: "google" | "google-vertex", api: TApi): Model<TApi> {
+	return catalogModel(
+		provider,
+		api,
+		(model) => usesGoogleThinkingLevel(model) && model.thinkingLevelMap?.minimal === "minimal",
+		"thinkingLevel control with a minimal tier",
+	);
+}
 
 interface RunResult {
 	thinkingEventCount: number;
@@ -93,33 +123,62 @@ async function expectThinkingDisabledE2E<TApi extends Api>(model: Model<TApi>, e
 
 describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic thinking disable E2E", () => {
 	it("disables thinking for budget-based reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("anthropic", "claude-sonnet-4-5"), {
-			requestOptions: { maxTokens: 320, temperature: 0 },
-		});
+		await expectThinkingDisabledE2E(
+			catalogModel(
+				"anthropic",
+				"anthropic-messages",
+				(model) => model.reasoning && model.compat?.forceAdaptiveThinking !== true,
+				"budget (non-adaptive) thinking",
+			),
+			{
+				requestOptions: { maxTokens: 320, temperature: 0 },
+			},
+		);
 	});
 
 	it("disables thinking for adaptive reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("anthropic", "claude-sonnet-4-6"), {
-			requestOptions: { maxTokens: 320, temperature: 0 },
-		});
+		await expectThinkingDisabledE2E(
+			catalogModel(
+				"anthropic",
+				"anthropic-messages",
+				(model) =>
+					model.compat?.forceAdaptiveThinking === true &&
+					model.compat.supportsDisabledThinking !== false &&
+					model.compat.supportsMidConvoEffort !== true,
+				"adaptive thinking that can be disabled",
+			),
+			{
+				requestOptions: { maxTokens: 320, temperature: 0 },
+			},
+		);
 	});
 });
 
 describe.skipIf(!process.env.GEMINI_API_KEY)("Google thinking disable E2E", () => {
-	it("disables thinking for Gemini 2.5", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google", "gemini-2.5-flash"));
+	it("disables thinking for budget-controlled Gemini", { retry: 2, timeout: 30000 }, async () => {
+		await expectThinkingDisabledE2E(budgetGemini());
 	});
 
-	it("disables thinking for Gemini 3.x", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google", "gemini-3-flash-preview"));
+	it("disables thinking for level-controlled Gemini", { retry: 2, timeout: 30000 }, async () => {
+		await expectThinkingDisabledE2E(minimalLevelGemini("google", "google-generative-ai"));
 	});
 
-	it("does not error when thinking is off for Gemini 3.1 Pro", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google", "gemini-3.1-pro-preview"), {
-			requestOptions: { maxTokens: 512 },
-			minPongs: 20,
-		});
-	});
+	it(
+		"does not error when thinking is off for Gemini without a minimal tier",
+		{ retry: 2, timeout: 30000 },
+		async () => {
+			const lowFloorModel = catalogModel(
+				"google",
+				"google-generative-ai",
+				(model) => usesGoogleThinkingLevel(model) && model.thinkingLevelMap?.minimal === null,
+				"thinkingLevel control without a minimal tier",
+			);
+			await expectThinkingDisabledE2E(lowFloorModel, {
+				requestOptions: { maxTokens: 512 },
+				minPongs: 20,
+			});
+		},
+	);
 });
 
 describe("Google Vertex thinking disable E2E", () => {
@@ -132,30 +191,47 @@ describe("Google Vertex thinking disable E2E", () => {
 			? ({ project: vertexProject, location: vertexLocation } satisfies SimpleOptionsWithExtras)
 			: undefined;
 
-	it.skipIf(!vertexOptions)("disables thinking for Gemini 2.5", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google-vertex", "gemini-2.5-flash"), {
-			requestOptions: vertexOptions,
-		});
-	});
+	it.skipIf(!vertexOptions)(
+		"disables thinking for budget-controlled Gemini",
+		{ retry: 2, timeout: 30000 },
+		async () => {
+			await expectThinkingDisabledE2E(vertexBudgetGemini(), {
+				requestOptions: vertexOptions,
+			});
+		},
+	);
 
-	it.skipIf(!vertexOptions)("disables thinking for Gemini 3.x", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("google-vertex", "gemini-3-flash-preview"), {
-			requestOptions: vertexOptions,
-		});
-	});
+	it.skipIf(!vertexOptions)(
+		"disables thinking for level-controlled Gemini",
+		{ retry: 2, timeout: 30000 },
+		async () => {
+			await expectThinkingDisabledE2E(minimalLevelGemini("google-vertex", "google-vertex"), {
+				requestOptions: vertexOptions,
+			});
+		},
+	);
 });
 
 describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI thinking disable E2E", () => {
 	it("disables thinking for Responses reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("openai", "gpt-5.4-mini"), {
-			requestOptions: { temperature: undefined },
-		});
+		await expectThinkingDisabledE2E(
+			catalogModel("openai", "openai-responses", (model) => model.reasoning, "reasoning"),
+			{
+				requestOptions: { temperature: undefined },
+			},
+		);
 	});
 });
 
 describe.skipIf(!openRouterApiKey)("OpenRouter thinking disable E2E", () => {
-	it("disables thinking for Qwen 3.5 reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(getModel("openrouter", "qwen/qwen3.5-plus-02-15"), {
+	it("disables thinking for Qwen reasoning models", { retry: 2, timeout: 30000 }, async () => {
+		const qwenModel = catalogModel(
+			"openrouter",
+			"openai-completions",
+			(model) => model.reasoning && model.id.startsWith("qwen/"),
+			"a reasoning Qwen model",
+		);
+		await expectThinkingDisabledE2E(qwenModel, {
 			maxOutputTokens: 100,
 		});
 	});

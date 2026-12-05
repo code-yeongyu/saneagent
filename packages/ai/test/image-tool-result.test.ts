@@ -219,7 +219,7 @@ async function handleToolWithTextAndImageResult<TApi extends Api>(
 
 describe("Tool Results with Images", () => {
 	describe.skipIf(!process.env.GEMINI_API_KEY)("Google Provider (gemini-2.5-flash)", () => {
-		const llm = getModel("google", "gemini-2.5-flash");
+		const llm = catalogModel("google", "google-generative-ai", (candidate) => candidate.id.startsWith("gemini-") && candidate.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -231,7 +231,9 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Completions Provider (gpt-4o-mini)", () => {
-		const { compat: _compat, ...baseModel } = getModel("openai", "gpt-4o-mini");
+		const { compat: _compat, ...baseModel } = catalogModel("openai", "openai-responses", (candidate) =>
+			candidate.input.includes("image"),
+		);
 		void _compat;
 		const llm: Model<"openai-completions"> = {
 			...baseModel,
@@ -248,7 +250,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI Responses Provider (gpt-5-mini)", () => {
-		const llm = getModel("openai", "gpt-5-mini");
+		const llm = catalogModel("openai", "openai-responses", (candidate) => candidate.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -260,7 +262,9 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!hasAzureOpenAICredentials())("Azure OpenAI Responses Provider (gpt-4o-mini)", () => {
-		const llm = getModel("azure-openai-responses", "gpt-4o-mini");
+		const llm = catalogModel("azure-openai-responses", "azure-openai-responses", (candidate) =>
+			candidate.input.includes("image"),
+		);
 		const azureDeploymentName = resolveAzureDeploymentName(llm.id);
 		const azureOptions = azureDeploymentName ? { azureDeploymentName } : {};
 
@@ -274,7 +278,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.ANTHROPIC_API_KEY)("Anthropic Provider (claude-haiku-4-5)", () => {
-		const model = getModel("anthropic", "claude-haiku-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages", (candidate) => candidate.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(model);
@@ -286,7 +290,11 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!openRouterApiKey)("OpenRouter Provider (glm-4.5v)", () => {
-		const llm = getModel("openrouter", "z-ai/glm-4.5v");
+		const llm = catalogModel(
+			"openrouter",
+			"openai-completions",
+			(candidate) => candidate.id.startsWith("z-ai/") && candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -310,7 +318,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.TOGETHER_API_KEY)("Together AI Provider (Kimi-K3)", () => {
-		const llm = getModel("together", "moonshotai/Kimi-K3");
+		const llm = catalogModel("together", "openai-completions", (candidate) => candidate.input.includes("image"));
 		const options = { reasoningEffort: "high" } satisfies StreamOptionsWithExtras;
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
@@ -323,7 +331,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!basetenApiKey)("Baseten Provider (Kimi-K2.6)", () => {
-		const llm = getModel("baseten", "moonshotai/Kimi-K3");
+		const llm = catalogModel("baseten", "openai-completions", (candidate) => candidate.input.includes("image"));
 		const options = { reasoningEffort: "high" } satisfies StreamOptionsWithExtras;
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
@@ -336,7 +344,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.XIAOMI_API_KEY)("Xiaomi MiMo (API billing) Provider (mimo-v2.6-pro)", () => {
-		const llm = getModel("xiaomi", "mimo-v2.6-pro");
+		const llm = catalogModel("xiaomi", "openai-completions", (candidate) => candidate.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -357,7 +365,9 @@ describe("Tool Results with Images", () => {
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_CN_API_KEY)(
 		"Xiaomi MiMo Token Plan (CN) Provider (mimo-v2.6-pro)",
 		() => {
-			const llm = getModel("xiaomi-token-plan-cn", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-cn", "openai-completions", (candidate) =>
+				candidate.input.includes("image"),
+			);
 
 			it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 				await handleToolWithImageResult(llm);
@@ -374,7 +384,9 @@ describe("Tool Results with Images", () => {
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_AMS_API_KEY)(
 		"Xiaomi MiMo Token Plan (AMS) Provider (mimo-v2.6-pro)",
 		() => {
-			const llm = getModel("xiaomi-token-plan-ams", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-ams", "openai-completions", (candidate) =>
+				candidate.input.includes("image"),
+			);
 
 			it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 				await handleToolWithImageResult(llm);
@@ -391,7 +403,9 @@ describe("Tool Results with Images", () => {
 	describe.skipIf(!process.env.XIAOMI_TOKEN_PLAN_SGP_API_KEY)(
 		"Xiaomi MiMo Token Plan (SGP) Provider (mimo-v2.6-pro)",
 		() => {
-			const llm = getModel("xiaomi-token-plan-sgp", "mimo-v2.6-pro");
+			const llm = catalogModel("xiaomi-token-plan-sgp", "openai-completions", (candidate) =>
+				candidate.input.includes("image"),
+			);
 
 			it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 				await handleToolWithImageResult(llm);
@@ -406,7 +420,9 @@ describe("Tool Results with Images", () => {
 	);
 
 	describe.skipIf(!process.env.ALIBABA_TOKEN_PLAN_API_KEY)("Alibaba Token Plan Provider (qwen3.7-plus)", () => {
-		const llm = getModel("alibaba-token-plan", "qwen3.7-plus");
+		const llm = catalogModel("alibaba-token-plan", "openai-completions", (candidate) =>
+			candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -418,7 +434,7 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.OPENGATEWAY_API_KEY)("OpenGateway Provider (kimi-k3)", () => {
-		const llm = getModel("opengateway", "moonshotai/kimi-k3");
+		const llm = catalogModel("opengateway", "openai-completions", (candidate) => candidate.input.includes("image"));
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -430,7 +446,9 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan Provider (qwen3.7-max)", () => {
-		const llm = getModel("qwen-token-plan", "qwen3.7-max");
+		const llm = catalogModel("qwen-token-plan", "openai-completions", (candidate) =>
+			candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -442,7 +460,9 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!qwenTokenPlanApiKey)("Qwen Token Plan Individual Provider (qwen3.8-max)", () => {
-		const llm = getModel("qwen-token-plan-individual", "qwen3.8-max");
+		const llm = catalogModel("qwen-token-plan-individual", "openai-completions", (candidate) =>
+			candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -454,7 +474,9 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!qwenTokenPlanCnApiKey)("Qwen Token Plan (CN) Provider (qwen3.7-max)", () => {
-		const llm = getModel("qwen-token-plan-cn", "qwen3.7-max");
+		const llm = catalogModel("qwen-token-plan-cn", "openai-completions", (candidate) =>
+			candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -478,7 +500,11 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!process.env.AI_GATEWAY_API_KEY)("Vercel AI Gateway Provider (google/gemini-2.5-flash)", () => {
-		const llm = getModel("vercel-ai-gateway", "google/gemini-2.5-flash");
+		const llm = catalogModel(
+			"vercel-ai-gateway",
+			"anthropic-messages",
+			(candidate) => candidate.id.startsWith("google/") && candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -490,7 +516,11 @@ describe("Tool Results with Images", () => {
 	});
 
 	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock Provider (claude-sonnet-4-5)", () => {
-		const llm = getModel("amazon-bedrock", "global.anthropic.claude-sonnet-4-5-20250929-v1:0");
+		const llm = catalogModel(
+			"amazon-bedrock",
+			"bedrock-converse-stream",
+			(candidate) => candidate.id.includes("anthropic.claude") && candidate.input.includes("image"),
+		);
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);
@@ -506,7 +536,7 @@ describe("Tool Results with Images", () => {
 	// =========================================================================
 
 	describe("Anthropic OAuth Provider (claude-sonnet-4-5)", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
+		const model = catalogModel("anthropic", "anthropic-messages", (candidate) => candidate.input.includes("image"));
 
 		it.skipIf(!anthropicOAuthToken)(
 			"should handle tool result with only image",
@@ -530,7 +560,11 @@ describe("Tool Results with Images", () => {
 			"claude-haiku-4.5 - should handle tool result with only image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-haiku-4.5");
+				const llm = catalogModel(
+					"github-copilot",
+					"anthropic-messages",
+					(candidate) => candidate.id.startsWith("claude-") && candidate.input.includes("image"),
+				);
 				await handleToolWithImageResult(llm, { apiKey: githubCopilotToken });
 			},
 		);
@@ -539,7 +573,11 @@ describe("Tool Results with Images", () => {
 			"claude-haiku-4.5 - should handle tool result with text and image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-haiku-4.5");
+				const llm = catalogModel(
+					"github-copilot",
+					"anthropic-messages",
+					(candidate) => candidate.id.startsWith("claude-") && candidate.input.includes("image"),
+				);
 				await handleToolWithTextAndImageResult(llm, { apiKey: githubCopilotToken });
 			},
 		);
@@ -548,7 +586,11 @@ describe("Tool Results with Images", () => {
 			"claude-sonnet-4 - should handle tool result with only image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-sonnet-4.6");
+				const llm = catalogModel(
+					"github-copilot",
+					"anthropic-messages",
+					(candidate) => candidate.id.startsWith("claude-") && candidate.input.includes("image"),
+				);
 				await handleToolWithImageResult(llm, { apiKey: githubCopilotToken });
 			},
 		);
@@ -557,7 +599,11 @@ describe("Tool Results with Images", () => {
 			"claude-sonnet-4 - should handle tool result with text and image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("github-copilot", "claude-sonnet-4.6");
+				const llm = catalogModel(
+					"github-copilot",
+					"anthropic-messages",
+					(candidate) => candidate.id.startsWith("claude-") && candidate.input.includes("image"),
+				);
 				await handleToolWithTextAndImageResult(llm, { apiKey: githubCopilotToken });
 			},
 		);
@@ -568,7 +614,9 @@ describe("Tool Results with Images", () => {
 			"gpt-5.5 - should handle tool result with only image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("chatgpt-subscription", "gpt-5.5");
+				const llm = catalogModel("chatgpt-subscription", "openai-codex-responses", (candidate) =>
+					candidate.input.includes("image"),
+				);
 				await handleToolWithImageResult(llm, { apiKey: chatgptSubscriptionToken });
 			},
 		);
@@ -577,7 +625,9 @@ describe("Tool Results with Images", () => {
 			"gpt-5.5 - should handle tool result with text and image",
 			{ retry: 3, timeout: 30000 },
 			async () => {
-				const llm = getModel("chatgpt-subscription", "gpt-5.5");
+				const llm = catalogModel("chatgpt-subscription", "openai-codex-responses", (candidate) =>
+					candidate.input.includes("image"),
+				);
 				await handleToolWithTextAndImageResult(llm, { apiKey: chatgptSubscriptionToken });
 			},
 		);

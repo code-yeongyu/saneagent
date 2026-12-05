@@ -1,10 +1,10 @@
 import { Type } from "typebox";
 import { describe, expect, it } from "vitest";
 import { buildAnthropicWarmPromptCacheParams, stream as streamAnthropic } from "../src/api/anthropic-messages.ts";
-import { getBuiltinModel as getModel } from "../src/providers/all.ts";
 import { fauxAssistantMessage, fauxToolCall } from "../src/providers/faux.ts";
 import type { Context } from "../src/types.ts";
 import { getCurrentSystemPrompt, normalizeContext } from "../src/utils/transcript.ts";
+import { catalogModel } from "./catalog-models.ts";
 
 const STABLE = "You are concise.\n\n# Project rules\nKeep diffs small.";
 const VOLATILE = "\n\n<memory>revision 7</memory>";
@@ -35,7 +35,7 @@ function breakpoints(payload: unknown): number {
 }
 
 describe("Anthropic system prompt stable prefix (senpi#4447)", () => {
-	const model = getModel("anthropic", "claude-sonnet-4-5");
+	const model = catalogModel("anthropic", "anthropic-messages");
 
 	it("sends the stable prefix as its own block holding the system breakpoint, the rest unmarked", () => {
 		const params = buildAnthropicWarmPromptCacheParams(model, context(STABLE));
