@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { spawnWithPrivateFds } from "../../private-fd-spawn.ts";
 import { randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
+import { keepPreviousDaemonLog } from "./host-daemon-log.ts";
 import { engineBuildIdentity } from "../../core/engine-build-identity.ts";
 import { type DaemonPidFile, readProcessStartTime, waitForStartTime } from "../../utils/process-identity.ts";
 import { generationPaths, type HostDaemonPaths } from "./host-daemon-paths.ts";
@@ -10,16 +11,12 @@ import { clearHostRegistration, writeHostRegistration } from "./host-daemon-regi
 import { callerHostOwner, writeHostOwner, writeHostSettings } from "./host-daemon-state.ts";
 import { hostChildArgv, isCompatible } from "./host-ensure-client.ts";
 import {
-	announceStop,
 	DEFAULT_STOP_TIMEOUT_MS,
-	delay,
 	ensureSender,
 	isNodeErrorCode,
-	recordEscalation,
-	SIGKILL_GRACE_MS,
 	type StopTarget,
-	signalPid,
 	stopSpawnedChild,
+	stopUnregisteredStart,
 } from "./host-ensure-stop.ts";
 import type { EnsuredHost, EnsureHostOptions } from "./host-ensure-types.ts";
 import { defaultHostLaunch, PINNED_HOST_CLIENT_CAPABILITIES } from "./host-launch.ts";
@@ -31,6 +28,7 @@ import { clearStartupIntent, settleStartupIntent, writeStartupIntent } from "./h
 import { finalizeFailedStart } from "./host-startup-finalizer.ts";
 import { beginStartupAttempt, driveStartupToReady, exitMessage, type StartupAttempt } from "./host-startup-run.ts";
 import { initialHostEnvironment } from "./host-spawn-environment.ts";
+import { placeHostLaunch } from "./host-unit-placement.ts";
 import { hostLaunchProfile } from "./protocol-identity.ts";
 import { ensureSocketSecret, socketSecretPath } from "./socket-transport.ts";
 import { relayPresenterBootstrap } from "./mcp-presenter-bootstrap.ts";
@@ -75,8 +73,11 @@ export async function startHost(
 		instanceId,
 	});
 	await writeHostOwner(generationPaths(paths, instanceId).dir, lifetimeOwner);
-	// A stranded generation is still writing its diagnostics here; only a fresh endpoint starts over.
+	// A stranded generation is still writing its diagnostics here; only a fresh endpoint starts over, after keeping the
+	// log it starts over from (#4769).
+	const notKept = generation === 0 ? await keepPreviousDaemonLog(paths) : undefined;
 	const stderr = await open(paths.stderrLog, generation === 0 ? "w" : "a", 0o600);
+	if (notKept !== undefined) await stderr.write(`${notKept}\n`);
 	let pidFile: DaemonPidFile | undefined;
 	let child: ReturnType<typeof spawn> | undefined;
 	let exitedEarly: ChildExit | undefined;
@@ -112,6 +113,7 @@ export async function startHost(
 			attempt: nonce,
 			coordinated: "reportsStartup" in launch && launch.reportsStartup === true,
 			...(testOptions?.readinessTimeoutMs ? { decisionBudgetMs: testOptions.readinessTimeoutMs } : {}),
+			...(options.onStartupMark === undefined ? {} : { onMark: options.onStartupMark }),
 		});
 		// The fillers are decided by the stdio, and the hand-off in the environment names them: stdio first.
 		const base: ("ignore" | "pipe" | number)[] = options.presenterBootstrap
@@ -120,19 +122,21 @@ export async function startHost(
 				? ["ignore", "ignore", stderr.fd, "pipe"]
 				: ["ignore", "ignore", stderr.fd];
 		const stdio = attempt.stdio(base);
-		child = spawnWithPrivateFds(spawn, launch.command, [...launch.args], {
+		const env = {
+			...initialHostEnvironment({
+				agentDir: options.agentDir,
+				env: options.env,
+				paths,
+				instanceId,
+				generation,
+			}),
+			...attempt.env,
+		};
+		const placed = await placeHostLaunch(launch, instanceId, env);
+		child = spawnWithPrivateFds(spawn, placed.command, [...placed.args], {
 			detached: true,
 			windowsHide: true,
-			env: {
-				...initialHostEnvironment({
-					agentDir: options.agentDir,
-					env: options.env,
-					paths,
-					instanceId,
-					generation,
-				}),
-				...attempt.env,
-			},
+			env,
 			stdio,
 		});
 		if (options.presenterBootstrap)
@@ -219,7 +223,13 @@ export async function startHost(
 	const result = await driveStartupToReady({ attempt, socket, childExit, presenterEnrollment, isCompatible });
 	if (result.ready) {
 		await clearStartupIntent(paths.dir);
-		return { pid: pidFile.pid, socket, reused: false, release: result.hold.release };
+		return {
+			pid: pidFile.pid,
+			socket,
+			reused: false,
+			release: result.hold.release,
+			startup: attempt.controller.timeline,
+		};
 	}
 	await testOptions?.beforeReadinessTeardown?.();
 	// Teardown runs for the diagnostic's sake, so it must never replace it: the finalizer keeps the original
@@ -246,29 +256,6 @@ export async function startHost(
 	// appeared while readiness was being checked. Never unlink an endpoint we
 	// cannot prove this start owned.
 	throw new Error(diagnostic);
-}
-
-/** A start that failed before its registration: SIGTERM, a 2 s grace, SIGKILL, and the record of it. */
-async function stopUnregisteredStart(
-	child: ReturnType<typeof spawn>,
-	childExit: Promise<ChildExit>,
-	target: StopTarget,
-): Promise<void> {
-	const pid = child.pid;
-	const running = () => child.exitCode === null && child.signalCode === null;
-	if (pid === undefined || !running()) return;
-	const announced = await announceStop(target, pid);
-	try {
-		signalPid(pid, "SIGTERM");
-	} catch {}
-	await Promise.race([childExit, delay(2_000)]);
-	if (!running()) return;
-	try {
-		signalPid(pid, "SIGKILL");
-	} catch {}
-	const gone = await Promise.race([childExit.then(() => true), delay(SIGKILL_GRACE_MS).then(() => false)]);
-	if (!gone) throw new Error(`RPC socket host pid ${pid} remained alive after SIGKILL`);
-	await recordEscalation(target, announced);
 }
 
 export async function appendStderr(paths: HostDaemonPaths, message: string): Promise<string> {

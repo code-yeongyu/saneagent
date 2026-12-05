@@ -7,7 +7,7 @@ import type { KernelToHostMessage } from "../../bridge/protocol.ts";
  * (blocked on a lock, a pipe or a stopped process) does. It restarts on every sign of progress, so it is
  * not a total startup budget. Where the group's CPU cannot be read it never fires.
  */
-export const subprocessStartupNoProgressMs = 30_000;
+const subprocessStartupNoProgressMs = 30_000;
 
 const STDERR_TAIL_CHARS = 2_000;
 const stages = ["interpreter-launch", "stdlib-imports", "runtime-init", "host-init"] as const;

@@ -22,6 +22,7 @@ const WORKSPACE = {
 	"@earendil-works/chord": "packages/chord/src",
 	"@earendil-works/pi-ai": "packages/ai/src",
 	"@earendil-works/pi-agent-core": "packages/agent/src",
+	"@earendil-works/pi-realm-registry": "packages/realm-registry/src",
 	"@earendil-works/pi-telemetry": "packages/telemetry/src",
 	"@earendil-works/pi-tui": "packages/tui/src",
 };
@@ -69,6 +70,8 @@ const BUDGETS = {
 	},
 	"packages/agent": {
 		"./harness/runtime/reducer": { maxFiles: 1 },
+		// The read folder a Worker-bundled tool host imports: no agent loop, no AI package (tools-core in coding-agent).
+		"./read-folders": { maxFiles: 10, forbid: ["packages/ai/", "agent-loop.ts", "harness/runtime/", "harness/env/"] },
 		"./harness/context": { maxFiles: 6, forbid: ["harness/runtime/", "harness/execution/", "packages/ai/"] },
 		// 6: windows-process-tree.ts, the leaf that plans Windows tree kills by creation time (senpi#2999).
 		"./harness/env/nodejs": { maxFiles: 6, forbid: ["packages/ai/", "harness/runtime/"] },
@@ -140,7 +143,13 @@ for (const [pkgDir, budgets] of Object.entries(BUDGETS)) {
 			failures += 1;
 			continue;
 		}
-		const target = typeof declared === "string" ? declared : declared.import;
+		// An export served from a bundle names its compiled module through its declaration (scripts/bundle-entry-points.mjs).
+		const target =
+			typeof declared === "string"
+				? declared
+				: declared.import?.startsWith("./dist/bundle/")
+					? declared.types.replace(/\.d\.ts$/, ".js")
+					: declared.import;
 		for (const [name, distPath] of expand(pkgDir, entry, target)) {
 			const source = sourceFor(pkgDir, distPath);
 			if (!source) {

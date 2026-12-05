@@ -79,6 +79,7 @@ export async function runBlockAttempt(
 		const collected = new Map<(typeof workers)[number], RuntimeReport>();
 		try {
 			for (const scenario of implementedScenarios) {
+				if (plan.scenario !== undefined && plan.scenario !== scenario.name) continue;
 				plan.log(`block ${index + 1}/${plan.blocks} ${runtime.id} ${scenario.name}`);
 				for (let rep = -1; rep < plan.reps; rep += 1) {
 					const order = (index + rep) % 2 === 0 ? workers : [...workers].reverse();

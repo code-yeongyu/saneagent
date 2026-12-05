@@ -12,15 +12,15 @@ export function registerListTools(
 	nullNextCursor = false,
 ): void {
 	server.setRequestHandler(ListToolsRequestSchema, async (): Promise<ListToolsResult> => {
-		if (gate !== undefined) await passGate(gate);
+		if (gate !== undefined) await passGate(gate, "tools/list");
 		// `--null-next-cursor`: a server that ends pagination with null instead of omitting the cursor.
 		if (nullNextCursor) return { tools, nextCursor: null } as unknown as ListToolsResult;
 		return { tools };
 	});
 }
 
-async function passGate(gate: string): Promise<void> {
-	appendFileSync(`${gate}.requests`, "tools/list\n");
+export async function passGate(gate: string, method: string): Promise<void> {
+	appendFileSync(`${gate}.requests`, `${method}\n`);
 	await new Promise<void>((resolve) => {
 		const watcher = watch(dirname(gate), () => {
 			if (!existsSync(gate)) return;

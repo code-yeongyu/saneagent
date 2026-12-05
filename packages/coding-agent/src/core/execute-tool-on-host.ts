@@ -16,6 +16,8 @@ type HostAgent = Pick<Agent, "batchStoreFactory" | "executionScope" | "getExecut
 export interface ExecuteToolHookResult {
 	readonly content?: AgentToolResult<unknown>["content"];
 	readonly details?: unknown;
+	/** The error flag after the hooks: the hook's, else the tool's (senpi#6904). */
+	readonly isError?: boolean;
 }
 
 export interface ExecuteToolHostSession {
@@ -28,6 +30,7 @@ export interface ExecuteToolHostSession {
 }
 
 export interface ExecuteToolHostOptions {
+	readonly stage?: (phase: "execute" | "after") => void;
 	readonly signal?: AbortSignal;
 	readonly onUpdate?: AgentToolUpdateCallback<unknown>;
 }
@@ -90,11 +93,14 @@ export async function runExecuteToolOnHost(
 		parameters: { value: PREFLIGHTED_ARGUMENTS },
 		execute: {
 			value: async (toolCallId: string, args: unknown): Promise<AgentToolResult<unknown>> => {
+				options.stage?.("execute");
 				try {
 					return await tool.execute(toolCallId, args, options.signal, options.onUpdate);
 				} catch (error) {
 					threw = true;
 					return thrownResult(error);
+				} finally {
+					options.stage?.("after");
 				}
 			},
 		},
