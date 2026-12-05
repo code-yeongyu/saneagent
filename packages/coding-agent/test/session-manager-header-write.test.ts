@@ -116,10 +116,10 @@ describe("persistHeaderNow's asynchronous header write", () => {
 		manager.appendMessage({ role: "user", content: "u2", timestamp: 2 });
 
 		expect(manager.isTranscriptFlushed()).toBe(true);
-		expect(idsOnDisk(file)).toEqual(manager.getEntries().map((entry) => entry.id));
-		expect(manager.getEntries().map((entry) => (entry.type === "message" ? entry.message.role : entry.type))).toEqual(
-			["custom", "assistant", "user"],
-		);
+		expect(idsOnDisk(file)).toEqual((await manager.getEntries()).map((entry) => entry.id));
+		expect(
+			(await manager.getEntries()).map((entry) => (entry.type === "message" ? entry.message.role : entry.type)),
+		).toEqual(["custom", "assistant", "user"]);
 	});
 
 	it("removes the file it part-wrote when it fails, so the next write persists every entry memory holds", async () => {
@@ -137,7 +137,7 @@ describe("persistHeaderNow's asynchronous header write", () => {
 		expect(manager.isTranscriptFlushed()).toBe(false);
 		manager.appendMessage(assistant("a2-after-space-returns"));
 		expect(manager.isTranscriptFlushed()).toBe(true);
-		expect(idsOnDisk(file)).toEqual(manager.getEntries().map((entry) => entry.id));
-		expect(manager.getEntries()).toHaveLength(4);
+		expect(idsOnDisk(file)).toEqual((await manager.getEntries()).map((entry) => entry.id));
+		expect(await manager.getEntries()).toHaveLength(4);
 	});
 });

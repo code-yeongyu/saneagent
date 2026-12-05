@@ -58,14 +58,17 @@ async function resolveRecord(
 /** One connection generation: every reference resolved into an immutable snapshot, then keyed by it. */
 export async function resolveMcpConfigGeneration(scope: McpGenerationScope): Promise<McpConfigGeneration> {
 	const env = scope.env ?? process.env;
-	const { args: declaredArgs, env: declaredEnv, headers: declaredHeaders, ...fixed } = scope.declared;
-	const [args, resolvedEnv, headers] = await Promise.all([
+	const { args: declaredArgs, env: declaredEnv, headers: declaredHeaders, oauth, ...fixed } = scope.declared;
+	const declaredSecret = oauth?.clientSecret;
+	const [args, resolvedEnv, headers, clientSecret] = await Promise.all([
 		Promise.all(declaredArgs.map((value) => resolveValue(value, env))),
 		resolveRecord(declaredEnv, env),
 		resolveRecord(declaredHeaders, env),
+		declaredSecret === undefined ? undefined : resolveValue(declaredSecret, env),
 	]);
 	const config: McpServerConfig = {
 		...fixed,
+		...(oauth === undefined ? {} : { oauth: { ...oauth, clientSecret } }),
 		args,
 		...(resolvedEnv === undefined ? {} : { env: resolvedEnv }),
 		...(headers === undefined ? {} : { headers }),

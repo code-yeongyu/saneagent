@@ -2,7 +2,7 @@ import { type GrepEngine, GrepEngineError, type GrepEngineRequest, type GrepEngi
 import { createRgEngine } from "./rg-engine.ts";
 
 /** Escape unmatched delimiters only; leave character classes, escapes and quantifiers intact. */
-export function recoverPattern(pattern: string): string {
+function recoverPattern(pattern: string): string {
 	const stack: Array<{ char: string; index: number }> = [];
 	const escapedIndices = new Set<number>();
 	let inClass = false;

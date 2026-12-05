@@ -136,7 +136,7 @@ function write(path::AbstractString, content)
     open(resolved, "w") do io
         Base.write(io, data)
     end
-    senpi_emit_status("write", Dict("path" => resolved, "chars" => length(data)))
+    senpi_emit_status("write", Dict("path" => resolved, "chars" => length(data)); force=true)
     resolved
 end
 

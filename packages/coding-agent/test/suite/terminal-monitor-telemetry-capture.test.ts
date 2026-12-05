@@ -58,9 +58,9 @@ it("captures real monitor extension events and the persisted notification join",
 			deadlineMs: expect.any(Number),
 			lastFiredAtMs: expect.any(Number),
 		});
-		const notification = harness.sessionManager
-			.getEntries()
-			.find((entry) => entry.type === "custom_message" && entry.customType === "senpi-monitor:notification");
+		const notification = (await harness.sessionManager.getEntries()).find(
+			(entry) => entry.type === "custom_message" && entry.customType === "senpi-monitor:notification",
+		);
 		expect(notification).toMatchObject({
 			details: { monitors: [{ id, description: "capture telemetry", eventCount: 2, kinds: ["line", "summary"] }] },
 		});

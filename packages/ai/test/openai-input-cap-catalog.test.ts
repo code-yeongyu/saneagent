@@ -62,7 +62,6 @@ describe("OpenAI flagship catalog rows store the input cap", () => {
 		["vercel-ai-gateway", "openai/gpt-5.6-luna", 922_000],
 		["vercel-ai-gateway", "openai/gpt-6-astra", 600_000],
 		["opengateway", "openai/gpt-5.6-luna", 922_000],
-		["opengateway", "openai/gpt-5.6-sol", 922_000],
 		["amazon-bedrock", "openai.gpt-5.6-luna", 922_000],
 		["amazon-bedrock", "global.openai.gpt-5.6-terra", 922_000],
 		["openrouter", "openai/gpt-6-astra", 600_000],

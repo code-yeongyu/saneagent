@@ -395,30 +395,56 @@ describe("agentLoop with AgentMessage", () => {
 		expect(startedAtBytes.every((startedAt) => startedAt === startedAtBytes[0])).toBe(true);
 	});
 
-	it("closes thinking timing on abort error events", async () => {
-		const partial = createThinkingPartial("");
-		const final = createThinkingPartial("");
-		const stream = agentLoop(
-			[createUserMessage("Hello")],
-			{ systemPrompt: "Test", messages: [], tools: [] },
-			createThinkingTestConfig(),
-			undefined,
-			() => {
-				const response = new MockAssistantStream();
-				queueMicrotask(() => {
-					response.push({ type: "start", partial: createAssistantMessage([]) });
-					response.push({ type: "thinking_start", contentIndex: 0, partial });
-					response.push({ type: "error", reason: "aborted", error: final });
-				});
-				return response;
+	for (const { name, script } of [
+		{
+			name: "on abort error events",
+			script: (response: MockAssistantStream) => {
+				response.push({ type: "thinking_start", contentIndex: 0, partial: createThinkingPartial("") });
+				response.push({ type: "error", reason: "aborted", error: createThinkingPartial("") });
 			},
-		);
-		const { messages } = await collectAgentEvents(stream);
-		const block = getThinkingBlock(messages[1] as AssistantMessage);
-		expect(typeof block.startedAt).toBe("number");
-		expect(typeof block.endedAt).toBe("number");
-		expect(block.endedAt).toBeGreaterThanOrEqual(block.startedAt as number);
-	});
+		},
+		{
+			name: "when an unterminated stream falls through",
+			script: (response: MockAssistantStream) => {
+				response.push({ type: "thinking_start", contentIndex: 0, partial: createThinkingPartial("") });
+				response.end(createThinkingPartial(""));
+			},
+		},
+		{
+			name: "gracefully when an indexed block is missing",
+			script: (response: MockAssistantStream) => {
+				const partial = createAssistantMessage([
+					{ type: "thinking", thinking: "" },
+					{ type: "thinking", thinking: "" },
+				]);
+				response.push({ type: "thinking_start", contentIndex: 0, partial });
+				response.push({ type: "thinking_start", contentIndex: 1, partial });
+				response.push({ type: "done", reason: "stop", message: createThinkingPartial("one") });
+			},
+		},
+	]) {
+		it(`closes thinking timing ${name}`, async () => {
+			const stream = agentLoop(
+				[createUserMessage("Hello")],
+				{ systemPrompt: "Test", messages: [], tools: [] },
+				createThinkingTestConfig(),
+				undefined,
+				() => {
+					const response = new MockAssistantStream();
+					queueMicrotask(() => {
+						response.push({ type: "start", partial: createAssistantMessage([]) });
+						script(response);
+					});
+					return response;
+				},
+			);
+			const { messages } = await collectAgentEvents(stream);
+			const block = getThinkingBlock(messages[1] as AssistantMessage);
+			expect(typeof block.startedAt).toBe("number");
+			expect(typeof block.endedAt).toBe("number");
+			expect(block.endedAt).toBeGreaterThanOrEqual(block.startedAt as number);
+		});
+	}
 
 	it("closes thinking timing when abort throws from the reader", async () => {
 		const partial = createThinkingPartial("");
@@ -428,60 +454,6 @@ describe("agentLoop with AgentMessage", () => {
 			createThinkingTestConfig(),
 			undefined,
 			() => new ThrowingThinkingAssistantStream(new Error("aborted"), partial),
-		);
-		const { messages } = await collectAgentEvents(stream);
-		const block = getThinkingBlock(messages[1] as AssistantMessage);
-		expect(typeof block.startedAt).toBe("number");
-		expect(typeof block.endedAt).toBe("number");
-		expect(block.endedAt).toBeGreaterThanOrEqual(block.startedAt as number);
-	});
-
-	it("closes unterminated thinking timing when the stream falls through", async () => {
-		const partial = createThinkingPartial("");
-		const final = createThinkingPartial("");
-		const stream = agentLoop(
-			[createUserMessage("Hello")],
-			{ systemPrompt: "Test", messages: [], tools: [] },
-			createThinkingTestConfig(),
-			undefined,
-			() => {
-				const response = new MockAssistantStream();
-				queueMicrotask(() => {
-					response.push({ type: "start", partial: createAssistantMessage([]) });
-					response.push({ type: "thinking_start", contentIndex: 0, partial });
-					response.end(final);
-				});
-				return response;
-			},
-		);
-		const { messages } = await collectAgentEvents(stream);
-		const block = getThinkingBlock(messages[1] as AssistantMessage);
-		expect(typeof block.startedAt).toBe("number");
-		expect(typeof block.endedAt).toBe("number");
-		expect(block.endedAt).toBeGreaterThanOrEqual(block.startedAt as number);
-	});
-
-	it("gracefully closes thinking timing when an indexed block is missing", async () => {
-		const partial = createAssistantMessage([
-			{ type: "thinking", thinking: "" },
-			{ type: "thinking", thinking: "" },
-		]);
-		const final = createThinkingPartial("one");
-		const stream = agentLoop(
-			[createUserMessage("Hello")],
-			{ systemPrompt: "Test", messages: [], tools: [] },
-			createThinkingTestConfig(),
-			undefined,
-			() => {
-				const response = new MockAssistantStream();
-				queueMicrotask(() => {
-					response.push({ type: "start", partial: createAssistantMessage([]) });
-					response.push({ type: "thinking_start", contentIndex: 0, partial });
-					response.push({ type: "thinking_start", contentIndex: 1, partial });
-					response.push({ type: "done", reason: "stop", message: final });
-				});
-				return response;
-			},
 		);
 		const { messages } = await collectAgentEvents(stream);
 		const block = getThinkingBlock(messages[1] as AssistantMessage);

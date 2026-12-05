@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { assertSessionPathsOnThisMachine } from "./session-path-on-this-machine.ts";
 import { ProviderScope } from "@earendil-works/pi-ai/node/provider-scope";
 import { assertValidSessionId } from "../../core/session-manager.ts";
 import { compactUpdatesEnabled } from "../../core/engine-socket-flag.ts";
@@ -17,6 +18,7 @@ import {
 	sessionIdentity,
 } from "./session-registry.ts";
 import { releaseWithinGrace } from "./session-teardown.ts";
+import { adoptRuntimePersona } from "./session-entry-persona.ts";
 import type { SessionWorkerClient } from "./session-worker-client.ts";
 import {
 	closedByWorkerDeath,
@@ -54,6 +56,7 @@ export async function openWorkerSession(
 ): Promise<OpenRpcSession> {
 	if (!isAbsolute(profile.cwd) || (profile.sessionPath !== undefined && !isAbsolute(profile.sessionPath)))
 		throw new RpcSessionRegistryError("invalid_path");
+	assertSessionPathsOnThisMachine(profile);
 	// Same contract as RpcSessionRegistry.openSession (#1951), on the registry the multi-session
 	// host actually instantiates (#2010). Both checks run SYNCHRONOUSLY before the first await:
 	// the format check so a bad id is refused with its own code instead of surfacing as the
@@ -104,7 +107,7 @@ export async function openWorkerSession(
 			action: "rediscover_holder",
 		});
 	if (host.size >= SESSION_WORKER_LIMITS.workers) throw new Error("too_many_sessions");
-	const handle = host.nextHandle();
+	const handle = options?.routedHandle ?? host.nextHandle();
 	const claims = new WorkerSessionClaims(host.options.pathReservations);
 	host.claims.set(handle, claims);
 	const storedProfile = frozenProfile(profile);
@@ -149,7 +152,11 @@ export async function openWorkerSession(
 			// that died, and the actual reason reaches stderr alone (#1953).
 			workerFailure = error;
 			entry.state = "quarantined";
-			process.stderr.write(`senpi rpc session ${handle} quarantined: ${error}\n`);
+			try {
+				process.stderr.write(`senpi rpc session ${handle} quarantined: ${error}\n`);
+			} catch {
+				// Best effort: the quarantine itself never depends on stderr (senpi#7446).
+			}
 		},
 	});
 	entry.worker = worker;
@@ -158,35 +165,40 @@ export async function openWorkerSession(
 	try {
 		const path = await worker.prepare(host.options.configuration, profile).catch(typedWorkerRefusal);
 		timer.mark("prepare");
-		const owner = host.reservations.owner(path);
-		if (owner) {
-			const attached = await host.attach(owner, path, options, profile);
-			entry.state = "quarantined";
-			worker.quarantine();
-			return attached;
+		// A memory-only session has no file to claim or reserve (senpi#7567).
+		if (path !== undefined) {
+			const owner = host.reservations.owner(path);
+			if (owner) {
+				const attached = await host.attach(owner, path, options, profile);
+				entry.state = "quarantined";
+				worker.quarantine();
+				return attached;
+			}
+			const predecessor = await claims.claim(path);
+			timer.mark("claim");
+			if (predecessor)
+				throw new RpcSessionRegistryError("session_path_in_use", undefined, {
+					owner: predecessor,
+					retry_after_ms: SESSION_PATH_RETRY_AFTER_MS,
+				});
+			const grant = await host.reserve(handle, path);
+			timer.mark("reserve");
+			if (grant !== "granted") throw new RpcSessionRegistryError(RESERVATION_DENIAL_CODES[grant]);
+			entry.reservationKey = path;
+			entry.requestedPathKey = profile.sessionPath ? path : undefined;
+			entry.sessionPath = path;
 		}
-		const predecessor = await claims.claim(path);
-		timer.mark("claim");
-		if (predecessor)
-			throw new RpcSessionRegistryError("session_path_in_use", undefined, {
-				owner: predecessor,
-				retry_after_ms: SESSION_PATH_RETRY_AFTER_MS,
-			});
-		const grant = await host.reserve(handle, path);
-		timer.mark("reserve");
-		if (grant !== "granted") throw new RpcSessionRegistryError(RESERVATION_DENIAL_CODES[grant]);
-		entry.reservationKey = path;
-		entry.requestedPathKey = profile.sessionPath ? path : undefined;
-		entry.sessionPath = path;
 		const snapshot = await worker.commit();
 		timer.mark("commit");
-		if (compactUpdatesEnabled()) await worker.acceptance?.generations.bind(snapshot.state.sessionId);
+		if (compactUpdatesEnabled() && profile.persistence !== "none")
+			await worker.acceptance?.generations.bind(snapshot.state.sessionId);
 		if (entry.state !== "opening")
 			throw workerFailure === undefined
 				? new RpcSessionRegistryError("session_closing")
 				: new RpcSessionRegistryError("open_failed", workerFailure.replace(/^open_failed: /, ""));
 		entry.durableSessionId = snapshot.state.sessionId;
 		entry.cwd = snapshot.state.cwd;
+		adoptRuntimePersona(entry, snapshot.persona);
 		entry.state = "open";
 		return host.openResult(handle, entry);
 	} catch (cause) {

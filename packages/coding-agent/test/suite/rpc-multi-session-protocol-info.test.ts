@@ -32,6 +32,7 @@ describe("multi-session RPC protocol info", () => {
 					"session_lifecycle",
 					"expected_host_instance",
 					"attach_session",
+					"session_replaced_origin",
 					"release_attachment",
 					"release_caller_aware",
 					"reclaim_session",
@@ -44,7 +45,10 @@ describe("multi-session RPC protocol info", () => {
 					"find_session", // senpi#6429: which session file carries a durable id, read-only.
 					"steer_when_idle",
 					"continue_from_leaf",
+					"abort_keep_queued",
+					"stop_keep_person_queued", // senpi#7983: a person's Stop with keepQueued runs the person's queued input next.
 					"eval_cells",
+					"background_set", // senpi#7862: list_background, the background_set event, the whole-set background stop.
 					"auth_key_verify",
 					"provider_account_test",
 					"account_reset",
@@ -53,14 +57,21 @@ describe("multi-session RPC protocol info", () => {
 					"user_activity",
 					"session_model_scope", // senpi#5933: set_model honours scope "session".
 					"session_held",
+					"session_row_hold", // senpi#7583: a listed session row carries its engine hold.
+					"external_admission_position", // senpi#7590: an admission receipt names its own pending position.
+					"delivery_notice", // senpi#7964: admit_external_message takes deliverAs "notice".
 					"resume_session",
 					"resume_session_guarded_admission_v1",
+					"stream_start_timeout_state", // state carries the effective provider stream-start timeout.
 					"attended",
+					"person_inputs",
 					"observe_reads",
 					"entries_tail",
 					"set_permission_preset_v1",
+					"prompt_answerer", // senpi#7572: an opener can ask that only its run's designated answerer resolve its prompts.
 					"retain_on_disconnect",
 					"open_session_header_cwd", // senpi#6427: an open by path with no cwd works where the file's header says.
+					"open_session_fork", // omo#13031: an open with forkFrom forks a session file of this host.
 					"detach_connection",
 					"delegated_connection_v1",
 					"delegation_roles_v1",
@@ -96,6 +107,14 @@ describe("multi-session RPC protocol info", () => {
 					"host_tools", // senpi#5045: sessions attach show_html_page through the SDK, so an app may serve it.
 					"session_env",
 					"retry_fallback_profile",
+					"session_persona",
+					"session_persona_durable", // senpi#7979: the persona is recorded in the session file.
+					"session_grants", // senpi#7944: persona.grants is the session's own policy.
+					"session_persistence_none",
+					"session_tools_none_enforced",
+					"session_retirement",
+					"retire_session",
+					"telemetry_consent", // senpi#7446: each session's telemetry follows its own callers' answers.
 					"permission_preset_accept_edits",
 					"permission_preset_auto",
 					"tool_runtime:in-process",

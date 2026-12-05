@@ -138,9 +138,9 @@ describe("chat-reply-scrub extension", () => {
 
 		await harness.session.prompt("How do I install it?");
 
-		const entry = harness.sessionManager
-			.getEntries()
-			.find((candidate) => candidate.type === "message" && candidate.message.role === "assistant");
+		const entry = (await harness.sessionManager.getEntries()).find(
+			(candidate) => candidate.type === "message" && candidate.message.role === "assistant",
+		);
 		if (entry?.type !== "message") throw new Error("no persisted assistant message");
 		const file = harness.sessionManager.getSessionFile();
 		if (!file) throw new Error("session file was not created");
