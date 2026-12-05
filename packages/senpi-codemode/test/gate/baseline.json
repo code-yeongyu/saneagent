@@ -8092,7 +8092,11 @@
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) announces lost JS globals once (never twice) when IdleParkingKernel restarts a parked kernel with artifactsDir": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) skips empty-string global names so process-mode result frames stay schema-valid": "passed",
-      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed"
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) caps remembered %load paths at the 12 most recent in recency order, ignoring failed loads and ordinary cells": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) records succeeded %load paths through eval tool and names them once on restart, reload, and reset": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names loaded %load paths even when 0 user globals were defined on forced JS restart and idle-park restart": "passed",
+      "test/kernel-load-path-memory.test.ts/kernel loss notices remember recent succeeded %load paths (K3, #8072) names succeeded %load paths when a Python ReplaceableKernel dies and restarts": "passed"
     }
   },
   "unmeasured": []
