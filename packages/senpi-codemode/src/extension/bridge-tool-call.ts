@@ -31,20 +31,25 @@ export async function routeBridgeToolCall(
 ): Promise<unknown> {
 	const executeTool = toolUpdates?.executeTool ?? options.executeTool;
 	if (!isReservedToolName(request.toolName)) {
-		const live =
-			toolUpdates === undefined
-				? {}
-				: {
-						onUpdate: (partial: AgentToolResult<unknown>) =>
-							toolUpdates.nestedToolUpdate(request.callId, partial),
-					};
+		let settled = false;
 		try {
 			return marshalToolResult(
 				await withNestedToolDeadline(request.toolName, request.args, request.signal, (callSignal) =>
-					executeTool(request.toolName, request.args, { signal: callSignal, ...live }),
+					executeTool(request.toolName, request.args, {
+						signal: callSignal,
+						...(toolUpdates === undefined
+							? {}
+							: {
+									onUpdate: (partial: AgentToolResult<unknown>) => {
+										if (!settled && !callSignal.aborted)
+											toolUpdates.nestedToolUpdate(request.callId, partial);
+									},
+								}),
+					}),
 				),
 			);
 		} finally {
+			settled = true;
 			toolUpdates?.nestedToolSettled(request.callId);
 		}
 	}

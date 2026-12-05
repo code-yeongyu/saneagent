@@ -232,6 +232,40 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 		expect(defaultError).toMatchObject({ name: "NestedToolTimeoutError", code: "nested_tool_timeout" });
 	});
 
+	it("drops nested updates a subprocess routeBridgeToolCall receives after its deadline settled it", async () => {
+		vi.useFakeTimers();
+		const forwarded: string[] = [];
+		let zombieUpdate:
+			| ((partial: { content: Array<{ type: "text"; text: string }>; details: unknown }) => void)
+			| undefined;
+		const call = routeBridgeToolCall(
+			{
+				executeTool: (_name, _args, options) => {
+					zombieUpdate = options?.onUpdate;
+					return new Promise(() => {});
+				},
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "never_tool",
+				args: { timeout: 2 },
+				callId: "py-call-zombie",
+				signal: new AbortController().signal,
+			},
+			undefined,
+			{
+				nestedToolUpdate: (callId) => forwarded.push(callId),
+				nestedToolSettled: () => {},
+			},
+		);
+		const settled = call.catch((error: unknown) => error);
+		zombieUpdate?.({ content: [{ type: "text", text: "live" }], details: {} });
+		await vi.advanceTimersByTimeAsync(2_500);
+		expect(await settled).toMatchObject({ code: "nested_tool_timeout" });
+		zombieUpdate?.({ content: [{ type: "text", text: "late-py-zombie" }], details: {} });
+		expect(forwarded).toEqual(["py-call-zombie"]);
+	});
+
 	it("clamps oversized timeouts without 32-bit overflow and honors cooperative grace buffers for grep, bash, and monitor", async () => {
 		vi.useFakeTimers();
 
