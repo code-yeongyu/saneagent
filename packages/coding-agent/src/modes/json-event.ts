@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "../core/agent-session.ts";
 import { findHandoffBlocks, type MessageHandoffBlock } from "../core/handoff-block.ts";
+import { carryRecovery } from "../core/session-recovery-identity.ts";
 
 type WithoutPartial<T> = T extends { partial: unknown } ? Omit<T, "partial"> : T;
 
@@ -37,12 +38,13 @@ export type JsonAgentSessionEvent =
 
 /**
  * Adds `handoffs` to an assistant `message_end` whose reply holds a handoff block, so a client can show the block
- * collapsed (or leave it out) instead of as reply text. Any other `message_end` is returned as the same object.
+ * collapsed (or leave it out) instead of as reply text. Any other `message_end` is returned as the same object. The
+ * copy keeps the record's recovery carrier, which the host acceptance lane settles the message by.
  */
 export function withHandoffs(event: MessageEndEvent): JsonMessageEndEvent {
 	if (event.message.role !== "assistant") return event;
 	const handoffs = findHandoffBlocks(event.message);
-	return handoffs.length === 0 ? event : { ...event, handoffs };
+	return handoffs.length === 0 ? event : carryRecovery(event, { ...event, handoffs });
 }
 
 /** The engine-staged block-seed projection (senpi#4272, R3.C6.2); no public destination selects it before S17. */

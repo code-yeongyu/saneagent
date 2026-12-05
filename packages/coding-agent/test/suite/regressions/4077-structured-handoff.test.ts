@@ -1,5 +1,6 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it } from "vitest";
+import { recoveryCarrier } from "../../../src/core/session-recovery-identity.ts";
 import { toJsonEvent } from "../../../src/modes/json-event.ts";
 import { subscribeSessionRecords } from "../../../src/modes/rpc/session-record-stream.ts";
 import { createHarness, type Harness } from "../harness.ts";
@@ -37,9 +38,11 @@ async function replyWith(text: string): Promise<Ends> {
 	return { harness, json: toJsonEvent(raw), rpc, raw };
 }
 
+// The host acceptance lane settles a `message_end` by its recovery carrier (senpi#4272), so the copy that adds
+// `handoffs` must keep the original record's carrier.
 describe("regression #4077: the handoff block is a structured part of the reply", () => {
 	it("JSON and RPC message_end carry the block's typed slots; the transcript keeps the text", async () => {
-		const { harness, json, rpc } = await replyWith(`Done.\n\n${BLOCK}\n\nDetail after.`);
+		const { harness, json, rpc, raw } = await replyWith(`Done.\n\n${BLOCK}\n\nDetail after.`);
 		const handoffs = [
 			{
 				shape: "claude",
@@ -55,6 +58,10 @@ describe("regression #4077: the handoff block is a structured part of the reply"
 		];
 		expect(Reflect.get(json, "handoffs")).toEqual(handoffs);
 		expect(Reflect.get(rpc, "handoffs")).toEqual(handoffs);
+		const carrier = recoveryCarrier(raw);
+		expect(carrier).toBeDefined();
+		expect(recoveryCarrier(json)).toBe(carrier);
+		expect(recoveryCarrier(rpc)).toBe(carrier);
 		const persisted = harness.session.messages.at(-1);
 		expect(persisted).toMatchObject({ content: [{ type: "text", text: `Done.\n\n${BLOCK}\n\nDetail after.` }] });
 		expect(persisted).not.toHaveProperty("handoffs");
