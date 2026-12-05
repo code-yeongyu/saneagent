@@ -827,21 +827,6 @@ describe("InteractiveMode compaction events", () => {
 		expect(fakeThis.ui.requestRender).toHaveBeenCalledTimes(2);
 	});
 
-	// Regression test for #9340.
-	test("routes interactive response aborts through AgentSession", async () => {
-		const abort = vi.fn(async () => {});
-		const ui = {
-			session: { abort, waitForIdle: async () => {}, clearQueue: () => ({ ordered: [] }) },
-		};
-		const abortKeepingQueuedDelivery = Reflect.get(InteractiveMode.prototype, "abortKeepingQueuedDelivery") as (
-			this: typeof ui,
-		) => Promise<void>;
-
-		await abortKeepingQueuedDelivery.call(ui);
-
-		expect(abort).toHaveBeenCalledOnce();
-	});
-
 	test("preserves steering behavior when flushing into an active agent run", async () => {
 		const message = { text: "change direction", mode: "steer" as const };
 		const fakeThis = {

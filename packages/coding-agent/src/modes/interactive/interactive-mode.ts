@@ -2934,8 +2934,10 @@ export class InteractiveMode {
 		await this.session.bindExtensions({
 			uiContext,
 			mode: "tui",
+			// An extension abort stops the running turn, not the person's queued input (senpi#5239): the session keeps
+			// that input queued and starts it as the next turn once idle, unless a Stop or run hold pauses it.
 			abortHandler: () => {
-				void this.abortKeepingQueuedDelivery().catch((error: unknown) => {
+				void this.session.abort({ keepQueued: true }).catch((error: unknown) => {
 					this.showError(`Extension abort failed: ${error instanceof Error ? error.message : String(error)}`);
 				});
 			},
@@ -7850,26 +7852,6 @@ export class InteractiveMode {
 		this.editor.setText(combinedText);
 		this.updatePendingMessagesDisplay();
 		return allQueued.length;
-	}
-
-	/**
-	 * An extension abort (`ctx.abort()`) stops the running turn, not the input the person already submitted
-	 * (senpi#5239). Whatever is still queued once the aborted run is idle stays a pending delivery, shown in the
-	 * queue and sent through the held-queue transfer; it never becomes an unsent editor draft, which would stall an
-	 * unattended session. Only an explicit user Stop or dequeue hands queued input back to the editor.
-	 */
-	private async abortKeepingQueuedDelivery(): Promise<void> {
-		const session = this.session;
-		await session.abort();
-		await session.waitForIdle();
-		if (this.session !== session) return;
-		const { ordered } = session.clearQueue();
-		if (ordered.length === 0) return;
-		this.compactionQueuedMessages = [
-			...ordered.map(({ text, mode, enqueueOrder }) => ({ text, mode, enqueueOrder })),
-			...this.compactionQueuedMessages,
-		];
-		await this.flushCompactionQueue({ willRetry: false });
 	}
 
 	/**
