@@ -26,7 +26,7 @@ import {
 	ensureAccountDir,
 	readClaudeCliAccessToken,
 } from "./claude-cli-account-dir.ts";
-import { KEYCHAIN_UNREADABLE, readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
+import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
@@ -62,13 +62,22 @@ const NO_MANAGED_ACCOUNTS_ERROR =
  * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
  * (oh-my-openagent#12228).
  */
-const LINKED_SIGN_IN_KEYCHAIN_ERROR =
-	"authentication_failed: claude_keychain_unreadable: the login keychain is not reachable from this session " +
-	"(it is locked, or this engine was started outside your login session); unlock the Mac or start the Dori from the app";
-
 const LINKED_SIGN_IN_EXPIRED_ERROR =
-	"authentication_failed: claude_sign_in_required: the Claude sign-in this agent shares has expired; " +
-	"open OmO on this computer once to renew it";
+	"authentication_failed: claude_sign_in_required: The Claude sign-in Dori shares on this computer has expired. " +
+	"Open OmO here and send it one message to renew it, or sign in again.";
+
+/** A linked Dori on macOS: why the owner's Claude login in the Keychain could not be used, each told truly. */
+const LINKED_KEYCHAIN_ERRORS = {
+	missing:
+		"authentication_failed: claude_linked_sign_in_missing: There's no Claude sign-in on this computer for Dori " +
+		"to use. Sign in to Claude, here or in OmO.",
+	unreadable:
+		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
+		"computer. Sign in to Claude for this Dori to keep going.",
+	stale:
+		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
+		"Open OmO here and send it one message to renew it, then try again.",
+} as const;
 
 const UNUSABLE_STORED_ACCOUNT_ERROR =
 	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
@@ -204,10 +213,11 @@ async function prepareClaudeCliSlot(
 	if (ownerDir !== undefined) {
 		const ownerAccountDir = accountDirFor(ownerDir, slot.dirId);
 		// The file store on Linux and Windows; on macOS the CLI keeps the token in the Keychain (senpi#7837).
-		const access =
-			(await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now())) ??
-			(await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()));
-		if (access === KEYCHAIN_UNREADABLE) throw new Error(LINKED_SIGN_IN_KEYCHAIN_ERROR);
+		const fileToken = await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now());
+		const keychain =
+			fileToken === undefined ? await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()) : undefined;
+		if (keychain !== undefined && keychain.kind !== "token") throw new Error(LINKED_KEYCHAIN_ERRORS[keychain.kind]);
+		const access = fileToken ?? keychain?.accessToken;
 		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
 		return {
 			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
@@ -368,6 +378,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 		(owner) => owner === undefined,
 	);
 	yield* runFailover({
+		...(activeBoundary.sleep === undefined ? {} : { sleep: activeBoundary.sleep }),
 		accounts: pool.accounts,
 		recheckedAccounts: input.probe === true ? undefined : input.recheckedAccounts,
 		accountFallback: input.providerSettings.accountFallback,

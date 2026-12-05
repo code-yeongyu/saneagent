@@ -8,9 +8,17 @@ import { STOP_WAIT_BUDGET_MS } from "./host-ensure-stop.ts";
 import type { ResolvedHostLaunchSpec } from "./host-launch-spec.ts";
 import { HOST_EXIT_OK, HOST_EXIT_REFUSED, type HostOutcome, refusal } from "./host-outcome.ts";
 import type { HostTarget } from "./host-runner.ts";
+import {
+	type HostSessionLogout,
+	type HostSessionRemoveAccount,
+	hostSessionAccounts,
+	hostSessionLogout,
+	hostSessionRemoveAccount,
+} from "./host-session-accounts.ts";
 import { detachBeforeClose } from "./host-session-detach.ts";
 import { mapError } from "./host-session-errors.ts";
 import { type HostSessionOpen, openHostSession } from "./host-session-open.ts";
+import { type HostSessionRead, readHostSession } from "./host-session-read.ts";
 import { resolveSessionRef, type SessionRef } from "./host-session-ref.ts";
 import { type HostSessionWait, waitForHostSession } from "./host-session-wait.ts";
 import {
@@ -40,8 +48,11 @@ export type HostSessionRequest = { target: HostTarget } & (
 	| { action: "prompt"; ref: SessionRef; text: string }
 	| { action: "steer"; ref: SessionRef; text: string }
 	| { action: "abort"; ref: SessionRef }
-	| { action: "read"; ref: SessionRef; tail?: number; since?: string; messages: boolean }
+	| ({ action: "read"; ref: SessionRef } & HostSessionRead)
 	| { action: "state"; ref: SessionRef }
+	| { action: "accounts"; ref: SessionRef }
+	| ({ action: "logout"; ref: SessionRef } & HostSessionLogout)
+	| ({ action: "remove-account"; ref: SessionRef } & HostSessionRemoveAccount)
 	| { action: "list" }
 	| ({ action: "wait"; ref: SessionRef } & HostSessionWait)
 );
@@ -183,31 +194,14 @@ async function runHostSessionRequestOnce(request: HostSessionRequest, stoppingTi
 					exitCode: HOST_EXIT_OK,
 					payload: { action: "state", sessionId, durableSessionId, state: await client.getState() },
 				};
-			case "read": {
-				if (request.messages) {
-					const all = await client.getMessages();
-					const messages = request.tail === undefined ? all : all.slice(-request.tail);
-					return {
-						exitCode: HOST_EXIT_OK,
-						payload: { action: "read", sessionId, messages, count: messages.length },
-					};
-				}
-				const { entries, leafId } = await client.getEntries(request.since);
-				const slice = request.tail === undefined ? entries : entries.slice(-request.tail);
-				return {
-					exitCode: HOST_EXIT_OK,
-					payload: {
-						action: "read",
-						sessionId,
-						entries: slice,
-						count: slice.length,
-						total: entries.length,
-						leafId,
-						nextSince: slice.at(-1)?.id ?? request.since ?? null,
-						...(request.since !== undefined && { since: request.since }),
-					},
-				};
-			}
+			case "read":
+				return await readHostSession(client, sessionId, request);
+			case "accounts":
+				return await hostSessionAccounts(client, sessionId);
+			case "logout":
+				return await hostSessionLogout(client, sessionId, request);
+			case "remove-account":
+				return await hostSessionRemoveAccount(client, sessionId, request);
 			case "wait":
 				return await waitForHostSession(client, sessionId, request, (handler) => {
 					disconnected = handler;

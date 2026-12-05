@@ -10,6 +10,7 @@ import { stampLogin } from "./auth/pool/login-id.ts";
 import {
 	appendLoginSlot,
 	assertLoginKeyPresent,
+	isSignedOutRegistration,
 	ReauthorizeAccountMismatchError,
 	removeSlot,
 	withoutBlankKey,
@@ -668,7 +669,8 @@ class ModelsImpl implements MutableModels {
 	): Promise<AuthCheck | undefined> {
 		const oauth = provider.auth.oauth;
 		if (credential?.type === "oauth") {
-			if (!oauth) return undefined;
+			// A signed-out registration owns the provider like any stored credential, but serves no request (senpi#6884).
+			if (!oauth || isSignedOutRegistration(credential)) return undefined;
 			if (!oauth.check) return { source: "OAuth", type: "oauth" };
 			try {
 				return await oauth.check({ ctx: this.authContext, credential, signal });

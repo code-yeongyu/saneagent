@@ -24,7 +24,10 @@ async function mcpCallbackPage(outcome: "success" | "failure"): Promise<string> 
 			() => "success",
 			() => "failure",
 		);
-		const response = await fetch(`${redirectUrl}?code=abc&state=${outcome === "success" ? "good" : "replayed"}`);
+		// A failure is the sign-in refused at the authorization server; answers without its state are ignored (D-21).
+		const response = await fetch(
+			`${redirectUrl}?state=good&${outcome === "success" ? "code=abc" : "error=access_denied"}`,
+		);
 		const html = await response.text();
 		expect(response.status).toBe(outcome === "success" ? 200 : 400);
 		expect(await settled).toBe(outcome);

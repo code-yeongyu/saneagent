@@ -1,6 +1,12 @@
 import type { HostToKernelMessage } from "../bridge/protocol.ts";
 import { kernelToolError } from "../kernels/js/kernel-tools-errors.ts";
-import { restartNotice, unstartedResult } from "../kernels/shared/kernel-death.ts";
+import {
+	isReplacedKernelNotice,
+	type LostGlobals,
+	lostGlobalNames,
+	restartNotice,
+	unstartedResult,
+} from "../kernels/shared/kernel-death.ts";
 import type {
 	EvalKernel,
 	EvalKernelResult,
@@ -51,6 +57,10 @@ export class IdleParkingKernel implements EvalKernel {
 	#parkFailure: string | null = null;
 	#starting: Promise<EvalKernel> | null = null;
 	#announce: string | null = null;
+	#announceLost: readonly string[] = [];
+	#lastGlobals: LostGlobals | undefined;
+	#lostAtPark: LostGlobals | undefined;
+	#resetWhileParked = false;
 	readonly #waiting = new Map<string, WaitingCell>();
 	#closed = false;
 	// Present only when the wrapped kernel has kernel tools, so a probe for them sees what it saw before.
@@ -114,8 +124,20 @@ export class IdleParkingKernel implements EvalKernel {
 
 	async reset(): Promise<void> {
 		this.#announce = null;
+		this.#announceLost = [];
+		this.#lastGlobals = undefined;
+		this.#lostAtPark = undefined;
+		if (this.#parking !== null) await this.#parking;
+		if (this.#starting !== null) await this.#starting.catch(() => undefined);
 		const kernel = this.#kernel;
-		if (kernel !== null) await kernel.reset();
+		if (kernel !== null) {
+			this.#resetWhileParked = false;
+			this.#announce = null;
+			this.#announceLost = [];
+			await kernel.reset();
+			return;
+		}
+		this.#resetWhileParked = true;
 	}
 
 	async close(): Promise<void> {
@@ -187,9 +209,26 @@ export class IdleParkingKernel implements EvalKernel {
 		if (this.#kernel !== null) return this.#kernel;
 		if (this.#closed) throw new IdleParkingKernelClosedError();
 		this.#starting ??= this.#restart()
-			.then((kernel) => {
+			.then(async (kernel) => {
+				if (this.#resetWhileParked) {
+					try {
+						await kernel.reset();
+					} catch (error) {
+						await kernel.close().catch(() => undefined);
+						throw error;
+					}
+					this.#resetWhileParked = false;
+					this.#kernel = kernel;
+					this.#lostAtPark = undefined;
+					this.#announce = null;
+					this.#announceLost = [];
+					return kernel;
+				}
 				this.#kernel = kernel;
-				this.#announce = restartNotice(this.#language, this.#parkReason());
+				const lost = this.#lostAtPark;
+				this.#lostAtPark = undefined;
+				this.#announce = restartNotice(this.#language, this.#parkReason(), lost);
+				this.#announceLost = lostGlobalNames(lost);
 				return kernel;
 			})
 			.finally(() => {
@@ -199,13 +238,32 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 
 	#announced(result: EvalKernelResult): EvalKernelResult {
+		if (result.globalNames !== undefined) {
+			this.#lastGlobals = {
+				names: result.globalNames,
+				count: result.globalCount ?? result.globalNames.length,
+			};
+		}
 		const notice = this.#announce;
 		if (notice === null) return result;
+		const lost = this.#announceLost;
 		this.#announce = null;
+		this.#announceLost = [];
+		const redundantInherited = result.notice !== undefined && isReplacedKernelNotice(this.#language, result.notice);
+		const combinedNotice =
+			result.notice === undefined
+				? notice
+				: redundantInherited
+					? lost.length > 0
+						? notice
+						: result.notice
+					: `${notice}\n${result.notice}`;
+		const combinedLost = lost.length > 0 ? lost : (result.lostGlobals ?? []);
 		return {
 			...result,
-			notice: result.notice === undefined ? notice : `${notice}\n${result.notice}`,
+			notice: combinedNotice,
 			kernelState: "restarted",
+			...(combinedLost.length > 0 ? { lostGlobals: [...combinedLost] } : {}),
 		};
 	}
 
@@ -253,6 +311,8 @@ export class IdleParkingKernel implements EvalKernel {
 	}
 
 	#parked(): void {
+		this.#lostAtPark = this.#lastGlobals;
+		this.#lastGlobals = undefined;
 		this.#kernel = null;
 		this.#onParked();
 	}

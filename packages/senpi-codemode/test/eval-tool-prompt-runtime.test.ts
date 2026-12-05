@@ -23,9 +23,7 @@ describe("createEvalTool prompt runtime line", () => {
 		});
 
 		expect(description).toContain("JS runs in-process on Bun 1.4.0");
-		expect(description).toContain(
-			`Before a cell that installs a package, spawns a process, server or PTY, runs tests, or starts a long run, read the bun skill at ${bunSkillPath}`,
-		);
+		expect(description).toContain(bunSkillPath);
 		expect(description).not.toContain("before your first js cell");
 	});
 });

@@ -398,7 +398,7 @@ options object and asynchronous helpers are `await`-able.
 | `handle(node \| ref \| {pool_id})` | Returns a rich view: the legacy record's fields plus a non-enumerable `control` (Python: attribute on a `dict` subclass; Ruby: singleton method) with `.status()`, `.output(format?, offset?, limit?)`, `.send(message)` (agent handles only), `.cancel()` (idempotent for that run epoch; never touches a successor run), and `.wait(timeout?)`. Every control call is fenced by owner, id, and `run_epoch` inside the task owner (`eval_handle_stale`, `eval_handle_forbidden`). `completion(prompt, handle: true)` returns such a view for a host completion. The `agent(..., handle: true)` record itself is unchanged. Details: `tool_schema("eval:helpers")`. |
 | `workpool(agent, name, mode?, tools?)` | Creates a thin adapter over the normal host `workpool` tool; exposes `pool_id`, `push(items)`, `close()`, `inspect()`, and `cancel()`. JS awaits creation and operations. `tools` is a list of kernel-tool names this cell defined; the pool's workers may call exactly those, the host refuses any name the caller doesn't hold, and a value that isn't a list of names raises `invalid_tools`. Ruby and Julia define no kernel tools, so they have nothing to grant. |
 | `output(ids, format?, offset?, limit?)` | Delegates transcript retrieval to the configured active `taskTools.output` tool. |
-| `parallel(thunks)` | Runs thunks through the configured bounded pool while preserving input order. |
+| `parallel(thunks)` | Runs thunks through the configured bounded pool while preserving input order. Every thunk settles; if any failed it throws one `ParallelError` listing each item's outcome in order, with the settled `{status, value|reason}` items on `error.results` (js, py). |
 | `scope()` | JS, with `jsCells.scope`: an `AsyncDisposableStack` for `await using s = scope()`. `s.serve(opts)`, `s.spawn(cmd, opts)` (Bun), `await s.tempDir(prefix?)` and `await s.monitor(args)` start a resource and register its teardown; everything closes in reverse order when the block exits, on throw too, and disposing twice is a no-op. `s.move()` hands the open resources to a new stack. A stopped or timed-out cell still loses them: cell ownership ends its servers and children, the release hook removes its temp dirs, and the host stops its scoped watches. `persistent: true` watches are refused; start those with `tool.monitor`. |
 | `pipeline(items, ...stages)` | Applies stages left to right with a barrier between stages. |
 | `log(message)` / `phase(title)` | Emits progress text and starts a status phase. |
@@ -590,13 +590,15 @@ A death is reported however the host first hears of it: a broken control pipe
 with the host's memory state when it can be read (macOS memory pressure level
 and swap in use; Linux available memory and swap in use) and, for Python, the
 kernel's last memory reading. The Python prelude's parent watch names itself
-instead when it stops the kernel. Python results report the user globals
+instead when it stops the kernel. Python and JavaScript results report the user globals
 defined so far (`globalNames`, at most 64, and `globalCount`); the notice lists
-the ones a dead kernel took with it (`Lost: helper, rows`). The session keeps
-that list in `<artifacts>/kernels/py-globals.json`, so the first result of a
+up to 50 of the ones a lost or restarted kernel took with it (`Lost: helper, rows`,
+plus the remaining and total count when more than 50 were defined) and records
+them in `details.kernel`. The session keeps that list in
+`<artifacts>/kernels/<language>-globals.json`, so the first result of a
 kernel started by a later generation of the same session (a reload, including
 the automatic config reload, a host restart, or a resume) says
-`[py kernel is new: ...; every global it held is gone. Lost: ...]`. A reset
+`[<language> kernel is new: ...; every global it held is gone. Lost: ...]`. A reset
 clears the list.
 
 Commands a cell runs through `Bun.$` never read the host's terminal: the worker
@@ -719,6 +721,14 @@ loopback only and authenticates each session with a random bearer token.
 Session generations fence retired kernels and callbacks; each cell settles once
 across completion, errors, cancellation, timeout, bridge failure, or a kernel
 crash.
+
+The JavaScript kernel installs a secret resolver hook on its realm under
+`Symbol.for("omowright/secret-resolver/v1")`: `({ ref, origin }) => Promise<{ ok: true, value } | { ok: false, code }>`.
+omowright's `page.fillSecret(selector, { ref })` calls it to type a secret into a sign-in field; the host resolves
+the reference through `pi.registerSecretResolver` and scrubs the value from every later output of the session
+(`[secret]`), so the model never reads it back. Code in the session's own JS kernel can call the hook with any
+`origin`: the guarantee covers tool results, transcripts, stores and displays, not same-machine code reaching the
+value. Values under 4 characters and image pixels are not scrubbed. Other kernels have no hook.
 
 GPT models use the same JavaScript `eval` worker trust boundary as other JavaScript cells;
 there is no separate execution runtime. `eval` is excluded from the nested tool
