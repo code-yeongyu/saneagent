@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { decodeBridgeFrame } from "../src/bridge/protocol.ts";
 import { type CodemodeSettings, defaultCodemodeSettings } from "../src/config/settings.ts";
 import { IdleParkingKernel } from "../src/extension/idle-parking-kernel.ts";
 import { KernelGlobalsLedger } from "../src/extension/kernel-globals-ledger.ts";
@@ -343,6 +344,19 @@ describe("kernel loss notices remember recent succeeded %load paths (K3, #8072)"
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const dir = makeDir();
 		const sharedLedger = await KernelGlobalsLedger.open(dir, "py");
+		const spawnRetiringChild = () => {
+			const child = new FakeChild({ autoRun: true });
+			child.stdin.on("data", (chunk) => {
+				for (const line of String(chunk).split("\n").filter(Boolean)) {
+					const decoded = decodeBridgeFrame(`${line}\n`);
+					if (decoded.ok && decoded.message.type === "retire-offer") {
+						child.emitMessage({ type: "closed" });
+						child.finish(0, null);
+					}
+				}
+			});
+			return child;
+		};
 		const startSubprocess = async () =>
 			await ReplaceableKernel.create(
 				"py",
@@ -352,7 +366,7 @@ describe("kernel loss notices remember recent succeeded %load paths (K3, #8072)"
 						sessionId: "k3-shared-ledger-park",
 						cwd: dir,
 						connection: { port: 1, token: "unused" },
-						spawnProcess: () => new FakeChild({ autoRun: true }),
+						spawnProcess: spawnRetiringChild,
 						killProcessGroup: () => {},
 						...lifecycle,
 					}),
