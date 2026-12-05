@@ -22,6 +22,10 @@ export type HandPlacement = "split-local" | "cross-machine";
  * block index in the message, tool call id): the same for every brain that dispatches this call of this turn in this
  * session, so a resumed or moved brain reaches the hand's record of it instead of running it again. The index keeps two
  * calls a provider gave one id apart.
+ *
+ * Precondition: the id is only as durable as `scope.id` (senpi#6043). A coding-agent session binds a scope id derived from
+ * its durable session id and root (`bindPipelineWitness`); a loop given no scope falls back to a random one per `Agent`
+ * or per batch (`agent.ts`, `agent-loop.ts`), and its ids then hold for that instance only.
  */
 export function remoteExecutionId(scope: ExecutionScope, turn: string, index: number, toolCallId: string): string {
 	return canonicalJson({ scope: scope.id, turn, index, toolCallId });

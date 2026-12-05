@@ -27,7 +27,10 @@ describe("durable remote execution ids (senpi#5867)", () => {
 		expect(rig.bodies).toEqual(["scope:call_1"]);
 	});
 
-	it("a fresh brain re-dispatching a call that already settled gets the hand's record: the tool runs once", async () => {
+	// senpi#6043: the session took this outcome (no durable record hook: it is acknowledged once emitted), so the hand
+	// dropped its result; the repeat is answered with the retention refusal, never by running the tool again. A result the
+	// session did not record stays with the hand and is recovered (durable-execution-review.test.ts).
+	it("a fresh brain re-dispatching a call whose result was taken gets result_expired: the tool runs once", async () => {
 		const rig = await openHandRig(handAdapters("linux"), { placement: "cross-machine" });
 		await rig.settle(rig.execute("scope", [call("call_1")], "parallel", "turn-1"), "the first dispatch settled");
 
@@ -38,10 +41,11 @@ describe("durable remote execution ids (senpi#5867)", () => {
 		);
 
 		expect(rig.bodies).toEqual(["scope:call_1"]);
-		expect(texts(result)).not.toEqual([]);
+		expect(texts(result)).toEqual(["The hand refused this tool call: result_expired"]);
 	});
 
-	it("after a move, the new owner re-dispatching the turn's call gets the hand's record; the tool ran once", async () => {
+	// senpi#6043: a call still in flight across a move is joined by the new owner (durable-execution-review.test.ts).
+	it("after a move, the new owner re-dispatching a taken call gets result_expired; the old owner is fenced", async () => {
 		const rig = await openEpochRig(handAdapters("linux"), {
 			brains: [
 				{ name: "brain-a", epoch: 1 },
@@ -52,14 +56,18 @@ describe("durable remote execution ids (senpi#5867)", () => {
 		await rig.settle(rig.execute("brain-a", "s", [call("call_1")], "turn-1"), "the first owner's call settled");
 
 		rig.setOwner("s", "brain-b");
-		await rig.settle(rig.execute("brain-b", "s", [call("call_1")], "turn-1"), "the new owner's re-dispatch settled");
+		const moved = await rig.settle(
+			rig.execute("brain-b", "s", [call("call_1")], "turn-1"),
+			"the new owner's re-dispatch settled",
+		);
 		const late = await rig.settle(
 			rig.execute("brain-a", "s", [call("call_2")], "turn-1"),
 			"the old owner's call settled",
 		);
 
 		expect(rig.bodies).toEqual(["s:call_1"]);
-		expect(JSON.stringify(late.messages)).toContain("refused");
+		expect(texts(moved)).toEqual(["The hand refused this tool call: result_expired"]);
+		expect(texts(late)).toEqual(["The hand refused this tool call: epoch_fenced"]);
 	});
 
 	it("ids differ across sessions, turns, block indexes and calls, and are stable for the same four", () => {

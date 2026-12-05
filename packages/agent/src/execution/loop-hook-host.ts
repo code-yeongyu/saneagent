@@ -68,7 +68,12 @@ interface Pending {
 	readonly reject: (error: Error) => void;
 }
 
-/** A hook call's durable key: the same for every loop that issues this hook of this turn in this session (senpi#5867). */
+/**
+ * A hook call's durable key: the same for every loop that issues this hook of this turn in this session (senpi#5867).
+ * `turn` is the turn's durable identity (`ToolHostCall.turn`: the issuing message's `timestamp:responseId`); `ordinal` is
+ * this call's position, from 0, among the calls of `event` the loop issues in `turn`, counted in issue order, so a loop
+ * that replays the turn issues each call under the key it had (senpi#6043).
+ */
 export function loopHookCallKey(session: string, turn: string, event: string, ordinal: number): string {
 	return canonicalJson({ session, turn, event, ordinal });
 }
