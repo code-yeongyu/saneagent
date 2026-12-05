@@ -9,9 +9,8 @@ afterEach(() => {
 	for (const h of harnesses.splice(0).reverse()) h.cleanup();
 });
 
-function lifecycleRecords(h: Harness) {
-	return h.session.sessionManager
-		.getEntries()
+async function lifecycleRecords(h: Harness) {
+	return (await h.session.sessionManager.getEntries())
 		.filter((entry) => entry.type === "custom" && entry.customType === "session-lifecycle")
 		.map((entry) => {
 			const data = (entry as { data: { state: string; epoch: number; runActive?: boolean } }).data;
@@ -25,14 +24,14 @@ it.each([1, 2])("writes exactly one running and one done record for person turn 
 	harnesses.push(h);
 	h.setResponses(Array.from({ length: turn }, (_, index) => fauxAssistantMessage(`Reply ${index + 1}.`)));
 	for (let index = 1; index < turn; index++) await runToAgentIdle(h, () => h.session.prompt(`Request ${index}`));
-	const before = lifecycleRecords(h).length;
+	const before = (await lifecycleRecords(h)).length;
 
 	// When the person sends one more prompt and the reply ends.
 	await runToAgentIdle(h, () => h.session.prompt(`Request ${turn}`));
 
 	// Then that turn wrote exactly the epoch's opening and its seal.
 	const epoch = h.session.lifecycle.epoch;
-	expect(lifecycleRecords(h).slice(before)).toEqual([
+	expect((await lifecycleRecords(h)).slice(before)).toEqual([
 		{ state: "running", epoch, runActive: true },
 		{ state: "done", epoch, runActive: false },
 	]);

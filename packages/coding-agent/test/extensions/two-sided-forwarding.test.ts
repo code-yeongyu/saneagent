@@ -84,6 +84,7 @@ const mixedSides =
 			return undefined;
 		};
 		pi.on("turn_start", () => undefined);
+		pi.on("tool_call", markAs("unrelated"), { tools: ["write"] });
 		pi.on("tool_call", markAs("first"));
 		pi.on("tool_call", markAs("declared"), { runs: "hand" });
 		pi.on("tool_call", markAs("second"));

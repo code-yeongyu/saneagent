@@ -172,7 +172,7 @@ describe("todo correction wiring", () => {
 		]);
 
 		await harness.session.prompt("initialize");
-		const currentPhases = getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch());
+		const currentPhases = getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch());
 		await harness.session.prompt("complete paraphrase");
 
 		const result = getLatestTodoResult(harness);
@@ -181,7 +181,7 @@ describe("todo correction wiring", () => {
 		expect(text).toContain('Task "Deploy API to production" not found');
 		expect(text).toContain('Did you mean "Do not deploy API to production"?');
 		expect(text).toContain("Remaining items (1):");
-		expect(getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch())).toEqual(currentPhases);
+		expect(getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch())).toEqual(currentPhases);
 
 		const { tool } = await captureTodoTool();
 		if (!tool.renderResult) throw new Error("Expected todo result renderer");
@@ -520,12 +520,12 @@ describe("todo normalizes near-canonical shapes before validation (#5332)", () =
 		]);
 
 		await harness.session.prompt("seed the list");
-		const seeded = getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch());
+		const seeded = getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch());
 		expect(seeded).toEqual(seededPhases);
 		await harness.session.prompt("run the case");
 		return {
 			result: getLatestTodoResult(harness),
-			phases: getLatestPhasesFromBranchEntries(harness.sessionManager.getBranch()),
+			phases: getLatestPhasesFromBranchEntries(await harness.sessionManager.getBranch()),
 			seeded,
 		};
 	}

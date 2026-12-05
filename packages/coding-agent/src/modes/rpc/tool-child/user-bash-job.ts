@@ -29,7 +29,7 @@ export interface UserBashUpdate {
 	readonly stream?: "stdout" | "stderr";
 }
 
-export function parseUserBashArgs(value: unknown): UserBashJobArgs {
+function parseUserBashArgs(value: unknown): UserBashJobArgs {
 	const field = (name: string): unknown =>
 		typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
 	const command = field("command");

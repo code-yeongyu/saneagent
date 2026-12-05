@@ -73,7 +73,7 @@ describe("senpi#6346: show_html_page claims an inline display only for a client 
 				fauxAssistantMessage("done"),
 			]);
 			await using host = await contextHost({ faux, extension: HTML_RENDER_EXTENSION });
-			await host.send("conn-app", { type: "set_client_info", capabilities: [...capabilities] });
+			await host.send("conn-app", { type: "set_client_info", width: 80, capabilities: [...capabilities] });
 			const opened = await host.open("conn-app", { promptSurface: "app" });
 			const sessionId = String(opened.sessionId);
 
