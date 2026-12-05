@@ -212,7 +212,7 @@ async function terminalSession() {
 			bystander.bytes,
 			JSON.stringify(state),
 			JSON.stringify(snapshot),
-			JSON.stringify(t.harness.session.sessionManager.getEntries()),
+			JSON.stringify(await t.harness.session.sessionManager.getEntries()),
 			file !== undefined && existsSync(file) ? readFileSync(file) : Buffer.alloc(0),
 			desktop.records
 				.filter((record) => record.type !== "mcp_presenter_secret_request")

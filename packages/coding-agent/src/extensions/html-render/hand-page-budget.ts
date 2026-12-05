@@ -67,37 +67,52 @@ export function withHandPageBudget(
 		},
 		async execute(call, options) {
 			// One decision per call: the result's tool_execution_end, its message events and the returned message agree.
-			const decisions = new Map<string, PageDowngrade | undefined>();
-			const budgeted = (toolCallId: string, toolName: string, result: PageResult): PageOverride | undefined => {
+			const decisions = new Map<string, Promise<PageDowngrade | undefined>>();
+			const budgeted = async (
+				toolCallId: string,
+				toolName: string,
+				result: PageResult,
+			): Promise<PageOverride | undefined> => {
 				if (toolName !== SHOW_HTML_PAGE_NAME) return undefined;
-				if (!decisions.has(toolCallId))
-					decisions.set(toolCallId, overBudget(call.calls, toolCallId, result.details, session, pending));
-				const downgrade = decisions.get(toolCallId);
+				let decision = decisions.get(toolCallId);
+				if (decision === undefined) {
+					decision = overBudget(call.calls, toolCallId, result.details, session, pending);
+					decisions.set(toolCallId, decision);
+				}
+				const downgrade = await decision;
 				return downgrade === undefined ? undefined : applied(downgrade, result.content);
 			};
-			const emit = (event: AgentEvent) => options.emit(budgetedEvent(event, budgeted));
+			// Events leave in the order the host emitted them: one that waits for its page's budget decision is not overtaken.
+			let emitted: Promise<void> = Promise.resolve();
+			const emit = (event: AgentEvent): Promise<void> => {
+				emitted = emitted.then(async () => options.emit(await budgetedEvent(event, budgeted)));
+				return emitted;
+			};
 			const outcome = await host.execute(call, { ...options, emit });
+			await emitted;
 			return {
 				...outcome,
-				messages: outcome.messages.map((message) => ({
-					...message,
-					...budgeted(message.toolCallId, message.toolName, message),
-				})),
+				messages: await Promise.all(
+					outcome.messages.map(async (message) => ({
+						...message,
+						...(await budgeted(message.toolCallId, message.toolName, message)),
+					})),
+				),
 			};
 		},
 	};
 }
 
-function budgetedEvent(
+async function budgetedEvent(
 	event: AgentEvent,
-	budgeted: (toolCallId: string, toolName: string, result: PageResult) => PageOverride | undefined,
-): AgentEvent {
+	budgeted: (toolCallId: string, toolName: string, result: PageResult) => Promise<PageOverride | undefined>,
+): Promise<AgentEvent> {
 	if (event.type === "tool_execution_end") {
-		const override = budgeted(event.toolCallId, event.toolName, event.result);
+		const override = await budgeted(event.toolCallId, event.toolName, event.result);
 		return override === undefined ? event : { ...event, result: { ...event.result, ...override } };
 	}
 	if ((event.type === "message_start" || event.type === "message_end") && event.message.role === "toolResult") {
-		const override = budgeted(event.message.toolCallId, event.message.toolName, event.message);
+		const override = await budgeted(event.message.toolCallId, event.message.toolName, event.message);
 		return override === undefined ? event : { ...event, message: { ...event.message, ...override } };
 	}
 	return event;
@@ -136,13 +151,13 @@ function olderHandOwnText(downgrade: PageDowngrade, content: ResultContent): num
 }
 
 /** The page handed as written when the session's budget has no room for it; undefined when it keeps its images. */
-function overBudget(
+async function overBudget(
 	calls: readonly AgentToolCall[],
 	toolCallId: string,
 	details: unknown,
 	session: HandPageBudgetSession,
 	pending: PendingHandedPages,
-): PageDowngrade | undefined {
+): Promise<PageDowngrade | undefined> {
 	const written = calls.find((call) => call.id === toolCallId)?.arguments.html;
 	if (
 		!isJsonObject(details) ||
@@ -152,7 +167,7 @@ function overBudget(
 		typeof written !== "string"
 	)
 		return undefined;
-	const reservation = reserveHandedPage(session.sessionManager, pending, toolCallId, details.html.length);
+	const reservation = await reserveHandedPage(session.sessionManager, pending, toolCallId, details.html.length);
 	if (reservation.inlined) return undefined;
 	const text = handedPageText({
 		path: details.path,

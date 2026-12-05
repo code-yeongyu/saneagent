@@ -18,7 +18,7 @@ function isSafeIntegerAtLeast(value: unknown, minimum: number): value is number 
 	return Number.isSafeInteger(value) && (value as number) >= minimum;
 }
 
-export function isLegacyV3SessionHeader(value: unknown): value is LegacyV3SessionHeader {
+function isLegacyV3SessionHeader(value: unknown): value is LegacyV3SessionHeader {
 	return (
 		isRecord(value) &&
 		value.type === "session" &&
@@ -31,7 +31,7 @@ export function isLegacyV3SessionHeader(value: unknown): value is LegacyV3Sessio
 	);
 }
 
-export function isJsonlStorageHeader(value: unknown): value is JsonlStorageHeader {
+function isJsonlStorageHeader(value: unknown): value is JsonlStorageHeader {
 	return (
 		isRecord(value) &&
 		value.kind === "header" &&

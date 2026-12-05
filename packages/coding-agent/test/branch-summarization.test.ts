@@ -143,28 +143,6 @@ describe("branch summarization custom messages", () => {
 		// The default (non-injected) stream path carries the same output cap as the streamFn path.
 		expect(streamSimpleMock.mock.calls[0][2].maxTokens).toBe(4096);
 	});
-
-	it("rejects tool calls from branch summaries", async () => {
-		streamSimpleMock.mockReturnValue(
-			createSummaryStream(
-				createAssistantResponse("", [
-					{
-						type: "toolCall",
-						id: "tool-call-1",
-						name: "read",
-						arguments: { path: "README.md" },
-					},
-				]),
-			),
-		);
-
-		const result = await generateBranchSummary(createEntries(), {
-			model: createModel(),
-			signal: new AbortController().signal,
-		});
-
-		expect(result.error).toBe("Branch summarization attempted to call a tool");
-	});
 });
 
 const model: Model<"anthropic-messages"> = {

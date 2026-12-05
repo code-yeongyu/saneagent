@@ -19,11 +19,11 @@ interface PromptLeafRefusal {
  * later, at a leaf this admission-time check never sees, so it cannot carry the guard; neither can a prompt a live hold
  * would keep as a notice, which a later turn consumes at another leaf.
  */
-export function refusePromptAtMovedLeaf(
+export async function refusePromptAtMovedLeaf(
 	session: AgentSession,
 	command: PromptLeafGuard,
 	heldAsNotice: boolean,
-): PromptLeafRefusal | undefined {
+): Promise<PromptLeafRefusal | undefined> {
 	const { expectedLeafId } = command;
 	if (expectedLeafId === undefined) return undefined;
 	if (command.streamingBehavior !== undefined)
@@ -38,7 +38,7 @@ export function refusePromptAtMovedLeaf(
 			errorCode: RPC_ERROR_INVALID_ARGUMENT,
 		};
 	try {
-		assertExpectedLeaf(expectedLeafId, lifecycleEditLeaf(session.sessionManager, expectedLeafId));
+		assertExpectedLeaf(expectedLeafId, await lifecycleEditLeaf(session.sessionManager, expectedLeafId));
 		return undefined;
 	} catch (err) {
 		if (err instanceof AssistantEditError) return { message: err.message, errorCode: RPC_ERROR_STALE_LEAF };

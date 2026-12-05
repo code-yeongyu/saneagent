@@ -21,7 +21,7 @@ export function pruneToolResults(messages: AgentMessage[], contextWindow: number
 	});
 }
 
-export function truncateContextMessages(messages: AgentMessage[]): AgentMessage[] {
+function truncateContextMessages(messages: AgentMessage[]): AgentMessage[] {
 	const toolResults = messages
 		.filter((message) => message.role === "toolResult")
 		.map((message) => ({ content: message.content, details: undefined }));

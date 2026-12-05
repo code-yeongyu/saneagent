@@ -57,7 +57,7 @@ async function setup(outcome: "accept" | "reject" | "fail" | "oversized" | "unsa
 		settings,
 		extensionFactories: [
 			(pi: ExtensionAPI) => {
-				pi.on("session_before_compact", (event) => {
+				pi.on("session_before_compact", async (event) => {
 					attempts.push(event.reason);
 					if (event.reason !== "manual" || outcome === "reject") {
 						return { cancel: true, rejectionCause: "external-owner", reason: "provider owns compaction" };
@@ -69,7 +69,7 @@ async function setup(outcome: "accept" | "reject" | "fail" | "oversized" | "unsa
 							100_000,
 							"summarization-empty-summary",
 							{},
-							harness.sessionManager.getBranch(),
+							await harness.sessionManager.getBranch(),
 						);
 						expect(result).toBeDefined();
 						return { compaction: result };
@@ -119,7 +119,7 @@ async function setup(outcome: "accept" | "reject" | "fail" | "oversized" | "unsa
 	} else {
 		harness.sessionManager.appendMessage(stale);
 	}
-	harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	requireCompaction(harness);
 	await harness.session.bindExtensions({});
 	return { harness, attempts };
@@ -141,11 +141,11 @@ describe("#3062: resume uses context projected after accepted compaction", () =>
 	it.each(["reject", "fail"] as const)("keeps old usage when manual compaction %ss", async (outcome) => {
 		const { harness } = await setup(outcome);
 		await expect(harness.session.compact()).rejects.toThrow();
-		expect(harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(false);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(false);
 		expect(
 			estimateProjectedContextTokens(
-				harness.sessionManager.buildSessionProjection(),
-				harness.sessionManager.getBranch(),
+				await harness.sessionManager.buildSessionProjection(),
+				await harness.sessionManager.getBranch(),
 			).usageTokens,
 		).toBeGreaterThanOrEqual(90_000);
 		const callsBefore = harness.faux.getCallLog().length;
@@ -158,7 +158,7 @@ describe("#3062: resume uses context projected after accepted compaction", () =>
 	it("still refuses when the accepted summary and retained messages exceed the envelope", async () => {
 		const { harness } = await setup("oversized");
 		await harness.session.compact();
-		expect(harness.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await harness.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(true);
 
 		await expect(harness.session.prompt("continue")).rejects.toThrow(/compaction threshold/);
 
@@ -169,13 +169,13 @@ describe("#3062: resume uses context projected after accepted compaction", () =>
 		const { harness, attempts } = await setup();
 		await harness.session.compact();
 		harness.sessionManager.appendMessage(answerWithUsage(input));
-		harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		requireCompaction(harness);
 		harness.setResponses([answerWithUsage(1_000)]);
 		expect(
 			estimateProjectedContextTokens(
-				harness.sessionManager.buildSessionProjection(),
-				harness.sessionManager.getBranch(),
+				await harness.sessionManager.buildSessionProjection(),
+				await harness.sessionManager.getBranch(),
 			).usageTokens,
 		).toBeGreaterThanOrEqual(input);
 
@@ -192,10 +192,10 @@ describe("#3062: resume uses context projected after accepted compaction", () =>
 
 	it("admits the repaired #3060 suffix while keeping its original persisted result", async () => {
 		const { harness, attempts } = await setup("unsafe");
-		const original = harness.sessionManager.getBranch().at(-1);
+		const original = (await harness.sessionManager.getBranch()).at(-1);
 		await harness.session.compact();
 		expect(hasUnsafeRetainedContent(convertToLlm(harness.session.messages))).toBe(false);
-		expect(harness.sessionManager.getBranch().find((entry) => entry.id === original?.id)).toEqual(original);
+		expect((await harness.sessionManager.getBranch()).find((entry) => entry.id === original?.id)).toEqual(original);
 		harness.setResponses([answerWithUsage(1_000)]);
 
 		await harness.session.prompt("continue");
