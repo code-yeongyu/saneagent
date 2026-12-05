@@ -15,7 +15,7 @@ import { getProviderEnvValue } from "../../utils/provider-env.ts";
 import { sleep } from "../../utils/sleep.ts";
 import { OAUTH_CANCEL_HEADER, type OAuthCallbackServer, startOAuthCallbackServer } from "./callback-server.ts";
 
-export const CHATGPT_CALLBACK_PORTS: readonly number[] = [1455, 1457];
+const CHATGPT_CALLBACK_PORTS: readonly number[] = [1455, 1457];
 const PORTS_ENV = "PI_CHATGPT_OAUTH_CALLBACK_PORTS";
 const CALLBACK_PATH = "/auth/callback";
 const CANCEL_PATH = "/cancel";

@@ -5,16 +5,22 @@
  * `get_state.currentTurnId`. The field checks run on the local connection and inside `validateRpcInboundRecord`, so
  * both paths refuse the same records.
  */
+import type { HoldKind } from "../../core/engine-turn-hold.ts";
+import type { EngineTurnCap } from "../../core/engine-turn-limit.ts";
 import type {
 	ExternalAdmissionKind,
 	ExternalDeliverAs,
 	SessionControlSender,
 } from "../../core/extensions/session-control-types.ts";
+import type { SessionRowHold } from "./session-row-hold.ts";
 
 export interface RpcAdmitExternalMessageCommand {
 	id?: string;
 	type: "admit_external_message";
-	/** The delivery's id: admitting an id this runtime already holds or wrote answers `already_admitted`. */
+	/**
+	 * The delivery's id, in the same id space as a prompt's `clientMessageId` (senpi#7479): the same message under an id
+	 * the session already admitted answers `already_admitted`, a different one `id_conflict`.
+	 */
 	deliveryId: string;
 	/** What the model reads, provenance included. */
 	text: string;
@@ -22,6 +28,7 @@ export interface RpcAdmitExternalMessageCommand {
 	sender?: SessionControlSender;
 	/** The message as its sender wrote it, for human surfaces. */
 	displayText?: string;
+	/** `notice` (capability `delivery_notice`) never starts or adds a turn and takes no `expectedTurnId` or `whenIdle`. */
 	deliverAs: ExternalDeliverAs;
 	/** The turn the sender observed (`get_state.currentTurnId`); a steer is admitted only while it is current. */
 	expectedTurnId?: string;
@@ -31,11 +38,43 @@ export interface RpcAdmitExternalMessageCommand {
 	chainCount?: number;
 }
 
-export interface RpcAdmitExternalMessageReply {
-	kind: ExternalAdmissionKind;
+export interface RpcAdmitExternalMessageAdmission {
+	readonly queuePosition?: number | null;
+	readonly hold?: SessionRowHold;
+	kind: Exclude<ExternalAdmissionKind, "already_admitted">;
 	/** The session's turn when the delivery was admitted, in `get_state.currentTurnId`'s form. */
 	turnId: string;
+	/** `held` only: the kinds of the holds that keep the delivery until a person releases them (senpi#6490). */
+	holds?: HoldKind[];
+	/** `held` only: the engine-turn cap that stopped the delivery's turn (senpi#7138). */
+	engineTurnCap?: EngineTurnCap;
 }
+
+/**
+ * The session already admitted a different message under this id, as a prompt or as a delivery (senpi#7479). Nothing
+ * was admitted, and the answer names the id only: never the other message, its sender or its device.
+ */
+export interface RpcAdmitExternalMessageIdConflict {
+	kind: "id_conflict";
+	deliveryId: string;
+}
+
+/**
+ * The id was admitted before (senpi#7479). In the process that admitted it the answer carries the session's turn; after
+ * a reopen, a duplicate of a written delivery is known from the transcript only, which records no turn, so it has none.
+ */
+export interface RpcAdmitExternalMessageAlreadyAdmitted {
+	kind: "already_admitted";
+	turnId?: string;
+	/** A delivery's place while it waits (senpi#7590): `null` once it is no longer waiting; absent for a prompt's id. */
+	readonly queuePosition?: number | null;
+	readonly hold?: SessionRowHold;
+}
+
+export type RpcAdmitExternalMessageReply =
+	| RpcAdmitExternalMessageAdmission
+	| RpcAdmitExternalMessageAlreadyAdmitted
+	| RpcAdmitExternalMessageIdConflict;
 
 export interface RpcAdmitExternalMessageResponse {
 	id?: string;
@@ -82,7 +121,11 @@ function fieldProblem(value: Record<string, unknown>, maxTextCharacters: number)
 	if (!boundedId(value.deliveryId)) return "needs deliveryId, a non-empty string of at most 256 characters.";
 	if (typeof value.text !== "string" || value.text.trim() === "" || value.text.length > maxTextCharacters)
 		return `needs text, a non-empty string of at most ${maxTextCharacters} characters.`;
-	if (value.deliverAs !== "steer" && value.deliverAs !== "followUp") return 'deliverAs must be "steer" or "followUp".';
+	if (value.deliverAs !== "steer" && value.deliverAs !== "followUp" && value.deliverAs !== "notice")
+		return 'deliverAs must be "steer", "followUp" or "notice".';
+	// A notice takes no turn (senpi#7964), so a record naming one is refused rather than silently ignored.
+	if (value.deliverAs === "notice" && (value.expectedTurnId !== undefined || value.whenIdle !== undefined))
+		return 'a "notice" never starts or joins a turn: omit expectedTurnId and whenIdle.';
 	if (
 		value.displayText !== undefined &&
 		(typeof value.displayText !== "string" || value.displayText.length > maxTextCharacters)

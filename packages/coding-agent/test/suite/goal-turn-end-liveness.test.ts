@@ -453,8 +453,8 @@ describe("collectTurnEndLivenessInput reads the hold ledger (#3863, senpi#3860)"
 		["an engine without the ledger", {}, undefined],
 		["a released ledger", { engineTurnsHeld: (): boolean => false }, undefined],
 		["an active ledger", { engineTurnsHeld: (): boolean => true }, "unattended"],
-	] as const)("maps %s to ledgerHold %s", (_label, extra, ledgerHold) => {
-		const collected = collectTurnEndLivenessInput(ctxWith(extra), event, state);
+	] as const)("maps %s to ledgerHold %s", async (_label, extra, ledgerHold) => {
+		const collected = await collectTurnEndLivenessInput(ctxWith(extra), event, state);
 		expect(collected.ledgerHold).toBe(ledgerHold);
 		expect(evaluateTurnEndLiveness(collected).kind).toBe(ledgerHold === undefined ? "waiting" : "held");
 	});
@@ -482,8 +482,8 @@ describe("the queued-message wake follows the session's per-entry origin tag (#3
 		["a person's queued input", true, "user-input-queued"],
 		["only extension or engine messages", false, "pending-messages"],
 		["an engine without the per-entry tag", undefined, "pending-messages"],
-	] as const)("maps a pending queue holding %s to %s", (_label, personQueued, kind) => {
-		expect(collectTurnEndLivenessInput(ctxWith(personQueued, false), endOfTurn, state).expectations).toEqual([
+	] as const)("maps a pending queue holding %s to %s", async (_label, personQueued, kind) => {
+		expect((await collectTurnEndLivenessInput(ctxWith(personQueued, false), endOfTurn, state)).expectations).toEqual([
 			{ kind },
 		]);
 	});
@@ -495,9 +495,9 @@ describe("the queued-message wake follows the session's per-entry origin tag (#3
 			{ kind: "waiting", on: [{ kind: "user-input-queued" }], heldBy: "unattended" },
 		],
 		["an extension-queued message stays held", false, { kind: "held", reason: "unattended" }],
-	] as const)("under an active hold, %s", (_label, personQueued, verdict) => {
+	] as const)("under an active hold, %s", async (_label, personQueued, verdict) => {
 		expect(
-			evaluateTurnEndLiveness(collectTurnEndLivenessInput(ctxWith(personQueued, true), endOfTurn, state)),
+			evaluateTurnEndLiveness(await collectTurnEndLivenessInput(ctxWith(personQueued, true), endOfTurn, state)),
 		).toEqual(verdict);
 	});
 });

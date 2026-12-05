@@ -4,7 +4,6 @@ import type {
 	CustomEntry,
 	Entry,
 	EntryScan,
-	EntryStructure,
 	MessageEntry,
 } from "@earendil-works/pi-agent-core";
 import { joinSqlFragments, type SqlQuery, sql } from "../sql.ts";
@@ -96,10 +95,6 @@ export class EntryRowWriter {
 	}
 }
 
-export function insertEntryRow(db: SqliteDatabase, sessionId: string, entry: Entry): void {
-	db.prepare(INSERT_ENTRY_SQL).run(...entryRowParams(sessionId, entry));
-}
-
 export function decodeEntryRow(row: EntryRow): Entry {
 	const base = {
 		id: row.id,
@@ -118,17 +113,6 @@ export function decodeEntryRow(row: EntryRow): Entry {
 			if (row.custom_type === null) throw new Error(`Custom entry ${row.id} is missing custom_type`);
 			return { ...base, type: "custom", customType: row.custom_type, ...parsePayload<CustomEntry>(row) };
 	}
-}
-
-export function entryStructureFromRow(row: EntryRow): EntryStructure {
-	return {
-		id: row.id,
-		parentId: row.parent_id,
-		seq: row.seq,
-		timestamp: row.timestamp,
-		type: row.type,
-		...(row.custom_type === null ? {} : { customType: row.custom_type }),
-	};
 }
 
 export function readEntryRows(db: SqliteDatabase, sessionId: string, ids: readonly string[]): EntryRow[] {

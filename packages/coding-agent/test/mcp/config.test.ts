@@ -5,10 +5,11 @@ import {
 	McpConfigValidationError,
 	mergeExtensionMcpServers,
 } from "../../src/core/extensions/builtin/mcp/config.ts";
-import { makeRoot, writeJson } from "./config-test-helpers.ts";
+import { makeRoot, writeJson, writeRaw } from "./config-test-helpers.ts";
 
 const TOKEN_EXPR = "$" + "{TOKEN}";
 const TOKEN_DEFAULT_EXPR = "$" + "{TOKEN:-global}";
+const K_EXPR = "$" + "{K}";
 const CLAUDE_ARG_DEFAULT_EXPR = "$" + "{CLAUDE_ARG:-from-default}";
 
 describe("mcp config", () => {
@@ -99,9 +100,107 @@ describe("mcp config", () => {
 			mcpServers: { x: { command: "npx", args: "not-an-array" } },
 		});
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			new McpConfigValidationError("Invalid MCP config at mcpServers.x.args: Expected array"),
-		);
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.x).toMatchObject({ state: "invalid", problem: "mcpServers.x.args: must be array" });
+	});
+
+	it("D-38: a type sse entry is invalid with one diagnostic and the rest of the file loads", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				old: { type: "sse", url: "https://x.example/sse" },
+				fs: { command: "node", args: ["s.js"] },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.fs?.state).toBe("enabled");
+		expect(result.servers.old?.state).toBe("invalid");
+		expect(result.servers.old?.problem).toContain("/mcp");
+		expect(result.diagnostics).toHaveLength(1);
+		expect(result.diagnostics[0]).toContain("old");
+	});
+
+	it("D-08: a literal oauth.clientSecret makes a project entry invalid; references and global literals load", () => {
+		const root = makeRoot();
+		const secretKey = "clientSecret";
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				globalLiteral: { url: "https://g.example/mcp", oauth: { clientId: "g", [secretKey]: "s3cr3t-g" } },
+			},
+		});
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), {
+			mcpServers: {
+				leaked: { url: "https://p.example/mcp", oauth: { clientId: "p", [secretKey]: "s3cr3t-p" } },
+				referenced: { url: "https://r.example/mcp", oauth: { clientId: "r", [secretKey]: { $env: "R_SECRET" } } },
+				interpolated: { url: "https://i.example/mcp", oauth: { clientId: "i", [secretKey]: "$" + "{I_SECRET}" } },
+			},
+		});
+
+		const result = loadMcpConfig({
+			agentDir: root.agentDir,
+			cwd: root.cwd,
+			env: { I_SECRET: "from-env" },
+			projectTrusted: true,
+		});
+
+		expect(result.servers.leaked?.state).toBe("invalid");
+		expect(result.servers.interpolated?.state).toBe("enabled");
+		expect(result.servers.referenced?.state).toBe("enabled");
+		expect(result.servers.globalLiteral?.state).toBe("enabled");
+		expect(result.diagnostics.filter((d) => d.includes("leaked"))).toHaveLength(1);
+		expect(result.diagnostics.join("\n")).not.toContain("s3cr3t-p");
+	});
+
+	it("D-12: an oauth.callbackUrl that is not a loopback http URI makes the entry invalid at load", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				remote: { url: "https://a.example/mcp", oauth: { callbackUrl: "https://example.com/cb" } },
+				malformed: { url: "https://b.example/mcp", oauth: { callbackUrl: "not a url" } },
+				loopback: { url: "https://c.example/mcp", oauth: { callbackUrl: "http://localhost:8123/oauth/cb" } },
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.remote?.state).toBe("invalid");
+		expect(result.servers.malformed?.state).toBe("invalid");
+		expect(result.servers.loopback?.state).toBe("enabled");
+		expect(result.diagnostics).toHaveLength(2);
+	});
+
+	it("D-13: an oauth.authServerMetadataUrl that is not https or loopback http makes the entry invalid at load", () => {
+		const root = makeRoot();
+		const key = "authServerMetadataUrl";
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				cleartext: {
+					url: "https://a.example/mcp",
+					oauth: { [key]: "http://idp.example/.well-known/oauth-authorization-server" },
+				},
+				malformed: { url: "https://b.example/mcp", oauth: { [key]: "not a url" } },
+				secure: {
+					url: "https://c.example/mcp",
+					oauth: { [key]: "https://idp.example/.well-known/oauth-authorization-server" },
+				},
+				loopback: {
+					url: "https://d.example/mcp",
+					oauth: { [key]: "http://127.0.0.1:9000/.well-known/oauth-authorization-server" },
+				},
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.cleartext?.state).toBe("invalid");
+		expect(result.servers.malformed?.state).toBe("invalid");
+		expect(result.servers.secure?.state).toBe("enabled");
+		expect(result.servers.loopback?.state).toBe("enabled");
+		expect(result.diagnostics.filter((d) => d.includes("cleartext"))).toHaveLength(1);
+		expect(result.diagnostics.filter((d) => d.includes("malformed"))).toHaveLength(1);
 	});
 
 	it("keeps configHash stable under object key reordering", () => {
@@ -166,7 +265,7 @@ describe("mcp config", () => {
 		});
 	});
 
-	it("rejects OAuth callbackPort values outside integer TCP port range", () => {
+	it("marks an entry with an OAuth callbackPort outside the TCP port range invalid", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
 			mcpServers: {
@@ -179,9 +278,12 @@ describe("mcp config", () => {
 			},
 		});
 
-		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
-			/callbackPort/,
-		);
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.badPort).toMatchObject({
+			state: "invalid",
+			problem: expect.stringContaining("badPort.oauth.callbackPort"),
+		});
 	});
 
 	it("validates and round-trips keep-alive server lifecycle", () => {
@@ -273,7 +375,7 @@ describe("mcp config", () => {
 
 		expect(result.servers.defaults.config).toMatchObject({
 			idleTimeoutMin: 10,
-			requestTimeoutMs: 30_000,
+			requestTimeoutMs: 60_000,
 		});
 	});
 
@@ -294,6 +396,132 @@ describe("mcp config", () => {
 			command: "node",
 			directTools: true,
 		});
+	});
+
+	// Config contract (audit D-54): each entry is validated on its own; one foreign or broken entry never disables the file.
+	it("loads every entry and reports one diagnostic for an unknown key", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: { a: { command: "node" }, b: { command: "node", autoApprove: ["x"] } },
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.a).toMatchObject({ state: "enabled" });
+		expect(result.servers.b).toMatchObject({ state: "enabled", config: { command: "node" } });
+		expect(result.servers.b.config).not.toHaveProperty("autoApprove");
+		expect(result.diagnostics).toEqual([expect.stringContaining("b.autoApprove")]);
+	});
+
+	it("marks only the entry with a wrongly typed field invalid", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { a: { command: "node" }, c: { command: 5 } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.a).toMatchObject({ state: "enabled" });
+		expect(result.servers.c).toMatchObject({ state: "invalid", problem: expect.stringContaining("c.command") });
+		expect(result.diagnostics).toEqual([expect.stringContaining("c.command")]);
+	});
+
+	it("ignores an unknown setting with one diagnostic", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), { settings: { bogus: 1 }, mcpServers: { a: { command: "node" } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.a).toMatchObject({ state: "enabled" });
+		expect(result.diagnostics).toEqual([expect.stringContaining("settings.bogus")]);
+	});
+
+	it("still rejects a trusted file that is not JSON", () => {
+		const root = makeRoot();
+		writeRaw(join(root.agentDir, "mcp.json"), "{");
+
+		expect(() => loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true })).toThrow(
+			McpConfigValidationError,
+		);
+	});
+
+	// Config portability contract (audit D-55): pi's documented server keys normalize to senpi's fields.
+	it("normalizes pi's server keys without diagnostics", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: {
+				docs: {
+					url: "https://example.com/mcp",
+					type: "streamable-http",
+					timeout: 45,
+					description: "d",
+					protocol: "2026-07-28",
+					oauth: { scope: "a b", clientName: "n" },
+				},
+			},
+		});
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.diagnostics).toEqual([]);
+		expect(result.servers.docs).toMatchObject({
+			state: "enabled",
+			transport: "http",
+			config: {
+				type: "http",
+				requestTimeoutMs: 45_000,
+				description: "d",
+				protocol: "2026-07-28",
+				oauth: { scopes: ["a", "b"], clientName: "n" },
+			},
+		});
+	});
+
+	it("loads a pi exposure with no senpi equivalent at the default exposure with one diagnostic", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { x: { command: "node", exposure: "codemode" } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.x).toMatchObject({ state: "enabled", config: { exposure: "auto" } });
+		expect(result.diagnostics).toEqual([expect.stringContaining("x.exposure")]);
+	});
+
+	// Config merge contract (audit D-56): an endpoint-less project entry overrides only exposure fields of the global one.
+	it("applies an endpoint-less project entry as an override of the global server", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), {
+			mcpServers: { X: { command: "node", args: ["s.js"], enabled: false, env: { K: K_EXPR } } },
+		});
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), { mcpServers: { X: { enabled: true } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env: { K: "v" }, projectTrusted: true });
+
+		expect(result.servers.X).toMatchObject({
+			source: "global",
+			state: "enabled",
+			config: { command: "node", args: ["s.js"], env: { K: "v" }, enabled: true },
+		});
+		expect(result.diagnostics).toEqual([]);
+	});
+
+	it("ignores a project override that sets other fields and keeps the global server", () => {
+		const root = makeRoot();
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { X: { command: "node", enabled: false } } });
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), { mcpServers: { X: { enabled: true, env: { K: "v" } } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.X).toMatchObject({ source: "global", state: "disabled" });
+		expect(result.diagnostics).toEqual([expect.stringContaining("X")]);
+	});
+
+	it("ignores a project override of a server no other file defines", () => {
+		const root = makeRoot();
+		writeJson(join(root.cwd, ".senpi", "mcp.json"), { mcpServers: { Y: { enabled: true } } });
+
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, projectTrusted: true });
+
+		expect(result.servers.Y).toBeUndefined();
+		expect(result.diagnostics).toEqual([expect.stringContaining("Y")]);
 	});
 
 	it("validates and round-trips output guard maxLines", () => {

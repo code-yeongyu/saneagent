@@ -285,8 +285,12 @@ function anchorPayloadOf(entry: SessionEntry): AnchorPayload | undefined {
  * to full. When no specific anchor id was recorded (the autonomous preamble carries none),
  * any surviving tick delivery for that loop counts as the anchor.
  */
-function anchorPresent(ctx: ExtensionContext, loopId: LoopId, deliveryId: DeliveryId | undefined): boolean {
-	return ctx.sessionManager.buildContextEntries().some((entry) => {
+async function anchorPresent(
+	ctx: ExtensionContext,
+	loopId: LoopId,
+	deliveryId: DeliveryId | undefined,
+): Promise<boolean> {
+	return (await ctx.sessionManager.buildContextEntries()).some((entry) => {
 		const payload = anchorPayloadOf(entry);
 		if (payload === undefined) return false;
 		if (payload.loopId !== undefined && payload.loopId !== loopId) return false;
@@ -778,7 +782,7 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 
 			for (const entry of Object.values(scheduler.getState().entries)) {
 				const anchorDeliveryId = entry.sentinelDelivery.lastLoopFileDelivered?.anchorDeliveryId;
-				const anchored = anchorPresent(nextCtx, entry.id, anchorDeliveryId);
+				const anchored = await anchorPresent(nextCtx, entry.id, anchorDeliveryId);
 				const needsFull = !anchored && hasAnchoredDelivery(entry.sentinelDelivery);
 				deliveryStates.set(entry.id, {
 					...entry.sentinelDelivery,
@@ -840,11 +844,12 @@ export function createLoopExtension(deps: LoopExtensionDeps = {}): ExtensionFact
 			else await pauseAttributedLoop();
 		}
 
-		pi.on("session_shutdown", async () => {
+		pi.on("session_shutdown", async (event) => {
 			const active = scheduler;
 			if (active !== undefined) {
-				// Shutdown SUSPENDS: every senpi shutdown reason leaves the session resumable,
-				// so the snapshot must carry no terminal reason.
+				// Shutdown SUSPENDS: every senpi shutdown reason leaves the session resumable, so the snapshot
+				// carries no terminal reason. A graceful close ends them "stopped" instead (oh-my-openagent#14313).
+				if (event.closed === true) active.stop("all", "the session was closed on request");
 				active.onShutdown();
 				await persist();
 			}

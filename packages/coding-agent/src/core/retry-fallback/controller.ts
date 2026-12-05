@@ -22,7 +22,9 @@ import type {
 	RetryFallbackControllerDeps,
 } from "./controller-types.ts";
 import { releaseOnCredentialChange, releaseOnLimitReset } from "./credential-recovery.ts";
+import type { AccountLimits } from "../subscription-limits/limit-store.ts";
 import { pinAfterSwitch } from "./pin.ts";
+import type { FallbackRevertPolicy } from "./settings.ts";
 import { isPureNetworkTransient } from "./transient-network.ts";
 import { type UsageLimitScopeProbe, UnusableEntries } from "./unusable.ts";
 import { type UsageLimitScope, usageLimitScope } from "./usage-limit.ts";
@@ -105,6 +107,10 @@ export class RetryFallbackController {
 		return this.unusable.releaseAccountHold(provider);
 	}
 
+	releaseAccountHoldShownServable(provider: string, usage: readonly AccountLimits[]): boolean {
+		return this.unusable.releaseAccountHoldShownServable(provider, usage);
+	}
+
 	resetTurn(): void {
 		this.triedSelectors.clear();
 		this.refusedProviders.clear();
@@ -157,10 +163,12 @@ export class RetryFallbackController {
 	}
 
 	/**
-	 * Revert to the chain's original model at a turn boundary. Fires for unpinned
-	 * state under the cooldown-expiry policy once the original selector is no longer
-	 * suppressed and is still usable; pinned state and the "never" policy hold the
-	 * fallback model. One exception outranks both the cooldown and the policy: a
+	 * Revert to the chain's original model at a boundary. Under the default `turn` policy a
+	 * fallback ends with its turn: every turn boundary returns to the original whatever its
+	 * cooldown or hold, and a continuation inside the turn keeps the fallback (senpi#7989).
+	 * The staying policies: `cooldown-expiry` reverts unpinned state once the original selector
+	 * is no longer suppressed and is still usable; pinned state and `never` hold the fallback
+	 * model. One exception outranks both the cooldown and the policy: a
 	 * fallback that is itself known unusable (billing or an account limit) while the
 	 * original is not is never where the session rests (senpi#2376). An original that is
 	 * itself still held (an account usage limit with the reset it named, which can outlast
@@ -168,10 +176,8 @@ export class RetryFallbackController {
 	 * At a turn boundary, a changed credential on the original's provider first releases
 	 * its billing pin and parks (senpi#4099).
 	 */
-	async maybeRestorePrimary(
-		revertPolicy: "cooldown-expiry" | "never",
-		boundary: "turn" | "continuation" = "turn",
-	): Promise<boolean> {
+	async maybeRestorePrimary(boundary: "turn" | "continuation" = "turn"): Promise<boolean> {
+		const revertPolicy = this.deps.getSettings().revertPolicy;
 		const heldForNetworkBlip = this.heldForNetworkBlip && boundary === "continuation";
 		if (boundary === "turn") this.heldForNetworkBlip = false;
 		const state = this.state;
@@ -180,6 +186,10 @@ export class RetryFallbackController {
 		const selector = parseFallbackSelector(state.originalSelector, this.deps.registry);
 		const model = selector && this.deps.registry.find(selector.provider, selector.id);
 		if (!model) return false;
+		if (revertPolicy === "turn") {
+			if (boundary !== "turn" || !this.deps.isAuthAvailable(model.provider)) return false;
+			return await this.revertTo(model, state, current, false);
+		}
 		if (boundary === "turn") await releaseOnCredentialChange(state, model, this.deps, this.unusable);
 		releaseOnLimitReset(state, model, this.deps, this.unusable);
 		if (state.pinned || !this.deps.isAuthAvailable(model.provider)) return false;
@@ -189,6 +199,15 @@ export class RetryFallbackController {
 			(heldForNetworkBlip || this.unusable.isUnusable(model) || !this.originalRecovered(state, revertPolicy))
 		)
 			return false;
+		return await this.revertTo(model, state, current, stranded);
+	}
+
+	private async revertTo(
+		model: Model<Api>,
+		state: ActiveFallbackState,
+		current: { model: Model<Api>; thinkingLevel?: ThinkingLevel },
+		stranded: boolean,
+	): Promise<true> {
 		// User override wins: only restore the original thinking level when the
 		// current level still equals the level the fallback switch applied. A manual
 		// setThinkingLevel clears lastAppliedThinkingLevel (see noteManualThinkingLevel).
@@ -206,7 +225,7 @@ export class RetryFallbackController {
 		return true;
 	}
 
-	private originalRecovered(state: ActiveFallbackState, revertPolicy: "cooldown-expiry" | "never"): boolean {
+	private originalRecovered(state: ActiveFallbackState, revertPolicy: FallbackRevertPolicy): boolean {
 		if (revertPolicy !== "cooldown-expiry") return false;
 		const originalSelector = state.originalSelector;
 		// The original rung may be parked by its own hard error while the model as a whole is not.
@@ -231,30 +250,6 @@ export class RetryFallbackController {
 	 */
 	noteManualThinkingLevel(): void {
 		if (this.state) this.state.lastAppliedThinkingLevel = undefined;
-	}
-
-	/**
-	 * A senpi-owned compaction successfully rewrote the conversation context, the
-	 * one safe moment to re-attempt a refusal-pinned fallback's original model:
-	 * the refusal assumption ("the same context refuses again") no longer holds.
-	 * Refusal contributions clear; billing contributions never release - retrying
-	 * the same account never recovers it. Returns true only when the overall pin
-	 * transitioned true -> false, i.e. the caller may now restore the primary via
-	 * the existing maybeRestorePrimary gate.
-	 */
-	notifyCompactionApplied(): boolean {
-		const state = this.state;
-		if (!state) return false;
-		state.pinnedByRefusal = false;
-		const wasPinned = state.pinned;
-		state.pinned = state.pinnedByBilling;
-		if (!wasPinned || state.pinned) return false;
-		this.deps.logger.info("refusal_pin_released", {
-			chainKey: state.chainKey,
-			originalSelector: state.originalSelector,
-			trigger: "compaction",
-		});
-		return true;
 	}
 
 	/** A user-driven model change abandons the fallback window entirely. */
@@ -319,14 +314,15 @@ export class RetryFallbackController {
 	 * for everyone, move to the next closed entry without spending a request on it. A
 	 * sibling's bare failure or Retry-After never moves this session (senpi#3467). With no
 	 * closed entry left the current one stays and probes, so the chain never refuses a
-	 * turn; a half-open current entry is claimed for this session.
+	 * turn; a half-open current entry is claimed for this session. Under the `turn` policy
+	 * a turn always starts on the chosen model, so the skip never moves it (senpi#7989).
 	 */
 	async rerouteAroundOpenCircuit(): Promise<boolean> {
 		const current = this.deps.getCurrentSelector();
 		if (!this.deps.circuits || !current) return false;
 		const currentBase = formatSelector(current.model);
 		// A half-open entry is still claimed as this session's single probe whoever opened it.
-		if (this.probes.admit(currentBase) !== "open") return false;
+		if (this.probes.admit(currentBase) !== "open" || this.deps.getSettings().revertPolicy === "turn") return false;
 		// Another session's bare failure says this entry was slow for that session, not that it is
 		// down for this one: a session that never failed on it keeps its model and finds out itself.
 		if (!this.ownFailures.has(currentBase) && !this.probes.isExhausted(currentBase)) return false;
@@ -445,7 +441,8 @@ export class RetryFallbackController {
 		const recoveryRevision = prior
 			? prior.recoveryRevision
 			: await this.deps.recoveryRevision?.(current.model.provider);
-		const pin = pinAfterSwitch(prior, { from, fromProvider: current.model.provider, reason, limit });
+		const revertPolicy = this.deps.getSettings().revertPolicy;
+		const pin = pinAfterSwitch(prior, { from, fromProvider: current.model.provider, reason, limit, revertPolicy });
 		// A new billing pin from a usage limit lasts until the reset the limit stated, when it named one (senpi#4085).
 		const pinnedUntil =
 			pin.pinnedByBilling && prior?.pinnedByBilling !== true
@@ -459,23 +456,31 @@ export class RetryFallbackController {
 			...pin,
 			...(pinnedUntil === undefined ? {} : { pinnedUntil }),
 		};
-		const scope = limit === undefined ? {} : { limit };
-		this.deps.logger.info("fallback_applied", { from, to, chainKey: candidate.chainKey, reason, ...scope });
-		this.deps.emit({ type: "retry_fallback_applied", from, to, chainKey: candidate.chainKey, reason, ...scope });
+		const scope = revertPolicy === "turn" ? "turn" : "session";
+		const limited = limit === undefined ? {} : { limit };
+		const applied = { from, to, chainKey: candidate.chainKey, reason, scope, ...limited } as const;
+		this.deps.logger.info("fallback_applied", applied);
+		this.deps.emit({ type: "retry_fallback_applied", ...applied });
 	}
 
-	/** The chain governing `current`, when fallback is enabled; a model's own chain wins over an active one. */
+	/**
+	 * The chain governing `current`, when fallback is enabled. An active episode's chain wins over the
+	 * rung's own chain, so the walk continues down the chain it started on: Opus 5.5 -> Fable 5.2 -> Kimi
+	 * never detours through Fable's own chain, and a Fable session that reached Opus 5.5 never takes
+	 * Opus 5.5's chain off Anthropic (senpi#6699). Outside an episode the model's own chain governs.
+	 */
 	private managedChainKey(current: { model: Model<Api>; thinkingLevel?: ThinkingLevel }): string | undefined {
 		if (!this.deps.getSettings().modelFallback) return undefined;
 		const chains = this.canonicalChains();
-		const chainKey =
-			resolveChainKey(
-				current.model,
-				current.thinkingLevel,
-				chains,
-				fastSiblingOption(this.deps.registry, current.model),
-			) ?? this.state?.chainKey;
-		return chainKey && chains[chainKey] ? chainKey : undefined;
+		const active = this.state?.chainKey;
+		if (active && chains[active]) return active;
+		const own = resolveChainKey(
+			current.model,
+			current.thinkingLevel,
+			chains,
+			fastSiblingOption(this.deps.registry, current.model),
+		);
+		return own && chains[own] ? own : undefined;
 	}
 
 	private nextCandidate(

@@ -9,6 +9,7 @@ export type ClaudeCliLoginMethod = "browser" | "copy-code";
 export type ClaudeCliLoginFailure =
 	| "org_not_allowed"
 	| "provider_not_allowed"
+	| "no_authorization_code"
 	| "oauth_failed"
 	| "unexpected_exit"
 	| "spawn_failed";
@@ -92,6 +93,9 @@ export function normalizePastedCode(input: string): string | undefined {
 function failureReason(stderr: string): ClaudeCliLoginFailure {
 	if (stderr.includes("cli_auth_login_org_not_allowed")) return "org_not_allowed";
 	if (stderr.includes("cli_auth_login_provider_not_allowed")) return "provider_not_allowed";
+	// Claude Code 2.1.336: a browser redirect that carries `error` (for example `account_on_hold`) instead of a code
+	// ends the CLI with this line unless its own error page is enabled; the provider's error never reaches senpi.
+	if (stderr.includes("No authorization code received")) return "no_authorization_code";
 	if (stderr.includes("OAuth login failed")) return "oauth_failed";
 	return "unexpected_exit";
 }
