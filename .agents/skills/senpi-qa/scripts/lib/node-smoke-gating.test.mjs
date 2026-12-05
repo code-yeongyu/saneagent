@@ -25,6 +25,13 @@ test("the Bun run's codemode skill (current name 'bun'), its root and kernel lin
 	assert.deepEqual(unmatchedGatedRemovals({ bun: bun.counts, node: node.counts }), []);
 });
 
+// senpi#7672 masks the child runtime first, so the kernel line reaches the gating as `on <child-runtime>:`.
+test("the Bun kernel line is removed after the normalizer masked its runtime, too", () => {
+	const masked = strip("bun", bunRun.replace("on Bun 1.4.4:", "on <child-runtime>:"));
+	assert.equal(masked.text, strip("node", nodeRun).text);
+	assert.equal(masked.counts.removedKernelRuntimeLines, 1);
+});
+
 test("a designed difference that matched nothing is reported, so a renamed skill fails the smoke loudly", () => {
 	const renamed = bunRun.replaceAll("<name>bun</name>", "<name>bun-next</name>").replace("r1/bun/", "r1/bun-next/");
 	const bun = strip("bun", renamed);

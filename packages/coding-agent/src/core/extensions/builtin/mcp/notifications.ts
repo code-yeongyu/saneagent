@@ -11,6 +11,7 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { type McpCachedServerCatalog, type McpListKind, mcpListsPastTtl } from "./catalog-cache.ts";
 import { ToolExecError } from "./errors.ts";
 import type { McpToolDefinition, McpToolDetails } from "./expose/register.ts";
 import {
@@ -96,6 +97,36 @@ export function createMcpListChangeCoalescer(options: McpListChangeCoalescerOpti
 }
 
 // ---------------------------------------------------------------------------
+// TTL on access (D-45): a list read past its `ttlMs` asks for one refresh through
+// the list-changed path above. Nothing is armed for TTL; only an access checks it.
+// ---------------------------------------------------------------------------
+
+/** Why a refresh is requested outside a server notification. */
+export type McpListRefreshReason = "ttl";
+
+export interface McpListRefreshSource {
+	/** The catalog the session currently serves for this connection. */
+	readonly catalog: () => McpCachedServerCatalog | undefined;
+	/** Enter the list-changed refresh path (coalescing and the burst guard apply). */
+	readonly refresh: (reason: McpListRefreshReason) => void;
+}
+
+const refreshSources = new WeakMap<object, McpListRefreshSource>();
+
+/** Bind a connection to the catalog it serves and to its refresh path. */
+export function registerMcpListRefreshSource(connection: object, source: McpListRefreshSource): void {
+	refreshSources.set(connection, source);
+}
+
+/** A consumer read `kinds` of this connection's catalog: past its `ttlMs`, schedule a refresh. The read itself
+ * is served from the current catalog and never waits. */
+export function noteMcpListAccess(connection: object, kinds: readonly McpListKind[], now = Date.now()): void {
+	const source = refreshSources.get(connection);
+	const catalog = source?.catalog();
+	if (source !== undefined && catalog !== undefined && mcpListsPastTtl(catalog, kinds, now)) source.refresh("ttl");
+}
+
+// ---------------------------------------------------------------------------
 // SDK subscription (listen even when the capability is undeclared).
 // ---------------------------------------------------------------------------
 
@@ -118,6 +149,11 @@ export function subscribeMcpListChanged(client: Client, onChange: () => void): v
 // ---------------------------------------------------------------------------
 // Tombstone: a removed tool re-registered so a stale call fails cleanly.
 // ---------------------------------------------------------------------------
+
+/** What a call under a tool's pre-D-42 name answers: the tool was renamed, call it by its new name. */
+export function formatMcpToolRenamedHint(current: string): string {
+	return `This MCP tool was renamed to ${current}; call ${current} instead.`;
+}
 
 export function buildMcpTombstoneDefinition(name: string, server: string): McpToolDefinition {
 	return {

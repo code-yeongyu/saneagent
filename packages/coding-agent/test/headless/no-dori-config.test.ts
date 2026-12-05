@@ -16,7 +16,7 @@ it("serves a session and completes its turn from an agent dir holding no configu
 		rig.releaseTurn();
 		await reservationStep("no-config-turn-finished", turn);
 		expect((await rig.response("turn")).success).toBe(true);
-		expect(SessionManager.open(file).getEntries()).toContainEqual(
+		expect(await SessionManager.open(file).getEntries()).toContainEqual(
 			expect.objectContaining({ type: "custom", customType: OWNED_TURN_ENTRY }),
 		);
 	} finally {

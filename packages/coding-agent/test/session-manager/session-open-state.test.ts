@@ -16,7 +16,7 @@ describe("SessionManager open and lightweight state", () => {
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("opens sessions with headers longer than the first read buffer", () => {
+	it("opens sessions with headers longer than the first read buffer", async () => {
 		const file = join(tempDir, "long-header.jsonl");
 		writeFileSync(
 			file,
@@ -35,10 +35,10 @@ describe("SessionManager open and lightweight state", () => {
 
 		expect(sessionManager.getSessionId()).toBe("long-header");
 		expect(sessionManager.getCwd()).toBe(tempDir);
-		expect(sessionManager.getEntries()).toHaveLength(1);
+		expect(await sessionManager.getEntries()).toHaveLength(1);
 	});
 
-	it("opens sessions without preloading non-header entries", () => {
+	it("opens sessions without preloading non-header entries", async () => {
 		const file = join(tempDir, "open-once.jsonl");
 		const sentinel = "NON_HEADER_SENTINEL_OPEN_ONCE";
 		writeFileSync(
@@ -76,8 +76,13 @@ describe("SessionManager open and lightweight state", () => {
 			const sessionManager = SessionManager.open(file, tempDir);
 
 			expect(sessionManager.getSessionId()).toBe("open-once");
-			expect(sessionManager.getEntries()).toHaveLength(1);
 			expect(sentinelParses).toBe(1);
+			// The body stays in the file (senpi#7775): reading it parses its line once more.
+			const [entry] = await sessionManager.getEntries();
+			expect(entry?.type === "message" && "content" in entry.message ? entry.message.content : undefined).toBe(
+				sentinel,
+			);
+			expect(sentinelParses).toBe(2);
 		} finally {
 			parseSpy.mockRestore();
 		}
@@ -124,15 +129,15 @@ describe("SessionManager open and lightweight state", () => {
 		expect(session.hasThinkingLevelChanges()).toBe(false);
 	});
 
-	it("treats custom-message-only sessions as existing context", () => {
+	it("treats custom-message-only sessions as existing context", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		session.appendCustomMessageEntry("test-extension", "extension context", false);
 
-		expect(session.buildSessionContext().messages).toHaveLength(1);
+		expect((await session.buildSessionContext()).messages).toHaveLength(1);
 		expect(session.hasContextMessages()).toBe(true);
 	});
 
-	it("does not replace a live session when its file is transiently empty", () => {
+	it("does not replace a live session when its file is transiently empty", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		const file = session.getSessionFile();
 		expect(file).toBeDefined();
@@ -142,11 +147,11 @@ describe("SessionManager open and lightweight state", () => {
 		session.reloadFromDisk();
 
 		expect(session.getSessionId()).not.toBe("");
-		expect(session.getEntry(entryId)?.id).toBe(entryId);
-		expect(session.getEntries()).toHaveLength(1);
+		expect((await session.getEntry(entryId))?.id).toBe(entryId);
+		expect(await session.getEntries()).toHaveLength(1);
 	});
 
-	it("leaves all state unchanged when a replacement session file is malformed", () => {
+	it("leaves all state unchanged when a replacement session file is malformed", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		const file = session.getSessionFile();
 		expect(file).toBeDefined();
@@ -156,15 +161,15 @@ describe("SessionManager open and lightweight state", () => {
 
 		expect(() => session.reloadFromDisk()).toThrow();
 		expect(session.getSessionId()).toBe(originalId);
-		expect(session.getEntry(entryId)?.id).toBe(entryId);
-		expect(session.getEntries()).toHaveLength(1);
+		expect((await session.getEntry(entryId))?.id).toBe(entryId);
+		expect(await session.getEntries()).toHaveLength(1);
 	});
 
-	it("reloads entries from disk when session file changes externally", () => {
+	it("reloads entries from disk when session file changes externally", async () => {
 		const session = SessionManager.create(tempDir, tempDir);
 		const file = session.getSessionFile();
 		expect(file).toBeDefined();
-		expect(session.getEntries()).toHaveLength(0);
+		expect(await session.getEntries()).toHaveLength(0);
 
 		const userEntry = {
 			type: "message",
@@ -194,11 +199,11 @@ describe("SessionManager open and lightweight state", () => {
 			`${JSON.stringify(header)}\n${JSON.stringify(userEntry)}\n${JSON.stringify(compactionEntry)}\n`,
 		);
 
-		expect(session.getEntries()).toHaveLength(0);
+		expect(await session.getEntries()).toHaveLength(0);
 
 		session.reloadFromDisk();
-		expect(session.getEntries()).toHaveLength(2);
-		const contextEntries = session.buildContextEntries();
+		expect(await session.getEntries()).toHaveLength(2);
+		const contextEntries = await session.buildContextEntries();
 		expect(contextEntries[0]?.type).toBe("compaction");
 		expect(session.getLeafId()).toBe("ext-2");
 	});

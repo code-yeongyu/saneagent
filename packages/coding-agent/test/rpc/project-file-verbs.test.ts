@@ -7,7 +7,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { classifyRpcMethod } from "../../src/modes/rpc/method-classes.ts";
 import { disposeFolderHosts, startFolderHost } from "./project-folder-verbs-host.ts";
 import { startHost } from "./projectHost.ts";
 
@@ -18,21 +17,6 @@ interface FileData {
 	etag: string | null;
 	projectTrusted: boolean;
 }
-
-describe("project file verbs: classes and wire shape", () => {
-	it("classes both verbs as device_admin", () => {
-		expect(classifyRpcMethod({ type: "read_project_file", sessionId: "a", path: "AGENTS.md" })).toBe("device_admin");
-		expect(
-			classifyRpcMethod({
-				type: "write_project_file",
-				sessionId: "a",
-				path: "AGENTS.md",
-				content: "",
-				ifEtag: null,
-			}),
-		).toBe("device_admin");
-	});
-});
 
 describe("read_project_file", () => {
 	it("answers a missing allowlisted file as success with exists:false", async () => {

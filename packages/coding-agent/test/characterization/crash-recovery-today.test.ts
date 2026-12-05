@@ -9,14 +9,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { fauxAssistantMessage, type Message } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, type Message, TOOL_RESULT_PLACEHOLDER } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEventBus } from "../../src/core/event-bus.ts";
 import askUserExtension from "../../src/core/extensions/builtin/ask-user/index.ts";
 import { ASK_USER_SETTLEMENT_ENTRY } from "../../src/core/extensions/builtin/ask-user/notify.ts";
 import type { QuestionResponse } from "../../src/core/extensions/builtin/ask-user/schema.ts";
 import compactionExtension from "../../src/core/extensions/builtin/compaction/index.ts";
-import { TOOL_RESULT_PLACEHOLDER } from "../../src/core/extensions/builtin/compaction/repair-tool-pairs.ts";
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "../../src/core/extensions/types.ts";
 import { SessionManager } from "../../src/core/session-manager.ts";
 import {
@@ -119,7 +118,7 @@ describe("X13: fused crash recovery today", () => {
 			});
 			harnesses.push(harness);
 			// The CLI's resume restores the reopened branch the same way (createAgentSession, src/core/sdk.ts).
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			await harness.session.bindExtensions({});
 			const model = harness.getModel();
 			harness.setResponses([
@@ -194,12 +193,10 @@ describe("X13: fused crash recovery today", () => {
 		};
 	}
 
-	function settlements(sessionManager: SessionManager): unknown[] {
-		return sessionManager
-			.getBranch()
-			.flatMap((entry) =>
-				entry.type === "custom" && entry.customType === ASK_USER_SETTLEMENT_ENTRY ? [entry.data] : [],
-			);
+	async function settlements(sessionManager: SessionManager): Promise<unknown[]> {
+		return (await sessionManager.getBranch()).flatMap((entry) =>
+			entry.type === "custom" && entry.customType === ASK_USER_SETTLEMENT_ENTRY ? [entry.data] : [],
+		);
 	}
 
 	it("pending-question: a question killed while waiting is re-asked once on resume", async () => {
@@ -213,7 +210,7 @@ describe("X13: fused crash recovery today", () => {
 
 		expect(question).toHaveBeenCalledOnce();
 		expect(question.mock.calls[0]?.[0]).toMatchObject({ requestId: "call-question", waitForAnswer: true });
-		expect(settlements(sessionManager)).toEqual([]);
+		expect(await settlements(sessionManager)).toEqual([]);
 		expect(resumed.userMessages).toEqual([]);
 		expect(readLedger(join(root, "ledger"))).toEqual(["call-question"]);
 	});
@@ -228,7 +225,7 @@ describe("X13: fused crash recovery today", () => {
 		await resumed.start();
 
 		expect(question).not.toHaveBeenCalled();
-		expect(settlements(sessionManager)).toEqual([
+		expect(await settlements(sessionManager)).toEqual([
 			{ requestId: "call-question-bad", status: "orphaned-after-restart" },
 		]);
 		expect(resumed.userMessages).toHaveLength(1);

@@ -207,7 +207,7 @@ describe("OAuth same-model recovery (#2893)", () => {
 				harness.sessionManager.appendMessage({ role: "user", content: `history ${i} `.repeat(100), timestamp: i });
 				harness.sessionManager.appendMessage(fauxAssistantMessage(`answer ${i} `.repeat(100)));
 			}
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			harness.setResponses([
 				fauxAssistantMessage("completed summary"),
 				fauxAssistantMessage("completed prefix summary"),
@@ -215,7 +215,7 @@ describe("OAuth same-model recovery (#2893)", () => {
 			await withRetryClock(harness, "summarization_retry_scheduled", () => harness.session.compact());
 			expect(refreshes()).toBe(2);
 			expect(harness.eventsOfType("summarization_retry_scheduled")).toHaveLength(1);
-			expect(harness.sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(true);
+			expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "compaction")).toBe(true);
 			expect(harness.session.model?.id).toBe("faux-1");
 			expect(harness.eventsOfType("model_changed")).toEqual([]);
 		},

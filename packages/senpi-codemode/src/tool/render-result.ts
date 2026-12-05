@@ -17,6 +17,7 @@ import {
 } from "./render-blocks.ts";
 import { summaryBlock } from "./render-cell.ts";
 import { nestedToolCallBlock, renderDetailedLines, renderJsonOutputs, toolCallRows } from "./render-detail.ts";
+import { heldCellWait, isFirstInLine, withHeldWait } from "./held-cell-waits.ts";
 import { hasLiveCell } from "./render-live.ts";
 import { formatThroughputBadge, renderStatusEvents } from "./render-status.ts";
 import { formatRuntimeBadge } from "./runtime-label.ts";
@@ -102,26 +103,34 @@ export function renderEvalResult(
 	}
 	const expanded = options.expanded || context.expanded;
 	const imageProtocol = context.imageProtocol ?? null;
-	component.syncLiveTicker(hasLiveCell(details), context.invalidate, expanded ? "expanded" : "collapsed");
+	component.syncLiveTicker(
+		hasLiveCell(details) || (options.isPartial && isFirstInLine(details)),
+		context.invalidate,
+		expanded ? "expanded" : "collapsed",
+	);
 	if (details?.cells !== undefined && details.cells.length > 0) {
 		const blocks: RenderBlock[] = [
 			{
 				kind: "dynamic",
 				render: (width) =>
-					renderDetailedLines(details, result, {
-						environment: {
-							expanded,
-							theme,
-							spinnerFrame: context.spinnerFrame,
-							width,
-							meta: details.meta,
-							now: renderNow(context),
-							repaint: context.invalidate,
+					renderDetailedLines(
+						options.isPartial ? withHeldWait(details, heldCellWait(context.toolCallId)) : details,
+						result,
+						{
+							environment: {
+								expanded,
+								theme,
+								spinnerFrame: context.spinnerFrame,
+								width,
+								meta: details.meta,
+								now: renderNow(context),
+								repaint: context.invalidate,
+							},
+							args: context.args,
+							showImageFallback: context.showImages && imageProtocol === null,
+							isFinal: !options.isPartial,
 						},
-						args: context.args,
-						showImageFallback: context.showImages && imageProtocol === null,
-						isFinal: !options.isPartial,
-					}),
+					),
 			},
 		];
 		const calls = toolCallRows(details);
