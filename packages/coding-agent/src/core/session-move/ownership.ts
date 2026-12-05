@@ -46,7 +46,7 @@ const OWNERSHIP_TYPES: ReadonlySet<string> = new Set([
 	SESSION_RECLAIMED,
 ]);
 
-export function isOwnershipEntryType(customType: string | undefined): boolean {
+function isOwnershipEntryType(customType: string | undefined): boolean {
 	return customType !== undefined && OWNERSHIP_TYPES.has(customType);
 }
 

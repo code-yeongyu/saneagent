@@ -1,6 +1,8 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 
 import type { SessionRetryFallbackProfile } from "../../core/agent-session-runtime.ts";
+import type { SessionPersona } from "../../core/session-persona.ts";
+import type { SessionPersistence } from "../../core/session-persistence.ts";
 
 import type { BrowserEngine } from "../../core/browser-engine.ts";
 
@@ -8,11 +10,14 @@ import type { PromptSurface } from "../../core/dynamic-prompt/types.ts";
 
 import type { SessionKind } from "../../core/extensions/types.ts";
 
+import type { TelemetryConsent, TelemetryDeclaration } from "../../core/telemetry-consent.ts";
+
 import type { RpcAttachmentCommand } from "./attachment-types.ts";
 import type { RpcExtensionUIProgress, RpcExtensionUIResponse } from "./rpc-question-types.ts";
 import type { RpcHostResponse } from "./rpc-relocation-types.ts";
 import type { RpcSessionCommand } from "./rpc-session-command-types.ts";
 import type { RpcMoveSessionCommand } from "./session-move-wire.ts";
+import type { ConditionalDrainCommand } from "./host-conditional-drain.ts";
 
 /** Every established command accepts an additive routing envelope. */
 type RpcCommandBody =
@@ -42,6 +47,19 @@ type RpcCommandBody =
 			 */
 			expectedHostInstance?: string;
 			sessionPath?: string;
+			/**
+			 * Fork this session instead of creating a blank one (capability `open_session_fork`, omo#13031): a durable id
+			 * a session file of this host carries, or an absolute session file path. The open answers the fork, a new
+			 * session (its id `durableSessionId` when given) whose history is the source's up to now; the source is only
+			 * read. An id no session file here carries refuses `fork_source_not_local`; a path with no readable session
+			 * file refuses `fork_source_not_found`. It cannot be combined with `sessionPath`.
+			 */
+			forkFrom?: string;
+			/**
+			 * The folder the session works in. Omitted, a `sessionPath` at which a session file exists opens where that
+			 * file's header says (capability `open_session_header_cwd`); a header folder that is not on this host refuses
+			 * the open. Any other open without it works in the host's own folder.
+			 */
 			cwd?: string;
 			provider?: string;
 			modelId?: string;
@@ -67,7 +85,8 @@ type RpcCommandBody =
 			 * `pi.sessionContext` and republished on `list_sessions { include_workers: true }`.
 			 * At most 32 keys matching `^[a-z][a-z0-9_]*$`, each value at most 16 KiB, at most
 			 * 32 KiB of JSON in total; anything else is refused with `invalid_session_context`.
-			 * The host never interprets them. Requires the host capability `session_context`.
+			 * The host interprets one: `approvals: "refuse"` declares that nobody answers this session's prompts
+			 * (see `docs/rpc.md`); every other label is opaque to it. Requires the host capability `session_context`.
 			 */
 			context?: Record<string, string>;
 			/**
@@ -77,6 +96,11 @@ type RpcCommandBody =
 			 * `invalid_launch_profile`.
 			 */
 			auto_title?: boolean;
+			/**
+			 * Whether only this run's designated answerer resolves its prompts (senpi#7572); absent, the host's default. The
+			 * reply of an open that creates a run carries `answerKey` (once) and `answerer`. Requires `prompt_answerer`.
+			 */
+			designatedAnswerer?: boolean;
 			/**
 			 * The durable session id to CREATE this session with, so a caller that already has a
 			 * stable record id for the conversation keeps ONE identity instead of maintaining a
@@ -118,6 +142,30 @@ type RpcCommandBody =
 			 */
 			retryFallback?: SessionRetryFallbackProfile;
 			/**
+			 * The instructions and tool policy THIS session runs with (e.g. a task child's agent): `appendSystemPrompt` is
+			 * literal text appended to its system prompt, `tools` the only tools it may have (empty = none),
+			 * `excludeTools` tools it never has, `grants` the session's policy (present: only those grants hold;
+			 * capability `session_grants`, senpi#7944). It narrows the host's own
+			 * flags and never widens them, follows the
+			 * session through a successor's reopen, and an attach naming a different one is refused with
+			 * `session_path_in_use` (`persona_mismatch`). Requires the host capability `session_persona`; a malformed
+			 * value is refused with `invalid_launch_profile`.
+			 */
+			persona?: SessionPersona;
+			/** Explicitly reopen the retired identity. Ordinary opens never consume retirement. */
+			reopenRetired?: true;
+			/**
+			 * `none` is THIS session's `--no-session` (senpi#7567): it lives in memory only. No file is created or
+			 * appended at open, prompt, bash or close, `get_state.sessionFile` is absent, `list_sessions` marks its row
+			 * `persistence: "none"`, `find_session` never finds it, and it is gone when its last attachment closes (a
+			 * handoff closes it with `session_closed { reason: "not_persisted" }`). `switch_session` and
+			 * `import_session` on it are refused with `session_not_persisted`. It cannot be combined with `sessionPath`
+			 * or `retain_on_disconnect: true` (`invalid_launch_profile`); a `durableSessionId` lives as long as the
+			 * session. Default `file`. Requires the host capability `session_persistence_none`; any other value is
+			 * refused with `invalid_launch_profile`.
+			 */
+			persistence?: SessionPersistence;
+			/**
 			 * Environment variables for THIS session's tool subprocesses only (senpi#4381): applied to that
 			 * one session after the daemon's own allowlist, never merged into the host process or carried to
 			 * a successor generation, never seen by another session. Names must be on the host's
@@ -127,8 +175,27 @@ type RpcCommandBody =
 			 * the session's existing env. Requires the host capability `session_env`.
 			 */
 			env?: Record<string, string>;
+			/**
+			 * This caller's live telemetry answer for the session (senpi#7446). Telemetry attributed to the session is
+			 * collected and delivered only while the host permits it AND every caller of the session answered
+			 * `granted`; an open without this field answers `unanswered`, so an older peer never grants. An open that
+			 * attaches to an existing session adds this caller's answer to it. Change it later with
+			 * `set_telemetry_consent`. Requires the host capability `telemetry_consent`; any other value is refused
+			 * with `invalid_launch_profile`.
+			 */
+			telemetry?: TelemetryDeclaration;
 	  }
-	| { id?: string; type: "close_session"; sessionId: string }
+	| {
+			id?: string;
+			type: "close_session";
+			sessionId: string;
+			/**
+			 * Also retire the session when this close is its final one: no restore and no plain `open_session` reopens it
+			 * until an `open_session` with `reopenRetired: true`. Default false: a closed session reopens from its file.
+			 * A session with no transcript file has nothing to retire and closes as usual. Requires `session_retirement`.
+			 */
+			retire?: boolean;
+	  }
 	| RpcMoveSessionCommand
 	| {
 			id?: string;
@@ -164,6 +231,22 @@ type RpcCommandBody =
 			clearQueue?: boolean;
 			children?: "refuse" | "detach";
 			force?: boolean;
+			/**
+			 * `"refuse"` (senpi#7004): a busy session holding admitted deliveries not yet written is refused
+			 * `work_pending` with their ids in `pending.deliveries`, with or without `interrupt`, and nothing is
+			 * interrupted. An idle session's are handed back either way. Absent: an interrupt hands them back
+			 * (`dropped.deliveries`). Capability `unload_refuse_deliveries`.
+			 */
+			deliveries?: "refuse";
+			/**
+			 * oh-my-openagent#14313: close without interrupting. New deliveries are refused `session_closing` at once,
+			 * queued input is handed back (`dropped`), the running turn ends on its own within `waitMs` (default 60 s,
+			 * at most 600 s), and monitors, loops and the goal stop cleanly instead of coming back on a reopen. A drain
+			 * that outlives `waitMs` is refused `turn_active` with `timed_out` and leaves the session open. Capability
+			 * `unload_graceful`; a terminal's control endpoint takes it too, and its terminal then exits.
+			 */
+			graceful?: boolean;
+			waitMs?: number;
 	  }
 	| {
 			id?: string;
@@ -179,6 +262,26 @@ type RpcCommandBody =
 			type: "get_subscription_limits";
 			/** An observing read, as on `get_protocol_info`. */
 			observe?: boolean;
+	  }
+	| {
+			id?: string;
+			/**
+			 * Which session FILE of this host carries `durableSessionId`, for a client whose session is closed and
+			 * unlisted so its routing key names nothing (senpi#6429). A read: it opens, claims and changes nothing.
+			 * Capability `find_session`.
+			 */
+			type: "find_session";
+			durableSessionId: string;
+	  }
+	| {
+			id?: string;
+			/**
+			 * Retires the session this host holds only as a file under `durableSessionId`, without opening it
+			 * (oh-my-openagent#15268). A session an engine of this host holds is refused `session_live`.
+			 * Capability `retire_session`.
+			 */
+			type: "retire_session";
+			durableSessionId: string;
 	  }
 	| {
 			id?: string;
@@ -249,6 +352,19 @@ type RpcCommandBody =
 	  }
 	| {
 			id?: string;
+			/**
+			 * Change THIS connection's telemetry answer for a session it is attached to (senpi#7446), without
+			 * restarting the host or the session: `granted`, `declined` or `unanswered`. On a session a caller opened
+			 * the answer also stays with the session after the connection leaves, so a revocation outlives it.
+			 * Refused with `session_not_attached` from a connection that is not attached. Requires the host
+			 * capability `telemetry_consent`.
+			 */
+			type: "set_telemetry_consent";
+			sessionId: string;
+			consent: TelemetryConsent;
+	  }
+	| {
+			id?: string;
 			type: "warm";
 			/**
 			 * Load what the next `open_session` with these inputs needs - the extension module graph and
@@ -262,7 +378,27 @@ type RpcCommandBody =
 	  };
 
 /** Compact callers may identify their own admission on any correlated session request. */
-export type RpcCommand = RpcCommandBody & { readonly admissionId?: string };
+export type RpcCommand = (
+	| RpcCommandBody
+	| {
+			id?: string;
+			/** Build one invisible session for later claim; never an attachment. Requires `park_claim`. */
+			type: "park_session";
+			cwd: string;
+			kind?: SessionKind;
+			context?: Record<string, string>;
+	  }
+	| (Omit<Extract<RpcCommandBody, { type: "open_session" }>, "type" | "cwd" | "forkFrom" | "reopenRetired"> & {
+			/** Consume one ready park. A miss returns `claimed: false` and never builds a session. */
+			type: "claim_session";
+			cwd: string;
+	  })
+) & { readonly admissionId?: string };
 
 /** Stdin records: session/host commands plus extension-UI replies and progress, and host-request answers. */
-export type RpcInboundRecord = RpcCommand | RpcExtensionUIResponse | RpcExtensionUIProgress | RpcHostResponse;
+export type RpcInboundRecord =
+	| RpcCommand
+	| ConditionalDrainCommand
+	| RpcExtensionUIResponse
+	| RpcExtensionUIProgress
+	| RpcHostResponse;

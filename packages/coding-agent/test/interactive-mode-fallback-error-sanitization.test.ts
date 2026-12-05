@@ -21,6 +21,7 @@ type FallbackErrorFixture = {
 	showError: (message: string) => void;
 	showNoticeBox: (spec: NoticeSpec) => void;
 	setExtensionStatus: (key: string, text: string | undefined) => void;
+	getProviderErrors: () => { clear: () => void; finish: (error: string) => void };
 	chatContainer: Container;
 	ui: { requestRender: () => void };
 };
@@ -93,27 +94,19 @@ describe("InteractiveMode fallback exhaustion errors", () => {
 	it("renders a provider-derived exhausted fallback error safely without mutating the raw event", async () => {
 		initTheme("dark");
 		const rawProviderError =
-			"fallback failed \u001b]52;c;c2VjcmV0\u0007 with \u001b]0;owned title\u0007 " +
+			"overloaded_error: fallback failed \u001b]52;c;c2VjcmV0\u0007 with \u001b]0;owned title\u0007 " +
 			"\u001b]8;;https://attacker.invalid\u0007hyperlink\u001b]8;;\u0007 \u001b[31mCSI\u001b[0m " +
 			"\u0000\u0001\u007f\u0085\u009b31mC1\u009b0m";
 		const harness = await createHarness({
 			models: [{ id: "faux-1" }, { id: "faux-2" }],
 			settings: {
-				retry: { enabled: true, maxRetries: 2, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+				retry: { enabled: true, maxRetries: 0, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
 			},
 		});
 		try {
 			harness.setResponses([
-				fauxAssistantMessage("", {
-					stopReason: "error",
-					errorMessage: "primary classifier refusal",
-					stopDetails: { type: "refusal" },
-				}),
-				fauxAssistantMessage("", {
-					stopReason: "error",
-					errorMessage: rawProviderError,
-					stopDetails: { type: "refusal" },
-				}),
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" }),
+				fauxAssistantMessage("", { stopReason: "error", errorMessage: rawProviderError }),
 			]);
 			await harness.session.prompt("exhaust fallback chain");
 			const exhausted = harness.eventsOfType("retry_fallback_exhausted").at(-1);
@@ -133,6 +126,7 @@ describe("InteractiveMode fallback exhaustion errors", () => {
 					InteractiveMode.prototype.showNoticeBox.call(fixture, spec);
 				},
 				setExtensionStatus: vi.fn(),
+				getProviderErrors: () => ({ clear: vi.fn(), finish: vi.fn() }),
 				chatContainer: new Container(),
 				ui: { requestRender: vi.fn() },
 			};

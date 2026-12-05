@@ -1,3 +1,441 @@
+## 2026-12-01 - A stopped cell closes its WebViews and ends their Chrome; detached cells are turn jobs (senpi#7984)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-webview.js`: a cell's release closes its views with `ownerStopped`, so the main-thread service retires Chrome once idle; a view stopped before its launch was requested never launches, and one whose launch is in flight is closed when it lands. On a process-isolated kernel, a stopped cell's native views close and, when no view the kernel opened is still open, `WebView.closeAll()` ends that kernel's Chrome. Views of finished cells (kept on `globalThis`) stay session-scoped.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`, `packages/senpi-codemode/src/tool/detached-cell-contract.ts`, `packages/senpi-codemode/src/index.ts`: a cell that detaches is recorded as an `eval_cell` run job of the running turn (`registerRunJob` -> `ctx.registerRunBackgroundJob`); the job's stop cancels it with its notice held for the next turn, and the job is released when the cell ends.
+- `packages/senpi-codemode/src/tool/eval-cell-not-found.ts` (new): `EvalCellNotFoundError` and `closestCellId`, moved out of `detached-cell-manager.ts`.
+
+### Why
+
+- senpi#7984: a person's Stop must end everything the stopped turn started, the cell's Chrome included, and name the detached cell it stopped.
+
+### Why an extension could not handle it
+
+- senpi-codemode is the extension; this records its own behaviour.
+
+### Expected merge conflict zones
+
+- LOW: the native and proxied constructors in `worker-webview.js`, `detach`/`#settle` in `detached-cell-manager.ts`.
+
+## 2026-12-01 - A stop's process-table reads are no longer killed as the cell's own children (senpi#2881)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-kill-guard.js`: new `spawnAsEngine(fn)` / `isEngineSpawn()`, a synchronous depth counter marking a subprocess the engine starts for itself.
+- `packages/senpi-codemode/src/kernels/js/process-tree.js`, `packages/senpi-codemode/src/kernels/js/windows-tree-kill.js`: the `ps` lookups (and the Windows listing and `taskkill`) that retire a cell's tree start as engine spawns.
+- `packages/senpi-codemode/src/kernels/js/worker-shell-capture.js`: `capturedSpawn` never refuses an engine spawn from a released cell or tracks it as a cell child; the kill guard still judges it and the pinned environment still applies.
+
+### Why
+
+- A stop's `ps` lookups ran through the cell-capturing `Bun.spawn` while the cell was active, so they were recorded as its children, and the stop's own release killed them mid-read. On a loaded host both kill legs then read empty output, signalled only the tracked shell, and the shell's forked grandchild escaped to init (the main-run flake in `js-kernel-interrupt-bun` "whole tree is gone").
+
+### Why an extension could not handle it
+
+- The defect is inside the eval kernel's own worker runtime; nothing outside the kernel sees its retirement subprocesses.
+
+### Expected merge conflict zones
+
+- LOW: `capturedSpawn` in `worker-shell-capture.js` and the `ps()` helper in `process-tree.js`; fork-only files.
+
+## 2026-11-30 - A session stop ends every detached eval cell (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/senpi-codemode/src/index.ts`: answers `session_stop` by stopping every detached eval cell and reporting each as an `eval_cell` item named by its summary.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts`: `stopAllDetached(reason, { notice })` (the client background stop's method) takes `notice`: `next-turn` (the background stop, unchanged), `wake` (`dispose()`, unchanged) or `none` (the session stop: a stopped cell queues no completion notice). Queued cells are dequeued first; `dispose()` now uses it.
+
+### Why
+
+- A detached cell is where `agent()` fan-outs and workflow runs live. Left running after `/stop all` it kept spawning children, and its cancellation notice (`triggerTurn: true`) would wake the session the user had just stopped.
+
+### Why an extension could not handle it
+
+- Only codemode owns its detached cells and their notification queue.
+
+### Expected merge conflict zones
+
+- LOW: the `CodemodeEvent` union and the `session_shutdown` handler in `index.ts`; `stopAllDetached()` and `dispose()` in `detached-cell-manager.ts`.
+
+## 2026-11-30 - Eval kernels never inherit engine-only names (senpi#7901)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: the kernels' inherited environment is `agentChildEnvironmentOf(process.env)` (JS worker and process kernels, py/rb/jl interpreters, the pip installer, the written-files git runner, JS environments).
+- `packages/senpi-codemode/src/kernels/session-env.ts`: `inheritedEnvironmentDelta` removes a name whose inherited value is `undefined` (a withheld name), not only an absent one, so a worker-thread kernel drops it from its `process.env` copy.
+- `packages/senpi-codemode/src/config/feature-settings.ts`: `JsIsolationHost` gains `engineOnlyEnv` (from `engineOnlyEnvActive()`), and `resolveJsIsolation` returns `process` whenever it is set, over the `isolation.js` setting and `SENPI_CODEMODE_JS_ISOLATION`.
+
+### Why
+
+- Model code in an eval cell could read variables meant for the engine's extensions only.
+- A worker or inline JS kernel runs inside the engine's process: whatever its `process.env` view, its cells read the engine's launch environment through `/proc/self/environ` (measured under Bun and Node on Linux), so while an engine-only list is set the JS kernel must be its own process.
+
+### Why an extension could not handle it
+
+- This is the eval extension's own spawn path.
+
+### Expected merge conflict zones
+
+- LOW: `packages/senpi-codemode/src/extension/runtime-factory.ts` (import and `inheritedEnv`), `packages/senpi-codemode/src/kernels/session-env.ts` (`removedEnv`), `packages/senpi-codemode/src/config/feature-settings.ts` (`JsIsolationHost`, the first line of `resolveJsIsolation`).
+
+## 2026-11-22 - An idle Python kernel reaps children whose Popen handle a cell dropped (senpi#7246)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: `main()` runs `subprocess._cleanup()` after each handled message and on a 1 s timed wait on the command queue.
+
+### Why
+
+- CPython collects a child whose `Popen` handle was dropped only when a later `Popen` starts, so an idle kernel kept it as a zombie that `kill(pid, 0)` liveness checks read as alive. The reaper waits only on dropped handles: retained handles and `os.fork`, `os.spawn*` or `pty.fork` children keep their exit status.
+
+### Why an extension could not handle it
+
+- The kernel's own main loop is the only place that runs between cells in the kernel process.
+
+### Expected merge conflict zones
+
+- LOW: the command-queue wait at the top of the loop in `main()` in `prelude.py`.
+
+## 2026-11-29 - An idle JavaScript kernel with nothing alive in it retires itself (senpi#7770)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/types.ts`: `EvalKernel.retireIfIdle?()`. True: the kernel ended itself because nothing was alive in it and is closed as after `close()`. False: something is alive, or a cell is running or queued; the kernel stays, state intact.
+- `packages/senpi-codemode/src/bridge/protocol.ts`: host-to-kernel `retire-offer` and kernel-to-host `retire-declined`.
+- `packages/senpi-codemode/src/kernels/js/retire-offer.js` (new) and `worker-core.js`: on `retire-offer` with no cell, tool call or kernel tool, the kernel asks its transport to stop holding the event loop open (`release()`) and arms an unref'd 200 ms timer. With nothing else alive the runtime ends the kernel first; otherwise the timer restores the transport and answers `retire-declined`. A message that arrives during the offer ends it first.
+- `packages/senpi-codemode/src/kernels/js/permission-runtime.js`: the worker transport's `release()` unrefs `parentPort` and keeps its listener.
+- `packages/senpi-codemode/src/kernels/js/process-control-channel.js` (new) and `process-entry.js`: on the private control fd the channel is read by its own thread instead of a stream on the fd, which cannot let go of the loop without being closed. `release()` unrefs that thread and the fd 1 output thread. Where fd 0 is the channel itself (no libc), the stream stays and an offer is always declined.
+- `packages/senpi-codemode/src/kernels/shared/subprocess-queue.ts`: ignores `retire-declined`, which only the JS kernel sends.
+- `packages/senpi-codemode/src/kernels/js/worker-slot.ts`: `offerRetire()` holds every host message back while an offer is open, sends them in order on a decline, and takes the worker's end during an offer as acceptance rather than a crash.
+- `packages/senpi-codemode/src/kernels/js/context-manager.ts`: `JavaScriptKernel.retireIfIdle()`; on acceptance the kernel closes as `close()` does.
+- `packages/senpi-codemode/src/extension/idle-parking-kernel.ts`: a kernel with `retireIfIdle` is only offered retirement when its window elapses; a declined offer re-arms the window, and a cell submitted during an offer waits for the answer. `parkWhenIdle` takes the unset setting: a kernel with `retireIfIdle` gets a 30-minute window by default, any other kernel is left alone. `0` wraps nothing, and `N` wraps every kernel.
+- `packages/senpi-codemode/src/extension/session-manager.ts`: passes `memory.idleParkMinutes` through unset instead of reading unset as 0.
+- `packages/senpi-codemode/src/config/memory-settings.ts`: the setting's documented meaning.
+
+### Why
+
+- A session that ran one JavaScript cell kept its kernel (a worker thread of 7-15 MB, or a 19 MB process) for as long as the session stayed loaded. The opt-in `memory.idleParkMinutes` closed kernels blindly, ending servers, timers and children a cell left running, so it could not be the default (senpi#7770).
+- The runtime's own event loop is the one authority on whether anything is alive. `process.getActiveResourcesInfo()` is always empty on Bun, and a list of wrapped resource kinds would miss whatever it does not wrap.
+
+### Why an extension could not handle it
+
+- The kernel runtimes, their transports and the session's kernel ownership are the codemode extension itself.
+
+### Expected merge conflict zones
+
+- LOW: `scripts/realm-census.json` (process-entry bindings); the control-channel block of `process-entry.js` (the token reader and the `transport` object), `onMessage` in `worker-core.js`, `#publish` and `postMessage` in `worker-slot.ts`, `#park` and `parkWhenIdle` in `idle-parking-kernel.ts`.
+
+## 2026-11-29 - Every bridge route requires the session bearer token (senpi#7681)
+
+### What changed
+
+- `packages/senpi-codemode/src/bridge/http-server.ts`: the bearer check runs before any route; `/permission_check` and `/kill_guard_check` are no longer exempt (`/permission_check` still checks its capability token as well).
+- `packages/senpi-codemode/src/kernels/py/kill_guard.py`: `install(port, protected, token)` sends `Authorization: Bearer` on each kill-guard check.
+- `packages/senpi-codemode/src/kernels/py/permission_bridge.py`: `initialize(config, port, bridge_token)` sends `Authorization: Bearer` on each permission check.
+- `packages/senpi-codemode/src/kernels/py/prelude.py`: both shims get the init connection's token, the one `bridge_post` already uses for `/call`.
+
+### Why
+
+- Two bridge routes answered without the session token while every other route required it.
+
+### Why an extension could not handle it
+
+- The bridge server and the kernel shims are part of the codemode runtime itself.
+
+### Expected merge conflict zones
+
+- LOW: the authorization block in `handleRequest` of `http-server.ts`; `_install_kill_guard` and the `init` branch of `_handle_message` in `prelude.py`.
+
+## 2026-11-22 - Files an eval cell writes go through the write hooks and are listed in its result (senpi#7232)
+
+### What changed
+
+- `packages/senpi-codemode/src/written-files/` (new): `source-file.ts` holds the one definition of a source file (a regular file inside the session cwd, outside `.git`, `node_modules` and the session's artifacts directory, not ignored by the workspace, at most 1 MiB, whose first 8 KiB are UTF-8 text). `workspace-scan.ts` lists the candidates: in a repository through `git status --porcelain=v2` (files that differ from HEAD or are untracked, plus files committed since the previous scan), elsewhere through `git ls-files --others --exclude-standard` against an empty repository kept in the session artifacts, so the workspace's own ignore files apply. `scan-boundaries.ts` is the injected git and filesystem boundary. `tracker.ts` compares a scan before the first live cell starts with one at each settlement. `write-hooks.ts` sends each written file through `ctx.reportToolResult()` as a `write` result. `report.ts` adds the block to the result. `model-writes.ts` records the `write` and `edit` calls the model issues while a detached cell runs.
+- Containment and restored files (review findings): `scan-boundaries.ts` confines every stat and read through `workspaceFs()` over the injected `FsAccess`. A candidate's directories are resolved first and its real location must lie inside the real workspace root; the stat and the read use that resolved path, the read refuses a symlink as the last entry (`O_NOFOLLOW`) and returns nothing when the directories resolve elsewhere once it is done. A tracked path below a directory that now links out of the workspace is neither listed, read nor hooked. In a repository `workspace-scan.ts` keeps the previous scan's candidates as candidates, inside the same 5,000-path limit, so a modified tracked file the cell writes back to its HEAD content is listed and hooked; a file the cell deleted is not reported.
+- Exclusions, carried candidates and the final entry (second review findings): `workspace-fs.ts` (new) holds `ScanFs` and `workspaceFs()`, the one place that decides whether a path may be stat'd and read: its real location must lie inside the real workspace root and outside `.git`, `node_modules` and the real session artifacts directory, so an in-workspace alias to one of those is not read. A read first lstats the resolved path and reads only when the file it opened is that regular file (same device and inode, checked in `FsAccess.read` before a byte is read), so a last entry swapped for a symlink is not followed where the platform has no `O_NOFOLLOW`; without an inode nothing is read. The open is non-blocking so a FIFO swapped in cannot hold it. `workspace-scan.ts` carries over only the previous scan's tracked candidates (`ScannedFiles.tracked`): an untracked file leaves `git status` only when it is deleted, committed (found by the diff) or ignored, so a file the cell makes ignored is not reported.
+- Case, index deletions and a moved last entry (third review findings): `workspace-fs.ts` also excludes a resolved segment that differs from `.git` or `node_modules` only in case when the filesystem resolves both spellings to the same directory (`FsAccess.identity()`, the new device-and-inode lookup that follows links), so a case-insensitive workspace cannot reach its own `node_modules` as `NODE_MODULES` while a case-sensitive one still lists such a directory as ordinary source. `FsAccess.read()` now asks its `accept` callback asynchronously, after the open and before any read, and `workspaceFs()` answers yes only when the path still resolves to the same location, the final entry's real location is that location and an lstat still sees the checked regular file; a last entry replaced by a link to the checked file moved out of the workspace (same device and inode) is therefore not read without `O_NOFOLLOW`. What remains is documented there: the checks bracket the open, not the read, so a file moved out afterwards is read through the descriptor opened while it was inside, and a directory swapped away and back between checks is not seen. `workspace-scan.ts` reads an index deletion (`1 D.`, as after `git rm --cached`) as untracked, reads the commit diff through `--name-status`, and lets neither such a deletion nor a committed one carry a path forward from the earlier scan, so a file taken out of the index and then ignored is neither listed nor hooked.
+- Unknown lookups, records git does not write, and hook rewrites (fourth review findings): `FsAccess.identity()` now returns a `PathIdentity` (`found`, `absent` for ENOENT and ENOTDIR, `unknown` for any other failure) instead of a value or undefined. `workspace-fs.ts` lets a case variant of `.git` or `node_modules` through only when one of the two spellings is confirmed absent or both are found to be different directories. A lookup that cannot tell excludes the segment, so a failed lookup of `node_modules` no longer lets `NODE_MODULES/example.ts` be read. In a repository, `workspace-scan.ts` carries an earlier tracked candidate that left `git status` without a record only when one `git --literal-pathspecs ls-files -z --cached -- <paths>` call, under the same deadline and path limit, finds it in the index. `git rm --cached` of a file HEAD does not have writes no deletion record, so before this such a file, once ignored, was still listed and hooked. When git cannot answer, nothing is carried. `tracker.ts` makes a settlement own the files it reports until its write hooks for them return, so a formatter's rewrite is never charged to a cell that settles meanwhile. The claim is taken inside the settling scan's queue slot, so no scan runs between report and claim. A scan that finds an owned file changed leaves it out and keeps its baseline, and after the hook returns, its result is recorded as hooked (`WrittenFilesWindow.hooked()`), also when the hook call failed. `release()` and `close()` drop what is left. No lock is held across the hooks: a hook may call `write` (recorded without queueing) or run an eval cell (its scans queue behind nothing of the hooking cell), so neither can deadlock. A stuck hook holds only its own file, and only until the host's `tool_result` handler deadline (120 s by default). Waiting on the hooks instead was rejected because a hook that runs a cell would wait on itself.
+- Claims and cancellation (fifth review findings): a settlement now owns only the files it will send through the write hooks. `selectWrittenFiles()` in `write-hooks.ts` picks them (the first 20 source files, none on a host without the hooks) inside the settling scan's queue slot, and `tracker.ts` claims that same selection, so a change another cell makes to a file the first cell only counted, past the limit or not source, is listed and hooked by that cell instead of being skipped as owned. A file whose hook will not start is let go at once (`WrittenFilesWindow.skipped()`): the cell was cancelled, or the file could not be read back. `reportWrittenFiles()` checks the cell's signal again after reading a file back, so a cell cancelled during that read starts no new hook; a hook already running is not interrupted. A cell that closes while the selection reads its files claims nothing.
+- Cancellation during a hook, and names that begin with two dots (sixth review findings): a claim is now pending until its hook is dispatched and started from then on, and `WrittenFilesWindow.start()` in `tracker.ts` is the one place that marks it, called by `reportWrittenFiles()` just before each `tool_result` dispatch. Closing a cell lets go of its pending claims and keeps a started one until that hook returns, fails or reaches the host's handler deadline; the state the hook left is then recorded as hooked. Before, a cell cancelled and closed while a formatter ran let go of that file, so a second cell could list and hook the formatter's rewrite before the first hook returned. `start()` refuses once the cell has closed, so a cell closed while its settlement was still selecting dispatches nothing, whether or not its signal was aborted. The tracker now uses the same rule as `workspace-fs.ts` (`escapesWorkspace()`, which rejects only the parent segment and the paths below it), so a file named `..draft.ts` is released and has its hook's rewrite recorded like any other file.
+- Unhooked claims, model writes in flight, and the claim boundary (seventh review findings): the shared baseline now advances per file only for a change that is reported. A claim that ends without its hooks starting (the cell was cancelled, closed, its `start()` refused, or its settlement failed first) puts that file's baseline back through the scan queue, unless a later settlement has already reported a newer change to it, and a cell closed while its settlement was selecting keeps the baseline of the files it listed. Before, such a cell advanced the baseline anyway, so the next cell missed a write no one hooked. A file the cell reports it could not read back keeps the advanced baseline. `model-writes.ts` now holds a model `write` or `edit` call's file from `tool_execution_start`, which the host finishes before the call runs, through its own `tool_result` handlers, until `tool_execution_end` (`WrittenFiles.startToolCall()`, `WrittenFilesTracker.holdForCall()`). A settlement in between skips the file and keeps its baseline, and the end records the state the call left. Before, the tracker learned the path only at the end, so a detached cell settling during the call's hooks listed the file and ran a second hook chain for it. A call whose end never arrives is let go at the next `turn_start`, since a turn starts only once every call of the previous turn has ended. A claim lasts until the whole handler chain for its file returns, not until one handler's deadline, and a write a handler makes after that is reported by whichever cell settles next.
+- A model write that starts during a settlement (eighth review finding): a settlement checked ownership once, before it awaited the selection, and claimed and dispatched afterwards, so a model `write` or `edit` that started on a listed file in between could get a second `tool_result` chain from the cell, run on the model's content while the model's own chain was still running. Ownership is now checked again, with no await between the check and the state change, at the selection commit (right after `select` returns, together with the claims) and at dispatch (`WrittenFilesWindow.start()`, now returning `started`, `refused` or `ceded`). `FileOwnership.watchHolds()` records the files model calls take from the settlement's first look to its claims, and a call that takes a claimed file marks the claim contested. A file taken in either window is ceded: no hook, not listed, not counted, and its baseline is kept, so the call's end records what it left and a later change is reported normally. A call that starts while the cell's hook for the file is already running gets its own chain; the cell's contested claim then records nothing when its hook returns, so a failed call's content is reported by the next cell instead of being taken as hooked. The window types and `offWindow()` moved from `tracker.ts` to the new `window.ts`.
+- `packages/senpi-codemode/src/tool/run-eval-cell.ts`: a cell opens the check before kernel acquisition, waits for the first scan before its code runs, and settles it after the kernel result with its run budget and idle watchdog paused. The result gains one text part and `details.writtenFiles`. The cell's state is published from the kernel result before that settlement, so a stop, `eval_cells.list` or the wake-source count never waits on the write hooks, and a stop that arrives while they run returns the ended state and cancels nothing.
+- `packages/senpi-codemode/src/tool/detached-cell-manager.ts` and `managed-cell.ts`: `complete()` takes the settling result as an optional third argument, makes it the cell's result when it lands (a new cell under the same id supersedes it) and holds the completion notification and `waitForTerminal()` until then; `stop()`, `peek()` and `list()` do not wait. A detached cell's own settlement therefore runs its hooks once, attributed to its own call, whether or not another cell ever runs.
+- `packages/senpi-codemode/src/tool/detached-notification-queue.ts`: a pending notification may carry `ready`; it joins a batch only once that resolves, and `flush()` waits for those still waiting. A `ready` that rejects still delivers the notification, with the result the cell has. A detached cell's notification is ready when its own written files settled, so one cell's slow write hook no longer holds back another cell's notification.
+- `packages/senpi-codemode/src/written-files/model-writes.ts` and `src/index.ts`: a model `write` or `edit` call takes its hold at `tool_call_ready`, on the path it runs with, and no longer at `tool_execution_start`. A call a `tool_call` handler blocked or redirected therefore never holds the path it was first given, so it cannot take that file from a cell that wrote it (which, with no later cell, left the cell's write unhooked). `tracker.ts` holds the file under the workspace path of its real location as well (`FsAccess.realpath`, the same lookup a scan's containment check uses, which gives the on-disk spelling), so a call that names a file in another case on a case-insensitive filesystem, or through a symlinked alias, holds and records the spelling a scan reports. `WrittenFiles.startToolCall()` and `WrittenFilesTracker.holdForCall()` are now async.
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: one check per session runtime; `createExecuteTool()` reports each nested call that completed without an error, so a file a nested `write` or `edit` took through the hooks is not sent again. On a hand whose loop runs elsewhere the files are listed and no hook runs.
+- `packages/senpi-codemode/src/tool/types.ts`: `EvalToolDetails.writtenFiles` (`EvalWrittenFilesDetails`).
+- `packages/senpi-codemode/src/index.ts`: subscribes to `tool_call_ready`, `tool_execution_end` and `turn_start` for `model-writes.ts`.
+- `packages/senpi-codemode/src/tool/detached-settling.ts` (new), `src/tool/detached-cell-manager.ts`, `src/tool/detached-notification-queue.ts`: a detached cell whose notification waits on its `ready` stays in the codemode wake-source count from the moment it ends until the notification was handed to the notifier (`onDelivered`, called also when settlement or the snapshot fails; one throwing call no longer skips the rest of its batch). The engine takes custody of a notification only at delivery, so without this the run could report done with a notification still owed (fused-equivalence E08). The wake source is used rather than an extension-opened obligation because the engine retires wake-source records when a session is restored, so a process that dies mid-settlement cannot leave the resumed session waiting forever.
+- Bounds: one `git` process per scan killed at 500 ms, at most 5,000 changed or untracked paths per scan, at most two scans per cell; three scans in a row that fail or run over budget turn the check off for the session and the cell says so. The first 20 files are listed and hooked, the rest are counted; hook output is capped at 2,000 code points per file and 12,000 per cell.
+- A detached cell delivers the same block in its completion notification, which is built from the settled result's text.
+- `packages/senpi-codemode/test/gate/allowlist.json`: the eight new modules enter the extension and first-kernel import scopes; the new contract rows are listed.
+
+### Why
+
+- A cell can write through its `write()` helper, `fs`, `Bun.write`, a child process or a Python, Ruby or Julia cell. None of those is a `write` or `edit` call, so the files skipped diagnostics and every write hook extensions register. In a multi-harness build comparison, agents wrote most of their source from eval cells (34 file writes in one run, every file in another).
+- Comparing the workspace before and after the cell is the only detection that covers every way of writing. Asking git for the changed set keeps the cost independent of how the cell wrote and bounded on a large repository.
+
+### Why an extension could not handle it
+
+- The cell runner is this extension: only it knows when a cell's code starts and settles, and only it assembles the result the model reads.
+
+### Expected merge conflict zones
+
+- LOW: `executeCell()` in `run-eval-cell.ts` (the open, the wait before `kernel.run`, the settle after `handler.finalize`, the close in `finally`).
+- LOW: `complete()`, `#settle()` and `create()` in `detached-cell-manager.ts` (the pending final result).
+- LOW: `createRuntime()` and `createExecuteTool()` in `runtime-factory.ts`.
+- LOW: `CodemodeEvent` and the `createEvalTool` options in `index.ts`.
+
+## 2026-11-21 - JS eval locates syntax errors in the submitted cell (senpi#7200)
+
+### What changed
+
+- A failed JS cell compilation can report the original line, column and excerpt. A shell heredoc inside a template literal also gets a quoting hint.
+
+### Why
+
+- An unescaped backtick inside a multiline command produced only an engine error. Positions in the generated persistence wrapper do not identify the same column in the submitted cell.
+
+### Why an extension could not handle it
+
+- The codemode extension owns both the compilation step and the eval result; it can distinguish a parse failure from a running cell throwing `SyntaxError`.
+
+### Expected merge conflict zones
+
+- LOW: the JS worker's eval call and the ordinary-cell result path.
+
+## 2026-11-19 - The eval description names eval-only tools first (senpi#7032)
+
+### What changed
+
+- `packages/senpi-codemode/src/prompt/eval-prompt-template.ts`: the `Eval-only tools (...)` line moves from `<prelude>` to right after the description's first line and says the tools are called inside a cell as `tool.<name>(args)`.
+
+### Why
+
+- A host that caps tool descriptions (Claude Code cuts MCP tool descriptions at 4096 chars) dropped the line, which sat at ~char 4.8k: the one place the thread tools are named (oh-my-openagent#14291).
+
+### Why an extension could not handle it
+
+- The eval description is this extension's own template.
+
+### Expected merge conflict zones
+
+- LOW: the head of `EVAL_PROMPT_TEMPLATE` and the `tool.<name>()` entry of its prelude.
+
+## 2026-11-17 - A nested tool result with isError: true counts as a failure (senpi#6906, senpi#6904)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/tool-result-marshal.ts`: `toolResultIsError` reads the result's own `isError` first and keeps `details.isError` as a fallback.
+
+### Why
+
+- A tool that failed the documented way (`AgentToolResult.isError`, no throw) was a successful nested call: a success tick in the eval cell, its text as the result preview, no `hasError` for the kernel (senpi#6904).
+
+### Why an extension could not handle it
+
+- It is codemode's own reading of nested results.
+
+### Expected merge conflict zones
+
+- LOW: `toolResultIsError`.
+
+## 2026-11-17 - A nested call of a tool with its own renderers is drawn by them (senpi#6903)
+
+### What changed
+
+- `packages/senpi-codemode/src/tool/tool-widgets.ts`: `renderToolCallWidget` takes a `renderers` lookup; for a non-core tool it draws the call with the tool's `renderCall` and the result with its `renderResult` (bounded: call 5 lines, result 5 collapsed / 40 expanded), and keeps the generic row when there are none, the args were truncated, no details were kept, or the renderer throws.
+- `packages/senpi-codemode/src/tool/call-capture.ts`, `nested-tool-call.ts`, `cell-handler.ts`: a nested call of a non-core tool with `renderResult` keeps a JSON copy of its result details (at most 16 KiB) on its summary; the six core tools, drawn by codemode's own widgets, keep none.
+- `packages/senpi-codemode/src/tool/tool-widgets.ts`: a tool's renderers keep their `state` and last components per nested call across frames (a `WeakMap` keyed by the call's summary), so a renderer that prefetches (the edit row's diff read) does that work once per call, not on every frame.
+- `packages/senpi-codemode/src/tool/render-detail.ts`, `render-result.ts`, `src/index.ts`, `src/bridges/schema-bridge.ts`: the lookup is passed from the eval tool's result renderer to the widget; it reads `pi.getAllTools()` once per eval result render, on first use.
+
+### Why
+
+- Every non-core `tool.<name>()` call drew as `tool.<name>(<JSON args>)` plus the raw result preview, so eval-only tools that bring a readable row (omo's thread tools) showed raw fields in a cell (oh-my-openagent#12994).
+
+### Why an extension could not handle it
+
+- The nested rows are codemode's own rendering.
+
+### Expected merge conflict zones
+
+- MEDIUM: `renderToolCallWidget` and the context helpers in `tool-widgets.ts`.
+- LOW: `recordToolCall`'s parameter list, `runNestedTool`'s signature, the `renderers` object in `index.ts`.
+
+## 2026-11-17 - The eval description names the eval-only tools (senpi#6886)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/reachable-tools.ts`: `evalOnlyToolNames(pi)` reads `ToolInfo.evalOnly`.
+- `packages/senpi-codemode/src/prompt/eval-prompt.ts`, `src/prompt/eval-prompt-template.ts`, `src/tool/eval-tool.ts`, `src/tool/eval-tool-options.ts`: `evalOnlyTools` adds `Eval-only tools (absent from your direct tool list, reachable only here): ...` under the `tool.<name>(args)` prelude entry; the `tool_schema(name?)` entry states the no-name result `{ tools: [every tool name] }`.
+- `packages/senpi-codemode/src/index.ts`, `src/extension/kernel-preludes.ts`: `evalDescriptionKey` covers the prelude docs and the eval-only names, so eval re-registers at turn start when either changes.
+- `packages/senpi-codemode/src/bridges/schema-bridge.ts`: `EvalSchemaToolInfo.evalOnly`.
+
+### Why
+
+- A host may replace the whole system prompt and drop the session's eval-only paragraph; the eval description is always read. The tool_schema() doc said "list tool names" while the call returns `{ tools: [...] }`, and a caller that took the keys saw only `tools`.
+
+### Why an extension could not handle it
+
+- This is the codemode extension's own description.
+
+### Expected merge conflict zones
+
+- LOW: the `tool.<name>` and `tool_schema` prelude lines of the template; `registerEvalForRuntime` and the `turn_start` handler in `index.ts`.
+
+## 2026-11-16 - Null spawn options keep the pinned worker environment (senpi#6830)
+
+### What changed
+
+- `packages/senpi-codemode/src/kernels/js/worker-shell-capture.js`: `Bun.spawn(cmd, null)` and an explicit `env: null` (array and object forms, and `Bun.spawnSync`) get the worker's pinned environment view like an omitted `env`; before, `null` options threw outside an active cell and `env: null` passed through to the OS environment (review LOW L1 on #6821/#6828).
+- `packages/coding-agent/docs/security.md`: names that only variables whose whole value equals a declared credential are replaced (review LOW L2).
+
+### Why
+
+- senpi#6820: a kernel child must never inherit the OS environment that still holds withheld credentials.
+
+### Why an extension could not handle it
+
+- The spawn capture is this extension's own kernel code.
+
+### Expected merge conflict zones
+
+- LOW: the `env` checks in `capturedSpawn` and `capturedSpawnSync`.
+
+## 2026-11-16 - Kernels never receive a declared credential (senpi#6828)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/runtime-factory.ts`: the kernel session environment includes the placeholder and proxy route for every declared credential (`withCredentialProxy(process.env)` entries that differ from `process.env`). The session environment overrides each kernel's inherited environment (py, rb, jl subprocesses, js worker and process kernels, `%npm`-style installs), so the value never reaches a kernel or its children.
+- `packages/senpi-codemode/src/kernels/js/worker-shell-capture.js`: `Bun.spawn` pins the worker's environment view also when no cell is active, so a spawn from a timer or callback after its cell settled no longer inherits the OS environ that still holds the value (review M1).
+
+### Why
+
+- senpi#6820.
+
+### Why an extension could not handle it
+
+- The kernel environment is built in this extension.
+
+### Expected merge conflict zones
+
+- LOW: the `sessionEnv` line and one new function.
+
+## 2026-11-15 - Detached-cell notices on a hand (senpi#6763, PR #6767)
+
+### What changed
+
+- `packages/senpi-codemode/src/extension/eval-notifier.ts`: `EvalNotifierDeps.loopRemote`; on a hand, the session guards (context, mode, model) belong to the receiving loop, so they are skipped here.
+- `packages/senpi-codemode/src/index.ts`: `CodemodeExtensionAPI.isLoopRemote?`, passed to the notifier.
+
+### Why
+
+- A detached eval cell's completion on a hand was dropped: a hand has no session context.
+
+### Why an extension could not handle it
+
+- The notifier guard is inside this extension; the fact that the loop is remote comes from the host's `pi`.
+
+### Expected merge conflict zones
+
+- LOW: the `EvalNotifier` construction in `index.ts`.
+
+## 2026-11-11 - A running eval row never shrinks while nested calls slide through the collapsed window (senpi#6406)
+
+### What changed
+
+- `src/tool/render-blocks.ts`: `PlainTextComponent` keeps a height floor while its cell is live. A render never returns fewer lines than the tallest one so far. The floor resets when the cell stops being live, the width changes, or `syncLiveTicker`'s new layout key changes.
+- `src/tool/render-result.ts`: passes the layout key (expanded or collapsed) to `syncLiveTicker`.
+
+### Why
+
+- The collapsed nested-call block keeps the newest five calls, and each row takes one to four lines. A sliding window changed the block's height while calls streamed, and the TUI below it jumped (senpi#6390).
+
+### Why an extension could not handle it
+
+- The eval row's renderer is the codemode package's own component.
+
+### Expected merge conflict zones
+
+- LOW: `PlainTextComponent`'s fields and the end of its `render()`.
+
+## 2026-11-11 - The Python sqlite guard parses SQLite URIs without urllib.parse (senpi#6377)
+
+### What changed
+
+- `src/kernels/py/sqlite_uri.py` (new): `parse_sqlite_uri(uri)` splits a `file:` URI into the percent-decoded path and every `mode` value, following SQLite's URI rules. A `%00` ends the path, key or value it appears in, as in SQLite, so `mode%00=rw` reads as `mode=rw`. It imports nothing and runs with interpose.py's frozen builtins.
+- `src/kernels/py/interpose.py`: `database_path` uses `parse_sqlite_uri` instead of `urllib.parse`. A URI counts as in-memory only when every `mode` is `memory`, and as read-only only when every `mode` is `ro`.
+
+### Why
+
+- The guard read `urllib.parse` functions, module globals, a shared `lru_cache` and the `SplitResult` class, and cell code could rebind or poison any of them. On Python 3.11.2 that crashed the guard with a `TypeError`. On 3.12, rebinding `unquote_plus` or patching `SplitResult.path` let a read-only open skip the permission check (#6376).
+
+### Why an extension could not handle it
+
+- The guard is the kernel's own permission interposition.
+
+### Expected merge conflict zones
+
+- LOW: `database_path` and the module loaders at the top of `interpose.py`.
+
+## 2026-11-09 - Eval-exposed tools stay reachable for agent(), output() and the kernel preludes (senpi#6276)
+
+### What changed
+
+- `src/extension/reachable-tools.ts` (new): `reachableToolNames(pi)` = `pi.getActiveTools()` plus every `pi.getAllTools()` entry whose `exposure` is `"eval"`.
+- `src/extension/runtime-factory.ts`: `spawns` and `createExecuteTool(...).isToolAvailable` read the reachable set instead of the active list.
+- `src/extension/kernel-preludes.ts`: `activeKernelPreludes` keeps the kernel prelude of a reachable (active or eval-exposed) tool.
+- `src/bridges/schema-bridge.ts`: `EvalSchemaToolInfo.exposure` (optional), the field the host's `getAllTools()` already reports.
+
+### Why
+
+- The session withholds an eval-exposed tool from the model whenever eval is registered, so it is absent from the active list while `executeTool` still reaches it. With the task tool family declaring `exposure: "eval"` (Q 2026-11-09, the omo plugin), `agent()`/`output()` threw `AgentUnavailableError`, the eval prompt lost its spawn helpers and the tool's kernel prelude vanished.
+
+### Why an extension could not handle it
+
+- This is the codemode extension itself.
+
+### Expected merge conflict zones
+
+- LOW: the `activeTools` lines of `createRuntime` and `createExecuteTool` in `runtime-factory.ts`.
+
+## 2026-11-09 - Hide the console window for codemode installer and kernel spawns on Windows (senpi#3965)
+
+### What changed
+
+- `packages/senpi-codemode/src/environments/js-installer.ts`: the installer spawn (npm/pnpm) now passes `windowsHide: true`.
+- `packages/senpi-codemode/src/environments/py-installer.ts`: the interpreter spawn (python/pip) now passes `windowsHide: true`.
+- `packages/senpi-codemode/src/kernels/shared/subprocess-process.ts`: the default kernel subprocess spawn now passes `windowsHide: true`.
+
+### Why
+
+- Installers, interpreters, and kernel children can all be console-subsystem exes on Windows; without `windowsHide` each start flashed a console window.
+
+### Why an extension could not handle it
+
+- The spawns are the codemode package's own environment/kernel lifecycle, not an extension surface.
+
+### Expected merge conflict zones
+
+- LOW: one options line in each of three codemode files.
+
+## 2026-11-09 - A settled nested tool's lines stay in the eval live update until the cell replaces them (senpi#6257)
+
+### What changed
+
+- `src/tool/nested-tool-output.ts`: `drop()` keeps the settled call's last text as the one held text (only the newest settled call is held, so a cell that settles many calls without printing keeps one tail); a live call's next text, `releaseSettled()` and `clear()` remove it; `appendTo`/`appendLines` show it before the live calls.
+- `src/tool/cell-runtime.ts`: the cell's own output chunk releases held nested lines before it is appended; `nestedToolSettled` no longer emits an update of its own (settling changes nothing on screen). `#finish` still clears everything, so the cell's result never contains nested output.
+- `test/eval-nested-tool-updates.test.ts`: 200 settled calls without cell output leave only the last call's tail held; after the last nested tick is live, no update may show the running cell with neither the ticks nor the cell's own output.
+
+### Why
+
+When a nested tool that streamed lines settled, the cell emitted one live update showing only its header (the throttled update scheduled by the last tick, or the settle itself), about 10 ms before the cell's own output or completion. Clients rendering every update showed the lines, an empty running cell for one frame, then the lines again (a desktop client measured the blank at 50-103 ms in 4 of 5 runs).
+
+### Expected merge conflict zones
+
+- LOW: `nested-tool-output.ts` and `cell-runtime.ts` (`nestedToolSettled`, `dropNestedTool`, the collector's `onChunk`).
+
 ## 2026-11-06 - JavaScript kernel defaults to process isolation on bun hosts (senpi#6095)
 
 ### What changed

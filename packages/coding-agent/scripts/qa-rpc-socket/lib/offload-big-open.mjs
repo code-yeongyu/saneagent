@@ -10,7 +10,7 @@ import { connectRpc } from "./rpc-client.mjs";
 
 const ENTRY_BYTES = { small: 2 * 1024, big: 1024 * 1024 };
 
-export function writeBigSession(path, megabytes, shape, cwd) {
+function writeBigSession(path, megabytes, shape, cwd) {
 	const fd = openSync(path, "w");
 	const target = megabytes * 1024 * 1024;
 	const header = { type: "session", version: 3, id: randomUUID(), timestamp: new Date(0).toISOString(), cwd };

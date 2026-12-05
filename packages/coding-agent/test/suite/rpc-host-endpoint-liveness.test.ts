@@ -38,19 +38,30 @@ describe.skipIf(process.platform === "win32")("liveness verdict", () => {
 	it("calls a silent endpoint live_unresponsive while its recorded process runs, within the tui budget", async () => {
 		const qa = endpointScratch("mute");
 		const socket = join(qa.root, "rpc", "tui", "t-mute.sock");
-		await silentSocket(socket);
+		const witness = join(qa.root, "rpc", "witness.sock");
+		const terminal = await silentSocket(socket);
 		const paths = await registered(qa.agentDir, socket, "tui", await liveRecord());
+		const host = await silentSocket(witness);
+		const hostPaths = await registered(qa.agentDir, witness, "rpc_host", await liveRecord());
 
+		// A host endpoint granted the same 60 s is the witness: the tui probe hangs up while it is still open, so the
+		// tui verdict came from the tui budget, an ordering a loaded runner cannot flip (senpi#7923). A probe never
+		// ends before its budget, so the lower bound cannot fail under load either.
 		const started = Date.now();
-		const verdict = await classifyEndpointLiveness(
-			{ socket, dir: paths.dir, endpoint_kind: "tui" },
+		const verdict = classifyEndpointLiveness({ socket, dir: paths.dir, endpoint_kind: "tui" }, { timeoutMs: 60_000 });
+		const hostVerdict = classifyEndpointLiveness(
+			{ socket: witness, dir: hostPaths.dir, endpoint_kind: "rpc_host" },
 			{ timeoutMs: 60_000 },
 		);
+		const [terminalProbe, hostProbe] = await Promise.all([terminal.accepted, host.accepted]);
+		await terminalProbe.hungUp;
 		const elapsed = Date.now() - started;
+		expect(hostProbe.open()).toBe(true);
+		host.hangUp();
 
-		expect(verdict).toBe("live_unresponsive");
+		expect(await verdict).toBe("live_unresponsive");
+		expect(await hostVerdict).toBe("live_unresponsive");
 		expect(elapsed).toBeGreaterThanOrEqual(TUI_PROBE_TIMEOUT_MS - 50);
-		expect(elapsed).toBeLessThan(2_000);
 	});
 
 	it("calls an endpoint dead only when its recorded pid is gone or now names another process", async () => {

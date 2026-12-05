@@ -2,6 +2,18 @@ import { describe, expect, test, vi } from "vitest";
 import { normalizeSessionName, parseArgs, printHelp } from "../src/cli/args.ts";
 
 describe("parseArgs", () => {
+	test("registered boolean extension flags preserve positional messages in order", () => {
+		const parsed = parseArgs(
+			["first", "--quiet-addon", "second", "--format-addon", "short", "--quiet-addon", "third"],
+			{
+				booleanExtensionFlags: new Set(["quiet-addon"]),
+			},
+		);
+		expect(parsed.messages).toEqual(["first", "second", "third"]);
+		expect(parsed.unknownFlags.get("quiet-addon")).toBe(true);
+		expect(parsed.unknownFlags.get("format-addon")).toBe("short");
+	});
+
 	describe("removed flags", () => {
 		test("--neo is an unknown extension flag and never appears in help", () => {
 			const parsed = parseArgs(["--neo"]);
@@ -86,7 +98,9 @@ describe("parseArgs", () => {
 		});
 
 		test("boolean extension flags before the prompt leave the prompt intact (#3521)", () => {
-			const result = parseArgs(["-p", "--provider", "anthropic", "--no-model-fallback", "Reply with OK."]);
+			const result = parseArgs(["-p", "--provider", "anthropic", "--no-model-fallback", "Reply with OK."], {
+				booleanExtensionFlags: new Set(["no-model-fallback"]),
+			});
 			expect(result.print).toBe(true);
 			expect(result.provider).toBe("anthropic");
 			expect(result.messages).toEqual(["Reply with OK."]);
@@ -94,7 +108,9 @@ describe("parseArgs", () => {
 		});
 
 		test("boolean extension flags like --no-ask-user before the prompt leave the prompt intact (#3521)", () => {
-			const result = parseArgs(["-p", "--no-ask-user", "Do this."]);
+			const result = parseArgs(["-p", "--no-ask-user", "Do this."], {
+				booleanExtensionFlags: new Set(["no-ask-user"]),
+			});
 			expect(result.print).toBe(true);
 			expect(result.messages).toEqual(["Do this."]);
 			expect(result.unknownFlags.get("no-ask-user")).toBe(true);

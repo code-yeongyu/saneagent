@@ -2,6 +2,7 @@ import { type AssistantMessage, describeProviderFailureForUser, isQuotaExhaustio
 import { rateLimitModelFamily } from "../credential-pool/model-scope.ts";
 import type { SessionEntry } from "../session-manager.ts";
 import { isBillingErrorMessage } from "./billing.ts";
+import { fallbackClassificationText } from "./classification-text.ts";
 
 /**
  * Who a usage limit binds. `model`: the provider refused THIS model only (a
@@ -14,20 +15,38 @@ import { isBillingErrorMessage } from "./billing.ts";
 export type UsageLimitScope = "model" | "account";
 
 export class AccountUsageLimitError extends Error {
-	constructor(provider: string, raw = "usage limit reached", resetsAt?: number) {
-		super(
-			describeProviderFailureForUser(raw, {
-				model: provider,
-				usageLimit: "account",
-				...(resetsAt === undefined ? {} : { resetsAt: formatResetTime(resetsAt) }),
-			}),
-		);
+	readonly code = "account_usage_limit";
+	/** Epoch ms the provider said the limit resets; undefined when it stated none (a guessed hold never sets it). */
+	readonly resetsAt: number | undefined;
+
+	/**
+	 * `families`: a no-family weekly limit confirmed on these families before it held the provider (senpi#5596).
+	 * `accountsOut`: a pooled provider's accounts, each with why it cannot serve (senpi#5590).
+	 */
+	constructor(
+		provider: string,
+		raw = "usage limit reached",
+		resetsAt?: number,
+		families?: readonly string[],
+		accountsOut?: string,
+	) {
+		const message = describeProviderFailureForUser(raw, {
+			model: provider,
+			usageLimit: "account",
+			...(resetsAt === undefined ? {} : { resetsAt: formatResetTime(resetsAt) }),
+		});
+		const withFamilies =
+			families === undefined || families.length === 0
+				? message
+				: `${message} The limit named no model family; it was confirmed on ${families.join(" and ")}.`;
+		super(accountsOut === undefined ? withFamilies : `${withFamilies} No account can serve: ${accountsOut}.`);
 		this.name = "AccountUsageLimitError";
+		this.resetsAt = resetsAt;
 	}
 }
 
 // The same reader-local time plus timezone the credential pool's blocked message uses.
-function formatResetTime(epochMs: number): string {
+export function formatResetTime(epochMs: number): string {
 	return new Date(epochMs).toLocaleString("en-US", {
 		month: "short",
 		day: "numeric",
@@ -54,7 +73,7 @@ export function usageLimitScope(
 		const scope = failure.errorCause.scope;
 		if (scope === "account" || scope === "model") return scope;
 	}
-	const errorMessage = typeof failure === "object" ? failure.errorMessage : failure;
+	const errorMessage = fallbackClassificationText(typeof failure === "object" ? failure.errorMessage : failure);
 	if (errorMessage === undefined) return undefined;
 	// Claude Code's "You've reached your Fable limit. Switch to another model" carries
 	// none of the keywords below, yet it names the one family it binds (senpi#2555).

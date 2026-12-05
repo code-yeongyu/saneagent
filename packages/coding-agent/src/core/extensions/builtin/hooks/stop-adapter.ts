@@ -4,11 +4,12 @@ import type { ExtensionAPI, ExtensionContext } from "../../types.ts";
 import { diagnostic } from "./diagnostics.ts";
 import type { HookDispatchResult, HookDispatchSummary } from "./dispatcher.ts";
 import { safeDiagnosticDetails } from "./prompt-adapter.ts";
+import { type StopOutputRecord, stopOutputRecords, unsupportedStopOutputDiagnostics } from "./stop-output.ts";
 import type { HookDiagnostic, HookInputWire } from "./types.ts";
 
 export const STOP_STATE_CUSTOM_TYPE = "senpi.hooks.stop-state";
 export const STOP_DIAGNOSTICS_CUSTOM_TYPE = "senpi.hooks.stop-diagnostics";
-export const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
+const STOP_OUTPUT_CUSTOM_TYPE = "senpi.hooks.stop-output";
 
 const STOP_REENTRY_LIMIT = 8;
 
@@ -18,14 +19,16 @@ type StopState = {
 	readonly count: number;
 };
 
-type StopOutputRecord = {
-	readonly event: "Stop";
-	readonly exitCode: number | null;
-	readonly fields: readonly string[];
-	readonly sourcePath: string;
-};
-
 type StopRuntime = Pick<ExtensionAPI, "appendEntry" | "sendUserMessage">;
+
+/**
+ * The session and turn a Stop reports: the session id is read when the turn ended, the turn key when the Stop
+ * dispatches.
+ */
+export type StopTurn = {
+	readonly sessionId: string;
+	readonly turnKey: string;
+};
 
 export function buildStopHookInput(
 	event: { readonly messages: readonly AgentMessage[] },
@@ -45,7 +48,8 @@ export function buildStopHookInput(
 
 export function createStopTurnTracker(): {
 	readonly reset: () => void;
-	readonly turnKey: (ctx: ExtensionContext) => string;
+	/** The current turn's key; with no leaf it names `sessionId`, the id the caller read when the turn ended. */
+	readonly turnKey: (ctx: ExtensionContext, sessionId: string) => string;
 } {
 	let activeTurnKey: string | undefined;
 	let turnIndex = 0;
@@ -54,23 +58,23 @@ export function createStopTurnTracker(): {
 			turnIndex += 1;
 			activeTurnKey = undefined;
 		},
-		turnKey(ctx) {
+		turnKey(ctx, sessionId) {
 			if (activeTurnKey !== undefined) return activeTurnKey;
-			const leafId = ctx.sessionManager.getLeafId() ?? ctx.sessionManager.getSessionId();
+			// A held Stop dispatches after a hand's call ended, where the session id is bound to the call only.
+			const leafId = ctx.sessionManager.getLeafId() ?? sessionId;
 			activeTurnKey = `${turnIndex}:${leafId}`;
 			return activeTurnKey;
 		},
 	};
 }
 
-export function applyStopHookResult(
+export async function applyStopHookResult(
 	pi: StopRuntime,
 	ctx: ExtensionContext,
 	result: HookDispatchResult,
-	turnKey: string,
+	{ sessionId, turnKey }: StopTurn,
 ): Promise<void> {
-	const sessionId = ctx.sessionManager.getSessionId();
-	const previous = latestStopState(ctx, sessionId, turnKey);
+	const previous = await latestStopState(ctx, sessionId, turnKey);
 	if (previous.count >= STOP_REENTRY_LIMIT) {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
 		appendStopDiagnostics(pi, [
@@ -85,7 +89,7 @@ export function applyStopHookResult(
 				limitDiagnosticSource(result),
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 
 	const unsupportedDiagnostics = unsupportedStopOutputDiagnostics(result);
@@ -96,7 +100,7 @@ export function applyStopHookResult(
 
 	if (result.decision.kind !== "block") {
 		appendStopState(pi, { count: previous.count, sessionId, turnKey });
-		return Promise.resolve();
+		return;
 	}
 
 	const count = previous.count + 1;
@@ -115,7 +119,7 @@ export function applyStopHookResult(
 				result.decision.source,
 			),
 		]);
-		return Promise.resolve();
+		return;
 	}
 	pi.sendUserMessage(followUp, { deliverAs: "followUp" });
 	return waitForFollowUpQueue(ctx);
@@ -143,9 +147,9 @@ function stopStateKey(sessionId: string, turnKey: string): string {
 	return `${sessionId}\u0000${turnKey}`;
 }
 
-function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): StopState {
+async function latestStopState(ctx: ExtensionContext, sessionId: string, turnKey: string): Promise<StopState> {
 	return (
-		ctx.sessionManager.reduceHistory(latestStopStates).get(stopStateKey(sessionId, turnKey)) ?? {
+		(await ctx.sessionManager.reduceHistory(latestStopStates)).get(stopStateKey(sessionId, turnKey)) ?? {
 			count: 0,
 			sessionId,
 			turnKey,
@@ -179,128 +183,6 @@ function safeStopDiagnosticDetails(diagnostic: HookDiagnostic): ReturnType<typeo
 function appendStopOutputs(pi: StopRuntime, records: readonly StopOutputRecord[]): void {
 	if (records.length === 0) return;
 	pi.appendEntry(STOP_OUTPUT_CUSTOM_TYPE, records);
-}
-
-function stopOutputRecords(result: HookDispatchResult): readonly StopOutputRecord[] {
-	return result.summaries.flatMap((summary) => {
-		const fields = stopOutputFieldPaths(summary);
-		if (fields.length === 0) return [];
-		return [
-			{
-				event: "Stop",
-				exitCode: summary.run.exitCode,
-				fields,
-				sourcePath: summary.handler.source.sourcePath,
-			},
-		];
-	});
-}
-
-function unsupportedStopOutputDiagnostics(result: HookDispatchResult): readonly HookDiagnostic[] {
-	const diagnostics: HookDiagnostic[] = [];
-	for (const summary of result.summaries) {
-		diagnostics.push(...unsupportedSummaryDiagnostics(summary));
-	}
-	return diagnostics;
-}
-
-function unsupportedSummaryDiagnostics(summary: HookDispatchSummary): readonly HookDiagnostic[] {
-	const diagnostics: HookDiagnostic[] = [];
-	if (summary.output.systemMessage !== undefined) {
-		diagnostics.push(unsupportedField(summary, "stdout.systemMessage", "Stop does not support systemMessage."));
-	}
-	if (summary.output.suppressOutput !== undefined) {
-		diagnostics.push(unsupportedField(summary, "stdout.suppressOutput", "Stop does not support suppressOutput."));
-	}
-	if (summary.output.stopReason !== undefined) {
-		diagnostics.push(unsupportedField(summary, "stdout.stopReason", "Stop output stopReason is diagnostic-only."));
-	}
-	if (summary.output.updatedInput !== undefined) {
-		diagnostics.push(unsupportedField(summary, "stdout.updatedInput", "Stop does not support updatedInput."));
-	}
-	if (summary.output.updatedToolOutput !== undefined) {
-		diagnostics.push(
-			unsupportedField(summary, "stdout.updatedToolOutput", "Stop does not support updatedToolOutput."),
-		);
-	}
-	for (const path of rawUnsupportedStopFieldPaths(summary)) {
-		diagnostics.push(unsupportedField(summary, path, `Stop does not support ${path.replace("stdout.", "")}.`));
-	}
-	return diagnostics;
-}
-
-function stopOutputFieldPaths(summary: HookDispatchSummary): readonly string[] {
-	const fields: string[] = [];
-	if (summary.output.decision !== undefined) fields.push("stdout.decision");
-	if (summary.output.reason !== undefined) fields.push("stdout.reason");
-	if (summary.output.additionalContext !== undefined) {
-		const raw = rawStdoutObject(summary.run.stdout);
-		const specific = raw === undefined ? undefined : rawHookSpecificOutput(raw);
-		fields.push(
-			specific !== undefined && Object.hasOwn(specific, "additionalContext")
-				? "stdout.hookSpecificOutput.additionalContext"
-				: "stdout.additionalContext",
-		);
-	}
-	if (summary.output.continue !== undefined) fields.push("stdout.continue");
-	if (summary.output.stopReason !== undefined) fields.push("stdout.stopReason");
-	if (summary.output.suppressOutput !== undefined) fields.push("stdout.suppressOutput");
-	if (summary.output.systemMessage !== undefined) fields.push("stdout.systemMessage");
-	fields.push(...rawUnsupportedStopFieldPaths(summary));
-	return fields;
-}
-
-function rawUnsupportedStopFieldPaths(summary: HookDispatchSummary): readonly string[] {
-	const raw = rawStdoutObject(summary.run.stdout);
-	if (raw === undefined) return [];
-	const fields: string[] = [];
-	pushFieldIfPresent(fields, raw, "updatedInput", "stdout.updatedInput");
-	pushFieldIfPresent(fields, raw, "updatedToolOutput", "stdout.updatedToolOutput");
-	const specific = rawHookSpecificOutput(raw);
-	if (specific !== undefined) {
-		pushFieldIfPresent(fields, specific, "updatedInput", "stdout.hookSpecificOutput.updatedInput");
-		pushFieldIfPresent(fields, specific, "updatedToolOutput", "stdout.hookSpecificOutput.updatedToolOutput");
-	}
-	return fields;
-}
-
-function pushFieldIfPresent(
-	fields: string[],
-	record: Readonly<Record<string, unknown>>,
-	key: string,
-	path: string,
-): void {
-	if (Object.hasOwn(record, key)) fields.push(path);
-}
-
-function rawStdoutObject(stdout: string): Readonly<Record<string, unknown>> | undefined {
-	const trimmed = stdout.trim();
-	if (trimmed.length === 0) return undefined;
-	try {
-		const parsed: unknown = JSON.parse(trimmed);
-		return isRecord(parsed) ? parsed : undefined;
-	} catch (error) {
-		if (error instanceof SyntaxError) return undefined;
-		throw error;
-	}
-}
-
-function rawHookSpecificOutput(raw: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
-	const value = raw.hookSpecificOutput;
-	return isRecord(value) ? value : undefined;
-}
-
-function unsupportedField(summary: HookDispatchSummary, path: string, message: string): HookDiagnostic {
-	return diagnostic(
-		{
-			code: "unsupported_field",
-			event: "Stop",
-			message,
-			path,
-			severity: "warning",
-		},
-		summary.handler.source,
-	);
 }
 
 function stopFollowUpText(result: HookDispatchResult): string | undefined {
@@ -342,10 +224,6 @@ function isStopState(value: unknown): value is StopState {
 		Number.isInteger(value.count) &&
 		value.count >= 0
 	);
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function findLastAssistantStopReason(messages: readonly AgentMessage[]): string | undefined {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { opErrorCode } from "../../src/errors.ts";
 import type { OpName } from "../../src/types.ts";
@@ -188,6 +188,50 @@ export function defineFileCases(runner: ConformanceRunner, target: ConformanceTa
 			}),
 		);
 		it(
+			"an absolute pattern inside root finds matching files",
+			withFixture(target, async ({ ops, ctx, root }) => {
+				const result = await ops.files.glob({ pattern: join(root, "dir", "*.ts") }, ctx());
+				assert.deepEqual(
+					result.entries.map((entry) => entry.path),
+					[join(root, "dir", "a.ts")],
+				);
+			}),
+		);
+		it(
+			"a '..' pattern that resolves inside root finds matching files",
+			withFixture(target, async ({ ops, ctx, root }) => {
+				const result = await ops.files.glob({ pattern: "../dir/*.ts", cwd: "dir" }, ctx());
+				assert.deepEqual(
+					result.entries.map((entry) => entry.path),
+					[join(root, "dir", "a.ts")],
+				);
+			}),
+		);
+		it(
+			"an absolute pattern outside root is a policy denial",
+			withFixture(target, async ({ ops, ctx, outside }) => {
+				await rejectsWith(ops.files.glob({ pattern: join(outside, "*") }, ctx()), "policy_denied");
+			}),
+		);
+		it(
+			"a '..' pattern that leaves root is a policy denial",
+			withFixture(target, async ({ ops, ctx }) => {
+				await rejectsWith(ops.files.glob({ pattern: "../*" }, ctx()), "policy_denied");
+			}),
+		);
+		it(
+			"'..' after a wildcard is a policy denial",
+			withFixture(target, async ({ ops, ctx }) => {
+				await rejectsWith(ops.files.glob({ pattern: "dir/*/../a.ts" }, ctx()), "policy_denied");
+			}),
+		);
+		it(
+			"an absolute pattern through a symlink escaping root is a policy denial",
+			withFixture(target, async ({ ops, ctx, root }) => {
+				await rejectsWith(ops.files.glob({ pattern: join(root, "escape", "*") }, ctx()), "policy_denied");
+			}),
+		);
+		it(
 			"a search directory outside root is a policy denial",
 			withFixture(target, async ({ ops, ctx, outside }) => {
 				await rejectsWith(ops.files.glob({ pattern: "*.txt", cwd: outside }, ctx()), "policy_denied");
@@ -252,6 +296,36 @@ export function defineFileCases(runner: ConformanceRunner, target: ConformanceTa
 			}),
 		);
 	});
+
+	// The case points HOME at the fixture root, which only an implementation running in this process can see.
+	if (process.platform === "darwin" && target.inProcess === true) {
+		describe("files.grep and files.glob on macOS", () => {
+			it(
+				"a search from the home directory never enters a privacy-protected folder (omo#15240)",
+				withFixture(target, async ({ ops, ctx, root }) => {
+					const savedHome = process.env.HOME;
+					process.env.HOME = root;
+					try {
+						await mkdir(join(root, "Music"));
+						await writeFile(join(root, "Music", "song.txt"), INSIDE_TEXT);
+						const grep = await ops.files.grep({ path: ".", pattern: "second" }, ctx());
+						assert.deepEqual(
+							grep.matches.map((match) => match.path),
+							[join(root, "inside.txt")],
+						);
+						const glob = await ops.files.glob({ pattern: "*.txt" }, ctx());
+						assert.deepEqual(
+							glob.entries.map((entry) => entry.path),
+							[join(root, "inside.txt")],
+						);
+					} finally {
+						if (savedHome === undefined) delete process.env.HOME;
+						else process.env.HOME = savedHome;
+					}
+				}),
+			);
+		});
+	}
 
 	describe("files.stat", () => {
 		it(

@@ -21,7 +21,7 @@ fixtures/schema/       nasty-input.schema.json + nasty-input.typebox.golden.json
 | Roots/config/process lifecycle | `fixtures/service-lifecycle.ts` — `makeRoot`, `setConfig`, `stdioServer`, `waitForCondition`, `assertAlive`, `cleanupRoots` |
 | Spin up a fixture MCP server | `fixtures/sdk-server.ts` (`createFixtureServer`), `fixtures/stdio-server.ts`, `fixtures/http-server.ts` |
 | Fault injection flags | `fixtures/options.ts` — `parseFixtureOptions`, `maybeWedge`, `delaySlowStart` |
-| OAuth IDP | `fixtures/oauth-idp.ts`, `fixtures/oauth-idp-core.ts` (`pkceS256`, `parseIdpOptions`), `fixtures/spawn-idp.ts` |
+| OAuth IDP | `fixtures/oauth-idp.ts`, `fixtures/oauth-idp-core.ts` (`pkceS256`), `fixtures/oauth-idp-options.ts` (`parseIdpOptions`), `fixtures/spawn-idp.ts` |
 | Cross-process workers | `fixtures/token-store-worker.ts`, `fixtures/oauth-race-worker.ts` |
 | Provider-native search mocks | `fixtures/native-search-mocks.ts` (`buildAnthropicSse`, `buildOpenAiResponseEvents`) |
 
@@ -39,7 +39,7 @@ fixtures/schema/       nasty-input.schema.json + nasty-input.typebox.golden.json
 - Never log raw OAuth tokens — fingerprints only.
 - Never combine Anthropic `defer_loading` with `cache_control`.
 - Proxy exposure must never be auto-selected; the `tool_search` tool must not re-enter requests; unknown/unregistered tools are never eligible.
-- Do not contact OAuth discovery when headers are configured.
+- Do not contact OAuth discovery when an Authorization header or bearerTokenEnv is configured.
 - `fixtures/native-search-mocks.ts` fabricates API responses and never touches a real API — preserve that isolation.
 - `never` casts at mocked SDK/extension boundaries are a harness accommodation here; do not copy them into production code.
 

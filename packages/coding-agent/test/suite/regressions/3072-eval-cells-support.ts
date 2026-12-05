@@ -114,9 +114,9 @@ export async function detach(f: Fixture, id = "cell") {
 	await execution;
 }
 
-export function history(harness: Harness) {
+export async function history(harness: Harness) {
 	return {
 		messages: structuredClone(harness.session.messages),
-		entries: structuredClone(harness.sessionManager.getEntries()),
+		entries: structuredClone(await harness.sessionManager.getEntries()),
 	};
 }

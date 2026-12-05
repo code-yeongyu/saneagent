@@ -1,7 +1,9 @@
-import type { EvalHandleHost } from "@code-yeongyu/senpi";
+import type { AgentToolResult, EvalHandleHost } from "@code-yeongyu/senpi";
 import { isReservedToolName, runReservedTool } from "../bridges/reserved-dispatch.ts";
 import { defaultCodemodeSettings } from "../config/settings.ts";
 import { marshalToolResult } from "../tool/image.ts";
+import { withNestedToolDeadline } from "../tool/nested-tool-deadline.ts";
+import type { CellToolUpdateSink } from "../tool/nested-tool-output.ts";
 import type { CreateCodemodeSessionManagerOptions } from "./session-manager-contract.ts";
 
 export interface BridgeToolCallRequest {
@@ -25,15 +27,37 @@ export async function routeBridgeToolCall(
 	>,
 	request: BridgeToolCallRequest,
 	evalHandleHost?: EvalHandleHost,
+	toolUpdates?: CellToolUpdateSink,
 ): Promise<unknown> {
+	const executeTool = toolUpdates?.executeTool ?? options.executeTool;
 	if (!isReservedToolName(request.toolName)) {
-		return marshalToolResult(await options.executeTool(request.toolName, request.args, { signal: request.signal }));
+		let settled = false;
+		try {
+			return marshalToolResult(
+				await withNestedToolDeadline(request.toolName, request.args, request.signal, (callSignal) =>
+					executeTool(request.toolName, request.args, {
+						signal: callSignal,
+						...(toolUpdates === undefined
+							? {}
+							: {
+									onUpdate: (partial: AgentToolResult<unknown>) => {
+										if (!settled && !callSignal.aborted)
+											toolUpdates.nestedToolUpdate(request.callId, partial);
+									},
+								}),
+					}),
+				),
+			);
+		} finally {
+			settled = true;
+			toolUpdates?.nestedToolSettled(request.callId);
+		}
 	}
 	const taskTools = options.settings.taskTools ?? defaultCodemodeSettings.taskTools;
 	return await runReservedTool(request.toolName, {
 		callId: request.callId,
 		args: request.args,
-		executeTool: options.executeTool,
+		executeTool,
 		taskToolName: taskTools.task,
 		taskOutputToolName: taskTools.output,
 		listTools: options.listTools,

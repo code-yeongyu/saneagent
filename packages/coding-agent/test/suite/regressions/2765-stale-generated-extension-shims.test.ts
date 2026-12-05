@@ -85,7 +85,9 @@ describe("#2765 stale generated global-default extension shims", () => {
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
 	});
 
-	it("#given generated shims whose targets are gone and an engine without on-disk builtins #when resources load #then they are removed and no extension load error is reported", async () => {
+	// senpi#7782: an engine without on-disk builtins (a compiled binary, the bundle-only npm package) still loads
+	// every default from its in-process factory; a stale shim is rewritten to name this engine's builtin path.
+	it("#given generated shims whose targets are gone and an engine without on-disk builtins #when resources load #then each default loads in-process and no extension load error is reported", async () => {
 		withoutOnDiskBuiltins();
 		for (const id of ["diff", "files", "prompt-url-widget", "tps"])
 			writeFileSync(join(extensionsDir, `${id}.js`), deadShim(id));
@@ -93,8 +95,23 @@ describe("#2765 stale generated global-default extension shims", () => {
 		const resourceLoader = loader();
 		await resourceLoader.reload();
 
+		const loaded = resourceLoader.getExtensions().extensions.map((extension) => extension.path);
+		for (const id of ["diff", "files", "prompt-url-widget", "tps"]) {
+			expect(readFileSync(join(extensionsDir, `${id}.js`), "utf-8")).not.toContain("old-npm-install");
+			expect(loaded).toContain(join(extensionsDir, `${id}.js`));
+		}
+		expect(resourceLoader.getExtensions().errors).toEqual([]);
+	});
+
+	it("#given an empty agent extensions dir and an engine without on-disk builtins #when resources load #then every default is seeded and loads in-process", async () => {
+		withoutOnDiskBuiltins();
+
+		const resourceLoader = loader();
+		await resourceLoader.reload();
+
+		const loaded = resourceLoader.getExtensions().extensions.map((extension) => extension.path);
 		for (const id of ["diff", "files", "prompt-url-widget", "tps"])
-			expect(existsSync(join(extensionsDir, `${id}.js`))).toBe(false);
+			expect(loaded).toContain(join(extensionsDir, `${id}.js`));
 		expect(resourceLoader.getExtensions().errors).toEqual([]);
 	});
 
@@ -130,6 +147,36 @@ describe("#2765 stale generated global-default extension shims", () => {
 
 		expect(readFileSync(join(extensionsDir, "diff.js"), "utf-8")).toBe(edited);
 		expect(readFileSync(join(extensionsDir, "files.js"), "utf-8")).toBe(bannerLater);
+	});
+
+	// senpi#7625: the seed step writes only file: URLs, so a shim whose specifier is anything else is the user's own
+	// re-export. Whether it is kept must not depend on the working directory the loader happens to run in.
+	it("#given a banner shim with a relative specifier #when resources load from two working directories #then it is kept both times", async () => {
+		withoutOnDiskBuiltins();
+		const shimPath = join(extensionsDir, "diff.js");
+		const relative = `${BANNER}export { default } from "./my-diff.js";\n`;
+		writeFileSync(join(extensionsDir, "my-diff.js"), "export default function () {}\n");
+		const besideTarget = join(tempDir, "cwd-with-my-diff");
+		const elsewhere = join(tempDir, "cwd-without-my-diff");
+		mkdirSync(besideTarget);
+		mkdirSync(elsewhere);
+		writeFileSync(join(besideTarget, "my-diff.js"), "export default function () {}\n");
+		const previous = process.cwd();
+		try {
+			for (const cwd of [besideTarget, elsewhere]) {
+				writeFileSync(shimPath, relative);
+				process.chdir(cwd);
+				const resourceLoader = loader();
+				await resourceLoader.reload();
+				expect({ cwd, kept: existsSync(shimPath) && readFileSync(shimPath, "utf-8") === relative }).toEqual({
+					cwd,
+					kept: true,
+				});
+				expect(resourceLoader.getExtensions().errors).toEqual([]);
+			}
+		} finally {
+			process.chdir(previous);
+		}
 	});
 
 	it("#given a user-authored file at a shim path #when resources load without on-disk builtins #then it is left byte-identical", async () => {

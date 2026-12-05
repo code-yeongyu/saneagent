@@ -8,6 +8,7 @@ import { transitionGoalStatus } from "./transitions.ts";
 import type {
 	Goal,
 	GoalAccountingMode,
+	GoalContinuationStoppedDetail,
 	GoalStoreRef,
 	GoalUpdate,
 	GoalUpdateSource,
@@ -17,7 +18,7 @@ import { resolveTokenBudget, validateObjective, validateTokenBudget } from "./va
 
 export { goalFilePath };
 
-export function goalHistoryFilePath(ref: GoalStoreRef): string {
+function goalHistoryFilePath(ref: GoalStoreRef): string {
 	return join(ref.baseDir, `${encodedThreadId(ref)}.history.jsonl`);
 }
 
@@ -25,7 +26,7 @@ export function objectiveFullTextFileName(ref: GoalStoreRef): string {
 	return `${encodedThreadId(ref)}.objective-full.txt`;
 }
 
-export function objectiveFullTextFilePath(ref: GoalStoreRef): string {
+function objectiveFullTextFilePath(ref: GoalStoreRef): string {
 	return join(ref.baseDir, objectiveFullTextFileName(ref));
 }
 
@@ -138,6 +139,7 @@ export async function updateGoal(
 			next.noProgressContinuations = 0;
 			delete next.lastContinuationSignature;
 			delete next.continuationStoppedAt;
+			delete next.continuationStoppedDetail;
 		}
 		if (source === "user" && requestedStatus === "active") {
 			next.consecutiveContinuations = 0;
@@ -145,6 +147,7 @@ export async function updateGoal(
 			next.noProgressContinuations = 0;
 			delete next.lastContinuationSignature;
 			delete next.continuationStoppedAt;
+			delete next.continuationStoppedDetail;
 			next.lastStartedAt ??= nowSeconds();
 		}
 		if (tokenBudget === undefined) delete next.tokenBudget;
@@ -158,7 +161,7 @@ export async function updateGoal(
 	});
 }
 
-export async function archiveGoal(ref: GoalStoreRef, goal: Goal): Promise<void> {
+async function archiveGoal(ref: GoalStoreRef, goal: Goal): Promise<void> {
 	const filePath = goalHistoryFilePath(ref);
 	await mkdir(dirname(filePath), { recursive: true });
 	await appendFile(filePath, `${JSON.stringify(goal)}\n`, "utf8");
@@ -206,7 +209,7 @@ export async function recordContinuationDelivered(
 	ref: GoalStoreRef,
 	signature: string,
 	expectedGoalId?: string,
-	options: { countUnattended?: boolean } = {},
+	options: { countUnattended?: boolean; countStreak?: boolean } = {},
 ): Promise<Goal | null> {
 	return withGoalFileLock(ref, async (held) => {
 		const goal = await readGoalFile(ref);
@@ -214,12 +217,13 @@ export async function recordContinuationDelivered(
 		const counted = options.countUnattended === false ? 0 : 1;
 		const next: Goal = {
 			...goal,
-			consecutiveContinuations: (goal.consecutiveContinuations ?? 0) + 1,
+			consecutiveContinuations: (goal.consecutiveContinuations ?? 0) + (options.countStreak === false ? 0 : 1),
 			unattendedContinuations: (goal.unattendedContinuations ?? 0) + counted,
 			noProgressContinuations: (goal.noProgressContinuations ?? 0) + counted,
 			lastContinuationSignature: signature,
 		};
 		delete next.continuationStoppedAt;
+		delete next.continuationStoppedDetail;
 		if (next.status === "active") next.lastStartedAt ??= nowSeconds();
 		await held.write(next);
 		return next;
@@ -238,6 +242,7 @@ export async function resetContinuationStreak(
 		if (options.unattended === true || options.progress === true) next.noProgressContinuations = 0;
 		delete next.lastContinuationSignature;
 		delete next.continuationStoppedAt;
+		delete next.continuationStoppedDetail;
 		if (options.unattended === true && next.status === "active") next.lastStartedAt ??= nowSeconds();
 		await held.write(next);
 		return next;
@@ -250,6 +255,7 @@ export async function recordGoalContinuationStopped(
 	expected: Goal,
 	at: number,
 	blockedReason: string | undefined,
+	detail: GoalContinuationStoppedDetail,
 ): Promise<{ goal: Goal | null; recorded: boolean }> {
 	return withGoalFileLock(ref, async (held) => {
 		const current = await readGoalFile(ref);
@@ -277,6 +283,9 @@ export async function recordGoalContinuationStopped(
 		}
 		delete next.lastStartedAt;
 		next.continuationStoppedAt = at;
+		// The claim alone cannot rebuild the session entries; keep the denied payload with it so a later
+		// session start can re-append exactly the entries a crash swallowed (senpi#3015).
+		next.continuationStoppedDetail = detail;
 		await held.write(next);
 		return { goal: next, recorded: true };
 	});
