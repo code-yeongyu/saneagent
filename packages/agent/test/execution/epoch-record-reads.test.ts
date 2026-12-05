@@ -1,18 +1,122 @@
-// senpi#6040: follow-ups to the hand's owner-record reads (senpi#5860). A failed read answers the floor instead of
-// leaving the session's gate waiting for a resend, a sender never holds more than one read in flight, and a read that
-// found no record for a scope the hand knows no owner of is not kept.
-import { describe, expect, it } from "vitest";
+// senpi#6040 and the security read of senpi#6030: follow-ups to the hand's owner-record reads (senpi#5860). A failed
+// read is retried with backoff and then answers the floor instead of leaving the session's gate waiting for a resend; an
+// attempt is bounded in time and a synchronous throw is a failed attempt; a sender never holds more than one read in
+// flight; a read that found no record for a scope the hand knows no owner of is not kept, and a kept read naming a bare
+// principal survives a copy that names an epoch.
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ScopeOwner } from "../../src/index.ts";
-import { createHandEpochFence, HAND_SELF_SENDER } from "../../src/execution/remote-epoch.ts";
+import { createAdmissionLine } from "../../src/durable/store-admission.ts";
+import { createMemoryStoreMedium, openMemoryStore } from "../../src/durable/store-memory.ts";
+import {
+	createHandEpochFence,
+	HAND_SELF_SENDER,
+	OWNER_RECORD_READ_ATTEMPTS,
+	OWNER_RECORD_READ_BACKOFF_MS,
+	OWNER_RECORD_READ_TIMEOUT_MS,
+	OwnerRecordReadError,
+} from "../../src/execution/remote-epoch.ts";
 import { createEpochGate } from "../../src/execution/remote-epoch-gate.ts";
 import { createRemoteExecutor } from "../../src/execution/remote-executor.ts";
 import { fakeHandLink } from "./fake-hand-link.ts";
 
 const refused = { kind: "refused", reason: "peer_unauthorized" } as const;
 
+/** A `refreshOwner` whose `n`th call (from 1) answers `attempt(n)`; `called(count)` settles once it was called that often. */
+function countedReads(attempt: (call: number) => Promise<ScopeOwner | undefined>) {
+	let calls = 0;
+	const waiters: { readonly count: number; readonly resolve: () => void }[] = [];
+	const refreshOwner = (_scope: string): Promise<ScopeOwner | undefined> => {
+		calls += 1;
+		for (const waiter of waiters) if (calls >= waiter.count) waiter.resolve();
+		return attempt(calls);
+	};
+	const called = (count: number): Promise<void> => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		waiters.push({ count, resolve });
+		if (calls >= count) resolve();
+		return promise;
+	};
+	return { refreshOwner, called, calls: () => calls };
+}
+
+/** The wait before attempt `attempt` (from 2). */
+const backoffBefore = (attempt: number): number => OWNER_RECORD_READ_BACKOFF_MS * 2 ** (attempt - 2);
+
+afterEach(() => {
+	vi.useRealTimers();
+});
+
+describe("owner-record read retries (senpi#6030 security read D1, N1, N3)", () => {
+	it("a read that fails, then throws synchronously, then answers is retried with backoff and the owner is acked", async () => {
+		vi.useFakeTimers();
+		const reads = countedReads((call) => {
+			if (call === 1) return Promise.reject(new Error("record store busy"));
+			if (call === 2) throw new Error("record client not connected");
+			return Promise.resolve({ principal: "b", epoch: 2 });
+		});
+		const fence = createHandEpochFence({
+			ownerOf: () => ({ principal: "a", epoch: 1 }),
+			refreshOwner: reads.refreshOwner,
+		});
+		const byB = fence.raise("s", 2, "b");
+		await reads.called(1);
+		await vi.advanceTimersByTimeAsync(backoffBefore(2));
+		await reads.called(2);
+		await vi.advanceTimersByTimeAsync(backoffBefore(3));
+
+		expect(await byB).toEqual({ kind: "acked", floor: 2 });
+		expect(reads.calls()).toBe(3);
+	});
+
+	it("an attempt that never settles fails at the timeout, and the next attempt decides", async () => {
+		vi.useFakeTimers();
+		const reads = countedReads((call) =>
+			call === 1 ? new Promise<never>(() => {}) : Promise.resolve({ principal: "b", epoch: 2 }),
+		);
+		const fence = createHandEpochFence({
+			ownerOf: () => ({ principal: "a", epoch: 1 }),
+			refreshOwner: reads.refreshOwner,
+		});
+		const byB = fence.raise("s", 2, "b");
+		await reads.called(1);
+		await vi.advanceTimersByTimeAsync(OWNER_RECORD_READ_TIMEOUT_MS - 1);
+		expect(reads.calls()).toBe(1);
+		await vi.advanceTimersByTimeAsync(1 + backoffBefore(2));
+
+		expect(await byB).toEqual({ kind: "acked", floor: 2 });
+		expect(reads.calls()).toBe(2);
+	});
+
+	it("only after every attempt fails is the raise refused with an OwnerRecordReadError", async () => {
+		vi.useFakeTimers();
+		const last = new Error("record store down");
+		const reads = countedReads((call) => {
+			if (call < OWNER_RECORD_READ_ATTEMPTS) throw new Error(`attempt ${call}`);
+			return Promise.reject(last);
+		});
+		const fence = createHandEpochFence({
+			ownerOf: () => ({ principal: "a", epoch: 1 }),
+			refreshOwner: reads.refreshOwner,
+		});
+		const byB = fence.raise("s", 2, "b").catch((error: unknown) => error);
+		for (let attempt = 2; attempt <= OWNER_RECORD_READ_ATTEMPTS; attempt++) {
+			await reads.called(attempt - 1);
+			await vi.advanceTimersByTimeAsync(backoffBefore(attempt));
+		}
+
+		expect(await byB).toBeInstanceOf(OwnerRecordReadError);
+		expect(await byB).toHaveProperty("cause", last);
+		expect(reads.calls()).toBe(OWNER_RECORD_READ_ATTEMPTS);
+	});
+});
+
 describe("owner-record reads (senpi#6040)", () => {
-	it("a failed read refuses the floor, so the session's gate settles without a resend", async () => {
+	it("a read that fails every attempt, even by throwing synchronously, refuses the floor, so the gate settles without a resend", async () => {
+		vi.useFakeTimers();
 		const unreachable = new Error("record store unreachable");
+		const reads = countedReads(() => {
+			throw unreachable;
+		});
 		const faults: unknown[] = [];
 		const link = fakeHandLink();
 		const executor = createRemoteExecutor({
@@ -20,9 +124,7 @@ describe("owner-record reads (senpi#6040)", () => {
 			transport: link.transport,
 			fence: createHandEpochFence({
 				ownerOf: () => ({ principal: HAND_SELF_SENDER, epoch: 1 }),
-				refreshOwner: async () => {
-					throw unreachable;
-				},
+				refreshOwner: reads.refreshOwner,
 			}),
 			openScope: async () => {
 				throw new Error("no call runs in this test");
@@ -38,7 +140,14 @@ describe("owner-record reads (senpi#6040)", () => {
 			gate.answer(lane, answer);
 		});
 
-		expect(await gate.open("s")).toBe("peer_unauthorized");
+		const verdict = gate.open("s");
+		for (let attempt = 2; attempt <= OWNER_RECORD_READ_ATTEMPTS; attempt++) {
+			await reads.called(attempt - 1);
+			await vi.advanceTimersByTimeAsync(backoffBefore(attempt));
+		}
+
+		expect(await verdict).toBe("peer_unauthorized");
+		expect(reads.calls()).toBe(OWNER_RECORD_READ_ATTEMPTS);
 		expect(faults).toEqual([expect.objectContaining({ name: "OwnerRecordReadError", cause: unreachable })]);
 		await executor.close();
 	});
@@ -96,5 +205,42 @@ describe("owner-record reads (senpi#6040)", () => {
 
 		expect(await fence.raise("ghost", 1, "c")).toEqual({ kind: "acked", floor: 1 });
 		expect(reads).toBe(1);
+	});
+
+	it("a read naming a bare principal is kept while the copy names an epoch (senpi#6030 security read N2)", async () => {
+		const store = openMemoryStore(createMemoryStoreMedium());
+		await store.claim(0, 1);
+		const line = createAdmissionLine();
+		let joins = 0;
+		const joinedB = Promise.withResolvers<void>();
+		const joinedX = Promise.withResolvers<void>();
+		const fence = createHandEpochFence({
+			ownerOf: () => ({ principal: "a", epoch: 1 }),
+			refreshOwner: async () => "b",
+			durable: {
+				store,
+				epoch: 1,
+				admission: {
+					admit(mutation) {
+						joins += 1;
+						if (joins === 2) joinedB.resolve();
+						if (joins === 3) joinedX.resolve();
+						return line.admit(mutation);
+					},
+				},
+			},
+		});
+		expect(await fence.raise("s", 1, "a")).toEqual({ kind: "acked", floor: 1 });
+		const step = Promise.withResolvers<void>();
+		const held = line.admit(() => step.promise);
+		const byB = fence.raise("s", 2, "b");
+		await joinedB.promise;
+		const byX = fence.raise("s", 1, "x");
+		await joinedX.promise;
+		step.resolve();
+		await held;
+
+		expect(await byB).toEqual({ kind: "acked", floor: 2 });
+		expect(await byX).toEqual(refused);
 	});
 });

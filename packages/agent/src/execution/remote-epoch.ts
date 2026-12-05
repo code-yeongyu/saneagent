@@ -32,10 +32,18 @@ export interface HandEpochFence {
  */
 export type ScopeOwner = string | { readonly principal: string; readonly epoch: number };
 
+/** How many times the hand tries one owner-record read before the raise that needs it is refused. */
+export const OWNER_RECORD_READ_ATTEMPTS = 3;
+/** The wait before the second attempt; it doubles before each later one. */
+export const OWNER_RECORD_READ_BACKOFF_MS = 100;
+/** An attempt that has not settled by then has failed; its late answer is ignored. */
+export const OWNER_RECORD_READ_TIMEOUT_MS = 2_000;
+
 /**
- * A record read that failed (`refreshOwner` rejected; its error is the `cause`). The hand cannot tell whether the raiser
- * owns the scope, so the floor is refused `peer_unauthorized` and this error goes to the executor's `onFault`: the
- * session's gate settles on the refusal instead of waiting for a `resend` (senpi#6040).
+ * A record read that failed every attempt (`refreshOwner` rejected, threw, or did not settle in time; the last attempt's
+ * error is the `cause`). The hand cannot tell whether the raiser owns the scope, so the floor is refused
+ * `peer_unauthorized` and this error goes to the executor's `onFault`: the session's gate settles on the refusal instead
+ * of waiting for a `resend` (senpi#6040).
  */
 export class OwnerRecordReadError extends Error {
 	readonly scope: string;
@@ -63,8 +71,14 @@ export interface HandEpochFenceOptions {
 	 *
 	 * Any authenticated sender can force a read by raising above the copy: until the record is read, a new owner and a
 	 * stale copy look the same. A sender holds at most one read in flight (its next raise that needs one waits for it),
-	 * so it can force reads one after another but never in parallel (senpi#6040). A read that rejects refuses the raise
-	 * `peer_unauthorized` and reaches the executor's `onFault` as an `OwnerRecordReadError`.
+	 * so it can force reads one after another but never in parallel (senpi#6040). With no copy (`ownerOf` answers nothing)
+	 * and no kept read, every raise on the scope reads the record again: a read that finds no record there is not kept, so
+	 * nothing grows for scope names the hand never had a record of, and each such raise costs its sender one read.
+	 *
+	 * A read need not settle: each attempt is bounded by `OWNER_RECORD_READ_TIMEOUT_MS`. A read that rejects, throws or
+	 * times out is tried again, up to `OWNER_RECORD_READ_ATTEMPTS` attempts with doubling backoff from
+	 * `OWNER_RECORD_READ_BACKOFF_MS`; only then is the raise refused `peer_unauthorized`, with an `OwnerRecordReadError`
+	 * to the executor's `onFault`.
 	 */
 	readonly refreshOwner?: (scope: string) => Promise<ScopeOwner | undefined>;
 	/**
@@ -94,6 +108,47 @@ function decodeFloor(data: StoreValue): Floor {
 }
 
 /**
+ * One attempt at reading `scope`'s record, bounded in time. It is an async function, so a `read` that throws
+ * synchronously rejects the attempt like any other failure.
+ */
+async function attemptRead(
+	read: (scope: string) => Promise<ScopeOwner | undefined>,
+	scope: string,
+): Promise<ScopeOwner | undefined> {
+	const expired = Promise.withResolvers<never>();
+	const timer = setTimeout(
+		() => expired.reject(new Error(`No answer within ${OWNER_RECORD_READ_TIMEOUT_MS} ms`)),
+		OWNER_RECORD_READ_TIMEOUT_MS,
+	);
+	try {
+		return await Promise.race([read(scope), expired.promise]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Reads `scope`'s record, retrying a failed attempt with doubling backoff; rejects `OwnerRecordReadError` after the last. */
+async function readRecord(
+	read: (scope: string) => Promise<ScopeOwner | undefined>,
+	scope: string,
+): Promise<ScopeOwner | undefined> {
+	let failure: unknown;
+	for (let attempt = 0; attempt < OWNER_RECORD_READ_ATTEMPTS; attempt++) {
+		if (attempt > 0) {
+			const backoff = Promise.withResolvers<void>();
+			setTimeout(backoff.resolve, OWNER_RECORD_READ_BACKOFF_MS * 2 ** (attempt - 1));
+			await backoff.promise;
+		}
+		try {
+			return await attemptRead(read, scope);
+		} catch (error) {
+			failure = error;
+		}
+	}
+	throw new OwnerRecordReadError(scope, failure);
+}
+
+/**
  * A hand's epoch floors, one per execution scope (brain/hand S35): the hand side of SP6's `EpochFence`. The floor
  * never lowers and remembers its owner, so after a move the old owner's delayed invoke, abort or ack is refused and a
  * rival at the new owner's epoch is fenced.
@@ -119,18 +174,12 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 	const refreshed = (scope: string, read: NonNullable<typeof refreshOwner>): Promise<ScopeOwner | undefined> => {
 		const inFlight = reading.get(scope);
 		if (inFlight !== undefined) return inFlight;
-		const next = read(scope)
-			.then(
-				(owner) => {
-					// Reads of one scope never overlap, so this one is the newest.
-					if (owner !== undefined || lastRead.has(scope) || ownerOf(scope) !== undefined)
-						lastRead.set(scope, owner);
-					return owner;
-				},
-				(error: unknown) => {
-					throw new OwnerRecordReadError(scope, error);
-				},
-			)
+		const next = readRecord(read, scope)
+			.then((owner) => {
+				// Reads of one scope never overlap, so this one is the newest.
+				if (owner !== undefined || lastRead.has(scope) || ownerOf(scope) !== undefined) lastRead.set(scope, owner);
+				return owner;
+			})
 			.finally(() => reading.delete(scope));
 		reading.set(scope, next);
 		return next;
@@ -144,8 +193,11 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 		if (copy === undefined || !lastRead.has(scope)) return copy;
 		const read = lastRead.get(scope);
 		if (read === undefined) return undefined;
-		if (typeof read === "object" && typeof copy === "object" && copy.epoch < read.epoch) return read;
-		lastRead.delete(scope);
+		// Only a copy that names an epoch can catch up with a read that names one; then the read is no longer needed.
+		if (typeof read === "object" && typeof copy === "object") {
+			if (copy.epoch < read.epoch) return read;
+			lastRead.delete(scope);
+		}
 		return copy;
 	};
 	const above = (owner: ScopeOwner | undefined, epoch: number): boolean =>

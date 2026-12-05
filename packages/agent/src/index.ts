@@ -133,6 +133,9 @@ export {
 	HAND_SELF_SENDER,
 	type HandEpochFence,
 	type HandEpochFenceOptions,
+	OWNER_RECORD_READ_ATTEMPTS,
+	OWNER_RECORD_READ_BACKOFF_MS,
+	OWNER_RECORD_READ_TIMEOUT_MS,
 	OwnerRecordReadError,
 	type ScopeOwner,
 } from "./execution/remote-epoch.ts";
