@@ -169,7 +169,7 @@ describe("CK1s hosted step-commit containment", () => {
 		expect(driver.rebuilds).toBe(1);
 		expect(driver.counters.admissions).toBe(4);
 		expect(driver.counters.providerCalls).toBe(4);
-		expect(driver.session.getContextUsage()?.tokens).toBeGreaterThan(20_000);
+		expect((await driver.session.getContextUsage())?.tokens).toBeGreaterThan(20_000);
 		// The next natural session admission must perform the due compaction.
 		await driver.prompt("after rebuild");
 		await driver.settleAux();
@@ -177,7 +177,7 @@ describe("CK1s hosted step-commit containment", () => {
 		expect(driver.counters.providerCalls).toBe(6);
 		expect(driver.counters.auxAdmissions).toBe(1);
 		expect(driver.auxRows).toEqual([{ kind: "aux", generation: 2, auxKey: "aux-1" }]);
-		expect(driver.session.sessionManager.getBranch().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await driver.session.sessionManager.getBranch()).some((entry) => entry.type === "compaction")).toBe(true);
 	});
 
 	for (const handlers of [0, 1, 2, 5]) {
@@ -518,22 +518,18 @@ describe("CK1s hosted step-commit containment", () => {
 				await driver.session.compact();
 				await control.session.compact();
 			} else {
-				const hostedRoot = driver.session.sessionManager
-					.getBranch()
-					.find(
-						(entry) =>
-							entry.type === "message" &&
-							entry.message.role === "user" &&
-							getMessageText(entry.message) === "first question",
-					);
-				const fusedRoot = control.sessionManager
-					.getBranch()
-					.find(
-						(entry) =>
-							entry.type === "message" &&
-							entry.message.role === "user" &&
-							getMessageText(entry.message) === "first question",
-					);
+				const hostedRoot = (await driver.session.sessionManager.getBranch()).find(
+					(entry) =>
+						entry.type === "message" &&
+						entry.message.role === "user" &&
+						getMessageText(entry.message) === "first question",
+				);
+				const fusedRoot = (await control.sessionManager.getBranch()).find(
+					(entry) =>
+						entry.type === "message" &&
+						entry.message.role === "user" &&
+						getMessageText(entry.message) === "first question",
+				);
 				if (!hostedRoot || !fusedRoot) throw new Error("Two completed turns must have a root entry");
 				await driver.session.navigateTree(hostedRoot.id, { summarize: true });
 				await control.session.navigateTree(fusedRoot.id, { summarize: true });

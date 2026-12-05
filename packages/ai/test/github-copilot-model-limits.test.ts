@@ -117,8 +117,13 @@ describe("GitHub Copilot account model limits", () => {
 	});
 
 	it("uses refreshed prompt and output limits for available models", async () => {
+		// Any shipped Copilot model whose catalog limits differ from the refreshed ones shows the refresh landing.
+		const refreshed = githubCopilotProvider()
+			.getModels()
+			.find((model) => model.contextWindow !== 272_000 && model.maxTokens !== 128_000);
+		if (!refreshed) throw new Error("Expected a Copilot model with limits the refresh changes");
 		stubRefreshCatalog([
-			modelEntry("gpt-5.4", {
+			modelEntry(refreshed.id, {
 				max_context_window_tokens: 400_000,
 				max_prompt_tokens: 272_000,
 				max_output_tokens: 128_000,
@@ -133,7 +138,7 @@ describe("GitHub Copilot account model limits", () => {
 
 		expect(available).toHaveLength(1);
 		expect(available[0]).toMatchObject({
-			id: "gpt-5.4",
+			id: refreshed.id,
 			contextWindow: 272_000,
 			maxTokens: 128_000,
 		});

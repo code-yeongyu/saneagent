@@ -32,7 +32,7 @@ const MAX_RESULT_SNIPPET_LENGTH = 500;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 60_000;
 /** First cooldown after a keyless engine blocks a search; each consecutive block doubles it up to the cap. */
 export const ENGINE_COOLDOWN_BASE_MS = 60_000;
-export const ENGINE_COOLDOWN_MAX_MS = 15 * 60_000;
+const ENGINE_COOLDOWN_MAX_MS = 15 * 60_000;
 
 const ENGINE_NAMES: Partial<Record<SearchProvider, string>> = {
 	"duckduckgo-html": "DuckDuckGo",
