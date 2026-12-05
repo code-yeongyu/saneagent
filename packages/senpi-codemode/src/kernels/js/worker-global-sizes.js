@@ -70,13 +70,14 @@ export function captureGlobalBaseline() {
 export function userGlobalNames(baseline, excluded) {
 	const names = new Set();
 	for (const name of Object.getOwnPropertyNames(globalThis)) {
-		if (baseline.has(name) || excluded?.has(name) || name.startsWith(INTERNAL_GLOBAL_PREFIX)) continue;
+		if (name.length === 0 || baseline.has(name) || excluded?.has(name) || name.startsWith(INTERNAL_GLOBAL_PREFIX))
+			continue;
 		names.add(name);
 	}
 	const userScope = globalThis[USER_SCOPE_KEY];
 	if (userScope !== null && typeof userScope === "object") {
 		for (const name of Object.getOwnPropertyNames(userScope)) {
-			if (name.startsWith(INTERNAL_GLOBAL_PREFIX)) continue;
+			if (name.length === 0 || name.startsWith(INTERNAL_GLOBAL_PREFIX)) continue;
 			names.add(name);
 		}
 	}

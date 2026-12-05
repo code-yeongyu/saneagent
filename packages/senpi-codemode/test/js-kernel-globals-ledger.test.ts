@@ -104,6 +104,23 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(result.globalCount).toBe(5);
 	});
 
+	it("skips empty-string global names so process-mode result frames stay schema-valid", async () => {
+		const kernel = makeKernel(makeDir(), { isolation: "process" });
+
+		const result = await kernel.run({
+			cellId: "empty-global-name",
+			code: 'globalThis[""] = 1; const named = 2; return 42;',
+			timeoutMs: 10_000,
+		});
+
+		expect(result).toMatchObject({
+			ok: true,
+			valueRepr: "42",
+			globalNames: ["named"],
+			globalCount: 1,
+		});
+	});
+
 	it("names lost globals after a worker-mode crash when globals were defined", async () => {
 		const kernel = makeKernel(makeDir());
 		await kernel.run({ cellId: "define", code: "const alpha = 1; const beta = 2; const gamma = 3;" });
@@ -263,6 +280,34 @@ describe("JS globals ledger and restart notices (K2, #8072)", () => {
 		expect(after.notice).not.toContain("session reload, host restart, or resume");
 		expect(later.notice).toBeUndefined();
 		expect(later.kernelState).toBeUndefined();
+	});
+
+	it("clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const artifactsDir = makeDir();
+		const settings: CodemodeSettings = {
+			...defaultCodemodeSettings,
+			memory: { ...defaultCodemodeSettings.memory, idleParkMinutes: 1 },
+		};
+		const session = await makeSession(artifactsDir, settings);
+		const kernel = await session.getKernel("js", () => undefined);
+		await kernel.run({ cellId: "define", code: "const alpha = 1; const beta = 2;" });
+
+		await vi.advanceTimersByTimeAsync(60_000);
+		await kernel.reset();
+
+		const after = await kernel.run({ cellId: "after-reset", code: "return typeof alpha" });
+		expect(after).toMatchObject({ ok: true, valueRepr: '"undefined"' });
+		expect(after.notice).toBeUndefined();
+		expect(after.kernelState).toBeUndefined();
+		expect(after.lostGlobals).toBeUndefined();
+		await session.dispose();
+
+		const nextSession = await makeSession(artifactsDir, settings);
+		const nextKernel = await nextSession.getKernel("js", () => undefined);
+		const nextResult = await nextKernel.run({ cellId: "next-gen", code: "return 1" });
+		expect(nextResult.notice).toBeUndefined();
+		expect(nextResult.kernelState).toBeUndefined();
 	});
 
 	it("populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells", async () => {

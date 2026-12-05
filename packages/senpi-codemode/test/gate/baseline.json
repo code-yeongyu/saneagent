@@ -8090,7 +8090,9 @@
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) caps named lost globals at 50 and reports both remaining and total counts when more than 50 are lost": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) names lost JS globals once after session reload, host restart, or resume, and stays silent after explicit reset": "passed",
       "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) announces lost JS globals once (never twice) when IdleParkingKernel restarts a parked kernel with artifactsDir": "passed",
-      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells": "passed"
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) populates EvalToolDetails.kernel in CellResultBuilder when a kernel restarts and omits it on normal cells": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) skips empty-string global names so process-mode result frames stay schema-valid": "passed",
+      "test/js-kernel-globals-ledger.test.ts/JS globals ledger and restart notices (K2, #8072) clears persisted js-globals.json when reset() runs while idle-parked so the next cell stays silent": "passed"
     }
   },
   "unmeasured": []

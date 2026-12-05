@@ -60,6 +60,7 @@ export class IdleParkingKernel implements EvalKernel {
 	#announceLost: readonly string[] = [];
 	#lastGlobals: LostGlobals | undefined;
 	#lostAtPark: LostGlobals | undefined;
+	#resetWhileParked = false;
 	readonly #waiting = new Map<string, WaitingCell>();
 	#closed = false;
 	// Present only when the wrapped kernel has kernel tools, so a probe for them sees what it saw before.
@@ -126,8 +127,17 @@ export class IdleParkingKernel implements EvalKernel {
 		this.#announceLost = [];
 		this.#lastGlobals = undefined;
 		this.#lostAtPark = undefined;
+		if (this.#parking !== null) await this.#parking;
+		if (this.#starting !== null) await this.#starting.catch(() => undefined);
 		const kernel = this.#kernel;
-		if (kernel !== null) await kernel.reset();
+		if (kernel !== null) {
+			this.#resetWhileParked = false;
+			this.#announce = null;
+			this.#announceLost = [];
+			await kernel.reset();
+			return;
+		}
+		this.#resetWhileParked = true;
 	}
 
 	async close(): Promise<void> {
@@ -199,7 +209,21 @@ export class IdleParkingKernel implements EvalKernel {
 		if (this.#kernel !== null) return this.#kernel;
 		if (this.#closed) throw new IdleParkingKernelClosedError();
 		this.#starting ??= this.#restart()
-			.then((kernel) => {
+			.then(async (kernel) => {
+				if (this.#resetWhileParked) {
+					try {
+						await kernel.reset();
+					} catch (error) {
+						await kernel.close().catch(() => undefined);
+						throw error;
+					}
+					this.#resetWhileParked = false;
+					this.#kernel = kernel;
+					this.#lostAtPark = undefined;
+					this.#announce = null;
+					this.#announceLost = [];
+					return kernel;
+				}
 				this.#kernel = kernel;
 				const lost = this.#lostAtPark;
 				this.#lostAtPark = undefined;
