@@ -1,0 +1,144 @@
+# Probe for senpi#2580, DO NOT MERGE: runs the schedule-cli "quoted program and script paths contain spaces" scenario
+# 50 times on windows-latest, records per run when the runner's `fired` line, its exit and its stdio close arrived,
+# keeps each run's stdout/stderr, and on a run that stalls the process tree, so a recurrence names the phase that
+# never arrived. Logs are uploaded as an artifact.
+name: probe-2580
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/probe-2580.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    if: github.head_ref == 'probe/2580-windows-loop'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install dependencies and build workspace entries
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+
+      - name: Write the probe
+        shell: bash
+        working-directory: packages/coding-agent
+        run: |
+          cat > probe-2580.mts <<'EOF'
+          import { execFileSync, spawn } from "node:child_process";
+          import { existsSync } from "node:fs";
+          import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+          import { tmpdir } from "node:os";
+          import { join, resolve } from "node:path";
+          import { createScheduledJob, scheduleDir } from "./src/core/extensions/builtin/schedule/store.ts";
+
+          const runs = Number(process.argv[2] ?? 50);
+          const logDir = resolve(process.argv[3] ?? "probe-logs");
+          const WATCHDOG_MS = 90_000;
+          const cliEntry = resolve("src/cli.ts");
+          await mkdir(logDir, { recursive: true });
+          const rows = [];
+          for (let run = 1; run <= runs; run++) {
+            const root = await mkdtemp(join(tmpdir(), "probe-2580-"));
+            const agentDir = join(root, "agent");
+            const hookDir = join(root, "hook dir");
+            await mkdir(hookDir);
+            const hook = join(hookDir, "hook.mjs");
+            const out = join(root, "hook stdin.json");
+            await writeFile(hook, `import { readFileSync, writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(out)}, readFileSync(0, "utf8"));\n`);
+            await createScheduledJob(
+              scheduleDir(agentDir),
+              { sessionId: "probe-2580", sessionFile: null, cwd: "/", prompt: "probe", dueAt: Date.now() - 1000, everyMs: null },
+              Date.now() - 60_000,
+            );
+            const start = performance.now();
+            const at = () => Math.round(performance.now() - start);
+            const child = spawn(process.execPath, [cliEntry, "schedule", "run", "--exec", `"${process.execPath}" "${hook}"`], {
+              env: { ...process.env, SENPI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", SENPI_RUNTIME: "node" },
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            const marks = { run, pid: child.pid };
+            let stdout = "";
+            let stderr = "";
+            child.stdout.on("data", (chunk) => {
+              marks.firstStdout ??= at();
+              stdout += chunk.toString("utf8");
+              if (marks.fired === undefined && stdout.includes('"event":"fired"')) marks.fired = at();
+            });
+            child.stderr.on("data", (chunk) => {
+              marks.firstStderr ??= at();
+              stderr += chunk.toString("utf8");
+            });
+            child.on("exit", (code, signal) => {
+              marks.exit = at();
+              marks.code = code;
+              marks.signal = signal;
+            });
+            const closed = new Promise((resolveClosed) => child.on("close", () => {
+              marks.close = at();
+              resolveClosed("closed");
+            }));
+            let timer;
+            const watchdog = new Promise((resolveWatchdog) => {
+              timer = setTimeout(() => resolveWatchdog("watchdog"), WATCHDOG_MS);
+            });
+            marks.outcome = await Promise.race([closed, watchdog]);
+            clearTimeout(timer);
+            marks.hookWrote = existsSync(out);
+            if (marks.outcome === "watchdog") {
+              marks.missing = ["fired", "exit", "close"].filter((phase) => marks[phase] === undefined);
+              try {
+                const tree = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+                  "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CreationDate,CommandLine | ConvertTo-Json -Depth 2"],
+                  { encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+                await writeFile(join(logDir, `run-${run}.process-tree.json`), tree);
+              } catch (error) {
+                marks.treeError = String(error);
+              }
+              try {
+                execFileSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { timeout: 30_000 });
+              } catch (error) {
+                marks.killError = String(error);
+              }
+            }
+            await writeFile(join(logDir, `run-${run}.stdout.txt`), stdout);
+            await writeFile(join(logDir, `run-${run}.stderr.txt`), stderr);
+            rows.push(marks);
+            console.log(`PROBE run=${run} outcome=${marks.outcome} fired=${marks.fired} exit=${marks.exit} close=${marks.close} code=${marks.code} hookWrote=${marks.hookWrote}${marks.missing ? ` missing=${marks.missing.join(",")}` : ""}`);
+          }
+          await writeFile(join(logDir, "summary.json"), JSON.stringify(rows, null, 2));
+          const stalled = rows.filter((row) => row.outcome !== "closed");
+          const failed = rows.filter((row) => row.outcome === "closed" && (row.code !== 0 || row.fired === undefined));
+          const slowest = Math.max(...rows.map((row) => row.close ?? 0));
+          console.log(`PROBE_SUMMARY runs=${rows.length} stalled=${stalled.length} failed=${failed.length} slowest_close_ms=${slowest}`);
+          process.exitCode = stalled.length + failed.length > 0 ? 1 : 0;
+          EOF
+
+      - name: Loop the scenario 50 times
+        working-directory: packages/coding-agent
+        run: node probe-2580.mts 50 ../../probe-logs
+
+      - name: Upload probe logs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: probe-2580-logs
+          path: probe-logs
+          if-no-files-found: warn
