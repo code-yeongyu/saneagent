@@ -322,6 +322,7 @@ export function streamWithCredentialRotation(
 					...(error === undefined ? {} : { excerpt: redactBlockExcerpt(credentialFailureText(error)) }),
 				});
 		},
+		providerId: sources.providerId,
 		now,
 	});
 }
