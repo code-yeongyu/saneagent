@@ -2668,7 +2668,7 @@ export class ExtensionRunner {
 			const handlers = toolEventHandlers(
 				ext,
 				own,
-				"tool_result",
+				event.toolName,
 				options,
 				(index) => async () => options.forward?.toolResult(ext.path, index, currentEvent),
 			);
@@ -2770,7 +2770,7 @@ export class ExtensionRunner {
 			const handlers = toolEventHandlers(
 				ext,
 				own,
-				"tool_call",
+				event.toolName,
 				options,
 				// The forwarder carries the event only, never the call's signal (senpi#6679 L1): a handler served on the
 				// loop side of a forward sees the loop-hook signal, the exception ToolEventDispatchOptions.signal documents.
