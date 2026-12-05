@@ -51,7 +51,7 @@ describe("reopening a long session after compaction", () => {
 		return { session, trimmedId };
 	}
 
-	it("gives a message written after compaction its own id, so the session reopens with everything", () => {
+	it("gives a message written after compaction its own id, so the session reopens with everything", async () => {
 		const { session, trimmedId } = compactedSession();
 		// The generator offers the trimmed entry's id first, as a random collision would.
 		scriptedIds.push(trimmedId);
@@ -61,21 +61,21 @@ describe("reopening a long session after compaction", () => {
 		expect(laterId).not.toBe(trimmedId);
 		const reopened = SessionManager.open(session.getSessionFile()!, dir);
 		// The reopened mirror holds the compaction window (senpi#3519); the full history is read from the file.
-		const historyTexts = reopened
-			.getEntries()
-			.flatMap((entry) => (entry.type === "message" ? [textOf(entry.message)] : []));
+		const historyTexts = (await reopened.getEntries()).flatMap((entry) =>
+			entry.type === "message" ? [textOf(entry.message)] : [],
+		);
 		expect(historyTexts[0]).toBe("an early request that compaction trims");
 		expect(historyTexts.at(-1)).toBe("its answer");
-		const branchTexts = reopened
-			.getBranch()
-			.flatMap((entry) => (entry.type === "message" ? [textOf(entry.message)] : []));
+		const branchTexts = (await reopened.getBranch()).flatMap((entry) =>
+			entry.type === "message" ? [textOf(entry.message)] : [],
+		);
 		expect(branchTexts.at(-1)).toBe("its answer");
-		const contextTexts = reopened.buildSessionContext().messages.map(textOf);
+		const contextTexts = (await reopened.buildSessionContext()).messages.map(textOf);
 		expect(contextTexts).toContain("a request after compaction");
 		expect(contextTexts).toContain("its answer");
 	});
 
-	it("still opens a file that already reuses an id, with the latest conversation in context", () => {
+	it("still opens a file that already reuses an id, with the latest conversation in context", async () => {
 		const { session, trimmedId } = compactedSession();
 		const file = session.getSessionFile()!;
 		const lines = readFileSync(file, "utf8").trim().split("\n");
@@ -99,12 +99,12 @@ describe("reopening a long session after compaction", () => {
 		appendFileSync(file, `${JSON.stringify(answer)}\n`);
 
 		const reopened = SessionManager.open(file, dir);
-		const contextTexts = reopened.buildSessionContext().messages.map(textOf);
+		const contextTexts = (await reopened.buildSessionContext()).messages.map(textOf);
 		expect(contextTexts.at(-1)).toBe("the answer after it");
-		expect(reopened.getBranch().at(-1)?.id).toBe("abcdef01");
+		expect((await reopened.getBranch()).at(-1)?.id).toBe("abcdef01");
 	});
 
-	it("opens the session tree of a file with duplicated lines, listing each entry once", () => {
+	it("opens the session tree of a file with duplicated lines, listing each entry once", async () => {
 		const session = SessionManager.create(dir, dir);
 		for (let turn = 0; turn < 40; turn++) {
 			session.appendMessage(userMsg(`request ${turn}`));
@@ -117,7 +117,7 @@ describe("reopening a long session after compaction", () => {
 		writeFileSync(file, `${duplicated.join("\n")}\n`);
 
 		const reopened = SessionManager.open(file, dir);
-		const roots = reopened.getTree();
+		const roots = await reopened.getTree();
 		const seen: string[] = [];
 		const stack = [...roots];
 		while (stack.length > 0) {
@@ -127,6 +127,6 @@ describe("reopening a long session after compaction", () => {
 		}
 		expect(new Set(seen).size).toBe(80);
 		expect(seen).toHaveLength(80);
-		expect(reopened.buildSessionContext().messages.map(textOf).at(-1)).toBe("answer 39");
+		expect((await reopened.buildSessionContext()).messages.map(textOf).at(-1)).toBe("answer 39");
 	});
 });

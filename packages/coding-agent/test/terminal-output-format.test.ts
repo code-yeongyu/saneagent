@@ -16,47 +16,29 @@ import {
  */
 
 describe("sanitizeTerminalOutput", () => {
-	it("passes plain text through unchanged", () => {
-		expect(sanitizeTerminalOutput("hello world\nsecond line")).toBe("hello world\nsecond line");
-	});
-
-	it("strips CSI color and cursor sequences", () => {
-		expect(sanitizeTerminalOutput("\x1b[1m\x1b[31mred bold\x1b[0m plain")).toBe("red bold plain");
-		expect(sanitizeTerminalOutput("\x1b[2m$\x1b[0m \x1b[1mls\x1b[0m")).toBe("$ ls");
-	});
-
-	it("strips private mode and keypad escapes", () => {
-		expect(sanitizeTerminalOutput("\x1b[?1h\x1b=\r\nok\x1b[?1l\x1b>")).toBe("\nok");
-	});
-
-	it("strips OSC hyperlinks and title sequences", () => {
-		expect(sanitizeTerminalOutput("\x1b]8;;https://example.com\x07link\x1b]8;;\x07")).toBe("link");
-		expect(sanitizeTerminalOutput("\x1b]11;?\x1b\\done")).toBe("done");
-	});
-
-	it("normalizes CRLF newlines to LF", () => {
-		expect(sanitizeTerminalOutput("one\r\ntwo\r\nthree")).toBe("one\ntwo\nthree");
-	});
-
-	it("collapses carriage-return spinner frames to the final frame", () => {
-		const spinner = "\r\x1b[K\x1b[36m⣾\x1b[0m\r\x1b[K\x1b[36m⣽\x1b[0m\r\x1b[K\x1b[36m⣻\x1b[0m done";
-		expect(sanitizeTerminalOutput(spinner)).toBe("⣻ done");
-	});
-
-	it("keeps the tail of a longer line when a shorter redraw overwrites it", () => {
-		expect(sanitizeTerminalOutput("abcdef\rXY")).toBe("XYcdef");
-	});
-
-	it("applies carriage returns per line independently", () => {
-		expect(sanitizeTerminalOutput("first-aaa\rfirst-b\nsecond-ccc\rsecond-d")).toBe("first-baa\nsecond-dcc");
-	});
-
-	it("handles backspace overwrites", () => {
-		expect(sanitizeTerminalOutput("abc\x08\x08XY")).toBe("aXY");
-	});
-
-	it("strips remaining C0 control characters but keeps tabs", () => {
-		expect(sanitizeTerminalOutput("a\x00b\x07c\td")).toBe("abc\td");
+	it.each([
+		["passes plain text through unchanged", "hello world\nsecond line", "hello world\nsecond line"],
+		["strips CSI color sequences", "\x1b[1m\x1b[31mred bold\x1b[0m plain", "red bold plain"],
+		["strips CSI dim/bold sequences around a prompt", "\x1b[2m$\x1b[0m \x1b[1mls\x1b[0m", "$ ls"],
+		["strips private mode and keypad escapes", "\x1b[?1h\x1b=\r\nok\x1b[?1l\x1b>", "\nok"],
+		["strips OSC hyperlinks", "\x1b]8;;https://example.com\x07link\x1b]8;;\x07", "link"],
+		["strips OSC title/query sequences", "\x1b]11;?\x1b\\done", "done"],
+		["normalizes CRLF newlines to LF", "one\r\ntwo\r\nthree", "one\ntwo\nthree"],
+		[
+			"collapses carriage-return spinner frames to the final frame",
+			"\r\x1b[K\x1b[36m⣾\x1b[0m\r\x1b[K\x1b[36m⣽\x1b[0m\r\x1b[K\x1b[36m⣻\x1b[0m done",
+			"⣻ done",
+		],
+		["keeps the tail of a longer line when a shorter redraw overwrites it", "abcdef\rXY", "XYcdef"],
+		[
+			"applies carriage returns per line independently",
+			"first-aaa\rfirst-b\nsecond-ccc\rsecond-d",
+			"first-baa\nsecond-dcc",
+		],
+		["handles backspace overwrites", "abc\x08\x08XY", "aXY"],
+		["strips remaining C0 control characters but keeps tabs", "a\x00b\x07c\td", "abc\td"],
+	])("%s", (_case, input, expected) => {
+		expect(sanitizeTerminalOutput(input)).toBe(expected);
 	});
 });
 

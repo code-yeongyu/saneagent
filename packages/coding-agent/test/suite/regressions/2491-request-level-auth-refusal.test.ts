@@ -6,7 +6,8 @@ import { createHarness, type Harness } from "../harness.ts";
 // senpi#2491: a 401 on a credential that served a response moments before is the gateway refusing that
 // one request, not a dead key. agent_end.failure reports it as `request_refused`, the gateway's own text
 // stays on the message, and the fallback chain never walks onto another model behind the same provider
-// and key. A 401 with no recent success on the credential keeps the `auth` path.
+// and key. A 401 with no recent success on the credential keeps the `auth` path, and since senpi#7832 it does not walk
+// onto another model of the same provider either: a provider's models share its one key.
 
 const AUTH_401: ProviderDiagnostic = { category: "auth", httpStatus: 401, evidence: "structured_status" };
 const GATEWAY_TEXT = "401 Invalid or expired api_key";
@@ -71,14 +72,24 @@ describe("senpi#2491 request-level auth refusal", () => {
 		expect(fallbackTargets(harness)).toEqual(["other-faux/faux-2"]);
 	});
 
-	it("keeps a 401 with no recent success on the credential as auth and walks the chain as before", async () => {
+	it("keeps a 401 with no recent success on the credential as auth, off the same provider (senpi#7832)", async () => {
+		const harness = await runtimeHarness(["faux/faux-2", "other-faux/faux-2"]);
+		harness.setResponses([rejected(), fauxAssistantMessage("fallback answer")]);
+
+		await harness.session.prompt("first");
+
+		expect(harness.faux.getCallLog().map((call) => call.modelId)).toEqual(["faux-1", "faux-2"]);
+		expect(fallbackTargets(harness)).toEqual(["other-faux/faux-2"]);
+	});
+
+	it("keeps that 401 as the turn's auth failure when only the same provider is left (senpi#7832)", async () => {
 		const harness = await runtimeHarness(["faux/faux-2"]);
 		harness.setResponses([rejected(), rejected()]);
 
 		await harness.session.prompt("first");
 
-		expect(harness.faux.getCallLog().map((call) => call.modelId)).toEqual(["faux-1", "faux-2"]);
-		expect(fallbackTargets(harness)).toEqual(["faux/faux-2"]);
+		expect(harness.faux.getCallLog().map((call) => call.modelId)).toEqual(["faux-1"]);
+		expect(fallbackTargets(harness)).toEqual([]);
 		expect(lastFailure(harness)).toMatchObject({ category: "auth", provider: "faux", httpStatus: 401 });
 	});
 });

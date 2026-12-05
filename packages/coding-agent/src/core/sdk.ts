@@ -172,6 +172,8 @@ export interface CreateAgentSessionOptions {
 	browserEngine?: BrowserEngine;
 	/** Caller env for this session's tool subprocesses (`open_session.env`, senpi#4381); omitted means none. */
 	sessionEnv?: Readonly<Record<string, string>>;
+	/** The session's grants (`open_session.persona.grants`, senpi#7944); absent is unrestricted. See `ExtensionContext.session`. */
+	grants?: readonly string[];
 	/** Tool runtime for this session (senpi#3566); absent means `in-process`. */
 	toolRuntime?: ToolRuntimeKind;
 }
@@ -322,9 +324,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	}
 
 	// Check if session has existing data to restore
-	const existingSession = sessionManager.buildSessionContext();
+	const existingSession = await sessionManager.buildSessionContext();
 	const hasExistingSession = existingSession.messages.length > 0;
-	const branch = sessionManager.getBranch();
+	const branch = await sessionManager.getBranch();
 	const thinkingEntries = branch.filter((entry) => entry.type === "thinking_level_change");
 	const hasThinkingEntry = thinkingEntries.length > 0;
 
@@ -478,7 +480,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 	// oxlint-disable-next-line eslint/prefer-const -- a closure reads it; const would throw in the TDZ if that closure ran before the assignment, so the rewrite is reviewed separately
 	let agent: Agent;
 	const reasoningBaseline = existingSession.configurationUpdate
-		? resumeReasoningBaseline(sessionManager.getBranch())
+		? resumeReasoningBaseline(await sessionManager.getBranch())
 		: undefined;
 
 	// Read blockImages per request so a mid-session settings change takes effect.
@@ -491,6 +493,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 
 	const extensionRunnerRef: { current?: ExtensionRunner } = {};
+	const sessionGrants = options.grants;
 	// The session (and its tool registry) is constructed after the Agent, so the Cursor exec
 	// bridge and the request-tier resolver below reach it through this late-bound ref.
 	const sessionRef: { current?: AgentSession } = {};
@@ -566,6 +569,8 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				...options,
 				...sessionAffinityStreamOptions(model, options, settingsManager.getPromptCacheSessionAffinity(), agentDir),
 				cwd,
+				// The session's own policy reaches subprocess-backed providers (the Claude lane, senpi#7944).
+				...(sessionGrants === undefined ? {} : { sessionGrants }),
 				serviceTier,
 				timeoutMs,
 				websocketConnectTimeoutMs,
@@ -574,7 +579,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 				transformHeaders: async (requestHeaders) => {
 					const headers = mergeProviderAttributionHeaders(
 						model,
-						settingsManager,
+						sessionRef.current?.attributionPermitted() === true,
 						options?.sessionId,
 						requestHeaders,
 					);
@@ -635,7 +640,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 		: options.sessionStartEvent;
 
-	const session = new AgentSession({
+	const session = await AgentSession.create({
 		agent,
 		internalChannel,
 		serviceTier: options.serviceTier,
@@ -660,6 +665,7 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		promptSurface: options.promptSurface,
 		browserEngine: options.browserEngine,
 		sessionEnv: options.sessionEnv,
+		grants: options.grants,
 		initialThinkingLevelSource: thinkingLevelSource,
 		...(options.toolRuntime !== undefined ? { toolRuntime: options.toolRuntime } : {}),
 	});
@@ -683,11 +689,11 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			}
 			if (error.projection.liveContextTokens > error.projection.contextWindow) {
 				const plan = planResumeSlice({
-					entries: session.sessionManager.getBranch(),
+					entries: await session.sessionManager.getBranch(),
 					projection: error.projection,
 				});
 				if (!plan) throw error;
-				session.applyResumeSlice(plan);
+				await session.applyResumeSlice(plan);
 			} else {
 				session.admitResumeCompactionRequired(error.projection);
 			}

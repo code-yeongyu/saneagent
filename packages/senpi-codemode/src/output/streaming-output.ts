@@ -1,14 +1,13 @@
-import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
-import { dirname } from "node:path";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTail } from "../host-sdk.ts";
+import { BoundedArtifactWriter } from "./artifact-writer.ts";
 import { formatMiddleElisionMarker } from "./output-meta.ts";
 import { TailBuffer, TailLineRing, truncateHeadBytes } from "./streaming-output-buffer.ts";
 
-export { artifactNotice, formatMiddleElisionMarker, resolveSessionArtifactsDir } from "./output-meta.ts";
+export { artifactNotice, resolveSessionArtifactsDir } from "./output-meta.ts";
 export { truncateHeadBytes, truncateTailBytes } from "./streaming-output-buffer.ts";
 export { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TailBuffer, TailLineRing, truncateTail };
 
-export const ARTIFACT_DEFAULT_HEAD_BYTES = 3 * 1024 * 1024;
+export const DEFAULT_EVAL_TAIL_BYTES = 16_384;
 
 export interface OutputSummary {
 	readonly output: string;
@@ -26,6 +25,8 @@ export interface OutputSummary {
 
 export interface OutputSinkOptions {
 	readonly artifactPath?: string;
+	readonly artifactMaxBytes?: number;
+	readonly artifactHeadBytes?: number;
 	readonly spillThreshold?: number;
 	readonly headBytes?: number;
 	readonly maxColumns?: number;
@@ -54,6 +55,8 @@ export interface PushOptions {
 
 export class OutputSink {
 	readonly #artifactPath: string | undefined;
+	readonly #artifactMaxBytes: number | undefined;
+	readonly #artifactHeadBytes: number | undefined;
 	readonly #spillThreshold: number;
 	readonly #headLimit: number;
 	readonly #maxColumns: number;
@@ -73,12 +76,13 @@ export class OutputSink {
 	#lastChunkTime = 0;
 	#pendingChunk = "";
 	#beforeSpill = "";
-	#file: WriteStream | undefined;
-	#fileError: Error | undefined;
+	#artifact: BoundedArtifactWriter | undefined;
 	#dumpPromise: Promise<OutputSummary> | undefined;
 
 	constructor(options: OutputSinkOptions = {}) {
 		this.#artifactPath = options.artifactPath;
+		this.#artifactMaxBytes = options.artifactMaxBytes;
+		this.#artifactHeadBytes = options.artifactHeadBytes;
 		this.#spillThreshold = Math.max(0, Math.floor(options.spillThreshold ?? DEFAULT_MAX_BYTES));
 		this.#headLimit = Math.max(0, Math.floor(options.headBytes ?? 0));
 		this.#maxColumns = Math.max(0, Math.floor(options.maxColumns ?? 0));
@@ -121,23 +125,23 @@ export class OutputSink {
 
 	#mirrorRaw(chunk: string, columnCapDropped: boolean): void {
 		if (this.#artifactPath === undefined) return;
-		if (this.#file !== undefined) {
-			this.#file.write(chunk);
+		if (this.#artifact !== undefined) {
+			this.#artifact.write(chunk);
 			return;
 		}
 		if (!columnCapDropped && this.#totalBytes <= this.#spillThreshold) {
 			this.#beforeSpill += chunk;
 			return;
 		}
-		mkdirSync(dirname(this.#artifactPath), { recursive: true });
-		const stream = createWriteStream(this.#artifactPath, { encoding: "utf8" });
-		stream.on("error", (error) => {
-			this.#fileError = error;
+		const writer = new BoundedArtifactWriter({
+			path: this.#artifactPath,
+			...(this.#artifactMaxBytes === undefined ? {} : { maxBytes: this.#artifactMaxBytes }),
+			...(this.#artifactHeadBytes === undefined ? {} : { headBytes: this.#artifactHeadBytes }),
 		});
-		this.#file = stream;
-		if (this.#beforeSpill.length > 0) stream.write(this.#beforeSpill);
+		this.#artifact = writer;
+		if (this.#beforeSpill.length > 0) writer.write(this.#beforeSpill);
 		this.#beforeSpill = "";
-		stream.write(chunk);
+		writer.write(chunk);
 	}
 
 	#retain(text: string): void {
@@ -233,26 +237,12 @@ export class OutputSink {
 			elidedLines,
 			columnDroppedBytes: this.#columnDroppedBytes > 0 ? this.#columnDroppedBytes : undefined,
 			columnTruncatedLines: this.#columnTruncatedLines > 0 ? this.#columnTruncatedLines : undefined,
-			artifactId: this.#file === undefined ? undefined : this.#artifactPath,
+			artifactId: this.#artifact === undefined ? undefined : this.#artifactPath,
 		};
 	}
 
 	async #closeFile(): Promise<void> {
-		const stream = this.#file;
-		if (stream === undefined) return;
-		if (this.#fileError !== undefined) throw this.#fileError;
-		await new Promise<void>((resolve, reject) => {
-			const onError = (error: Error) => {
-				stream.off("finish", onFinish);
-				reject(error);
-			};
-			const onFinish = () => {
-				stream.off("error", onError);
-				resolve();
-			};
-			stream.once("error", onError);
-			stream.once("finish", onFinish);
-			stream.end();
-		});
+		if (this.#artifact === undefined) return;
+		await this.#artifact.close();
 	}
 }

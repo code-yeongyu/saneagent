@@ -3,7 +3,7 @@ import type { Api, Model, SimpleStreamOptions } from "@earendil-works/pi-ai";
 // Request-local metadata: Symbols survive hook-to-hook object spreads, but are
 // omitted by JSON.stringify and never reach the provider or stored transcript.
 export const SERVER_SEARCH_FALLBACK = Symbol.for("senpi.serverSearchFallback");
-export const SERVER_SEARCH_DISABLED = Symbol.for("senpi.serverSearchDisabled");
+const SERVER_SEARCH_DISABLED = Symbol.for("senpi.serverSearchDisabled");
 
 const failedModels = new WeakMap<object, Set<string>>();
 
