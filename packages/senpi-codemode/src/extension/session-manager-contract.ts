@@ -5,9 +5,9 @@ import type { CompletionRequest, CompletionResult } from "../completion/handler.
 import type { CodemodeSettings } from "../config/settings.ts";
 import type { PackagesInstallEnvironments } from "../environments/packages-install.ts";
 import type { HandleRegistry } from "../handles/handle-registry.ts";
-import type { InterpreterAvailability, InterpreterDetector } from "../interpreters/detect.ts";
+import type { InterpreterAvailability, InterpreterDetected, InterpreterDetector } from "../interpreters/detect.ts";
 import type { InheritedEnvironment, SessionEnvironment } from "../kernels/session-env.ts";
-import type { EvalKernelManager, ExecuteTool } from "../tool/types.ts";
+import type { EvalKernelManager, EvalLanguage, ExecuteTool } from "../tool/types.ts";
 
 export interface CodemodeSessionManager extends EvalKernelManager {
 	dispose(): Promise<void>;
@@ -35,6 +35,7 @@ export interface CreateCodemodeSessionManagerOptions {
 	readonly settings: CodemodeSettings;
 	readonly availability: InterpreterAvailability;
 	readonly detector?: InterpreterDetector;
+	readonly onInterpreterResolved?: (language: Exclude<EvalLanguage, "js">, detected: InterpreterDetected) => void;
 	readonly startBridge?: typeof startBridgeServer;
 	/** Session-scoped roots exposed to kernel helpers such as local://. */
 	readonly localRoots?: Readonly<Record<string, string>>;

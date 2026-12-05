@@ -6,10 +6,11 @@ import {
 	createInterpreterProbeCache,
 	defaultInterpreterProbeCache,
 	type InterpreterProbeCache,
+	type ProbeRunOutcome,
 } from "./probe-cache.ts";
 import { resolveCommandPath as defaultResolveCommandPath, type ResolveCommandPath } from "./resolve-command.ts";
 
-export { createInterpreterProbeCache, type InterpreterProbeCache } from "./probe-cache.ts";
+export { type CachedInterpreterProbe, createInterpreterProbeCache, type InterpreterProbeCache } from "./probe-cache.ts";
 
 const execFileAsync = promisify(execFile);
 const probeTimeoutMs = 3_000;
@@ -33,7 +34,6 @@ export type InterpreterDetection = InterpreterDetected | InterpreterUnavailable;
 export interface ExecFileProbeOptions {
 	readonly timeoutMs: number;
 }
-
 export type ExecFileProbe = (
 	command: string,
 	args: readonly string[],
@@ -80,6 +80,9 @@ export function createInterpreterDetector(options: CreateInterpreterDetectorOpti
 		detect(language) {
 			const cached = cache.get(language);
 			if (cached !== undefined) return cached;
+			const evict = () => {
+				if (cache.get(language) === pending) cache.delete(language);
+			};
 			const pending = detectUncached(
 				language,
 				hostPlatform,
@@ -88,6 +91,15 @@ export function createInterpreterDetector(options: CreateInterpreterDetectorOpti
 				resolveCommand,
 				sharedCache,
 				customExec,
+			).then(
+				(result) => {
+					if (!result.ok) evict();
+					return result;
+				},
+				(error) => {
+					evict();
+					throw error;
+				},
 			);
 			cache.set(language, pending);
 			return pending;
@@ -164,11 +176,7 @@ function peekLanguage(
 		const resolvedPath = resolveCommand(command);
 		if (resolvedPath === undefined) continue;
 		const cached = sharedCache.peek(resolvedPath, args);
-		if (cached !== undefined) {
-			if (cached.ok) return cached;
-			continue;
-		}
-		return { ok: true, path: candidate, version: "", resolvedPath };
+		return { ok: true, path: candidate, version: cached?.version ?? "", resolvedPath };
 	}
 	return unavailable;
 }
@@ -179,13 +187,27 @@ function peekExplicitPath(
 	sharedCache: InterpreterProbeCache,
 ): InterpreterDetection {
 	const resolvedPath = resolveCommand(path);
-	if (resolvedPath === undefined) {
-		return {
-			ok: false,
-			reason: `languages.pyInterpreter "${path}" could not run (executable not found); Python is unavailable in this session`,
-		};
+	if (resolvedPath === undefined) return explicitUnavailable(path, "could not run (executable not found)");
+	return { ok: true, path, version: sharedCache.peek(resolvedPath, [])?.version ?? "", resolvedPath };
+}
+
+function explicitUnavailable(path: string, detail: string): InterpreterUnavailable {
+	return { ok: false, reason: `languages.pyInterpreter "${path}" ${detail}; Python is unavailable in this session` };
+}
+
+async function runVersionProbe(
+	command: string,
+	args: readonly string[],
+	probe: ExecFileProbe,
+): Promise<ProbeRunOutcome> {
+	try {
+		const result = await probe(command, [...args, "--version"], { timeoutMs: probeTimeoutMs });
+		const version = parseVersion(`${result.stdout}\n${result.stderr}`);
+		return version === null ? { ok: false, detail: "did not report a Python version" } : { ok: true, version };
+	} catch (error) {
+		const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+		return { ok: false, detail: `could not run (${detail})` };
 	}
-	return sharedCache.peek(resolvedPath, []) ?? { ok: true, path, version: "", resolvedPath };
 }
 
 async function probeExplicit(
@@ -194,23 +216,12 @@ async function probeExplicit(
 	resolveCommand: ResolveCommandPath,
 	sharedCache: InterpreterProbeCache,
 ): Promise<InterpreterDetection> {
-	const run = async (): Promise<InterpreterDetection> => {
-		const fail = (detail: string): InterpreterUnavailable => ({
-			ok: false,
-			reason: `languages.pyInterpreter "${path}" ${detail}; Python is unavailable in this session`,
-		});
-		try {
-			const result = await probe(path, ["--version"], { timeoutMs: probeTimeoutMs });
-			const version = parseVersion(`${result.stdout}\n${result.stderr}`);
-			return version === null
-				? fail("did not report a Python version")
-				: { ok: true, path, version, resolvedPath: path };
-		} catch (error) {
-			return fail(`could not run (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`);
-		}
-	};
 	const resolvedPath = resolveCommand(path);
-	return resolvedPath === undefined ? await run() : await sharedCache.getOrProbe(resolvedPath, [], run);
+	const run = (): Promise<ProbeRunOutcome> => runVersionProbe(path, [], probe);
+	const outcome = resolvedPath === undefined ? await run() : await sharedCache.getOrProbe(resolvedPath, [], run);
+	return outcome.ok
+		? { ok: true, path, version: outcome.version, resolvedPath: path }
+		: explicitUnavailable(path, outcome.detail);
 }
 
 async function detectUncached(
@@ -227,18 +238,16 @@ async function detectUncached(
 		const { command, args } = candidateInvocation(candidate);
 		const resolvedPath = resolveCommand(command);
 		if (resolvedPath === undefined && !customExec) continue;
-		const run = async (): Promise<InterpreterDetection> => {
-			try {
-				const result = await probe(command, [...args, "--version"], { timeoutMs: probeTimeoutMs });
-				const version = parseVersion(`${result.stdout}\n${result.stderr}`);
-				if (version === null) return unavailable;
-				return { ok: true, path: candidate, version, ...(resolvedPath === undefined ? {} : { resolvedPath }) };
-			} catch {
-				return unavailable;
-			}
-		};
+		const run = (): Promise<ProbeRunOutcome> => runVersionProbe(command, args, probe);
 		const outcome = resolvedPath === undefined ? await run() : await sharedCache.getOrProbe(resolvedPath, args, run);
-		if (outcome.ok) return outcome;
+		if (outcome.ok) {
+			return {
+				ok: true,
+				path: candidate,
+				version: outcome.version,
+				...(resolvedPath === undefined ? {} : { resolvedPath }),
+			};
+		}
 	}
 	return unavailable;
 }

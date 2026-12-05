@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CONFIG_DIR_NAME } from "../../src/config.ts";
 import hooksExtension from "../../src/core/extensions/builtin/hooks/index.ts";
 import type { HooksSyncFs } from "../../src/core/extensions/builtin/hooks/hook-state-cache.ts";
 import type { ExtensionAPI, ExtensionContext, LoadedHookSources } from "../../src/core/extensions/types.ts";
@@ -12,8 +13,9 @@ afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function makeHooksHost(cwd: string, agentDir: string) {
+function makeHooksHost(cwd: string, agentDir: string, initialSources?: Partial<LoadedHookSources>) {
 	const handlers = new Map<string, ((event: unknown, ctx: ExtensionContext) => Promise<unknown>)[]>();
+	const commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void>>();
 	const notifications: { message: string; level?: string }[] = [];
 	const pi = {
 		on(event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<unknown>) {
@@ -22,19 +24,22 @@ function makeHooksHost(cwd: string, agentDir: string) {
 			handlers.set(event, list);
 		},
 		events: { on() {} },
-		registerCommand() {},
+		registerCommand(name: string, def: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }) {
+			commands.set(name, def.handler);
+		},
 		sendMessage() {},
 	} as unknown as ExtensionAPI;
 
-	const sources: LoadedHookSources = {
+	let sources: LoadedHookSources = {
 		agentDir,
 		cwd,
 		globalHookSourcePaths: [],
 		globalHooksPath: join(agentDir, "hooks.json"),
 		preSessionHookSourcePaths: [],
 		projectHookSourcePaths: [],
-		projectHooksPath: join(cwd, ".senpi", "hooks.json"),
+		projectHooksPath: join(cwd, CONFIG_DIR_NAME, "hooks.json"),
 		runtimeHookSourcePaths: [],
+		...initialSources,
 	};
 
 	const ctx = {
@@ -51,6 +56,7 @@ function makeHooksHost(cwd: string, agentDir: string) {
 		},
 		isProjectTrusted: () => true,
 		isIdle: () => true,
+		reload: async () => {},
 		getLoadedHookSources: () => sources,
 	} as unknown as ExtensionContext;
 
@@ -58,6 +64,14 @@ function makeHooksHost(cwd: string, agentDir: string) {
 		pi,
 		ctx,
 		notifications,
+		setSources(next: Partial<LoadedHookSources>) {
+			sources = { ...sources, ...next };
+		},
+		async runCommand(name: string, args: string) {
+			const handler = commands.get(name);
+			if (!handler) throw new Error(`missing command ${name}`);
+			await handler(args, ctx);
+		},
 		async emit(event: string, payload: unknown) {
 			for (const handler of handlers.get(event) ?? []) await handler(payload, ctx);
 		},
@@ -70,9 +84,26 @@ describe("L12 builtin hooks mtime caching and missing-source trust filtering (se
 		tempDirs.push(root);
 		const cwd = join(root, "ws");
 		const agentDir = join(root, "agent");
-		mkdirSync(join(cwd, ".senpi"), { recursive: true });
+		mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
 		mkdirSync(agentDir, { recursive: true });
-		writeFileSync(join(cwd, ".senpi", "hooks.json"), JSON.stringify({ hooks: {} }), "utf8");
+		writeFileSync(join(cwd, CONFIG_DIR_NAME, "hooks.json"), JSON.stringify({ hooks: {} }), "utf8");
+		writeFileSync(
+			join(agentDir, "hooks-state.json"),
+			JSON.stringify({
+				version: 1,
+				hooks: {
+					hk_missing_via_fs: {
+						enabled: true,
+						trustedHash: `sha256:${"b".repeat(64)}`,
+						scope: "global",
+						sourcePath: join(root, "vanished", "hooks.json"),
+						commandPreview: "echo vanished",
+						updatedAt: "2026-12-01T00:00:00.000Z",
+					},
+				},
+			}),
+			"utf8",
+		);
 
 		let syncFsCalls = 0;
 		let readCalls = 0;
@@ -124,11 +155,64 @@ describe("L12 builtin hooks mtime caching and missing-source trust filtering (se
 
 		expect(callsAfterTurn0Start).toBeGreaterThan(0);
 		expect(syncFsCalls).toBe(callsAfterTurn0Start);
+		expect(host.notifications.filter((n) => n.message.includes("no longer exists"))).toHaveLength(1);
 		await host.emit("turn_end", { turnIndex: 0 });
 
 		await host.emit("turn_start", { turnIndex: 1 });
 		expect(readCalls).toBe(readsAfterTurn0Start);
 		await host.emit("turn_end", { turnIndex: 1 });
+
+		// Moving a source path between preSession and runtime scopes must change the fingerprint and reload.
+		const extraPath = join(root, "extra-hooks.json");
+		writeFileSync(extraPath, JSON.stringify({ hooks: {} }), "utf8");
+		host.setSources({ preSessionHookSourcePaths: [extraPath], runtimeHookSourcePaths: [] });
+		await host.emit("turn_start", { turnIndex: 2 });
+		const readsAfterPreSession = readCalls;
+		await host.emit("turn_end", { turnIndex: 2 });
+		host.setSources({ preSessionHookSourcePaths: [], runtimeHookSourcePaths: [extraPath] });
+		await host.emit("turn_start", { turnIndex: 3 });
+		expect(readCalls).toBeGreaterThan(readsAfterPreSession);
+		await host.emit("turn_end", { turnIndex: 3 });
+	});
+
+	it("invalidates cached trust state after /hooks trust|disable|enable even with unchanged size and mtime", async () => {
+		const root = mkdtempSync(join(tmpdir(), "senpi-l12-mutate-"));
+		tempDirs.push(root);
+		const cwd = join(root, "ws");
+		const agentDir = join(root, "agent");
+		mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		writeFileSync(
+			join(cwd, CONFIG_DIR_NAME, "hooks.json"),
+			JSON.stringify({
+				hooks: {
+					PreToolUse: [{ matcher: "read", hooks: [{ type: "command", command: "echo hi" }] }],
+				},
+			}),
+			"utf8",
+		);
+		const statePath = join(cwd, CONFIG_DIR_NAME, "hooks-state.json");
+		const host = makeHooksHost(cwd, agentDir);
+		hooksExtension(host.pi);
+
+		await host.runCommand("hooks", "list");
+		const listMsg = host.notifications.at(-1)?.message ?? "";
+		const hookId = /hk_\S+/.exec(listMsg)?.[0];
+		expect(hookId).toBeDefined();
+		if (hookId === undefined) throw new Error(`expected hook id in: ${listMsg}`);
+
+		// Trust the hook, pin hooks-state.json mtime, then disable & restore exact mtime to simulate same-ms write.
+		await host.runCommand("hooks", `trust ${hookId}`);
+		const pinnedMtime = statSync(statePath).mtime;
+		await host.emit("turn_start", { turnIndex: 0 });
+		await host.emit("turn_end", { turnIndex: 0 });
+
+		await host.runCommand("hooks", `disable ${hookId}`);
+		utimesSync(statePath, pinnedMtime, pinnedMtime);
+
+		await host.runCommand("hooks", "list");
+		const afterDisable = host.notifications.at(-1)?.message ?? "";
+		expect(afterDisable).toContain("disabled:true");
 	});
 
 	it("ignores trust entries whose source file is missing on read and warns only once", async () => {
@@ -136,7 +220,7 @@ describe("L12 builtin hooks mtime caching and missing-source trust filtering (se
 		tempDirs.push(root);
 		const cwd = join(root, "ws");
 		const agentDir = join(root, "agent");
-		mkdirSync(join(cwd, ".senpi"), { recursive: true });
+		mkdirSync(join(cwd, CONFIG_DIR_NAME), { recursive: true });
 		mkdirSync(agentDir, { recursive: true });
 
 		const staleHooks: Record<string, unknown> = {};

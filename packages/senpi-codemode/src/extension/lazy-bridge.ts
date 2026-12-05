@@ -6,6 +6,7 @@ export class LazyBridge {
 	readonly #start: typeof startBridgeServer;
 	#handle: BridgeServerHandle | undefined;
 	#starting: Promise<BridgeServerHandle> | undefined;
+	#closeOnDispose: Promise<void> | undefined;
 	#disposed = false;
 
 	constructor(createOptions: () => BridgeServerOptions, start: typeof startBridgeServer = startBridgeServer) {
@@ -23,8 +24,10 @@ export class LazyBridge {
 		if (this.#starting !== undefined) return await this.#starting;
 		const starting = this.#start(this.#createOptions()).then(
 			async (handle) => {
+				if (this.#starting === starting) this.#starting = undefined;
 				if (this.#disposed) {
-					await handle.close();
+					this.#closeOnDispose = handle.close();
+					await this.#closeOnDispose;
 					throw new Error("codemode bridge server is disposed");
 				}
 				this.#handle = handle;
@@ -45,6 +48,11 @@ export class LazyBridge {
 		this.#starting = undefined;
 		if (starting !== undefined) {
 			await Promise.allSettled([starting]);
+		}
+		const closeOnDispose = this.#closeOnDispose;
+		this.#closeOnDispose = undefined;
+		if (closeOnDispose !== undefined) {
+			await closeOnDispose;
 		}
 		const handle = this.#handle;
 		this.#handle = undefined;

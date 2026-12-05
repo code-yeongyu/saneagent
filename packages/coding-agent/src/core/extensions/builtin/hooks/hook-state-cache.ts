@@ -4,6 +4,7 @@ import { CONFIG_DIR_NAME } from "../../../../config.ts";
 import type { ExtensionContext, LoadedHookSources } from "../../types.ts";
 import { loadHookConfigSources } from "./config-loader.ts";
 import { emptyHookTrustState } from "./trust.ts";
+import { readHookTrustStateJson } from "./trust-state-json.ts";
 import { FileHookStateStorage } from "./trust-storage.ts";
 import type { HookTrustEntry, HookTrustState, ParsedHookConfig } from "./types.ts";
 
@@ -47,10 +48,10 @@ export function fallbackHookSources(cwd: string): LoadedHookSources {
 		agentDir: cwd,
 		cwd,
 		globalHookSourcePaths: [],
-		globalHooksPath: `${cwd}/hooks.json`,
+		globalHooksPath: join(cwd, "hooks.json"),
 		preSessionHookSourcePaths: [],
 		projectHookSourcePaths: [],
-		projectHooksPath: `${cwd}/.senpi/hooks.json`,
+		projectHooksPath: join(cwd, CONFIG_DIR_NAME, "hooks.json"),
 		runtimeHookSourcePaths: [],
 	};
 }
@@ -115,9 +116,15 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 			runtimeHookSourcePaths: sources.runtimeHookSourcePaths,
 		});
 		const storage = new FileHookStateStorage({ agentDir: sources.agentDir, cwd: sources.cwd });
-		const rawTrust = customFs
+		const globalTrust = customFs
+			? readHookTrustStateJson(fs.readFileSync(join(sources.agentDir, "hooks-state.json")))
+			: storage.read("global");
+		const projectTrust = !projectTrusted
 			? emptyHookTrustState()
-			: mergeTrustStates(storage.read("global"), projectTrusted ? storage.read("project") : emptyHookTrustState());
+			: customFs
+				? readHookTrustStateJson(fs.readFileSync(join(sources.cwd, CONFIG_DIR_NAME, "hooks-state.json")))
+				: storage.read("project");
+		const rawTrust = mergeTrustStates(globalTrust, projectTrust);
 		const trust = filterMissingTrustSources(rawTrust, ctx);
 		const snapshot: HookRuntimeSnapshot = { parsed, trust, storage };
 		cachedKey = key;
@@ -147,20 +154,35 @@ export function createHookStateCache(options: { readonly fs?: HooksSyncFs } = {}
 }
 
 function buildFingerprint(sources: LoadedHookSources, projectTrusted: boolean, fs: HooksSyncFs): string {
-	const paths: string[] = [
-		sources.globalHooksPath ?? `${sources.agentDir}/hooks.json`,
-		...(sources.globalHookSourcePaths ?? []),
-		sources.projectHooksPath ?? `${sources.cwd}/.senpi/hooks.json`,
-		...(sources.projectHookSourcePaths ?? []),
-		...(sources.preSessionHookSourcePaths ?? []),
-		...(sources.runtimeHookSourcePaths ?? []),
-		join(sources.agentDir, "hooks-state.json"),
-		...(projectTrusted ? [join(sources.cwd, CONFIG_DIR_NAME, "hooks-state.json")] : []),
+	const groups: ReadonlyArray<readonly [string, readonly string[]]> = [
+		[
+			"global",
+			[sources.globalHooksPath ?? join(sources.agentDir, "hooks.json"), ...(sources.globalHookSourcePaths ?? [])],
+		],
+		[
+			"project",
+			[
+				sources.projectHooksPath ?? join(sources.cwd, CONFIG_DIR_NAME, "hooks.json"),
+				...(sources.projectHookSourcePaths ?? []),
+			],
+		],
+		["preSession", sources.preSessionHookSourcePaths ?? []],
+		["runtime", sources.runtimeHookSourcePaths ?? []],
+		[
+			"trust",
+			[
+				join(sources.agentDir, "hooks-state.json"),
+				...(projectTrusted ? [join(sources.cwd, CONFIG_DIR_NAME, "hooks-state.json")] : []),
+			],
+		],
 	];
 	const parts: string[] = [sources.agentDir, sources.cwd, String(projectTrusted)];
-	for (const path of paths) {
-		const stat = fs.statSync(path);
-		parts.push(stat === undefined ? `${path}:missing` : `${path}:${stat.mtimeMs}:${stat.size}`);
+	for (const [group, paths] of groups) {
+		parts.push(`group:${group}`);
+		for (const path of paths) {
+			const stat = fs.statSync(path);
+			parts.push(stat === undefined ? `${path}:missing` : `${path}:${stat.mtimeMs}:${stat.size}`);
+		}
 	}
 	if (sources.globalSettingsHooks !== undefined) parts.push(`g:${JSON.stringify(sources.globalSettingsHooks)}`);
 	if (sources.projectSettingsHooks !== undefined) parts.push(`p:${JSON.stringify(sources.projectSettingsHooks)}`);

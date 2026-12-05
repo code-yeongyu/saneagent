@@ -332,7 +332,7 @@ export default function hooksExtension(pi: ExtensionAPI, options: HooksExtension
 		return undefined;
 	});
 
-	registerHooksCommand(pi, refreshStateUncached);
+	registerHooksCommand(pi, refreshStateUncached, () => stateCache.invalidate());
 }
 
 export {

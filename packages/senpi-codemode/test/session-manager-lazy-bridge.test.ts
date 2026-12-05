@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBridgeServer } from "../src/bridge/http-server.ts";
 import { defaultCodemodeSettings } from "../src/config/settings.ts";
+import { LazyBridge } from "../src/extension/lazy-bridge.ts";
 import { createCodemodeSessionManager } from "../src/extension/session-manager.ts";
 import type { InterpreterAvailability } from "../src/interpreters/detect.ts";
 
@@ -84,5 +85,33 @@ describe("L11 lazy bridge HTTP server (senpi#8072)", () => {
 		} finally {
 			await manager.dispose();
 		}
+	});
+
+	it("propagates handle.close() rejection when close() races an in-flight ensure()", async () => {
+		let resolveStart!: (handle: { port: number; token: string; close: () => Promise<void> }) => void;
+		const bridge = new LazyBridge(
+			() => ({
+				onCall: async () => undefined,
+				onEmit: async () => undefined,
+				onCompletion: async () => ({ content: "" }),
+			}),
+			() =>
+				new Promise((resolve) => {
+					resolveStart = resolve;
+				}),
+		);
+
+		const ensurePromise = bridge.ensure();
+		const closePromise = bridge.close();
+		resolveStart({
+			port: 12345,
+			token: "tok",
+			close: async () => {
+				throw new Error("bridge-close-failed");
+			},
+		});
+
+		await expect(ensurePromise).rejects.toThrow("bridge-close-failed");
+		await expect(closePromise).rejects.toThrow("bridge-close-failed");
 	});
 });

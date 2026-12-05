@@ -12,6 +12,7 @@ import type { CompletionRequest, CompletionResult } from "../completion/handler.
 import { resolveJsCells, resolveJsIsolation, resolveKernelToolsEnabled } from "../config/feature-settings.ts";
 import { resolveKernelMemoryThresholds } from "../config/memory-settings.ts";
 import { collectOrphanedChildren } from "../host-sdk.ts";
+import type { InterpreterDetected } from "../interpreters/detect.ts";
 import { JavaScriptKernel } from "../kernels/js/context-manager.ts";
 import type { KernelToolsCapability, KernelToolsDescribeResult } from "../kernels/js/kernel-tools-types.ts";
 import type { SessionEnvironment } from "../kernels/session-env.ts";
@@ -73,6 +74,7 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	readonly #options: CreateCodemodeSessionManagerOptions;
 	readonly #bridge: LazyBridge;
 	#kernels = new Map<EvalLanguage, EvalKernel>();
+	readonly #resolvedInterpreters = new Map<Exclude<EvalLanguage, "js">, InterpreterDetected>();
 	readonly #registrations: SessionKernelRegistrations;
 	#kernelCreations = new Map<EvalLanguage, Promise<EvalKernel>>();
 	#onMessageRefs = new Map<EvalLanguage, (message: KernelToHostMessage) => void>();
@@ -358,12 +360,20 @@ class DefaultCodemodeSessionManager implements CodemodeSessionManager {
 	}
 
 	async #resolveSubprocessInterpreter(language: Exclude<EvalLanguage, "js">) {
+		const cached = this.#resolvedInterpreters.get(language);
+		if (cached !== undefined) return cached;
 		const available = this.#options.availability[language].detected;
 		if (!available.ok) return available;
 		const detector = this.#options.detector;
 		if (detector === undefined || available.version !== "") return available;
 		const configured = language === "py" ? this.#options.settings.languages.pyInterpreter : undefined;
-		return configured !== undefined ? await detector.detectExplicit(configured) : await detector.detect(language);
+		const resolved =
+			configured !== undefined ? await detector.detectExplicit(configured) : await detector.detect(language);
+		if (resolved.ok) {
+			this.#resolvedInterpreters.set(language, resolved);
+			this.#options.onInterpreterResolved?.(language, resolved);
+		}
+		return resolved;
 	}
 
 	/** Only an already running JavaScript kernel can define a colliding name; none is started for this. */
