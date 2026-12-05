@@ -92,12 +92,20 @@ describe("regression senpi#4518: the subscription lane rewrites skill roots to C
 				expect.stringMatching(/^r1=skill:\/\/[a-f0-9]{64}$/),
 				expect.stringMatching(/^r2=skill:\/\/[a-f0-9]{64}$/),
 				"r3=/opt/plugin/skills",
-				// A sibling of skills/ under the agent dir is opaque too, never misread as a Claude skills path.
-				expect.stringMatching(/^r4=skill:\/\/[a-f0-9]{64}$/),
+				`r4=${globalRoot}-extra`,
 			]);
-			expect(append).not.toContain(getAgentDir());
 		},
 	);
+
+	it("keeps the real folder path of a bundled-runtime skill root beside skills/ under the agent dir", () => {
+		const cwd = mkdtempSync(join(tmpdir(), "senpi-4518-"));
+		temporaryDirectories.push(cwd);
+		const runtimeRoot = join(getAgentDir(), "binary-runtime", "skills");
+
+		const append = appendFor(`before${formatSkillsForPrompt([skill(runtimeRoot, "runtime-skill")])}\nafter`, cwd);
+
+		expect(roots(append)).toEqual([`r0=${runtimeRoot}`]);
+	});
 
 	// The Claude-form rewrite itself (same-file identity, the ~/.claude/skills and .claude/skills forms) is owned by
 	// subscription-skill-path-reads-loaded-copy.test.ts (senpi#6089, senpi#6107); this file carries the roots-table rows.

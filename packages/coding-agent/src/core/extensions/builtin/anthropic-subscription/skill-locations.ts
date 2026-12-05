@@ -19,16 +19,23 @@ function resolvesToSameFile(candidate: string, path: string, cwd: string): boole
 }
 
 function claudeSkillsPath(path: string, cwd: string, sessionId: string | undefined, isRoot: boolean): string {
-	// The config dirs, not just their skills/ folders: a root-level skill file (`skills/foo.md`) makes the config dir
-	// itself the catalog root, which must not be shown as a local path either.
 	const targets = [
 		[getAgentDir(), "~/.claude"],
 		[join(cwd, CONFIG_DIR_NAME), ".claude"],
 	] as const;
-	for (const [root, claudeRoot] of targets) {
-		const inside = relative(root, path);
-		if (inside !== "" && (/^\.\.(?:[\\/]|$)/.test(inside) || isAbsolute(inside))) continue;
-		const candidate = inside === "" ? claudeRoot : `${claudeRoot}/${inside.split(sep).join("/")}`;
+	for (const [configDir, claudeDir] of targets) {
+		const inside = relative(join(configDir, "skills"), path);
+		const underSkills = inside === "" || !(/^\.\.(?:[\\/]|$)/.test(inside) || isAbsolute(inside));
+		// A skill file directly in skills/ (`skills/foo.md`) makes the config dir itself its catalog root. Only that
+		// root and paths under skills/ are aliased: a sibling folder (a bundled runtime's skills) keeps its real path,
+		// so the model can still read the skill's scripts and references.
+		const isConfigDirRoot = isRoot && relative(configDir, path) === "";
+		if (!underSkills && !isConfigDirRoot) continue;
+		const candidate = isConfigDirRoot
+			? claudeDir
+			: inside === ""
+				? `${claudeDir}/skills`
+				: `${claudeDir}/skills/${inside.split(sep).join("/")}`;
 		if (resolvesToSameFile(candidate, path, cwd)) return candidate;
 		// Without a session id no read can resolve an alias, so the catalog keeps the real path, as before.
 		if (sessionId === undefined) return path;
