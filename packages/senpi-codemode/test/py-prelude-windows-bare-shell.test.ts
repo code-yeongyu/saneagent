@@ -31,6 +31,15 @@ windows_utils.Popen = Recorder
 sys.modules["asyncio.windows_utils"] = windows_utils
 asyncio.windows_utils = windows_utils
 mod.os = types.SimpleNamespace(name="nt", environ=os.environ)
+# senpi#3989 security read N1: the host always names the session's bash on Windows, empty when there is none.
+os.environ["SENPI_KERNEL_BASH"] = ""
+original_popen = subprocess.Popen
+mod._install_windows_bare_shell_resolution()
+unnamed = {
+    "envRemoved": "SENPI_KERNEL_BASH" not in os.environ,
+    "kernelBash": mod._kernel_bash,
+    "popenPatched": subprocess.Popen is not original_popen,
+}
 os.environ["SENPI_KERNEL_BASH"] = git_bash
 mod._install_windows_bare_shell_resolution()
 try:
@@ -72,6 +81,7 @@ print("RESULT " + json.dumps({
     ],
     "installed": installed,
     "windows": windows,
+    "windowsUnnamed": unnamed,
     "magicNamed": magic_named,
     "magicNone": magic_none,
 }))
@@ -102,6 +112,7 @@ describe.skipIf(!(await hasPython3()))("Python prelude bare bash/sh on Windows (
 			popen: [[gitBash, "-c", "x"], "bash -c x", ["bash", "-c", "x"]],
 			// The name is consumed so cells and their children never see it; off Windows nothing is patched.
 			installed: { envRemoved: true, posixKeepsDefault: null },
+			windowsUnnamed: { envRemoved: true, kernelBash: null, popenPatched: false },
 			windows: {
 				envRemoved: true,
 				kernelBash: gitBash,

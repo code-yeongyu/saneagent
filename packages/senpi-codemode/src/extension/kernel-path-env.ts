@@ -25,43 +25,61 @@ export function sessionShellPath(
 export const KERNEL_BASH_ENV = "SENPI_KERNEL_BASH";
 
 /**
- * Shell environment for every kernel child, or an empty record when the inherited one is already right.
- * Carries the bundled `bun` directory the bash tool's PATH has (omo#9362). On win32 it also names the bash the
- * bash tool runs (`KERNEL_BASH_ENV`) and puts that bash's Git `bin` directory first on PATH.
+ * Shell environment for every kernel child: the bundled `bun` directory the bash tool's PATH has (omo#9362), when the
+ * inherited PATH lacks it. On win32 it also names the bash the bash tool runs (`KERNEL_BASH_ENV`, empty when there is
+ * none) and puts that bash's Git `bin` directory first on PATH when it is the Git install or a configured path.
  */
 export function kernelShellEnv(options: KernelPathEnvOptions = {}): Record<string, string> {
 	const base = options.env ?? process.env;
 	const withBun = (options.withBundledBun ?? withBundledBunCommands)(base);
 	const isFile = options.isFile ?? existsSync;
-	const bash =
-		(options.platform ?? process.platform) === "win32"
-			? resolveKernelBash(options.readShellPath?.(), base, isFile)
-			: undefined;
+	const win32Host = (options.platform ?? process.platform) === "win32";
+	const bash = win32Host ? resolveKernelBash(options.readShellPath?.(), base, isFile) : undefined;
 	const env = withGitBashFirst(withBun, bash, isFile);
 	const pathKey = pathKeyOf(env);
 	const value = env[pathKey];
 	return {
 		...(env === base || value === undefined ? {} : { [pathKey]: value }),
-		...(bash === undefined ? {} : { [KERNEL_BASH_ENV]: bash }),
+		// Always set on win32, empty when there is no bash, so a value the host inherited never reaches the kernel.
+		...(win32Host ? { [KERNEL_BASH_ENV]: bash?.path ?? "" } : {}),
 	};
+}
+
+interface KernelBash {
+	readonly path: string;
+	/** Only the Git for Windows install or a configured path may go first on PATH; a bash found on PATH never does. */
+	readonly promotable: boolean;
 }
 
 // The bash tool's win32 order (`getShellConfig`): the `shellPath` setting, then `SENPI_GIT_BASH_PATH`, then the Git for
 // Windows install, then bash.exe on PATH. Its last step runs `where bash.exe` synchronously for up to 5 s, and the
 // WSL launcher it usually finds first is no use here (senpi#3990), so the kernel scans PATH itself and skips the
 // launcher. A configured path that is missing names nothing; the bash tool reports it.
+// Only absolute paths count: a relative PATH entry or configured path is the kernel's working directory, a project the
+// agent works in, whose own bash.exe must never run for a bare `bash`. The install and PATH steps probe only local
+// drive paths, so a UNC or device entry never makes runtime creation wait on the network.
 function resolveKernelBash(
 	shellPath: string | undefined,
 	env: NodeJS.ProcessEnv,
 	isFile: (path: string) => boolean,
-): string | undefined {
-	const usable = (candidate: string) => !isWslLauncher(candidate) && isFile(candidate);
+): KernelBash | undefined {
+	const systemRoot = env.SystemRoot ?? env.windir;
+	const usable = (candidate: string) => !isWslLauncher(candidate, systemRoot) && isFile(candidate);
 	const configured = shellPath || env.SENPI_GIT_BASH_PATH;
-	if (configured) return usable(configured) && isBashLike(configured) ? configured : undefined;
-	const installs = [env.ProgramFiles, env["ProgramFiles(x86)"]].flatMap((dir) =>
-		dir ? [inDir(inDir(inDir(dir, "Git"), "bin"), "bash.exe")] : [],
+	if (configured)
+		return win32.isAbsolute(configured) && isBashLike(configured) && usable(configured)
+			? { path: configured, promotable: true }
+			: undefined;
+	const bashIn = (dirs: readonly (string | undefined)[]) =>
+		dirs
+			.flatMap((dir) => (dir !== undefined && isLocalDrivePath(dir) ? [win32.join(dir, "bash.exe")] : []))
+			.find(usable);
+	const install = bashIn(
+		[env.ProgramFiles, env["ProgramFiles(x86)"]].map((dir) => dir && win32.join(dir, "Git", "bin")),
 	);
-	return [...installs, ...pathEntries(env).map((dir) => inDir(dir, "bash.exe"))].find(usable);
+	if (install !== undefined) return { path: install, promotable: true };
+	const onPath = bashIn(pathEntries(env));
+	return onPath === undefined ? undefined : { path: onPath, promotable: false };
 }
 
 // A bare `bash` in a cell resolves through the kernel's PATH, where a default Git for Windows install
@@ -71,11 +89,11 @@ function resolveKernelBash(
 // for every kernel child, so any other bash leaves PATH alone.
 function withGitBashFirst(
 	env: NodeJS.ProcessEnv,
-	bash: string | undefined,
+	bash: KernelBash | undefined,
 	isFile: (path: string) => boolean,
 ): NodeJS.ProcessEnv {
-	if (bash === undefined) return env;
-	const dir = win32.dirname(bash);
+	if (bash?.promotable !== true) return env;
+	const dir = win32.dirname(bash.path);
 	if (!isGitBashBinDir(dir, isFile)) return env;
 	const pathKey = pathKeyOf(env);
 	const rest = pathEntries(env).filter((entry) => sameDir(entry, dir) === false);
@@ -86,7 +104,7 @@ const SHELLS = ["bash.exe", "sh.exe"] as const;
 const SYSTEM32_TOOLS = ["find.exe", "sort.exe", "timeout.exe"] as const;
 
 function isGitBashBinDir(dir: string, isFile: (path: string) => boolean): boolean {
-	const file = (name: string) => isFile(inDir(dir, name));
+	const file = (name: string) => isFile(win32.join(dir, name));
 	return SHELLS.every(file) && !SYSTEM32_TOOLS.some(file);
 }
 
@@ -95,12 +113,21 @@ function isBashLike(path: string): boolean {
 	return !/(?:^|[\\/])(?:cmd|powershell|pwsh)(?:\.exe)?$/i.test(path);
 }
 
-function isWslLauncher(path: string): boolean {
-	return /(?:^|\\)windows\\(?:system32|sysnative)\\bash\.exe$/i.test(path.replace(/\//g, "\\"));
+// The WSL launcher is <SystemRoot>\System32\bash.exe (or Sysnative for a 32-bit process), whatever the Windows
+// directory is called; C:\Windows covers an environment without SystemRoot.
+function isWslLauncher(path: string, systemRoot: string | undefined): boolean {
+	const file = comparable(path);
+	return [systemRoot, String.raw`C:\Windows`].some(
+		(root) =>
+			root !== undefined &&
+			["system32", "sysnative"].some((dir) => file === comparable(win32.join(root, dir, "bash.exe"))),
+	);
 }
 
-function inDir(dir: string, name: string): string {
-	return `${dir}${dir.includes("/") && !dir.includes("\\") ? "/" : "\\"}${name}`;
+// `C:\...` only: a UNC (`\\server\share`) or device (`\\?\`, `\\.\`) path may sit on the network, and a rooted or
+// drive-relative path depends on the current drive or directory.
+function isLocalDrivePath(path: string): boolean {
+	return /^[a-z]:[\\/]/i.test(path);
 }
 
 function pathEntries(env: NodeJS.ProcessEnv): string[] {
@@ -108,8 +135,11 @@ function pathEntries(env: NodeJS.ProcessEnv): string[] {
 }
 
 function sameDir(a: string, b: string): boolean {
-	const normalize = (dir: string) => win32.normalize(dir).replace(/\\+$/, "").toLowerCase();
-	return normalize(a) === normalize(b);
+	return comparable(a) === comparable(b);
+}
+
+function comparable(path: string): string {
+	return win32.normalize(path).replace(/\\+$/, "").toLowerCase();
 }
 
 function pathKeyOf(env: NodeJS.ProcessEnv): string {
