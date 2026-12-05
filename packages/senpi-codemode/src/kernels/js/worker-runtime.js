@@ -4,6 +4,7 @@ import { createCellRequire, createRequire } from "./worker-require.js";
 import { createFileHelpers } from "./worker-file-helpers.js";
 import { inspect } from "node:util";
 import { encodeDisplayImage, resolveDisplayOps } from "./display-image.js";
+import { redactImageValue } from "./image-payload-guard.js";
 import { terminateProcessGroups, terminateProcessTrees } from "./process-tree.js";
 import { awaitMaybePromise, indirectEval, wrapUserCode } from "./worker-indirect-eval.js";
 import { installScopeHelper } from "./worker-scope.js";
@@ -301,7 +302,7 @@ export class JsWorkerRuntime {
 			if (ops !== undefined) return this.#applyDisplayOps(ops);
 			try {
 				const seenPromises = [];
-				const serialized = JSON.stringify(value, (_key, entry) => {
+				const serialized = JSON.stringify(redactImageValue(value), (_key, entry) => {
 					if (!isPromiseLike(entry)) return entry;
 					seenPromises.push(entry);
 					return promisePlaceholder(entry);
@@ -314,7 +315,7 @@ export class JsWorkerRuntime {
 				}
 			} catch (error) {
 				if (!(error instanceof TypeError)) throw error;
-				this.#emitText("stdout", `${inspect(value, { colors: false, depth: 5 })}\n`);
+				this.#emitText("stdout", `${inspect(redactImageValue(value), { colors: false, depth: 5 })}\n`);
 				const notice = this.#promiseTracker?.formatLoggedNotice([value]);
 				if (notice !== undefined) this.#emitText("stderr", notice);
 			}
@@ -495,5 +496,6 @@ function encodeBase64(value) {
 }
 
 function formatValue(value) {
-	return typeof value === "string" ? value : inspect(value, { colors: false, depth: 5 });
+	const sanitized = redactImageValue(value);
+	return typeof sanitized === "string" ? sanitized : inspect(sanitized, { colors: false, depth: 5 });
 }

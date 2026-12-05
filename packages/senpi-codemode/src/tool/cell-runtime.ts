@@ -1,8 +1,13 @@
 import type { AgentToolResult, AgentToolUpdateCallback, ExtensionContext } from "@code-yeongyu/senpi";
 import type { KernelMemoryReport } from "../bridge/memory-protocol.ts";
 import type { KernelToHostMessage } from "../bridge/protocol.ts";
-import { formatModelTruncationNotice } from "../output/output-meta.ts";
-import { DEFAULT_MAX_BYTES, TailLineRing } from "../output/streaming-output.ts";
+import { formatModelTruncationNotice, type TruncationMeta } from "../output/output-meta.ts";
+import {
+	DEFAULT_EVAL_TAIL_BYTES,
+	DEFAULT_MAX_BYTES,
+	TailLineRing,
+	truncateTailBytes,
+} from "../output/streaming-output.ts";
 import type { EvalToolCallMetric } from "./call-capture.ts";
 import { type EvalImageResizer, EvalOutputCollector, type EvalOutputResult } from "./image.ts";
 import { type CellToolUpdateSink, NestedToolOutput } from "./nested-tool-output.ts";
@@ -46,6 +51,7 @@ export interface CellState {
 export interface CellResultBuilderOptions {
 	readonly artifactPath?: string;
 	readonly headBytes: number;
+	readonly tailBytes?: number;
 	readonly imageResizer?: EvalImageResizer;
 	readonly maxColumns: number;
 	readonly model: ExtensionContext["model"];
@@ -55,6 +61,7 @@ export interface CellResultBuilderOptions {
 export class CellResultBuilder implements CellToolUpdateSink {
 	readonly #output: EvalOutputCollector;
 	readonly #nestedTools = new NestedToolOutput();
+	readonly #inlineCapBytes: number;
 	#finished = false;
 	readonly #state: CellState;
 	#memory: KernelMemoryReport | undefined;
@@ -66,8 +73,11 @@ export class CellResultBuilder implements CellToolUpdateSink {
 
 	constructor(options: CellResultBuilderOptions) {
 		this.#state = options.state;
+		const tailBytes = Math.max(0, Math.floor(options.tailBytes ?? DEFAULT_EVAL_TAIL_BYTES));
+		this.#inlineCapBytes = Math.max(0, Math.floor(options.headBytes)) + tailBytes;
 		this.#output = new EvalOutputCollector({
 			headBytes: options.headBytes,
+			tailBytes,
 			maxColumns: options.maxColumns,
 			model: options.model,
 			...(options.artifactPath === undefined ? {} : { artifactPath: options.artifactPath }),
@@ -192,16 +202,16 @@ export class CellResultBuilder implements CellToolUpdateSink {
 		this.#finished = true;
 		this.#nestedTools.clear();
 		this.#clearOutputUpdateTimer();
-		const output = await this.#output.finish();
+		const rawOutput = await this.#output.finish();
+		const effectiveError = isError || rawOutput.displayError !== undefined;
+		if (!isError && rawOutput.displayError !== undefined) {
+			this.#state.error = rawOutput.displayError;
+			this.#state.status = "error";
+		}
+		const { output, text } = fitInlineResult(rawOutput, this.#inlineCapBytes);
 		this.#state.output = output.output;
-		const details = this.#details(output, isError);
-		this.emitUpdate(isError);
-		const shown =
-			output.output ||
-			(output.images.length > 0
-				? `(displayed ${output.images.length} image${output.images.length === 1 ? "" : "s"}; no text output)`
-				: "(no output)");
-		const text = output.meta === undefined ? shown : `${shown}\n${formatModelTruncationNotice(output.meta)}`;
+		const details = this.#details(output, effectiveError);
+		this.emitUpdate(effectiveError);
 		const noticeParts = [this.#restartNotice, this.#memory?.notice].flatMap((notice) =>
 			notice === undefined ? [] : [{ type: "text" as const, text: notice }],
 		);
@@ -268,6 +278,47 @@ export class CellResultBuilder implements CellToolUpdateSink {
 		const output = this.#nestedTools.appendLines(this.#liveLines.text(), LIVE_UPDATE_LINES);
 		return `1/1 cells ${this.#state.status}\n[1] ${this.#state.input.language}${summary} ${this.#state.status}${output.length === 0 ? "" : `\n${output}`}`;
 	}
+}
+
+function fitInlineResult(
+	output: EvalOutputResult,
+	inlineCapBytes: number,
+): { readonly output: EvalOutputResult; readonly text: string } {
+	const shown =
+		output.output ||
+		(output.images.length > 0
+			? `(displayed ${output.images.length} image${output.images.length === 1 ? "" : "s"}; no text output)`
+			: "(no output)");
+	if (output.meta === undefined) return { output, text: shown };
+	const initialNotice = formatModelTruncationNotice(output.meta);
+	const initialText = `${shown}\n${initialNotice}`;
+	if (inlineCapBytes <= 0 || Buffer.byteLength(initialText, "utf8") <= inlineCapBytes) {
+		return { output, text: initialText };
+	}
+	const noticeBytes = Buffer.byteLength(initialNotice, "utf8") + 1;
+	const maxBodyBytes = Math.max(0, inlineCapBytes - noticeBytes);
+	const trimmedBody = trimInlineBody(shown, maxBodyBytes);
+	const trimmedBytes = Buffer.byteLength(trimmedBody, "utf8");
+	const updatedMeta: TruncationMeta = { ...output.meta, outputBytes: trimmedBytes };
+	const finalNotice = formatModelTruncationNotice(updatedMeta);
+	return {
+		output: { ...output, output: trimmedBody, meta: updatedMeta },
+		text: `${trimmedBody}\n${finalNotice}`,
+	};
+}
+
+function trimInlineBody(body: string, maxBytes: number): string {
+	const markerMatch = /\n\[…[^\n]+elided…\]\n/u.exec(body);
+	if (markerMatch !== null) {
+		const prefix = body.slice(0, markerMatch.index + markerMatch[0].length);
+		const tail = body.slice(markerMatch.index + markerMatch[0].length);
+		const prefixBytes = Buffer.byteLength(prefix, "utf8");
+		if (prefixBytes <= maxBytes) {
+			const keptTail = truncateTailBytes(tail, maxBytes - prefixBytes).text;
+			return `${prefix}${keptTail}`;
+		}
+	}
+	return truncateTailBytes(body, maxBytes).text;
 }
 
 function memoryDetails(report: KernelMemoryReport): EvalMemoryDetails {

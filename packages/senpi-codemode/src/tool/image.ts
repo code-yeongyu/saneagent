@@ -4,6 +4,7 @@ import type { KernelToHostMessage } from "../bridge/protocol.ts";
 import type { TruncationMeta } from "../output/output-meta.ts";
 import {
 	artifactNotice,
+	DEFAULT_EVAL_TAIL_BYTES,
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	OutputSink,
@@ -49,6 +50,7 @@ function validateDisplayImage(dataBase64: string): { data: string; mimeType: str
 export interface EvalOutputOptions {
 	readonly artifactPath?: string;
 	readonly headBytes: number;
+	readonly tailBytes?: number;
 	readonly maxColumns: number;
 	readonly model: ExtensionContext["model"];
 	readonly imageResizer?: EvalImageResizer;
@@ -63,6 +65,7 @@ export interface EvalOutputResult {
 	readonly truncated: boolean;
 	readonly notice?: string;
 	readonly meta?: TruncationMeta;
+	readonly displayError?: string;
 }
 
 type DisplayMessage = Extract<KernelToHostMessage, { type: "display" }>;
@@ -77,6 +80,7 @@ class DisplayPayloadError extends Error {
 
 export class EvalOutputCollector {
 	readonly #options: EvalOutputOptions;
+	readonly #tailBytes: number;
 	readonly #sink: OutputSink;
 	readonly #aggregateTail = new TailBuffer(DEFAULT_MAX_BYTES * 2);
 	readonly #cellTail = new TailBuffer(DEFAULT_MAX_BYTES * 2);
@@ -88,12 +92,15 @@ export class EvalOutputCollector {
 	#jsonOutputsElided = 0;
 	#hasMarkdown = false;
 	#imagesProcessed = false;
+	#displayError: string | undefined;
 
 	constructor(options: EvalOutputOptions) {
 		this.#options = options;
+		this.#tailBytes = Math.max(0, Math.floor(options.tailBytes ?? DEFAULT_EVAL_TAIL_BYTES));
 		this.#sink = new OutputSink({
 			artifactPath: options.artifactPath,
 			headBytes: options.headBytes,
+			spillThreshold: this.#tailBytes,
 			maxColumns: options.maxColumns,
 			onChunk: (chunk) => {
 				this.#aggregateTail.append(chunk);
@@ -168,7 +175,7 @@ export class EvalOutputCollector {
 			);
 		}
 		const summary = await this.#finalSummary();
-		const meta = truncationMetaFromSummary(summary, this.#options.maxColumns);
+		const meta = truncationMetaFromSummary(summary, this.#options.maxColumns, this.#tailBytes);
 		const notice = summary.artifactId === undefined ? undefined : artifactNotice(summary.artifactId);
 		return {
 			output: summary.output.trimEnd(),
@@ -178,6 +185,7 @@ export class EvalOutputCollector {
 			truncated: summary.truncated,
 			...(notice === undefined ? {} : { notice }),
 			...(meta === undefined ? {} : { meta }),
+			...(this.#displayError === undefined ? {} : { displayError: this.#displayError }),
 		};
 	}
 
@@ -191,6 +199,11 @@ export class EvalOutputCollector {
 		const resize = this.#options.imageResizer ?? resizeEvalImage;
 		for (const source of this.#displayImages) {
 			const resized = await resize(source, this.#options.model);
+			if (resized.droppedReason !== undefined) {
+				this.#sink.push(`[display: image dropped - ${resized.droppedReason}]\n`);
+				this.#displayError ??= resized.droppedReason;
+				continue;
+			}
 			this.#images.push(resized.image);
 			const description = resized.dimensionNote ?? `[${resized.image.mimeType}]`;
 			this.#sink.push(`display image ${this.#images.length}: ${description}\n`);
@@ -232,7 +245,11 @@ function formatDisplayJson(value: unknown): string {
 	return `${text.slice(0, MAX_DISPLAY_TEXT_BYTES)}\n[…${text.length - MAX_DISPLAY_TEXT_BYTES}ch elided…]`;
 }
 
-function truncationMetaFromSummary(summary: OutputSummary, maxColumns: number): TruncationMeta | undefined {
+function truncationMetaFromSummary(
+	summary: OutputSummary,
+	maxColumns: number,
+	tailBytes: number,
+): TruncationMeta | undefined {
 	if (!summary.truncated) return undefined;
 	const artifact = summary.artifactId === undefined ? {} : { artifactId: summary.artifactId };
 	if (summary.elidedBytes !== undefined && summary.elidedBytes > 0) {
@@ -259,14 +276,14 @@ function truncationMetaFromSummary(summary: OutputSummary, maxColumns: number): 
 	const droppedBytes = Math.max(0, summary.totalBytes - summary.outputBytes);
 	const clampedLines = summary.columnTruncatedLines ?? 0;
 	const columnOnly = clampedLines > 0 && (summary.columnDroppedBytes ?? 0) >= droppedBytes;
-	const byteCapped = summary.totalBytes - (summary.columnDroppedBytes ?? 0) > DEFAULT_MAX_BYTES;
+	const byteCapped = summary.totalBytes - (summary.columnDroppedBytes ?? 0) > tailBytes;
 	return {
 		direction: "tail",
 		truncatedBy: columnOnly ? "columns" : byteCapped ? "bytes" : "lines",
 		...(columnOnly
 			? { maxColumns, columnTruncatedLines: clampedLines }
 			: byteCapped
-				? { maxBytes: DEFAULT_MAX_BYTES }
+				? { maxBytes: tailBytes }
 				: {}),
 		totalLines: summary.totalLines,
 		totalBytes: summary.totalBytes,

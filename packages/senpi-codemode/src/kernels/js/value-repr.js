@@ -1,3 +1,4 @@
+import { redactImageValue } from "./image-payload-guard.js";
 import { isPromiseLike, markPromiseNoticed, promisePlaceholder } from "./promise-tracker.js";
 
 const MAX_VALUE_REPR_BYTES = 8_192;
@@ -23,7 +24,8 @@ function truncateUtf8Bytes(text, maxBytes) {
 
 export function formatValueRepr(value, { autoDisplay = true } = {}) {
 	if (value === undefined) return undefined;
-	const serialized = JSON.stringify(value, (_key, entry) => {
+	const sanitized = redactImageValue(value);
+	const serialized = JSON.stringify(sanitized, (_key, entry) => {
 		if (!isPromiseLike(entry)) return entry;
 		markPromiseNoticed(entry);
 		return promisePlaceholder(entry);
