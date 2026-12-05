@@ -519,12 +519,16 @@ describe("Tool Results with Images", () => {
 		});
 	});
 
-	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock Provider (claude-sonnet-4-5)", () => {
+	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock Provider (global Claude inference profile)", () => {
 		const llm = catalogModel(
 			"amazon-bedrock",
 			"bedrock-converse-stream",
-			(candidate) => candidate.id.includes("anthropic.claude") && candidate.input.includes("image"),
+			(candidate) => candidate.id.startsWith("global.anthropic.claude") && candidate.input.includes("image"),
 		);
+
+		it("selects a global Claude inference profile that accepts images", () => {
+			expect(llm.id.startsWith("global.anthropic.claude") && llm.input.includes("image")).toBe(true);
+		});
 
 		it("should handle tool result with only image", { retry: 3, timeout: 30000 }, async () => {
 			await handleToolWithImageResult(llm);

@@ -274,10 +274,11 @@ describe("Context overflow error handling", () => {
 	// =============================================================================
 
 	describe.skipIf(!hasBedrockCredentials())("Amazon Bedrock", () => {
-		it("claude-sonnet-4-5 - should detect overflow via isContextOverflow", async () => {
+		it("global Claude inference profile - should detect overflow via isContextOverflow", async () => {
 			const model = catalogModel("amazon-bedrock", "bedrock-converse-stream", (candidate) =>
-				candidate.id.includes("anthropic.claude"),
+				candidate.id.startsWith("global.anthropic.claude"),
 			);
+			expect(model.id.startsWith("global.anthropic.claude")).toBe(true);
 			const result = await testContextOverflow(model, "");
 			logResult(result);
 

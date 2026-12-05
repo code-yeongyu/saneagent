@@ -209,12 +209,15 @@ describe("Google Vertex thinking disable E2E", () => {
 
 describe.skipIf(!process.env.OPENAI_API_KEY)("OpenAI thinking disable E2E", () => {
 	it("disables thinking for Responses reasoning models", { retry: 2, timeout: 30000 }, async () => {
-		await expectThinkingDisabledE2E(
-			catalogModel("openai", "openai-responses", (model) => model.reasoning),
-			{
-				requestOptions: { temperature: undefined },
-			},
+		const model = catalogModel(
+			"openai",
+			"openai-responses",
+			(candidate) => candidate.reasoning && candidate.thinkingLevelMap?.off === "none",
 		);
+		expect(model.thinkingLevelMap?.off).toBe("none");
+		await expectThinkingDisabledE2E(model, {
+			requestOptions: { temperature: undefined },
+		});
 	});
 });
 
