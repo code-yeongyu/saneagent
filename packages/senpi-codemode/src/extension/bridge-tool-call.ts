@@ -2,6 +2,7 @@ import type { AgentToolResult, EvalHandleHost } from "@code-yeongyu/senpi";
 import { isReservedToolName, runReservedTool } from "../bridges/reserved-dispatch.ts";
 import { defaultCodemodeSettings } from "../config/settings.ts";
 import { marshalToolResult } from "../tool/image.ts";
+import { withNestedToolDeadline } from "../tool/nested-tool-deadline.ts";
 import type { CellToolUpdateSink } from "../tool/nested-tool-output.ts";
 import type { CreateCodemodeSessionManagerOptions } from "./session-manager-contract.ts";
 
@@ -39,7 +40,9 @@ export async function routeBridgeToolCall(
 					};
 		try {
 			return marshalToolResult(
-				await executeTool(request.toolName, request.args, { signal: request.signal, ...live }),
+				await withNestedToolDeadline(request.toolName, request.args, request.signal, (callSignal) =>
+					executeTool(request.toolName, request.args, { signal: callSignal, ...live }),
+				),
 			);
 		} finally {
 			toolUpdates?.nestedToolSettled(request.callId);

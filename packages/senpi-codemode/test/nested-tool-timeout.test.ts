@@ -1,0 +1,227 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { HostToKernelMessage } from "../src/bridge/protocol.ts";
+import { defaultCodemodeSettings } from "../src/config/settings.ts";
+import { routeBridgeToolCall } from "../src/extension/bridge-tool-call.ts";
+import { createEvalTool } from "../src/tool/eval-tool.ts";
+import type { EvalKernel, EvalKernelResult } from "../src/tool/types.ts";
+import { FakeKernel, FakeManager, fakeExtensionContext } from "./eval/fakes.ts";
+
+class ControlledToolCallKernel extends FakeKernel {
+	readonly replies: Array<Extract<HostToKernelMessage, { type: "tool-reply" }>> = [];
+	readonly #args: Record<string, unknown>;
+	#resolveRun: ((result: EvalKernelResult) => void) | undefined;
+
+	constructor(args: Record<string, unknown>) {
+		super([]);
+		this.#args = args;
+	}
+
+	override run(request: Parameters<EvalKernel["run"]>[0]): Promise<EvalKernelResult> {
+		request.onStarted?.();
+		request.onMessage?.({ type: "status", event: { op: "timeout-pause", id: "pause-1" } });
+		request.onMessage?.({
+			type: "tool-call",
+			callId: "call-1",
+			toolName: "never_tool",
+			args: this.#args,
+		});
+		return new Promise<EvalKernelResult>((resolve) => {
+			this.#resolveRun = resolve;
+		});
+	}
+
+	override deliverToolReply(reply: Extract<HostToKernelMessage, { type: "tool-reply" }>): void {
+		this.replies.push(reply);
+		if (reply.ok) {
+			this.#resolveRun?.({
+				type: "result",
+				cellId: "cell-k5",
+				ok: true,
+				valueRepr: JSON.stringify(reply.value),
+				durationMs: 1,
+			});
+			return;
+		}
+		this.#resolveRun?.({
+			type: "result",
+			cellId: "cell-k5",
+			ok: false,
+			error: reply.error,
+			durationMs: 1,
+		});
+	}
+
+	override async interrupt(reason?: string) {
+		this.#resolveRun?.({
+			type: "result",
+			cellId: "cell-k5",
+			ok: false,
+			error: { name: "AbortError", message: reason ?? "interrupted" },
+			durationMs: 1,
+		});
+		return await super.interrupt(reason);
+	}
+}
+
+describe("nested host tool call deadlines and foreground detach (K5, #6189)", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("rejects a never-settling nested tool.x({ timeout: 2 }) within 3s with a typed timeout and aborts its signal", async () => {
+		vi.useFakeTimers();
+		let capturedSignal: AbortSignal | undefined;
+		const kernel = new ControlledToolCallKernel({ timeout: 2 });
+		const tool = createEvalTool({
+			enabledLanguages: { js: true, py: false, rb: false, jl: false },
+			kernelManager: new FakeManager([["js", kernel]]),
+			cellTimeoutSeconds: 30,
+			foregroundWindowSeconds: 60,
+			executeTool: (_name, _args, options) => {
+				capturedSignal = options?.signal;
+				return new Promise(() => {});
+			},
+		});
+
+		const evalPromise = tool.execute(
+			"cell-k5",
+			{ language: "js", code: "await tool.never_tool({ timeout: 2 })", summary: "never tool", on_timeout: "detach" },
+			undefined,
+			undefined,
+			fakeExtensionContext(),
+		);
+
+		await vi.advanceTimersByTimeAsync(1_999);
+		expect(kernel.replies).toHaveLength(0);
+		expect(capturedSignal?.aborted).toBe(false);
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(capturedSignal?.aborted).toBe(true);
+		expect(kernel.replies).toHaveLength(1);
+		const evalResult = await evalPromise;
+		const reply = kernel.replies[0];
+		expect(reply?.ok).toBe(false);
+		if (reply && !reply.ok) {
+			expect(reply.error.code).toBe("nested_tool_timeout");
+			expect(reply.error.message).toContain("never_tool");
+			expect(reply.error.message).toContain("timed out");
+		}
+		expect(evalResult.details.isError).toBe(true);
+	});
+
+	it("still detaches at the 60s foreground window while a longer nested tool call is in flight, then times it out at its deadline", async () => {
+		vi.useFakeTimers();
+		let capturedSignal: AbortSignal | undefined;
+		const kernel = new ControlledToolCallKernel({ timeout: 120 });
+		const tool = createEvalTool({
+			enabledLanguages: { js: true, py: false, rb: false, jl: false },
+			kernelManager: new FakeManager([["js", kernel]]),
+			cellTimeoutSeconds: 30,
+			foregroundWindowSeconds: 60,
+			executeTool: (_name, _args, options) => {
+				capturedSignal = options?.signal;
+				return new Promise(() => {});
+			},
+		});
+
+		let settled = false;
+		const evalPromise = tool
+			.execute(
+				"cell-k5-detach",
+				{
+					language: "js",
+					code: "await tool.never_tool({ timeout: 120 })",
+					summary: "long nested tool",
+					on_timeout: "detach",
+				},
+				undefined,
+				undefined,
+				fakeExtensionContext(),
+			)
+			.then((res) => {
+				settled = true;
+				return res;
+			});
+
+		await vi.advanceTimersByTimeAsync(59_999);
+		expect(settled).toBe(false);
+		expect(kernel.replies).toHaveLength(0);
+
+		await vi.advanceTimersByTimeAsync(1);
+		const detachedResult = await evalPromise;
+		expect(settled).toBe(true);
+		expect(detachedResult.content[0]?.type === "text" ? detachedResult.content[0].text : "").toContain(
+			"detached and is running",
+		);
+		expect(capturedSignal?.aborted).toBe(false);
+		expect(kernel.replies).toHaveLength(0);
+
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(capturedSignal?.aborted).toBe(true);
+		expect(kernel.replies).toHaveLength(1);
+		expect(kernel.replies[0]?.ok).toBe(false);
+		if (kernel.replies[0] && !kernel.replies[0].ok) {
+			expect(kernel.replies[0].error.code).toBe("nested_tool_timeout");
+		}
+	});
+
+	it("enforces both explicit timeout and default safety deadline on subprocess routeBridgeToolCall", async () => {
+		vi.useFakeTimers();
+		let signalExplicit: AbortSignal | undefined;
+		const explicitCall = routeBridgeToolCall(
+			{
+				executeTool: (_name, _args, options) => {
+					signalExplicit = options?.signal;
+					return new Promise(() => {});
+				},
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "never_tool",
+				args: { timeout: 2 },
+				callId: "py-call-1",
+				signal: new AbortController().signal,
+			},
+		);
+		let explicitSettled = false;
+		let explicitError: unknown;
+		void explicitCall.catch((error: unknown) => {
+			explicitSettled = true;
+			explicitError = error;
+		});
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect(explicitSettled).toBe(true);
+		expect(signalExplicit?.aborted).toBe(true);
+		expect(explicitError).toMatchObject({ name: "NestedToolTimeoutError", code: "nested_tool_timeout" });
+
+		let signalDefault: AbortSignal | undefined;
+		const defaultCall = routeBridgeToolCall(
+			{
+				executeTool: (_name, _args, options) => {
+					signalDefault = options?.signal;
+					return new Promise(() => {});
+				},
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "never_tool",
+				args: {},
+				callId: "py-call-2",
+				signal: new AbortController().signal,
+			},
+		);
+		let defaultSettled = false;
+		let defaultError: unknown;
+		void defaultCall.catch((error: unknown) => {
+			defaultSettled = true;
+			defaultError = error;
+		});
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(defaultSettled).toBe(false);
+		expect(signalDefault?.aborted).toBe(false);
+		await vi.advanceTimersByTimeAsync(1_740_000);
+		expect(defaultSettled).toBe(true);
+		expect(signalDefault?.aborted).toBe(true);
+		expect(defaultError).toMatchObject({ name: "NestedToolTimeoutError", code: "nested_tool_timeout" });
+	});
+});
