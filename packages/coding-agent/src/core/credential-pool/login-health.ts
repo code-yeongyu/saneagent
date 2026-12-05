@@ -40,10 +40,10 @@ export async function retireLoginSlotHealth(
 }
 
 /**
- * The stored slots a sign-out ended: every slot whose material is gone or replaced. Pool health is
- * keyed to the account that earned it, so a verdict must not outlive the sign-in it judged: a full
- * provider logout drops the credential, and a one-account sign-out clears that account in place
- * (senpi#6644). Like a login, the next sign-in under the same slot name starts with clean health.
+ * The stored slots a sign-out ended: every slot that is gone, or left signed out or without access, refresh or key.
+ * Pool health is keyed to the account that earned it, so a verdict must not outlive the sign-in it judged (senpi#6644).
+ * A token that merely changed (a sibling refreshed during the sign-out) is the same sign-in and keeps its health. Like a
+ * login, the next sign-in under the same slot name starts with clean health.
  */
 export async function retireSignedOutSlotHealth(
 	statePath: string,
@@ -54,7 +54,7 @@ export async function retireSignedOutSlotHealth(
 	const remaining = new Map(listSlots(after as PooledCredential | undefined).map((slot) => [slot.name, slot]));
 	const ended = listSlots(before as PooledCredential | undefined).filter((slot) => {
 		const next = remaining.get(slot.name);
-		return next === undefined || !sameMaterial(next, slot);
+		return next === undefined || next.signedOut === true || !(next.access || next.refresh || next.key);
 	});
 	if (ended.length === 0) return;
 	const repository = new CredentialSlotRepository(statePath);

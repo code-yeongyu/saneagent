@@ -108,6 +108,24 @@ function providerKeySpellings(provider: string): string[] {
 	return [canonical, ...legacyProviderIdsFor(canonical)];
 }
 
+/** A stored credential with its session material cleared, as a sign-out leaves a registration (senpi#6884). */
+function signedOutCopy(credential: Credential): Credential {
+	if (credential.type !== "oauth") return credential;
+	const accounts = Array.isArray(credential.accounts)
+		? credential.accounts.map((account) => ({ ...account, access: "", refresh: "", expires: 0, signedOut: true }))
+		: undefined;
+	const cleared = {
+		...credential,
+		access: "",
+		refresh: "",
+		expires: 0,
+		signedOut: true,
+		...(accounts ? { accounts } : {}),
+	};
+	Reflect.deleteProperty(cleared, "idToken");
+	return cleared;
+}
+
 /** The key a provider's credential is stored under: canonical first, then legacy spellings. */
 function storedProviderKey(data: AuthStorageData, provider: string): string | undefined {
 	for (const key of providerKeySpellings(provider)) {
@@ -1122,7 +1140,7 @@ export class AuthStorage implements CredentialStore {
 			const next = key === undefined ? undefined : removeSlot(currentData[key], name);
 			const nextData = { ...currentData };
 			if (next === undefined) {
-				if (key !== undefined) delete nextData[key];
+				for (const spelling of providerKeySpellings(provider)) delete nextData[spelling];
 			} else if (key !== undefined) {
 				nextData[key] = next;
 			}
@@ -1275,15 +1293,28 @@ export class AuthStorage implements CredentialStore {
 		let revision: string | undefined;
 		const result = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
-			const next = await fn(currentData[provider]);
+			// Read through the same spelling fallback as reads (senpi#6644): a credential an older build stored under a
+			// legacy id is the one this write acts on, and it is written back under the key it was found under, so the
+			// load seam's key migration and its backup stay the only place a legacy key moves.
+			const key = storedProviderKey(currentData, provider) ?? provider;
+			const current = currentData[key];
+			const next = await fn(current);
 			if (next === undefined) {
 				latestData = currentData;
 				revision = this.authPath ? getFileContentRevision(this.authPath) : undefined;
-				return { result: currentData[provider] };
+				return { result: current };
 			}
 
-			this.noteReplacement(provider, currentData[provider], next, content);
-			const merged: AuthStorageData = { ...currentData, [provider]: next };
+			this.noteReplacement(provider, current, next, content);
+			const merged: AuthStorageData = { ...currentData, [key]: next };
+			// A sign-out also signs out a shadowed duplicate under another spelling, so no live session token stays on
+			// disk behind the signed-out registration.
+			if (isSignedOutRegistration(next)) {
+				for (const spelling of providerKeySpellings(provider)) {
+					const shadow = merged[spelling];
+					if (spelling !== key && shadow !== undefined) merged[spelling] = signedOutCopy(shadow);
+				}
+			}
 			latestData = merged;
 			return { result: next, next: JSON.stringify(merged, null, 2) };
 		}, options);
@@ -1310,8 +1341,9 @@ export class AuthStorage implements CredentialStore {
 		const deleted = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
 			latestData = currentData;
-			if (currentData[provider]?.loginId !== loginId) return { result: false };
-			delete currentData[provider];
+			const key = storedProviderKey(currentData, provider);
+			if (key === undefined || currentData[key]?.loginId !== loginId) return { result: false };
+			for (const spelling of providerKeySpellings(provider)) delete currentData[spelling];
 			return { result: true, next: JSON.stringify(currentData, null, 2) };
 		}, options);
 		if (deleted) this.runtimeOverrides.delete(provider);

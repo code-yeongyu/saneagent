@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { retireSignedOutSlotHealth } from "../../../src/core/credential-pool/login-health.ts";
 import { AuthStorage } from "../../../src/core/auth-storage.ts";
 import { CredentialSlotRepository } from "../../../src/core/credential-pool/state-store.ts";
 import { ModelRuntime } from "../../../src/core/model-runtime.ts";
@@ -203,5 +204,218 @@ describe("AuthStorage mutation and lookup agree on legacy keys (senpi#6644)", ()
 		expect(legacy.has(PROVIDER)).toBe(false);
 		const stored = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf-8")) as Record<string, unknown>;
 		expect(stored[LEGACY_PROVIDER]).toBeUndefined();
+	});
+});
+
+/** auth.json as an older build leaves it after this store loaded: written behind the load seam's key migration. */
+function writeBehindLoad(agentDir: string, data: Record<string, unknown>): void {
+	writeFileSync(join(agentDir, "auth.json"), JSON.stringify(data, null, 2), { encoding: "utf-8", mode: 0o600 });
+}
+
+function storedFile(agentDir: string): Record<string, unknown> {
+	return JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf-8")) as Record<string, unknown>;
+}
+
+function liveTokens(entry: unknown): string[] {
+	return JSON.stringify(entry ?? {}).match(/"(?:access|refresh)":"[^"]+"/g) ?? [];
+}
+
+async function runtimeOver(agentDir: string) {
+	const storage = AuthStorage.create(join(agentDir, "auth.json"));
+	const runtime = await ModelRuntime.create({
+		credentials: storage,
+		modelsPath: null,
+		allowModelNetwork: false,
+		agentDir,
+	});
+	return { storage, runtime };
+}
+
+describe("every provider-id spelling is signed out and removed together (senpi#6644 review)", () => {
+	const legacyLogin = { type: "api_key" as const, key: "legacy-key", loginId: "login-legacy" };
+
+	it("deleteLogin removes a credential stored only under the legacy id", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, {
+			[LEGACY_PROVIDER]: legacyLogin,
+			"synthetic-key-provider": { type: "api_key", key: "k" },
+		});
+
+		expect(await storage.deleteLogin(PROVIDER, "login-legacy")).toBe(true);
+
+		expect(storedFile(agentDir)).toEqual({ "synthetic-key-provider": { type: "api_key", key: "k" } });
+	});
+
+	it("deleteLogin removes both spellings when canonical and legacy coexist", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, {
+			[PROVIDER]: { type: "api_key", key: "canonical-key", loginId: "login-canonical" },
+			[LEGACY_PROVIDER]: legacyLogin,
+		});
+
+		expect(await storage.deleteLogin(PROVIDER, "login-canonical")).toBe(true);
+
+		expect(storedFile(agentDir)).toEqual({});
+		expect(storage.get(PROVIDER)).toBeUndefined();
+	});
+
+	it("removing the last slot removes both spellings when canonical and legacy coexist", () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, {
+			[PROVIDER]: pooledChatGptCredential([{ name: "work", access: "work-access", refresh: "work-refresh" }]),
+			[LEGACY_PROVIDER]: pooledChatGptCredential([{ name: "work", access: "old-access", refresh: "old-refresh" }]),
+		});
+
+		storage.removeSlot(PROVIDER, "work");
+
+		expect(storedFile(agentDir)).toEqual({});
+	});
+
+	it("modify acts on a credential stored only under the legacy id and keeps it under that key", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, { [LEGACY_PROVIDER]: legacyLogin });
+		const seen: unknown[] = [];
+
+		await storage.modify(PROVIDER, async (current) => {
+			seen.push(current);
+			return { type: "api_key", key: "rotated-key", loginId: "login-legacy" };
+		});
+
+		expect(seen).toEqual([legacyLogin]);
+		expect(storedFile(agentDir)).toEqual({
+			[LEGACY_PROVIDER]: { type: "api_key", key: "rotated-key", loginId: "login-legacy" },
+		});
+	});
+
+	it("a sign-out through modify also signs out a shadowed legacy duplicate", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, {
+			[PROVIDER]: pooledChatGptCredential([{ name: "work", access: "work-access", refresh: "work-refresh" }]),
+			[LEGACY_PROVIDER]: pooledChatGptCredential([{ name: "work", access: "old-access", refresh: "old-refresh" }]),
+		});
+
+		await storage.modify(PROVIDER, async () => ({
+			...pooledChatGptCredential([{ name: "work", access: "", refresh: "" }]),
+			access: "",
+			refresh: "",
+			expires: 0,
+			signedOut: true,
+		}));
+
+		const stored = storedFile(agentDir);
+		expect(liveTokens(stored[PROVIDER])).toEqual([]);
+		expect(liveTokens(stored[LEGACY_PROVIDER])).toEqual([]);
+		expect(stored[LEGACY_PROVIDER]).toMatchObject({ signedOut: true });
+	});
+
+	it("a full logout revokes and signs out a credential stored only under the legacy id", async () => {
+		stubRevocationFetch();
+		const agentDir = makeAgentDir();
+		const { runtime } = await runtimeOver(agentDir);
+		writeLegacyAuthJson(agentDir);
+
+		const { revocation } = await runtime.logoutProvider(PROVIDER);
+
+		expect(revocation?.status).toBe("revoked");
+		const stored = storedFile(agentDir);
+		expect(liveTokens(stored[PROVIDER])).toEqual([]);
+		expect(liveTokens(stored[LEGACY_PROVIDER])).toEqual([]);
+	});
+
+	it("a full logout leaves no live token under either spelling when canonical and legacy coexist", async () => {
+		stubRevocationFetch();
+		const agentDir = makeAgentDir();
+		const { storage, runtime } = await runtimeOver(agentDir);
+		writeBehindLoad(agentDir, {
+			[PROVIDER]: pooledChatGptCredential([{ name: "work", access: "work-access", refresh: "work-refresh" }]),
+			[LEGACY_PROVIDER]: pooledChatGptCredential([{ name: "work", access: "old-access", refresh: "old-refresh" }]),
+		});
+
+		await runtime.logoutProvider(PROVIDER);
+
+		const stored = storedFile(agentDir);
+		expect(liveTokens(stored[PROVIDER])).toEqual([]);
+		expect(liveTokens(stored[LEGACY_PROVIDER])).toEqual([]);
+		expect(storage.has(PROVIDER)).toBe(false);
+	});
+
+	it("a logout named by the legacy id gets the full sign-out, remote revoke included", async () => {
+		stubRevocationFetch();
+		const agentDir = makeAgentDir();
+		writeLegacyAuthJson(agentDir);
+		const { storage, runtime } = await runtimeOver(agentDir);
+
+		const { revocation } = await runtime.logoutProvider(LEGACY_PROVIDER);
+
+		expect(revocation?.status).toBe("revoked");
+		expect(storage.has(PROVIDER)).toBe(false);
+	});
+});
+
+describe("sign-out health retirement (senpi#6644 review)", () => {
+	const blockBoth = async (statePath: string) => {
+		const repository = new CredentialSlotRepository(statePath);
+		for (const name of ["work", "personal"]) {
+			await repository.mutateSlotState(PROVIDER, "stored", name, () => ({
+				blockReason: "auth_error",
+				blockedUntil: 2_600_000_000_000,
+			}));
+		}
+	};
+
+	it("retires the stored slots even while a runtime --api-key override hides them", async () => {
+		stubRevocationFetch();
+		const agentDir = makeAgentDir();
+		writeLegacyAuthJson(agentDir);
+		const statePath = join(agentDir, "credential-pool-state.json");
+		await blockBoth(statePath);
+		const { runtime } = await runtimeOver(agentDir);
+		await runtime.setRuntimeApiKey(PROVIDER, "sk-runtime-override");
+
+		await runtime.logoutProvider(PROVIDER);
+
+		expect(await new CredentialSlotRepository(statePath).listSlots(PROVIDER, "stored")).toEqual({});
+	});
+
+	it("retires the signed-out slots even when the state synchronization after the sign-out fails", async () => {
+		stubRevocationFetch();
+		const agentDir = makeAgentDir();
+		writeLegacyAuthJson(agentDir);
+		const statePath = join(agentDir, "credential-pool-state.json");
+		await blockBoth(statePath);
+		const { runtime } = await runtimeOver(agentDir);
+		vi.spyOn(
+			runtime as unknown as { synchronizeCredentialState: () => Promise<void> },
+			"synchronizeCredentialState",
+		).mockRejectedValueOnce(new Error("synchronization failed"));
+
+		await expect(runtime.logoutProvider(PROVIDER)).rejects.toThrow("synchronization failed");
+
+		expect(await new CredentialSlotRepository(statePath).listSlots(PROVIDER, "stored")).toEqual({});
+	});
+
+	it("keeps the health of a sibling whose token refreshed during a one-account sign-out", async () => {
+		const agentDir = makeAgentDir();
+		const statePath = join(agentDir, "credential-pool-state.json");
+		await blockBoth(statePath);
+		const before = pooledChatGptCredential([
+			{ name: "work", access: "work-access", refresh: "work-refresh" },
+			{ name: "personal", access: "personal-access", refresh: "personal-refresh" },
+		]);
+		const after = pooledChatGptCredential([
+			{ name: "work", access: "", refresh: "" },
+			{ name: "personal", access: "personal-access-refreshed", refresh: "personal-refresh-refreshed" },
+		]);
+
+		await retireSignedOutSlotHealth(statePath, PROVIDER, before, after);
+
+		expect(Object.keys(await new CredentialSlotRepository(statePath).listSlots(PROVIDER, "stored"))).toEqual([
+			"personal",
+		]);
 	});
 });

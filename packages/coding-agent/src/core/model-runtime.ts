@@ -1525,16 +1525,20 @@ export class ModelRuntime implements Models {
 	 * stored and reads as unconfigured (senpi#6884).
 	 */
 	logoutProvider(
-		providerId: string,
+		rawProviderId: string,
 		options: LogoutOptions = {},
 	): Promise<{ readonly notices: readonly string[]; readonly revocation?: OAuthRevocationResult }> {
+		// A legacy id gets the same sign-out as the canonical one: the OAuth revoke and the Claude CLI sign-out key off it.
+		const providerId = normalizeProviderId(rawProviderId);
 		const signal = operationSignal(options.signal);
 		return this.enqueueCredentialOperation(providerId, signal, async () => {
 			const storage = this.authStorage;
+			const store = this.credentials.backingStore;
 			// Refused before the Claude CLI sign-out runs: that would act on the owner's own login.
 			if (await isLinkedSignInStore(storage?.getStoragePath()))
 				throw new ModelsError("linked_signin", `Cannot sign out of ${providerId}: this sign-in is shared from another account`);
-			const before = await this.credentials.read(providerId, { signal });
+			// The stored credential, not a runtime --api-key override that would hide its pooled slots.
+			const before = await store.read(providerId, { signal });
 			// A stale `expectedLoginId` refuses before the Claude CLI sign-out; the store compares again when it removes (senpi#7406).
 			if (options.expectedLoginId !== undefined) assertExpectedLogin(providerId, before, options.expectedLoginId);
 			// With `slotId` only that account leaves the Claude CLI store; its signed-in siblings stay.
@@ -1543,16 +1547,18 @@ export class ModelRuntime implements Models {
 					? []
 					: await signOutClaudeCliSlotsForLogout(storage, providerId, process.env, signal, options.slotId);
 			const result = await this.models.logout(providerId, { ...options, signal });
-			const surviving = await this.credentials.read(providerId, { signal });
-			await this.synchronizeCredentialState(providerId, "logout", surviving, signal);
+			// The sign-out is committed: retire its health, pins and pickers first, as login() does, so a failed
+			// synchronization below cannot leave them describing the signed-out account.
 			if (this.poolStatePath !== undefined) {
 				const { retireSignedOutSlotHealth } = await import("./credential-pool/login-health.ts");
-				await retireSignedOutSlotHealth(this.poolStatePath, providerId, before, surviving);
+				await retireSignedOutSlotHealth(this.poolStatePath, providerId, before, await store.read(providerId, { signal }));
 			}
 			for (const key of this.activeCredentialAccounts.keys()) {
 				if (key.startsWith(`${providerId}\0`)) this.activeCredentialAccounts.delete(key);
 			}
 			emitProviderAccountsChanged(providerId);
+			const surviving = await this.credentials.read(providerId, { signal });
+			await this.synchronizeCredentialState(providerId, "logout", surviving, signal);
 			return result === undefined ? { notices } : { notices, revocation: result };
 		});
 	}
