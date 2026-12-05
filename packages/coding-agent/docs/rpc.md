@@ -3946,6 +3946,11 @@ Before parking for a generation handoff, the old host sends every connected clie
 identifies the public socket, never the supervisor's private hop. `successor` is `null` when a drain is requested
 without a known replacement. This record has no request id or session handle; older clients can ignore it.
 
+A client that connected before the drain began also receives the record, followed by a clean close, when it is
+registered only after the drain began: its supervisor names the time the client connected to the public socket
+(`client_connected_at` on the private hop's `authenticate` frame), and the host compares that time, not the hop's own
+arrival, with the start of the drain (senpi#5188). A client that connected after the drain began is refused as before.
+
 1. The announcement is queued on every connection before handoff parking changes any session.
 2. Every parkable session, attached or unattached, is parked immediately. A session is **parkable** when no agent
    run, bash/tool execution, compaction, queued session work, or in-flight host request remains. Accepted opens,
