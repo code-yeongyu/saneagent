@@ -111,4 +111,14 @@ const toolRoundTrip: Scenario = {
 	},
 };
 
-export const latencyScenarios: readonly Scenario[] = [coldStart, warmCell, detach, interrupt, toolRoundTrip];
+const hookedRoundTrip: Scenario = {
+	name: "hooked-roundtrip",
+	run: ({ session, language }) => session.hooked(() => measure(session, async () => {
+		const before = session.toolCalls();
+		const bytesPerRead = Number((await session.cell(readCell(language, session.fixturePath))).text.trim());
+		if (!Number.isFinite(bytesPerRead) || bytesPerRead < 1024) throw new Error("Hooked read did not return the fixture");
+		return { observations: { bytesPerRead, bridgeCalls: session.toolCalls() - before } };
+	})),
+};
+
+export const latencyScenarios: readonly Scenario[] = [coldStart, warmCell, detach, interrupt, toolRoundTrip, hookedRoundTrip];

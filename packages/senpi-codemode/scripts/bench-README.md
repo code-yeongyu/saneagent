@@ -21,6 +21,26 @@ and blocks; an entire scenario suite never separates a pair.
 Cold-start trials use fresh kernels and have no discarded scenario rehearsal.
 A separate A/A calibration runs in the same invocation.
 
+## Nested tool calls
+
+`tool-roundtrip` isolates the kernel bridge using deterministic bench tools.
+`hooked-roundtrip` measures one read of the same fixture per repetition through
+the target checkout's `AgentSession` and its `ctx.executeTool` pipeline.
+Setup is outside the window. A sample requires both a pre-tool and a post-tool
+handler to witness the nested read. One read per repetition keeps the benchmark
+from tripping the repeated-call guard; no hook is disabled.
+
+For installed-session latency, load `scripts/qa-inproc-latency.ts` inside a
+JavaScript eval cell and call `probeInProcess(row, tool, tool_schema, version)`,
+where `version` is the installed CLI version. Use one cell per row (`bridge`,
+`todo`, `read`, `read-missing`, `grep`, `glob`, `bash`, `write`), sequentially.
+Each cell discards 20 warm-ups and reports 200 measurements with minimum,
+nearest-rank p50/p95, runtime, and starting and ending one-minute load. One cell
+per row leaves its calls within the nested-call record limit of 256.
+`bridge` measures a schema lookup, not a tool execution. A refused call or a
+failed positive control invalidates the row. Keep the error rather than timing
+it as a successful read or write. Report out-of-load-budget rows separately.
+
 ## Estimator and thresholds
 
 Host noise on a shared machine is time-correlated: two adjacent repetitions move
