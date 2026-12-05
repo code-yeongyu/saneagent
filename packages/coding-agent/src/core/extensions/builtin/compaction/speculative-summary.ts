@@ -8,6 +8,7 @@ import {
 	type Model,
 	type ProviderHeaders,
 	type StreamOptions,
+	repairOrphanedToolResults,
 	sanitizeAnthropicToolPairs as sanitizeAnthropicPayload,
 	type TextContent,
 } from "@earendil-works/pi-ai";
@@ -21,7 +22,6 @@ import {
 import { convertToLlm } from "../../../messages.ts";
 import { getSessionContextEntryId } from "../../../session-manager.ts";
 import type { buildPrompt } from "./prompts.ts";
-import { repairOrphanedToolResults } from "./repair-tool-pairs.ts";
 import type { SpeculativeCompactionContext, SpeculativeCompactionSnapshot } from "./speculative.ts";
 import { normalizeSummarizationTurnOrder } from "./summarization-turn-order.ts";
 

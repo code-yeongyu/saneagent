@@ -111,11 +111,11 @@ export default function (pi: ExtensionAPI) {
 	 * Reconstruct state from session entries.
 	 * Scans tool results for this tool and applies them in order.
 	 */
-	const reconstructState = (ctx: ExtensionContext) => {
+	const reconstructState = async (ctx: ExtensionContext) => {
 		todos = [];
 		nextId = 1;
 
-		for (const entry of ctx.sessionManager.getBranch()) {
+		for (const entry of await ctx.sessionManager.getBranch()) {
 			if (entry.type !== "message") continue;
 			const msg = entry.message;
 			if (msg.role !== "toolResult" || msg.toolName !== "todo") continue;

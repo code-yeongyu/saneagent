@@ -346,7 +346,7 @@ describe("warm summary reuse (senpi#5481)", () => {
 		harness.setUsage(start);
 		await harness.agentEnd();
 		await requested.promise;
-		const keptEntry = harness.sessionManager.getBranch().at(-1);
+		const keptEntry = (await harness.sessionManager.getBranch()).at(-1);
 		if (!keptEntry) throw new Error("expected a kept entry");
 		harness.sessionManager.appendCompaction("a boundary that landed while the summary ran", keptEntry.id, 1_000);
 		harness.sessionManager.appendMessage({
@@ -380,7 +380,7 @@ describe("warm summary reuse (senpi#5481)", () => {
 		harness.setUsage(start);
 		await harness.agentEnd();
 		await requested.promise;
-		const keptEntry = harness.sessionManager.getBranch().at(-1);
+		const keptEntry = (await harness.sessionManager.getBranch()).at(-1);
 		if (!keptEntry) throw new Error("expected a kept entry");
 		harness.sessionManager.appendCompaction("a boundary that landed while the summary ran", keptEntry.id, 1_000);
 		harness.sessionManager.appendMessage({

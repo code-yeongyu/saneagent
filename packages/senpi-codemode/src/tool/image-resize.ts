@@ -1,5 +1,6 @@
 import type { ExtensionContext } from "@code-yeongyu/senpi";
 import { convertToPng, formatDimensionNote, resizeImage } from "@code-yeongyu/senpi";
+import { validateEncodedImageBytes } from "./image-integrity.ts";
 
 export interface EvalImageContent {
 	readonly type: "image";
@@ -10,6 +11,7 @@ export interface EvalImageContent {
 export interface EvalImageResizeResult {
 	readonly image: EvalImageContent;
 	readonly dimensionNote?: string;
+	readonly droppedReason?: string;
 }
 
 export type EvalImageResizer = (
@@ -19,7 +21,7 @@ export type EvalImageResizer = (
 
 type WebpModel = { readonly provider: string; readonly api: string } | undefined;
 
-export function webpExclusionForModel(model: WebpModel): true | undefined {
+function webpExclusionForModel(model: WebpModel): true | undefined {
 	if (model === undefined) return undefined;
 	return model.provider === "ollama" ||
 		model.provider === "ollama-cloud" ||
@@ -31,10 +33,14 @@ export function webpExclusionForModel(model: WebpModel): true | undefined {
 }
 
 export const resizeEvalImage: EvalImageResizer = async (image, model) => {
+	const rawBytes = Buffer.from(image.data, "base64");
+	if (validateEncodedImageBytes(rawBytes, image.mimeType) !== undefined) {
+		return { image, droppedReason: "the image could not be decoded (truncated or corrupted?)" };
+	}
 	const excludeWebP = webpExclusionForModel(model);
 	const forceWebpConversion = excludeWebP === true && image.mimeType === "image/webp";
 	const resized = await resizeImage(
-		Buffer.from(image.data, "base64"),
+		rawBytes,
 		image.mimeType,
 		forceWebpConversion ? { maxBytes: Buffer.byteLength(image.data, "utf8") } : undefined,
 	);

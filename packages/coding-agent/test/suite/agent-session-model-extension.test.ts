@@ -13,7 +13,7 @@ import { ModelSwitchAuthError } from "../../src/core/model-switch-auth-error.ts"
 import type { BuildSystemPromptOptions, ExtensionAPI } from "../../src/index.ts";
 import { createHarness, getAssistantTexts, type Harness } from "./harness.ts";
 
-function seedBelowThresholdCompactionContext(harness: Harness): void {
+async function seedBelowThresholdCompactionContext(harness: Harness): Promise<void> {
 	const timestamp = Date.now() - 1_000;
 	const model = harness.getModel();
 	harness.sessionManager.appendMessage({
@@ -36,7 +36,7 @@ function seedBelowThresholdCompactionContext(harness: Harness): void {
 		},
 		timestamp,
 	});
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("AgentSession model and extension characterization", () => {
@@ -79,8 +79,7 @@ describe("AgentSession model and extension characterization", () => {
 		expect(harness.settingsManager.getDefaultThinkingLevel()).toBe("low");
 		expect(modelEvents).toEqual(["faux-1->faux-2:set"]);
 		expect(
-			harness.sessionManager
-				.getEntries()
+			(await harness.sessionManager.getEntries())
 				.filter((entry) => entry.type === "model_change")
 				.map((entry) => `${entry.provider}/${entry.modelId}`),
 		).toEqual([`${nextModel.provider}/${nextModel.id}`]);
@@ -630,7 +629,7 @@ describe("AgentSession model and extension characterization", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedBelowThresholdCompactionContext(harness);
+		await seedBelowThresholdCompactionContext(harness);
 		harness.setResponses([fauxAssistantMessage("provider must not receive the oversized request")]);
 
 		const error = await scenario.admit(harness, oversized).then(
