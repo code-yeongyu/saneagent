@@ -31,8 +31,9 @@ export async function cleanupRoots(cleanupTasks: Array<() => Promise<void>>): Pr
 export function makeRoot(slug: string, cleanupTasks: Array<() => Promise<void>>): TestRoot {
 	const root = mkdtempSync(join(tmpdir(), `senpi-mcp-service-${slug}-`));
 	const testRoot = { agentDir: join(root, "agent"), cwd: join(root, "project") };
-	mkdirSync(testRoot.agentDir, { recursive: true });
-	mkdirSync(join(testRoot.cwd, ".senpi"), { recursive: true });
+	// Owner-only whatever the runner's umask: a `$file` reference refuses a group-writable ancestor (senpi#7667).
+	mkdirSync(testRoot.agentDir, { recursive: true, mode: 0o700 });
+	mkdirSync(join(testRoot.cwd, ".senpi"), { recursive: true, mode: 0o700 });
 	cleanupTasks.push(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 	return testRoot;
 }

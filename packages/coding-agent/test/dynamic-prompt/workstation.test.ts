@@ -60,15 +60,8 @@ describe("buildWorkstationSection", () => {
 		expect(section).toContain("</execution_context>");
 	});
 
-	test("codex dialect omits the execution_context tag", () => {
-		const section = buildWorkstationSection({ selectedTools: ["bash", "eval"], dialect: "codex", facts: FACTS });
-		const instruction = section.slice(section.indexOf("</workstation>"));
-
-		expect(instruction).not.toContain("<execution_context>");
-	});
-
-	test("kimi dialect omits the execution_context tag", () => {
-		const section = buildWorkstationSection({ selectedTools: ["bash", "eval"], dialect: "kimi", facts: FACTS });
+	test.each(["codex", "kimi"] as const)("%s dialect omits the execution_context tag", (dialect) => {
+		const section = buildWorkstationSection({ selectedTools: ["bash", "eval"], dialect, facts: FACTS });
 		const instruction = section.slice(section.indexOf("</workstation>"));
 
 		expect(instruction).not.toContain("<execution_context>");

@@ -29,7 +29,7 @@ export const ZERO_SESSION_TRIM_MIN_INTERVAL_MS = 60_000;
 /** Below this footprint a session-count drop with sessions still open does not collect. */
 export const DECLINE_TRIM_FLOOR_BYTES = 2 * 1024 * 1024 * 1024;
 /** A busy-host trim waits at least this many times the previous collection's pause. */
-export const DECLINE_TRIM_PAUSE_FACTOR = 100;
+const DECLINE_TRIM_PAUSE_FACTOR = 100;
 
 const BYTES_PER_MEGABYTE = 1024 * 1024;
 
@@ -191,7 +191,7 @@ export class ZeroSessionTrimmer {
 }
 
 /** `Bun.gc(true)` on Bun, `gc()` on Node started with `--expose-gc`, otherwise nothing. */
-export function collectFully(): boolean {
+function collectFully(): boolean {
 	const bun: unknown = Reflect.get(globalThis, "Bun");
 	const bunGc: unknown = typeof bun === "object" && bun !== null ? Reflect.get(bun, "gc") : undefined;
 	if (typeof bunGc === "function") {

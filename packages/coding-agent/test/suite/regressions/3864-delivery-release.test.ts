@@ -14,19 +14,17 @@ afterEach(() => {
 
 const wake = { customType: "wake-x", content: "Background result.", display: false };
 
-function custodyStates(h: Harness): string[] {
-	return h.sessionManager
-		.getEntries()
-		.flatMap((entry) =>
-			entry.type === "custom" &&
-			entry.customType === "work-custody" &&
-			typeof entry.data === "object" &&
-			entry.data !== null &&
-			"state" in entry.data &&
-			typeof entry.data.state === "string"
-				? [entry.data.state]
-				: [],
-		);
+async function custodyStates(h: Harness): Promise<string[]> {
+	return (await h.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom" &&
+		entry.customType === "work-custody" &&
+		typeof entry.data === "object" &&
+		entry.data !== null &&
+		"state" in entry.data &&
+		typeof entry.data.state === "string"
+			? [entry.data.state]
+			: [],
+	);
 }
 
 async function heldTurn(): Promise<{ h: Harness; release: () => void; done: Promise<void> }> {
@@ -74,7 +72,7 @@ it("cancels a cleared follow-up's delivery ticket", async () => {
 	// Then no obligation is left, and the cleared message has no payload a restart could send again.
 	expect(h.session.workObligations.activeCount).toBe(0);
 	expect(h.session.lifecycle.state).toBe("done");
-	expect(custodyStates(h)).toContain("cancelled");
+	expect(await custodyStates(h)).toContain("cancelled");
 	expect(h.session.workObligations.active.filter((record) => record.payload !== undefined)).toEqual([]);
 });
 

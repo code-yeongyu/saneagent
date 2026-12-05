@@ -10,7 +10,7 @@
 import { sessionMarkerData } from "./session-archived.ts";
 import type { SessionEntry, SessionManager } from "./session-manager.ts";
 
-const SESSION_SETTLED_CUSTOM_TYPE = "session_settled";
+export const SESSION_SETTLED_CUSTOM_TYPE = "session_settled";
 
 /** The desktop app's `ThreadSettledBy`: who or what settled the thread. */
 export type ThreadSettledBy =
@@ -47,7 +47,7 @@ function optionalText(value: unknown): string | undefined | null {
 }
 
 /** Decodes `value` the way the desktop's schema does: strings trimmed, fields the kind does not carry dropped. */
-function parseThreadSettledBy(value: unknown): ThreadSettledBy | undefined {
+export function parseThreadSettledBy(value: unknown): ThreadSettledBy | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
 	const by = value as Readonly<Record<string, unknown>>;
 	const kind = by.kind;

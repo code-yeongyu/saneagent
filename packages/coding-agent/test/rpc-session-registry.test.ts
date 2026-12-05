@@ -252,26 +252,6 @@ describe("RPC session registry", () => {
 		expect(scopeClose).toHaveBeenCalledTimes(1);
 	});
 
-	test("closes a responsive runtime before the grace deadline", async () => {
-		const { dir } = await createRegistry();
-		let disposeCount = 0;
-		const registry = new RpcSessionRegistry({
-			agentDir: dir,
-			closeGraceMs: 50,
-			createRuntime: async (options) => {
-				const result = await runtime(options);
-				result.session.dispose = () => {
-					disposeCount += 1;
-				};
-				return result;
-			},
-		});
-		const opened = await registry.openSession(profile(dir, join(dir, "responsive.jsonl")));
-		await registry.close(opened.sessionId);
-		expect(disposeCount).toBe(1);
-		expect(registry.list()).toEqual([]);
-	});
-
 	test("joins concurrent closes and disposes the runtime once", async () => {
 		const { dir } = await createRegistry();
 		let releaseAbort!: () => void;

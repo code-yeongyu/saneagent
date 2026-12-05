@@ -64,7 +64,7 @@ export function createMcpLogger(server: string, options: McpLoggerOptions = {}):
 	return new FileMcpLogger(server, options);
 }
 
-export function getMcpLogDir(): string {
+function getMcpLogDir(): string {
 	return join(getAgentDir(), "logs", "mcp");
 }
 

@@ -1,15 +1,16 @@
 /**
  * Filling one monitor wake within `maxChars`, measured from the real wrapper (reminder tags, the
- * pause notice, each monitor's actual overflow notice), never an assumed reserve. Monitors with a
+ * pacing notice, each monitor's actual overflow notice), never an assumed reserve. Monitors with a
  * summary go first, then queue order; a monitor that does not fit whole waits for the next wake.
  * Only when the first monitor alone is too big does it send a prefix of its lines; the rest stay
  * queued. The line cap already holds per monitor at enqueue, so a wake is never clipped.
  */
 import {
 	monitorShareChars,
+	PACED_WAKE_MAX_GAP_MS,
+	pacedWakeNotice,
 	SYSTEM_REMINDER_CLOSE,
 	SYSTEM_REMINDER_OPEN,
-	WAKE_BUDGET_PAUSE_NOTICE,
 } from "./monitor-notify-format.ts";
 import type { OverflowBook } from "./monitor-overflow.ts";
 import type { MonitorEvent } from "./monitor-registry.ts";
@@ -32,7 +33,11 @@ export function fitWake(
 	);
 	const ordered = [...queued.filter((id) => summaryIds.has(id)), ...queued.filter((id) => !summaryIds.has(id))];
 	const budget =
-		maxChars - SYSTEM_REMINDER_OPEN.length - SYSTEM_REMINDER_CLOSE.length - WAKE_BUDGET_PAUSE_NOTICE.length - 1;
+		maxChars -
+		SYSTEM_REMINDER_OPEN.length -
+		SYSTEM_REMINDER_CLOSE.length -
+		pacedWakeNotice(PACED_WAKE_MAX_GAP_MS).length -
+		1;
 	const wake = new Map<string, WakeShare>();
 	let chars = 0;
 	for (const id of ordered) {
