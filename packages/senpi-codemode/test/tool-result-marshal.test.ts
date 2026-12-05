@@ -11,6 +11,15 @@ describe("marshalToolResult", () => {
 		expect(reply.text).toBe("");
 	});
 
+	it("Given a command that literally prints (no output) as visible text when marshalled then .text preserves it (senpi#7209)", () => {
+		const reply = marshalToolResult({
+			content: [{ type: "text", text: "(no output)" }],
+			details: { status: "exit 0" },
+		});
+
+		expect(reply.text).toBe("(no output)");
+	});
+
 	it("Given a read with injected AGENTS.md and project rules when marshalled then .text keeps that context", () => {
 		const reply = marshalToolResult({
 			content: [
