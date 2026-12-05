@@ -33,6 +33,8 @@ afterAll(() => {
 });
 
 const missingJudge = () => ({ exec: join(f.root, "uninstalled-senpi") });
+/** The allowed-kill cases protect only pid 1: a sleeper the host happened to give the fixture's PROTECTED pid stays allowed. */
+const ownedEnv = () => f.env({}, { protectedPids: [1] });
 
 describe.runIf(posix)("PATH shims", () => {
 	it('judges the expanded pattern of `pkill -f "$P"` and runs the real pkill with the argv unchanged (C10)', () => {
@@ -88,7 +90,7 @@ describe.runIf(posix)("PATH shims", () => {
 	});
 
 	it("takes the sh fast path for literal positive pids: no judge, argv unchanged (C1, A8)", () => {
-		const result = f.run("/bin/sh", `env kill -TERM ${first.pid} ${second.pid}`, f.env());
+		const result = f.run("/bin/sh", `env kill -TERM ${first.pid} ${second.pid}`, ownedEnv());
 		expect(result.status).toBe(0);
 		expect(result.judge).toBe("");
 		expect(result.real).toBe(`kill [-TERM] [${first.pid}] [${second.pid}]\n`);
@@ -118,7 +120,7 @@ describe.runIf(posix)("PATH shims", () => {
 	});
 
 	it("sees the pids `xargs kill` read, and judges a protected one (C12)", () => {
-		const narrow = f.run("/bin/sh", `printf '${first.pid}\\n${second.pid}\\n' | xargs kill`, f.env());
+		const narrow = f.run("/bin/sh", `printf '${first.pid}\\n${second.pid}\\n' | xargs kill`, ownedEnv());
 		expect(narrow.status).toBe(0);
 		expect(narrow.judge).toBe("");
 		expect(narrow.real).toBe(`kill [${first.pid}] [${second.pid}]\n`);
