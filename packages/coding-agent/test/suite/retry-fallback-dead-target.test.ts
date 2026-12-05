@@ -3,6 +3,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import { describe, expect, it } from "vitest";
 import { RetryFallbackController, type RetryFallbackControllerDeps } from "../../src/core/retry-fallback/controller.ts";
 import { SelectorCooldowns } from "../../src/core/retry-fallback/cooldown.ts";
+import type { FallbackRevertPolicy } from "../../src/core/retry-fallback/settings.ts";
 
 function model(provider: string, id: string): Model<Api> {
 	return { ...getModel("anthropic", "claude-opus-4-5"), provider, id };
@@ -33,8 +34,9 @@ function createController(chain: readonly string[], start = original) {
 	let now = 0;
 	let current: { model: Model<Api> } = { model: models[0] ?? model("anthropic", "claude-opus-5-5") };
 	const events: unknown[] = [];
+	const settings: { revertPolicy: FallbackRevertPolicy } = { revertPolicy: "cooldown-expiry" };
 	const deps: RetryFallbackControllerDeps = {
-		getSettings: () => ({ modelFallback: true, chains: { [start]: chain } }),
+		getSettings: () => ({ modelFallback: true, revertPolicy: settings.revertPolicy, chains: { [start]: chain } }),
 		registry: {
 			find: (provider, id) => models.find((entry) => entry.provider === provider && entry.id === id),
 			getAll: () => models,
@@ -51,6 +53,7 @@ function createController(chain: readonly string[], start = original) {
 	return {
 		controller: new RetryFallbackController(deps),
 		events,
+		settings,
 		selector: () => `${current.model.provider}/${current.model.id}`,
 		advance: (ms: number) => {
 			now += ms;
@@ -102,7 +105,7 @@ describe("retry fallback: billing-dead fallback targets (senpi#2376)", () => {
 		controller.resetTurn();
 		advance(1_000);
 
-		const restored = await controller.maybeRestorePrimary("cooldown-expiry");
+		const restored = await controller.maybeRestorePrimary();
 
 		expect({ restored, model: selector(), state: controller.activeState, events: events.slice(1) }).toEqual({
 			restored: true,
@@ -120,12 +123,13 @@ describe("retry fallback: billing-dead fallback targets (senpi#2376)", () => {
 	});
 
 	it("returns from a billing-dead target even under the never-revert policy", async () => {
-		const { controller, selector } = createController(["anthropic-api/claude-opus-5"]);
+		const { controller, selector, settings } = createController(["anthropic-api/claude-opus-5"]);
+		settings.revertPolicy = "never";
 
 		await controller.tryFallback("transient", forbidden);
 		controller.noteHealthFailure(model("anthropic-api", "claude-opus-5"), undefined, creditBalance);
 
-		expect(await controller.maybeRestorePrimary("never")).toBe(true);
+		expect(await controller.maybeRestorePrimary()).toBe(true);
 		expect(selector()).toBe(original);
 	});
 
@@ -135,7 +139,7 @@ describe("retry fallback: billing-dead fallback targets (senpi#2376)", () => {
 		await controller.tryFallback("transient", forbidden);
 		controller.noteHealthFailure(model("anthropic", "claude-opus-5"), undefined, creditBalance);
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+		expect(await controller.maybeRestorePrimary()).toBe(false);
 		expect(selector()).toBe("anthropic/claude-opus-5");
 	});
 
@@ -145,7 +149,7 @@ describe("retry fallback: billing-dead fallback targets (senpi#2376)", () => {
 		await controller.tryFallback("transient", forbidden);
 		advance(1_000);
 
-		expect(await controller.maybeRestorePrimary("cooldown-expiry")).toBe(false);
+		expect(await controller.maybeRestorePrimary()).toBe(false);
 		expect(selector()).toBe("anthropic-api/claude-opus-5");
 	});
 });

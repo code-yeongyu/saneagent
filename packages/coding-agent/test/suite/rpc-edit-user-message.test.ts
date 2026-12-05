@@ -35,7 +35,7 @@ async function conversation(options: HarnessOptions = {}) {
 	const assistant = manager.appendMessage(fauxAssistantMessage("one"));
 	const user = manager.appendMessage({ role: "user", content: "second", timestamp: 2 });
 	const leaf = manager.appendMessage(fauxAssistantMessage("two"));
-	harness.agent.state.messages = manager.buildSessionContext().messages;
+	harness.agent.state.messages = (await manager.buildSessionContext()).messages;
 	return { harness, manager, root, assistant, user, leaf };
 }
 
@@ -81,7 +81,7 @@ function expectRefusal(response: RpcRecord, leafId: string | null, errorCode?: s
 describe("RPC edit_user_message", () => {
 	it("appends the edited prompt under its original parent, preserving the abandoned tree without a turn", async () => {
 		const { harness, manager, assistant, user, leaf, send } = await connection();
-		const count = manager.getEntries().length;
+		const count = (await manager.getEntries()).length;
 		const before = fileText(harness);
 		const call = vi.spyOn(harness.session, "editUserMessage");
 		harness.setResponses([fauxAssistantMessage("must not run")]);
@@ -108,11 +108,11 @@ describe("RPC edit_user_message", () => {
 		expect(data.leafId).toBe(data.entry.id);
 		expect(data.summaryEntryId).toBeUndefined();
 		expect(manager.getLeafId()).toBe(data.entry.id);
-		expect(manager.getEntries()).toHaveLength(count + 1);
+		expect(await manager.getEntries()).toHaveLength(count + 1);
 		expect(fileText(harness).startsWith(before)).toBe(true);
-		expect(manager.getEntry(user)).toBeDefined();
-		expect(manager.getEntry(leaf)).toBeDefined();
-		expect(manager.getBranch().map((entry) => entry.id)).not.toContain(user);
+		expect(await manager.getEntry(user)).toBeDefined();
+		expect(await manager.getEntry(leaf)).toBeDefined();
+		expect((await manager.getBranch()).map((entry) => entry.id)).not.toContain(user);
 		expect(harness.session.messages.map(getMessageText)).toEqual(["first", "one", "revised second"]);
 		expect(harness.eventsOfType("agent_start")).toHaveLength(0);
 		expect(harness.getPendingResponseCount()).toBe(1);
@@ -178,7 +178,7 @@ describe("RPC edit_user_message", () => {
 		);
 		expect(data.summaryEntryId).toBeDefined();
 		expect(data.entry.parentId).toBe(data.summaryEntryId);
-		expect(manager.getEntry(data.summaryEntryId!)).toMatchObject({
+		expect(await manager.getEntry(data.summaryEntryId!)).toMatchObject({
 			type: "branch_summary",
 			summary: "abandoned branch",
 		});
@@ -263,20 +263,20 @@ describe("RPC edit_user_message", () => {
 	it("edits the ROOT prompt into a new root with no old context and preserves the old tree on disk", async () => {
 		const { harness, manager, root, leaf, send } = await connection();
 		const before = fileText(harness);
-		expect(manager.getEntry(root)?.parentId).toBeNull();
+		expect((await manager.getEntry(root))?.parentId).toBeNull();
 		const data = edited(
 			await send({ type: "edit_user_message", entryId: root, text: "new root", expectedLeafId: leaf }),
 		);
 		expect(data.entry.parentId).toBeNull();
 		expect(data.leafId).toBe(data.entry.id);
-		expect(manager.getBranch()).toEqual([data.entry]);
+		expect(await manager.getBranch()).toEqual([data.entry]);
 		expect(harness.session.messages.map(getMessageText)).toEqual(["new root"]);
 		expect(fileText(harness).startsWith(before)).toBe(true);
 		const reopened = SessionManager.open(manager.getSessionFile()!);
 		expect(reopened.getLeafId()).toBe(data.entry.id);
-		expect(reopened.getEntry(root)).toBeDefined();
-		expect(reopened.getEntry(leaf)).toBeDefined();
-		expect(reopened.buildSessionContext().messages.map(getMessageText)).toEqual(["new root"]);
+		expect(await reopened.getEntry(root)).toBeDefined();
+		expect(await reopened.getEntry(leaf)).toBeDefined();
+		expect((await reopened.buildSessionContext()).messages.map(getMessageText)).toEqual(["new root"]);
 	});
 });
 
@@ -300,7 +300,7 @@ describe.each(["entryId", "targetId"] as const)("RPC navigate_tree intent via %s
 		const edit = edited(await send({ type: "edit_user_message", entryId: user, text: "edited branch" }));
 		const target = role === "user" ? edit.entry.id : manager.appendMessage(fauxAssistantMessage("branch answer"));
 		await send({ type: "navigate_tree", entryId: leaf });
-		const entries = manager.getEntries();
+		const entries = await manager.getEntries();
 		const before = fileText(harness);
 		beforeTree.mockClear();
 		tree.mockClear();
@@ -313,7 +313,7 @@ describe.each(["entryId", "targetId"] as const)("RPC navigate_tree intent via %s
 		expect(response.data).not.toHaveProperty("editorText");
 		expect(call).toHaveBeenCalledWith(target, expect.objectContaining({ intent: "resume", expectedLeafId: leaf }));
 		expect(manager.getLeafId()).toBe(target);
-		expect(manager.getEntries()).toEqual(entries);
+		expect(await manager.getEntries()).toEqual(entries);
 		expect(fileText(harness)).toBe(before);
 		expect(harness.session.messages.map(getMessageText)).toEqual([
 			"first",
@@ -384,7 +384,7 @@ describe.each(["entryId", "targetId"] as const)("RPC navigate_tree intent via %s
 		});
 		const call = vi.spyOn(harness.session, "navigateTree");
 		const before = fileText(harness);
-		const entries = manager.getEntries();
+		const entries = await manager.getEntries();
 		const messages = [...harness.session.messages];
 		for (const expectedLeafId of ["stale-token", ""]) {
 			// Current-leaf targets must not bypass the concurrency guard either.
@@ -402,7 +402,7 @@ describe.each(["entryId", "targetId"] as const)("RPC navigate_tree intent via %s
 		}
 		expect(beforeTree).not.toHaveBeenCalled();
 		expect(manager.getLeafId()).toBe(leaf);
-		expect(manager.getEntries()).toEqual(entries);
+		expect(await manager.getEntries()).toEqual(entries);
 		expect(harness.session.messages).toEqual(messages);
 		expect(fileText(harness)).toBe(before);
 	});
@@ -458,7 +458,7 @@ describe.each(["entryId", "targetId"] as const)("RPC navigate_tree intent via %s
 		expect(response.success).toBe(true);
 		expect(response.data).toMatchObject({ leafId: user });
 		expect(response.data).not.toHaveProperty("editorText");
-		const summary = manager.getEntries().find((entry) => entry.type === "branch_summary");
+		const summary = (await manager.getEntries()).find((entry) => entry.type === "branch_summary");
 		expect(summary).toMatchObject({ parentId: user, summary: "abandoned work" });
 		expect(manager.getLabel(summary!.id)).toBe("checkpoint");
 		expect(response.data).toMatchObject(
@@ -587,17 +587,17 @@ describe("RPC navigate_tree", () => {
 	it("selects the ROOT prompt into an empty conversation, returns its text, and preserves the old tree", async () => {
 		const { harness, manager, root, leaf, send } = await connection();
 		const before = fileText(harness);
-		const entries = manager.getEntries();
-		expect(manager.getEntry(root)?.parentId).toBeNull();
+		const entries = await manager.getEntries();
+		expect((await manager.getEntry(root))?.parentId).toBeNull();
 		const response = await send({ type: "navigate_tree", entryId: root, expectedLeafId: leaf });
 		expect(response).toMatchObject({
 			success: true,
 			data: { outcome: "navigated", leafId: null, editorText: "first" },
 		});
 		expect(manager.getLeafId()).toBeNull();
-		expect(manager.getBranch()).toEqual([]);
+		expect(await manager.getBranch()).toEqual([]);
 		expect(harness.session.messages).toEqual([]);
-		expect(manager.getEntries()).toEqual(entries);
+		expect(await manager.getEntries()).toEqual(entries);
 		expect(fileText(harness)).toBe(before);
 		// A subsequent unchanged edit/refusal must preserve the nullable resynchronization token.
 		expect(await send({ type: "edit_user_message", entryId: root, text: "first" })).toMatchObject({
@@ -678,8 +678,8 @@ describe("RPC navigate_tree", () => {
 			]);
 			await harness.session.prompt("edited leaf");
 			expect(submittedPrompts).toEqual(kind === "root" ? ["edited leaf"] : ["first", "edited leaf"]);
-			expect(manager.getBranch().map((entry) => entry.id)).not.toContain(data.entry.id);
-			expect(manager.getEntry(data.entry.id)).toEqual(data.entry);
+			expect((await manager.getBranch()).map((entry) => entry.id)).not.toContain(data.entry.id);
+			expect(await manager.getEntry(data.entry.id)).toEqual(data.entry);
 		},
 	);
 
@@ -740,7 +740,7 @@ describe("RPC navigate_tree", () => {
 		async (address) => {
 			const { harness, manager, leaf, send } = await connection();
 			const before = fileText(harness);
-			const entries = manager.getEntries();
+			const entries = await manager.getEntries();
 			const messages = [...harness.session.messages];
 
 			const response = await send({ type: "navigate_tree", [address]: "missing", expectedLeafId: leaf });
@@ -748,7 +748,7 @@ describe("RPC navigate_tree", () => {
 			expect(response).toMatchObject({ type: "response", command: "navigate_tree" });
 			expectRefusal(response, leaf, "not_found");
 			expect(manager.getLeafId()).toBe(leaf);
-			expect(manager.getEntries()).toEqual(entries);
+			expect(await manager.getEntries()).toEqual(entries);
 			expect(harness.session.messages).toEqual(messages);
 			expect(fileText(harness)).toBe(before);
 		},
@@ -805,7 +805,7 @@ describe("RPC navigate_tree", () => {
 		const data = response.data as { leafId: string; summaryEntryId: string };
 		expect(data.leafId).toBe(harness.sessionManager.getLeafId());
 		// Label changes are persisted entries too: resynchronize to the actual leaf, not the summary.
-		expect(harness.sessionManager.getEntry(data.leafId)).toMatchObject({
+		expect(await harness.sessionManager.getEntry(data.leafId)).toMatchObject({
 			type: "label",
 			targetId: data.summaryEntryId,
 			parentId: data.summaryEntryId,
@@ -851,7 +851,7 @@ describe("multi-session RPC user edits and navigation", () => {
 			}
 			expect(opened[0]).not.toBe(opened[1]);
 			const firstBefore = fileText(first.harness);
-			const firstEntries = first.manager.getEntries();
+			const firstEntries = await first.manager.getEntries();
 			const secondBefore = fileText(second.harness);
 			const id = `routed-${++requestId}`;
 			const response = sink.waitFor((record) => record.type === "response" && record.id === id);
@@ -880,7 +880,7 @@ describe("multi-session RPC user edits and navigation", () => {
 				expect(second.manager.getLeafId()).toBe(second.assistant);
 			}
 			expect(first.manager.getLeafId()).toBe(first.leaf);
-			expect(first.manager.getEntries()).toEqual(firstEntries);
+			expect(await first.manager.getEntries()).toEqual(firstEntries);
 			expect(fileText(first.harness)).toBe(firstBefore);
 			expect(first.harness.session.messages.map(getMessageText)).toEqual(["first", "one", "second", "two"]);
 		},

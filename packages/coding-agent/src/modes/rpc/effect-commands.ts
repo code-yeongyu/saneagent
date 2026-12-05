@@ -5,6 +5,7 @@ import { type EffectBegin, EffectLedger } from "./effect-ledger.ts";
 import { EFFECT_OUTCOMES, unsupportedThinkingLevelOutcome } from "./effect-outcome-copy.ts";
 import { type EffectActor, type EffectCommandKind, EffectIdConflict, type EffectStatus } from "./effect-record.ts";
 import { lookupEffectInTranscript, TranscriptUnreadable } from "./effect-transcript-lookup.ts";
+import type { RpcStopKept } from "./rpc-effect-answer-types.ts";
 import {
 	RPC_ERROR_EFFECT_ID_CONFLICT,
 	RPC_ERROR_INVALID_ARGUMENT,
@@ -125,12 +126,14 @@ async function quiesce(session: AgentSession, aborting: Promise<void>, graceMs: 
 /**
  * `abort`: with `clearQueue` the queued inputs are drained (each gets a `cleared` receipt) before
  * the abort; with `awaitIdle` the answer waits until the session is idle or `graceMs` passes. Without
- * either, the abort is acknowledged on dispatch exactly as before.
+ * either, the abort is acknowledged on dispatch exactly as before. `dispatched` adds fields the dispatch decided
+ * (a Stop's kept inputs) to the answer.
  */
 export async function runAbort(
 	ctx: EffectCommandContext,
 	command: Command<"abort">,
 	dispatch: () => Promise<void>,
+	dispatched?: () => RpcStopKept,
 ): Promise<RpcResponse> {
 	const invalid = invalidGrace(command);
 	if (invalid !== undefined) return invalid;
@@ -160,10 +163,15 @@ export async function runAbort(
 			: streaming
 				? ledger?.transition(effectId, "applied")
 				: ledger?.transition(effectId, "done", { disposition: "no_active_turn" });
+	const decided = dispatched?.();
 	if (!quiesced)
 		return respond(command.id, {
 			command: "abort",
-			...(status === undefined ? {} : { data: effectAnswer(status, ctx.sessionId) }),
+			...(status !== undefined
+				? { data: { ...effectAnswer(status, ctx.sessionId), ...decided } }
+				: decided === undefined
+					? {}
+					: { data: decided }),
 		});
 	const idle =
 		command.awaitIdle === true
@@ -173,7 +181,13 @@ export async function runAbort(
 	if (effectId !== undefined) status = ledger?.status(effectId) ?? status;
 	return respond(command.id, {
 		command: "abort",
-		data: { ...(status === undefined ? {} : effectAnswer(status, ctx.sessionId)), stopped: idle, idle, cleared },
+		data: {
+			...(status === undefined ? {} : effectAnswer(status, ctx.sessionId)),
+			stopped: idle,
+			idle,
+			cleared,
+			...decided,
+		},
 	});
 }
 
@@ -302,7 +316,9 @@ export async function runSetThinkingLevel(ctx: EffectCommandContext, command: Co
 export async function runGetEffectStatus(ctx: EffectCommandContext, command: Command<"get_effect_status">) {
 	if (command.sessionPath !== undefined && command.sessionPath !== ctx.session.sessionFile)
 		return answerEffectFromTranscript(command.id, command.sessionPath, command.effectId);
-	const status = EffectLedger.forSession(ctx.session).status(command.effectId, ctx.sessionId);
+	const ledger = EffectLedger.forSession(ctx.session);
+	await ledger.ready;
+	const status = ledger.status(command.effectId, ctx.sessionId);
 	return respond(command.id, {
 		command: "get_effect_status",
 		data: status === undefined ? { found: false, searched: "complete" } : { found: true, effect: status },
