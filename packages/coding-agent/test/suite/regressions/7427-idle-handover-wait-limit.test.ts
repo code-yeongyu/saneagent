@@ -31,21 +31,30 @@ const COMPLETED: HandoverOutcome = {
 	successor: { pid: 2, instanceId: "instance-next", generation: 1, runtimeBuildId: "sha256:new" },
 };
 
-function handedOver(outcome: HandoverOutcome, liveWork: () => boolean) {
+function handedOver(
+	outcome: HandoverOutcome | Promise<HandoverOutcome>,
+	liveWork: () => boolean,
+	onLimit: (handover: HostIdleHandover) => void = () => {},
+) {
 	const limits: number[] = [];
 	let stuck = 0;
-	const handover = new HostIdleHandover({
+	let released = 0;
+	const handover: HostIdleHandover = new HostIdleHandover({
 		identity: () => ({ instanceId: "instance-7427", generation: 0, runtimeBuildId: "sha256:old" }),
-		perform: async () => outcome,
+		perform: () => Promise.resolve(outcome),
+		releaseNewWork: () => {
+			released++;
+		},
 		liveWork,
 		onDrainLimit: (limitMs) => {
 			limits.push(limitMs);
+			onLimit(handover);
 		},
 		onStuck: () => {
 			stuck++;
 		},
 	});
-	return { handover, limits, stuck: () => stuck };
+	return { handover, limits, stuck: () => stuck, released: () => released };
 }
 
 beforeEach(() => {
@@ -119,6 +128,38 @@ describe("senpi#7427: a handed-over host is bounded without ending live work", (
 			view: { operationId: "op-7427-again", state: "handover_blocked" },
 		});
 		handover.dispose();
+	});
+
+	// Review of #8173: a host disposed (shut down) while its successor was still starting must arm nothing afterwards.
+	it.each([
+		["completed", COMPLETED],
+		["blocked", { ok: false, reason: "successor_unavailable: exited" } as const],
+	])(
+		"#given a host disposed while the switch runs #when the %s outcome lands #then no limit, cap or release follows",
+		async (_label, outcome) => {
+			const performed = Promise.withResolvers<HandoverOutcome>();
+			const { handover, limits, stuck, released } = handedOver(performed.promise, () => false);
+			const begun = handover.begin(REQUEST);
+			handover.dispose();
+			performed.resolve(outcome);
+			await begun;
+			await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 10 * DRAIN_STUCK_CHECK_MS);
+			expect(limits).toEqual([]);
+			expect(stuck()).toBe(0);
+			expect(released()).toBe(0);
+		},
+	);
+
+	it("#given a host disposed by its own limit announcement #when the checks would follow #then none runs", async () => {
+		const { handover, limits, stuck } = handedOver(
+			COMPLETED,
+			() => false,
+			(self) => self.dispose(),
+		);
+		await handover.begin(REQUEST);
+		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 10 * DRAIN_STUCK_CHECK_MS);
+		expect(limits).toEqual([IDLE_HANDOVER_WAIT_LIMIT_MS]);
+		expect(stuck()).toBe(0);
 	});
 
 	it.each([

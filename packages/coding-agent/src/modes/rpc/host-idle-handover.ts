@@ -135,6 +135,8 @@ export class HostIdleHandover {
 	private readonly options: HostIdleHandoverOptions;
 	private operation: Operation | undefined;
 	private readonly drain: HandoverDrainLimit;
+	/** Set by `dispose`: a switch that settles after the host began shutting down arms and releases nothing. */
+	private disposed = false;
 
 	constructor(options: HostIdleHandoverOptions) {
 		this.options = options;
@@ -207,6 +209,7 @@ export class HostIdleHandover {
 					drainLimitMs: this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS,
 				}
 			: { ...operation.view, state: "handover_blocked", reason: outcome.reason };
+		if (this.disposed) return answer(operation);
 		this.options.log?.(`handover ${request.operationId} ${operation.view.state}`);
 		if (outcome.ok) this.drain.start(request.operationId);
 		else this.options.releaseNewWork?.();
@@ -214,6 +217,7 @@ export class HostIdleHandover {
 	}
 
 	dispose(): void {
+		this.disposed = true;
 		this.drain.dispose();
 	}
 }

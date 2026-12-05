@@ -53,6 +53,8 @@ export interface HandoverDrainLimitOptions {
 export class HandoverDrainLimit {
 	private readonly options: HandoverDrainLimitOptions;
 	private closed = false;
+	/** Set by `dispose`: a host shutting down arms nothing and announces nothing afterwards. */
+	private disposed = false;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 
 	constructor(options: HandoverDrainLimitOptions) {
@@ -61,6 +63,8 @@ export class HandoverDrainLimit {
 
 	/** Unref'd: the work still running keeps this host alive, never the limit itself. */
 	start(operationId: string): void {
+		if (this.disposed) return;
+		this.clearTimer();
 		this.timer = setTimeout(() => this.reach(operationId), this.options.limitMs);
 		this.timer.unref?.();
 	}
@@ -70,17 +74,28 @@ export class HandoverDrainLimit {
 	}
 
 	dispose(): void {
+		this.disposed = true;
+		this.clearTimer();
+	}
+
+	private clearTimer(): void {
+		// One handle for both the limit timeout and the check interval; clearTimeout clears either.
 		if (this.timer !== undefined) clearTimeout(this.timer);
 		this.timer = undefined;
 	}
 
 	private reach(operationId: string): void {
+		this.timer = undefined;
+		if (this.disposed) return;
 		this.closed = true;
 		const { limitMs, log } = this.options;
 		log?.(`handover ${operationId}: ${limitMs} ms after the successor took over; new turns go to the successor`);
 		this.options.onLimit?.(limitMs);
+		// The announcement may have ended this host.
+		if (this.disposed) return;
 		let idleLooks = 0;
 		this.timer = setInterval(() => {
+			if (this.disposed) return;
 			if (this.liveWorkNow()) {
 				idleLooks = 0;
 				return;
