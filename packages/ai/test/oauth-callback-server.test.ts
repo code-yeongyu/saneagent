@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startOAuthCallbackServer, waitForCallbackOrManualInput } from "../src/auth/oauth/callback-server.ts";
+import { OAuthAuthorizationError } from "../src/utils/oauth-authorization-error.ts";
 import type { AuthPrompt, ProviderAuthInteraction } from "../src/auth/types.ts";
 
 const nativeFetch = globalThis.fetch;
@@ -100,20 +101,29 @@ describe("OAuth callback server", { concurrent: false }, () => {
 		await expect(server.wait()).rejects.toThrow("token exchange failed");
 	});
 
-	it("rejects the wait when the provider redirects with an error", async () => {
+	// senpi#8059: RFC 6749 section 4.1.2.1 error redirects reject with the provider's error, escaped on the page.
+	it("rejects the wait with a typed error when the provider redirects with an error", async () => {
 		const server = await start<string>();
 		const failure = await page(
 			await nativeFetch(
 				callbackUrl(server.redirectUri, {
 					error: "access_denied",
-					error_description: "User denied access",
+					error_description: "account_on_hold <script>alert(1)</script>",
+					error_uri: "https://example.com/restricted",
 					state: "expected-state",
 				}),
 			),
 		);
 		expect(failure.status).toBe(400);
-		expect(failure.body).toContain("User denied access");
-		await expect(server.wait()).rejects.toThrow("Example authorization failed: User denied access");
+		expect(failure.body).toContain("access_denied: account_on_hold &lt;script&gt;alert(1)&lt;/script&gt;");
+		expect(failure.body).not.toContain("<script>");
+		const error = await server.wait().catch((reason: unknown) => reason);
+		expect(error).toBeInstanceOf(OAuthAuthorizationError);
+		expect(error).toMatchObject({
+			error: "access_denied",
+			errorDescription: "account_on_hold <script>alert(1)</script>",
+			errorUri: "https://example.com/restricted",
+		});
 	});
 
 	it("completes only the first callback", async () => {

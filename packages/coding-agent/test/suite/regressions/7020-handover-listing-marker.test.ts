@@ -33,7 +33,14 @@ function parkFor(agentDir: string, name: string, id: string): HandoverParkedEntr
 	const sessionPath = join(agentDir, `${name}.jsonl`);
 	const header = { type: "session", version: 3, id, timestamp: new Date(0).toISOString(), cwd: agentDir };
 	writeFileSync(sessionPath, `${JSON.stringify(header)}\n`, "utf8");
-	return { sessionPath, durableSessionId: id, retainOnDisconnect: true, cwd: agentDir, parkedBy: "predecessor" };
+	return {
+		sessionPath,
+		durableSessionId: id,
+		retainOnDisconnect: true,
+		cwd: agentDir,
+		parkedBy: "predecessor",
+		live: true,
+	};
 }
 
 it("reports the parks it has not reopened and a draining predecessor while it takes over, and nothing once done", async () => {

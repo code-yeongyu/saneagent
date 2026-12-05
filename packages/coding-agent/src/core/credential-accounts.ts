@@ -13,6 +13,7 @@ import {
 	renameSlotDisplayName,
 } from "@earendil-works/pi-ai/auth/pool/slots";
 import type { AuthStorage } from "./auth-storage.ts";
+import { CredentialAccountRemoveError } from "./credential-account-remove-error.ts";
 import { getAgentDir } from "../config.ts";
 import { discoverEnvSlots } from "./credential-pool/env-slots.ts";
 import { isAvailable } from "./credential-pool/failover.ts";
@@ -24,6 +25,7 @@ import {
 } from "./credential-pool/state-store.ts";
 import { emitProviderAccountsChanged } from "./extensions/builtin/anthropic-subscription/account-events.ts";
 import {
+	type AccountSlot,
 	isForeignAuthBlock,
 	isListedStoredSlot,
 	SENTINEL_OAUTH_FIELDS,
@@ -34,6 +36,7 @@ import {
 	isValidAccountDirId,
 	removeAccountDir,
 } from "./extensions/builtin/anthropic-subscription/claude-cli-account-dir.ts";
+import { renameAccountLink } from "./extensions/builtin/anthropic-subscription/claude-cli-account-link.ts";
 import {
 	defaultExecutableDeps,
 	resolveClaudeCodeExecutable,
@@ -240,6 +243,8 @@ function liveBlock(reason: string | undefined, blockedUntil: number | undefined,
 function sidecarBlock(sidecar: CredentialSlotState | undefined, now: number): SlotBlock {
 	if (sidecar?.usageLimit) return { blocked: true, paused: true, usageUrl: "https://chatgpt.com/settings/usage" };
 	if (sidecar === undefined || isAvailable(sidecar, now)) return UNBLOCKED;
+	if (sidecar.blockReason === "auth_error" && sidecar.blockedUntil === undefined)
+		return { blocked: true, blockedReason: "auth_error" };
 	return liveBlock(sidecar?.blockReason, sidecar?.blockedUntil, now);
 }
 
@@ -449,7 +454,12 @@ export async function renameCredentialAccount(
 		) {
 			throw new Error(`Stored provider account not found: ${name}`);
 		}
-		return renameSlotDisplayName(current, name, displayName);
+		const renamed = renameSlotDisplayName(current, name, displayName);
+		await renameAccountLink(
+			claudeCliAgentDir(storage),
+			(renamed.accounts as AccountSlot[] | undefined)?.find((slot) => slot.name === name),
+		);
+		return renamed;
 	});
 	emitProviderAccountsChanged(provider);
 }
@@ -510,9 +520,9 @@ export async function removeCredentialAccount(
 	const repo = repository ?? credentialPoolRepository(storage);
 	const accounts = await getCredentialAccounts(storage, provider, env, repo);
 	const account = accounts.find((candidate) => candidate.name === name);
-	if (!account) throw new Error(`Provider account not found: ${name}`);
+	if (!account) throw new CredentialAccountRemoveError("account_not_found", `Provider account not found: ${name}`);
 	if (account.source === "env") {
-		throw new Error(`Environment provider account cannot be removed: ${name}`);
+		throw new CredentialAccountRemoveError("env_account", `Environment provider account cannot be removed: ${name}`);
 	}
 	const notice = await signOutAndDropSlot(storage, provider, name, env, repo);
 	emitProviderAccountsChanged(provider);

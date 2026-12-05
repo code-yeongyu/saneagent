@@ -10,6 +10,7 @@ import {
 	type AssistantRecord,
 	assistantRecords,
 	carryAssistantCapture,
+	clampThinkingLevel,
 	getAssistantCapture,
 	type Context,
 	type CursorExecResolvedCarrier,
@@ -479,6 +480,20 @@ async function runLoop(
 	await emit({ type: "agent_end", messages: newMessages });
 }
 
+/**
+ * The level a request is sent at. Thinking-off reaches a model whose ladder has no `off` (a thinking-only
+ * model such as Kimi K3.1 Pro) when a level is carried over from another model; that model rejects the
+ * request, so it is raised to the model's lowest supported level instead (omo#12316).
+ */
+function sendableReasoning(
+	model: AgentLoopConfig["model"],
+	reasoning: AgentLoopConfig["reasoning"],
+): AgentLoopConfig["reasoning"] {
+	if (reasoning !== undefined || !model.reasoning) return reasoning;
+	const level = clampThinkingLevel(model, "off");
+	return level === "off" ? undefined : level;
+}
+
 /** Apply a `prepareNextTurn` or `prepareRequest` update to the loop config for this and later requests. */
 function applyLoopUpdate(config: AgentLoopConfig, update: AgentRequestUpdate): AgentLoopConfig {
 	return {
@@ -685,10 +700,12 @@ async function streamAssistantResponse(
 		const resolvedApiKey =
 			(config.getApiKey ? await preStream.run(config.getApiKey(config.model.provider)) : undefined) || config.apiKey;
 
+		const reasoning = sendableReasoning(config.model, config.reasoning);
 		responseTiming.requested();
 		const response = await preStream.run(
 			streamFunction(config.model, llmContext, {
 				...config,
+				reasoning,
 				streamKind: "main",
 				apiKey: resolvedApiKey,
 				signal: requestAbortController.signal,
@@ -718,7 +735,7 @@ async function streamAssistantResponse(
 			},
 		);
 		// Record the requested level, whichever stream function answered.
-		const result = async () => Object.assign(await response.result(), { thinkingLevel: config.reasoning ?? "off" });
+		const result = async () => Object.assign(await response.result(), { thinkingLevel: reasoning ?? "off" });
 
 		// Without an internal listener the loop reads the public stream exactly as before: no records, no carriers.
 		const sink = config[internalProgressSink];
@@ -1416,6 +1433,8 @@ function abortReleasePromise(signal: AbortSignal | undefined): Promise<typeof AB
 
 /** Options for {@link runToolCall}. */
 export interface RunToolCallOptions extends ToolCallHooks {
+	/** Boundaries for callers recording nested-call stage timings. Immediate outcomes stay in preflight. */
+	onStage?: (stage: "execute" | "after") => void;
 	/** Tools the call resolves against. */
 	tools: readonly AgentTool<any>[];
 	/** Passed to the hooks as the message that issued the call. */
@@ -1442,7 +1461,9 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 	if (preparation.kind === "immediate") {
 		return { toolCall, result: preparation.result, isError: preparation.isError };
 	}
+	options.onStage?.("execute");
 	const executed = await executePreparedToolCall(preparation, signal, options.onUpdate ?? (() => {}));
+	options.onStage?.("after");
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
 

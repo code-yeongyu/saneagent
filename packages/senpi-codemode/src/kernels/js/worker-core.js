@@ -8,9 +8,12 @@ import { installSessionCwd } from "./worker-cwd.js";
 import { installPackageResolver } from "./worker-package-resolve.js";
 import { createHeapProbe } from "./worker-heap.js";
 import { createRejectionReports } from "./rejection-reports.js";
+import { createRetireOffer } from "./retire-offer.js";
 import { createWorkerMemory } from "./worker-memory.js";
 import { JsWorkerRuntime } from "./worker-runtime.js";
 import { installKernelWebView } from "./worker-webview.js";
+import { installSecretResolverHook } from "./worker-secret-fill.js";
+import { formatValueRepr } from "./value-repr.js";
 
 // Mirrors INTERRUPT_ACK_OP, CHILD_LIFECYCLE_OP, and MEMORY_COLLECTED_OP in src/bridge/reserved.ts (this worker file cannot import TypeScript).
 const INTERRUPT_ACK_OP = "interrupt-ack";
@@ -88,9 +91,9 @@ export function createWorkerCore(transport, options) {
 				}),
 			);
 			const run = options.runAuthority ? options.runAuthority(message.authority, execute, message.code) : execute();
-			const value = await Promise.race([run, release.promise]);
+			const outcome = await Promise.race([run, release.promise]);
 			rejections.finishCell(cell);
-			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: valueRepr(value), durationMs: durationMs(startedAtMs), ...memoryReport() });
+			emit({ type: "result", cellId: message.cellId, ok: true, valueRepr: formatValueRepr(outcome.value, { autoDisplay: outcome.autoDisplay }), durationMs: durationMs(startedAtMs), ...memoryReport() });
 		} catch (error) {
 			rejections.finishCell(cell);
 			emit({ type: "result", cellId: message.cellId, ok: false, error: bridgeError(error), durationMs: durationMs(startedAtMs), ...memoryReport() });
@@ -158,7 +161,21 @@ export function createWorkerCore(transport, options) {
 		emit({ type: "status", event: { op: INTERRUPT_ACK_OP, cellId: activeCell.cellId, shellWaitActive: runtime.shellWaitActive } });
 	}
 
+	// A tool a cell defined stays callable between cells, so its kernel is never retired.
+	const retire = createRetireOffer({
+		transport,
+		emit,
+		occupied: () =>
+			activeCell !== null || pendingTools.size > 0 || nestedInvokes.size > 0 || (runtime?.kernelTools.defined().length ?? 0) > 0,
+	});
+
 	function onMessage(message) {
+		// The host holds every message back while an offer is open; one arriving anyway ends the offer first.
+		retire.end();
+		if (message.type === "retire-offer") {
+			retire.offer();
+			return;
+		}
 		if (message.type === "run" || message.type === "interrupt" || message.type === "close") memory?.cancelIdle();
 		if (kernelTools.handle(message)) return;
 		if (message.type === "kernel-tools-names") {
@@ -183,6 +200,7 @@ export function createWorkerCore(transport, options) {
 			applySessionEnvironment(message.sessionEnv, message.removedEnv, message.inheritedSet);
 			installSessionCwd(options.cwd, options.cwdInstallOptions);
 			installKernelWebView(requestWebViewPort);
+			installSecretResolverHook(callTool);
 			installPackageResolver();
 			runtime = new JsWorkerRuntime({
 				cwd: options.cwd,
@@ -194,6 +212,7 @@ export function createWorkerCore(transport, options) {
 				hostToolNames: message.hostToolNames ?? [],
 				foreignLanguageNames: message.foreignLanguageNames ?? [],
 				kernelToolsDisabled: message.kernelToolsDisabled === true,
+				scopeHelper: message.scopeHelper === true,
 				...(killGuard?.guard === undefined ? {} : { killGuard: killGuard.guard }),
 				onChildEvent: (event) => emit({ type: "status", event: { op: CHILD_LIFECYCLE_OP, ...event } }),
 				onShellWaitChange: () => {
@@ -280,11 +299,6 @@ function applySessionEnvironment(sessionEnv, removedEnv = [], inheritedSet = {})
 	// pins the worker's environment view for such children (see worker-shell-capture.js).
 	globalThis.__senpi_session_env_deletions__ = deleted;
 	globalThis.__senpi_session_env_applied__ = applied.length > 0 || deleted.length > 0;
-}
-
-function valueRepr(value) {
-	if (value === undefined) return undefined;
-	return JSON.stringify(value);
 }
 
 function cellInterruptedError(reason) {

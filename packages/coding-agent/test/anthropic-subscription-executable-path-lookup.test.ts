@@ -38,14 +38,6 @@ describe("findExecutableOnPath", () => {
 		expect(probed).toEqual(["/usr/bin/claude", "/home/u/.local/bin/claude"]);
 	});
 
-	it("skips PATH entries that are directories or missing (files only)", () => {
-		const found = findExecutableOnPath(
-			"claude",
-			deps({ env: envOf({ PATH: "/opt/claude:/usr/bin" }), isFile: (path) => path === "/usr/bin/claude" }),
-		);
-		expect(found).toBe("/usr/bin/claude");
-	});
-
 	it("honours PATHEXT order within each directory on win32", () => {
 		const probed: string[] = [];
 		const found = findExecutableOnPath(

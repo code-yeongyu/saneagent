@@ -40,7 +40,7 @@ function lostPhrase(lost: LostGlobals | undefined): string {
 	return `. Lost: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-export const EVAL_KERNEL_UNAVAILABLE = "eval_kernel_unavailable";
+const EVAL_KERNEL_UNAVAILABLE = "eval_kernel_unavailable";
 
 /** A queued cell that never ran: its kernel died again before the replacement finished one cell. */
 export class KernelUnavailableError extends Error {

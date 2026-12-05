@@ -95,7 +95,7 @@ describe("senpi#2118: environment context folds into the next user message", () 
 		const sessionFile = harness.sessionManager.getSessionFile();
 		if (!sessionFile || !sentContext) throw new Error("persisted harness has no session file or request");
 
-		const resumed = convertToLlm(SessionManager.open(sessionFile).buildSessionContext().messages);
+		const resumed = convertToLlm((await SessionManager.open(sessionFile).buildSessionContext()).messages);
 		const sent = JSON.stringify(chatPayload(sentContext));
 		const replayed = chatPayload({ systemPrompt: sentContext.systemPrompt, messages: resumed });
 		expect(JSON.stringify(replayed.slice(0, 2))).toBe(sent);

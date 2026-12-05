@@ -129,13 +129,13 @@ describe("subscription request context versus query billing", () => {
 				}),
 			]);
 			harness.agent.state.messages = [...context.messages, first.value.partial];
-			expect(harness.session.getContextUsage()?.percent).toBe(35.22);
-			expect(buildRpcSessionState(harness.session).contextUsage?.tokens).toBe(352_200);
+			expect((await harness.session.getContextUsage())?.percent).toBe(35.22);
+			expect((await buildRpcSessionState(harness.session)).contextUsage?.tokens).toBe(352_200);
 
 			releaseResult.resolve();
 			const message = await stream.result();
 			// Read the same live message after terminal billing, before any later request can correct it.
-			expect(harness.session.getContextUsage()?.percent).toBe(35.22);
+			expect((await harness.session.getContextUsage())?.percent).toBe(35.22);
 			expect(message.stopReason).toBe("stop");
 			expect(calculateContextTokens(message.usage)).toBe(352_200);
 			expect(aiContextTokens(message.usage)).toBe(352_200);
@@ -151,11 +151,11 @@ describe("subscription request context versus query billing", () => {
 			expect(message.usage).toMatchObject({ cacheRead: 702_000, output: 300, totalTokens: 702_300 });
 			expect(message.usage.cost.total).toBeCloseTo(0.2151);
 			for (const entry of [...context.messages, message]) harness.sessionManager.appendMessage(entry);
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
-			expect(harness.session.getContextUsage()?.percent).toBe(35.22);
-			expect(buildRpcSessionState(harness.session).contextUsage?.tokens).toBe(352_200);
-			expect(harness.session.getSessionStats().tokens.cacheRead).toBe(702_000);
-			expect(buildRpcSessionState(harness.session).usageTotals.cacheRead).toBe(702_000);
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+			expect((await harness.session.getContextUsage())?.percent).toBe(35.22);
+			expect((await buildRpcSessionState(harness.session)).contextUsage?.tokens).toBe(352_200);
+			expect((await harness.session.getSessionStats()).tokens.cacheRead).toBe(702_000);
+			expect((await buildRpcSessionState(harness.session)).usageTotals.cacheRead).toBe(702_000);
 
 			// The next single-request update must not "correct" a falsely doubled terminal value.
 			script([...request(353_000, 100), result(353_000, 100)]);
@@ -165,9 +165,9 @@ describe("subscription request context versus query billing", () => {
 				{ cwd: process.cwd() },
 			).result();
 			harness.sessionManager.appendMessage(next);
-			harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
-			expect(harness.session.getContextUsage()?.tokens).toBe(353_100);
-			expect(harness.session.getSessionStats().tokens.cacheRead).toBe(1_055_000);
+			harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
+			expect((await harness.session.getContextUsage())?.tokens).toBe(353_100);
+			expect((await harness.session.getSessionStats()).tokens.cacheRead).toBe(1_055_000);
 		} finally {
 			releaseResult.resolve();
 			await stream.result();
@@ -239,9 +239,9 @@ describe("subscription request context versus query billing", () => {
 				contextUsage: { input: 350_000, output: 0 },
 			});
 			harness.agent.state.messages = [message];
-			expect(harness.session.getContextUsage()?.tokens).toBe(350_000);
+			expect((await harness.session.getContextUsage())?.tokens).toBe(350_000);
 			Object.assign(message.usage, { contextUsage: { input: 351_000, output: 0 } });
-			expect(harness.session.getContextUsage()?.tokens).toBe(351_000);
+			expect((await harness.session.getContextUsage())?.tokens).toBe(351_000);
 		} finally {
 			harness.cleanup();
 		}

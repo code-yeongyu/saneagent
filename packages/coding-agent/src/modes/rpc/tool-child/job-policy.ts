@@ -110,11 +110,10 @@ export function fixtureDeadline(kind: string, env: NodeJS.ProcessEnv): number | 
 	return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-export const CANCEL_ACK_MS = 5_000;
-export const TERM_GRACE_MS = 2_000;
+const CANCEL_ACK_MS = 5_000;
+const TERM_GRACE_MS = 2_000;
 export const PING_INTERVAL_MS = 5_000;
 export const MISSED_PONGS_LIMIT = 3;
-export const READY_MS = 10_000;
 
 /** The cancel ladder: cancel, wait 5 s for the child to settle the job, then TERM, then 2 s later KILL. */
 export const CANCEL_LADDER = Object.freeze([
@@ -122,9 +121,9 @@ export const CANCEL_LADDER = Object.freeze([
 	{ atMs: CANCEL_ACK_MS + TERM_GRACE_MS, step: "kill" as const },
 ]);
 
-export const CRASH_LOOP_EXITS = 3;
-export const CRASH_LOOP_WINDOW_MS = 5_000;
-export const CRASH_LOOP_COOLDOWN_MS = 60_000;
+const CRASH_LOOP_EXITS = 3;
+const CRASH_LOOP_WINDOW_MS = 5_000;
+const CRASH_LOOP_COOLDOWN_MS = 60_000;
 
 /** Three exits within 5 s make the child `unavailable` for 60 s; within that time no spawn is attempted. */
 export class CrashLoop {
