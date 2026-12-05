@@ -1,6 +1,6 @@
 import { normalizeTurnText } from "./repetitive-turns.ts";
 
-export const NOVELTY_MEMORY_MAX = 1024;
+const NOVELTY_MEMORY_MAX = 1024;
 
 /**
  * Remembers the paragraphs one message has already written, compared after `normalizeTurnText` (case, whitespace,
