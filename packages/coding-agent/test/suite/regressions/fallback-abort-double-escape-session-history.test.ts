@@ -7,12 +7,9 @@ const primary = "faux/faux-1";
 const fallback = "faux/faux-2";
 const nextFallback = "faux/faux-3";
 
-function refusal(): ReturnType<typeof fauxAssistantMessage> {
-	return fauxAssistantMessage("", {
-		stopReason: "error",
-		errorMessage: "server fallback aborted by client policy",
-		stopDetails: { type: "refusal" },
-	});
+// A policy refusal ends its turn without a chain walk (senpi#7989), so an outage exhausts the chain here.
+function overloaded(): ReturnType<typeof fauxAssistantMessage> {
+	return fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded_error" });
 }
 
 async function createExhaustedFallbackHarness(): Promise<Harness> {
@@ -21,12 +18,13 @@ async function createExhaustedFallbackHarness(): Promise<Harness> {
 		settings: {
 			retry: {
 				enabled: true,
+				maxRetries: 0,
 				baseDelayMs: 1,
 				fallbackChains: { [primary]: [fallback, nextFallback] },
 			},
 		},
 	});
-	harness.setResponses([refusal(), refusal(), refusal()]);
+	harness.setResponses([overloaded(), overloaded(), overloaded()]);
 	await harness.session.prompt("trigger the fallback chain");
 	return harness;
 }
@@ -66,19 +64,19 @@ describe("fallback abort leaves double-Escape session history usable", () => {
 		while (harnesses.length > 0) harnesses.pop()?.cleanup();
 	});
 
-	it("ends the exhausted refusal retry lifecycle and clears retryAttempt", async () => {
-		// Given: the primary and every configured fallback terminate with a refusal.
+	it("ends the exhausted retry lifecycle and clears retryAttempt", async () => {
+		// Given: the primary and every configured fallback fail with an outage.
 		const harness = await createExhaustedFallbackHarness();
 		harnesses.push(harness);
 
 		// Then: the retry lifecycle reports its terminal failure and returns to idle state.
 		expect(harness.eventsOfType("auto_retry_end")).toMatchObject([
-			{ success: false, attempt: 2, finalError: "server fallback aborted by client policy" },
+			{ success: false, finalError: "overloaded_error" },
 		]);
 		expect(harness.session.retryAttempt).toBe(0);
 	});
 
-	it("opens the session-history tree on the second Escape after refusal exhaustion", async () => {
+	it("opens the session-history tree on the second Escape after fallback exhaustion", async () => {
 		// Given: the real session has exhausted its fallback chain and the empty editor
 		// uses InteractiveMode's real Escape handler.
 		const harness = await createExhaustedFallbackHarness();

@@ -155,7 +155,7 @@ describe("session pending-input journal", () => {
 			isTranscriptFlushed: () => false,
 			getSessionFile: () => "/tmp/never-written.jsonl",
 			appendCustomEntry: () => "id",
-			getEntries: () => [],
+			getEntries: async () => [],
 		};
 		const journal = new SessionPendingInputJournal(unflushed, {
 			syncFile: async () => undefined,
@@ -251,7 +251,7 @@ describe("session pending-input journal", () => {
 		const manager = SessionManager.create(dir, dir);
 		await (await storeOver(manager, "life-1")).submit(SUBMIT);
 		const reopened = SessionManager.open(manager.getSessionFile() ?? "", dir);
-		const branchFile = reopened.createBranchedSession(reopened.getLeafId() ?? "") ?? "";
+		const branchFile = (await reopened.createBranchedSession(reopened.getLeafId() ?? "")) ?? "";
 		expect(reopened.isTranscriptFlushed()).toBe(false);
 
 		const onBranch = await storeOver(reopened, "life-2");

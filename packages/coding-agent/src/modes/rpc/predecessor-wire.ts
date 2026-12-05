@@ -14,6 +14,8 @@ export function isRoutedSessionRow(value: unknown): value is RpcSessionRow {
 		row !== undefined &&
 		typeof row.sessionId === "string" &&
 		typeof row.cwd === "string" &&
+		// A dormant row (senpi#7609) is a park on the shared endpoint, listed by this generation itself: never a route.
+		row.dormant !== true &&
 		ROW_STATES.includes(row.status) &&
 		typeof row.attachments === "number" &&
 		typeof row.retain_on_disconnect === "boolean" &&

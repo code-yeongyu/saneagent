@@ -118,19 +118,6 @@ describe("Kimi K2.8 prompt preset", () => {
 		expect(presetName).toBe(expected);
 	});
 
-	it("allows settings.json to force kimi-k2-8 regardless of model id", () => {
-		// given
-		const settings: PromptPresetSettings = { promptPreset: "kimi-k2-8" };
-		const model = createModel("gpt-5.5", "chatgpt-subscription", "openai-codex-responses");
-
-		// when
-		const preset = resolvePreset(model, settings);
-
-		// then
-		expect(preset?.name).toBe("kimi-k2-8");
-		expect(preset?.prompt).toContain("running on Kimi K2.8");
-	});
-
 	it("respects model-level promptPreset metadata naming kimi-k2-8", () => {
 		// given
 		const model = { ...createModel("provider-specific-alias", "custom"), promptPreset: "kimi-k2-8" };

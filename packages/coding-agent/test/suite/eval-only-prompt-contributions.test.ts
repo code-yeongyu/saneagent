@@ -47,20 +47,7 @@ async function createProbeHarness(): Promise<Harness> {
 }
 
 describe("eval-only policy prompt contributions", () => {
-	it("keeps a withheld tool's guidance in the system prompt", async () => {
-		const harness = await createProbeHarness();
-		try {
-			harness.session.setActiveToolsByName(["read", PROBE_TOOL, "eval"]);
-
-			expect(harness.session.getActiveToolNames()).not.toContain(PROBE_TOOL);
-			expect(harness.session.systemPrompt).toContain(GUIDELINE);
-			expect(harness.session.systemPrompt).not.toContain(SNIPPET);
-		} finally {
-			harness.cleanup();
-		}
-	});
-
-	it("still keeps the withheld tool out of the model-visible tool list", async () => {
+	it("keeps a withheld tool's guidance in the system prompt and the tool out of the model-visible list", async () => {
 		const harness = await createProbeHarness();
 		try {
 			harness.session.setActiveToolsByName(["read", PROBE_TOOL, "eval"]);

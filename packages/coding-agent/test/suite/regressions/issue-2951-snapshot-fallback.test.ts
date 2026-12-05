@@ -1,5 +1,5 @@
 import * as childProcess from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -95,6 +95,8 @@ it.each(["observation", "claim", "unparseable claim"] as const)(
 	async (kind) => {
 		await using holder = await startSessionHolder(file, id, root);
 		const daemonDir = join(root, "daemon");
+		// An endpoint exists before any claim: only the identity writer creates one (senpi#7564).
+		await mkdir(daemonDir, { recursive: true, mode: 0o700 });
 		const previous = createSessionPathReservations({ daemonDir, instanceId: "previous", pid: holder.pid });
 		await previous.claim(file);
 		if (kind !== "observation") {

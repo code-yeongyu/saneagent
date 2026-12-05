@@ -62,7 +62,7 @@ function profileKey(profile: HostWarmProfile): string {
 }
 
 /** Coalesces concurrent warms of one profile and answers repeats without loading again. */
-export class HostWarmer {
+class HostWarmer {
 	private readonly warm = new Set<string>();
 	private readonly loading = new Map<string, { readonly cwd: string; readonly pending: Promise<void> }>();
 	private readonly load: (profile: HostWarmProfile) => Promise<void>;

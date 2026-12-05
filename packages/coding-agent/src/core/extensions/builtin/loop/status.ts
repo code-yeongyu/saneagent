@@ -1,7 +1,7 @@
 import type { CronEntry, LoopState } from "./types.ts";
 
 export const LOOP_STATUS_KEY = "loop";
-export const LOOP_STATUS_TICK_INTERVAL_MS = 1000;
+const LOOP_STATUS_TICK_INTERVAL_MS = 1000;
 
 export type LoopStatusRender = (key: string, text: string | undefined) => void;
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { clampThinkingLevel, getModel, getSupportedThinkingLevels, supportsMax, supportsXhigh } from "../src/compat.ts";
 import type { Model } from "../src/model.ts";
 import { opencodeGoProvider } from "../src/providers/opencode-go.ts";
-import type { Api } from "../src/types.ts";
+import type { Api, ModelThinkingLevel } from "../src/types.ts";
 import {
 	FIXTURE_MAX_MODEL_ID,
 	FIXTURE_NO_MAX_MODEL_ID,
@@ -29,25 +29,74 @@ function maplessModel<TApi extends Api>(api: TApi, id: string, overrides: Partia
 }
 
 describe("getSupportedThinkingLevels", () => {
-	it("includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-opus-4-6");
+	it.each<[title: string, model: Model<Api>, includes: ModelThinkingLevel[], excludes: ModelThinkingLevel[]]>([
+		[
+			"includes max but not xhigh for Anthropic Opus 4.6 on anthropic-messages API",
+			getModel("anthropic", "claude-opus-4-6"),
+			["max"],
+			["xhigh"],
+		],
+		[
+			"includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API",
+			getModel("anthropic", "claude-opus-4-8"),
+			["xhigh", "max"],
+			[],
+		],
+		[
+			"includes xhigh and max for Anthropic Opus 5 on anthropic-messages API",
+			getModel("anthropic", "claude-opus-5"),
+			["xhigh", "max"],
+			[],
+		],
+		[
+			"includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API",
+			getModel("anthropic", "claude-sonnet-4-6"),
+			["max"],
+			["xhigh"],
+		],
+		[
+			"includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API",
+			getModel("anthropic", "claude-sonnet-5"),
+			["xhigh", "max"],
+			[],
+		],
+		// Fable 5 rejects `thinking.type: "disabled"`, but "off" is still a real user choice:
+		// the Messages provider pins the cheapest effort instead of sending a thinking block.
+		[
+			"includes off, xhigh and max for Anthropic Claude Fable 5 on anthropic-messages API",
+			getModel("anthropic", "claude-fable-5"),
+			["xhigh", "max", "off"],
+			[],
+		],
+		[
+			"does not include xhigh or max for Claude Sonnet 4.5",
+			getModel("anthropic", "claude-sonnet-4-5"),
+			[],
+			["xhigh", "max"],
+		],
+		[
+			"includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)",
+			getModel("openrouter", "anthropic/claude-opus-4.6"),
+			["max"],
+			["xhigh"],
+		],
+		[
+			"includes xhigh and max for Bedrock Claude Opus 5",
+			getModel("amazon-bedrock", "global.anthropic.claude-opus-5"),
+			["xhigh", "max"],
+			[],
+		],
+		[
+			"includes xhigh and max but not off for Bedrock Claude Fable 5",
+			getModel("amazon-bedrock", "global.anthropic.claude-fable-5"),
+			["xhigh", "max"],
+			["off"],
+		],
+	])("%s", (_title, model, includes, excludes) => {
 		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("xhigh");
-	});
-
-	it("includes xhigh and max for Anthropic Opus 4.8 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-opus-4-8");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-	});
-
-	it("includes xhigh and max for Anthropic Opus 5 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-opus-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
+		const levels = getSupportedThinkingLevels(model);
+		for (const level of includes) expect(levels).toContain(level);
+		for (const level of excludes) expect(levels).not.toContain(level);
 	});
 
 	it("includes Claude Opus 5.5 with its always-on effort levels and official pricing", () => {
@@ -81,37 +130,6 @@ describe("getSupportedThinkingLevels", () => {
 			},
 		});
 		expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
-	});
-
-	it("includes max but not xhigh for Anthropic Sonnet 4.6 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-6");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("xhigh");
-	});
-
-	it("includes xhigh and max for Anthropic Sonnet 5 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-sonnet-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-	});
-
-	it("includes off, xhigh and max for Anthropic Claude Fable 5 on anthropic-messages API", () => {
-		const model = getModel("anthropic", "claude-fable-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-		// Fable 5 rejects `thinking.type: "disabled"`, but "off" is still a real user choice:
-		// the Messages provider pins the cheapest effort instead of sending a thinking block.
-		expect(getSupportedThinkingLevels(model!)).toContain("off");
-	});
-
-	it("does not include xhigh or max for Claude Sonnet 4.5", () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).not.toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("max");
 	});
 
 	it.each([
@@ -205,22 +223,47 @@ describe("getSupportedThinkingLevels", () => {
 		}
 	});
 
-	it("includes only medium/high/xhigh for OpenAI GPT-5.5 Pro", () => {
-		const model = getModel("openai", "gpt-5.5-pro");
+	it.each<[title: string, model: Model<Api>, levels: ModelThinkingLevel[]]>([
+		[
+			"includes only medium/high/xhigh for OpenAI GPT-5.5 Pro",
+			getModel("openai", "gpt-5.5-pro"),
+			["medium", "high", "xhigh"],
+		],
+		[
+			"includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro",
+			getModel("openrouter", "openai/gpt-5.5-pro"),
+			["medium", "high", "xhigh"],
+		],
+		[
+			"includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider",
+			getModel("deepseek", "deepseek-flash"),
+			["off", "low", "high", "max"],
+		],
+		[
+			"preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter",
+			getModel("openrouter", "deepseek/deepseek-v4.1-flash"),
+			["off", "low", "high", "max"],
+		],
+		[
+			"preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go",
+			getModel("opencode-go", "deepseek-v4.1-flash"),
+			["low", "high", "max"],
+		],
+		["includes only low, high, max for Kimi Coding K3", getModel("kimi-coding", "k3"), ["low", "high", "max"]],
+		["includes only high for OpenCode Grok Build", getModel("opencode", "grok-build-0.1"), ["high"]],
+		[
+			"includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter",
+			getModel("openrouter", "deepseek/deepseek-v4-flash"),
+			["off", "high", "xhigh"],
+		],
+		[
+			"includes xhigh but not off or max for xAI Grok 4.6",
+			getModel("xai", "grok-4.6"),
+			["low", "medium", "high", "xhigh"],
+		],
+	])("%s", (_title, model, levels) => {
 		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["medium", "high", "xhigh"]);
-	});
-
-	it("includes only medium/high/xhigh for OpenRouter GPT-5.5 Pro", () => {
-		const model = getModel("openrouter", "openai/gpt-5.5-pro");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["medium", "high", "xhigh"]);
-	});
-
-	it("includes low/high/max plus off for DeepSeek V4.1 Flash on the DeepSeek provider", () => {
-		const model = getModel("deepseek", "deepseek-flash");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["off", "low", "high", "max"]);
+		expect(getSupportedThinkingLevels(model)).toEqual(levels);
 	});
 
 	it("maps an opencode-go model served over Google Generative AI to its low/medium/high thinking levels", () => {
@@ -229,18 +272,6 @@ describe("getSupportedThinkingLevels", () => {
 			.find((candidate) => candidate.api === "google-generative-ai");
 		expect(model).toBeDefined();
 		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "medium", "high"]);
-	});
-
-	it("preserves low/high/max metadata for DeepSeek V4.1 Flash on OpenRouter", () => {
-		const model = getModel("openrouter", "deepseek/deepseek-v4.1-flash");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["off", "low", "high", "max"]);
-	});
-
-	it("preserves low/high/max metadata for DeepSeek V4.1 Flash on opencode-go", () => {
-		const model = getModel("opencode-go", "deepseek-v4.1-flash");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "high", "max"]);
 	});
 
 	it("excludes thinking off for Moonshot Kimi K2.7 Code models", () => {
@@ -256,52 +287,6 @@ describe("getSupportedThinkingLevels", () => {
 		const model = getModel(provider, "kimi-k3");
 		expect(model).toBeDefined();
 		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "high", "max"]);
-	});
-
-	it("includes only low, high, max for Kimi Coding K3", () => {
-		const model = getModel("kimi-coding", "k3");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "high", "max"]);
-	});
-
-	it("includes only high for OpenCode Grok Build", () => {
-		const model = getModel("opencode", "grok-build-0.1");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["high"]);
-	});
-
-	it("includes only high/xhigh plus off for DeepSeek V4 Flash on OpenRouter", () => {
-		const model = getModel("openrouter", "deepseek/deepseek-v4-flash");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["off", "high", "xhigh"]);
-	});
-
-	it("includes max but not xhigh for OpenRouter Opus 4.6 (openai-completions API)", () => {
-		const model = getModel("openrouter", "anthropic/claude-opus-4.6");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("xhigh");
-	});
-
-	it("includes xhigh and max for Bedrock Claude Opus 5", () => {
-		const model = getModel("amazon-bedrock", "global.anthropic.claude-opus-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-	});
-
-	it("includes xhigh but not off or max for xAI Grok 4.6", () => {
-		const model = getModel("xai", "grok-4.6");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toEqual(["low", "medium", "high", "xhigh"]);
-	});
-
-	it("includes xhigh and max but not off for Bedrock Claude Fable 5", () => {
-		const model = getModel("amazon-bedrock", "global.anthropic.claude-fable-5");
-		expect(model).toBeDefined();
-		expect(getSupportedThinkingLevels(model!)).toContain("xhigh");
-		expect(getSupportedThinkingLevels(model!)).toContain("max");
-		expect(getSupportedThinkingLevels(model!)).not.toContain("off");
 	});
 });
 

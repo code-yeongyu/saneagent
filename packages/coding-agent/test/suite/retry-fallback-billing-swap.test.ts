@@ -35,7 +35,13 @@ async function createChainHarness(now: () => number, maxRetries = 0): Promise<Ha
 		models: [{ id: "faux-1" }, { id: "faux-2" }],
 		fallbackNow: now,
 		settings: {
-			retry: { enabled: true, maxRetries, baseDelayMs: 1, fallbackChains: { [primary]: [fallback] } },
+			retry: {
+				enabled: true,
+				maxRetries,
+				baseDelayMs: 1,
+				fallbackRevertPolicy: "cooldown-expiry",
+				fallbackChains: { [primary]: [fallback] },
+			},
 		},
 	});
 	registerFallbackModels(harness, "other-faux", ["faux-2"]);
