@@ -243,7 +243,16 @@ export class CellResultBuilder implements CellToolUpdateSink {
 			...(statusEvents === undefined ? {} : { statusEvents }),
 			...(output === undefined || output.jsonOutputs.length === 0 ? {} : { jsonOutputs: output.jsonOutputs }),
 			...(output?.notice === undefined ? {} : { notice: output.notice }),
-			...(output?.meta === undefined ? {} : { meta: output.meta }),
+			...(output?.meta === undefined
+				? {}
+				: {
+						meta: output.meta,
+						truncation: {
+							keptBytes: output.meta.outputBytes,
+							totalBytes: output.meta.totalBytes,
+							...(output.meta.artifactId === undefined ? {} : { artifactPath: output.meta.artifactId }),
+						},
+					}),
 			...(output === undefined || this.#memory === undefined ? {} : { memory: memoryDetails(this.#memory) }),
 			...(this.#kernelState === undefined ? {} : { kernelState: this.#kernelState }),
 		};
