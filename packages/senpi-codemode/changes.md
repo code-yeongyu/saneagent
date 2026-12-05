@@ -1,3 +1,5 @@
+# senpi-codemode fork changes
+
 ## 2026-12-01 - A stopped cell closes its WebViews and ends their Chrome; detached cells are turn jobs (senpi#7984)
 
 ### What changed
@@ -805,9 +807,6 @@ When a nested tool that streamed lines settled, the cell emitted one live update
 ### Expected merge conflict zones
 
 - The listed copy strings and adjacent lint comments only.
-
-
-# senpi-codemode fork changes
 
 ## 2026-10-20 - Remove the built-in llama.cpp image exception (senpi#3202)
 
