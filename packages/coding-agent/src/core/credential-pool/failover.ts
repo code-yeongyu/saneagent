@@ -72,6 +72,8 @@ export type RunCredentialFailoverOptions<TEvent, TSlot extends RunSlot> = {
 	 * nor a persisted block (an abort, a request-scoped failure, exhausted same-slot retries, or the
 	 * caller stopping the stream). A lane hands back what it reserved for the attempt, such as a
 	 * half-open probe lease, so the slot is not stranded until that reservation expires (senpi#4094).
+	 * Also called for every slot a listing returned that the request did not select: the listing may
+	 * have reserved it, and a slot this request never tries must not stay reserved (senpi#5894).
 	 */
 	releaseSlot?: (slot: TSlot) => void | Promise<void>;
 	now?: () => number;
@@ -298,6 +300,7 @@ export async function* runCredentialFailover<TEvent, TSlot extends RunSlot>(
 					: attachProviderDiagnostic(refusal, credentialPoolBlockedDiagnostic(limitedRetryAt));
 			}
 			const slot = options.select(candidates);
+			for (const listed of slots) if (listed !== slot) await options.releaseSlot?.(listed);
 			unsettled = slot;
 			let committedOutput = false;
 			let terminalEvent: TEvent | undefined;
