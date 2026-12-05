@@ -118,8 +118,8 @@ describe("kernel loss notices remember recent succeeded %load paths (K3, #8072)"
 		const tool1 = createEvalTool({
 			kernelManager: manager1,
 			enabledLanguages: jsOnlyEnabled,
+			cellTimeoutSeconds: 30,
 			settings: defaultCodemodeSettings,
-			availability: jsAvailability,
 			artifactsDir: dir,
 			executeTool: async () => ({ content: [{ type: "text", text: "" }], details: {} }),
 		});
@@ -163,8 +163,8 @@ describe("kernel loss notices remember recent succeeded %load paths (K3, #8072)"
 		const tool2 = createEvalTool({
 			kernelManager: manager2,
 			enabledLanguages: jsOnlyEnabled,
+			cellTimeoutSeconds: 30,
 			settings: defaultCodemodeSettings,
-			availability: jsAvailability,
 			artifactsDir: dir,
 			executeTool: async () => ({ content: [{ type: "text", text: "" }], details: {} }),
 		});
