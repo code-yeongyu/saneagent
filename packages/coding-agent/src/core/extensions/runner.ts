@@ -49,7 +49,7 @@ import { goalStoreRef } from "./builtin/goal/store-ref.ts";
 import { disableServerSearch } from "./builtin/server-search-fallback.ts";
 import { dispatchContextMessages } from "./context-dispatch.ts";
 import { EXTENSION_EVENT_PLACEMENT } from "./event-placement.ts";
-import { reclaimRunnerHandles, registerRunnerExtensions } from "./extension-handle-ledger.ts";
+import { reclaimRunnerHandles, registerRunnerExtensions, reopenRunnerHandles } from "./extension-handle-ledger.ts";
 import {
 	type BudgetedSequence,
 	type ExtensionHandlerBudget,
@@ -2526,6 +2526,10 @@ export class ExtensionRunner {
 		// The shutdown budget is resolved lazily so runners with no shutdown handler read no settings.
 		const isSessionShutdown = event.type === "session_shutdown";
 		if (isSessionShutdown) this.shutdownStarted = true;
+		else if (event.type === "session_start" && !this.staleMessage) {
+			this.shutdownStarted = false;
+			reopenRunnerHandles(this);
+		}
 		let shutdownBudget: SessionShutdownBudget | undefined;
 		let quitDeadline: QuitDeadline | undefined;
 		const timer = event.type === "session_start" && openTimingEnabled() ? startOpenTimer("session_start") : undefined;

@@ -8209,6 +8209,18 @@
 			],
 			"reason": "senpi#7543 (part of #7535 / #5564, refs #8072 K8): adds src/tool/queued-wait.ts and src/tool/held-cell-waits.ts (no external imports; registered per-copy-safe in realm-census.json) so cells detached during the pre-run workspace scan name the workspace scan rather than kernel readiness, plus 9 unit/render contract tests. No prompt cell or schema changes.",
 			"changes": []
+		},
+		"senpi#8095": {
+			"additions": [
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) rebuilds runtime on first eval and reset:true after session_shutdown(reload) without session_start",
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=quit)",
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=new)",
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=resume)",
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=fork)",
+				"legacyContracts/test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=undefined)"
+			],
+			"reason": "senpi#8095 (fixes #7546; #8072 K6): arm StartRecovery on reload session_shutdown so an incomplete reload never strands a live session with CodemodeSessionDisposedError while terminal shutdowns stay disposed. Adds 6 regression contracts in test/extension-reload-recovery.test.ts. No imports, prompts, or schemas move.",
+			"changes": []
 		}
 	}
 }

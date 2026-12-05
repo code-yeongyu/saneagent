@@ -8067,7 +8067,13 @@
       "test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) rejects a PNG decompression bomb cleanly via bounded inflateSync without OOM": "passed",
       "test/eval-image-payload-guard.test.ts/eval image payload and broken display guards (C7, omo#12185, omo#14884) does not falsely redact BM-prefixed text buffers or non-image dataBase64 payloads": "passed",
       "test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) preserves UTF-8 boundaries and tail when multibyte chunks cross the artifact head limit (C8)": "passed",
-      "test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) keeps the head intact and stays within cap when outputSink.tailBytes is 0 (C6)": "passed"
+      "test/output/artifact-cap-and-inline-cap.test.ts/artifact cap 16 MiB (C8) and inline cell cap 36,864 B (C6) keeps the head intact and stays within cap when outputSink.tailBytes is 0 (C6)": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) rebuilds runtime on first eval and reset:true after session_shutdown(reload) without session_start": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=quit)": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=new)": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=resume)": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=fork)": "passed",
+      "test/extension-reload-recovery.test.ts/codemode reload shutdown recovery (K6, #7546) keeps runtime disposed on terminal session_shutdown (reason=undefined)": "passed"
     }
   },
   "unmeasured": []
