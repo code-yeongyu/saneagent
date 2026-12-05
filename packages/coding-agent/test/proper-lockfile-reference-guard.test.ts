@@ -28,7 +28,6 @@ const LOCK_SYNC_ONLY = new Set(
 		"core/settings-manager.ts",
 		"core/trust-manager.ts",
 		"core/extensions/builtin/hooks/trust-storage.ts",
-		"package-manager-cli.ts",
 	].map((path) => `${SRC}/${path}`),
 );
 
@@ -91,9 +90,14 @@ const LOCK_SITES: Record<string, LockSite> = {
 			{ file: at("experimental/server.ts"), fn: "startForegroundServer", op: "return server;" },
 		],
 	},
+	[`${at("package-manager-cli.ts")}#cleanupManagedInstall`]: {
+		reason: "the cleanup stops before each staging delete once the update lock is lost",
+		writes: [{ file: at("package-manager-cli.ts"), fn: "cleanupManagedStaging", op: "await rm(" }],
+	},
 	[`${at("package-manager-cli.ts")}#runManagedSelfUpdate`]: {
-		reason: "the update aborts before its release rename and before each activation",
+		reason: "the update aborts before each staging delete, its release rename and each activation",
 		writes: [
+			{ file: at("package-manager-cli.ts"), fn: "cleanupManagedStaging", op: "await rm(" },
 			{ file: at("package-manager-cli.ts"), fn: "runManagedSelfUpdate", op: "renameSync(stageDir" },
 			{ file: at("package-manager-cli.ts"), fn: "runManagedSelfUpdate", op: "activateManagedRelease(" },
 		],

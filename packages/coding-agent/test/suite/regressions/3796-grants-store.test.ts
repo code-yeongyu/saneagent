@@ -229,6 +229,24 @@ it("watches creation and atomic replacements from before the store exists", asyn
 	expect((await latest).snapshot.grants[identity]).toBeUndefined();
 });
 
+// senpi#6431: the lock library removes a lock by path on release. A writer that stalled past the stale bound and was
+// taken over must leave the next writer's lock in place, or a third writer could take it mid-write (the #6428 race).
+it("leaves the next writer's lock in place when it was taken over before its release", async () => {
+	const path = resolveGrantsStorePath(root);
+	const lockDir = `${path}.lock`;
+	// The commit rename stands in for the stall: by the time it runs, the next writer has taken the stale lock over.
+	mocks.rename.mockImplementationOnce(async (from: string, to: string) => {
+		fs.rmSync(`${lockDir}.owner`, { force: true });
+		fs.rmdirSync(lockDir);
+		fs.mkdirSync(lockDir);
+		fs.writeFileSync(`${lockDir}.owner`, "next-writer");
+		return mocks.realRename(from, to);
+	});
+	await addGrant(path, identity, label, ["ODD_DSN"]);
+	expect(fs.statSync(lockDir).isDirectory()).toBe(true);
+	expect(fs.readFileSync(`${lockDir}.owner`, "utf8")).toBe("next-writer");
+});
+
 it("polls latest state and conservatively invalidates skipped revoke/regrant and recreation", async () => {
 	// Real watcher, deliberately no change listener: model a filesystem that
 	// loses watch notifications. The production five-second fallback must work.

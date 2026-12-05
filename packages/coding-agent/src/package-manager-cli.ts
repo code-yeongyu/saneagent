@@ -1,17 +1,8 @@
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import chalk from "chalk";
-import lockfile from "proper-lockfile";
 // BETA(omo-local-update): removable beta import - delete with src/beta/omo-local-update.ts
 import { runOmoLocalUpdateBeta } from "./beta/omo-local-update.ts";
 import { CONFIG_IMPORT_PI_ARGV, runConfigImportPi } from "./cli/config-import-pi.ts";
@@ -36,7 +27,7 @@ import {
 } from "./config.ts";
 import { brandProfile } from "./core/brand.ts";
 import type { InlineExtension } from "./core/extensions/types.ts";
-import { type HeldFileLock, lockWithLossHandling } from "./core/file-lock.ts";
+import { FileLockLostError, type HeldFileLock, lockWithLossHandling } from "./core/file-lock.ts";
 import { type ConfiguredPackage, type ProgressEvent } from "./core/package-manager.ts";
 import type { EngineCommandScope } from "./engine/command-settings.ts";
 import { openResourceConfig } from "./engine/config.ts";
@@ -152,20 +143,24 @@ function activateManagedRelease(managedRoot: string, version: string): void {
 	}
 }
 
-function cleanupManagedStaging(managedRoot: string): void {
+// Async deletes (senpi#6431): a recursive delete of a staging tree can outlast the update lock's stale bound, and a
+// synchronous one blocks the lock's refresh timer the whole time, so another updater could take the lock over.
+async function cleanupManagedStaging(managedRoot: string, lock: HeldFileLock): Promise<void> {
 	const stagingRoot = join(managedRoot, "staging");
 	try {
-		for (const entry of readdirSync(stagingRoot)) {
+		for (const entry of await readdir(stagingRoot)) {
 			if (entry.startsWith("update-")) {
-				rmSync(join(stagingRoot, entry), { force: true, recursive: true });
+				lock.assertHeld();
+				await rm(join(stagingRoot, entry), { force: true, recursive: true });
 			}
 		}
-	} catch {
+	} catch (error) {
+		if (error instanceof FileLockLostError) throw error;
 		// The staging directory does not exist yet or is not writable.
 	}
 }
 
-export function cleanupManagedInstall(): void {
+export async function cleanupManagedInstall(): Promise<void> {
 	let managedRoot: string | undefined;
 	try {
 		managedRoot = getActiveManagedInstallRoot();
@@ -175,11 +170,11 @@ export function cleanupManagedInstall(): void {
 	if (!managedRoot) return;
 
 	try {
-		const releaseLock = lockfile.lockSync(join(managedRoot, "update"), { realpath: false });
+		const lock = await lockWithLossHandling(join(managedRoot, "update"), { realpath: false });
 		try {
-			cleanupManagedStaging(managedRoot);
+			await cleanupManagedStaging(managedRoot, lock);
 		} finally {
-			releaseLock();
+			await lock.release();
 		}
 	} catch {
 		// A live update owns the staging directory, or cleanup is unavailable.
@@ -203,7 +198,7 @@ async function runManagedSelfUpdate(managedRoot: string, version: string): Promi
 
 	let stageDir: string | undefined;
 	try {
-		cleanupManagedStaging(managedRoot);
+		await cleanupManagedStaging(managedRoot, updateLock);
 		const installerApiBase = (process.env.PI_INSTALLER_API_BASE?.trim() || DEFAULT_INSTALLER_API_BASE).replace(
 			/\/+$/,
 			"",
