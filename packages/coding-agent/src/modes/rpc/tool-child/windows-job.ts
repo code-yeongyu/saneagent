@@ -8,10 +8,10 @@
  * through `bun:ffi`, the same boundary `core/process-footprint.ts` uses; a host without it refuses `child` at startup.
  */
 
-export const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0000_0800;
-export const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000;
+const JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0000_0800;
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x0000_2000;
 export const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9;
-export const JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS = 3;
+const JOB_OBJECT_BASIC_PROCESS_ID_LIST_CLASS = 3;
 /** `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` on a 64-bit Windows: 64-byte basic limits, 48-byte IO counters, 4 sizes. */
 export const EXTENDED_LIMIT_INFORMATION_BYTES = 144;
 /** `BasicLimitInformation.LimitFlags`: after two LARGE_INTEGER time limits. */
@@ -45,7 +45,7 @@ export class WindowsJobError extends Error {
 	}
 }
 
-export function extendedLimitInformation(): Uint8Array {
+function extendedLimitInformation(): Uint8Array {
 	const info = new Uint8Array(EXTENDED_LIMIT_INFORMATION_BYTES);
 	new DataView(info.buffer).setUint32(
 		LIMIT_FLAGS_OFFSET,

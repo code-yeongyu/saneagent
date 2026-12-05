@@ -59,7 +59,7 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 			content: [{ type: "text", text: "KEEP_AFTER_COMPACTION" }],
 			timestamp: 3,
 		});
-		harness.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		// #1873: the downswitch is held rather than refused, on the same projection the
 		// refusal used to carry. Explicit compaction is still the recovery this covers,
 		// and the session must not move onto the target until it can serve.
@@ -69,7 +69,7 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 			contextWindow: 272_000,
 		});
 		expect(harness.session.model?.id).toBe("million");
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([]);
 		const summary = "MANUAL_COMPACTION_RECOVERY_SUMMARY";
 		harness.setResponses([fauxAssistantMessage(summary, { timestamp: 4 })]);
 
@@ -90,10 +90,10 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 		const sessionFile = harness.sessionManager.getSessionFile();
 		if (!sessionFile) throw new Error("missing persisted session fixture");
 		const reopened = SessionManager.open(sessionFile);
-		expect(reopened.getEntries().filter((entry) => entry.type === "compaction")).toEqual([
+		expect((await reopened.getEntries()).filter((entry) => entry.type === "compaction")).toEqual([
 			expect.objectContaining({ summary, firstKeptEntryId: keptEntryId }),
 		]);
-		expect(reopened.buildSessionContext().messages).toEqual(harness.session.messages);
+		expect((await reopened.buildSessionContext()).messages).toEqual(harness.session.messages);
 		expect(harness.session.messages).toEqual([
 			expect.objectContaining({ role: "compactionSummary", summary }),
 			expect.objectContaining({ role: "user", content: [{ type: "text", text: "KEEP_AFTER_COMPACTION" }] }),
@@ -102,7 +102,7 @@ describe("explicit compaction recovers a rejected model downswitch", () => {
 		expect(harness.session.model?.id).toBe("target");
 		// The switch that landed supersedes the hold, so nothing is left to re-apply.
 		expect(harness.session.pendingModelSwitch).toBeUndefined();
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "model_change")).toEqual([
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "model_change")).toEqual([
 			expect.objectContaining({ provider, modelId: "target" }),
 		]);
 	});

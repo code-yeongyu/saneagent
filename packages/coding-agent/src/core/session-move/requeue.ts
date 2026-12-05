@@ -1,4 +1,4 @@
-import { SessionPendingInputs } from "../pending-input-session.ts";
+import { holdsPendingInputTransition, SessionPendingInputs } from "../pending-input-session.ts";
 import { SessionManager } from "../session-manager.ts";
 import type { MoveId } from "./ownership.ts";
 
@@ -10,6 +10,7 @@ import type { MoveId } from "./ownership.ts";
 export async function requeueInput(sessionFile: string, moveId: MoveId, texts: readonly string[]): Promise<void> {
 	if (texts.length === 0) return;
 	const sessionManager = await SessionManager.openAsync(sessionFile);
+	await sessionManager.reduceHistory(holdsPendingInputTransition);
 	let next = 0;
 	const inputs = new SessionPendingInputs({ sessionManager, nextQueuedId: () => `move-${moveId}-${next++}` });
 	for (const [index, text] of texts.entries()) {

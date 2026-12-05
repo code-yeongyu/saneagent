@@ -9,6 +9,13 @@ export interface ProviderRetrySettings {
 	maxRetryDelayMs?: number;
 }
 
+/**
+ * When a fallback ends. `turn` (default): with its turn; the next turn starts on the chosen model (senpi#7989).
+ * `cooldown-expiry` and `never` opt into staying: until the primary's cooldown expires (billing pins hold), or until
+ * the user changes models.
+ */
+export type FallbackRevertPolicy = "turn" | "cooldown-expiry" | "never";
+
 export interface RetrySettings {
 	enabled?: boolean;
 	maxRetries?: number;
@@ -19,7 +26,7 @@ export interface RetrySettings {
 	providers?: Record<string, import("./profile-override.ts").RetryPolicyOverride>;
 	modelFallback?: boolean;
 	fallbackChains?: Record<string, string[]>;
-	fallbackRevertPolicy?: "cooldown-expiry" | "never";
+	fallbackRevertPolicy?: FallbackRevertPolicy;
 	abortServerSideFallback?: boolean;
 	hintedWaitCapMs?: number;
 	probeBackMaxMs?: number;
@@ -28,7 +35,7 @@ export interface RetrySettings {
 export interface ResolvedRetryFallbackSettings {
 	modelFallback: boolean;
 	chains: FallbackChains;
-	revertPolicy: "cooldown-expiry" | "never";
+	revertPolicy: FallbackRevertPolicy;
 }
 
 /**
@@ -112,7 +119,10 @@ export function resolveRetryFallbackSettings(
 	return {
 		modelFallback: typeof settings?.modelFallback === "boolean" ? settings.modelFallback : true,
 		chains: resolveFallbackChains(settings?.fallbackChains, options.sessionPolicy === true),
-		revertPolicy: settings?.fallbackRevertPolicy === "never" ? "never" : "cooldown-expiry",
+		revertPolicy:
+			settings?.fallbackRevertPolicy === "never" || settings?.fallbackRevertPolicy === "cooldown-expiry"
+				? settings.fallbackRevertPolicy
+				: "turn",
 	};
 }
 
