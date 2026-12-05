@@ -54,7 +54,7 @@ async function heldScan(repaint: boolean) {
 	const started = kernel.deferNextRun();
 	const execution = tool.execute(
 		"scanning",
-		{ language: "js", code: "await forever", summary: "held by the scan", on_timeout: "detach" },
+		{ language: "js", code: "await work()", summary: "held by the scan", on_timeout: "detach" },
 		undefined,
 		(update: AgentToolResult<EvalToolDetails>) => {
 			updates.push(JSON.stringify(update));

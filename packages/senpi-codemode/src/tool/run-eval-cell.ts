@@ -307,7 +307,7 @@ async function executeCell(
 			const envRoot = environments === undefined ? undefined : () => environments.activeRoot ?? "";
 			const jsEnvironments = invocation.input.language === "js" ? options.jsEnvironments : undefined;
 			const packageRoot = jsEnvironments === undefined ? undefined : () => jsEnvironments.packageRoot;
-			if (written !== undefined) {
+			if (written !== undefined && mayWrite) {
 				state.waitingFor = "workspace";
 				cell.waitingFor = "workspace";
 				holdCellWait(invocation.cellId, "workspace");
