@@ -23,6 +23,7 @@ import type {
 	TextContent,
 	Usage,
 } from "@earendil-works/pi-ai";
+import type { ExtensionToolHookLifecycleEvent } from "./extensions/runner.ts";
 import { combineUsage } from "./usage-totals.ts";
 
 /**
@@ -53,7 +54,7 @@ export interface NestedCallSummary {
  */
 export class NestedCallRecorder {
 	private readonly calls: NestedToolCallRecord[] = [];
-	private readonly startedAt = new Map<NestedToolCallRecord, number>();
+	private readonly active = new Map<NestedToolCallRecord, { start: number; execute?: number; after?: number }>();
 	private complete = true;
 	private argumentBytes = 0;
 	/** Summed usage of every nested result, including calls dropped from the record. */
@@ -65,7 +66,12 @@ export class NestedCallRecorder {
 			this.complete = false;
 			return undefined;
 		}
-		const record: NestedToolCallRecord = { id: toolCall.id, name: toolCall.name, status: "unfinished" };
+		const record: NestedToolCallRecord = {
+			id: toolCall.id,
+			name: toolCall.name,
+			status: "unfinished",
+			slowestHandlers: [],
+		};
 		const json = JSON.stringify(toolCall.arguments ?? {});
 		const bytes = encoder.encode(json).length;
 		if (
@@ -79,15 +85,29 @@ export class NestedCallRecorder {
 			this.argumentBytes += bytes;
 		}
 		this.calls.push(record);
-		this.startedAt.set(record, performance.now());
+		this.active.set(record, { start: performance.now() });
 		return record;
+	}
+
+	enter(record: NestedToolCallRecord, stage: "execute" | "after"): void {
+		const timing = this.active.get(record);
+		if (timing) timing[stage] = performance.now();
+	}
+
+	private durations(record: NestedToolCallRecord, now: number) {
+		const timing = this.active.get(record);
+		if (!timing) return;
+		const durationMs = Math.round(now - timing.start);
+		const preflightMs = Math.round((timing.execute ?? now) - timing.start);
+		const beforeAfter = Math.round((timing.after ?? now) - timing.start);
+		return { durationMs, preflightMs, executeMs: beforeAfter - preflightMs, afterMs: durationMs - beforeAfter };
 	}
 
 	finish(record: NestedToolCallRecord | undefined, isError: boolean, errorText: string): void {
 		if (!record) return;
 		record.status = isError ? "error" : "ok";
-		record.durationMs = Math.round(performance.now() - (this.startedAt.get(record) ?? performance.now()));
-		this.startedAt.delete(record);
+		Object.assign(record, this.durations(record, performance.now()));
+		this.active.delete(record);
 		if (isError && errorText) record.error = errorText.slice(0, NESTED_CALL_LIMITS.maxErrorChars);
 	}
 
@@ -102,7 +122,11 @@ export class NestedCallRecorder {
 	/** Copy of the record so far, or undefined when no nested call was made. */
 	snapshot(): NestedToolCalls | undefined {
 		if (this.calls.length === 0 && this.complete) return undefined;
-		const calls = this.calls.map((call) => ({ ...call }));
+		const calls = this.calls.map((call) =>
+			call.status === "unfinished"
+				? { ...call, ...this.durations(call, performance.now()), slowestHandlers: call.slowestHandlers?.slice() }
+				: { ...call },
+		);
 		return { calls, complete: this.complete && calls.every((call) => call.status !== "unfinished") };
 	}
 }
@@ -151,6 +175,7 @@ export interface NestedToolCallHost {
 		signal: AbortSignal | undefined,
 		onUpdate: (partialResult: AgentToolResult<unknown>) => Promise<void>,
 		issuedBy: AssistantMessage | undefined,
+		onStage?: (stage: "execute" | "after") => void,
 	): Promise<AgentToolCallOutcome>;
 	emit(event: NestedToolExecutionEvent): Promise<void>;
 }
@@ -158,6 +183,7 @@ export interface NestedToolCallHost {
 /** Calls below one model-issued call share its recorder. */
 interface CallScope {
 	recorder: NestedCallRecorder;
+	record?: NestedToolCallRecord;
 	nextId: number;
 	/** Set inside a call that holds the exclusive queue, so its own nested calls do not wait on it. */
 	holdsQueue: boolean;
@@ -231,6 +257,7 @@ export class NestedToolCallRunner {
 		}
 		this.scopes.set(toolCall.id, {
 			recorder: scope.recorder,
+			record,
 			nextId: 1,
 			holdsQueue: scope.holdsQueue || exclusive,
 		});
@@ -252,6 +279,7 @@ export class NestedToolCallRunner {
 					});
 				},
 				this.host.issuerOf?.(rootToolCallId(callerId)),
+				record ? (stage) => scope.recorder.enter(record, stage) : undefined,
 			);
 		} finally {
 			this.scopes.delete(toolCall.id);
@@ -270,6 +298,16 @@ export class NestedToolCallRunner {
 			parentToolCallId: callerId,
 		});
 		return outcome;
+	}
+
+	recordHook(event: Extract<ExtensionToolHookLifecycleEvent, { phase: "end" }>): void {
+		const top = this.scopes.get(event.toolCallId)?.record?.slowestHandlers;
+		if (!top) return;
+		const durationMs = Math.max(0, event.completedAt - event.startedAt);
+		if (top.length === 5 && durationMs <= top[4].durationMs) return;
+		top.push({ hookName: event.hookName, extensionPath: event.extensionPath, durationMs });
+		top.sort((a, b) => b.durationMs - a.durationMs);
+		if (top.length > 5) top.pop();
 	}
 
 	/** Remove and return the record of the nested calls a model-issued call made. */

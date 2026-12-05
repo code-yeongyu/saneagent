@@ -3762,6 +3762,10 @@
           "id": "<id:10>",
           "name": "read",
           "status": "ok",
+          "slowestHandlers": 5,
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
           }
@@ -3792,6 +3796,10 @@
           "id": "<id:10>",
           "name": "read",
           "status": "ok",
+          "slowestHandlers": 5,
+          "preflightMs": "<measured>",
+          "executeMs": "<measured>",
+          "afterMs": "<measured>",
           "arguments": {
            "path": "n.txt"
           }
@@ -3827,6 +3835,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -3900,6 +3912,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -4307,6 +4323,10 @@
            "id": "<id:10>",
            "name": "read",
            "status": "ok",
+           "slowestHandlers": 5,
+           "preflightMs": "<measured>",
+           "executeMs": "<measured>",
+           "afterMs": "<measured>",
            "arguments": {
             "path": "n.txt"
            }
@@ -4692,6 +4712,10 @@
          "id": "<id:12>",
          "name": "read",
          "status": "ok",
+         "slowestHandlers": 5,
+         "preflightMs": "<measured>",
+         "executeMs": "<measured>",
+         "afterMs": "<measured>",
          "arguments": {
           "path": "n.txt"
          }
