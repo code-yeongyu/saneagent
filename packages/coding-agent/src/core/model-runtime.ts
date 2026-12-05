@@ -1537,7 +1537,7 @@ export class ModelRuntime implements Models {
 			// Refused before the Claude CLI sign-out runs: that would act on the owner's own login.
 			if (await isLinkedSignInStore(storage?.getStoragePath()))
 				throw new ModelsError("linked_signin", `Cannot sign out of ${providerId}: this sign-in is shared from another account`);
-			// The stored credential, not a runtime --api-key override that would hide its pooled slots.
+			// The stored credential, not a runtime API-key override that would hide its pooled slots.
 			const before = await store.read(providerId, { signal });
 			// A stale `expectedLoginId` refuses before the Claude CLI sign-out; the store compares again when it removes (senpi#7406).
 			if (options.expectedLoginId !== undefined) assertExpectedLogin(providerId, before, options.expectedLoginId);

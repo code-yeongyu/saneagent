@@ -313,6 +313,76 @@ describe("every provider-id spelling is signed out and removed together (senpi#6
 		expect(stored[LEGACY_PROVIDER]).toMatchObject({ signedOut: true });
 	});
 
+	it("a full sign-out clears the duplicate like the stored credential, idTokens included", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		const withIdTokens = (access: string) => {
+			const pooled = pooledChatGptCredential([{ name: "work", access, refresh: `${access}-refresh` }]);
+			return {
+				...pooled,
+				idToken: `${access}-id`,
+				accounts: pooled.accounts.map((account) => ({ ...account, idToken: `${access}-id` })),
+			};
+		};
+		writeBehindLoad(agentDir, { [PROVIDER]: withIdTokens("canonical"), [LEGACY_PROVIDER]: withIdTokens("legacy") });
+
+		await storage.modify(PROVIDER, async () => ({
+			...pooledChatGptCredential([{ name: "work", access: "", refresh: "" }]),
+			access: "",
+			refresh: "",
+			expires: 0,
+			signedOut: true,
+		}));
+
+		const shadow = JSON.stringify(storedFile(agentDir)[LEGACY_PROVIDER]);
+		expect(shadow).not.toContain("legacy-id");
+		expect(liveTokens(storedFile(agentDir)[LEGACY_PROVIDER])).toEqual([]);
+	});
+
+	it("a full sign-out drops a duplicate that is not OAuth", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		writeBehindLoad(agentDir, {
+			[PROVIDER]: pooledChatGptCredential([{ name: "work", access: "work-access", refresh: "work-refresh" }]),
+			[LEGACY_PROVIDER]: legacyLogin,
+		});
+
+		await storage.modify(PROVIDER, async () => ({
+			...pooledChatGptCredential([{ name: "work", access: "", refresh: "" }]),
+			access: "",
+			refresh: "",
+			expires: 0,
+			signedOut: true,
+		}));
+
+		expect(storedFile(agentDir)[LEGACY_PROVIDER]).toBeUndefined();
+	});
+
+	it("a one-account sign-out also signs that account out of the duplicate, and only that account", async () => {
+		const agentDir = makeAgentDir();
+		const storage = AuthStorage.create(join(agentDir, "auth.json"));
+		const both = (prefix: string) =>
+			pooledChatGptCredential([
+				{ name: "work", access: `${prefix}-work-access`, refresh: `${prefix}-work-refresh` },
+				{ name: "personal", access: `${prefix}-personal-access`, refresh: `${prefix}-personal-refresh` },
+			]);
+		writeBehindLoad(agentDir, { [PROVIDER]: both("canonical"), [LEGACY_PROVIDER]: both("legacy") });
+
+		await storage.modify(PROVIDER, async (current) => {
+			if (current?.type !== "oauth" || !Array.isArray(current.accounts)) throw new Error("Missing pool");
+			return {
+				...current,
+				accounts: current.accounts.map((account) =>
+					account.name === "work" ? { ...account, access: "", refresh: "", expires: 0, signedOut: true } : account,
+				),
+			};
+		});
+
+		const shadow = JSON.stringify(storedFile(agentDir)[LEGACY_PROVIDER]);
+		expect(shadow).not.toContain("legacy-work-access");
+		expect(shadow).toContain("legacy-personal-access");
+	});
+
 	it("a full logout revokes and signs out a credential stored only under the legacy id", async () => {
 		stubRevocationFetch();
 		const agentDir = makeAgentDir();
@@ -368,7 +438,7 @@ describe("sign-out health retirement (senpi#6644 review)", () => {
 		}
 	};
 
-	it("retires the stored slots even while a runtime --api-key override hides them", async () => {
+	it("retires the stored slots even while a runtime API-key override hides them", async () => {
 		stubRevocationFetch();
 		const agentDir = makeAgentDir();
 		writeLegacyAuthJson(agentDir);

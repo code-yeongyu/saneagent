@@ -18,6 +18,7 @@ import type {
 	OAuthLoginCallbacks,
 } from "@earendil-works/pi-ai";
 import {
+	clearTokens,
 	findEnvKeys,
 	getEnvApiKey,
 	legacyProviderIdsFor,
@@ -108,22 +109,37 @@ function providerKeySpellings(provider: string): string[] {
 	return [canonical, ...legacyProviderIdsFor(canonical)];
 }
 
-/** A stored credential with its session material cleared, as a sign-out leaves a registration (senpi#6884). */
-function signedOutCopy(credential: Credential): Credential {
-	if (credential.type !== "oauth") return credential;
+/**
+ * A shadowed duplicate under another spelling of a provider id, after a sign-out of `signedOutAccounts` (all of it
+ * when undefined): cleared exactly as the sign-out clears the stored credential, or dropped when it is not OAuth.
+ */
+function signedOutDuplicate(
+	credential: Credential,
+	signedOutAccounts: ReadonlySet<string> | undefined,
+): Credential | undefined {
+	if (credential.type !== "oauth") return signedOutAccounts === undefined ? undefined : credential;
 	const accounts = Array.isArray(credential.accounts)
-		? credential.accounts.map((account) => ({ ...account, access: "", refresh: "", expires: 0, signedOut: true }))
+		? credential.accounts.map((account) =>
+				signedOutAccounts === undefined || signedOutAccounts.has(account.name) ? clearTokens(account) : account,
+			)
 		: undefined;
-	const cleared = {
-		...credential,
-		access: "",
-		refresh: "",
-		expires: 0,
-		signedOut: true,
-		...(accounts ? { accounts } : {}),
-	};
-	Reflect.deleteProperty(cleared, "idToken");
-	return cleared;
+	const base = signedOutAccounts === undefined ? clearTokens(credential) : credential;
+	return accounts ? { ...base, accounts } : base;
+}
+
+/** The pooled accounts a write signed out: present in `next` signed out, and not signed out before it. */
+function newlySignedOutAccounts(current: Credential | undefined, next: Credential): Set<string> {
+	if (next.type !== "oauth" || !Array.isArray(next.accounts)) return new Set();
+	const before = new Map(
+		current?.type === "oauth" && Array.isArray(current.accounts)
+			? current.accounts.map((account) => [account.name, account.signedOut === true])
+			: [],
+	);
+	return new Set(
+		next.accounts
+			.filter((account) => account.signedOut === true && before.get(account.name) !== true)
+			.map((a) => a.name),
+	);
 }
 
 /** The key a provider's credential is stored under: canonical first, then legacy spellings. */
@@ -1308,11 +1324,16 @@ export class AuthStorage implements CredentialStore {
 			this.noteReplacement(provider, current, next, content);
 			const merged: AuthStorageData = { ...currentData, [key]: next };
 			// A sign-out also signs out a shadowed duplicate under another spelling, so no live session token stays on
-			// disk behind the signed-out registration.
-			if (isSignedOutRegistration(next)) {
+			// disk behind it: all of it after a full sign-out, the same accounts after a one-account sign-out.
+			const fullSignOut = isSignedOutRegistration(next);
+			const accounts = fullSignOut ? undefined : newlySignedOutAccounts(current, next);
+			if (fullSignOut || (accounts !== undefined && accounts.size > 0)) {
 				for (const spelling of providerKeySpellings(provider)) {
 					const shadow = merged[spelling];
-					if (spelling !== key && shadow !== undefined) merged[spelling] = signedOutCopy(shadow);
+					if (spelling === key || shadow === undefined) continue;
+					const cleared = signedOutDuplicate(shadow, accounts);
+					if (cleared === undefined) delete merged[spelling];
+					else merged[spelling] = cleared;
 				}
 			}
 			latestData = merged;
