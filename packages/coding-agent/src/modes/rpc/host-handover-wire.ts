@@ -100,6 +100,19 @@ function handoverWire(view: HandoverView): Record<string, unknown> {
 		target_runtime_build_id: view.targetRuntimeBuildId,
 		...(view.reason !== undefined && { reason: view.reason }),
 		...(view.successor !== undefined && { successor: view.successor }),
+		...(view.drainLimitMs !== undefined && { drain_limit_ms: view.drainLimitMs }),
+	};
+}
+
+/** What a new turn gets on a handed-over host past its limit: the session parks once its running turn ends. */
+export function handoverLimitRefusal(command: { readonly id?: string; readonly type: string }): object {
+	return {
+		...(command.id !== undefined && { id: command.id }),
+		type: "response",
+		command: command.type,
+		success: false,
+		error: "host_draining",
+		errorData: { reason: "handover_limit" },
 	};
 }
 

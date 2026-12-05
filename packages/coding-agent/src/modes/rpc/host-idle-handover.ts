@@ -16,10 +16,8 @@
  *      generation serving (`handover_blocked { reason }`);
  *   3. once the successor serves (`handover_completed`) this generation drains: each session parks
  *      as its turn settles, for its client (or, retained, for the successor) to reopen by path, and
- *      the host exits after its last one. A turn is never aborted for the handover before
- *      `IDLE_HANDOVER_WAIT_LIMIT_MS` (or `SENPI_RPC_IDLE_HANDOVER_LIMIT_MS`): a host still holding
- *      work then is ended through its ordinary shutdown (`onDrainLimit`), so a turn that never stops
- *      cannot keep two generations alive forever (senpi#7427).
+ *      the host exits after its last one. A running turn or machine terminal is never ended for the
+ *      handover; past the limit this host only stops taking new turns (`host-handover-drain-limit.ts`).
  *
  * A repeated `operationId` with the same terms answers with the operation that already exists,
  * whatever its state, so a caller that lost a reply can ask again without starting a second one; the
@@ -29,8 +27,12 @@
  */
 import { type EngineBuildIdentity, olderEngineDetail } from "../../core/engine-build-identity.ts";
 import { installGoneReplaces } from "./host-install-rule.ts";
+import {
+	HandoverDrainLimit,
+	type HandoverDrainLimitOptions,
+	IDLE_HANDOVER_WAIT_LIMIT_MS,
+} from "./host-handover-drain-limit.ts";
 import type { HostLifecyclePolicyInput } from "./host-lifecycle.ts";
-import { parseIdleExitMs } from "./host-lifecycle-policy.ts";
 
 /**
  * Set on a successor launched by an idle handover: the runtime it must report. A successor that
@@ -84,6 +86,8 @@ export interface HandoverView {
 	readonly targetRuntimeBuildId: string;
 	readonly reason?: string;
 	readonly successor?: HandoverSuccessor;
+	/** Once completed: how long this host takes new turns before they go to the successor alone. */
+	readonly drainLimitMs?: number;
 }
 
 export type HandoverAnswer =
@@ -114,20 +118,12 @@ export interface HostIdleHandoverOptions {
 	 */
 	readonly holdNewWork?: () => void;
 	readonly releaseNewWork?: () => void;
-	/** How long a drained host may keep running work after its successor took over; `IDLE_HANDOVER_WAIT_LIMIT_MS` when absent. */
+	/** How long a handed-over host takes new turns; `IDLE_HANDOVER_WAIT_LIMIT_MS` when absent. */
 	readonly waitLimitMs?: number;
-	/** Ends this host once that limit passed and it still runs: its ordinary shutdown. */
-	readonly onDrainLimit?: () => void;
+	readonly liveWork?: HandoverDrainLimitOptions["liveWork"];
+	readonly onDrainLimit?: HandoverDrainLimitOptions["onLimit"];
+	readonly onStuck?: HandoverDrainLimitOptions["onStuck"];
 	readonly log?: (line: string) => void;
-}
-
-/** senpi#7427, omo#10091: how long a handed-over host may keep running work before it is ended. */
-export const IDLE_HANDOVER_WAIT_LIMIT_MS = 10 * 60_000;
-export const IDLE_HANDOVER_LIMIT_MS_ENV = "SENPI_RPC_IDLE_HANDOVER_LIMIT_MS";
-
-/** The handover limit in effect: the operator's `SENPI_RPC_IDLE_HANDOVER_LIMIT_MS`, else the default. */
-export function idleHandoverLimitMs(env: Readonly<Record<string, string | undefined>>): number {
-	return parseIdleExitMs(env[IDLE_HANDOVER_LIMIT_MS_ENV]) ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
 }
 
 interface Operation {
@@ -138,10 +134,22 @@ interface Operation {
 export class HostIdleHandover {
 	private readonly options: HostIdleHandoverOptions;
 	private operation: Operation | undefined;
-	private deadline: ReturnType<typeof setTimeout> | undefined;
+	private readonly drain: HandoverDrainLimit;
 
 	constructor(options: HostIdleHandoverOptions) {
 		this.options = options;
+		this.drain = new HandoverDrainLimit({
+			limitMs: options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS,
+			...(options.liveWork && { liveWork: options.liveWork }),
+			...(options.onDrainLimit && { onLimit: options.onDrainLimit }),
+			...(options.onStuck && { onStuck: options.onStuck }),
+			...(options.log && { log: options.log }),
+		});
+	}
+
+	/** False for a new turn once a handed-over host passed its limit. */
+	admits(commandType: string): boolean {
+		return this.drain.admits(commandType);
 	}
 
 	/** The operation this host holds, for `get_protocol_info` and therefore `host status`. */
@@ -192,28 +200,21 @@ export class HostIdleHandover {
 				(cause: unknown): HandoverOutcome => ({ ok: false, reason: `successor_unavailable: ${String(cause)}` }),
 			);
 		operation.view = outcome.ok
-			? { ...operation.view, state: "handover_completed", successor: outcome.successor }
+			? {
+					...operation.view,
+					state: "handover_completed",
+					successor: outcome.successor,
+					drainLimitMs: this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS,
+				}
 			: { ...operation.view, state: "handover_blocked", reason: outcome.reason };
 		this.options.log?.(`handover ${request.operationId} ${operation.view.state}`);
-		if (outcome.ok) this.armDrainLimit(request.operationId);
+		if (outcome.ok) this.drain.start(request.operationId);
 		else this.options.releaseNewWork?.();
 		return answer(operation);
 	}
 
 	dispose(): void {
-		if (this.deadline !== undefined) clearTimeout(this.deadline);
-		this.deadline = undefined;
-	}
-
-	/** Unref'd: the sessions still running keep this host alive, never the limit itself. */
-	private armDrainLimit(operationId: string): void {
-		const limitMs = this.options.waitLimitMs ?? IDLE_HANDOVER_WAIT_LIMIT_MS;
-		this.deadline = setTimeout(() => {
-			this.deadline = undefined;
-			this.options.log?.(`handover ${operationId}: work still running ${limitMs} ms after the successor took over; ending`);
-			this.options.onDrainLimit?.();
-		}, limitMs);
-		this.deadline.unref?.();
+		this.drain.dispose();
 	}
 }
 

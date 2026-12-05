@@ -36,7 +36,8 @@ import { performIdleHandover } from "./host-handover-wire.ts";
 import { publishHostInstanceId } from "./host-identity-env.ts";
 import { listenForSuccessor } from "./predecessor-endpoint.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
-import { EXPECTED_RUNTIME_BUILD_ID_ENV, idleHandoverLimitMs } from "./host-idle-handover.ts";
+import { idleHandoverLimitMs } from "./host-handover-drain-limit.ts";
+import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
 import { runningInstallPath } from "./host-install.ts";
 import { type HostIdleOverrides, RPC_CLOSE_GRACE_MS_ENV, resolveHostIdlePolicy } from "./host-idle-policy.ts";
 import { guardInternalHop } from "./host-internal-hop-guard.ts";
@@ -65,6 +66,7 @@ import { type RpcBindingFactory, SessionCommandRouter } from "./session-command-
 import { SessionEventWriter } from "./session-event-writer.ts";
 import { canonicalSessionPath } from "./session-path-key.ts";
 import { outsideThisMachine } from "./session-path-on-this-machine.ts";
+import { holdsRunningWork } from "./session-drain.ts";
 import { RpcSessionRegistry, RpcSessionRegistryError } from "./session-registry.ts";
 import {
 	PUBLIC_SOCKET_IDENTITY_FILE,
@@ -256,6 +258,7 @@ export function createHostCore(
 	const gate = new HostCoreGate((command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
+		runningWork: () => holdsRunningWork(registry),
 		conditionalDrain: (instanceId) => {
 			const decision = router.closeIdleDrainAdmission(instanceId);
 			switch (decision.action) {
@@ -516,8 +519,16 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 							agentDir: options.agentDir,
 						}),
 					waitLimitMs: idleHandoverLimitMs(process.env),
-					// Work still running on this drained generation at the limit ends with it (omo#10091).
-					onDrainLimit: () => void shutdown(0),
+					// Past the limit this generation takes no new turns and says so; running work goes on (omo#10091).
+					onDrainLimit: (limitMs) =>
+						writer.broadcastHostRecord({
+							type: "host_handover_limit",
+							instanceId: hostInstanceId(),
+							generation: hostGeneration(process.env),
+							limitMs,
+						}),
+					// Only a host with nothing running and still not exited past the limit is ended.
+					onStuck: () => void shutdown(0),
 					log: hostLog,
 				},
 			}),

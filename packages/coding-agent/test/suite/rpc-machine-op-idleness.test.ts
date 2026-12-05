@@ -98,7 +98,8 @@ describe("senpi#6752 review M3: machine work keeps the host from being idle", ()
 		await runOp(peer, "kill_terminal", { handle_id }, { root });
 	});
 
-	it("refuses machine ops while a handover switches, runs nothing, and admits them again once it is blocked", async () => {
+	it("refuses machine ops that start work while a handover switches, keeps a live terminal's ops, and admits them again once it is blocked", async () => {
+		const handle_id = await liveTerminal();
 		const switching = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		performStep = async () => {
@@ -112,6 +113,11 @@ describe("senpi#6752 review M3: machine work keeps the host from being idle", ()
 		const write = { command: `printf x > ${marker}` };
 		expect(await runOp(peer, "shell", write, { root })).toEqual(UNAVAILABLE);
 		expect(existsSync(marker)).toBe(false);
+		// omo#10091: the switch no longer waits for terminals to end, so their owner keeps driving and ending them.
+		expect(await runOp(peer, "wait_for_command", { handle_id, yield_ms: 250 }, { root })).toMatchObject({
+			data: { response: { state: "running" } },
+		});
+		expect(await runOp(peer, "kill_terminal", { handle_id }, { root })).toMatchObject({ success: true });
 		release.resolve();
 		expect(await begun).toMatchObject({ view: { state: "handover_blocked" } });
 		expect(await runOp(peer, "shell", write, { root })).toMatchObject(outcome({ state: "applied", response: {} }));

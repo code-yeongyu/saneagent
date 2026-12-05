@@ -35,6 +35,14 @@ export function selectDrainVerdicts(
 	return { park, gone };
 }
 
+/** Whether any open session is busy by the drain's own judgement: a turn, queued input, bash or compaction. */
+export function holdsRunningWork(registry: Pick<RpcSessionRegistry, "list" | "peek">): boolean {
+	return registry.list().some(({ sessionId, status }) => {
+		const entry = status === "open" ? registry.peek(sessionId) : undefined;
+		return entry !== undefined && handoffBusy(entry, sessionId, () => {});
+	});
+}
+
 function handoffBusy(
 	entry: RpcSessionEntry,
 	sessionId: string,

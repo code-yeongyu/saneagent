@@ -17,6 +17,7 @@ import {
 	sendSocketHandshake,
 	socketSecretPath,
 } from "../../src/modes/rpc/socket-transport.ts";
+import { connectAuthenticatedRpcSocket } from "../../src/modes/rpc/rpc-auth-client.ts";
 import { hermeticProviderEnv, MOCK_MODEL, MOCK_PROVIDER } from "./rpc-hermetic.ts";
 
 export { MOCK_MODEL, MOCK_PROVIDER } from "./rpc-hermetic.ts";
@@ -124,6 +125,12 @@ export class JsonlPeer {
 			socket.once("error", reject);
 		});
 		if (secret) sendSocketHandshake(socket, secret);
+		return new JsonlPeer(socket);
+	}
+
+	/** A connection that proved the endpoint's launch key, as delegated forwarders and machine ops require. */
+	static async connectProven(socketPath: string, keyRoot: string): Promise<JsonlPeer> {
+		const { socket } = await connectAuthenticatedRpcSocket(socketPath, undefined, { keyRoot });
 		return new JsonlPeer(socket);
 	}
 

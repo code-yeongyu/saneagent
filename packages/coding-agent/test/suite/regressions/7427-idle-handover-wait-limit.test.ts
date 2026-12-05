@@ -1,16 +1,19 @@
 // senpi#7427: a pending `host handoff --when idle` held all new work back until the host's next idle point, with no
-// limit, so a host whose sessions kept working refused every prompt forever. Since omo#10091 nothing waits for an idle
-// point and nothing is refused: the successor starts at once and the busy sessions finish on the predecessor. The
-// limit now bounds that predecessor instead: work still running on it when the limit passes ends with it, so a turn
-// that never stops cannot keep two generations alive forever. A blocked handover hands nothing over and ends nothing.
+// limit. Since omo#10091 the successor starts at once and busy sessions finish on the predecessor; the limit now bounds
+// what the predecessor TAKES, never what it runs: past it, new turns are refused there, running turns and machine work go
+// on, and only a predecessor with nothing running is ended. The limit itself is clamped so no value becomes a 1 ms timer.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	DRAIN_STUCK_CHECK_MS,
+	IDLE_HANDOVER_LIMIT_MAX_MS,
+	IDLE_HANDOVER_LIMIT_MS_ENV,
+	IDLE_HANDOVER_WAIT_LIMIT_MS,
+	idleHandoverLimitMs,
+} from "../../../src/modes/rpc/host-handover-drain-limit.ts";
 import {
 	type HandoverOutcome,
 	HostIdleHandover,
-	IDLE_HANDOVER_LIMIT_MS_ENV,
-	IDLE_HANDOVER_WAIT_LIMIT_MS,
 	type IdleHandoverRequest,
-	idleHandoverLimitMs,
 } from "../../../src/modes/rpc/host-idle-handover.ts";
 
 const REQUEST: IdleHandoverRequest = {
@@ -28,16 +31,21 @@ const COMPLETED: HandoverOutcome = {
 	successor: { pid: 2, instanceId: "instance-next", generation: 1, runtimeBuildId: "sha256:new" },
 };
 
-function busyHost(outcome: HandoverOutcome): { readonly handover: HostIdleHandover; readonly ended: () => number } {
-	let ended = 0;
+function handedOver(outcome: HandoverOutcome, liveWork: () => boolean) {
+	const limits: number[] = [];
+	let stuck = 0;
 	const handover = new HostIdleHandover({
 		identity: () => ({ instanceId: "instance-7427", generation: 0, runtimeBuildId: "sha256:old" }),
 		perform: async () => outcome,
-		onDrainLimit: () => {
-			ended++;
+		liveWork,
+		onDrainLimit: (limitMs) => {
+			limits.push(limitMs);
+		},
+		onStuck: () => {
+			stuck++;
 		},
 	});
-	return { handover, ended: () => ended };
+	return { handover, limits, stuck: () => stuck };
 }
 
 beforeEach(() => {
@@ -47,41 +55,81 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe("senpi#7427: a handed-over host is bounded", () => {
-	it("#given a completed handover whose host still runs work #when the limit passes #then the host is ended once", async () => {
-		const { handover, ended } = busyHost(COMPLETED);
-		expect(await handover.begin(REQUEST)).toMatchObject({ view: { state: "handover_completed" } });
-
+describe("senpi#7427: a handed-over host is bounded without ending live work", () => {
+	it("#given a completed handover #when the limit passes #then new turns are refused and abort and reads still pass", async () => {
+		const { handover, limits } = handedOver(COMPLETED, () => true);
+		expect(await handover.begin(REQUEST)).toMatchObject({
+			view: { state: "handover_completed", drainLimitMs: IDLE_HANDOVER_WAIT_LIMIT_MS },
+		});
 		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS - 1);
-		expect(ended()).toBe(0);
+		expect(handover.admits("prompt")).toBe(true);
+		expect(limits).toEqual([]);
+
 		await vi.advanceTimersByTimeAsync(1);
-		expect(ended()).toBe(1);
-		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS);
-		expect(ended()).toBe(1);
-	});
-
-	it("#given a host that exits before the limit #when it is disposed #then the limit never ends it", async () => {
-		const { handover, ended } = busyHost(COMPLETED);
-		await handover.begin(REQUEST);
+		expect(limits).toEqual([IDLE_HANDOVER_WAIT_LIMIT_MS]);
+		for (const type of ["prompt", "steer", "follow_up", "wake", "bash"]) expect(handover.admits(type)).toBe(false);
+		for (const type of ["abort", "get_state", "get_messages", "list_sessions"])
+			expect(handover.admits(type)).toBe(true);
 		handover.dispose();
-		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS);
-		expect(ended()).toBe(0);
 	});
 
-	it("#given a blocked handover #when the limit passes #then nothing is ended and another operation may begin", async () => {
-		const { handover, ended } = busyHost({ ok: false, reason: "successor_unavailable: exited" });
+	it("#given a running turn or machine work past the limit #when checks keep finding it #then the host is never ended", async () => {
+		const { handover, stuck } = handedOver(COMPLETED, () => true);
+		await handover.begin(REQUEST);
+		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 100 * DRAIN_STUCK_CHECK_MS);
+		expect(stuck()).toBe(0);
+		handover.dispose();
+	});
+
+	it("#given a live-work check that throws #when the host is past its limit #then it is kept", async () => {
+		const { handover, stuck } = handedOver(COMPLETED, () => {
+			throw new Error("unreadable");
+		});
+		await handover.begin(REQUEST);
+		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 10 * DRAIN_STUCK_CHECK_MS);
+		expect(stuck()).toBe(0);
+		handover.dispose();
+	});
+
+	it("#given a host past its limit with nothing running #when two checks in a row find nothing #then it is ended once", async () => {
+		let running = true;
+		const { handover, stuck } = handedOver(COMPLETED, () => running);
+		await handover.begin(REQUEST);
+		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + DRAIN_STUCK_CHECK_MS);
+		running = false;
+		await vi.advanceTimersByTimeAsync(DRAIN_STUCK_CHECK_MS);
+		expect(stuck()).toBe(0);
+		await vi.advanceTimersByTimeAsync(DRAIN_STUCK_CHECK_MS);
+		expect(stuck()).toBe(1);
+		await vi.advanceTimersByTimeAsync(10 * DRAIN_STUCK_CHECK_MS);
+		expect(stuck()).toBe(1);
+	});
+
+	it("#given a blocked handover #when the limit passes #then nothing closes and another operation may begin", async () => {
+		const { handover, limits, stuck } = handedOver(
+			{ ok: false, reason: "successor_unavailable: exited" },
+			() => false,
+		);
 		expect(await handover.begin(REQUEST)).toMatchObject({ view: { state: "handover_blocked" } });
-		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS);
-		expect(ended()).toBe(0);
+		await vi.advanceTimersByTimeAsync(IDLE_HANDOVER_WAIT_LIMIT_MS + 10 * DRAIN_STUCK_CHECK_MS);
+		expect(limits).toEqual([]);
+		expect(stuck()).toBe(0);
+		expect(handover.admits("prompt")).toBe(true);
 		expect(await handover.begin({ ...REQUEST, operationId: "op-7427-again" })).toMatchObject({
 			view: { operationId: "op-7427-again", state: "handover_blocked" },
 		});
 		handover.dispose();
 	});
 
-	it("reads the operator's limit from the environment and falls back to the default", () => {
-		expect(idleHandoverLimitMs({ [IDLE_HANDOVER_LIMIT_MS_ENV]: "1500" })).toBe(1500);
-		expect(idleHandoverLimitMs({ [IDLE_HANDOVER_LIMIT_MS_ENV]: "soon" })).toBe(IDLE_HANDOVER_WAIT_LIMIT_MS);
-		expect(idleHandoverLimitMs({})).toBe(IDLE_HANDOVER_WAIT_LIMIT_MS);
+	it.each([
+		["1500", 1500],
+		["99999999999", IDLE_HANDOVER_LIMIT_MAX_MS],
+		["1.5", IDLE_HANDOVER_WAIT_LIMIT_MS],
+		["1e3", IDLE_HANDOVER_WAIT_LIMIT_MS],
+		["-5", IDLE_HANDOVER_WAIT_LIMIT_MS],
+		["0", IDLE_HANDOVER_WAIT_LIMIT_MS],
+		[undefined, IDLE_HANDOVER_WAIT_LIMIT_MS],
+	])("reads the operator's limit %s as %d ms", (value, expected) => {
+		expect(idleHandoverLimitMs({ [IDLE_HANDOVER_LIMIT_MS_ENV]: value })).toBe(expected);
 	});
 });

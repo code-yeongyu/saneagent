@@ -230,6 +230,14 @@ export class SessionEventWriter extends SessionEventWriterDestinations {
 					successor: record.successor,
 				};
 				break;
+			case "host_handover_limit":
+				wire = {
+					type: "host_handover_limit",
+					instanceId: record.instanceId,
+					generation: record.generation,
+					limitMs: record.limitMs,
+				};
+				break;
 			case "host_stalled":
 				wire = {
 					type: "host_stalled",

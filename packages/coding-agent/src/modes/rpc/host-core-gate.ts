@@ -9,6 +9,7 @@ import { agentDirMismatch } from "./host-handoff-agent-dir.ts";
 import {
 	BEGIN_HANDOVER_COMMAND,
 	beginHandoverResponse,
+	handoverLimitRefusal,
 	parseBeginHandover,
 	withHostIdentity,
 } from "./host-handover-wire.ts";
@@ -44,6 +45,8 @@ export interface HostCoreHooks {
 	 * and is held from the start of a handover's switch until that handover is blocked.
 	 */
 	readonly machineWork?: MachineWorkGate;
+	/** Whether any session runs a turn, queued input, bash or compaction: a handed-over host is never ended under it. */
+	readonly runningWork?: () => boolean;
 }
 
 export interface MachineWorkGate {
@@ -77,6 +80,7 @@ export class HostCoreGate {
 				: new HostIdleHandover({
 						...handover,
 						identity: () => ({ ...handover.identity(), installPresent: this.installPresent }),
+						liveWork: () => (hooks.machineWork?.busy() ?? false) || (hooks.runningWork?.() ?? false),
 						holdNewWork: () => hooks.machineWork?.hold(),
 						releaseNewWork: () => hooks.machineWork?.release(),
 					});
@@ -149,6 +153,7 @@ export class HostCoreGate {
 	}
 
 	async dispatch(command: RpcCommand): Promise<object | undefined> {
+		if (this.handover?.admits(command.type) === false) return handoverLimitRefusal(command);
 		this.inFlight++;
 		let response: RpcResponse | undefined;
 		try {
