@@ -2299,7 +2299,7 @@
     "senpi-testing/no-flake-masking": 5
   },
   "packages/coding-agent/test/rpc-host-idle-handover.test.ts": {
-    "senpi-testing/no-flake-masking": 2
+    "senpi-testing/no-flake-masking": 1
   },
   "packages/coding-agent/test/rpc-host-legacy-fail-closed.test.ts": {
     "senpi-testing/no-flake-masking": 2

@@ -36,7 +36,7 @@ import { performIdleHandover } from "./host-handover-wire.ts";
 import { publishHostInstanceId } from "./host-identity-env.ts";
 import { listenForSuccessor } from "./predecessor-endpoint.ts";
 import { authRecord } from "./rpc-auth-proof.ts";
-import { EXPECTED_RUNTIME_BUILD_ID_ENV } from "./host-idle-handover.ts";
+import { EXPECTED_RUNTIME_BUILD_ID_ENV, idleHandoverLimitMs } from "./host-idle-handover.ts";
 import { runningInstallPath } from "./host-install.ts";
 import { type HostIdleOverrides, RPC_CLOSE_GRACE_MS_ENV, resolveHostIdlePolicy } from "./host-idle-policy.ts";
 import { guardInternalHop } from "./host-internal-hop-guard.ts";
@@ -253,7 +253,7 @@ export function createHostCore(
 			router.setInheritedHandover(undefined);
 			process.stderr.write(`senpi rpc successor reopen parked set failed: ${String(cause)}\n`);
 		});
-	const gate = new HostCoreGate(registry, (command) => router.handle(command), {
+	const gate = new HostCoreGate((command) => router.handle(command), {
 		...hooks,
 		machineWork: machineOps,
 		conditionalDrain: (instanceId) => {
@@ -515,6 +515,9 @@ async function runSocketHost(options: MultiSessionHostOptions, socketPath: strin
 							socket: hostWatchdogBinding()?.publicSocket ?? socketPath,
 							agentDir: options.agentDir,
 						}),
+					waitLimitMs: idleHandoverLimitMs(process.env),
+					// Work still running on this drained generation at the limit ends with it (omo#10091).
+					onDrainLimit: () => void shutdown(0),
 					log: hostLog,
 				},
 			}),

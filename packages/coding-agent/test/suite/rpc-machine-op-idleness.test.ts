@@ -1,10 +1,10 @@
 /**
  * senpi#6752 review M3: `machine_op` work keeps the host from being idle. A live machine terminal (or an op in
- * flight) blocks both the idle handover and the empty-host exit, which would otherwise dispose the handler and kill
- * the relay host's terminals; once the terminal ends, both proceed. Delta review (round-1 M3 remainder): the idle
- * decision and the step that ends the host are one step for machine work, so from the moment a handover switches or the
- * host exits empty a new `machine_op` is refused `machine_op_unavailable` and runs nothing; a blocked handover admits
- * machine work again.
+ * flight) blocks the empty-host exit and a drained host's exit, which would otherwise dispose the handler and kill
+ * the relay host's terminals; once the terminal ends, the host may end. An idle handover no longer waits for it
+ * (omo#10091): the successor starts at once and the terminal runs on. Delta review (round-1 M3 remainder): from the
+ * moment a handover switches or the host exits empty a new `machine_op` is refused `machine_op_unavailable` and runs
+ * nothing; a blocked handover admits machine work again.
  */
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -71,7 +71,6 @@ beforeAll(async () => {
 			handover: {
 				identity: () => ({ instanceId: "instance-6752", generation: 0, runtimeBuildId: "sha256:old" }),
 				perform: (request) => performStep(request),
-				pollMs: 3_600_000,
 			},
 		},
 	});
@@ -89,12 +88,14 @@ async function liveTerminal(): Promise<unknown> {
 }
 
 describe("senpi#6752 review M3: machine work keeps the host from being idle", () => {
-	it("holds an idle handover pending while a machine terminal lives, and performs it once the terminal ends", async () => {
+	it("starts an idle handover's switch at once while a machine terminal lives, and the terminal runs on", async () => {
 		const handle_id = await liveTerminal();
-		expect(await host.core.handover?.begin(REQUEST)).toMatchObject({ view: { state: "handover_pending" } });
-		await runOp(peer, "kill_terminal", { handle_id }, { root });
-		host.core.handover?.observe();
+		expect(await host.core.handover?.begin(REQUEST)).toMatchObject({ view: { state: "handover_blocked" } });
 		expect(await performed.promise).toMatchObject({ operationId: "op-6752" });
+		expect(await runOp(peer, "wait_for_command", { handle_id, yield_ms: 250 }, { root })).toMatchObject({
+			data: { response: { state: "running" } },
+		});
+		await runOp(peer, "kill_terminal", { handle_id }, { root });
 	});
 
 	it("refuses machine ops while a handover switches, runs nothing, and admits them again once it is blocked", async () => {

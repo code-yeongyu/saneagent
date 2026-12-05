@@ -195,30 +195,58 @@ export class JsonlPeer {
 	}
 }
 
+interface KeyedHold {
+	readonly arrived: PromiseWithResolvers<void>;
+	readonly released: PromiseWithResolvers<void>;
+}
+
 /**
  * Anthropic-Messages fake whose single answer is withheld until release(), holding a turn open. With `midStream` the
- * answer's first delta is already on the wire when the hold begins, so the turn is held while it streams.
+ * answer's first delta is already on the wire when the hold begins, so the turn is held while it streams. With `keyed`
+ * only a turn whose newest user text names a key (`[hold:<key>]`) is held, each until `release(key)`; every other turn
+ * is answered at once, so several turns can be held and ended one at a time.
  */
 export class HeldAnthropicModel {
 	private readonly server: Server;
 	private readonly releaseHolds: () => void;
+	private readonly holds: Map<string, KeyedHold>;
 	readonly requested: Promise<void>;
 
-	private constructor(server: Server, releaseHolds: () => void, requested: Promise<void>) {
+	private constructor(
+		server: Server,
+		releaseHolds: () => void,
+		requested: Promise<void>,
+		holds: Map<string, KeyedHold>,
+	) {
 		this.server = server;
 		this.releaseHolds = releaseHolds;
 		this.requested = requested;
+		this.holds = holds;
 	}
 
-	static async start(options: { readonly midStream?: boolean } = {}): Promise<HeldAnthropicModel> {
+	static async start(
+		options: { readonly midStream?: boolean; readonly keyed?: boolean } = {},
+	): Promise<HeldAnthropicModel> {
 		let releaseHolds: () => void = () => {};
+		const holds = new Map<string, KeyedHold>();
 		const held = new Promise<void>((resolve) => {
 			releaseHolds = resolve;
 		});
 		const requested = Promise.withResolvers<void>();
 		const server = createServer((req, res) => {
-			req.resume();
+			const chunks: Buffer[] = [];
+			req.on("data", (chunk: Buffer) => chunks.push(chunk));
 			req.on("end", () => {
+				if (options.keyed === true) {
+					const key = heldKey(Buffer.concat(chunks).toString("utf8"));
+					const hold = key === undefined ? undefined : keyedHold(holds, key);
+					hold?.arrived.resolve();
+					void (hold?.released.promise ?? Promise.resolve()).then(() => {
+						writeHeldAnswerHead(res, "held turn complete");
+						writeHeldAnswerTail(res);
+					});
+					return;
+				}
 				// Mid-stream, the answer is two deltas and only the first is on the wire during the hold; otherwise it is one.
 				if (options.midStream === true) writeHeldAnswerHead(res, "held turn ");
 				requested.resolve();
@@ -232,15 +260,26 @@ export class HeldAnthropicModel {
 			});
 		});
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		return new HeldAnthropicModel(server, releaseHolds, requested.promise);
+		return new HeldAnthropicModel(server, releaseHolds, requested.promise, holds);
 	}
 
 	get origin(): string {
 		return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
 	}
 
-	release(): void {
+	/** Keyed: resolves once the turn holding `key` reached the model. */
+	arrived(key: string): Promise<void> {
+		return keyedHold(this.holds, key).arrived.promise;
+	}
+
+	/** Ends the turn holding `key`, or every held turn when no key is named. */
+	release(key?: string): void {
+		if (key !== undefined) {
+			keyedHold(this.holds, key).released.resolve();
+			return;
+		}
 		this.releaseHolds();
+		for (const hold of this.holds.values()) hold.released.resolve();
 	}
 
 	close(): Promise<void> {
@@ -249,6 +288,30 @@ export class HeldAnthropicModel {
 		this.release();
 		return new Promise((resolve) => this.server.close(() => resolve()));
 	}
+}
+
+function keyedHold(holds: Map<string, KeyedHold>, key: string): KeyedHold {
+	let hold = holds.get(key);
+	if (hold === undefined) {
+		hold = { arrived: Promise.withResolvers<void>(), released: Promise.withResolvers<void>() };
+		holds.set(key, hold);
+	}
+	return hold;
+}
+
+/** The `[hold:<key>]` named by the newest user message of a Messages request, if any. */
+function heldKey(body: string): string | undefined {
+	const messages = (JSON.parse(body) as { messages?: Array<{ role: string; content: unknown }> }).messages ?? [];
+	const newest = messages.findLast((message) => message.role === "user");
+	const text =
+		typeof newest?.content === "string"
+			? newest.content
+			: Array.isArray(newest?.content)
+				? newest.content
+						.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : ""))
+						.join("")
+				: "";
+	return /\[hold:([\w-]+)\]/u.exec(text)?.[1];
 }
 
 function sendHeldEvent(res: ServerResponse, event: string, data: Record<string, unknown>): void {
