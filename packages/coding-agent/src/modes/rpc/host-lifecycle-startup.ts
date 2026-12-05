@@ -210,16 +210,25 @@ function readGrantLine(expected: string, budgetMs: number): Promise<void> {
 }
 
 /**
- * The host child's stdio: stdin for the internal key, inherited stderr, the lifetime pipe at 3, the presenter
- * channel at 4 when bootstrapped, and on a coordinated start the startup pipe at 16 with its fillers.
+ * Child stdio slot carrying the internal key (POSIX): the supervisor writes the 32 bytes once and keeps the write end
+ * open for its own lifetime. The child reads it, reopens it as its lifetime fd and closes it; stdin is /dev/null from
+ * the start and the child never touches fd 0 (senpi#4839).
  */
-export function hostChildStdio(bootstrap: boolean, reportsStartup: boolean) {
+export const HOST_CHILD_KEY_FD = 5;
+
+/**
+ * The host child's stdio: /dev/null stdin, inherited stderr, the lifetime pipe at 3, the presenter channel at 4 when
+ * bootstrapped, the internal key pipe at `HOST_CHILD_KEY_FD` when keyed, and on a coordinated start the startup pipe
+ * at 16 with its fillers.
+ */
+export function hostChildStdio(bootstrap: boolean, reportsStartup: boolean, keyed: boolean) {
 	const base = [
-		process.platform === "win32" ? "ignore" : "pipe",
+		"ignore",
 		"ignore",
 		"inherit",
 		"pipe",
-		...(bootstrap ? ["pipe" as const] : []),
+		...(bootstrap ? ["pipe" as const] : keyed ? ["ignore" as const] : []),
+		...(keyed ? ["pipe" as const] : []),
 	] as const;
 	return reportsStartup ? withStartupPipe(base) : { stdio: [...base], fillers: [] as number[] };
 }

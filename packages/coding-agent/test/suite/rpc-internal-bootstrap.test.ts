@@ -1,13 +1,18 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Duplex } from "node:stream";
+import type { Duplex, Writable } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { hostSpawnEnv } from "../helpers/rpc-host-spawn-env.ts";
 
+const KEY_FD = 5;
 const children: ChildProcess[] = [];
+
+function keyPipe(child: ChildProcess): Writable {
+	const pipe = child.stdio.at(KEY_FD);
+	if (!pipe || !("write" in pipe)) throw new Error("bootstrap child has no key pipe");
+	return pipe;
+}
 afterEach(async () => {
 	for (const child of children.splice(0)) {
 		if (child.exitCode !== null || child.signalCode !== null) continue;
@@ -31,8 +36,9 @@ function start(runtime: string, args: string[] = [], env: Readonly<Record<string
 			...args,
 		],
 		{
-			env: { ...hostSpawnEnv(), ...env, SENPI_RPC_INTERNAL_KEY_STDIN: "1" },
-			stdio: ["pipe", "ignore", "pipe", "pipe", "ipc"],
+			env: { ...hostSpawnEnv(), ...env, SENPI_RPC_INTERNAL_KEY_FD: String(KEY_FD) },
+			// stdin is a pipe the bootstrap must leave alone; the key arrives on its own descriptor (senpi#4839).
+			stdio: ["pipe", "ignore", "pipe", "pipe", "ipc", "pipe"],
 		},
 	);
 	children.push(child);
@@ -81,7 +87,7 @@ function message(child: ChildProcess, stderr: () => string): Promise<unknown> {
 }
 
 // senpi#3795: real socketpair stdin, on both runtimes; no inherited agent profile.
-describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => {
+describe.skipIf(process.platform === "win32")("internal key descriptor bootstrap", () => {
 	// senpi#4737: exit may precede the last IPC message; close is the clean-exit boundary.
 	it("delivers IPC delayed until after a clean exit", async () => {
 		const child = spawn("node", ["-e", 'process.send({ type: "eof" }); process.exit(0);'], {
@@ -217,12 +223,12 @@ describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => 
 	for (const runtime of ["node", "bun"]) {
 		// senpi#4839: an independent gate holds the real Worker; wait results never fabricate readiness.
 		it.each(["timed-out", "ok"])(
-			`${runtime} rejects unready Worker after %s wait before closing stdin`,
+			`${runtime} rejects unready Worker after %s wait before reading the key`,
 			async (result) => {
 				const { child, stderr } = start(runtime, [`readiness-unready-${result}`]);
 				const report = message(child, stderr);
 				const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-				child.stdin?.end(Buffer.alloc(32, 7));
+				keyPipe(child).end(Buffer.alloc(32, 7));
 				expect(await report).toMatchObject({
 					type: "failure",
 					error: expect.stringContaining("internal_key_unavailable"),
@@ -241,14 +247,14 @@ describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => 
 			const { child, stderr } = start(runtime, ["readiness-unready-timed-out"]);
 			const report = message(child, stderr);
 			const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-			// stdin stays open and sends nothing: only the readiness check can end this start.
+			// The key pipe stays open and sends nothing: only the readiness check can end this start.
 			expect(await report).toMatchObject({
 				type: "failure",
 				error: expect.stringContaining("deadline worker not ready"),
 				startupSignal: 0,
 				applicationStarted: false,
 			});
-			child.stdin?.end();
+			keyPipe(child).end();
 			expect((await exit)[0]).toBe(1);
 		});
 
@@ -256,12 +262,12 @@ describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => 
 			const { child, stderr } = start(runtime, [`readiness-ready-${result}`]);
 			const report = message(child, stderr);
 			const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-			child.stdin?.write(Buffer.alloc(32, 7));
+			keyPipe(child).write(Buffer.alloc(32, 7));
 			expect(await report).toMatchObject({
 				type: "ready",
 				startupSignal: 1,
 				signalAtClose: 1,
-				events: ["close", "restore", "release-null"],
+				events: ["close", "release"],
 				applicationStarted: true,
 				descendants: 1,
 				listeners: 1,
@@ -269,46 +275,37 @@ describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => 
 			expect((await exit)[0]).toBe(0);
 		});
 
-		it.each([0, 7])(`${runtime} restores stdin and releases ready Worker after a %i-byte key`, async (length) => {
-			const { child, stderr } = start(runtime, ["readiness-ready-ok"]);
-			const report = message(child, stderr);
-			const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-			child.stdin?.end(Buffer.alloc(length, 7));
-			expect(await report).toMatchObject({
-				type: "failure",
-				error: "internal_key_unavailable",
-				startupSignal: 1,
-				events: ["close", "restore", "release-null"],
-				applicationStarted: false,
-				descendants: 0,
-				listeners: 0,
-			});
-			expect((await exit)[0]).toBe(1);
-		});
+		it.each([0, 7])(
+			`${runtime} closes the key pipe and releases ready Worker after a %i-byte key`,
+			async (length) => {
+				const { child, stderr } = start(runtime, ["readiness-ready-ok"]);
+				const report = message(child, stderr);
+				const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+				keyPipe(child).end(Buffer.alloc(length, 7));
+				expect(await report).toMatchObject({
+					type: "failure",
+					error: "internal_key_unavailable",
+					startupSignal: 1,
+					events: ["close", "release"],
+					applicationStarted: false,
+					descendants: 0,
+					listeners: 0,
+				});
+				expect((await exit)[0]).toBe(1);
+			},
+		);
 
-		it(`${runtime} refuses a null restore failure before application startup`, async () => {
-			const { child, stderr } = start(runtime, ["readiness-restore-error"]);
-			const report = message(child, stderr);
-			const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-			child.stdin?.end(Buffer.alloc(32, 7));
-			expect(await report).toMatchObject({
-				type: "failure",
-				error: "fixture null open denied",
-				startupSignal: 1,
-				events: ["close"],
-				applicationStarted: false,
-				descendants: 0,
-				listeners: 0,
-			});
-			expect((await exit)[0]).toBe(1);
-		});
-
-		it(`${runtime} restores null stdin and its inherited-stdin descendant completes while the writer lives`, async () => {
+		it(`${runtime} leaves stdin alone and starts no descendant with the key pipe while the writer lives`, async () => {
 			const { child, stderr } = start(runtime);
 			const ready = message(child, stderr);
-			child.stdin?.write(Buffer.alloc(32, 7));
+			keyPipe(child).write(Buffer.alloc(32, 7));
 			const result = await ready;
-			expect(result).toMatchObject({ type: "ready", key: "07".repeat(32), stdinNull: true, catCode: 0 });
+			expect(result).toMatchObject({
+				type: "ready",
+				key: "07".repeat(32),
+				stdinUntouched: true,
+				descendantSawKeyFd: false,
+			});
 			expect(result).toHaveProperty("lifetime", process.platform === "darwin");
 			if (process.platform === "linux") expect(stderr()).toContain("identity poll");
 			const exit = once(child, "exit");
@@ -316,48 +313,52 @@ describe.skipIf(process.platform === "win32")("internal stdin bootstrap", () => 
 			expect((await exit)[0]).toBe(0);
 		});
 
-		it.skipIf(process.platform !== "darwin")(`${runtime} delivers reopened-stdin EOF`, async () => {
+		it.skipIf(process.platform !== "darwin")(`${runtime} delivers the reopened key pipe's EOF`, async () => {
 			const { child, stderr } = start(runtime);
 			const ready = message(child, stderr);
-			child.stdin?.write(Buffer.alloc(32, 7));
+			keyPipe(child).write(Buffer.alloc(32, 7));
 			await ready;
 			const eof = message(child, stderr);
 			const exit = once(child, "exit");
-			child.stdin?.end();
+			keyPipe(child).end();
 			expect(await eof).toEqual({ type: "eof" });
 			expect((await exit)[0]).toBe(0);
 		});
 
-		it.each(["ENXIO", "ENOENT", "EACCES"])(`${runtime} restores stdin after reopen failure %s`, async (errno) => {
-			const { child, stderr } = start(runtime, ["fail-reopen", errno]);
-			const ready = message(child, stderr);
-			child.stdin?.write(Buffer.alloc(32, 7));
-			expect(await ready).toMatchObject({ stdinNull: true, catCode: 0, lifetime: false });
-			expect(stderr()).toContain("identity poll");
-		});
-
-		// senpi#4528: the deadline worker exits once released, and its exit writes compile-cache entries under
-		// NODE_COMPILE_CACHE. Released before the fd 0 restore, one of those opens could take the free fd 0 and the host
-		// refused to start ("cannot restore stdin"). Bun has no NODE_COMPILE_CACHE flush to observe.
-		it.skipIf(runtime !== "node")(`${runtime} keeps the deadline worker parked while fd 0 is free`, async () => {
-			const cache = mkdtempSync(join(tmpdir(), "senpi-bootstrap-cache-"));
-			try {
-				const { child, stderr } = start(runtime, ["await-worker-io"], { NODE_COMPILE_CACHE: cache });
+		it.each(["ENXIO", "ENOENT", "EACCES"])(
+			`${runtime} still closes the key pipe after reopen failure %s`,
+			async (errno) => {
+				const { child, stderr } = start(runtime, ["fail-reopen", errno]);
 				const ready = message(child, stderr);
-				child.stdin?.write(Buffer.alloc(32, 7));
-				expect(await ready).toMatchObject({ type: "ready", stdinNull: true, workerIoWhileStdinFree: false });
-				const exit = once(child, "exit");
-				child.send("exit");
-				expect((await exit)[0]).toBe(0);
-			} finally {
-				rmSync(cache, { recursive: true, force: true });
-			}
+				keyPipe(child).write(Buffer.alloc(32, 7));
+				expect(await ready).toMatchObject({ stdinUntouched: true, descendantSawKeyFd: false, lifetime: false });
+				expect(stderr()).toContain("identity poll");
+			},
+		);
+
+		// senpi#4839: an open on another thread that lands right after the bootstrap closes a descriptor takes the lowest
+		// free one. Startup must never need a descriptor back, so it cannot fail that way. The key is also offered the old
+		// way (stdin plus a stale stdin flag): the bootstrap must read it from its own descriptor and leave fd 0 alone.
+		it(`${runtime} starts when another open takes the descriptor it just closed`, async () => {
+			const { child, stderr } = start(runtime, ["compete-open"], { SENPI_RPC_INTERNAL_KEY_STDIN: "1" });
+			const ready = message(child, stderr);
+			child.stdin?.write(Buffer.alloc(32, 9));
+			keyPipe(child).write(Buffer.alloc(32, 7));
+			expect(await ready).toMatchObject({
+				type: "ready",
+				key: "07".repeat(32),
+				stdinUntouched: true,
+				descendantSawKeyFd: false,
+			});
+			const exit = once(child, "exit");
+			child.send("exit");
+			expect((await exit)[0]).toBe(0);
 		});
 
 		it(`${runtime} refuses a missing key`, async () => {
 			const { child, stderr } = start(runtime);
 			const exit = once(child, "exit");
-			child.stdin?.end();
+			keyPipe(child).end();
 			expect((await exit)[0]).not.toBe(0);
 			expect(stderr()).toContain("internal_key_unavailable");
 		});

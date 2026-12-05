@@ -16,7 +16,7 @@ const HOST_ONLY = {
 	SENPI_RPC_HOST_DAEMON_DIR: "/synthetic/rpc-host-daemon/0123456789abcdef",
 	SENPI_RPC_HOST_EXPECTED_RUNTIME_BUILD_ID: "synthetic-build",
 	SENPI_RPC_CLIENT_CAPABILITIES: "extension_events",
-	SENPI_RPC_INTERNAL_KEY_STDIN: "1",
+	SENPI_RPC_INTERNAL_KEY_FD: "5",
 } as const;
 
 // Names that must pass through byte-for-byte: session context a gate reads, a user tunable in the host namespace,

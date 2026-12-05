@@ -11,13 +11,13 @@ if (process.argv[2] === "host") {
 	const bootstrap = getInternalHostBootstrap();
 	writeSync(
 		2,
-		`HOST_REPORT ${JSON.stringify({ booted: bootstrap !== undefined, keyMatches: bootstrap?.key.equals(SYNTHETIC_KEY) ?? false, sentinelLeft: process.env.SENPI_RPC_INTERNAL_KEY_STDIN !== undefined })}\n`,
+		`HOST_REPORT ${JSON.stringify({ booted: bootstrap !== undefined, keyMatches: bootstrap?.key.equals(SYNTHETIC_KEY) ?? false, sentinelLeft: process.env.SENPI_RPC_INTERNAL_KEY_FD !== undefined })}\n`,
 	);
 	process.exit(0);
 } else {
 	writeSync(
 		2,
-		`SUPERVISOR_REPORT ${JSON.stringify({ sentinelInherited: process.env.SENPI_RPC_INTERNAL_KEY_STDIN !== undefined })}\n`,
+		`SUPERVISOR_REPORT ${JSON.stringify({ sentinelInherited: process.env.SENPI_RPC_INTERNAL_KEY_FD !== undefined })}\n`,
 	);
 	const child = spawnHostChild({
 		launch: {
