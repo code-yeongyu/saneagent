@@ -212,8 +212,12 @@ async function deliverClaimed(
 	if (!result.ok && result.sessionHeld === true) {
 		// Opened elsewhere after the shouldDefer check: nothing ran, so this is a deferral, not a failed occurrence.
 		// Put the claimed generation back (a recurring job's re-arm is undone first) and retry like any deferral.
-		if (job.everyMs !== null) await rearmRecurringJob(options.dir, job);
-		await restorePending(options.dir, record, job.id);
+		// The claim leaves firing/ even when the undo fails, as on the pre-delivery re-arm path (senpi#6183).
+		try {
+			if (job.everyMs !== null) await rearmRecurringJob(options.dir, job);
+		} finally {
+			await restorePending(options.dir, record, job.id);
+		}
 		return { event: "deferred", id: job.id, sessionId: job.sessionId, reason: result.error };
 	}
 	await settleOccurrence(
