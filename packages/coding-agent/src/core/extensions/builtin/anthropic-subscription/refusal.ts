@@ -33,6 +33,9 @@ export function refusalError(message: SDKMessage): ClaudeSdkRefusalError | undef
 	return details ? new ClaudeSdkRefusalError(details.content, details.category) : undefined;
 }
 
-export function isClaudeSdkRefusal(error: unknown): error is ClaudeSdkRefusalError {
-	return error instanceof ClaudeSdkRefusalError;
+/** The policy refusal a stream failed with, also behind the account pool's classification wrapper. */
+export function sdkRefusalOf(error: unknown): ClaudeSdkRefusalError | undefined {
+	if (error instanceof ClaudeSdkRefusalError) return error;
+	const original = error !== null && typeof error === "object" && "original" in error ? error.original : undefined;
+	return original instanceof ClaudeSdkRefusalError ? original : undefined;
 }

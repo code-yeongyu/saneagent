@@ -86,9 +86,9 @@ describe("durable RPC client message admission", () => {
 		// Then
 		expect(response).toMatchObject({ success: true, data: { admission: { state: "completed" } } });
 		expect(
-			fixture.session.sessionManager
-				.getEntries()
-				.filter((entry) => entry.type === "message" && entry.message.role === "assistant"),
+			(await fixture.session.sessionManager.getEntries()).filter(
+				(entry) => entry.type === "message" && entry.message.role === "assistant",
+			),
 		).toHaveLength(1);
 	});
 

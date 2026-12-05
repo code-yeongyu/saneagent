@@ -79,7 +79,7 @@ export function createHookTrustEntry(
 	};
 }
 
-export function hashCommandHook(handler: ExecutableHookHandler, options: HookTrustOptions = {}): string {
+function hashCommandHook(handler: ExecutableHookHandler, options: HookTrustOptions = {}): string {
 	const platform = options.platform ?? process.platform;
 	const hook: { [key: string]: JsonValue | undefined } = {
 		async: false,

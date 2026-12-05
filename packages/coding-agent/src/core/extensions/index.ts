@@ -198,6 +198,12 @@ export type {
 	SessionParkedEvent,
 	SessionResumedEvent,
 	SessionShutdownEvent,
+	SessionStopEvent,
+	SessionStopFailedItem,
+	SessionStopItem,
+	SessionStopOwnerReport,
+	SessionStopReport,
+	SessionStopResult,
 	// Events - Session
 	SessionStartEvent,
 	SessionTreeEvent,
@@ -212,6 +218,7 @@ export type {
 	// Events - Tool
 	ToolCallEvent,
 	ToolCallEventResult,
+	ToolCallReadyEvent,
 	// Tools
 	ToolDefinition,
 	// Events - Tool Execution

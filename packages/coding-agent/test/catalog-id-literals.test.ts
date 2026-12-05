@@ -26,12 +26,6 @@ const ALLOWED: ReadonlyArray<{ file: string; provider: string; id: string; why: 
 		why: "the -ultrafast service-tier variant is the subject",
 	},
 	{
-		file: "model-runtime-cloudflare-compat.test.ts",
-		provider: "cloudflare-ai-gateway",
-		id: "workers-ai/@cf/moonshotai/kimi-k2.6",
-		why: "the compat of that Workers AI model is the subject",
-	},
-	{
 		file: "model-runtime-images.test.ts",
 		provider: "openrouter",
 		id: "openrouter/auto",

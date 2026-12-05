@@ -85,6 +85,8 @@ describe("a released session leaves no handover-parked entry (senpi#6444)", () =
 			name: "its last client closes it",
 			end: async (host, sessionId, sessionPath) => {
 				await host.attach(sessionPath, "closer");
+				// senpi#6245: the rig's driver holds the session; let go so the closer is its last client.
+				await host.send({ type: "release_attachment", id: "driver-off", sessionId });
 				return host.send({ type: "close_session", id: "close", sessionId }, "closer");
 			},
 			answered: true,
@@ -114,7 +116,9 @@ describe("a released session leaves no handover-parked entry (senpi#6444)", () =
 
 			expect(answer).toMatchObject({ success: answered });
 			expect(await entries(host)).toHaveLength(kept ? 1 : 0);
-			expect(await successorReopens(host)).toHaveLength(kept ? 1 : 0);
+			// senpi#7609: a kept session that ended with no work stays parked on the successor, its entry still there.
+			expect(await successorReopens(host)).toEqual([]);
+			expect(await entries(host)).toHaveLength(kept ? 1 : 0);
 		});
 	}
 });

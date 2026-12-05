@@ -31,8 +31,8 @@ function createDeferred(): Deferred {
 	return { promise, resolve };
 }
 
-function compactionEntryCount(harness: Harness): number {
-	return harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction").length;
+async function compactionEntryCount(harness: Harness): Promise<number> {
+	return (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "compaction").length;
 }
 
 function agentMessagesContaining(harness: Harness, text: string): number {
@@ -109,7 +109,7 @@ async function reloadHarnessFromSessionFile(
 	session.subscribe((event) => {
 		events.push(event);
 	});
-	session.agent.state.messages = sessionManager.buildSessionContext().messages;
+	session.agent.state.messages = (await sessionManager.buildSessionContext()).messages;
 	return { session, sessionManager, events };
 }
 
@@ -162,7 +162,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 		releasePreparation.resolve();
 
 		await expect(compactPromise).rejects.toThrow();
-		expect(compactionEntryCount(harness)).toBe(0);
+		expect(await compactionEntryCount(harness)).toBe(0);
 		expect(agentMessagesContaining(harness, "arrived mid-compaction")).toBe(1);
 		expect(harness.eventsOfType("compaction_end").filter((event) => event.accepted === true)).toHaveLength(0);
 	});
@@ -191,7 +191,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 		releaseGeneration.resolve();
 
 		await expect(compactPromise).rejects.toThrow();
-		expect(compactionEntryCount(harness)).toBe(0);
+		expect(await compactionEntryCount(harness)).toBe(0);
 		expect(agentMessagesContaining(harness, "arrived mid-compaction")).toBe(1);
 		expect(harness.eventsOfType("compaction_end").filter((event) => event.accepted === true)).toHaveLength(0);
 	});
@@ -229,7 +229,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 			content: [{ type: "text", text: "seed pending persistence boundary" }],
 			timestamp: payloadTimestamp - 1,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			{
 				...fauxAssistantMessage("delayed assistant payload"),
@@ -251,7 +251,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 		const delayedPrompt = harness.session.prompt("produce a delayed assistant");
 		void delayedPrompt.catch(() => undefined);
 		await assistantEndStarted.promise;
-		const firstEntry = harness.sessionManager.getEntries()[0];
+		const firstEntry = (await harness.sessionManager.getEntries())[0];
 		if (!firstEntry) throw new Error("Expected a persisted entry before compaction");
 
 		const applied = await harness.session.applyCompaction(
@@ -267,7 +267,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 
 		releaseAssistantEnd.resolve();
 		await delayedPrompt;
-		const branch = harness.sessionManager.getBranch();
+		const branch = await harness.sessionManager.getBranch();
 		const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
 		const delayedAssistantIndex = branch.findIndex(
 			(entry) => entry.type === "message" && getMessageText(entry.message).includes("delayed assistant payload"),
@@ -324,7 +324,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 			content: [{ type: "text", text: "seed pending persistence boundary" }],
 			timestamp: payloadTimestamp - 1,
 		});
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		harness.setResponses([
 			{
 				...fauxAssistantMessage("delayed assistant payload"),
@@ -346,7 +346,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 		const delayedPrompt = harness.session.prompt("produce a delayed assistant");
 		void delayedPrompt.catch(() => undefined);
 		await assistantEndStarted.promise;
-		const firstEntry = harness.sessionManager.getEntries()[0];
+		const firstEntry = (await harness.sessionManager.getEntries())[0];
 		if (!firstEntry) throw new Error("Expected a persisted entry before compaction");
 
 		const applied = await harness.session.applyCompaction(
@@ -379,7 +379,7 @@ describe("Regression: stale compaction generation after a revision change", () =
 		});
 
 		try {
-			const branch = reloaded.sessionManager.getBranch();
+			const branch = await reloaded.sessionManager.getBranch();
 			const compactionIndex = branch.findIndex((entry) => entry.type === "compaction");
 			const delayedAssistantIndex = branch.findIndex(
 				(entry) => entry.type === "message" && getMessageText(entry.message).includes("delayed assistant payload"),

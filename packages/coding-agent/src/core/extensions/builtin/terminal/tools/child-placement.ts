@@ -129,7 +129,7 @@ function bashIdOf(value: unknown): string | undefined {
 	return typeof id === "string" ? id : undefined;
 }
 
-export function lostSessionResult(id: string, generation: number): AgentToolResult<unknown> {
+function lostSessionResult(id: string, generation: number): AgentToolResult<unknown> {
 	return {
 		content: [
 			{

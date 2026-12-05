@@ -65,21 +65,23 @@ function lifecycleBinding(h: Harness): LifecycleSessionBinding {
 	return (h.session as unknown as { _lifecycleBinding: LifecycleSessionBinding })._lifecycleBinding;
 }
 
-function customEntries(h: Harness, customType: string): unknown[] {
-	return h.sessionManager
-		.getEntries()
-		.flatMap((entry) => (entry.type === "custom" && entry.customType === customType ? [entry.data] : []));
+async function customEntries(h: Harness, customType: string): Promise<unknown[]> {
+	return (await h.sessionManager.getEntries()).flatMap((entry) =>
+		entry.type === "custom" && entry.customType === customType ? [entry.data] : [],
+	);
 }
 
-function noticeIds(h: Harness): string[] {
-	return customEntries(h, "session-notice").flatMap((data) => {
+async function noticeIds(h: Harness): Promise<string[]> {
+	return (await customEntries(h, "session-notice")).flatMap((data) => {
 		const notice = data as { noticeId?: string; notices?: Array<{ noticeId: string }> };
 		return notice.notices?.map((item) => item.noticeId) ?? (notice.noticeId === undefined ? [] : [notice.noticeId]);
 	});
 }
 
-function consumedNoticeIds(h: Harness): string[] {
-	return customEntries(h, "session-notices-consumed").flatMap((data) => (data as { noticeIds: string[] }).noticeIds);
+async function consumedNoticeIds(h: Harness): Promise<string[]> {
+	return (await customEntries(h, "session-notices-consumed")).flatMap(
+		(data) => (data as { noticeIds: string[] }).noticeIds,
+	);
 }
 
 function transcriptText(h: Harness): string {
@@ -120,18 +122,18 @@ function sendTaskCompletion(pi: ExtensionAPI, index: number): Promise<string> {
 	);
 }
 
-function expectNoEngineTurnRecords(h: Harness): void {
-	expect(customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toEqual([]);
-	expect(customEntries(h, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([]);
-	expect(customEntries(h, ENGINE_PAUSED_ENTRY_TYPE)).toEqual([]);
+async function expectNoEngineTurnRecords(h: Harness): Promise<void> {
+	expect(await customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toEqual([]);
+	expect(await customEntries(h, ENGINE_TURN_LIMIT_ENTRY_TYPE)).toEqual([]);
+	expect(await customEntries(h, ENGINE_PAUSED_ENTRY_TYPE)).toEqual([]);
 }
 
-function expectHeldForInterruptedRun(h: Harness, held: number): void {
+async function expectHeldForInterruptedRun(h: Harness, held: number): Promise<void> {
 	expect(h.faux.state.callCount).toBe(0);
 	expect(h.session.paused).toBe(true);
 	expect(h.session.holds.map((hold) => hold.key)).toEqual(["interrupted-run"]);
 	expect(h.session.pausedNoticeCount).toBe(held);
-	expect(noticeIds(h)).toHaveLength(held);
+	expect(await noticeIds(h)).toHaveLength(held);
 }
 
 async function resumeOnce(h: Harness): Promise<void> {
@@ -140,8 +142,8 @@ async function resumeOnce(h: Harness): Promise<void> {
 	expect(h.faux.state.callCount).toBe(1);
 	expect(h.session.paused).toBe(false);
 	expect(h.session.pausedNoticeCount).toBe(0);
-	expect(consumedNoticeIds(h).toSorted()).toEqual(noticeIds(h).toSorted());
-	expect(customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toEqual([]);
+	expect((await consumedNoticeIds(h)).toSorted()).toEqual((await noticeIds(h)).toSorted());
+	expect(await customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toEqual([]);
 }
 
 it("holds task completions and monitor events refused after the run was flagged interrupted, and delivers them on Resume", async () => {
@@ -159,8 +161,8 @@ it("holds task completions and monitor events refused after the run was flagged 
 
 	// Then none is refused, starts a turn, or counts as an engine turn, and the interrupted run holds every one.
 	expect(outcomes).toEqual(Array.from({ length: SENDS }, () => "accepted"));
-	expectNoEngineTurnRecords(h);
-	expectHeldForInterruptedRun(h, SENDS);
+	await expectNoEngineTurnRecords(h);
+	await expectHeldForInterruptedRun(h, SENDS);
 
 	// When the user resumes.
 	await resumeOnce(h);
@@ -189,8 +191,8 @@ it("holds automatic deliveries for a reopened interrupted session that no host h
 
 	// Then none is refused or counted, and the interrupted run holds them.
 	expect(outcomes).toEqual(Array.from({ length: SENDS }, () => "accepted"));
-	expectNoEngineTurnRecords(h);
-	expectHeldForInterruptedRun(h, SENDS);
+	await expectNoEngineTurnRecords(h);
+	await expectHeldForInterruptedRun(h, SENDS);
 
 	// When the user resumes, then every held notice is consumed by one turn that carries the latest event once.
 	await resumeOnce(h);
@@ -213,8 +215,8 @@ it("still counts automatic turns that really start and pauses them for no work",
 	// Then each started turn counts, and the turn past the limit is paused for doing no work.
 	expect(outcomes).toEqual(Array.from({ length: SENDS }, () => "accepted"));
 	expect(h.faux.state.callCount).toBe(TOOL_FREE_LIMIT);
-	expect(customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toHaveLength(TOOL_FREE_LIMIT);
-	expect(customEntries(h, ENGINE_PAUSED_ENTRY_TYPE)).toEqual([
+	expect(await customEntries(h, ENGINE_TURN_START_ENTRY_TYPE)).toHaveLength(TOOL_FREE_LIMIT);
+	expect(await customEntries(h, ENGINE_PAUSED_ENTRY_TYPE)).toEqual([
 		expect.objectContaining({ reason: "cap-per-minute", count: TOOL_FREE_LIMIT }),
 	]);
 	expect(h.session.holds).toEqual([]);

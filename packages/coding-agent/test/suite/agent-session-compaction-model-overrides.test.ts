@@ -4,7 +4,7 @@ import { ModelUsabilityBudgetError } from "../../src/core/extensions/builtin/com
 import type { SessionBeforeCompactEvent } from "../../src/core/extensions/index.ts";
 import { createHarness, type Harness } from "./harness.ts";
 
-function seedHistory(harness: Harness, totalTokens = 650): string {
+async function seedHistory(harness: Harness, totalTokens = 650): Promise<string> {
 	const model = harness.session.model!;
 	let recentUserId = "";
 	for (const label of ["old", "recent"]) {
@@ -22,7 +22,7 @@ function seedHistory(harness: Harness, totalTokens = 650): string {
 			usage: { ...assistant.usage, input: totalTokens, totalTokens },
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 	return recentUserId;
 }
 
@@ -65,7 +65,7 @@ describe("AgentSession compaction model overrides", () => {
 				],
 			});
 			harnesses.push(harness);
-			const recentUserId = seedHistory(harness, path === "pre-prompt" ? 2500 : 650);
+			const recentUserId = await seedHistory(harness, path === "pre-prompt" ? 2500 : 650);
 
 			if (path === "manual") {
 				await harness.session.compact();
@@ -148,7 +148,7 @@ describe("AgentSession compaction model overrides", () => {
 			},
 		});
 		harnesses.push(harness);
-		const recentUserId = seedHistory(harness, 2500);
+		const recentUserId = await seedHistory(harness, 2500);
 		const budgets: Array<number | undefined> = [];
 		harness.setResponses([
 			(_context, options) => {
@@ -160,7 +160,7 @@ describe("AgentSession compaction model overrides", () => {
 		if (path === "manual") await harness.session.compact();
 		else await harness.session.prompt("continue");
 		expect(budgets).toEqual([1600]);
-		expect(harness.sessionManager.getEntries().find((entry) => entry.type === "compaction")).toMatchObject({
+		expect((await harness.sessionManager.getEntries()).find((entry) => entry.type === "compaction")).toMatchObject({
 			firstKeptEntryId: recentUserId,
 			summary: "built-in summary",
 		});
@@ -193,13 +193,13 @@ describe("AgentSession compaction model overrides", () => {
 			],
 		});
 		harnesses.push(harness);
-		seedHistory(harness, 2500);
+		await seedHistory(harness, 2500);
 		harness.setResponses([fauxAssistantMessage("small response")]);
 		await harness.session.prompt("continue on small");
 		expect(harness.eventsOfType("compaction_start")).toHaveLength(0);
 		// Retain usage from the small model: the switch projection below must still
 		// account for it.
-		seedHistory(harness, 2500);
+		await seedHistory(harness, 2500);
 		// Fork deviation (senpi): upstream switches to the 10000-token "big" model and
 		// expects its 8000-token reserve override to drive the next compaction. The
 		// fork's model-switch usability guard (projectModelUsabilityBudget, pinned by
@@ -233,7 +233,7 @@ describe("AgentSession compaction model overrides", () => {
 			},
 		});
 		harnesses.push(harness);
-		seedHistory(harness);
+		await seedHistory(harness);
 		const getAuth = harness.session.modelRuntime.getAuth.bind(harness.session.modelRuntime);
 		vi.spyOn(harness.session.modelRuntime, "getAuth").mockImplementation(async (model, ...args) => {
 			harness.session.agent.state.model = harness.getModel("second")!;
