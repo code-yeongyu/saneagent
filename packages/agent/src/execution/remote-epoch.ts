@@ -32,6 +32,21 @@ export interface HandEpochFence {
  */
 export type ScopeOwner = string | { readonly principal: string; readonly epoch: number };
 
+/**
+ * A record read that failed (`refreshOwner` rejected; its error is the `cause`). The hand cannot tell whether the raiser
+ * owns the scope, so the floor is refused `peer_unauthorized` and this error goes to the executor's `onFault`: the
+ * session's gate settles on the refusal instead of waiting for a `resend` (senpi#6040).
+ */
+export class OwnerRecordReadError extends Error {
+	readonly scope: string;
+
+	constructor(scope: string, cause: unknown) {
+		super(`The owner record of scope ${scope} could not be read`, { cause });
+		this.name = "OwnerRecordReadError";
+		this.scope = scope;
+	}
+}
+
 export interface HandEpochFenceOptions {
 	/**
 	 * The hand's copy of the record of the brain principal that owns each scope's session now: the embedder's placement
@@ -45,6 +60,11 @@ export interface HandEpochFenceOptions {
 	 * joined a read already in flight reads once more when that read still leaves it ahead. It runs before the raise joins
 	 * the ledger's admission line, so a slow read never holds a ledger step. A copy that names a bare principal is never
 	 * refreshed; a missing copy, or a removal the newest read found, is. Without it, the copy decides.
+	 *
+	 * Any authenticated sender can force a read by raising above the copy: until the record is read, a new owner and a
+	 * stale copy look the same. A sender holds at most one read in flight (its next raise that needs one waits for it),
+	 * so it can force reads one after another but never in parallel (senpi#6040). A read that rejects refuses the raise
+	 * `peer_unauthorized` and reaches the executor's `onFault` as an `OwnerRecordReadError`.
 	 */
 	readonly refreshOwner?: (scope: string) => Promise<ScopeOwner | undefined>;
 	/**
@@ -87,25 +107,30 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 			floors.set(document.key.slice(EPOCH_FLOOR_PREFIX.length), decodeFloor(document.data));
 	})();
 
-	/** One record read: what it answered (`undefined`: the record is removed) and its place in this fence's read order. */
-	interface RecordRead {
-		readonly owner: ScopeOwner | undefined;
-		readonly seq: number;
-	}
-	let reads = 0;
-	const reading = new Map<string, Promise<RecordRead>>();
-	/** The newest read per scope, a removal included: until a newer read, it outranks any copy no newer than it. */
-	const lastRead = new Map<string, RecordRead>();
-	const refreshed = (scope: string, read: NonNullable<typeof refreshOwner>): Promise<RecordRead> => {
+	const reading = new Map<string, Promise<ScopeOwner | undefined>>();
+	/**
+	 * The newest record read per scope (`undefined`: it found the record removed): until a newer read, it outranks any copy
+	 * no newer than it. Kept only while it can change a decision: a removal is not kept for a scope with no copy and no
+	 * earlier read, and a read is dropped once the copy names its epoch or a later one (senpi#6040).
+	 */
+	const lastRead = new Map<string, ScopeOwner | undefined>();
+	/** Each sender's latest record read, settled or not; the sender's next read starts after it. */
+	const readBy = new Map<string, Promise<unknown>>();
+	const refreshed = (scope: string, read: NonNullable<typeof refreshOwner>): Promise<ScopeOwner | undefined> => {
 		const inFlight = reading.get(scope);
 		if (inFlight !== undefined) return inFlight;
-		const seq = ++reads;
 		const next = read(scope)
-			.then((owner) => {
-				const result: RecordRead = { owner, seq };
-				if ((lastRead.get(scope)?.seq ?? 0) < seq) lastRead.set(scope, result);
-				return result;
-			})
+			.then(
+				(owner) => {
+					// Reads of one scope never overlap, so this one is the newest.
+					if (owner !== undefined || lastRead.has(scope) || ownerOf(scope) !== undefined)
+						lastRead.set(scope, owner);
+					return owner;
+				},
+				(error: unknown) => {
+					throw new OwnerRecordReadError(scope, error);
+				},
+			)
 			.finally(() => reading.delete(scope));
 		reading.set(scope, next);
 		return next;
@@ -113,34 +138,51 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 	/** The owner the hand believes now: the copy, unless the newest read is newer than it or found the record removed. */
 	const copyOf = (scope: string): ScopeOwner | undefined => {
 		const copy = ownerOf(scope);
-		const read = lastRead.get(scope)?.owner;
 		// Fail closed: a missing copy, or a read that found the record removed, names no owner. A raise arriving then reads
 		// the record before it joins the line (I1) and decides on the newest read at its turn (I2); a raise already on the
 		// line with no read of its own is refused `peer_unauthorized`, since no read runs inside the line.
-		if (copy === undefined || (lastRead.has(scope) && read === undefined)) return undefined;
-		if (typeof read !== "object" || typeof copy === "string") return copy;
-		return copy.epoch >= read.epoch ? copy : read;
+		if (copy === undefined || !lastRead.has(scope)) return copy;
+		const read = lastRead.get(scope);
+		if (read === undefined) return undefined;
+		if (typeof read === "object" && typeof copy === "object" && copy.epoch < read.epoch) return read;
+		lastRead.delete(scope);
+		return copy;
 	};
-	/** The record read a raise needs (`undefined`: none; the copy decides at the raise's turn on the admission line). */
-	const readFor = async (scope: string, epoch: number): Promise<RecordRead | undefined> => {
-		const ahead = (owner: ScopeOwner | undefined): boolean =>
-			typeof owner !== "string" && epoch > (owner?.epoch ?? 0);
-		if (!ahead(copyOf(scope)) || refreshOwner === undefined) return undefined;
-		// A read already in flight may have started before this raiser's claim landed; if it still leaves the raise ahead,
-		// read once more (that read starts after this raise arrived, so after its claim).
-		const joined = reading.has(scope);
-		const first = await refreshed(scope, refreshOwner);
-		return joined && ahead(first.owner) ? refreshed(scope, refreshOwner) : first;
+	const above = (owner: ScopeOwner | undefined, epoch: number): boolean =>
+		typeof owner !== "string" && epoch > (owner?.epoch ?? 0);
+	/** Whether the raise read the record (false: the copy decides at its turn on the admission line). */
+	const readFor = async (scope: string, epoch: number, sender: string): Promise<boolean> => {
+		if (refreshOwner === undefined || !above(copyOf(scope), epoch)) return false;
+		const prior = readBy.get(sender);
+		const own = (async () => {
+			await prior;
+			if (!above(copyOf(scope), epoch)) return false;
+			// A read already in flight may have started before this raiser's claim landed; if it still leaves the raise ahead,
+			// read once more (that read starts after this raise arrived, so after its claim).
+			const joined = reading.has(scope);
+			const first = await refreshed(scope, refreshOwner);
+			if (joined && above(first, epoch)) await refreshed(scope, refreshOwner);
+			return true;
+		})();
+		const settled = own.then(
+			() => undefined,
+			() => undefined,
+		);
+		readBy.set(sender, settled);
+		void settled.then(() => {
+			if (readBy.get(sender) === settled) readBy.delete(sender);
+		});
+		return own;
 	};
-	/** The owner a raise is decided on, at its turn: the newest read by then (its own or a later one), unless the copy
-	 * names a higher epoch; with no read of its own, the copy as the hand believes it then. */
-	const ownerAtTurn = (scope: string, read: RecordRead | undefined): ScopeOwner | undefined => {
-		if (read === undefined) return copyOf(scope);
+	/** The owner a raise is decided on, at its turn: the newest read for its scope (its own or a later one), unless the
+	 * copy names a higher epoch; with no read of its own, or once the copy caught up with the reads, the copy as the hand
+	 * believes it then. */
+	const ownerAtTurn = (scope: string, read: boolean): ScopeOwner | undefined => {
+		if (!read || !lastRead.has(scope)) return copyOf(scope);
 		const newest = lastRead.get(scope);
-		const decided = newest !== undefined && newest.seq > read.seq ? newest.owner : read.owner;
-		if (decided === undefined) return undefined;
+		if (newest === undefined) return undefined;
 		const copy = ownerOf(scope);
-		return typeof copy === "object" && typeof decided === "object" && copy.epoch > decided.epoch ? copy : decided;
+		return typeof copy === "object" && typeof newest === "object" && copy.epoch > newest.epoch ? copy : newest;
 	};
 
 	const raiseNow = async (
@@ -176,7 +218,7 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 		ready,
 		async raise(scope, epoch, sender) {
 			await ready;
-			const read = await readFor(scope, epoch);
+			const read = await readFor(scope, epoch, sender);
 			const run = (): Promise<FloorRaise> => raiseNow(scope, epoch, sender, ownerAtTurn(scope, read));
 			return durable === undefined ? run() : durable.admission.admit(run);
 		},
@@ -189,15 +231,27 @@ export function createHandEpochFence(options: HandEpochFenceOptions): HandEpochF
 	};
 }
 
-/** The hand's answer to a floor on `scope`: a hand with no fence refuses it, so its session never dispatches unfenced. */
+/**
+ * The hand's answer to a floor on `scope`: a hand with no fence refuses it, so its session never dispatches unfenced. A
+ * failed owner-record read is answered too (refused, the error to `onFault`), so the session's gate never waits on it;
+ * any other failure rejects, as from a hand that died.
+ */
 export async function answerFloor(
 	fence: HandEpochFence | undefined,
 	scope: string,
 	epoch: number,
 	sender: string,
+	onFault: (error: unknown) => void,
 ): Promise<RemoteHandMessage> {
 	if (fence === undefined) return { kind: "floor_refused", reason: "epoch_unsupported" };
-	const raised = await fence.raise(scope, epoch, sender);
+	let raised: FloorRaise;
+	try {
+		raised = await fence.raise(scope, epoch, sender);
+	} catch (error) {
+		if (!(error instanceof OwnerRecordReadError)) throw error;
+		onFault(error);
+		raised = { kind: "refused", reason: "peer_unauthorized" };
+	}
 	return raised.kind === "acked"
 		? { kind: "floor_ack", floor: raised.floor }
 		: { kind: "floor_refused", reason: raised.reason };

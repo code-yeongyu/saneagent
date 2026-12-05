@@ -133,6 +133,8 @@ export {
 	HAND_SELF_SENDER,
 	type HandEpochFence,
 	type HandEpochFenceOptions,
+	OwnerRecordReadError,
+	type ScopeOwner,
 } from "./execution/remote-epoch.ts";
 export {
 	base64Length,

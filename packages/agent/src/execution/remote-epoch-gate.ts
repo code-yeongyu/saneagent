@@ -4,7 +4,8 @@ import type { RemoteFloor, RemoteFloorAck, RemoteFloorRefused } from "./remote-p
  * A session's side of the epoch floor (brain/hand S35): an owner at `epoch` dispatches a scope lane's calls only after
  * the hand acked exactly that epoch on the lane. An ack above it means a newer owner holds the session, an ack below it
  * means the owner record names a later epoch than this owner's (senpi#5860), and a refusal means this sender may not own
- * it; in each case the lane never dispatches again (`epoch_superseded`, or the refusal).
+ * it; in each case the lane never dispatches again (`epoch_superseded`, or the refusal). An ack below the epoch caused by
+ * a hand defect reads the same as a real supersede: the separate `epoch_floor_mismatch` diagnostic is gone (senpi#6040).
  */
 export interface EpochGate {
 	/** Resolves `undefined` once `lane` may dispatch, or the reason it never will. The first ask sends the floor. */
