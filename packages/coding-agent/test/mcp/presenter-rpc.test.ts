@@ -279,6 +279,9 @@ it.each(["legacy", "modern", "modern-parallel"] as const)(
 				await configureMcpElicitation(
 					legacy,
 					Object.assign(() => ui, { enforced: () => true }),
+					undefined,
+					undefined,
+					"configured-server-canary",
 				);
 				const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 				await legacyServer.connect(serverTransport);

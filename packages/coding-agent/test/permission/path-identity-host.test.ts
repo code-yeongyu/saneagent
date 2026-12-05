@@ -20,7 +20,7 @@ import {
 import type { ResolverRequest } from "../../src/core/extensions/builtin/permission-system/path-identity-protocol.ts";
 import { PermissionService } from "../../src/core/extensions/builtin/permission-system/service.ts";
 import { DeniedError, type Rule } from "../../src/core/extensions/builtin/permission-system/types.ts";
-import { type FixtureTransport, fixtureTransport } from "./path-identity-fixtures.ts";
+import { confirmableFixtureRoot, type FixtureTransport, fixtureTransport } from "./path-identity-fixtures.ts";
 
 const DEADLINE = resolverDeadlineMs(2000);
 const requestPath = (request: ResolverRequest): string =>
@@ -68,7 +68,7 @@ describe("path identity resolver worker (design 6.7 / 11.1.3)", () => {
 	beforeEach(() => {
 		vi.useFakeTimers();
 		events.length = 0;
-		root = mkdtempSync(join(tmpdir(), "resolver-host-"));
+		root = confirmableFixtureRoot("resolver-host-");
 		real = realpathSync.native(root);
 		mkdirSync(join(root, "real"));
 		writeFileSync(join(root, "real", "secret"), "S");
@@ -153,31 +153,39 @@ describe("path identity resolver worker (design 6.7 / 11.1.3)", () => {
 	});
 
 	it("a wedge on one volume key leaves another key fully served (R3-M2) and the boot-volume keys are independent", async () => {
+		// The wedged volume is a dedicated automount no fixture root can sit under. Wedging /home instead failed on every
+		// host whose temp directory is under /home (#7403): the served walk below runs on the real fixture root, which this
+		// darwin mount table maps to the wedged /home key, so the open breaker rejected it.
+		const wedged = "/System/Volumes/Data/wedged";
 		const snapshot = parseMountTable(
 			[
 				"/dev/disk1 on / (apfs, local)",
 				"/dev/disk2 on /System/Volumes/Data (apfs, local)",
 				"map auto_home on /System/Volumes/Data/home (autofs, nobrowse)",
+				`map -hosts on ${wedged} (autofs, nobrowse)`,
 			].join("\n"),
 			"darwin",
 		);
 		const resolver = make(() =>
 			fixtureTransport({
 				snapshot,
-				firmlinks: ["/Users", "/private", "/home", "/tmp"],
-				stall: (request) => requestPath(request).startsWith("/home/"),
+				firmlinks: ["/Users", "/private", "/home", "/tmp", "/wedged"],
+				stall: (request) => requestPath(request).startsWith("/wedged/"),
 			}),
 		);
 		resolver.start();
+		expect(resolver.volumeKey("/wedged/x")).toBe(wedged);
 		expect(resolver.volumeKey("/home/x")).toBe("/System/Volumes/Data/home");
 		expect(resolver.volumeKey("/Users/x")).toBe("/System/Volumes/Data");
 		expect(resolver.volumeKey("/usr/bin/x")).toBe("/");
+		expect(resolver.volumeKey(root)).not.toBe(wedged);
 		for (let attempt = 0; attempt < 2; attempt++) {
-			const stalled = settled(resolver.detect(`/home/wedged${attempt}`));
+			const stalled = settled(resolver.detect(`/wedged/stalled${attempt}`));
 			await flush(DEADLINE);
 			expect(await stalled).toEqual({ ok: true, value: true });
 		}
-		expect(resolver.breakerState("/System/Volumes/Data/home")).toBe("open");
+		expect(resolver.breakerState(wedged)).toBe("open");
+		expect(resolver.breakerState("/System/Volumes/Data/home")).toBe("closed");
 		expect(resolver.breakerState("/System/Volumes/Data")).toBe("closed");
 		expect(resolver.breakerState("/")).toBe("closed");
 		const served = resolver.walk(`${root}/link/secret`);
@@ -344,13 +352,60 @@ describe("resolver worker that cannot start (fail safe, fail loud)", () => {
 				identity: await plain,
 			}).action,
 		).toBe("allow");
+		// A path the kernel could not resolve is refused while a deny of its class exists, as with a live worker.
 		const unresolved = s.prepareIdentity("read", [`${root}/link/notes.txt`], root, { unresolvable: "EACCES" });
 		expect(
 			s.dispatchDecision("read", `${root}/link/notes.txt`, {
 				ruleAliases: [`${root}/link/notes.txt`],
 				identity: await unresolved,
 			}).action,
-		).toBe("allow");
+		).toBe("deny");
+		await resolver.close();
+	});
+
+	it("with the worker unavailable, a link into a denied directory is denied in both spellings, and a plain read stays allowed", async () => {
+		// The compiled omo shipped without the worker: path rules must fail closed, not match by spelling only.
+		const resolver = createPathIdentityResolver({
+			spawn: () => fixtureTransport({ startupError: "ERR_MODULE_NOT_FOUND" }),
+			log: () => {},
+			fatal: () => {},
+		});
+		const unavailable = new Promise<void>((resolve) =>
+			resolver.onState((event) => event.state === "unavailable" && resolve()),
+		);
+		resolver.start();
+		await unavailable;
+		const real = realpathSync.native(root);
+		mkdirSync(join(root, "vault"));
+		writeFileSync(join(root, "vault", "token"), "T");
+		symlinkSync(join(root, "vault"), join(root, "real", "handle"));
+		symlinkSync(join(root, "real"), join(root, "view"));
+		const askFor = (service: PermissionService, written: string) =>
+			settled(
+				service.ask(
+					{ sessionID: "s", permission: "read", patterns: [written], always: [written], metadata: {} },
+					{ autoApproveAsk: true, executed: [written] },
+				),
+			);
+		const service = (pattern: string) =>
+			new PermissionService(
+				[allow("*"), deny(pattern)],
+				[],
+				createLocalEventEmitter(),
+				undefined,
+				root,
+				undefined,
+				resolver,
+			);
+		// A link the agent made, pointing into the denied directory.
+		const byRealRule = service(`${real}/vault/**`);
+		expect((await askFor(byRealRule, `${real}/real/handle/token`)).ok).toBe(false);
+		expect((await askFor(byRealRule, `${real}/vault/token`)).ok).toBe(false);
+		expect(await askFor(byRealRule, `${real}/real/notes.txt`)).toEqual({ ok: true, value: undefined });
+		// A rule written through a link meets the real path too.
+		const byLinkRule = service(`${real}/view/handle/**`);
+		expect((await askFor(byLinkRule, `${real}/vault/token`)).ok).toBe(false);
+		expect(await askFor(byLinkRule, `${real}/real/notes.txt`)).toEqual({ ok: true, value: undefined });
 		await resolver.close();
 	});
 
@@ -395,16 +450,12 @@ describe("resolver worker that cannot start (fail safe, fail loud)", () => {
 			undefined,
 			resolver,
 		);
-		expect(plainDeny.identityWanted("read")).toBe(false);
 		expect(await askFor(plainDeny, "read", "notes.txt", `${root}/real/notes.txt`)).toEqual({
 			ok: true,
 			value: undefined,
 		});
 		const denied = await askFor(plainDeny, "read", "app.env", `${root}/real/app.env`);
 		expect(denied.ok).toBe(false);
-		const spy = vi.spyOn(plainDeny, "dispatchDecision");
-		await askFor(plainDeny, "read", "notes.txt", `${root}/real/notes.txt`);
-		expect(spy.mock.calls.every(([, , options]) => options?.identity === undefined)).toBe(true);
 		await resolver.close();
 	});
 });
@@ -457,7 +508,7 @@ describe("permission service with a wedged or slow resolver (design 6.5, 6.5.1 /
 
 	beforeEach(() => {
 		vi.useFakeTimers();
-		root = mkdtempSync(join(tmpdir(), "resolver-service-"));
+		root = confirmableFixtureRoot("resolver-service-");
 		real = realpathSync.native(root);
 		mkdirSync(join(root, "real", "dir"), { recursive: true });
 		mkdirSync(join(root, "plain"));

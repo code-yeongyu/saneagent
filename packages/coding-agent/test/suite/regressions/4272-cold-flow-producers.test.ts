@@ -1,9 +1,9 @@
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionEntry } from "../../../src/core/session-manager.ts";
-import { RpcSessionRegistry, type RpcSessionEntry } from "../../../src/modes/rpc/session-registry.ts";
 import { dataOf, statusHost } from "../rpc-session-status-support.ts";
 import { EVENT_SAFETY_MS } from "./4272-worker-acceptance-support.ts";
+import { observeInProcessOpens } from "../rpc-in-process-entry-support.ts";
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -16,12 +16,10 @@ afterEach(() => {
 it("RULING-33 cond. 2 real producers drive edit, context-edit removal, compaction removal and branch into compact state", async () => {
 	vi.stubEnv("SENPI_ENGINE_SOCKET_COMPACT_UPDATES", "1");
 	await using host = await statusHost();
-	const admissions = vi.spyOn(RpcSessionRegistry.prototype, "getForCommand");
+	const admissions = observeInProcessOpens(host);
 	const client = host.client("flows");
 	const sessionId = String(dataOf(await client.request({ type: "open_session", cwd: host.cwd })).sessionId);
-	const entry = admissions.mock.results.findLast((result) => result.type === "return")?.value as
-		| RpcSessionEntry
-		| undefined;
+	const entry = admissions.entryFor(sessionId);
 	const lane = entry?.acceptance;
 	const manager = entry?.runtime?.session.sessionManager;
 	if (!lane || !manager) throw new Error("no real lane");
@@ -37,8 +35,10 @@ it("RULING-33 cond. 2 real producers drive edit, context-edit removal, compactio
 		dataOf(await client.request({ type: "prompt", sessionId, message }));
 		await done;
 	}
-	const find = (text: string): SessionEntry => {
-		const found = manager.getBranch().find((each) => each.type === "message" && JSON.stringify(each).includes(text));
+	const find = async (text: string): Promise<SessionEntry> => {
+		const found = (await manager.getBranch()).find(
+			(each) => each.type === "message" && JSON.stringify(each).includes(text),
+		);
 		if (!found) throw new Error(`no entry ${text}`);
 		return found;
 	};
@@ -55,22 +55,22 @@ it("RULING-33 cond. 2 real producers drive edit, context-edit removal, compactio
 		}
 	};
 	const has = (view: readonly string[], text: string) => view.some((message) => message.includes(text));
-	const first = find("u-one");
+	const first = await find("u-one");
 	const before = await settle();
 	for (const text of ["u-one", "a-one", "u-two", "a-two", "u-three", "a-three"])
 		expect(has(before, text), text).toBe(true);
 
-	manager.appendContextEdit(find("a-one").id, { content: "a-one edited" });
+	manager.appendContextEdit((await find("a-one")).id, { content: "a-one edited" });
 	const edited = await settle();
 	expect(has(edited, "a-one edited")).toBe(true);
 	expect(edited.filter((message) => message.includes("a-one"))).toHaveLength(1);
 
-	manager.appendContextEdit(find("u-two").id, null);
+	manager.appendContextEdit((await find("u-two")).id, null);
 	const deleted = await settle();
 	expect(has(deleted, "u-two")).toBe(false);
 	expect(has(deleted, "a-two")).toBe(true);
 
-	manager.appendCompaction("summary", find("u-three").id, 0);
+	manager.appendCompaction("summary", (await find("u-three")).id, 0);
 	const compacted = await settle();
 	for (const text of ["u-one", "a-one", "a-two"]) expect(has(compacted, text), text).toBe(false);
 	for (const text of ["u-three", "a-three"]) expect(has(compacted, text), text).toBe(true);

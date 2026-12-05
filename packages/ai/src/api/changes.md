@@ -1,3 +1,479 @@
+## 2026-11-30 - Gemini 3/4 replay unsigned tool calls as text in every turn (senpi#6369)
+
+### What changed
+
+- `packages/ai/src/api/google-shared.ts`: `convertMessages` replays any assistant tool-call step that has no `thoughtSignature` as text for Gemini 3+, not only the current turn. A foreign provider's historical `functionCall` no longer reaches the request unsigned.
+- The Gemini major-version match accepts vendor- and path-prefixed ids (`google-gemini-4-neon`, `models/gemini-3-pro-preview`) via `/(?:^|[^a-z0-9])gemini(?:-live)?-(\d+)/`.
+- For Gemini 3+, `functionResponse` parts stay last when a user text message is merged with tool results, so a folded prompt or reminder after tool output no longer ends the request with a model turn (#3633). Gemini 2 keeps the legacy order.
+
+### Why
+
+Gemini 3/4 validates thought signatures on every replayed step. A session resumed on Gemini after another provider's tool calls carried an unsigned historical `functionCall` and returned `400 INVALID_ARGUMENT: Function call is missing a thought_signature in functionCall parts`. Text replay is used instead of `skip_thought_signature_validator` because Vertex rejects that sentinel (pi-mono #4032). This supersedes #4337, whose guard covered only the current turn, and absorbs #7414's prefix matching.
+
+### Why an extension could not handle it
+
+The message conversion and turn merging happen inside the Google provider adapter before any extension sees the request.
+
+### Expected merge conflict zones
+
+- MEDIUM: `convertMessages` in `google-shared.ts`, where the assistant-step replay and the user-part merge meet.
+- LOW: `getGeminiMajorVersion` and its call sites.
+
+## 2026-11-22 - Responses cache affinity honors the marked prompt prefix (senpi#5127)
+
+### What changed
+
+- `packages/ai/src/api/openai-prompt-cache.ts` uses the marked stable system text when deriving the cache key. Unmarked prompts keep their existing key.
+
+### Why
+
+- Volatile instructions after a shared prefix should reach the model without splitting otherwise identical cache keys.
+
+### Why an extension could not handle it
+
+- The Responses adapters derive the key after transcript normalization; the outgoing instructions and tool schemas are unchanged.
+
+### Expected merge conflict zones
+
+- LOW: the system-text input to the existing v1 hash in `packages/ai/src/api/openai-prompt-cache.ts`.
+
+## 2026-11-22 - Serialize streamed reasoning details once per thinking block (senpi#3934)
+
+### What changed
+
+- `packages/ai/src/api/openai-completions.ts` accumulates reasoning details per thinking block and writes their merged JSON to the existing signature slot when the block finishes, including on an interrupted stream.
+
+### Why
+
+- `packages/ai/src/api/openai-completions.ts` previously parsed and serialized the growing signature after every detail. The final signature needs only one serialization.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-completions.ts` owns the provider detail loop and the normal and error finalizers; extensions see the resulting content, not the accumulation step.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/api/openai-completions.ts`: the streaming detail accumulator, detail loop, and thinking-block finalization.
+
+## 2026-11-22 - Summarized thinking is timed from the response start (senpi#3399, PR #7237)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: when the sent request's `thinking.display` was `"summarized"` and a non-redacted thinking block streamed, the final usage is stamped `reasoningSummarized: true`. The stamp is read from the params actually sent, so a sanitized or omitted display never earns the marker.
+- `packages/ai/src/api/bedrock-converse-stream.ts`: same stamp for Anthropic-Claude models whose request carried the `"summarized"` display (the resolution extracted into `bedrockThinkingDisplay`, replacing the inline GovCloud ternary). Non-Anthropic models (raw reasoning, not a summary) and GovCloud (no display field sent) stay unstamped.
+
+### Why
+
+- A summarized-thinking reply bills its reasoning tokens inside `usage.output` without a `usage.reasoning` count, so the TPS notice and the persisted generation window (`packages/agent/src/response-timing.ts`, senpi#3879) started at the first summary chunk and overstated the rate (senpi#3399).
+
+### Why an extension could not handle it
+
+- Only the provider adapter knows the request's reasoning-display mode; the timing layer must not guess summary semantics from stream content.
+
+### Expected merge conflict zones
+
+- LOW: usage finalization tails of both stream adapters; the Bedrock display extraction sits on the same lines as the GovCloud display omission.
+
+## 2026-11-22 - OpenAI-family SSE reports transport activity (senpi#4608)
+
+### What changed
+
+- `packages/ai/src/api/openai-completions.ts`, `packages/ai/src/api/openai-responses.ts`, and `packages/ai/src/api/azure-openai-responses.ts` report body chunks through a shared fetch wrapper before the SDK parses them.
+- `packages/ai/src/api/openai-codex-responses.ts` reports body chunks from its SSE reader before decoding. WebSocket paths are unchanged.
+
+### Why
+
+- SSE keep-alive comments never become assistant events. Reporting the bytes lets the agent loop re-arm its existing start and idle bounds while waiting for content.
+
+### Why an extension could not handle it
+
+- The SDK fetch boundary and the Codex SSE reader are internal to the adapters.
+
+### Expected merge conflict zones
+
+- LOW: the SDK client fetch options and the Codex `parseSSE` read loop.
+
+## 2026-11-22 - Preserve Mistral HTTP status in provider diagnostics (senpi#3251)
+
+### What changed
+
+- `packages/ai/src/api/mistral-conversations.ts`: attaches the response status to the HTTP error with the shared diagnostic carrier and copies it to the terminal assistant message without changing the displayed error.
+
+### Why
+
+- The response status distinguishes an actual 408 from a 400 whose body quotes one.
+
+### Why an extension could not handle it
+
+- The adapter sees the HTTP response before turning the failure into an assistant message.
+
+### Expected merge conflict zones
+
+- LOW: the non-OK response and stream catch in `packages/ai/src/api/mistral-conversations.ts`.
+
+## 2026-11-04 - Kimi K3.1 Pro never receives disabled thinking (senpi#5720)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts` omits disabled thinking for K3.1 Pro, including gateway rows without catalog metadata. The catalog models send only `output_config.effort: low` at their floor, whether the caller requests off or the agent has already clamped it to low.
+
+### Why
+
+- Kimi Code answers `thinking: {type: "disabled"}` on K3.1 Pro with `400 K3.1 Pro does not support disabled thinking mode`; no `thinking` plus effort `low` is accepted (code-yeongyu/oh-my-openagent#12316).
+
+### Why an extension could not handle it
+
+- The thinking block is built inside the Anthropic request builder.
+
+### Expected merge conflict zones
+
+- LOW: the marker list.
+
+## 2026-11-23 - sk-ant-oat API keys are sent as plain x-api-key instead of being refused (senpi#7391)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: `CLAUDE_OAUTH_TOKEN_MARKER`, `ClaudeOAuthTokenRefusedError`, `isClaudeOAuthTokenRefusedError` and `assertNotClaudeOAuthToken` are deleted, along with the assert calls in `stream()` and `streamSimple()`. An `sk-ant-oat` value given as an API key now takes the same path as any other key: the SDK client is built with `apiKey`, so the token goes out as `x-api-key` to the model's `baseUrl`.
+
+### Why
+
+- The refusal from senpi#5131 also blocked custom `anthropic-messages` providers whose `baseUrl` is a self-hosted Anthropic-compatible proxy that takes such a token as its key; the owner reversed the refusal part of that ruling. The Claude Code impersonation path removed by senpi#5131 (Bearer auth for oat keys, `claude-code-20250219` / `oauth-2025-04-20` betas, `claude-cli` user agent, `x-app`, the Claude Code system block, tool-name mapping) stays removed.
+
+### Why an extension could not handle it
+
+- The refusal ran inside the provider's `stream()` / `streamSimple()` before any request was built; no extension hook runs before it or can skip it.
+
+### Expected merge conflict zones
+
+- LOW: the auth assertions at the top of `stream()`'s client setup and of `streamSimple()`. Upstream still carries the OAuth stealth branch; keep every `isOAuthToken` parameter and Claude Code mapping deleted when syncing.
+
+## 2026-11-22 - The image downgrade names a describing tool when the caller has one (senpi#7260)
+
+### What changed
+
+- `packages/ai/src/api/transform-messages.ts`: `downgradeUnsupportedImages` is exported and takes a third argument, `{ imageDescriptionTool?: string }` (`ImageDowngradeOptions`, also exported). With a tool name, the two placeholders that replace images for a model without image input read `(tool image omitted: this model cannot see images; call <tool> with the image's file path for a description)` and `(image omitted: this model cannot see images; <tool> describes an image given its file path)`. `transformMessages` still calls it with no options, so the six provider adapters and every caller that passes nothing produce the two existing placeholders byte for byte. The video placeholders do not change.
+
+### Why
+
+- senpi#7233. A text-only model that read a screenshot got only `(tool image omitted: model does not support images)`. The session offered `look_at`, which describes an image from its file path, and nothing told the model. The tool name has to come from the session, and this file must not know about session tools, so the name is a parameter. The look-at extension runs the same function before the request is built, which leaves no image for the provider's own pass to replace. Threading the name through `StreamOptions` instead would have changed every provider adapter and still missed the adapters that never call `transformMessages`.
+
+### Why an extension could not handle it
+
+- The session side is an extension: look-at calls this function from its `context_with_system` handler. What an extension cannot reach is the wording and the replacement rules (one placeholder for a run of images, video replaced before images), which were private to this file. A copy in the extension would be a second version to keep in step with upstream.
+
+### Expected merge conflict zones
+
+- LOW: the signature and first lines of `downgradeUnsupportedImages`, and the two `replaceImagesWithPlaceholder` call sites inside it. No adapter and no other export changed. If upstream restructures the image downgrade, keep an exported function that takes the tool name and re-point `packages/coding-agent/src/core/extensions/builtin/look-at/image-placeholder.ts` at it.
+
+## 2026-11-18 - GPT-6.2 Astra and Sol are documented Ultrafast models (senpi#6948, senpi#6942)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-shared.ts`: `ULTRAFAST_DOCUMENTED_MODEL_IDS` gains `gpt-6.2-astra` and `gpt-6.2-sol`.
+
+### Why
+
+- Both 6.2 model pages document Ultrafast. Without the entry, an Ultrafast request on either model was priced at the Standard rate. OpenAI prices 6.2 API Ultrafast at 3x through 2027-02-28 and 6x after that. The shared 6x API multiplier therefore overstates the API cost until March; the subscription multiplier stays at 8x.
+
+### Why an extension could not handle it
+
+- Both pricing adapters read this one list. No extension hook can change the service-tier multiplier.
+
+### Expected merge conflict zones
+
+- LOW: the one `Set` literal.
+
+## 2026-11-15 - shared-subscription item-limit 400s surface a typed route+remedy error (senpi#6718)
+
+### What changed
+
+- `packages/ai/src/api/subscription-sharing-items.ts` (new): detects the wire-evidenced ChatGPT shared-subscription item-limit error text ("User subscription sharing currently supports only...") and appends the route name and the switch-model remedy.
+- `packages/ai/src/api/openai-codex-responses.ts`: a 400 whose message matches the marker is enriched at the error-classification point, naming the provider and the remedy.
+- `packages/ai/src/api/openai-responses.ts`: the same enrichment in `formatOpenAIResponsesError` for the SIWC face.
+
+### Why
+
+- A shared ChatGPT subscription rejects requests carrying function-call items with a raw invalid_request 400, which surfaced to users as an unactionable provider error (senpi#6715). The reactive mapping names the route and the remedy at the exact failure, without refusing routes that accept the items (both subscription routes keep working per senpi#6607), and without adding any retry (a provider-level maxRetries still applies to the permanent 400).
+
+### Why an extension could not handle it
+
+- The mapping needs the provider identity and the raw error body inside each API client's error-classification step; extensions cannot intercept provider error handling.
+
+### Expected merge conflict zones
+
+- LOW: `openai-codex-responses.ts` around the SSE error assembly; `openai-responses.ts` inside `formatOpenAIResponsesError`.
+
+## 2026-11-13 - A missing-scope 401 listing other dotted scopes first still gets guidance (senpi#6643)
+
+### What changed
+
+- `packages/ai/src/utils/siwc-errors.ts`: `isSiwcMissingResponsesScope` matches `api.responses.write` anywhere in the rest of the `Missing scopes:` line instead of stopping at the first dot.
+
+### Why
+
+- Scope names are dotted, so a 401 such as "Missing scopes: api.model.read, api.responses.write" did not match: the account was still parked as `auth_error` and the user got no guidance (senpi#6653 review).
+
+### Why an extension could not handle it
+
+- The pattern is read by the Responses adapter's error formatting and by the credential-pool classifier, both before any extension sees the failed turn.
+
+### Expected merge conflict zones
+
+- LOW: the `MISSING_RESPONSES_SCOPE` pattern in `siwc-errors.ts`.
+
+## 2026-11-13 - A Sign in with ChatGPT 401 for a missing Responses scope says what to do (senpi#6643)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses.ts`: `formatOpenAIResponsesError` appends `SIWC_MISSING_RESPONSES_SCOPE_GUIDANCE` (from `utils/siwc-errors.ts`) on the SIWC route when the error names the missing scope `api.responses.write`.
+
+### Why
+
+- The provider answers an account that is not entitled to the Responses API with a 401 and generic missing-scope prose; users read it as a sign-in failure and kept re-logging in.
+
+### Why an extension could not handle it
+
+- The error message is built inside the Responses adapter before any extension sees the failed turn.
+
+### Expected merge conflict zones
+
+- LOW: the SIWC branches of `formatOpenAIResponsesError`.
+
+## 2026-11-13 - Sign in with ChatGPT never sends configuration_update input items (senpi#6607)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-shared.ts`: `convertResponsesMessages` skips `configurationUpdate` messages when the model carries `compat.siwc`, even on a catalog row flagged `supportsConfigurationUpdate`.
+- `packages/ai/src/api/openai-responses.ts`: on a SIWC model flagged `supportsConfigurationUpdate`, `buildParams` takes the newest `configurationUpdate` effort in the transcript as the requested reasoning effort (`off` means no requested effort), instead of the session's cache-baseline `reasoningEffort`.
+
+### Why
+
+- The Sign in with ChatGPT route rejects `configuration_update` input items with 400 `subscription_sharing_unsupported_capability`, so every turn after a thinking-level change failed on gpt-6.1-sol and gpt-6-astra. Upstream pi applies the same guard (`getConfigurationUpdateEffort` returns undefined for a ChatGPT sign-in) and sends the current level as `reasoning.effort`.
+
+### Why an extension could not handle it
+
+- The input items and request effort are built inside the Responses adapter after every extension payload hook has run; the route is chosen per credential below the session.
+
+### Expected merge conflict zones
+
+- LOW: the `configurationUpdate` branch in `convertResponsesMessages` and the reasoning-effort preamble of `buildParams`.
+
+## 2026-11-10 - One shared list of the models Ultrafast is documented for (senpi#2978)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-shared.ts`: new export `ULTRAFAST_DOCUMENTED_MODEL_IDS` (`gpt-6-astra`, `gpt-6.1-sol`), the single list of the models Ultrafast is documented for.
+- `packages/ai/src/api/openai-responses.ts` and `packages/ai/src/api/openai-codex-responses.ts`: `getServiceTierCostMultiplier` reads the shared list instead of its own `["gpt-6-astra", "gpt-6.1-sol"]` literal. The multipliers are unchanged (6x Standard on the API, 8x of a ChatGPT plan's included usage).
+
+### Why
+
+- The same model set lived in three places (both adapters plus the selection warning in coding-agent), so the next Ultrafast model needed three matching edits (senpi#2978 item 2).
+
+### Why an extension could not handle it
+
+- Service-tier pricing is computed inside the wire adapters from the model and tier; no extension API owns the multiplier table.
+
+### Expected merge conflict zones
+
+- LOW: the `case "ultrafast"` line in each adapter's `getServiceTierCostMultiplier` only.
+
+## 2026-11-09 - OpenAI Responses `long` retention sends `prompt_cache_options.ttl: "12h"` (senpi#6292, closes #6290)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses.ts`: `getPromptCacheOptions()` sends `{ ttl: "12h" }` for `cacheRetention: "long"` on GPT-5.6+ models that accept `prompt_cache_options`, instead of `{ ttl: "30m" }`.
+- `packages/ai/src/api/openai-responses-prompt-cache.ts`: `OpenAIPromptCacheOptionsPayload.ttl` accepts `"30m" | "12h"`.
+
+### Why
+
+- `"30m"` is OpenAI's default, so `long` bought nothing; `"12h"` is the longest documented value (write 2.5x, reads unchanged).
+
+### Why an extension could not handle it
+
+- The field is built inside the provider adapter and reserved from `extraBody`.
+
+### Expected merge conflict zones
+
+- LOW: one line in `getPromptCacheOptions()` and the payload type.
+
+## 2026-11-07 - Codex turns are priced at the tier that was sent when the backend echoes auto/default (senpi#6156)
+
+### What changed
+
+- `packages/ai/src/api/openai-codex-responses.ts`: `resolveCodexServiceTier` treats a `default`, `auto` or absent response echo as uninformative and resolves to the tier that was sent; `flex`, `priority`, `fast`, `ultrafast` and `scale` echoes stay authoritative.
+- `packages/ai/src/api/openai-codex-responses.ts`: the SSE path (`processStream`) now receives the sent tier from `body.service_tier` after `onPayload`, instead of the pre-hook `options.serviceTier`.
+- `packages/ai/src/api/openai-codex-responses.ts`: the websocket path prices against `requestBody.service_tier` of the frame just sent.
+- `packages/ai/test/chatgpt-subscription-stream.test.ts`: 6 new regression tests for senpi#2890 (auto/default echo with priority sent; explicit flex echo stays flex; `onPayload`-only priority tier on SSE and websocket).
+
+### Why
+
+- senpi#2890: ChatGPT-subscription Codex turns served at the Fast tier were recorded and priced as Standard (1x) when the backend echoed `auto`, and when `/fast` set the tier only through the `onPayload` payload hook. Port of the oh-my-pi v18.8.1 fixes (`204b8f3`, `6428580`).
+
+### Why an extension could not handle it
+
+- The service-tier resolution and the pricing fallback live inside the Codex Responses transport; an extension can only add the tier to the payload, it cannot change which tier the transport prices against.
+
+### Expected merge conflict zones
+
+- LOW: `resolveCodexServiceTier`, the `processStream` signature and its SSE call site, and the websocket `processResponsesStream` options.
+
+## 2026-11-02 - Honor explicit Anthropic long-cache retention on compatible proxies (senpi#1248)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: the `getCacheControl` wire-level `cache_control.ttl` decision delegates to the shared `allowsAnthropicLongCacheRetention()` helper, so an explicit `compat.supportsLongCacheRetention` value is authoritative on any host while an unset value keeps the `api.anthropic.com` hostname inference. The file no longer imports `isAnthropicApiBaseUrl`.
+
+### Why
+
+- A model routed through an Anthropic-compatible proxy could explicitly declare one-hour cache support, but the wire path still required the native Anthropic hostname and silently omitted `ttl: "1h"`. Sharing one helper with the TTL resolver keeps the request TTL and the internal cache accounting from drifting.
+
+### Why an extension could not handle it
+
+- The cache-control object is serialized inside the private Anthropic Messages request builder before dispatch; no extension hook can rewrite that provider-wire field or keep it synchronized with the core TTL accounting.
+
+### Expected merge conflict zones
+
+- LOW: the prompt-cache helper import and the `ttl` expression in `getCacheControl` in `packages/ai/src/api/anthropic-messages.ts`.
+
+## 2026-11-06 - The warm pre-flight accepts an opted-in Anthropic-compatible host (senpi#1248)
+
+### What changed
+
+- `packages/ai/src/api/warm-prompt-cache.ts`: the Anthropic branch returns `{ supported: false }` for a host only through the shared `supportsAnthropicCacheWarming()` predicate instead of its own `isAnthropicApiBaseUrl` check, and the model cast moved above the guard so one predicate owns both decisions.
+
+### Why
+
+- `warmPromptCache` refused every non-native `anthropic-messages` base URL, so an explicitly opted-in gateway got `supported: false` and the keep-alive stopped with `unsupported-model` even after the retention decision learned to honour `compat.supportsLongCacheRetention` (senpi#1248).
+
+### Why an extension could not handle it
+
+- The warm request is assembled inside the provider package and its SDK client is constructed there; an extension cannot rewrite the refusal or the base URL it dials.
+
+### Expected merge conflict zones
+
+- LOW: the Anthropic branch guard in `warmPromptCache`.
+
+## 2026-10-30 - SIWC prewarm eligibility follows resolved cache support (senpi#5101)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses-prompt-cache.ts`: shares the SIWC-aware explicit-cache capability resolver between prewarm eligibility and the adapter.
+- `packages/ai/src/api/openai-responses.ts`: uses that resolver in `getCompat`.
+
+### Why
+
+- `packages/ai/src/api/openai-responses-prompt-cache.ts`: inherited explicit-cache support must not make SIWC plan usage eligible for prewarm.
+- `packages/ai/src/api/openai-responses.ts`: eligibility and request construction must resolve the same capability.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-responses-prompt-cache.ts`: eligibility runs before adapter loading or extension request hooks.
+- `packages/ai/src/api/openai-responses.ts`: the adapter owns resolved wire capabilities.
+
+### Expected merge conflict zones
+
+- LOW: `packages/ai/src/api/openai-responses-prompt-cache.ts` capability and eligibility helpers.
+- LOW: `packages/ai/src/api/openai-responses.ts` prompt-cache imports and `getCompat`.
+
+## 2026-10-30 - Shape public Responses requests for SIWC plan usage (senpi#5003 W8)
+
+### What changed
+
+- `packages/ai/src/api/openai-responses.ts`: opt-in `model.compat.siwc` selects HTTP/SSE, enforces `store: false` and `stream: true` after payload hooks, removes unsupported fields and continuation IDs, rewrites system items as developer items, and permits only local tools and web search. Flat local tools are supplied eagerly through `additional_tools`; namespaces remain intact. Non-streaming cache prewarm is rejected before sending.
+- `packages/ai/src/api/openai-responses-shared.ts`: SIWC uses developer messages regardless of the model's reasoning flag and disables tool-search loading. Deferred tools use `additional_tools` when supported, otherwise they are supplied eagerly.
+
+### Why
+
+- `packages/ai/src/api/openai-responses.ts`: OpenAI's SIWC preview rejects these fields, hosted tools and HTTP continuation. The fork retained its request builder during the September sync instead of adopting upstream's token-prefix heuristic.
+- `packages/ai/src/api/openai-responses-shared.ts`: client-executed `tool_search` is also unsupported on SIWC, so removing its declaration alone would lose deferred tool definitions.
+
+### Why an extension could not handle it
+
+- `packages/ai/src/api/openai-responses.ts`: transport selection and the final request after hooks are adapter internals.
+- `packages/ai/src/api/openai-responses-shared.ts`: transcript conversion owns developer roles and placement of deferred tool definitions.
+
+### Expected merge conflict zones
+
+- `packages/ai/src/api/openai-responses.ts`: compatibility resolution, final request preparation, and cache prewarm.
+- `packages/ai/src/api/openai-responses-shared.ts`: deferred mode resolution and instruction role selection.
+
+## 2026-11-02 - openai-completions keeps proxy-returned thought signatures on replayed tool calls (senpi#4564)
+
+### What changed
+
+- `packages/ai/src/api/openai-completions.ts`: a streamed tool-call delta's `provider_specific_fields.thought_signature` (sent by OpenAI-compatible proxies such as LiteLLM when they serve Gemini) is kept on the tool call's `thoughtSignature`. `convertMessages()` sends it back as `provider_specific_fields: { thought_signature }` on the replayed assistant tool call (function and custom calls). A `thoughtSignature` that holds a legacy encrypted reasoning detail keeps travelling through `reasoning_details` and is not sent here. Tool-call ids are still normalized for every replay, so the c44e3d1481 protection for long or foreign ids is unchanged.
+
+### Why
+
+- LiteLLM returns Gemini's thought signature twice: appended to the tool-call id after `__thought__`, and in `provider_specific_fields`. On the next request it reads the field first and falls back to the id. senpi dropped the field while parsing and normalized the id (character replacement plus the 40-character cut), so the turn after every tool call answered `400 Invalid value at '...thought_signature' (TYPE_BYTES)` or `400 Invalid thought signature.` (senpi#4564, reported by bluet). Sending the field back is enough for the proxy, which prefers it over the id.
+- `transformMessages()` already drops `thoughtSignature` when a tool call is replayed to a different model, so a signature only reaches the model that produced it.
+
+### Why an extension could not handle it
+
+- Stream parsing and the request payload are built inside the provider adapter; extensions see neither the raw tool-call deltas nor the replayed `tool_calls` entries.
+
+### Expected merge conflict zones
+
+- LOW: the `choice.delta.tool_calls` loop in `streamOpenAICompletions` and the `assistantMsg.tool_calls` mapping in `convertMessages()`.
+
+## 2026-10-30 - Anthropic affinity header carries the session-affinity key (senpi#2553)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: the session-affinity header (`x-session-affinity`, or `x-session-id` for OpenRouter) carries `options.sessionAffinityKey ?? options.sessionId`; the `createClient` parameter is renamed `affinityKey`. Compat gating is unchanged.
+- `packages/ai/src/api/simple-options.ts`: `buildBaseOptions` forwards `sessionAffinityKey`.
+
+### Why
+
+- The coding agent sends an HMAC of the session id there so a gateway never learns the session id (senpi#2553).
+
+### Why an extension could not handle it
+
+- The header value is computed inside the provider's client construction.
+
+### Expected merge conflict zones
+
+- LOW: the `cacheSessionId`/`affinityKey` line before `createClient(` in `streamAnthropic`, the `createClient` signature, and the affinity-header block in `createClient`; one added line in `buildBaseOptions`.
+
+## 2026-10-30 - lazyStream keeps an attached provider diagnostic (senpi#3975)
+
+### What changed
+
+- `packages/ai/src/api/lazy.ts`: `createSetupErrorMessage` reads the diagnostic a provider adapter or credential pool attached to the error (`readProviderDiagnostic`) and keeps it on the error message as `providerDiagnostic`.
+
+### Why
+
+- senpi#3975: a credential pool whose every slot is limited throws its refusal through `lazyStream`. The rate-limit diagnostic it attaches, with the soonest unblock time, was dropped there, so the turn read as unclassified and the goal retried at once.
+
+### Why an extension could not handle it
+
+- `lazyStream` builds the error message every lazily loaded API returns; no extension sees the thrown error.
+
+### Expected merge conflict zones
+
+- LOW: the import block and `createSetupErrorMessage` in `lazy.ts`.
+
+## 2026-11-03 - Replayed thinking bound to a different conversation no longer wedges a session (senpi#5587)
+
+### What changed
+
+- `packages/ai/src/api/anthropic-messages.ts`: `buildParams` takes a `replay` argument; a Claude request with thinking on that replays signed thinking sends `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` plus the `thinking-binding-controls-2026-08-01` beta on every thinking branch, not only the `supportsMidConvoEffort` one, unless betas are suppressed or the transport refused the control. A budget-thinking request whose final tool-use turn lost its thinking degrades thinking as a foreign turn does. `stream()` builds every attempt from the context with rejected turns stripped, rebuilds once without the binding when a transport refuses it, and on exactly the "bound to a different conversation" 400 rebuilds once on the same model without the replayed signed thinking, records an `anthropic_thinking_binding_recovery` diagnostic and a request-shape log line; a second identical refusal ends the turn with one actionable error carrying the provider diagnostic.
+- `packages/ai/src/api/anthropic-thinking-binding.ts` (new): the error matchers, the Claude-only binding rule, `bindReplayedThinking`, the per-session memory of rejected turns and refused bindings (cleared at session teardown) and the unrecoverable-error builder.
+- `packages/ai/src/api/anthropic-request-shape-log.ts`: `logAnthropicRecovery` writes one record per rebuilt request to the debug request-shape log.
+
+### Why
+
+- The binding policy was gated on a per-model compat flag set for a handful of catalog entries, so custom and gateway Claude entries, the plain adaptive and budget branches and beta-suppressed configurations replayed signed thinking with no policy. A block minted under another prefix then failed every request of the session, because the block is stored in history; nothing recognised the 400 (the unsigned-thinking matcher predates the backticked message).
+
+### Why an extension could not handle it
+
+- The request body, its betas and the retry around the SDK call are built inside the provider adapter; an extension's payload hook runs after `buildParams` and cannot rebuild a rejected request.
+
+### Expected merge conflict zones
+
+- MEDIUM: `buildParams` (the `thinkingBinding` beta shape and the budget-thinking degrade condition) and the `createRequest`/retry block in `stream()` of `anthropic-messages.ts`.
+- LOW: the new module and the appended function in `anthropic-request-shape-log.ts`.
+
 ## 2026-10-30 - Preserve SIWC admission and stream failures (part of #5003)
 
 ### What changed

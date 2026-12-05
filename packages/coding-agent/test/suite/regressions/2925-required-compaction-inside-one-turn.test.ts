@@ -126,7 +126,7 @@ describe("senpi#2925: a required compaction inside one tool-heavy turn", () => {
 		const last = lastAssistant(harness);
 		expect(last?.errorMessage).toBeUndefined();
 		expect(last?.content).toEqual([expect.objectContaining({ type: "text", text: FINAL })]);
-		expect(harness.sessionManager.getEntries().some((entry) => entry.type === "compaction")).toBe(true);
+		expect((await harness.sessionManager.getEntries()).some((entry) => entry.type === "compaction")).toBe(true);
 	});
 });
 
@@ -171,7 +171,7 @@ describe("senpi#2925: the split-turn retry answers only a compaction that found 
 		});
 		const assistant = fauxAssistantMessage("latest answer ".concat("y".repeat(20_000)), { timestamp: now + 3 });
 		harness.sessionManager.appendMessage(assistant);
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		Reflect.set(harness.session, "_compactionSkippedTooSmall", true);
 
 		// When the threshold check runs and the extension rejects the compaction.

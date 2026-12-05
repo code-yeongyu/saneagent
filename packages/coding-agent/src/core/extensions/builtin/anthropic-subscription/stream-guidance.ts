@@ -1,3 +1,4 @@
+import { CLAUDE_POOL_MODEL_LIMIT_LEAD } from "../../../retry-fallback/classification-text.ts";
 import { AllAccountsBlockedError } from "./affinity.ts";
 import { errorAccountContext } from "./account-context.ts";
 import { classifySdkError } from "./errors.ts";
@@ -6,6 +7,7 @@ import { ClassifiedSdkError } from "./failover.ts";
 import {
 	allAccountsBlockedGuidance,
 	claudeCodeVersionFloorGuidance,
+	exhaustedPoolGuidance,
 	sdkErrorGuidance,
 	singleAccountUnavailableGuidance,
 	switchAccountLine,
@@ -18,12 +20,14 @@ export function withAuthGuidance(error: unknown, message: string, ran?: ClaudeCo
 	if (error instanceof AllAccountsBlockedError) {
 		const guidance =
 			error.unavailableAccount === undefined
-				? allAccountsBlockedGuidance(error.soonestUnblockAt, error.blockReason)
+				? allAccountsBlockedGuidance(error.soonestUnblockAt, error.blockReason, error.accounts)
 				: singleAccountUnavailableGuidance(error.unavailableAccount, error.soonestUnblockAt, error.blockReason);
 		// The model-limit sentence is how the fallback chain learns the limit binds this model only (senpi#5007).
+		// A pool that recovers on its own names its soonest retry, so the session's retry waits for it instead of
+		// spending its budget on local refusals that cannot change before then (senpi#6727).
 		return error.limitedModel === undefined
-			? guidance
-			: `${modelLimitSentence(error, error.limitedModel, now)}\n${guidance}${retryAfterMarker(error, now)}`;
+			? `${guidance}${retryAfterMarker(error.rateLimitedUntil, now)}`
+			: `${modelLimitSentence(error, error.limitedModel, now)}\n${guidance}${retryAfterMarker(error.soonestUnblockAt, now)}`;
 	}
 	const kind = classifySdkError(error).kind;
 	const account = errorAccountContext(error instanceof ClassifiedSdkError ? error.original : error);
@@ -37,8 +41,12 @@ export function withAuthGuidance(error: unknown, message: string, ran?: ClaudeCo
 		guidance = `${selected} ${action}`;
 	}
 	const versionGuidance = claudeCodeVersionFloorGuidance(message, ran);
-	const hints = [guidance, versionGuidance].filter((hint): hint is string => hint !== undefined);
-	return hints.length > 0 ? `${message}\n${hints.join("\n")}` : message;
+	const pool = error instanceof ClassifiedSdkError ? error.poolState : undefined;
+	const poolGuidance = pool && exhaustedPoolGuidance(pool.soonestUnblockAt, pool.accounts);
+	const hints = [guidance, versionGuidance, poolGuidance].filter((hint): hint is string => hint !== undefined);
+	const text = hints.length > 0 ? `${message}\n${hints.join("\n")}` : message;
+	// The last account's failure left no account to try: the next one is free at the pool's soonest retry (senpi#6727).
+	return `${text}${retryAfterMarker(pool?.rateLimitedUntil, now)}`;
 }
 
 /**
@@ -46,19 +54,18 @@ export function withAuthGuidance(error: unknown, message: string, ran?: ClaudeCo
  * fallback hold) reads.
  */
 function modelLimitSentence(error: AllAccountsBlockedError, model: string, now: number): string {
-	const subject =
+	const lead =
 		error.unavailableAccount === undefined
-			? "All Anthropic Subscription accounts have"
-			: `Claude account '${error.unavailableAccount.name}' has`;
+			? CLAUDE_POOL_MODEL_LIMIT_LEAD
+			: `Claude account '${error.unavailableAccount.name}' has hit the usage limit for model `;
 	const until = error.soonestUnblockAt;
-	if (until === undefined || !Number.isFinite(until)) return `${subject} hit the usage limit for model ${model}.`;
+	if (until === undefined || !Number.isFinite(until)) return `${lead}${model}.`;
 	const waitMs = Math.max(0, until - now);
 	const minutes = Math.ceil(waitMs / 60_000);
-	return `${subject} hit the usage limit for model ${model}; it resets in ${Math.floor(minutes / 60)} hours ${minutes % 60} minutes, at ${new Date(until).toISOString()}.`;
+	return `${lead}${model}; it resets in ${Math.floor(minutes / 60)} hours ${minutes % 60} minutes, at ${new Date(until).toISOString()}.`;
 }
 
 /** The session's retry-delay reader only takes the marker at the very end of the text. */
-function retryAfterMarker(error: AllAccountsBlockedError, now: number): string {
-	const until = error.soonestUnblockAt;
+function retryAfterMarker(until: number | undefined, now: number): string {
 	return until === undefined || !Number.isFinite(until) ? "" : ` (retry-after-ms: ${Math.max(0, until - now)})`;
 }

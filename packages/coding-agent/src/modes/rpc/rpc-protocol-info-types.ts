@@ -1,3 +1,4 @@
+import type { RpcMethodClassesDescription } from "./method-classes.ts";
 import type { PathIdentityResolverStatus } from "./path-identity-status.ts";
 import type { SessionRuntimeKind } from "../../cli/args.ts";
 
@@ -41,6 +42,12 @@ export interface RpcProtocolIdentity {
 	readonly launch_profile: RpcLaunchProfile;
 	/** Absolute agent directory this host reads and writes; a handoff from another agent dir is refused. */
 	readonly agentDir: string;
+	/**
+	 * The inbound method-class table this engine runs (`method-classes.ts`): its `version`, `digest`, and the whole
+	 * table as data (`classes`: each type's class or `dynamic`; `dynamic_versions`: each rule's version), never the
+	 * rule functions (senpi#5632).
+	 */
+	readonly method_classes: RpcMethodClassesDescription;
 }
 
 export interface RpcProtocolInfo extends RpcProtocolIdentity {
@@ -52,6 +59,8 @@ export interface RpcProtocolInfo extends RpcProtocolIdentity {
 	};
 	/** Supervised socket hosts expose admission state independently of child responsiveness. */
 	readonly lifecycle?: "ready" | "stopping";
+	/** The asking connection's own id on a multi-session host (the value `raisedBy` names it by); absent otherwise. */
+	readonly connectionId?: string;
 	readonly protocolVersion: 1;
 	/** Informational engine version. Never compare it for compatibility - use the fields above. */
 	readonly serverVersion: string;

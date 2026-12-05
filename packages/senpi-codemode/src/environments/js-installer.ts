@@ -68,13 +68,13 @@ export function absoluteSpec(spec: string, cwd: string): string {
 	return file === undefined ? absolute : `file:${absolute}`;
 }
 
-export function jsInstallArgv(installer: JsInstaller, root: string, packages: readonly string[]): string[] {
+function jsInstallArgv(installer: JsInstaller, root: string, packages: readonly string[]): string[] {
 	return installer === "bun"
 		? ["add", "--ignore-scripts", "--cwd", root, ...packages]
 		: ["install", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", root, ...packages];
 }
 
-export function jsRemoveArgv(installer: JsInstaller, root: string, name: string): string[] {
+function jsRemoveArgv(installer: JsInstaller, root: string, name: string): string[] {
 	return installer === "bun"
 		? ["remove", "--ignore-scripts", "--cwd", root, name]
 		: ["uninstall", "--ignore-scripts", "--no-audit", "--no-fund", "--prefix", root, name];
@@ -163,6 +163,8 @@ export function runJsInstall(input: {
 		const child = spawn(input.command, argv, {
 			cwd: input.cwd,
 			stdio: ["ignore", "pipe", "pipe"],
+			// senpi#3965: npm/pnpm is a console-subsystem exe on Windows.
+			windowsHide: true,
 			// npm reads `global`/`location` from any .npmrc and the env; a global install would land where the import never looks.
 			env: {
 				...input.env,

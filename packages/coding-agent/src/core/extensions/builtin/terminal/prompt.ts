@@ -1,8 +1,18 @@
+import { BASH_DEFAULT_TIMEOUT_SECONDS } from "../bash-timeout/timeout.ts";
+import type { SharedSections } from "../../../dynamic-prompt/types.ts";
+import { DEFAULT_FOREGROUND_WINDOW_SECONDS } from "./tools/foreground-window.ts";
+
 export interface TerminalPromptOptions {
 	/** True when the session routes shell tools through eval cells, so call shapes must be `tool.<name>(`. */
 	readonly evalOnly: boolean;
 	/** Native bash replaces PTY bash, but monitor and its terminal companions remain available. */
 	readonly ptyBash?: boolean;
+	/** Seconds a foreground `bash` call blocks before it auto-detaches (`PI_BASH_FOREGROUND_SECONDS`). */
+	readonly foregroundWindowSeconds?: number;
+	/** `timeout` applied when a `bash` call sets none (`PI_BASH_DEFAULT_TIMEOUT_SECONDS`). */
+	readonly defaultTimeoutSeconds?: number;
+	/** `full` renders the pre-diet section, whose timeout facts live in the bash-timeout policy instead (senpi#5665). */
+	readonly sharedSections?: SharedSections;
 }
 
 /**
@@ -12,9 +22,45 @@ export interface TerminalPromptOptions {
  * `eval` tool, so their call shapes are rendered per branch: a hardcoded direct shape
  * would teach a call the model cannot make. The steering companions
  * (`bash_output`/`bash_input`/`bash_resize`/`kill_bash`) stay callable by name in both; `bash_input` and
- * `bash_resize` are search-exposed and activate on that first call (senpi#4446).
+ * `bash_resize` are search-exposed and activate on that first call (senpi#4446). This section is also
+ * the one home of the bash timeout facts (kill deadline, default, foreground auto-detach); the separate
+ * timeout policy section folded into it (senpi#5335).
  */
 export function buildTerminalPromptSection(options: TerminalPromptOptions): string {
+	if (options.sharedSections === "full") return buildFullTerminalPromptSection(options);
+	const ptyBash = options.ptyBash !== false;
+	const bash = options.evalOnly ? "tool.bash" : "bash";
+	const monitor = options.evalOnly ? "tool.monitor" : "monitor";
+	const window = options.foregroundWindowSeconds ?? DEFAULT_FOREGROUND_WINDOW_SECONDS;
+	const defaultTimeout = options.defaultTimeoutSeconds ?? BASH_DEFAULT_TIMEOUT_SECONDS;
+	const evalOnlyReach = !options.evalOnly
+		? ""
+		: ptyBash
+			? '`bash`, `monitor`: eval-only, call as `tool.bash({ command })` / `tool.monitor(...)`; params via `tool_schema("bash")` / `tool_schema("monitor")`. '
+			: '`monitor`: eval-only, call as `tool.monitor(...)`; params via `tool_schema("monitor")`. ';
+	const bashGuidance = ptyBash
+		? `\`bash\` = PTY. Never tmux, plain \`&\`, or \`nohup\` (PTY hangup or call timeout kills them). Only \`${bash}({ command, run_in_background: true })\` -> session outliving the call, returns \`bash_id\`. Foreground call blocks ~${window}s then auto-detaches alive to background. \`timeout\` (seconds, default ${defaultTimeout}) = process kill deadline, not output wait; background sessions ignore it.`
+		: "";
+	const opening = `${evalOnlyReach}${bashGuidance}`.trimEnd();
+	const longerJob = ptyBash
+		? "longer job: `run_in_background` + watch only"
+		: "longer job: `persistent: true` + stop via `kill_bash`";
+	return `
+## Persistent terminal sessions
+
+${opening ? `${opening}\n\n` : ""}- \`bash_output({ bash_id, filter, view })\`: non-blocking peek (new output / status line / \`view: "screen"\` for TUI). Completion = notification with exit code + tail. Peek to steer, never to wait.
+- Waiting on observable state (CI, build, log pattern, deploy, file, other session): register \`${monitor}\`, keep working. No sleep/poll in cells, no repeated \`bash_output\`; sleep loops live inside monitor command. Exactly one source per call:
+  - \`${monitor}({ description, command, filter?, timeout_ms?, persistent? })\`: lines matching \`filter\` -> events; exit -> summary. \`timeout_ms\` KILLS watched command; ${longerJob}. One-shot gate: \`until <cond>; do sleep 1; done; printf 'READY\\n'\` + \`filter: "^READY$"\`. Stream: \`tail -n 0 -F <log> | grep --line-buffered <pat>\` + \`persistent: true\`. Filter noise at source; stop via \`kill_bash\`.
+  - \`${monitor}({ description, path, event?, persistent? })\`: one regular file, parent dir must exist, fires once, no \`filter\`. \`"create"\` (default) fires only for a file that appears after registration; existing file -> \`event: "modify"\`; run creates the dir too -> \`command\` poll.
+  - \`${monitor}({ type: "rpc", target, description, events?, exclude?, filter?, persistent? })\`: \`target\` = \`"children"\` / \`"all"\` / one session id, path, \`st_\` id / \`<device>/<session>\` on another device (e.g. \`"laptop/abc123"\`). Status changes + effect receipts -> events; \`events: "all"\` adds content; \`exclude\` drops kinds.
+- \`persistent: true\`: no deadline, survives restart (command re-run with \`SENPI_MONITOR_RESTORED=1\`, file rescanned), expires 7 days. Baseline in \`$SENPI_MONITOR_STATE_DIR\` so a move during downtime (<= \`$SENPI_MONITOR_DOWNTIME_MS\` ms) still reported. Loop failures non-fatal: exited watch not restarted.
+- Repeated monitor-only wakes pause that noisy monitor only. \`${monitor}({ action: "rearm", bash_id })\` resumes one; \`${monitor}({ action: "rearm" })\` all. Completion and real user input also resume.
+- \`bash_input({ bash_id, input, keys, submit })\`: stdin or keys (\`["ctrl+c"]\`, \`["enter"]\`). \`bash_resize({ bash_id, cols, rows })\`: reflow TUI. \`kill_bash({ bash_id })\` / \`{ all: true }\`: tear down session tree.
+`;
+}
+
+/** The section as worded before the senpi#5335 diet, for presets that render full shared sections (senpi#5665). */
+function buildFullTerminalPromptSection(options: TerminalPromptOptions): string {
 	const bash = options.evalOnly ? "tool.bash" : "bash";
 	const monitor = options.evalOnly ? "tool.monitor" : "monitor";
 	const bashGuidance =
@@ -67,7 +113,8 @@ ${bashGuidance}- \`bash_output({ bash_id, filter, view })\` peeks at a session w
     directory too. This branch takes no \`filter\`.
   - \`${monitor}({ type: "rpc", target, description, events?, exclude?, filter?, persistent? })\` watches other
     sessions over every RPC host and terminal: \`target: "children"\` (sessions you spawned, including
-    later ones), \`"all"\`, or one session id, path or \`st_\` task id. The result lists each matched
+    later ones), \`"all"\`, or one session id, path or \`st_\` task id; a session on another device is
+    \`<device>/<session>\` (e.g. \`"laptop/abc123"\`). The result lists each matched
     session as it is now; then each status change (\`rpc <label> status running -> idle ...\`) and
     effect receipt arrives as an event. \`events: "all"\` adds their content, streaming collapsed to one
     line per 2 s; \`exclude\` drops kinds. Watching never attaches to a session.
@@ -75,8 +122,10 @@ ${bashGuidance}- \`bash_output({ bash_id, filter, view })\` peeks at a session w
   (the file is rescanned and any change missed while detached reported), expires 7 days after
   creation, has no per-session cap unless the \`terminal.maxDurableMonitors\` setting sets one,
   and is accounted for in one restart-report line on session start.
-  Identical updates are deduped; repeated monitor-only wakes pause the noisy monitor(s) that
-  caused them, not all monitors. Completion still wakes the session, and
+  Identical updates are deduped. A busy watch is paced, never muted: after a few wakes you answer
+  without a tool call, each next wake waits longer (up to the persistent pace) and carries every
+  line matched meanwhile; a completion still wakes at once and your next tool call or message
+  restores the normal pace. Only the runaway guard pauses a monitor, with a wake that says so;
   \`${monitor}({ action: "rearm", bash_id })\` resumes one while \`${monitor}({ action: "rearm" })\`
   resumes all paused monitors; real user input also resumes paused monitors.
 - \`bash_input({ bash_id, input, keys, submit })\` sends stdin or named keys (e.g.

@@ -116,7 +116,7 @@ describe("#3131 spent account", () => {
 					usage: { ...response.usage, input: 320_000, totalTokens: 321_000 },
 				});
 			}
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			await harness.session.setModel(target);
 			expect(harness.session.pendingModelSwitch?.model.id).toBe("target");
 			const requests: string[] = [];
@@ -138,7 +138,9 @@ describe("#3131 spent account", () => {
 			// then
 			expect(requests[0]).toBe("usable/target");
 			expect(requests).not.toContain("faux/primary");
-			expect(harness.sessionManager.getEntries().findLast((entry) => entry.type === "compaction")).toMatchObject({
+			expect(
+				(await harness.sessionManager.getEntries()).findLast((entry) => entry.type === "compaction"),
+			).toMatchObject({
 				summary: expect.stringContaining("a usable model summary"),
 			});
 			expect(harness.eventsOfType("resume_context_reduced")).toEqual([]);
@@ -166,7 +168,7 @@ describe("#3131 spent account", () => {
 				harness.sessionManager.appendMessage({ role: "user", content: text.repeat(100), timestamp: 1 });
 				harness.sessionManager.appendMessage(fauxAssistantMessage("earlier response".repeat(100)));
 			}
-			harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+			harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 			const callsBefore = harness.faux.getCallLog().length;
 			// when
 			await expect(harness.session.compact()).rejects.toMatchObject({
@@ -251,7 +253,8 @@ describe("#3131 spent account", () => {
 		await harness.session.prompt("first attempt");
 		for (const elapsed of [windowMs / 2, windowMs - 1]) {
 			now = elapsed;
-			await expect(harness.session.prompt("still waiting")).rejects.toThrow();
+			// An automated turn: a turn the user starts re-probes a guessed hold (#5568).
+			await expect(harness.session.prompt("still waiting", { source: "extension" })).rejects.toThrow();
 			expect(harness.faux.getCallLog()).toHaveLength(1);
 		}
 		now = windowMs + 1;
@@ -293,7 +296,7 @@ describe("#3131 spent account", () => {
 			harness.sessionManager.appendMessage({ role: "user", content: text.repeat(100), timestamp: 1 });
 			harness.sessionManager.appendMessage(fauxAssistantMessage("prior answer".repeat(100)));
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const requests: string[] = [];
 		harness.setResponses([
 			(_context, _options, _state, model) => {
@@ -323,7 +326,7 @@ describe("#3131 spent account", () => {
 			harness.sessionManager.appendMessage({ role: "user", content: text.repeat(1000), timestamp: 1 });
 			harness.sessionManager.appendMessage(fauxAssistantMessage("prior answer".repeat(100)));
 		}
-		harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+		harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 		const requests: string[] = [];
 		harness.setResponses([
 			(_context, _options, _state, model) => {
@@ -457,11 +460,11 @@ describe("#3131 spent account", () => {
 				if (event.type === "entry_appended") appendedEntries.push(event);
 			});
 			await harness.session.bindExtensions({ mode: "rpc" });
-			const rawEntry = harness.sessionManager
-				.getEntries()
-				.findLast((entry) => entry.type === "message" && entry.message.role === "assistant");
+			const rawEntry = (await harness.sessionManager.getEntries()).findLast(
+				(entry) => entry.type === "message" && entry.message.role === "assistant",
+			);
 			if (rawEntry?.type !== "message") throw new Error("missing raw assistant entry");
-			harness.session.appendSessionEntry({
+			await harness.session.appendSessionEntry({
 				...rawEntry,
 				id: "raw-account-copy",
 				parentId: harness.sessionManager.getLeafId(),
@@ -479,7 +482,7 @@ describe("#3131 spent account", () => {
 				expect(JSON.stringify(response)).toContain('"scope":"account"');
 				expect(JSON.stringify(response)).not.toMatch(rawAccountPayload);
 			}
-			expect(harness.sessionManager.getEntry("raw-account-copy")).toMatchObject({
+			expect(await harness.sessionManager.getEntry("raw-account-copy")).toMatchObject({
 				message: { errorMessage: accountLimit },
 			});
 		} finally {

@@ -329,7 +329,7 @@ function formatSpecializedProviderNativeBody(content: ProviderNativeContent, exp
 	return undefined;
 }
 
-export function stringifyProviderNative(raw: unknown): string {
+function stringifyProviderNative(raw: unknown): string {
 	try {
 		return JSON.stringify(raw, null, 2) ?? "null";
 	} catch {
