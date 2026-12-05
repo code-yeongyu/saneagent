@@ -154,7 +154,7 @@ if (descriptor !== undefined) Object.defineProperty(process, "platform", { ...de
 await import(${JSON.stringify(moduleUrl)});
 if (descriptor !== undefined) Object.defineProperty(process, "platform", descriptor);
 const fs = await import("node:fs");
-const { getDebugLogPath } = await import(${JSON.stringify(new URL("./config.ts", import.meta.url).href)});
+const { getDebugLogPath } = await import(${JSON.stringify(new URL("./config.ts", moduleUrl).href)});
 const log = getDebugLogPath();
 console.log("LOG_PATH:" + log);
 // The record/no-record decision is synchronous at import, and the record is one appendFileSync inside the
