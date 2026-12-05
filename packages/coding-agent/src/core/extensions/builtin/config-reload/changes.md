@@ -1,5 +1,63 @@
 # config-reload Extension Changes
 
+## 2026-11-30 - A removed global-default shim no longer reloads every session (senpi#7830)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/generated-shim-filter.ts`: `excludeGeneratedExtensionShims` also drops a path in `<agentDir>/extensions` that is named for a global-default extension (`diff`, `files`, `prompt-url-widget`, `tps`) and no longer exists. Other removed files in that directory still pass through. The ids live in the leaf module `packages/coding-agent/src/core/extensions/builtin/global-default-extension-ids.ts` (re-exported by the builtin index) so the filter does not import the builtin index back (import cycle).
+
+### Why
+
+- Since senpi#7782 the seed step writes the default shims even when the builtin module they name is not on disk, and an engine from before #7782 removes those shims as dead (#2765). The filter recognized a shim only by reading its banner, so a removal reloaded every newer session, whose reload seeded the shims again: sessions reloaded about every 20 seconds while both engines ran.
+
+### Why an extension could not handle it
+
+- The filter is part of the config-reload builtin's own change pipeline.
+
+### Expected merge conflict zones
+
+- LOW: `excludeGeneratedExtensionShims` and the helper above it in `generated-shim-filter.ts`.
+
+## 2026-11-29 - Follow a symlinked agent-dir config file so a changed target reloads (senpi#7795)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/config-file-links.ts` (new) owns `CONFIG_FILE_NAMES` and the follow decision for a symlinked config file: `realpath`, refuse `/proc`, `/sys`, `/dev` and any non-regular file, and follow a target outside the watched directory only when this process's user owns it and nobody else can write it. `ConfigFileLinkTracker` keeps the link -> target map's target-directory subscriptions and reports each refusal once; the decision is recomputed on every scan.
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/watch-engine.ts`: a `dir` target with `followConfigFileLinks` hashes a followed link's target under the link path and subscribes the target's directory, so a changed target, a new link and a re-pointed link raise the link path like a plain file. Directory links, dangling links and every link on other targets stay skipped.
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/index.ts`: only the built-in agent-dir config target (`builtin-global-json`) sets `followConfigFileLinks`; refusals are logged as `config_link_refused` (`log.ts`).
+
+### Why
+
+- An app running a per-profile engine shares the user's `models.json` by symlink. The watcher skipped every symlink, so a live `model` switch to a model the shared file had just gained was refused `model_not_found` until restart.
+
+### Why an extension could not handle it
+
+- This builtin owns the watch engine's scan and its subscription set.
+
+### Expected merge conflict zones
+
+- LOW: the symlink branch of `#scanPath`, `#subscribeDirectory`/`#release` and the `links` bookkeeping in `#evaluateState` in `watch-engine.ts`; the `builtin-global-json` target in `buildWatchTargets`.
+
+## 2026-11-28 - Serialize watcher-triggered session reloads (#7597)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/reload-queue.ts` (new) holds one reload queue shared across engine copies serving the same event loop. A session's slot is released when its reload settles or after `RELOAD_SLOT_TIMEOUT_MS` (60 s), whichever comes first; a reload past the bound keeps running on its own and is logged once as `reload_slot_released` (`log.ts`).
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/index.ts` sends every session with a pending change through that queue, admitted by the same rules as before (idle, nothing pending, not compacting, no veto). A queued session rechecks admission when its turn comes, and a follow-up requested from a reload's own `session_start` is queued without waiting on that reload.
+- `packages/coding-agent/src/core/extensions/builtin/config-reload/generated-shim-filter.ts` filters generated re-exports using the same parser as resource seeding.
+
+### Why
+
+- One watched change could start a reload in every session at once. Cross-brand generated shims reached that path as user edits.
+
+### Why an extension could not handle it
+
+- This builtin owns the watcher's pending changes, admission decision and reload handoff.
+
+### Expected merge conflict zones
+
+- `flushPending`, `reload-queue.ts` and generated-shim filtering.
+
 ## 2026-11-10 - Rearm extension discovery without reloading for runtime directories (senpi#6344)
 
 ### What changed

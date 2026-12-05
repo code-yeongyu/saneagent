@@ -61,15 +61,15 @@ function openFallbackSession(reason: string): SessionManager {
 }
 
 describe("fallback model session restoration", () => {
-	it("uses the primary model when a trailing fallback window contains assistant messages", () => {
+	it("uses the primary model when a trailing fallback window contains assistant messages", async () => {
 		const session = openFallbackSession("fallback");
 
-		expect(session.buildSessionContext().model).toEqual({ provider: "primary", modelId: "one" });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: "primary", modelId: "one" });
 	});
 
-	it("tolerates unknown reason values in forward-compatible session files", () => {
+	it("tolerates unknown reason values in forward-compatible session files", async () => {
 		const session = openFallbackSession("future-reason");
 
-		expect(session.buildSessionContext().model).toEqual({ provider: "fallback", modelId: "two" });
+		expect((await session.buildSessionContext()).model).toEqual({ provider: "fallback", modelId: "two" });
 	});
 });
