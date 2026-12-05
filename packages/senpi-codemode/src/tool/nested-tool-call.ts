@@ -23,12 +23,18 @@ export async function runNestedTool(
 	live: CellResultBuilder,
 	keepDetails = false,
 ): Promise<ResolvedToolReply> {
+	let settled = false;
 	const result = await withNestedToolDeadline(message.toolName, message.args, signal, (callSignal) =>
 		executeTool(message.toolName, message.args, {
 			signal: callSignal,
-			onUpdate: (partial) => live.nestedToolUpdate(message.callId, partial),
+			onUpdate: (partial) => {
+				if (!settled && !callSignal.aborted) live.nestedToolUpdate(message.callId, partial);
+			},
 		}),
-	).finally(() => live.dropNestedTool(message.callId));
+	).finally(() => {
+		settled = true;
+		live.dropNestedTool(message.callId);
+	});
 	const toolCallOk = !toolResultIsError(result);
 	const details = keepDetails ? toolCallResultDetails(result) : undefined;
 	const kept = details === undefined ? {} : { details };

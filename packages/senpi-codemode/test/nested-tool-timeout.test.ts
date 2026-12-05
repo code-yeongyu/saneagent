@@ -71,6 +71,9 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 	it("rejects a never-settling nested tool.x({ timeout: 2 }) within 3s with a typed timeout and aborts its signal", async () => {
 		vi.useFakeTimers();
 		let capturedSignal: AbortSignal | undefined;
+		let zombieUpdate:
+			| ((partial: { content: Array<{ type: "text"; text: string }>; details: unknown }) => void)
+			| undefined;
 		const kernel = new ControlledToolCallKernel({ timeout: 2 });
 		const tool = createEvalTool({
 			enabledLanguages: { js: true, py: false, rb: false, jl: false },
@@ -79,6 +82,7 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 			foregroundWindowSeconds: 60,
 			executeTool: (_name, _args, options) => {
 				capturedSignal = options?.signal;
+				zombieUpdate = options?.onUpdate;
 				return new Promise(() => {});
 			},
 		});
@@ -95,10 +99,11 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 		expect(kernel.replies).toHaveLength(0);
 		expect(capturedSignal?.aborted).toBe(false);
 
-		await vi.advanceTimersByTimeAsync(1);
+		await vi.advanceTimersByTimeAsync(501);
 		expect(capturedSignal?.aborted).toBe(true);
 		expect(kernel.replies).toHaveLength(1);
 		const evalResult = await evalPromise;
+		zombieUpdate?.({ content: [{ type: "text", text: "late-js-zombie" }], details: {} });
 		const reply = kernel.replies[0];
 		expect(reply?.ok).toBe(false);
 		if (reply && !reply.ok) {
@@ -156,7 +161,7 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 		expect(capturedSignal?.aborted).toBe(false);
 		expect(kernel.replies).toHaveLength(0);
 
-		await vi.advanceTimersByTimeAsync(60_000);
+		await vi.advanceTimersByTimeAsync(60_500);
 		expect(capturedSignal?.aborted).toBe(true);
 		expect(kernel.replies).toHaveLength(1);
 		expect(kernel.replies[0]?.ok).toBe(false);
@@ -190,6 +195,8 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 			explicitError = error;
 		});
 		await vi.advanceTimersByTimeAsync(2_000);
+		expect(explicitSettled).toBe(false);
+		await vi.advanceTimersByTimeAsync(500);
 		expect(explicitSettled).toBe(true);
 		expect(signalExplicit?.aborted).toBe(true);
 		expect(explicitError).toMatchObject({ name: "NestedToolTimeoutError", code: "nested_tool_timeout" });
@@ -223,5 +230,84 @@ describe("nested host tool call deadlines and foreground detach (K5, #6189)", ()
 		expect(defaultSettled).toBe(true);
 		expect(signalDefault?.aborted).toBe(true);
 		expect(defaultError).toMatchObject({ name: "NestedToolTimeoutError", code: "nested_tool_timeout" });
+	});
+
+	it("clamps oversized timeouts without 32-bit overflow and honors cooperative grace buffers for grep, bash, and monitor", async () => {
+		vi.useFakeTimers();
+
+		const hugeTimeoutResult = routeBridgeToolCall(
+			{
+				executeTool: () =>
+					new Promise((resolve) => {
+						setTimeout(() => resolve({ content: [{ type: "text", text: "huge-ok" }], details: {} }), 50);
+					}),
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "webfetch",
+				args: { timeout: 9_999_999 },
+				callId: "py-call-huge",
+				signal: new AbortController().signal,
+			},
+		);
+		await vi.advanceTimersByTimeAsync(50);
+		await expect(hugeTimeoutResult).resolves.toMatchObject({ text: "huge-ok" });
+
+		const cooperativeGrep = routeBridgeToolCall(
+			{
+				executeTool: () =>
+					new Promise((resolve) => {
+						setTimeout(
+							() => resolve({ content: [{ type: "text", text: "partial-matches" }], details: {} }),
+							2_000,
+						);
+					}),
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "grep",
+				args: { timeoutMs: 2_000 },
+				callId: "py-call-grep",
+				signal: new AbortController().signal,
+			},
+		);
+		await vi.advanceTimersByTimeAsync(2_000);
+		await expect(cooperativeGrep).resolves.toMatchObject({ text: "partial-matches" });
+
+		const cooperativeBash = routeBridgeToolCall(
+			{
+				executeTool: () =>
+					new Promise((resolve) => {
+						setTimeout(() => resolve({ content: [{ type: "text", text: "bash-flushed" }], details: {} }), 7_000);
+					}),
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "bash",
+				args: { command: "slow", timeout: 2 },
+				callId: "py-call-bash",
+				signal: new AbortController().signal,
+			},
+		);
+		await vi.advanceTimersByTimeAsync(7_000);
+		await expect(cooperativeBash).resolves.toMatchObject({ text: "bash-flushed" });
+
+		const tinyMonitor = routeBridgeToolCall(
+			{
+				executeTool: () =>
+					new Promise((resolve) => {
+						setTimeout(() => resolve({ content: [{ type: "text", text: "mon-ok" }], details: {} }), 50);
+					}),
+				settings: defaultCodemodeSettings,
+			},
+			{
+				toolName: "monitor",
+				args: { command: "true", timeout_ms: 1 },
+				callId: "py-call-mon",
+				signal: new AbortController().signal,
+			},
+		);
+		await vi.advanceTimersByTimeAsync(50);
+		await expect(tinyMonitor).resolves.toMatchObject({ text: "mon-ok" });
 	});
 });
