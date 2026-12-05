@@ -8,6 +8,7 @@ import {
 	type Usage,
 } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "../core/agent-session.ts";
+import { findHandoffBlocks, type MessageHandoffBlock } from "../core/handoff-block.ts";
 
 type WithoutPartial<T> = T extends { partial: unknown } ? Omit<T, "partial"> : T;
 
@@ -16,6 +17,7 @@ type ToJsonAssistantMessageEvent<T> = T extends { type: "toolcall_start"; partia
 	: WithoutPartial<T>;
 
 type MessageUpdateEvent = Extract<AgentSessionEvent, { type: "message_update" }>;
+type MessageEndEvent = Extract<AgentSessionEvent, { type: "message_end" }>;
 type AssistantCapture = NonNullable<ReturnType<typeof getAssistantCapture>>;
 type JsonMessageUpdateEvent = {
 	type: "message_update";
@@ -24,8 +26,24 @@ type JsonMessageUpdateEvent = {
 	resolvedToolName?: string;
 };
 
+/** An assistant `message_end` names the reply's handoff blocks, parsed from its text, when it has any (senpi#4077). */
+export type JsonMessageEndEvent = MessageEndEvent & { handoffs?: readonly MessageHandoffBlock[] };
+
 /** Session event shape emitted by the JSON and RPC stdout protocols. */
-export type JsonAgentSessionEvent = Exclude<AgentSessionEvent, { type: "message_update" }> | JsonMessageUpdateEvent;
+export type JsonAgentSessionEvent =
+	| Exclude<AgentSessionEvent, { type: "message_update" | "message_end" }>
+	| JsonMessageUpdateEvent
+	| JsonMessageEndEvent;
+
+/**
+ * Adds `handoffs` to an assistant `message_end` whose reply holds a handoff block, so a client can show the block
+ * collapsed (or leave it out) instead of as reply text. Any other `message_end` is returned as the same object.
+ */
+export function withHandoffs(event: MessageEndEvent): JsonMessageEndEvent {
+	if (event.message.role !== "assistant") return event;
+	const handoffs = findHandoffBlocks(event.message);
+	return handoffs.length === 0 ? event : { ...event, handoffs };
+}
 
 /** The engine-staged block-seed projection (senpi#4272, R3.C6.2); no public destination selects it before S17. */
 export interface BlockSeedOptions {
@@ -189,6 +207,7 @@ export function toJsonEvent(
 	options?: BlockSeedOptions,
 ): JsonAgentSessionEvent | SeededJsonAgentSessionEvent | undefined {
 	if (options) return toSeededJsonEvent(event);
+	if (event.type === "message_end") return withHandoffs(event);
 	if (event.type !== "message_update") {
 		return event;
 	}

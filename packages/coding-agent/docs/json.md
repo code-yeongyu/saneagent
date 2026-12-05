@@ -119,7 +119,7 @@ usage at completion. Use `contentIndex` and `delta` to assemble live text, think
 arguments if needed. A `toolcall_start` event also includes the constant-sized `id` and `toolName`
 fields. `toolcall_start` and `toolcall_end` records carry a top-level `resolvedToolName`: the tool
 the call will run. It differs from the requested name when senpi resolves a gateway-namespaced or
-recased name (`mcp__<id>__Edit` runs `edit`), and equals it otherwise, including when nothing resolves. `message_end` contains the final authoritative message.
+recased name (`mcp__<id>__Edit` runs `edit`), and equals it otherwise, including when nothing resolves. `message_end` contains the final authoritative message. An assistant `message_end` whose reply holds the agent's handoff block also carries `handoffs`, one object per block with its typed slots and the `contentIndex` of the text part that holds it; the record shape is described under `message_start / message_end` in [rpc.md](rpc.md).
 
 ## Example
 

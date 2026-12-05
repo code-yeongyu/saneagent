@@ -7974,6 +7974,14 @@ model or its default 1M window. Saved assistant messages retain the diagnostic.
 {"type": "message_end", "message": {...}}
 ```
 
+An assistant `message_end` whose reply holds the agent's handoff block (`Ask: ... - wanted: ... For you: ... Now: ... Next: ...`, or `... You need: ... Now: ... Next: ...`) also carries `handoffs`, one object per block (senpi#4077):
+
+```json
+{"type": "message_end", "message": {...}, "handoffs": [{"shape": "claude", "block": "Ask: ... Next: Open the PR.", "ask": "fix the login redirect", "wanted": "users land on the dashboard.", "forYou": "the redirect reads the saved path.", "answer": "the redirect reads the saved path.", "now": "Report the fix.", "next": "Open the PR.", "contentIndex": 0}]}
+```
+
+`shape` is `claude` or `gpt` (the GPT presets' block fills `outcome` and `youNeed` instead of `ask`, `wanted` and `forYou`); a slot the block leaves empty is absent. `block` is the paragraph exactly as written in the text part at `contentIndex`, and `answer` is what the reader needs from it: the `For you` slot, or the outcome followed by `You need`. A client shows the block collapsed: replace `block` in the text with a muted, expandable `Handoff` row naming `now` and `next`, keep `answer` as reply text, and open the row to show `block`. A chat client leaves the row out. The message text itself is unchanged, so a reply without a block has no `handoffs`, and history read through `get_messages` or `get_entries` is parsed the same way with the exported `findHandoffBlocks`.
+
 ### message_update (Streaming)
 
 Emitted during streaming of assistant messages. Contains a delta event without a cumulative message snapshot.
