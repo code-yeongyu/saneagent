@@ -233,6 +233,7 @@ const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
 const VENICE_COMPAT: OpenAICompletionsCompat = {
 	veniceParameters: { include_venice_system_prompt: false },
 };
+const VENICE_DEEPSEEK_V41_FLASH_1017_MAX_TOKENS = 131072;
 
 const TOGETHER_BASE_URL = "https://api.together.ai/v1";
 const TOGETHER_BASE_COMPAT: OpenAICompletionsCompat = {
@@ -3720,6 +3721,10 @@ async function generateModels() {
 		if (candidate.provider === "cloudflare-ai-gateway") {
 			const standardCost = OPENAI_STANDARD_COSTS[candidate.id];
 			if (standardCost) candidate.cost = withOpenAiLongContextPricing(standardCost);
+		}
+		// Venice accepts at most 131072 output tokens for this model, independently of the models.dev value.
+		if (candidate.provider === "venice" && candidate.id === "deepseek-v4-1-flash-1017") {
+			candidate.maxTokens = Math.min(candidate.maxTokens, VENICE_DEEPSEEK_V41_FLASH_1017_MAX_TOKENS);
 		}
 		// Keep Kimi K3's canonical output limit when gateway metadata is missing or incorrect.
 		if (

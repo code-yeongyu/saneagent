@@ -182,6 +182,16 @@ describe("Venice models", () => {
 		expect(payload.max_tokens).toBeUndefined();
 	});
 
+	// Venice accepts at most 131072 output tokens for this model; the generated catalog
+	// carried DeepSeek's native 262144 default, so every default request 400'd.
+	it("clamps deepseek-v4-1-flash-1017's default output limit to Venice's accepted 131072", async () => {
+		const payload = await capturePayload({}, "deepseek-v4-1-flash-1017");
+		const sent = payload.max_completion_tokens;
+
+		expect(sent).toBeDefined();
+		expect(sent).toBe(131072);
+	});
+
 	it("resolves VENICE_API_KEY from the environment", () => {
 		process.env.VENICE_API_KEY = "test-venice-key";
 
