@@ -35,65 +35,47 @@ function setupRunner(relativePath: string): {
 }
 
 describe("compiled codemode runner paths", () => {
-	it("resolves the Ruby runner from the executable sidecar", () => {
-		const fixture = setupRunner(join("kernels", "rb", "runner.rb"));
+	type SidecarResolver = (options: { bunVersion: string; executablePath: string; localPath: string }) => string;
 
-		expect(
-			resolveRubyRunnerPath({
-				bunVersion: "1.3.14",
-				executablePath: fixture.executablePath,
-				localPath: fixture.localPath,
-			}),
-		).toBe(fixture.sidecarPath);
-	});
+	for (const { name, relativePath, resolve } of [
+		{
+			name: "resolves the Ruby runner from the executable sidecar",
+			relativePath: join("kernels", "rb", "runner.rb"),
+			resolve: resolveRubyRunnerPath,
+		},
+		{
+			name: "resolves the Julia runner from the executable sidecar",
+			relativePath: join("kernels", "jl", "runner.jl"),
+			resolve: resolveJuliaRunnerPath,
+		},
+		{
+			name: "resolves the Python prelude from the executable sidecar",
+			relativePath: join("kernels", "py", "prelude.py"),
+			resolve: resolvePythonPreludePath,
+		},
+		{
+			name: "resolves the JavaScript worker entry from the executable sidecar",
+			relativePath: join("kernels", "js", "worker-entry.js"),
+			resolve: (options) => resolveJsWorkerEntryUrl(options).pathname,
+		},
+		{
+			name: "resolves the inline JavaScript worker entry from the executable sidecar",
+			relativePath: join("kernels", "js", "inline-worker-entry.js"),
+			resolve: (options) => resolveInlineWorkerEntryUrl(options).pathname,
+		},
+	] satisfies ReadonlyArray<{ name: string; relativePath: string; resolve: SidecarResolver }>) {
+		it(name, () => {
+			const fixture = setupRunner(relativePath);
 
-	it("resolves the Julia runner from the executable sidecar", () => {
-		const fixture = setupRunner(join("kernels", "jl", "runner.jl"));
-
-		expect(
-			resolveJuliaRunnerPath({
-				bunVersion: "1.3.14",
-				executablePath: fixture.executablePath,
-				localPath: fixture.localPath,
-			}),
-		).toBe(fixture.sidecarPath);
-	});
-
-	it("resolves the Python prelude from the executable sidecar", () => {
-		const fixture = setupRunner(join("kernels", "py", "prelude.py"));
-
-		expect(
-			resolvePythonPreludePath({
-				bunVersion: "1.3.14",
-				executablePath: fixture.executablePath,
-				localPath: fixture.localPath,
-			}),
-		).toBe(fixture.sidecarPath);
-	});
-
-	it("resolves the JavaScript worker entry from the executable sidecar", () => {
-		const fixture = setupRunner(join("kernels", "js", "worker-entry.js"));
-
-		expect(
-			resolveJsWorkerEntryUrl({
-				bunVersion: "1.3.14",
-				executablePath: fixture.executablePath,
-				localPath: fixture.localPath,
-			}).pathname,
-		).toBe(fixture.sidecarPath);
-	});
-
-	it("resolves the inline JavaScript worker entry from the executable sidecar", () => {
-		const fixture = setupRunner(join("kernels", "js", "inline-worker-entry.js"));
-
-		expect(
-			resolveInlineWorkerEntryUrl({
-				bunVersion: "1.3.14",
-				executablePath: fixture.executablePath,
-				localPath: fixture.localPath,
-			}).pathname,
-		).toBe(fixture.sidecarPath);
-	});
+			expect(
+				resolve({
+					bunVersion: "1.3.14",
+					executablePath: fixture.executablePath,
+					localPath: fixture.localPath,
+				}),
+			).toBe(fixture.sidecarPath);
+		});
+	}
 
 	it("preserves the local runner path outside compiled binaries", () => {
 		tempDir = mkdtempSync(join(tmpdir(), "senpi-codemode-runner-"));

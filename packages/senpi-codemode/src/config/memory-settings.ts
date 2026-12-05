@@ -31,7 +31,10 @@ export interface CodemodeMemorySettings {
 	readonly retainedResultsMb: number;
 	/** Disk budget (MiB) for settled-cell images spilled under the session artifacts dir; 0 keeps only the count cap. */
 	readonly retainedImagesMb: number;
-	/** Minutes with no cell running or queued before a kernel is closed and restarted on the next cell; absent or 0 never parks. */
+	/**
+	 * Minutes with no cell running or queued before a kernel gives its memory back and restarts on the next cell. Absent:
+	 * 30 for a kernel that can tell whether anything is alive in it (JavaScript), never for the others. 0: never.
+	 */
 	readonly idleParkMinutes?: number;
 }
 

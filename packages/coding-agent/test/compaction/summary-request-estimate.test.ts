@@ -70,13 +70,13 @@ describe("estimateSummaryRequestTokens", () => {
 		expect(tokens).toBeGreaterThanOrEqual(sentPrefixTokens + estimateTokens(request));
 	});
 
-	it("does not trust usage from a message kept through an earlier compaction", () => {
+	it("does not trust usage from a message kept through an earlier compaction", async () => {
 		const sessionManager = SessionManager.inMemory();
 		sessionManager.appendMessage(user("Old request."));
 		const keptId = sessionManager.appendMessage(assistantWithUsage(400_000));
 		sessionManager.appendCompaction("Earlier summary.", keptId, 400_000, undefined, false);
-		const messages = sessionManager.buildSessionContext().messages;
-		const branch = sessionManager.getBranch();
+		const messages = (await sessionManager.buildSessionContext()).messages;
+		const branch = await sessionManager.getBranch();
 
 		const stale = estimateSummaryRequestTokens({ branchEntries: branch }, messages, prompt);
 		const current = estimateSummaryRequestTokens(

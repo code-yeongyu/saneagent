@@ -18,10 +18,10 @@ function createDeferred(): Deferred {
 	return { promise, resolve };
 }
 
-function customMessageEntries(harness: Harness, content: string) {
-	return harness.sessionManager
-		.getEntries()
-		.filter((entry) => entry.type === "custom_message" && entry.content === content);
+async function customMessageEntries(harness: Harness, content: string) {
+	return (await harness.sessionManager.getEntries()).filter(
+		(entry) => entry.type === "custom_message" && entry.content === content,
+	);
 }
 
 describe("synchronous manual compaction admission ownership", () => {
@@ -138,12 +138,12 @@ describe("synchronous manual compaction admission ownership", () => {
 				);
 				expect(summaryIndex).toBeGreaterThanOrEqual(0);
 				expect(customIndex).toBeGreaterThan(summaryIndex);
-				expect(customMessageEntries(harness, marker)).toHaveLength(1);
+				expect(await customMessageEntries(harness, marker)).toHaveLength(1);
 			} else {
 				expect(harness.faux.state.callCount).toBe(1);
 				expect(providerContexts).toEqual([]);
 				expect(harness.session.agent.hasQueuedMessages()).toBe(true);
-				expect(customMessageEntries(harness, marker)).toHaveLength(0);
+				expect(await customMessageEntries(harness, marker)).toHaveLength(0);
 			}
 		},
 	);

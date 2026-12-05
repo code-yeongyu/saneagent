@@ -50,7 +50,7 @@ export interface StaleEngineOptions {
 	readonly graceMs?: number;
 }
 
-export const STALE_ENGINE_GRACE_MS = 10 * 60_000;
+const STALE_ENGINE_GRACE_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 2_000;
 
 export async function judgeStaleEngine(
@@ -97,5 +97,10 @@ async function observedSessionCount(socket: string): Promise<number | undefined>
 	);
 	if (typeof reply !== "object" || reply === null) return undefined;
 	const sessions: unknown = Reflect.get(reply, "sessions");
-	return Array.isArray(sessions) ? sessions.length : undefined;
+	// A dormant row (senpi#7609) is a parked session the engine does not hold.
+	return Array.isArray(sessions)
+		? sessions.filter(
+				(row: unknown) => typeof row !== "object" || row === null || Reflect.get(row, "dormant") !== true,
+			).length
+		: undefined;
 }

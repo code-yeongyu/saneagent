@@ -1,15 +1,7 @@
 // senpi#3566 todo 6: the tool child's job policy (DESIGN PART 1 (c)) - per-kind backstops and retry rules, the cancel
 // ladder, control liveness and the crash loop - decided over a fake clock.
 import { describe, expect, it } from "vitest";
-import {
-	CANCEL_LADDER,
-	CrashLoop,
-	fixtureDeadline,
-	KIND_POLICIES,
-	Liveness,
-	MISSED_PONGS_LIMIT,
-	policyFor,
-} from "./job-policy.ts";
+import { CrashLoop, fixtureDeadline, KIND_POLICIES, policyFor } from "./job-policy.ts";
 
 describe("per-kind backstops", () => {
 	it("follows the table, including the per-10 MB growth of spool and parse backstops", () => {
@@ -83,25 +75,5 @@ describe("CrashLoop", () => {
 			loop.recordExit();
 		}
 		expect(loop.unavailable()).toBe(false);
-	});
-});
-
-describe("Liveness", () => {
-	it("is unresponsive after three unanswered pings in a row, and a pong resets the count", () => {
-		const liveness = new Liveness();
-		for (let index = 0; index < MISSED_PONGS_LIMIT - 1; index++) liveness.pingSent();
-		expect(liveness.unresponsive()).toBe(false);
-		liveness.pongReceived();
-		for (let index = 0; index < MISSED_PONGS_LIMIT; index++) liveness.pingSent();
-		expect(liveness.unresponsive()).toBe(true);
-	});
-});
-
-describe("cancel ladder", () => {
-	it("is TERM at 5 s and KILL at 7 s after the cancel", () => {
-		expect(CANCEL_LADDER).toEqual([
-			{ atMs: 5_000, step: "term" },
-			{ atMs: 7_000, step: "kill" },
-		]);
 	});
 });

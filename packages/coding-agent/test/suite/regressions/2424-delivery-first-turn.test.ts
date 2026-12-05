@@ -69,10 +69,10 @@ describe("shouldArmFirstTurn with session-control deliveries (senpi#2424)", () =
 	});
 });
 
-function firstTurnEntries(harness: Harness): SessionEntry[] {
-	return harness.sessionManager
-		.getBranch()
-		.filter((entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE);
+async function firstTurnEntries(harness: Harness): Promise<SessionEntry[]> {
+	return (await harness.sessionManager.getBranch()).filter(
+		(entry) => entry.type === "custom_message" && entry.customType === FIRST_TURN_CUSTOM_TYPE,
+	);
 }
 
 function triggerRecorder(triggers: string[]) {
@@ -87,6 +87,7 @@ async function createDeliveryHarness(): Promise<{ harness: Harness; choices: unk
 	const choices: unknown[] = [];
 	const triggers: string[] = [];
 	const harness = await createHarness({
+		persistSession: true,
 		api: "openai-completions",
 		extensionFactories: [todotoolsExtension, triggerRecorder(triggers)],
 	});
@@ -142,7 +143,7 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		await deliver(harness, "d-2", "also cover the timeout path");
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([{ type: "function", function: { name: "todo" } }, undefined]);
 		expect(triggers).toEqual(["delivery", "delivery"]);
 	});
@@ -156,13 +157,13 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		await deliver(harness, "d-first", WORK);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 
 		// When
 		await harness.session.prompt("also cover the timeout path");
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([{ type: "function", function: { name: "todo" } }, undefined]);
 		expect(triggers).toEqual(["delivery", "prompt"]);
 	});
@@ -176,13 +177,13 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		await harness.session.prompt(WORK);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 
 		// When
 		await deliver(harness, "d-second", "also cover the timeout path");
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([{ type: "function", function: { name: "todo" } }, undefined]);
 		expect(triggers).toEqual(["prompt", "delivery"]);
 	});
@@ -204,13 +205,13 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// When
 		await deliver(harness, "d-after-bootstrap", WORK);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([undefined, { type: "function", function: { name: "todo" } }]);
 		expect(triggers).toEqual(["extension", "delivery"]);
 	});
@@ -224,13 +225,13 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		await deliver(harness, "d-answer", ANSWER);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// When
 		await deliver(harness, "d-work", WORK);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([undefined, { type: "function", function: { name: "todo" } }]);
 		expect(triggers).toEqual(["delivery", "delivery"]);
 	});
@@ -244,13 +245,13 @@ describe("delivery opener through the real AgentSession (senpi#2424)", () => {
 		await harness.session.prompt(ANSWER);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(0);
+		expect(await firstTurnEntries(harness)).toHaveLength(0);
 
 		// When
 		await deliver(harness, "d-after-answer", WORK);
 
 		// Then
-		expect(firstTurnEntries(harness)).toHaveLength(1);
+		expect(await firstTurnEntries(harness)).toHaveLength(1);
 		expect(choices).toEqual([undefined, { type: "function", function: { name: "todo" } }]);
 		expect(triggers).toEqual(["prompt", "delivery"]);
 	});

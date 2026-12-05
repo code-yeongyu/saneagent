@@ -39,6 +39,8 @@ export async function fakePredecessor(
 	const streams: Duplex[] = [];
 	const close = await listenForSuccessor(host.agentDir, join(childDir, "child.sock"), generationDir, (stream) => {
 		streams.push(stream);
+		// The route listener is half-open: like the host's own `serve()`, the owner ends a connection after its peer's FIN.
+		stream.once("end", () => stream.end());
 		attachJsonlLineReader(stream, (line) => {
 			const request = JSON.parse(line) as WireRecord;
 			// Only the authenticated handshake is answered for it; a later liveness probe goes to the handlers.
@@ -63,7 +65,7 @@ export async function fakePredecessor(
  */
 export async function successorWithPredecessorClaim(
 	cleanups: Cleanups,
-	options: { readonly closeGraceMs?: number } = {},
+	options: { readonly closeGraceMs?: number; readonly onLocalCommand?: (command: WireRecord) => void } = {},
 ) {
 	vi.stubEnv(HOST_GENERATION_ENV, "1");
 	const root = realpathSync(await mkdtemp(join(tmpdir(), "s7098-route-")));
@@ -99,7 +101,11 @@ export async function successorWithPredecessorClaim(
 		registry,
 		writer,
 		{ cwd: root, agentDir, hostContext: { host_instance: "succ" } },
-		async () => ({ handle: async () => {}, dispose: async () => {}, cancelPendingExtensionUiRequests: () => {} }),
+		async () => ({
+			handle: async (command: WireRecord) => options.onLocalCommand?.(command),
+			dispose: async () => {},
+			cancelPendingExtensionUiRequests: () => {},
+		}),
 		{},
 		{ handoverParkedDir: daemonDir },
 	);

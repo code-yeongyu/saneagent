@@ -1,9 +1,20 @@
-import { expect, it } from "vitest";
-import { readMcpCatalogCache, writeMcpCachedServer } from "../../src/core/extensions/builtin/mcp/catalog-cache.ts";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+	cachedCatalogNeedsRefresh,
+	collectServerCatalogForCache,
+	readMcpCatalogCache,
+	writeMcpCachedServer,
+} from "../../src/core/extensions/builtin/mcp/catalog-cache.ts";
 import { McpService } from "../../src/core/extensions/builtin/mcp/service.ts";
 import { capturingPi, registeredTool } from "./fixtures/register-call.ts";
 import { cleanupRoots, makeRoot, setConfig } from "./fixtures/service-lifecycle.ts";
 import { sharingHttpFixture } from "./fixtures/sharing-http.ts";
+import { cleanupMrtrConnections, connect } from "./fixtures/mrtr-connection.ts";
+
+afterEach(async () => {
+	vi.useRealTimers();
+	await cleanupMrtrConnections();
+});
 
 // #2843: age schedules refresh; identity, not age, decides metadata eligibility.
 it("advertises an aged matching catalog while its background refresh is held", async () => {
@@ -60,4 +71,15 @@ it("advertises an aged matching catalog while its background refresh is held", a
 		await fixture.close();
 		await cleanupRoots(cleanup);
 	}
+});
+
+// D-45: a modern list result's ttlMs bounds its freshness; servers may rely on TTL without list_changed.
+it("treats a modern catalog as stale once its tools/list ttlMs has passed", async () => {
+	const { connection, script } = await connect([], false, false);
+	script.toolsListExtra = { ttlMs: 1000, cacheScope: "private" };
+	// One instant for every list, so fetchedAt equals the tools list's receivedAt.
+	vi.useFakeTimers({ toFake: ["Date"] });
+	const catalog = await collectServerCatalogForCache(connection, { requestTimeoutMs: 10_000 }, "ttl-config");
+	expect(cachedCatalogNeedsRefresh(catalog, catalog.fetchedAt + 999)).toBe(false);
+	expect(cachedCatalogNeedsRefresh(catalog, catalog.fetchedAt + 1001)).toBe(true);
 });

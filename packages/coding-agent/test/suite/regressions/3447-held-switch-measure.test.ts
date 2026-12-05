@@ -8,7 +8,7 @@ import { createHarness, type Harness } from "../harness.ts";
 // estimate undercounts was switched onto a window it does not fit.
 const reportedInput = 321_000;
 
-function seedUndercountedContext(harness: Harness, resultChars = 2_000): void {
+async function seedUndercountedContext(harness: Harness, resultChars = 2_000): Promise<void> {
 	const model = harness.getModel();
 	const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 	harness.sessionManager.appendMessage({
@@ -38,7 +38,7 @@ function seedUndercountedContext(harness: Harness, resultChars = 2_000): void {
 			timestamp: Date.now(),
 		});
 	}
-	harness.session.agent.state.messages = harness.sessionManager.buildSessionContext().messages;
+	harness.session.agent.state.messages = (await harness.sessionManager.buildSessionContext()).messages;
 }
 
 describe("#3447 a held switch re-checks the target with the measure it was admitted on", () => {
@@ -70,7 +70,7 @@ describe("#3447 a held switch re-checks the target with the measure it was admit
 			],
 		});
 		harnesses.push(harness);
-		seedUndercountedContext(harness);
+		await seedUndercountedContext(harness);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing held switch target fixture");
 		await harness.session.setModel(target);
@@ -108,7 +108,7 @@ describe("#3447 a held switch re-checks the target with the measure it was admit
 			],
 		});
 		harnesses.push(harness);
-		seedUndercountedContext(harness);
+		await seedUndercountedContext(harness);
 		const target = harness.getModel("372k");
 		if (!target) throw new Error("missing held switch target fixture");
 		await harness.session.setModel(target);

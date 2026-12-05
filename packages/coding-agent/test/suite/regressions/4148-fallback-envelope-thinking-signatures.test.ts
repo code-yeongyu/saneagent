@@ -68,10 +68,10 @@ function signedSession() {
 }
 
 describe("senpi#4148 fallback envelope does not price opaque signatures", () => {
-	it("Given a retained suffix whose assistant turns carry long signatures when the fallback runs then the prepared boundary is accepted at its visible size", () => {
+	it("Given a retained suffix whose assistant turns carry long signatures when the fallback runs then the prepared boundary is accepted at its visible size", async () => {
 		// Given
 		const manager = signedSession();
-		const branch = manager.getBranch();
+		const branch = await manager.getBranch();
 		const preparation = prepareCompaction(branch, DEFAULT_COMPACTION_SETTINGS, true);
 		if (!preparation) throw new Error("Expected a compactable fixture");
 		const visible = branch

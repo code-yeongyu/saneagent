@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { constants, type Stats, unlinkSync } from "node:fs";
 import * as fs from "node:fs/promises";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import {
 	ProcessIdentityUnreadableError,
+	processIsLive,
 	processMatchesPidFile,
 	readProcessStartTime,
 } from "../../utils/process-identity.ts";
@@ -165,11 +167,42 @@ export class RpcPublicEndpoint {
 	}
 }
 
-/** Unknown process identity keeps a record; only death or observed PID reuse permits collection. */
+const ENDPOINT_ANSWER_TIMEOUT_MS = 1_000;
+
+/** Whether something accepts a connection on the record's endpoint within the bound; nothing is sent. */
+function endpointAnswers(endpoint: string, timeoutMs = ENDPOINT_ANSWER_TIMEOUT_MS): Promise<boolean> {
+	return new Promise((resolve) => {
+		const socket = createConnection(endpoint);
+		const finish = (answered: boolean) => {
+			clearTimeout(timer);
+			socket.destroy();
+			resolve(answered);
+		};
+		const timer = setTimeout(() => finish(false), timeoutMs);
+		socket.once("connect", () => finish(true));
+		socket.once("error", () => finish(false));
+	});
+}
+
+export interface RpcKeyGcProbes {
+	readonly isLive?: (pid: number) => boolean;
+	readonly endpointAnswers?: (endpoint: string) => Promise<boolean>;
+}
+
+/**
+ * Unknown process identity keeps a record; only death or observed PID reuse permits collection. A start time that
+ * drifted (a Linux `ps lstart` moves with the boot clock, senpi#8005) does not prove reuse while the pid is alive and
+ * the record's endpoint still accepts connections: that host is serving, and deleting its record strands its clients.
+ * A reused pid that happens to accept connections at the record's endpoint keeps the record too. That is acceptable:
+ * the endpoint path is per host and per record, so a process holding exactly that path is the host the record names.
+ */
 export async function gcRpcPublicKeys(
 	agentDir: string,
 	budget: { readonly deadline?: number; readonly maxRecords?: number } = {},
+	probes: RpcKeyGcProbes = {},
 ): Promise<void> {
+	const isLive = probes.isLive ?? processIsLive;
+	const answers = probes.endpointAnswers ?? endpointAnswers;
 	const keys = join(agentDir, "rpc", "keys");
 	try {
 		await checkRpcKeyParents(agentDir);
@@ -199,6 +232,7 @@ export async function gcRpcPublicKeys(
 			)
 				continue;
 			if (await processMatchesPidFile({ pid: record.pid, processStartTime: record.process_start })) continue;
+			if (isLive(record.pid) && typeof record.endpoint === "string" && (await answers(record.endpoint))) continue;
 			await fs.unlink(join(keys, name));
 		} catch (cause) {
 			if (cause instanceof ProcessIdentityUnreadableError || cause instanceof RpcEndpointAuthError) continue;
