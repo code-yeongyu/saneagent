@@ -8108,6 +8108,17 @@
 					"reason": "senpi#8077 (C4): top-level declarations rewrite to globalThis assignments and now suppress implicit last-expression echo (0 B), replaced by the suppresses-echo contract in the same file."
 				}
 			]
+		},
+		"senpi#8088": {
+			"additions": [
+				"imports/extension/packages/senpi-codemode/src/bridge/protocol-validation.ts",
+				"imports/firstKernel/packages/senpi-codemode/src/bridge/protocol-validation.ts",
+				"legacyContracts/test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) reports the failing field instead of init properties when a result frame fails validation",
+				"legacyContracts/test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel settles HTTPError with numeric code immediately and preserves globals across cells",
+				"legacyContracts/test/py-bridge-error-code.test.ts/Python bridge error code normalization and invalid result settlement (K4, #8019) real Python kernel ends a cell immediately with a named bridge error on an invalid result frame and keeps globals"
+			],
+			"reason": "senpi#8088 (fixes #8019; #8072 K4): normalize Python exception codes to string in prelude.py, narrow bridge validation errors to the matching variant field in protocol-validation.ts, and settle invalid result frames immediately with BridgeProtocolError in py/transport.ts while preserving Python globals. No prompt cell or schema moves.",
+			"changes": []
 		}
 	}
 }

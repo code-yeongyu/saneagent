@@ -8,6 +8,7 @@ import {
 	kernelMemoryReportSchema,
 	kernelMemoryThresholdsSchema,
 } from "./memory-protocol.ts";
+import { describeBridgeValidationError } from "./protocol-validation.ts";
 
 export const BRIDGE_FRAME_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -278,8 +279,7 @@ export function validateBridgeMessage(value: unknown): BridgeMessageDecodeResult
 	if (Value.Check(bridgeMessageSchema, value)) {
 		return { ok: true, message: value };
 	}
-	const firstError = Value.Errors(bridgeMessageSchema, value)[0];
-	const message = firstError ? `Invalid bridge message: ${firstError.message}` : "Invalid bridge message";
+	const message = describeBridgeValidationError(bridgeMessageSchema, value);
 	return { ok: false, error: { code: "invalid_message", message } };
 }
 
