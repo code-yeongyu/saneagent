@@ -32,8 +32,6 @@ import { formatDuration } from "./tool-widgets.ts";
 import type { EvalCellResult } from "./types.ts";
 
 export type { CellBadges } from "./render-live.ts";
-export { LIVE_CODE_WINDOW_LINES } from "./render-live.ts";
-
 // A summary has no length limit, so a collapsed block shows its first lines and marks the cut.
 function summaryVisualLines(summary: string, width: number, expanded: boolean): string[] {
 	const lines = renderAllVisualLines(summary, width);

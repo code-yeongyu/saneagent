@@ -16,9 +16,9 @@ describe("#3519 full history on an idle rpc session", () => {
 		harness.setResponses([fauxAssistantMessage("first answer"), fauxAssistantMessage("second answer")]);
 		await harness.session.prompt("first request");
 		await harness.session.prompt("second request");
-		const firstKept = harness.sessionManager
-			.getEntries()
-			.findLast((entry) => entry.type === "message" && entry.message.role === "user");
+		const firstKept = (await harness.sessionManager.getEntries()).findLast(
+			(entry) => entry.type === "message" && entry.message.role === "user",
+		);
 		if (firstKept === undefined) throw new Error("missing kept entry");
 		harness.sessionManager.appendCompaction("summary", firstKept.id, 100);
 		const runtime = new AgentSessionRuntime(
@@ -72,7 +72,7 @@ describe("#3519 full history on an idle rpc session", () => {
 	it("lets go of the history its bind read once the connection is ready", async () => {
 		// given an idle trimmed session whose full history a reader already materialized
 		const { harness, connect } = await idleTrimmedSession();
-		harness.sessionManager.getEntries();
+		await harness.sessionManager.getEntries();
 		expect(harness.sessionManager.holdsMaterializedHistory()).toBe(true);
 
 		// when

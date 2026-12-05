@@ -31,7 +31,7 @@ export type ResponsesV2CompactionResult = CompactionResult<OpenAiRemoteCompactio
 	details: OpenAiRemoteCompactionDetails;
 };
 
-export function withRemoteCompactionV2Header(headers: ProviderHeaders): ProviderHeaders {
+function withRemoteCompactionV2Header(headers: ProviderHeaders): ProviderHeaders {
 	const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === "x-codex-beta-features");
 	const tokens = new Set(
 		(key === undefined ? "" : (headers[key] ?? ""))

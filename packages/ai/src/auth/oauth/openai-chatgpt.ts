@@ -7,6 +7,7 @@
 
 import { randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { OAuthAuthorizationError } from "../../utils/oauth-authorization-error.ts";
 import { configuredOAuthBrandName, oauthErrorHtml, oauthSuccessHtml } from "../../utils/oauth-page.ts";
 import {
 	classifyOAuthRefreshFailure,
@@ -113,7 +114,7 @@ function authorizationResultFromCallback(
 	if (state !== expectedState) throw new Error("OAuth state mismatch");
 	const error = url.searchParams.get("error");
 	if (error === "access_denied") throw new OpenAIConsentDeclinedError();
-	if (error) throw new Error(`ChatGPT authorization failed: ${error}`);
+	if (error) throw new OAuthAuthorizationError("ChatGPT", url.searchParams);
 	const code = url.searchParams.get("code");
 	if (!code) throw new Error("Missing authorization code");
 	const suppliedClientId = url.searchParams.get("client_id");

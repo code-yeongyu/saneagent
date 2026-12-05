@@ -1,9 +1,13 @@
 {
 	"type": "object",
+	"additionalProperties": false,
 	"properties": {
 		"mode": {
 			"type": "string",
-			"enum": ["fast", "safe"]
+			"enum": [
+				"fast",
+				"safe"
+			]
 		},
 		"target": {
 			"oneOf": [
@@ -13,7 +17,9 @@
 				},
 				{
 					"type": "object",
-					"required": ["id"],
+					"required": [
+						"id"
+					],
 					"properties": {
 						"id": {
 							"type": "string",
@@ -34,7 +40,10 @@
 				{
 					"type": "array",
 					"items": {
-						"type": ["string", "null"]
+						"type": [
+							"string",
+							"null"
+						]
 					}
 				},
 				{
@@ -43,16 +52,13 @@
 			]
 		},
 		"refValue": {
-			"type": "object",
-			"properties": {
-				"enabled": {
-					"type": "boolean"
-				}
-			},
-			"required": ["enabled"]
+			"$ref": "#/$defs/refValue"
 		}
 	},
-	"required": ["mode", "target"],
+	"required": [
+		"mode",
+		"target"
+	],
 	"$defs": {
 		"refValue": {
 			"type": "object",
@@ -61,7 +67,9 @@
 					"type": "boolean"
 				}
 			},
-			"required": ["enabled"]
+			"required": [
+				"enabled"
+			]
 		}
 	}
 }

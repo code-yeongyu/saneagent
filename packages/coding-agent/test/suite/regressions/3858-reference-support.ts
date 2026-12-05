@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,6 +22,8 @@ export function referenceRoot() {
 		file: (name: string, value: string | Uint8Array = SECRET, mode = 0o600) => {
 			const path = join(root, name);
 			writeFileSync(path, value, { mode });
+			// writeFileSync's mode is masked by the process umask (0077 leaves 0o644 at 0o600); set it exactly.
+			chmodSync(path, mode);
 			return path;
 		},
 		close: () => rmSync(root, { recursive: true, force: true }),

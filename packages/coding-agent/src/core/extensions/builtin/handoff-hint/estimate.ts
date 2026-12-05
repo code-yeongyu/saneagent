@@ -38,7 +38,7 @@ export function estimateHandoff(
 	return { contextTokens, freshTokens: fresh, nextReplyUsd, freshUsd, savingUsd: nextReplyUsd - freshUsd };
 }
 
-export function formatUsd(value: number): string {
+function formatUsd(value: number): string {
 	if (value < 0.01) return "under $0.01";
 	return `$${value.toFixed(2)}`;
 }

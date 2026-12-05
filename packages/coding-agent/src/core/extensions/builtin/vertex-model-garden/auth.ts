@@ -1,7 +1,7 @@
 import type { AuthContext, AuthResult } from "@earendil-works/pi-ai";
 
 /** The ADC file `gcloud auth application-default login` writes, same as the builtin google-vertex provider. */
-export const VERTEX_MODEL_GARDEN_ADC_PATH = "~/.config/gcloud/application_default_credentials.json";
+const VERTEX_MODEL_GARDEN_ADC_PATH = "~/.config/gcloud/application_default_credentials.json";
 export const VERTEX_MODEL_GARDEN_ADC_SOURCE = "gcloud application default credentials";
 
 /**

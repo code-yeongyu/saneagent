@@ -6,7 +6,7 @@
 import type { AgentSession } from "../../core/agent-session.ts";
 
 /** How long an `interrupt` release waits for the aborted work to settle before it re-checks. */
-export const RELEASE_SETTLE_MS = 10_000;
+const RELEASE_SETTLE_MS = 10_000;
 
 /** What an `interrupt` release took out of the queues: delivery ids to redeliver, user text to restore. */
 export interface ReleaseDropped {

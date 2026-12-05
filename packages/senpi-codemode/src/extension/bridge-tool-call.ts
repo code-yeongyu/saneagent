@@ -2,6 +2,7 @@ import type { AgentToolResult, EvalHandleHost } from "@code-yeongyu/senpi";
 import { isReservedToolName, runReservedTool } from "../bridges/reserved-dispatch.ts";
 import { defaultCodemodeSettings } from "../config/settings.ts";
 import { marshalToolResult } from "../tool/image.ts";
+import { withNestedToolDeadline } from "../tool/nested-tool-deadline.ts";
 import type { CellToolUpdateSink } from "../tool/nested-tool-output.ts";
 import type { CreateCodemodeSessionManagerOptions } from "./session-manager-contract.ts";
 
@@ -28,19 +29,27 @@ export async function routeBridgeToolCall(
 	evalHandleHost?: EvalHandleHost,
 	toolUpdates?: CellToolUpdateSink,
 ): Promise<unknown> {
+	const executeTool = toolUpdates?.executeTool ?? options.executeTool;
 	if (!isReservedToolName(request.toolName)) {
-		const live =
-			toolUpdates === undefined
-				? {}
-				: {
-						onUpdate: (partial: AgentToolResult<unknown>) =>
-							toolUpdates.nestedToolUpdate(request.callId, partial),
-					};
+		let settled = false;
 		try {
 			return marshalToolResult(
-				await options.executeTool(request.toolName, request.args, { signal: request.signal, ...live }),
+				await withNestedToolDeadline(request.toolName, request.args, request.signal, (callSignal) =>
+					executeTool(request.toolName, request.args, {
+						signal: callSignal,
+						...(toolUpdates === undefined
+							? {}
+							: {
+									onUpdate: (partial: AgentToolResult<unknown>) => {
+										if (!settled && !callSignal.aborted)
+											toolUpdates.nestedToolUpdate(request.callId, partial);
+									},
+								}),
+					}),
+				),
 			);
 		} finally {
+			settled = true;
 			toolUpdates?.nestedToolSettled(request.callId);
 		}
 	}
@@ -48,7 +57,7 @@ export async function routeBridgeToolCall(
 	return await runReservedTool(request.toolName, {
 		callId: request.callId,
 		args: request.args,
-		executeTool: options.executeTool,
+		executeTool,
 		taskToolName: taskTools.task,
 		taskOutputToolName: taskTools.output,
 		listTools: options.listTools,

@@ -302,6 +302,6 @@ export default function openaiWebSearchExtension(pi: ExtensionAPI): void {
 				systemPrompt: `${event.systemPrompt}\n${OPENAI_WEB_SEARCH_SECTION}`,
 			};
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 }
