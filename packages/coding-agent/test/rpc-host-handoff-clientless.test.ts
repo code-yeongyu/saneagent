@@ -65,8 +65,9 @@ interface SuccessorInfo {
 	readonly runtimeBuildId: string;
 }
 
-// Drives a conditional handover until the target build serves the socket. The host switches over at
-// once and then drains the connection it answered on, so completion is read from the socket (the process and build that
+// Drives a conditional handover until the target build serves the socket. A host that is still
+// settling work answers handover_pending and switches over on its own once idle; it then drains the
+// connection it answered on, so completion is read from the socket (the process and build that
 // answer it), never from a reply on that connection. Every attempt opens a fresh
 // connection and uses its own request id: JsonlPeer.request resolves on the first stored response
 // with a given id.

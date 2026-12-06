@@ -268,7 +268,6 @@ export class ClientAdmissions {
 	}
 
 	private async restore(): Promise<void> {
-		let restoredAny = false;
 		try {
 			const queued = [...this.records.values()]
 				.filter((record) => record.state === "queued")
@@ -278,12 +277,10 @@ export class ClientAdmissions {
 			for (const record of queued) {
 				if (this.records.get(record.clientMessageId)?.state !== "queued") continue;
 				await this.session.restoreQueuedInput(record.prepared);
-				restoredAny = true;
 			}
 		} finally {
 			this.restoring = false;
 		}
-		if (restoredAny) this.session.runRestoredQueuedInput();
 	}
 
 	private refuseQueuedInputs(inputs: readonly PendingInputProjection[]): void {

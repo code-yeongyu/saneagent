@@ -2,7 +2,7 @@ import type { AgentSession, PromptDisposition, PromptOptions } from "../../core/
 import { clientMessageIdentity } from "../../core/client-message-identity.ts";
 import type { ConnectionOrigin } from "../../core/turn-origin.ts";
 import { SessionMovedAwayError } from "../../core/session-move/ownership.ts";
-import { clientFacingIdentity, type ClientMessageAdmission, type RpcClientInput } from "./client-admission-record.ts";
+import type { ClientMessageAdmission, RpcClientInput } from "./client-admission-record.ts";
 import { admitInputChain } from "./chain-admission.ts";
 import { ClientAdmissions } from "./client-admissions.ts";
 import { ChainRefusedError, inputFailureRecord } from "./client-input-failure.ts";
@@ -100,7 +100,7 @@ async function admitClientInput(
 			data: {
 				disposition: finalDisposition,
 				...(admittedTurnId === undefined ? {} : { turnId: admittedTurnId }),
-				...clientFacingIdentity(clientMessageIdentity(command)),
+				...clientMessageIdentity(command),
 				...(admission ? { admission } : {}),
 				...(command.type === "prompt" && command.toolBarrier !== undefined
 					? { toolBarrier: finalDisposition === "started" ? "armed" : "ignored" }
@@ -130,7 +130,7 @@ async function admitClientInput(
 				};
 				const call = session
 					.prompt(command.message, {
-						...clientMessageIdentity(hooks.identity),
+						...clientMessageIdentity(command),
 						images: command.images,
 						...options,
 						signal: lifetime.signal,

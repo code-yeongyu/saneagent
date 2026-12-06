@@ -1709,8 +1709,6 @@ export class AgentSession {
 	private _nextQueuedId = 0;
 	/** Identified queued input (with a client id) in durable custody; see pending-input-session.ts (senpi#3549). */
 	private readonly _pendingInputs: SessionPendingInputs;
-	/** Set at the handover drain limit (omo#10091 R1): journaled follow-ups wait in durable custody for the successor. */
-	private _holdFollowUpsForHandover = false;
 	private _queueClearRecorded: Promise<void> = Promise.resolve();
 	/** The exact message object queued for each `queuedId`, so removal and edits hit the native queue by identity. */
 	private readonly _queuedMessages = new Map<string, AgentMessage>();
@@ -2115,23 +2113,6 @@ export class AgentSession {
 		const queuedInputPort = this._pendingInputs.queuedInputPort();
 		this.agent.queuedInputPort = {
 			...queuedInputPort,
-			// Past the handover limit (omo#10091 R1), drain journaled follow-ups out of the in-memory queue without
-			// committing their consumption so the running turn ends and parks with them intact for the successor.
-			// Unidentified follow-ups that arrived before the limit still run here so nothing is dropped.
-			claim: async (queue, drain) => {
-				if (queue === "followUp" && this._holdFollowUpsForHandover) {
-					const unidentified: AgentMessage[] = [];
-					let batch = drain();
-					while (batch.length > 0) {
-						for (const message of batch) {
-							if (readClientMessageIdentity(message).clientMessageId === undefined) unidentified.push(message);
-						}
-						batch = drain();
-					}
-					return unidentified;
-				}
-				return queuedInputPort.claim(queue, drain);
-			},
 			// A follow-up the core drains starts a new turn, inside the same run: the armed turn's barrier ends here.
 			commitConsumption: (queue, messages) => {
 				if (queue === "followUp") {
@@ -8762,27 +8743,6 @@ export class AgentSession {
 	holdAutomaticTurns(): void {
 		// Its own key (senpi#7020): the successor releases exactly this hold, never an unattended hold the session had.
 		this._engineTurnHold.addHold("unattended", { key: HOST_DRAIN_HOLD_KEY });
-	}
-
-	/**
-	 * Past the handover drain limit (omo#10091 R1): journaled follow-ups are held in durable custody for the
-	 * successor instead of starting another turn on this draining predecessor.
-	 */
-	holdFollowUpsForHandover(): void {
-		this._holdFollowUpsForHandover = true;
-	}
-
-	/**
-	 * A session reopened from a live handover park (`continued: true`, omo#10091 R1) runs queued inputs
-	 * restored from its admission ledger so follow-ups held past the predecessor's limit execute on the
-	 * successor. An ordinary reopen leaves restored input queued until the client or a turn takes it.
-	 */
-	runRestoredQueuedInput(): boolean {
-		if (this._sessionStartEvent.continued !== true) return false;
-		if (this.isStreaming || this._promptStartPending || !this.agent.hasQueuedMessages()) return false;
-		this._continueWithQueuedInput = true;
-		this._scheduleContinuationAfterCurrentEvent();
-		return true;
 	}
 
 	/**
