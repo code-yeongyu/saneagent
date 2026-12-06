@@ -29,6 +29,7 @@
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
+import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
@@ -191,17 +192,27 @@ function scriptedTurn(request) {
 /** Byte-faithful lane fixtures; the legacy anonymous scripted mode above is unchanged. */
 function exactTurn(request) {
 	const prompt = request.params.prompt[0].text;
+	if (process.env.FAKE_ACP_RECEIVED_LOG) {
+		appendFileSync(process.env.FAKE_ACP_RECEIVED_LOG, JSON.stringify(prompt) + "\n");
+	}
 	const spec = JSON.parse(readFileSync(process.env.FAKE_ACP_SCRIPT, "utf8"));
 	const reply = spec.find((candidate) => candidate.when !== undefined && prompt.includes(candidate.when))
 		?? spec.find((candidate) => candidate.when === undefined);
 	if (reply === undefined) throw new Error("fixture has no matching reply");
 	if (process.env.FAKE_ACP_PROMPT_LOG) appendFileSync(process.env.FAKE_ACP_PROMPT_LOG, `${process.pid}\n`);
+	if (reply.forbid !== undefined && prompt.includes(reply.forbid)) throw new Error("fixture received forbidden replay text");
 	const result = prompt.match(/^tool result for read: ([a-f0-9]+)$/m)?.[1];
 	const lines = (reply.updates ?? []).map(({ sessionId = SESSION_ID, ...body }) =>
 		JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: body } }));
 	if (reply.historyResult && result === undefined) throw new Error("fixture did not receive the actual read result");
-	if (reply.text !== undefined || reply.historyResult) {
-		const text = reply.historyResult ? `FINAL_ANSWER\n${result}` : reply.text;
+	if (reply.text !== undefined || reply.historyResult || reply.quoteDerived) {
+		let text = reply.historyResult ? `FINAL_ANSWER\n${result}` : reply.text;
+		if (reply.quoteDerived) {
+			const canary = [...prompt.matchAll(/\bQuote fixture:([a-f0-9]{24})\b/g)].at(-1)?.[1];
+			if (!canary) throw new Error("fixture did not receive the fresh input canary");
+			const answer = createHash("sha256").update(canary).digest("hex");
+			text = `FINAL_ANSWER\n<unavailable-tool-call name="gone">${answer}</unavailable-tool-call>`;
+		}
 		const envelope = {
 			jsonrpc: "2.0", method: "session/update",
 			params: { sessionId: SESSION_ID, update: {
