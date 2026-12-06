@@ -2,6 +2,7 @@
  * Extension runner - executes extensions and manages their lifecycle.
  */
 
+import { isSealedHookAnswer, markSealedHookAnswer } from "./builtin/mistral-sub/seal.ts";
 import { basename } from "node:path";
 import { openTimingEnabled, startOpenTimer } from "../open-timing.ts";
 import { SecretInputUnavailableError } from "./secret-input.ts";
@@ -2619,9 +2620,10 @@ export class ExtensionRunner {
 		return result;
 	}
 
-	emitMessageEnd(event: MessageEndEvent): Promise<AgentMessage | undefined> {
+	emitMessageEnd(event: MessageEndEvent, requireComplete = false): Promise<AgentMessage | undefined> {
 		let currentMessage = event.message;
 		let modified = false;
+		let failed = false;
 		const entries = flattenHandlers(this.extensions, "message_end");
 		return this.walkHandlers<AgentMessage | undefined>({
 			event: "message_end",
@@ -2635,12 +2637,14 @@ export class ExtensionRunner {
 			settle: (index, outcome) => {
 				const { path } = entryAt(entries, index);
 				if (!outcome.ok) {
+					failed = true;
 					this.reportHandlerFailure(path, "message_end", outcome.error);
 					return;
 				}
 				const handlerResult = outcome.value as MessageEndEventResult | undefined;
 				if (!handlerResult?.message) return;
 				if (handlerResult.message.role !== currentMessage.role) {
+					failed = true;
 					this.emitError({
 						extensionPath: path,
 						event: "message_end",
@@ -2649,11 +2653,18 @@ export class ExtensionRunner {
 					return;
 				}
 				currentMessage = handlerResult.message;
+				if (isSealedHookAnswer(event.message) && currentMessage.role === "assistant")
+					markSealedHookAnswer(currentMessage);
 				modified = true;
 			},
-			skip: (index, verdict, budget) =>
-				this.reportStoppedHandler(entryAt(entries, index).path, "message_end", verdict, budget),
-			finish: () => (modified ? currentMessage : undefined),
+			skip: (index, verdict, budget) => {
+				failed = true;
+				this.reportStoppedHandler(entryAt(entries, index).path, "message_end", verdict, budget);
+			},
+			finish: () => {
+				if (requireComplete && failed) throw new Error("Protected message_end hook did not complete");
+				return modified ? currentMessage : undefined;
+			},
 		});
 	}
 

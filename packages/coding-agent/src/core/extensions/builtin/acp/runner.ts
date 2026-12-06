@@ -3,6 +3,7 @@ import { childEnvFor, type AcpServerConfig } from "./config.ts";
 import {
 	AcpClient,
 	AcpError,
+	type AcpSettlementOptions,
 	type AcpSessionUpdate,
 	AcpTimeoutError,
 	allowFirstPolicy,
@@ -78,6 +79,7 @@ export async function runAcpTask(
 	signal: AbortSignal | undefined,
 	configProblems?: readonly string[],
 	onUpdate?: (update: AcpSessionUpdate) => void,
+	settlement?: AcpSettlementOptions,
 ): Promise<AcpTaskResult> {
 	if (signal?.aborted) throw new AcpError("ACP task aborted", undefined);
 	const server = resolveServer(servers, params.server, configProblems);
@@ -86,6 +88,7 @@ export async function runAcpTask(
 		cwd: server.cwd ?? ctx.cwd,
 		env: childEnvFor(server),
 		permissionPolicy: server.permission === "auto-approve" ? allowFirstPolicy : rejectPolicy,
+		settlement,
 	});
 	let sessionId: string | undefined;
 	let onAbort: (() => void) | undefined;
@@ -101,7 +104,7 @@ export async function runAcpTask(
 	let timeoutError: AcpTimeoutError | undefined;
 	let result: AcpTaskResult;
 	const deadlinePromise = new Promise<never>((_resolve, reject) => {
-		if (timeoutMs === undefined) return;
+		if (timeoutMs === undefined || settlement !== undefined) return;
 		timer = setTimeout(() => {
 			timeoutError = new AcpTimeoutError("ACP task", timeoutMs);
 			deadline.abort();

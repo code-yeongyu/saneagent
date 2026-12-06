@@ -344,6 +344,17 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	 * every local assembly; a hosted brain host sets it to commit the step durably.
 	 */
 	commitStep?: StepCommitFn;
+	/** Local host's awaited transcript fence, installed only for participating providers. */
+	assistantSettlement?: {
+		readonly protects: (provider: string) => boolean;
+		readonly admit: () => void;
+		readonly commit: (message: AssistantMessage, signal?: AbortSignal) => Promise<AssistantMessage>;
+		readonly completeBatch: (
+			turn: AgentTurnContext,
+			ending: boolean,
+			signal?: AbortSignal,
+		) => Promise<AssistantMessage | undefined>;
+	};
 
 	/**
 	 * Called immediately before every conversational provider request, including the first.

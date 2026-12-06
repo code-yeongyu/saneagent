@@ -7,6 +7,7 @@
  */
 
 import {
+	type AssistantMessage,
 	describeProviderFailureForUser,
 	type ImageContent,
 	stripTurnRetrySuppressionPrefix,
@@ -168,17 +169,25 @@ export async function runPrintMode(runtimeHost: AgentSessionRuntime, options: Pr
 
 		await rebindSession();
 
-		if (initialMessage) {
-			await session.prompt(initialMessage, { images: initialImages, sessionTitlePrompt: false });
-		}
+		const submit = async (message: string, images?: typeof initialImages): Promise<AssistantMessage | undefined> => {
+			const options = { images, sessionTitlePrompt: false as const };
+			if (mode !== "text") {
+				await session.prompt(message, options);
+				return undefined;
+			}
+			const receipt = await session.promptForTextCompletion(message, options);
+			return receipt.kind === "failed" ? receipt.terminal : undefined;
+		};
+		let terminal = initialMessage ? await submit(initialMessage, initialImages) : undefined;
 
 		for (const message of messages) {
-			await session.prompt(message, { sessionTitlePrompt: false });
+			if (terminal !== undefined) break;
+			terminal = await submit(message);
 		}
 
 		await session.waitForSettledSessionWork();
 
-		const lastMessage = session.state.messages.findLast((message) => message.role === "assistant");
+		const lastMessage = terminal ?? session.state.messages.findLast((message) => message.role === "assistant");
 		const failed =
 			lastMessage?.role === "assistant" &&
 			(lastMessage.stopReason === "error" || lastMessage.stopReason === "aborted");

@@ -35,15 +35,7 @@ import {
 import { MISTRAL_SUB_PROVIDER_ID, registerMistralSub } from "../../src/core/extensions/builtin/mistral-sub/index.ts";
 import { MISTRAL_SUB_MODELS } from "../../src/core/extensions/builtin/mistral-sub/models.ts";
 import { activeTools, buildTask, renderConversation } from "../../src/core/extensions/builtin/mistral-sub/prompt.ts";
-import {
-	firstCorrection,
-	isWastedReply,
-	EMPTY_REPLY_CORRECTION,
-	MALFORMED_ARGUMENTS_CORRECTION,
-	parseToolCalls,
-	parseToolReply,
-	TOOL_PROTOCOL_CORRECTIONS,
-} from "../../src/core/extensions/builtin/mistral-sub/protocol.ts";
+import { knownReply } from "../../src/core/extensions/builtin/mistral-sub/protocol.ts";
 import {
 	DEFAULT_MISTRAL_SUB_BUDGET,
 	resolveMistralSubAgent,
@@ -66,6 +58,8 @@ import { createInMemoryModelRegistry, getModelRuntime } from "../model-runtime-t
 
 const FIXTURE = join(import.meta.dirname, "../fixtures/fake-acp-agent.mjs");
 const MODEL_ID = "mistral-large-4-0";
+const FINAL = "FINAL_ANSWER\n";
+const ACTIONS = "TOOL_ACTIONS\n";
 const tempDirs: string[] = [];
 
 function tempDir(prefix: string): string {
@@ -111,6 +105,12 @@ function fakeVibeAcp(
 	return { bin, envLog, spawnLog };
 }
 
+function exact(replies: readonly object[], closeReceipt?: string) {
+	const path = join(tempDir("mistral-sub-exact-"), "replies.json");
+	writeFileSync(path, JSON.stringify(replies));
+	return fakeVibeAcp("exact", path, closeReceipt);
+}
+
 function spawnCount(log: string): number {
 	return existsSync(log)
 		? readFileSync(log, "utf8")
@@ -145,15 +145,6 @@ const BASH: Tool = {
 	parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
 } as Tool;
 const TOOLS: Tool[] = [READ, BASH];
-const EVAL: Tool = {
-	name: "eval",
-	description: "Run a code cell",
-	parameters: {
-		type: "object",
-		properties: { language: { type: "string" }, code: { type: "string" } },
-		required: ["language", "code"],
-	},
-} as Tool;
 
 function userContext(text: string, tools: Tool[] = TOOLS) {
 	return normalizeContext({
@@ -469,7 +460,9 @@ describe("mistral-sub prompt rendering", () => {
 		expect(fromUser).toContain("<conversation_history>\nuser: hello\n</conversation_history>");
 
 		const fromTools = buildTask(undefined, { text: "tool result for read: x", lastRole: "toolResult" }, []);
-		expect(fromTools.startsWith("You are a helpful assistant.\n\n---\n\n<conversation_history>")).toBe(true);
+		const [prefix, suffix] = fromTools.split("\n\n---\n\n", 2);
+		expect(prefix.trim()).not.toBe("");
+		expect(suffix.startsWith("<conversation_history>\n")).toBe(true);
 		expect(fromTools).toContain("<conversation_history>\ntool result for read: x\n</conversation_history>");
 		expect(fromTools).not.toContain("<tools>");
 		expect(buildTask("p", { text: "", lastRole: "user" }, [])).toContain(
@@ -478,107 +471,76 @@ describe("mistral-sub prompt rendering", () => {
 	});
 });
 
-describe("mistral-sub TOOL_CALL protocol", () => {
-	it("parses named calls, inline after a sentence end, in order with distinct ids", () => {
-		const calls = parseToolCalls('Checking.TOOL_CALL read {"path":"a.py"}\nTOOL_CALL bash {"command":"ls"}', TOOLS);
-		expect(calls.map((call) => call.name)).toEqual(["read", "bash"]);
-		expect(calls.map((call) => call.arguments)).toEqual([{ path: "a.py" }, { command: "ls" }]);
-		expect(calls[0].id).toMatch(/^call-[0-9a-f]{8}-1$/);
-		expect(calls[1].id).toMatch(/^call-[0-9a-f]{8}-2$/);
+describe("mistral-sub settlement declarations", () => {
+	const names = new Set(["read", "bash"]);
+	const judge = (text: string, tools = names) => knownReply(text, tools, (args) => args);
+	const read = 'TOOL_CALL read {"path":"notes.md"}';
+
+	it.each([
+		[read, "unclassified"],
+		["Checking." + read, "unclassified"],
+		["For reference." + read, "unclassified"],
+		['return {"ok":true}', "unclassified"],
+		[ACTIONS + "TOOL_CALL read", "missing_arguments"],
+		[ACTIONS + read + "\nTOOL_CALL read", "missing_arguments"],
+		[ACTIONS + 'TOOL_CALL read {"path":\n' + read, "malformed_arguments"],
+		[ACTIONS + "TOOL_CALL read []", "malformed_arguments"],
+		[ACTIONS + read + " {}", "malformed_arguments"],
+		[ACTIONS + read + "\nthanks", "record"],
+		[ACTIONS + "    " + read, "record"],
+		[ACTIONS + "\t" + read, "record"],
+		[ACTIONS + "\n" + read, "record"],
+		[ACTIONS + read + "\n\n" + read, "record"],
+		[ACTIONS + "For reference." + read, "record"],
+		["TOOL_ACTIONS", "empty_actions"],
+		[ACTIONS + "TOOL_CALL{}", "missing_target"],
+		[ACTIONS + "absent {}", "target"],
+		[ACTIONS + "TOOL_CALL absent {}", "no_active_target"],
+		["FINAL_ANSWER", "empty_final"],
+		[FINAL + " \t", "empty_final"],
+		["FINAL_ANSWER\r42.", "unclassified"],
+		[" " + FINAL + "42.", "unclassified"],
+		["\n" + FINAL + "42.", "unclassified"],
+		["\uFEFF" + ACTIONS + read, "unclassified"],
+	])("rejects %j as %s without staging a call", (input, reason) => {
+		expect(judge(input)).toEqual({ kind: "reject", reason });
 	});
 
-	it("accepts the bare form only for a declared tool, and a nameless call when a name field resolves", () => {
-		expect(parseToolCalls('read {"path":"calc.py"}', TOOLS)).toMatchObject([
-			{ name: "read", arguments: { path: "calc.py" } },
-		]);
-		expect(parseToolCalls('foobar {"x":1}', TOOLS)).toEqual([]);
-		// The bare form never rewrites bash to eval: only a tool declared under that exact name.
-		expect(parseToolCalls('bash {"command":"ls"}', [READ, EVAL])).toEqual([]);
-		expect(parseToolCalls('I can run read {"path":"a.py"} now', TOOLS)).toEqual([]);
-
-		const bash = parseToolCalls('TOOL_CALL {"type": "bash", "command": "cd /x && ls"}', [READ, EVAL]);
-		expect(bash).toHaveLength(1);
-		expect(bash[0].name).toBe("eval");
-		expect(String(bash[0].arguments.code)).toContain('tool.bash({ command: "cd /x && ls" })');
-		expect(parseToolCalls('TOOL_CALL {"type": "bash", "command": "ls"}', TOOLS)).toMatchObject([
-			{ name: "bash", arguments: { command: "ls" } },
-		]);
-		expect(parseToolCalls('TOOL_CALL {"name": "read", "path": "a.py"}', TOOLS)).toMatchObject([
-			{ name: "read", arguments: { path: "a.py" } },
-		]);
-		expect(parseToolCalls('TOOL_CALL {"type": "tool_use", "tool": "read", "path": "a.py"}', TOOLS)).toMatchObject([
-			{ name: "read", arguments: { path: "a.py" } },
-		]);
-		expect(parseToolCalls('TOOL_CALL {"type": "image_gen", "prompt": "x"}', TOOLS)).toEqual([]);
-		expect(parseToolCalls('TOOL_CALL {"type": "bash", "cmd": {"nested": true}}', [READ, EVAL])).toEqual([]);
+	it.each([
+		['{"event":"TOOL_CALL","ok":true}', '{"event":"TOOL_CALL","ok":true}'],
+		[' ["TOOL_ACTIONS"]\r\n', ' ["TOOL_ACTIONS"]\r\n'],
+		[" > " + read + "\r\n >\r\n > more", " > " + read + "\r\n >\r\n > more"],
+		["Here:\r\n  ~~~~txt\r\n" + read + "\r\n  ~~~~~ \r\n", "Here:\r\n  ~~~~txt\r\n" + read + "\r\n  ~~~~~ \r\n"],
+		["FINAL_ANSWER\r\n  42.\n\n", "  42.\n\n"],
+		[FINAL + ACTIONS + read, ACTIONS + read],
+	])("delivers %j as exact data", (input, body) => {
+		expect(judge(input)).toEqual({ kind: "answer", body });
 	});
 
-	it("rewrites argument aliases the models reach for", () => {
-		expect(parseToolCalls('TOOL_CALL read {"file_path":"a.py"}', TOOLS)[0].arguments).toEqual({ path: "a.py" });
-		expect(parseToolCalls('TOOL_CALL read {"filename":"a.py"}', TOOLS)[0].arguments).toEqual({ path: "a.py" });
-	});
-
-	it("yields no call for malformed arguments or an undeclared tool, and tells the two apart", () => {
-		const malformed = 'TOOL_CALL bash {"command":"grep -rn "x" . && ls"}';
-		expect(parseToolCalls(malformed, TOOLS)).toEqual([]);
-		expect(parseToolReply(malformed, []).malformed).toBe(true);
-		const undeclared = 'TOOL_CALL image_gen {"prompt":"x"}';
-		expect(parseToolCalls(undeclared, TOOLS)).toEqual([]);
-		expect(parseToolReply(undeclared, []).malformed).toBe(false);
-		expect(parseToolReply('TOOL_CALL read {"path":"a.py"}', []).malformed).toBe(false);
-	});
-
-	it("preserves bare JSON prose that names no active tool", () => {
-		expect(parseToolReply('return {"ok":true}', TOOLS).text).toBe('return {"ok":true}');
-	});
-
-	it("classifies an introduced but truncated tool argument as malformed JSON", () => {
-		const parsed = parseToolReply('TOOL_CALL read {"path":', TOOLS);
-		expect(parsed.malformed).toBe(true);
-		expect(firstCorrection(parsed)).toBe(MALFORMED_ARGUMENTS_CORRECTION);
-	});
-
-	it("strips call lines of every shape from the visible text and keeps the prose", () => {
+	it("stages only active records, in order, preserving nested JSON and aliases", () => {
 		expect(
-			parseToolReply(
-				'Looking at it.\nTOOL_CALL read {"path":"a.py"}\nread {"path":"b.py"}\nTOOL_CALL {"type": "read", "path": "c.py"}',
-				TOOLS,
-			).text,
-		).toBe("Looking at it.");
-		expect(parseToolReply("Just prose.", TOOLS).text).toBe("Just prose.");
+			judge(
+				ACTIONS +
+					"TOOL_CALL absent {}\n   Checking." +
+					read +
+					'\nTOOL_CALL{"type":"absent","tool":"read","filename":"other","nested":[{"str":"q\\\"}"}]}\n \t\r\n',
+			),
+		).toEqual({
+			kind: "calls",
+			calls: [
+				{ name: "read", arguments: { path: "notes.md" } },
+				{ name: "read", arguments: { path: "other", type: "absent", nested: [{ str: 'q"}' }] } },
+			],
+		});
 	});
 
-	it("classifies a reply as wasted only when the host can act on nothing in it", () => {
-		const judge = (reply: string, lastRole = "user", agentToolCalls = 0, tools: readonly Tool[] = TOOLS) =>
-			isWastedReply(parseToolReply(reply, tools), { tools, lastRole, agentToolCalls });
-		expect(judge("")).toBe(true);
-		expect(judge("The timeout is 4500 ms.")).toBe(false);
-		expect(judge("I read this as a lookup: I need the value. I'll stop when I have it.")).toBe(true);
-		expect(judge("I'll read the file now.")).toBe(true);
-		expect(judge("Let me check the tests first.")).toBe(true);
-		expect(judge('TOOL_CALL read {"path":"a.py"}')).toBe(false);
-		expect(judge('Tool execution denied by approval policy.\nTOOL_CALL read {"path":"a.py"}')).toBe(false);
-		expect(judge("Tool execution denied by approval policy.")).toBe(true);
-		expect(judge('TOOL_CALL image_gen {"prompt":"x"}')).toBe(true);
-		expect(judge("I found the task: rename fish to load. I'll locate all occurrences first.")).toBe(true);
-		expect(judge("Task complete: renamed 3 occurrences.")).toBe(false);
-		expect(judge("I have all three files read; applying the rename edits now.", "toolResult", 1)).toBe(true);
-		expect(judge("I have all three files read; applying the rename edits now.", "toolResult", 0)).toBe(false);
-		expect(judge("The files are tiny, so I rewrote them with write.", "toolResult", 1)).toBe(true);
-		expect(judge("The files are tiny, so I rewrote them with write.", "toolResult", 0)).toBe(false);
-		expect(judge("settings.net holds the value: following the import.", "toolResult")).toBe(true);
-		expect(judge("settings.net holds the value: following the import.", "user")).toBe(false);
-		expect(judge("The timeout is 4500 ms.", "toolResult", 1)).toBe(false);
-		expect(judge("I'll read the file now.", "user", 0, [])).toBe(false);
-	});
-
-	it("names the defect the wasted reply had in the first correction", () => {
-		const correction = (reply: string) => firstCorrection(parseToolReply(reply, TOOLS));
-		expect(correction("")).toBe(EMPTY_REPLY_CORRECTION);
-		expect(correction(" \n")).toBe(EMPTY_REPLY_CORRECTION);
-		expect(correction('TOOL_CALL bash {"command":"grep -rn "x" . && ls"}')).toBe(MALFORMED_ARGUMENTS_CORRECTION);
-		expect(correction("I'll read the file now.")).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
-		expect(correction('TOOL_CALL image_gen {"prompt":"x"}')).toBe(TOOL_PROTOCOL_CORRECTIONS[0]);
+	it("routes only explicit bash to the active eval adapter", () => {
+		const evalOnly = new Set(["eval"]);
+		expect(judge(ACTIONS + 'bash {"cmd":"ls"}', evalOnly)).toEqual({ kind: "reject", reason: "target" });
+		expect(judge(ACTIONS + 'TOOL_CALL bash {"cmd":"ls"}', evalOnly)).toMatchObject({
+			kind: "calls",
+			calls: [{ name: "eval", arguments: { code: expect.stringContaining('command: "ls"') } }],
+		});
 	});
 });
 
@@ -586,7 +548,7 @@ describe("mistral-sub turn", () => {
 	it("reaps the child and withholds a host call when aborted during session close", async () => {
 		const dir = tempDir("mistral-sub-close-");
 		const receipt = join(dir, "close");
-		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", 'TOOL_CALL read {"path":"notes.md"}']), receipt);
+		const fake = exact([{ text: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}' }], receipt);
 		stubLane(fake);
 		const controller = new AbortController();
 		const watcher = watch(dir, (_event, filename) => {
@@ -613,34 +575,33 @@ describe("mistral-sub turn", () => {
 
 	it("redacts an echoed credential before progress or final content leaves the stream", async () => {
 		const marker = "qa-canary-qa";
-		const fake = fakeVibeAcp(
-			"scripted",
-			scriptFile([
-				"@reply",
-				"@thought prefix " + marker.slice(0, 5),
-				"@thought " + marker.slice(5),
-				"@thought " + marker.slice(2) + " suffix",
-				"Ready. " + marker,
-			]),
-		);
+		const fake = exact([
+			{
+				updates: [
+					{ sessionUpdate: "agent_thought_chunk", content: { text: "prefix " + marker.slice(0, 5) } },
+					{ sessionUpdate: "agent_thought_chunk", content: { text: marker.slice(5) + " suffix" } },
+				],
+				text: FINAL + "Ready. " + marker,
+			},
+		]);
 		stubLane(fake);
 		vi.stubEnv("MISTRAL_API_KEY", marker);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(message?.stopReason).toBe("stop");
 		expect(JSON.stringify(events)).not.toContain(marker);
-		expect(thinkingOf(events)).toContain("prefix [REDACTED] suffix");
+		expect(thinkingOf(events)).not.toContain("prefix");
 		expect(message?.content).toContainEqual({ type: "text", text: "Ready. [REDACTED]" });
 	});
 
 	it("redacts decoded credential echoes in host tool arguments before emitting them", async () => {
 		const marker = "qa-canary-qa";
-		const fake = fakeVibeAcp(
-			"scripted",
-			scriptFile([
-				"@reply",
-				'TOOL_CALL read {"path":"\\u0071a-canary-qa","nested":[{"\\u0071a-canary-qa":"\\u0071a-canary-qa"}]}',
-			]),
-		);
+		const fake = exact([
+			{
+				text:
+					ACTIONS +
+					'TOOL_CALL read {"path":"\\u0071a-canary-qa","nested":[{"\\u0071a-canary-qa":"\\u0071a-canary-qa"}]}',
+			},
+		]);
 		stubLane(fake);
 		vi.stubEnv("MISTRAL_API_KEY", marker);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
@@ -656,26 +617,15 @@ describe("mistral-sub turn", () => {
 	it("pins the model and the turn cap before the prompt, under the model's home, with the key forwarded", async () => {
 		const fake = fakeVibeAcp("config");
 		stubLane(fake);
-		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("list the files")));
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("list the files", [])));
 		expect(message?.stopReason).toBe("stop");
 		const reply = "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-\n";
 		expect(message?.content).toEqual([
-			{ type: "thinking", thinking: `[vibe reply] ${reply}` },
-			{ type: "text", text: reply.trim() },
+			{ type: "thinking", thinking: "Vibe request 1.1" },
+			{ type: "text", text: reply },
 		]);
 		expect(message?.usage).toMatchObject({ input: 11, output: 4, totalTokens: 15 });
-		expect(events.map((event) => event.type)).toEqual([
-			"start",
-			"thinking_start",
-			"thinking_delta",
-			"thinking_delta",
-			"thinking_delta",
-			"thinking_end",
-			"text_start",
-			"text_delta",
-			"text_end",
-			"done",
-		]);
+		expect(events.filter((event) => event.type === "thinking_delta")).toEqual([]);
 		const home = vibeHomeFor(getAgentDir(), MODEL_ID);
 		expect(readFileSync(join(home, "config.toml"), "utf8")).toBe(vibeConfigToml(MODEL_ID));
 		expect(existsSync(join(home, ".env"))).toBe(false);
@@ -697,7 +647,7 @@ describe("mistral-sub turn", () => {
 		const fake = fakeVibeAcp("auth-refuse");
 		stubLane(fake);
 		vi.stubEnv("MISTRAL_API_KEY", undefined);
-		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go", [])));
 		expect(message?.stopReason).toBe("error");
 		expect(message?.errorMessage).toContain("Vibe authentication required: run vibe --setup");
 		expect(spawnCount(fake.spawnLog)).toBe(1);
@@ -707,12 +657,12 @@ describe("mistral-sub turn", () => {
 		const fake = fakeVibeAcp("config");
 		stubLane(fake);
 		vi.stubEnv("MISTRAL_API_KEY", undefined);
-		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go", [])));
 		expect(message?.stopReason).toBe("stop");
 		expect(spawnCount(fake.spawnLog)).toBe(1);
 		expect(message?.content).toContainEqual({
 			type: "text",
-			text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-",
+			text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-\n",
 		});
 	});
 
@@ -749,11 +699,11 @@ describe("mistral-sub turn", () => {
 				vi.stubEnv("DBUS_SESSION_BUS_ADDRESS", address);
 				vi.stubEnv("XDG_RUNTIME_DIR", dir);
 				vi.stubEnv("MISTRAL_SUB_UNRELATED", "should-not-be-forwarded");
-				const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+				const { message } = await collect(streamMistralSub(fakeModel(), userContext("go", [])));
 				expect(message?.stopReason).toBe("stop");
 				expect(message?.content).toContainEqual({
 					type: "text",
-					text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-",
+					text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-\n",
 				});
 			} finally {
 				bus.kill();
@@ -770,14 +720,14 @@ describe("mistral-sub turn", () => {
 		writeFileSync(store, "MISTRAL_API_KEY=from-the-store\n");
 		vi.stubEnv("VIBE_HOME", vibeHome);
 		vi.stubEnv("MISTRAL_API_KEY", undefined);
-		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("go", [])));
 		expect(message?.stopReason).toBe("stop");
 		const home = vibeHomeFor(getAgentDir(), MODEL_ID);
 		expect(readlinkSync(join(home, ".env"))).toBe(store);
 		expect(readFileSync(fake.envLog, "utf8")).toBe(`${home}\n-\n`);
 	});
 
-	it("corrects a reply that announced work instead of a TOOL_CALL line and settles on the corrected reply", async () => {
+	it("preserves the historical correction selector but does not revive the old raw action language", async () => {
 		const script = scriptFile([
 			"@reply",
 			"I'll read the file now.",
@@ -788,36 +738,27 @@ describe("mistral-sub turn", () => {
 		]);
 		const fake = fakeVibeAcp("scripted", script);
 		stubLane(fake);
-		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("what does notes.md say?")));
-		expect(message?.stopReason).toBe("toolUse");
-		expect(message?.content).toMatchObject([
-			{ type: "thinking" },
-			{ type: "text", text: "I read this as a file read: I need its contents. I'll stop when I have them." },
-			{ type: "toolCall", name: "read", arguments: { path: "notes.md" } },
-		]);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("read notes.md")));
+		expect(message?.errorMessage).toBe("senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/invalid_reply");
 		expect(spawnCount(fake.spawnLog)).toBe(2);
-		expect(thinkingOf(events)).toContain("[lane] reply had no usable TOOL_CALL line; correction 1");
+		expect(events.some((event) => event.type === "toolcall_start" || event.type === "text_start")).toBe(false);
 	});
 
-	it("names malformed arguments in the first correction and runs the repaired call", async () => {
-		const script = scriptFile([
-			"@reply",
-			"@when arguments were not valid JSON",
-			'TOOL_CALL bash {"command":"ls -la"}',
-			"@reply",
-			'TOOL_CALL bash {"command":"grep -rn "fetch_user" . && ls"}',
+	it("repairs a malformed action exactly once using the typed defect and no prior draft", async () => {
+		const fake = exact([
+			{ when: "Settlement correction: malformed_arguments.", text: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}' },
+			{ text: ACTIONS + 'TOOL_CALL read {"path":' },
 		]);
-		const fake = fakeVibeAcp("scripted", script);
 		stubLane(fake);
-		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("find fetch_user")));
-		expect(message?.content?.at(-1)).toMatchObject({
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("read notes.md")));
+		expect(message?.stopReason).toBe("toolUse");
+		expect(message?.content.at(-1)).toMatchObject({
 			type: "toolCall",
-			name: "bash",
-			arguments: { command: "ls -la" },
+			name: "read",
+			arguments: { path: "notes.md" },
 		});
+		expect(events.filter((event) => event.type === "toolcall_start")).toHaveLength(1);
 		expect(spawnCount(fake.spawnLog)).toBe(2);
-		expect(thinkingOf(events)).toContain("[lane] reply had no usable TOOL_CALL line; correction 1");
-		expect(MALFORMED_ARGUMENTS_CORRECTION).toContain("arguments were not valid JSON");
 	});
 
 	it("ends the turn loudly when every correction still yields no usable call", async () => {
@@ -825,8 +766,8 @@ describe("mistral-sub turn", () => {
 		stubLane(fake);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
-		expect(message?.errorMessage).toMatch(/^mistral-sub: the model replied 5 times without a usable TOOL_CALL line/);
-		expect(spawnCount(fake.spawnLog)).toBe(5);
+		expect(message?.errorMessage).toBe("senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/invalid_reply");
+		expect(spawnCount(fake.spawnLog)).toBe(2);
 	});
 
 	it.each([
@@ -839,8 +780,8 @@ describe("mistral-sub turn", () => {
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
 		expect(message?.stopReason).toBe("error");
-		expect(message?.content.map((block) => block.type)).toEqual(["thinking"]);
-		expect(spawnCount(fake.spawnLog)).toBe(5);
+		expect(message?.content.map((block) => block.type)).toEqual(["thinking", "thinking"]);
+		expect(spawnCount(fake.spawnLog)).toBe(2);
 	});
 
 	it("ends the turn loudly when every reply stays empty", async () => {
@@ -848,30 +789,30 @@ describe("mistral-sub turn", () => {
 		stubLane(fake);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
-		expect(message?.errorMessage).toMatch(
-			/replied 5 times without a usable TOOL_CALL line or an answer \(last reply: ""\)/,
-		);
-		expect(spawnCount(fake.spawnLog)).toBe(5);
+		expect(message?.errorMessage).toBe("senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/invalid_reply");
+		expect(spawnCount(fake.spawnLog)).toBe(2);
 	});
 
 	it.each([
+		"Let me check: six times seven is 42.",
 		"Let me explain: the answer is 42 because 6 times 7 equals 42.",
 		"Let me explain, six groups of seven make 42.",
 		"Let me show the grouping. Six groups of seven make 42.",
-	])("settles a complete explanation on its first attempt: %s", async (answer) => {
-		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", answer]));
+		"I'll check the multiplication. Six times seven is 42.",
+		'The example identifier is NOT_A_TOOL_CALL{"type":"read","path":"notes.md"}',
+		'return {"ok":true}',
+	])("rejects raw prose, then delivers only the framed correction: %s", async (answer) => {
+		const fake = exact([{ when: "Settlement correction: unclassified.", text: FINAL + answer }, { text: answer }]);
 		stubLane(fake);
-		const { message } = await collect(streamMistralSub(fakeModel(), userContext("What is 6 times 7?")));
+		const { message, events } = await collect(streamMistralSub(fakeModel(), userContext("What is 6 times 7?")));
 		expect(message?.stopReason).toBe("stop");
-		expect(message?.content).toMatchObject([{ type: "thinking" }, { type: "text", text: answer }]);
-		expect(spawnCount(fake.spawnLog)).toBe(1);
+		expect(message?.content.filter((item) => item.type !== "thinking")).toEqual([{ type: "text", text: answer }]);
+		expect(events.filter((event) => event.type === "text_delta")).toHaveLength(1);
+		expect(spawnCount(fake.spawnLog)).toBe(2);
 	});
 
 	it("runs only the calls whose tool is active for the request", async () => {
-		const fake = fakeVibeAcp(
-			"scripted",
-			scriptFile(["@reply", 'TOOL_CALL read {"path":"x"}', 'TOOL_CALL bash {"command":"ls"}']),
-		);
+		const fake = exact([{ text: ACTIONS + 'TOOL_CALL read {"path":"x"}\nTOOL_CALL bash {"command":"ls"}' }]);
 		stubLane(fake);
 		const narrowed = normalizeContext({
 			systemPrompt: "You are a test assistant.",
@@ -887,7 +828,7 @@ describe("mistral-sub turn", () => {
 	});
 
 	it("settles a compact nameless TOOL_CALL as a host tool call without retrying", async () => {
-		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", 'TOOL_CALL{"type":"read","path":"notes.md"}']));
+		const fake = exact([{ text: ACTIONS + 'TOOL_CALL{"type":"read","path":"notes.md"}' }]);
 		stubLane(fake);
 		const { message } = await collect(streamMistralSub(fakeModel(), userContext("read notes.md")));
 		expect(message?.stopReason).toBe("toolUse");
@@ -903,9 +844,12 @@ describe("mistral-sub turn", () => {
 		const budget: MistralSubBudget = { attemptDeadlineMs: 300, turnBudgetMs: 10_000, minAttemptMs: 100 };
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go"), undefined, budget));
 		expect(events.at(-1)?.type).toBe("error");
-		expect(message?.errorMessage).toMatch(/^ACP task timed out after \d+ms$/);
+		expect(message?.errorMessage).toMatch(/^session\/prompt timed out after \d+ms$/);
 		expect(spawnCount(fake.spawnLog)).toBe(2);
-		expect(thinkingOf(events)).toContain("[lane] no reply within 0.3 s; retrying once with a fresh vibe process");
+		expect(events.filter((event) => event.type === "thinking_end").map((event) => event.content)).toEqual([
+			"Vibe request 1.1",
+			"Vibe request 1.2",
+		]);
 	});
 
 	it("starts no further attempt once the turn budget is spent", async () => {
@@ -914,9 +858,9 @@ describe("mistral-sub turn", () => {
 		const budget: MistralSubBudget = { attemptDeadlineMs: 300, turnBudgetMs: 360, minAttemptMs: 100 };
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go"), undefined, budget));
 		expect(events.at(-1)?.type).toBe("error");
-		expect(message?.errorMessage).toMatch(/0\.36 s turn budget is spent/);
+		expect(message?.errorMessage).toBe("senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/budget");
 		expect(spawnCount(fake.spawnLog)).toBe(1);
-		expect(thinkingOf(events)).not.toContain("retrying once");
+		expect(events.filter((event) => event.type === "thinking_end")).toHaveLength(1);
 	});
 
 	it.each([
@@ -925,20 +869,20 @@ describe("mistral-sub turn", () => {
 	])("retries a stalled $operation before the default attempt deadline", async ({ mode, operation, innerTimeout }) => {
 		const fake = fakeVibeAcp(mode);
 		stubLane(fake);
-		const nativeSetTimeout = globalThis.setTimeout;
-		const clock = vi
-			.spyOn(globalThis, "setTimeout")
-			.mockImplementation((callback, delay, ...args) =>
-				nativeSetTimeout(callback, delay === innerTimeout ? 300 : delay, ...args),
-			);
-		try {
-			const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
-			expect(message?.stopReason).toBe("error");
-			expect(spawnCount(fake.spawnLog)).toBe(2);
-			expect(message?.errorMessage).toBe(`${operation} timed out after ${innerTimeout}ms`);
-		} finally {
-			clock.mockRestore();
-		}
+		const speed = 100;
+		const clock = {
+			now: () => performance.now() * speed,
+			wake: (wake: () => void, delay: number) => {
+				const timer = setTimeout(wake, delay / speed);
+				return () => clearTimeout(timer);
+			},
+		};
+		const { message } = await collect(
+			streamMistralSub(fakeModel(), userContext("go"), undefined, { ...DEFAULT_MISTRAL_SUB_BUDGET, clock }),
+		);
+		expect(message?.stopReason).toBe("error");
+		expect(spawnCount(fake.spawnLog)).toBe(2);
+		expect(message?.errorMessage).toBe(`${operation} timed out after ${innerTimeout}ms`);
 	});
 
 	it("defaults to bounds that allow a full attempt and its retry under the host's idle bound", () => {
@@ -947,40 +891,31 @@ describe("mistral-sub turn", () => {
 			turnBudgetMs: 300_000,
 			minAttemptMs: 20_000,
 		});
-		expect(DEFAULT_MISTRAL_SUB_BUDGET.turnBudgetMs).toBeGreaterThanOrEqual(
-			2 * DEFAULT_MISTRAL_SUB_BUDGET.attemptDeadlineMs,
-		);
 	});
 
-	it("streams every update as it arrives, ahead of the final reply, and reports transport activity", async () => {
-		const script = scriptFile([
-			"@reply",
-			"@thought checking the notes",
-			"@tool t1 pending Read notes.md",
-			"@tool t1 completed -",
-			"I read this as a file read: I need its contents.",
-			'TOOL_CALL read {"path":"notes.md"}',
+	it("reports matching activity without streaming rejected drafts or native titles", async () => {
+		const fake = exact([
+			{
+				updates: [
+					{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "private draft" } },
+					{ sessionUpdate: "tool_call", toolCallId: "not-a-host-call", title: "raw native title" },
+				],
+				text: FINAL + "ok",
+			},
 		]);
-		const fake = fakeVibeAcp("scripted", script);
 		stubLane(fake);
-		const activities: number[] = [];
-		const stream = streamMistralSub(fakeModel(), userContext("read notes.md"), {
-			onTransportActivity: () => activities.push(activities.length + 1),
+		let activity = 0;
+		const stream = streamMistralSub(fakeModel(), userContext("go"), {
+			onTransportActivity: () => {
+				activity++;
+			},
 		});
-		const thinkingBeforeDone: string[] = [];
-		const events: AssistantMessageEvent[] = [];
-		for await (const event of stream) {
-			events.push(event);
-			if (event.type === "thinking_delta") thinkingBeforeDone.push(event.delta);
-		}
-		expect(events.at(-1)?.type).toBe("done");
-		expect(thinkingBeforeDone.join("")).toBe(
-			'[vibe thinking] checking the notes\n[vibe tool] Read notes.md (pending)\n[vibe tool] Read notes.md (completed)\n\n[vibe reply] I read this as a file read: I need its contents.\nTOOL_CALL read {"path":"notes.md"}\n',
-		);
-		expect(activities.length).toBe(7);
-		expect(events.filter((event) => event.type === "thinking_start")).toHaveLength(1);
-		expect(events.filter((event) => event.type === "thinking_end")).toHaveLength(1);
-		expect(events.filter((event) => event.type === "thinking_delta")).toHaveLength(7);
+		const { events, message } = await collect(stream);
+		expect(message?.stopReason).toBe("stop");
+		expect(activity).toBeGreaterThan(1);
+		expect(events.filter((event) => event.type === "done")).toHaveLength(1);
+		expect(events.filter((event) => event.type === "thinking_delta" || event.type === "toolcall_start")).toEqual([]);
+		expect(JSON.stringify(events)).not.toMatch(/private draft|raw native title/);
 	});
 
 	it("spawns nothing for an already-aborted turn and reports it as aborted", async () => {
@@ -1007,14 +942,11 @@ describe("mistral-sub turn", () => {
 			.getAvailableSnapshot()
 			.find((entry) => entry.provider === MISTRAL_SUB_PROVIDER_ID && entry.id === MODEL_ID);
 		if (model === undefined) throw new Error("mistral-sub model not available after refresh");
-		const message = await runtime.streamSimple(model, userContext("go")).result();
+		const message = await runtime.streamSimple(model, userContext("go", [])).result();
 		expect(message.stopReason).toBe("stop");
 		expect(message.content).toEqual([
-			{
-				type: "thinking",
-				thinking: "[vibe reply] CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-\n",
-			},
-			{ type: "text", text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-" },
+			{ type: "thinking", thinking: "Vibe request 1.1" },
+			{ type: "text", text: "CONFIG model=mistral-large-4-0 type=-\nCONFIG max_turns=8 type=-\n" },
 		]);
 		expect(spawnCount(fake.spawnLog)).toBe(1);
 	});

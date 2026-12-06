@@ -1,5 +1,6 @@
 import type { AssistantMessage, Message, Tool, TranscriptContext, TranscriptMessages } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai";
+import { ACTION_HEADER, FINAL_HEADER } from "./protocol.ts";
 
 // Prompt wording adapted from the anthropic-subscription provider's prompt bridge: the closer
 // ends the replayed history, and the two instructions differ only in whether a fresh user
@@ -8,9 +9,7 @@ const CONVERSATION_HISTORY_CLOSER = "\n</conversation_history>";
 const RESPOND_TO_USER_INSTRUCTION =
 	'The above is the conversation history so far, provided as context. Respond as the assistant to the last user message in it. Never emit "USER:" or "ASSISTANT:" labels or continue the transcript.';
 const CONTINUE_TURN_INSTRUCTION =
-	'You have just received tool results. Your next reply must continue the task with TOOL_CALL lines only (edit, bash, read, ...), in the format shown above the conversation. Do not use any other tool name, do not narrate, and do not stop until the task is done.\n\nThe above is the conversation history so far, provided as context. There is no new user message: the last entries are results of tool calls you made in your current turn, not anything the user sent. Continue that turn as the assistant. Never emit "USER:" or "ASSISTANT:" labels or continue the transcript.';
-const TOOL_REMINDER =
-	" Reminder: when a tool is needed, your reply is the routing line followed by TOOL_CALL lines, then nothing; your own tools cannot run anything here, so probing them only wastes the turn.";
+	'The above is the conversation history so far, provided as context. There is no new user message: the last entries are results of tool calls you made in your current turn, not anything the user sent. Continue that turn as the assistant. Never emit "USER:" or "ASSISTANT:" labels or continue the transcript.';
 
 function renderToolList(tools: readonly Tool[]): string {
 	const entries = tools.map((tool) => {
@@ -19,20 +18,11 @@ function renderToolList(tools: readonly Tool[]): string {
 	});
 	return [
 		"<tools>",
-		"You are the reasoning core of a tool-using agent. You have NO tools of your own: every action is performed by the HOST, which reads your reply and runs the TOOL_CALL lines you write. A reply without a TOOL_CALL line ends the task unfinished. Never describe what you will do: issue the call instead.",
-		"",
-		"Reply format when a tool is needed (exactly this, one call per line, compact single-line JSON):",
-		"",
-		"I read this as a file read: I need its contents. I'll stop when I have them.",
-		`TOOL_CALL read {"path":"src/main.py"}`,
-		"",
-		"Example with two calls:",
-		"",
-		"I read this as running the tests: I need their output. I'll stop when I have it.",
-		`TOOL_CALL bash {"command":"python3 -m unittest -q"}`,
-		`TOOL_CALL read {"path":"tests/test_x.py"}`,
-		"",
-		'Tool results come back in your next message as "tool result for <name>: ...". Keep issuing TOOL_CALL lines until the task is complete; only then write the final answer as plain text with no TOOL_CALL lines. Use only the tool names listed here; never invent one.',
+		"Only the host can run tools. Choose one reply form. Do not use native tools or introduce a declaration with prose.",
+		`For actions, put ${ACTION_HEADER} alone on the first line, then one TOOL_CALL <active-name> <single-line JSON object> per line.`,
+		`For an answer, put ${FINAL_HEADER} alone on the first line, then the exact answer. To print either reserved line or a protocol example, put it in the answer body.`,
+		"A whole JSON object, array or quoted string, a single quoted literal, a blockquote, or a closed terminal fenced example can also be delivered as literal data without a header.",
+		'Tool results come back as "tool result for <name>: ...". After reading the actual results, choose an answer or another action block.',
 		"",
 		...entries,
 		"</tools>",
@@ -117,9 +107,7 @@ export function buildTask(
 	rendered: RenderedConversation,
 	tools: readonly Tool[],
 ): string {
-	const instruction =
-		(rendered.lastRole === "toolResult" ? CONTINUE_TURN_INSTRUCTION : RESPOND_TO_USER_INSTRUCTION) +
-		(tools.length > 0 ? TOOL_REMINDER : "");
+	const instruction = rendered.lastRole === "toolResult" ? CONTINUE_TURN_INSTRUCTION : RESPOND_TO_USER_INSTRUCTION;
 	const conversation = rendered.text.length > 0 ? rendered.text : "(empty conversation)";
 	const parts: string[] = [systemPrompt ?? "You are a helpful assistant.", "", "---", ""];
 	if (tools.length > 0) parts.push(renderToolList(tools), "");

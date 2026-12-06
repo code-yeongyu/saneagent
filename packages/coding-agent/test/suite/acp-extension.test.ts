@@ -10,12 +10,15 @@ import acpExtension, { ACP_PARAMETERS } from "../../src/core/extensions/builtin/
 import {
 	AcpClient,
 	AcpError,
+	type AcpSettlementFault,
+	type AcpSettlementOptions,
 	type AcpSessionUpdate,
 	allowFirstPolicy,
 	MAX_AGENT_MESSAGE_CHARS,
 	rejectPolicy,
 } from "../../src/core/extensions/builtin/acp/protocol.ts";
 import { resolveServer, runAcpTask } from "../../src/core/extensions/builtin/acp/runner.ts";
+import { acpClock } from "../../src/core/extensions/builtin/acp/settlement-clock.ts";
 import { createHarness, getMessageText, getToolResult, type Harness } from "./harness.ts";
 
 const FIXTURE = join(import.meta.dirname, "../fixtures/fake-acp-agent.mjs");
@@ -57,6 +60,167 @@ function processAlive(pid: number): boolean {
 function newPidFile(): string {
 	return join(tempDir(), "pid");
 }
+
+function settlementFixture(reply: object, overrides?: Partial<AcpSettlementOptions>) {
+	const dir = tempDir();
+	const script = join(dir, "wire.json");
+	const pidFile = join(dir, "pid");
+	const promptLog = join(dir, "prompts");
+	const release = join(dir, "release");
+	writeFileSync(script, JSON.stringify([reply]));
+	const matching: AcpSessionUpdate[] = [];
+	const stops: string[] = [];
+	const faults: AcpSettlementFault[] = [];
+	const client = new AcpClient({
+		command: fixtureCommand(),
+		env: {
+			FAKE_ACP_MODE: "exact",
+			FAKE_ACP_SCRIPT: script,
+			FAKE_ACP_PID_FILE: pidFile,
+			FAKE_ACP_RELEASE: release,
+			FAKE_ACP_PROMPT_LOG: promptLog,
+		},
+		settlement: {
+			clock: acpClock,
+			cutoff: acpClock.now() + 2200,
+			onMatchingUpdate: (update) => {
+				matching.push(update);
+			},
+			onPromptResult: (stop) => {
+				stops.push(stop);
+			},
+			onFault: (fault) => {
+				faults.push(fault);
+			},
+			...overrides,
+		},
+	});
+	return {
+		matching,
+		stops,
+		faults,
+		release,
+		pidFile,
+		promptLog,
+		async run(onUpdate?: (update: AcpSessionUpdate) => void) {
+			let sessionId: string | undefined;
+			try {
+				await client.start();
+				({ sessionId } = await client.newSession(dir));
+				return await client.prompt(sessionId, "wire test", undefined, onUpdate);
+			} finally {
+				await client.stop(sessionId);
+			}
+		},
+	};
+}
+
+describe("ACP settlement receive ownership (#8195)", () => {
+	test("keeps generic updates but associates only matching, well-formed pre-response updates", async () => {
+		const later = JSON.stringify({
+			jsonrpc: "2.0",
+			method: "session/update",
+			params: {
+				sessionId: "fake-acp-session-1",
+				update: { sessionUpdate: "agent_message_chunk", content: { text: "late" } },
+			},
+		});
+		const fx = settlementFixture({
+			updates: [
+				{ sessionId: "foreign", sessionUpdate: "agent_message_chunk", content: { text: "foreign" } },
+				{ sessionUpdate: "usage_update", _meta: { promptTokens: 7, completionTokens: 4 } },
+			],
+			text: "local",
+			rawBefore: JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { update: null } }),
+			rawAfter: later,
+		});
+		const generic: AcpSessionUpdate[] = [];
+		const outcome = await fx.run((update) => {
+			generic.push(update);
+		});
+		expect(outcome).toEqual({
+			stopReason: "end_turn",
+			content: "foreignlocal",
+			usage: { promptTokens: 7, completionTokens: 4 },
+		});
+		expect(generic.map((event) => event.content?.text)).toEqual(["foreign", undefined, "local"]);
+		expect(fx.matching.map((event) => event.content?.text)).toEqual([undefined, "local"]);
+		expect(fx.stops).toEqual(["end_turn"]);
+		expect(fx.faults).toEqual([]);
+	});
+
+	test.each([
+		{ label: "null error", response: { error: null } },
+		{ label: "array error", response: { error: [] } },
+		{ label: "incomplete error", response: { error: {} } },
+		{ label: "bad code", response: { error: { code: "-32000", message: "x" } } },
+		{ label: "bad message", response: { error: { code: -32000, message: 7 } } },
+		{ label: "no member", response: {} },
+		{ label: "both members", response: { result: { stopReason: "end_turn" }, error: null } },
+		{ label: "wrong version", response: { jsonrpc: "1.0", result: { stopReason: "end_turn" } } },
+	])("retires $label without stamping a stop or upgrading a duplicate", async ({ response }) => {
+		const fx = settlementFixture({
+			text: "FINAL_ANSWER\nok",
+			response,
+			rawAfter: '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}',
+		});
+		await expect(fx.run()).rejects.toMatchObject({ name: "AcpMalformedResponseError" });
+		expect(fx.stops).toEqual([]);
+		expect(fx.faults).toEqual(["malformed_rpc_response"]);
+	});
+
+	test.each([
+		{ name: "malformed JSON", input: { rawBefore: '{"broken":' }, expected: ["wire_corrupt"] },
+		{ name: "invalid UTF-8", input: { rawBeforeHex: "ff0a" }, expected: ["wire_corrupt"] },
+		{ name: "genuine U+FFFD", input: { text: "left�right" }, expected: [] },
+		{ name: "late malformed JSON", input: { rawAfter: '{"broken":' }, expected: [] },
+	])("$name is handled by the in-window reader", async ({ input, expected }) => {
+		const fx = settlementFixture({ text: "ok", ...input });
+		expect((await fx.run()).content).toBe(input.text ?? "ok");
+		expect(fx.stops).toEqual(["end_turn"]);
+		expect(fx.faults).toEqual(expected);
+	});
+
+	test("rejects an oversized unterminated record without waiting for EOF", async () => {
+		const fx = settlementFixture({ rawBreach: 1025 }, { rawFrameLimit: 1024 });
+		await expect(fx.run()).rejects.toMatchObject({ message: "ACP stdout framing failed" });
+		expect(fx.faults).toEqual(["raw_frame_limit"]);
+		expect(fx.stops).toEqual([]);
+		expect(processAlive(readPid(fx.pidFile))).toBe(false);
+	});
+
+	test.each([
+		{ collateral: "complete", stop: "cancelled", fault: undefined },
+		{ collateral: "complete", stop: "end_turn", fault: undefined },
+		{ collateral: "partial", stop: undefined, fault: "wire_corrupt" },
+		{ collateral: "unanswered", stop: undefined, fault: undefined },
+	])(
+		"preserves stdout ownership after an actual failed same-ID peer reply ($collateral $stop)",
+		async ({ collateral, stop, fault }) => {
+			const observed: { direction: string; code: string }[] = [];
+			const fx = settlementFixture(
+				{ text: "FINAL_ANSWER\nok", collateral, response: { result: { stopReason: stop } } },
+				{
+					onWriteFault: (receipt) => {
+						observed.push(receipt);
+						writeFileSync(fx.release, "");
+					},
+				},
+			);
+			if (stop !== undefined) expect((await fx.run()).stopReason).toBe(stop);
+			else
+				await expect(fx.run()).rejects.toMatchObject({
+					message: "senpi:no-turn-retry:ACP stdin write failed: EPIPE (peer reply)",
+				});
+			expect(observed).toEqual([{ direction: "peer-reply", code: "EPIPE" }]);
+			expect(fx.stops).toEqual(stop === undefined ? [] : [stop]);
+			expect(fx.faults).toEqual(fault === undefined ? [] : [fault]);
+			const pid = readPid(fx.pidFile);
+			expect(readFileSync(fx.promptLog, "utf8")).toBe(`${pid}\n`);
+			expect(processAlive(pid)).toBe(false);
+		},
+	);
+});
 
 function readPid(pidFile: string): number {
 	return Number.parseInt(readFileSync(pidFile, "utf8").trim(), 10);

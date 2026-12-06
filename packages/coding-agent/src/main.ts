@@ -533,7 +533,7 @@ export async function createSessionManager(
 		console.error(chalk.yellow("Warning: --spawned-by is ignored when resuming or forking a session."));
 	}
 	if (parsed.noSession || parsed.help || parsed.listModels !== undefined || parsed.listTips) {
-		return SessionManager.inMemory(cwd, { id: parsed.sessionId, spawnedBy: parsed.spawnedBy });
+		return SessionManager.inMemory(cwd, { id: parsed.sessionId, spawnedBy: parsed.spawnedBy, persistence: "none" });
 	}
 
 	if (parsed.fork) {

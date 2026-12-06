@@ -4,24 +4,20 @@ import {
 	type AssistantMessageEventStream,
 	type Model,
 	type SimpleStreamOptions,
-	type ToolCall,
 	type TranscriptContext,
 	createAssistantMessageEventStream,
 	getCurrentSystemPrompt,
 } from "@earendil-works/pi-ai";
 import { existsSync } from "node:fs";
 import { getAgentDir } from "../../../../config.ts";
-import { type AcpConfigOption, runAcpTask, type AcpTaskResult } from "../acp/runner.ts";
-import { AcpTimeoutError } from "../acp/protocol.ts";
-import { createLiveView } from "./live-view.ts";
+import { type AcpConfigOption, runAcpTask } from "../acp/runner.ts";
+import { type AcpSettlementFault, AcpTimeoutError, hasUnconfirmedAcpChild } from "../acp/protocol.ts";
+import { acpClock, type AcpClock } from "../acp/settlement-clock.ts";
+import { collectAttempt } from "./collector.ts";
 import { activeTools, buildTask, renderConversation } from "./prompt.ts";
-import {
-	ATTEMPT_TIMEOUT_CORRECTION,
-	firstCorrection,
-	isWastedReply,
-	parseToolReply,
-	TOOL_PROTOCOL_CORRECTIONS,
-} from "./protocol.ts";
+import { correctionFor, type ReplyDecision } from "./protocol.ts";
+import { credentialMask } from "./redaction.ts";
+import { type SettlementCause, SettlementFailure, sealSettlement } from "./seal.ts";
 import {
 	ensureVibeHome,
 	isExecutableFile,
@@ -47,6 +43,7 @@ export interface MistralSubBudget {
 	readonly turnBudgetMs: number;
 	/** An attempt that could not finish in the budget left is not started. */
 	readonly minAttemptMs: number;
+	readonly clock?: AcpClock;
 }
 
 export const DEFAULT_MISTRAL_SUB_BUDGET: MistralSubBudget = {
@@ -103,24 +100,19 @@ export async function resolveMistralSubAgent(
 	return { bin, home, server: vibeServer({ bin, home, modelId, apiKey }, env) };
 }
 
-/** A turn that settled without tool calls is a completed answer: the abort path goes through the error event instead. */
-function mapStopReason(stopReason: string): "stop" | "length" {
-	return stopReason === "max_tokens" ? "length" : "stop";
+function stopFailure(stop: string): SettlementCause {
+	if (stop === "cancelled" || stop === "max_tokens" || stop === "max_turn_requests") return stop;
+	return stop === "refusal" ? "peer_refusal" : "unknown_stop";
 }
 
-/**
- * One host turn on the Mistral Vibe harness: the transcript becomes one prompt (system prompt,
- * tool list, replayed conversation), the agent replies with TOOL_CALL lines the host runs, and
- * every `session/update` streams into a thinking block as it arrives. A reply the host can act
- * on neither as a call nor as an answer is corrected, a timed-out attempt is retried once, and
- * the whole turn is bounded by `budget`.
- */
 export function streamMistralSub(
 	model: Model<Api>,
 	context: TranscriptContext,
 	options?: SimpleStreamOptions,
 	budget: MistralSubBudget = DEFAULT_MISTRAL_SUB_BUDGET,
 ): AssistantMessageEventStream {
+	const clock = budget.clock ?? acpClock;
+	const requestCutoff = clock.now() + budget.turnBudgetMs;
 	const stream = createAssistantMessageEventStream();
 	void (async () => {
 		const output: AssistantMessage = {
@@ -141,12 +133,19 @@ export function streamMistralSub(
 			timestamp: Date.now(),
 		};
 		const credential = process.env.MISTRAL_API_KEY;
-		const view = createLiveView(stream, output, {
-			credential,
-			onTransportActivity: options?.onTransportActivity,
-		});
+		const mask = credentialMask(credential);
+		const signal = options?.signal;
+		const checkAbort = (): void => {
+			if (signal?.aborted) throw new SettlementFailure("cancelled");
+		};
+		const admit = (): void => {
+			checkAbort();
+			if (hasUnconfirmedAcpChild()) throw new SettlementFailure("cleanup_unconfirmed");
+			if (requestCutoff - clock.now() < budget.minAttemptMs) throw new SettlementFailure("budget");
+		};
 		try {
-			stream.push({ type: "start", partial: output });
+			stream.push({ type: "start", partial: structuredClone(output) });
+			admit();
 			const { server } = await resolveMistralSubAgent(model.id, (name) =>
 				name === "MISTRAL_API_KEY" ? credential : process.env[name],
 			);
@@ -155,121 +154,138 @@ export function streamMistralSub(
 			const rendered = renderConversation(context.messages);
 			const task = buildTask(getCurrentSystemPrompt(context.messages), rendered, tools);
 			const configOptions = configOptionsFor(model.id);
-			const turnStartedAt = Date.now();
-			const turnBudgetLeft = (): number => budget.turnBudgetMs - (Date.now() - turnStartedAt);
-			const runTurn = async (prompt: string): Promise<AcpTaskResult> => {
-				// A timed-out attempt is cancelled and reaped inside runAcpTask; it gets one fresh
-				// process with the same prompt plus a note about the cut-off, announced only once the
-				// budget check above lets it start. A host abort is not a timeout and propagates at once.
-				let previousTimeout: AcpTimeoutError | undefined;
-				for (;;) {
-					options?.onTransportActivity?.();
-					const left = turnBudgetLeft();
-					if (left < budget.minAttemptMs) {
-						throw new Error(
-							`mistral-sub: the ${String(budget.turnBudgetMs / 1000)} s turn budget is spent (vibe kept stalling or replying without a usable TOOL_CALL line)`,
-						);
-					}
-					if (previousTimeout !== undefined) {
-						const detail =
-							previousTimeout.operation === "ACP task"
-								? `no reply within ${String(previousTimeout.timeoutMs / 1000)} s`
-								: previousTimeout.message;
-						view.note(`\n\n[lane] ${detail}; retrying once with a fresh vibe process`);
-					}
-					view.beginAttempt();
+			const names = new Set(tools.map((tool) => tool.name));
+			const runSlot = async (prompt: string, slot: number): Promise<{ decision: ReplyDecision; cutoff: number }> => {
+				for (let attempt = 1; ; attempt++) {
+					admit();
+					const start = clock.now();
+					const cutoff = Math.min(requestCutoff, start + budget.attemptDeadlineMs);
+					const collector = collectAttempt(names);
+					let stop: string | undefined;
+					let fault: AcpSettlementFault | undefined;
+					let noExit = false;
+					let malformed = false;
+					let transport: unknown;
 					try {
-						const attemptPrompt = previousTimeout === undefined ? prompt : prompt + ATTEMPT_TIMEOUT_CORRECTION;
-						const result = await runAcpTask(
-							{
-								prompt: attemptPrompt,
-								server: server.name,
-								configOptions,
-								timeout_ms: Math.min(budget.attemptDeadlineMs, left),
-							},
+						await runAcpTask(
+							{ prompt, server: server.name, configOptions, timeout_ms: cutoff - start },
 							{ cwd: process.cwd() },
 							servers,
-							options?.signal,
+							signal,
 							undefined,
-							view.onUpdate,
+							undefined,
+							{
+								clock,
+								cutoff,
+								signal,
+								collectGeneric: false,
+								beforeSpawn: () => {
+									admit();
+									if (clock.now() >= cutoff) throw new SettlementFailure("budget");
+								},
+								onSpawn: () => {
+									options?.onTransportActivity?.();
+									const content = mask.mask(`Vibe request ${slot}.${attempt}`);
+									const contentIndex = output.content.push({ type: "thinking", thinking: content }) - 1;
+									stream.push({ type: "thinking_start", contentIndex, partial: structuredClone(output) });
+									stream.push({
+										type: "thinking_end",
+										contentIndex,
+										content,
+										partial: structuredClone(output),
+									});
+								},
+								onMatchingUpdate: (update) => {
+									options?.onTransportActivity?.();
+									collector.update(update);
+								},
+								onPromptResult: (value) => {
+									stop = value;
+								},
+								onFault: (value) => {
+									if (value === "cleanup_unconfirmed") noExit = true;
+									else if (value === "malformed_rpc_response") malformed = true;
+									else fault ??= value;
+									collector.discard();
+								},
+							},
 						);
-						return result;
 					} catch (error) {
-						if (previousTimeout !== undefined || !(error instanceof AcpTimeoutError) || options?.signal?.aborted)
-							throw error;
-						previousTimeout = error;
+						transport = error;
 					}
+					output.usage.input += collector.usage.input;
+					output.usage.output += collector.usage.output;
+					output.usage.totalTokens = output.usage.input + output.usage.output;
+					checkAbort();
+					if (stop !== undefined && stop !== "end_turn") throw new SettlementFailure(stopFailure(stop));
+					if (malformed) throw new SettlementFailure("malformed_rpc_response");
+					if (fault !== undefined) throw new SettlementFailure(fault);
+					if (collector.overflow) throw new SettlementFailure("overflow");
+					if (noExit) throw new SettlementFailure("cleanup_unconfirmed");
+					if (transport !== undefined && !(transport instanceof AcpTimeoutError)) throw transport;
+					if (transport instanceof AcpTimeoutError || clock.now() >= cutoff) {
+						if (attempt === 1) continue;
+						throw transport ?? new AcpTimeoutError("ACP task", cutoff - start);
+					}
+					if (stop !== "end_turn") throw new SettlementFailure("unknown_stop");
+					return { decision: collector.settle(mask.maskArguments), cutoff };
 				}
 			};
-			let result = await runTurn(task);
-			let parsed = parseToolReply(result.text, tools, view.maskArguments);
-			// A wasted reply gets corrective retries, each blunter than the last, so the turn is
-			// not lost. A reply that carries a parsed call is never discarded, whatever else it says.
-			const wasted = (): boolean =>
-				isWastedReply(parsed, { tools, lastRole: rendered.lastRole, agentToolCalls: view.agentToolCalls });
-			let corrections = 0;
-			for (const correction of tools.length === 0 ? [] : TOOL_PROTOCOL_CORRECTIONS) {
-				if (!wasted()) break;
-				if (turnBudgetLeft() < budget.minAttemptMs) break;
-				// The first correction names the defect the reply had; the rest escalate generically.
-				const fix = corrections === 0 ? firstCorrection(parsed) : correction;
-				corrections++;
-				view.note(`\n\n[lane] reply had no usable TOOL_CALL line; correction ${String(corrections)}`);
-				result = await runTurn(task + fix);
-				parsed = parseToolReply(result.text, tools, view.maskArguments);
+			let { decision, cutoff } = await runSlot(task, 1);
+			if (decision.kind === "reject") {
+				if (tools.length === 0) throw new SettlementFailure("empty_no_tools");
+				({ decision, cutoff } = await runSlot(task + correctionFor(decision.reason), 2));
+				if (decision.kind === "reject") throw new SettlementFailure("invalid_reply");
 			}
-			// Still nothing the host can act on after every correction: end the turn loudly
-			// instead of settling an empty or unparsable reply.
-			if (wasted()) {
-				if (tools.length === 0)
-					throw new Error("mistral-sub: the model returned an empty reply with tools disabled");
-				throw new Error(
-					`mistral-sub: the model replied ${String(corrections + 1)} times without a usable TOOL_CALL line or an answer (last reply: ${JSON.stringify(view.mask(result.text).trim().slice(0, 200))})`,
-				);
+			const firstBlock = output.content.length;
+			if (decision.kind === "answer") {
+				output.content.push({ type: "text", text: mask.mask(decision.body) });
+				output.stopReason = "stop";
+			} else {
+				for (const call of decision.calls) {
+					output.content.push({ type: "toolCall", id: `call-${crypto.randomUUID()}`, ...call });
+				}
+				output.stopReason = "toolUse";
 			}
-
-			view.close();
-			const { calls: toolCalls, text: prose } = parsed;
-			const text = view.mask(prose);
-			if (text.length > 0) {
-				output.content.push({ type: "text", text });
-				const contentIndex = output.content.length - 1;
-				stream.push({ type: "text_start", contentIndex, partial: output });
-				stream.push({ type: "text_delta", contentIndex, delta: text, partial: output });
-				stream.push({ type: "text_end", contentIndex, content: text, partial: output });
+			checkAbort();
+			if (clock.now() >= cutoff) {
+				output.content.length = firstBlock;
+				throw new SettlementFailure("budget");
 			}
-			for (const call of toolCalls) {
-				const toolCall: ToolCall = { type: "toolCall", id: call.id, name: call.name, arguments: call.arguments };
-				output.content.push(toolCall);
-				const contentIndex = output.content.length - 1;
-				stream.push({ type: "toolcall_start", contentIndex, partial: output });
+			sealSettlement(output, { clock, cutoff });
+			if (decision.kind === "answer") {
+				const text = mask.mask(decision.body);
+				const contentIndex = firstBlock;
+				stream.push({ type: "text_start", contentIndex, partial: structuredClone(output) });
+				stream.push({ type: "text_delta", contentIndex, delta: text, partial: structuredClone(output) });
+				stream.push({ type: "text_end", contentIndex, content: text, partial: structuredClone(output) });
+			}
+			for (let contentIndex = firstBlock; contentIndex < output.content.length; contentIndex++) {
+				const toolCall = output.content[contentIndex];
+				if (toolCall?.type !== "toolCall") continue;
+				stream.push({ type: "toolcall_start", contentIndex, partial: structuredClone(output) });
 				stream.push({
 					type: "toolcall_delta",
 					contentIndex,
-					delta: JSON.stringify(call.arguments),
-					partial: output,
+					delta: JSON.stringify(toolCall.arguments),
+					partial: structuredClone(output),
 				});
-				stream.push({ type: "toolcall_end", contentIndex, toolCall, partial: output });
+				stream.push({
+					type: "toolcall_end",
+					contentIndex,
+					toolCall: structuredClone(toolCall),
+					partial: structuredClone(output),
+				});
 			}
-			const inputTokens = result.promptTokens ?? 0;
-			const outputTokens = result.completionTokens ?? 0;
-			output.usage = {
-				input: inputTokens,
-				output: outputTokens,
-				cacheRead: 0,
-				cacheWrite: 0,
-				totalTokens: inputTokens + outputTokens,
-				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-			};
-			output.stopReason = toolCalls.length > 0 ? "toolUse" : mapStopReason(result.stopReason);
 			stream.push({ type: "done", reason: output.stopReason, message: output });
 			stream.end();
 		} catch (error) {
-			// The agent's own error text is kept verbatim (quota and rate-limit messages
-			// included) so the retry-fallback classifier can read it.
-			view.close();
-			output.stopReason = options?.signal?.aborted ? "aborted" : "error";
-			output.errorMessage = view.mask(error instanceof Error ? error.message : JSON.stringify(error));
+			const failure = signal?.aborted ? new SettlementFailure("cancelled") : error;
+			output.content = output.content.filter((block) => block.type === "thinking");
+			output.stopReason =
+				failure instanceof SettlementFailure && failure.cause === "cancelled" ? "aborted" : "error";
+			if (failure instanceof SettlementFailure) output.failureSource = "local";
+			output.errorMessage = mask.mask(failure instanceof Error ? failure.message : "ACP transport failure");
 			stream.push({ type: "error", reason: output.stopReason, error: output });
 			stream.end();
 		}

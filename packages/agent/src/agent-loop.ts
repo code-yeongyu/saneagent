@@ -3,6 +3,7 @@
  * Transforms to Message[] only at the LLM call boundary.
  */
 
+import { AssistantCommitError } from "./step-commit.ts";
 import {
 	type AssistantMessage,
 	type AssistantMessageEventStream,
@@ -393,7 +394,42 @@ async function runLoop(
 				newMessages,
 			};
 			const decision = await config.finishTurn?.(nextTurnContext, signal);
+			const settlement = config.assistantSettlement;
+			const protectedBatch = toolCalls.length > 0 && settlement?.protects(message.provider);
+			const batchTerminal = async (ending: boolean): Promise<AssistantMessage | undefined> => {
+				if (!protectedBatch) return undefined;
+				try {
+					return await settlement?.completeBatch(nextTurnContext, ending, signal);
+				} catch (error) {
+					throw new AssistantCommitError(error);
+				}
+			};
+			const finishWithLocalTerminal = async (terminal: AssistantMessage): Promise<void> => {
+				await emit({ type: "turn_start" });
+				const committed =
+					(await settlement?.commit(terminal, signal).catch((error: unknown) => {
+						throw new AssistantCommitError(error);
+					})) ?? terminal;
+				await emit({ type: "message_start", message: committed });
+				currentContext.messages.push(committed);
+				newMessages.push(committed);
+				await emit({ type: "message_end", message: committed });
+				if (config.commitStep) await config.commitStep({ message: committed, providerToolResults: [] });
+				await config.finishTurn?.(
+					{ message: committed, toolResults: [], context: currentContext, newMessages },
+					signal,
+				);
+				await emit({ type: "turn_end", message: committed, toolResults: [] });
+				await emit({ type: "agent_end", messages: newMessages });
+			};
+			const terminal = await batchTerminal(
+				toolBatchTerminated || decision?.action === "end" || signal?.aborted === true,
+			);
 			await emit({ type: "turn_end", message, toolResults });
+			if (terminal !== undefined) {
+				await finishWithLocalTerminal(terminal);
+				return;
+			}
 			if (signal?.aborted) {
 				await emit({ type: "agent_end", messages: newMessages });
 				return;
@@ -439,7 +475,9 @@ async function runLoop(
 			if (signal?.aborted) {
 				if (drainedTerminatingQueue)
 					await config.restorePendingMessages?.(drainedTerminatingQueue, pendingMessages);
-				await emit({ type: "agent_end", messages: newMessages });
+				const final = await batchTerminal(true);
+				if (final !== undefined) await finishWithLocalTerminal(final);
+				else await emit({ type: "agent_end", messages: newMessages });
 				return;
 			}
 			if (drainedTerminatingQueue) {
@@ -656,6 +694,16 @@ async function streamAssistantResponse(
 	const providerToolResults: ToolResultMessage[] = [];
 	const thinkingTiming = new Map<number, { startedAt: number; endedAt?: number }>();
 	const responseTiming = createResponseTimingRecorder();
+	const settlement = config.assistantSettlement?.protects(config.model.provider)
+		? config.assistantSettlement
+		: undefined;
+	const commit = async (message: AssistantMessage): Promise<AssistantMessage> => {
+		try {
+			return (await settlement?.commit(message, signal)) ?? message;
+		} catch (error) {
+			throw new AssistantCommitError(error);
+		}
+	};
 
 	function stampTiming(finalMessage: AssistantMessage): void {
 		responseTiming.stamp(finalMessage);
@@ -686,6 +734,11 @@ async function streamAssistantResponse(
 	}
 
 	try {
+		try {
+			settlement?.admit();
+		} catch (error) {
+			throw new AssistantCommitError(error);
+		}
 		// The start bound (or, without one, the idle bound) runs from here, not from the first stream read: the
 		// context transform, the key lookup and the stream function can each hang, and a hung step must end the
 		// turn with a provider failure like a provider that never answers (senpi#3471).
@@ -812,7 +865,13 @@ async function streamAssistantResponse(
 										});
 								}
 							}
-							context.messages[context.messages.length - 1] = partialMessage;
+							if (settlement === undefined) context.messages[context.messages.length - 1] = partialMessage;
+							// A settled answer cannot be speculative text or public before its transcript ACK.
+							if (
+								settlement !== undefined &&
+								(event.type === "text_start" || event.type === "text_delta" || event.type === "text_end")
+							)
+								break;
 							await emit(
 								carryAssistantCapture(event, {
 									type: "message_update",
@@ -826,8 +885,9 @@ async function streamAssistantResponse(
 
 					case "done":
 					case "error": {
-						const finalMessage = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
-						stampTiming(finalMessage);
+						const candidate = settleStopReason(normalizeTerminalAssistantMessage(await result(), event));
+						stampTiming(candidate);
+						const finalMessage = settlement === undefined ? candidate : await commit(candidate);
 						if (addedPartial) {
 							context.messages[context.messages.length - 1] = finalMessage;
 						} else {
@@ -856,8 +916,9 @@ async function streamAssistantResponse(
 			eventReader.dispose();
 		}
 
-		const finalMessage = settleStopReason(await result());
-		stampTiming(finalMessage);
+		const candidate = settleStopReason(await result());
+		stampTiming(candidate);
+		const finalMessage = settlement === undefined ? candidate : await commit(candidate);
 		if (addedPartial) {
 			context.messages[context.messages.length - 1] = finalMessage;
 		} else {
@@ -867,7 +928,12 @@ async function streamAssistantResponse(
 		await emit({ type: "message_end", message: finalMessage });
 		return { message: finalMessage, providerToolResults };
 	} catch (error) {
-		if (isStreamIdleTimeoutError(error) && shouldFinalizeIdleAsStop(partialMessage, providerToolResults)) {
+		if (error instanceof AssistantCommitError) throw error;
+		if (
+			settlement === undefined &&
+			isStreamIdleTimeoutError(error) &&
+			shouldFinalizeIdleAsStop(partialMessage, providerToolResults)
+		) {
 			const finalMessage = settleStopReason({
 				role: "assistant",
 				content: partialMessage?.content ?? [{ type: "text", text: "" }],
@@ -908,13 +974,14 @@ async function streamAssistantResponse(
 				error instanceof StreamKeepAliveTimeoutError ||
 				isStreamIdleTimeoutError(error) ||
 				error === signal.reason);
-		const finalMessage = createTerminalFailureAssistantMessage(
+		const candidate = createTerminalFailureAssistantMessage(
 			config.model,
 			signal?.aborted ? "aborted" : "error",
 			callerAbortedPastBound ? abortError(signal.reason) : error,
 			partialMessage,
 		);
-		stampTiming(finalMessage);
+		stampTiming(candidate);
+		const finalMessage = settlement === undefined ? candidate : await commit(candidate);
 		if (addedPartial) {
 			context.messages[context.messages.length - 1] = finalMessage;
 		} else {

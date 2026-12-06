@@ -246,6 +246,18 @@ export interface NewSessionOptions {
 	id?: string;
 	parentSession?: string;
 	spawnedBy?: SpawnedBy;
+	/** Trusted host construction intent, not inferred from a missing file. */
+	persistence?: "none";
+}
+
+export interface SettlementEntryReceipt {
+	readonly kind: "durable" | "memory";
+	readonly manager: SessionManager;
+	readonly sessionId: string;
+	readonly parentId: string | null;
+	readonly entryId: string;
+	readonly order: number;
+	readonly message: AssistantMessage | ToolResultMessage;
 }
 
 export interface SessionEntryBase {
@@ -1245,6 +1257,7 @@ function isConversationEntry(entry: FileEntry): boolean {
 }
 
 export class SessionManager {
+	private explicitMemory = false;
 	private sessionId: string = "";
 	private sessionFile: string | undefined;
 	private sessionDir: string;
@@ -1877,6 +1890,39 @@ export class SessionManager {
 
 	isPersisted(): boolean {
 		return this.persist;
+	}
+
+	hasExplicitMemoryPolicy(): boolean {
+		return this.explicitMemory;
+	}
+
+	settlementBackend(): SettlementEntryReceipt["kind"] {
+		if (this.explicitMemory && !this.persist && !this.sessionFile) return "memory";
+		if (!this.explicitMemory && this.persist && this.sessionFile && !this.bindPending) return "durable";
+		throw new Error("Mistral settlement has no authorized session storage binding");
+	}
+
+	async appendSettlementMessage(message: AssistantMessage | ToolResultMessage): Promise<SettlementEntryReceipt> {
+		const kind = this.settlementBackend();
+		const sessionId = this.getSessionId();
+		const parentId = this.leafId;
+		const path = this.sessionFile;
+		// The entry can be installed in the mirror before the unbound first-write drains.
+		// Capture that exact operation; a subsequent header write can't acknowledge this entry.
+		const deferred = kind === "durable" && this.durable === undefined ? this.headerWrite : undefined;
+		const entryId = this.appendOwnedMessage(message);
+		const entry = this.byId.get(entryId);
+		const order = this.entryOrdersById.get(entryId);
+		if (entry?.type !== "message" || entry.parentId !== parentId || order === undefined
+			|| this.getMessageEntryPosition(message)?.entryId !== entryId) {
+			throw new Error("Mistral settlement could not verify the installed transcript entry");
+		}
+		await deferred;
+		if (path !== this.sessionFile || sessionId !== this.getSessionId() || this.settlementBackend() !== kind
+			|| (kind === "durable" && !this.flushed && this.durable === undefined)) {
+			throw new Error("Mistral settlement could not verify the transcript authority");
+		}
+		return { kind, manager: this, sessionId, parentId, entryId, order, message };
 	}
 
 	/** Give an unclaimed in-memory session its first file without rebuilding or changing its identity. */
@@ -3675,7 +3721,9 @@ export class SessionManager {
 
 	/** Create an in-memory session (no file persistence), optionally from entries held outside the filesystem. */
 	static inMemory(cwd: string = process.cwd(), options?: NewSessionOptions, entries?: FileEntry[]): SessionManager {
-		return new SessionManager(cwd, "", undefined, false, options, entries);
+		const manager = new SessionManager(cwd, "", undefined, false, options, entries);
+		manager.explicitMemory = options?.persistence === "none";
+		return manager;
 	}
 
 	/**

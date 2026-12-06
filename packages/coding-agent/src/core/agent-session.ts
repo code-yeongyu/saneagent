@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { MistralHostSettlement, type MistralEpisodeCompletion } from "./mistral-host-settlement.ts";
 import { bindPipelineWitness } from "./execution/pipeline-witness.ts";
 import { runExecuteToolOnHost } from "./execute-tool-on-host.ts";
 import { carryPreflightFacts } from "./execution/preflight-carry.ts";
@@ -2941,6 +2942,7 @@ export class AgentSession {
 	 * agent emits `turn_end`, and a boundary `continue` forces one more request.
 	 */
 	private _installAgentBoundaryHooks(): void {
+		this.agent.assistantSettlement = this._mistralSettlement.port;
 		const previousFinishTurn = this.agent.finishTurn;
 		this.agent.finishTurn = async (turn, signal) => {
 			this._boundaryDispatchedMessages.add(turn.message);
@@ -2956,6 +2958,13 @@ export class AgentSession {
 			return undefined;
 		};
 	}
+
+	private readonly _mistralSettlement = new MistralHostSettlement({
+		manager: () => this.sessionManager,
+		active: () => !this._disposed && (this._extensionMode === "print" || this._extensionMode === "json" || this._extensionMode === "rpc"),
+		progress: () => this._agentEventQueue,
+		extensions: () => this._extensionRunner,
+	});
 
 	/**
 	 * Cursor states a model's real context ceiling on every conversation
@@ -4442,6 +4451,12 @@ export class AgentSession {
 					? withResolvedToolName(event, (name) => this.resolveToolCallName(name))
 					: event;
 		let consumedEntry: string | undefined;
+		const protectedReceipt =
+			event.type === "message_end" && event.message.role === "assistant"
+				? this._mistralSettlement.receipt(event.message)
+				: event.type === "message_end" && event.message.role === "toolResult" && this._mistralSettlement.protectsResult(event.message)
+					? await this._mistralSettlement.commitResult(event.message)
+					: undefined;
 		if (event.type === "message_end") {
 			try {
 				consumedEntry = this._lifecycleBinding.consumedEntry(event.message);
@@ -4451,7 +4466,11 @@ export class AgentSession {
 		}
 		this._recoveryIdentity?.hint(event, consumedEntry);
 		this._bridgedCallKeys.observe(event);
-		this._emit(carryRecovery(event, sessionEvent), event);
+		const protectedProgress = event.type === "message_update"
+			&& event.message.role === "assistant" && this._mistralSettlement.port.protects(event.message.provider)
+			&& (event.assistantMessageEvent.type === "toolcall_start" || event.assistantMessageEvent.type === "toolcall_delta"
+				|| event.assistantMessageEvent.type === "toolcall_end");
+		if (!protectedProgress) this._emit(carryRecovery(event, sessionEvent), event);
 		if (event.type === "agent_end") {
 			if (this._abortProvenance.takeLateUserJoin()) await this._emitSessionAbort();
 		}
@@ -4489,7 +4508,7 @@ export class AgentSession {
 					event.message.role === "toolResult"
 				) {
 					// Regular LLM message - persist as SessionMessageEntry
-					entryId = this.sessionManager.appendOwnedMessage(event.message, {
+					entryId = protectedReceipt?.entryId ?? this.sessionManager.appendOwnedMessage(event.message, {
 						inputSource: this._userInputSources.get(event.message),
 						recoveryOwner: recoveryCarrier(event),
 						...(event.message.role === "assistant" ? { bridgedCalls: this._bridgedCallKeys.take() } : {}),
@@ -4517,6 +4536,7 @@ export class AgentSession {
 				this._lastAssistantMessage = event.message;
 
 				const assistantMsg = event.message as AssistantMessage;
+				if (entryId !== undefined) this._mistralSettlement.observeFallback(assistantMsg);
 				const succeeded =
 					!assistantMsg.errorMessage &&
 					assistantMsg.stopReason !== "error" &&
@@ -5142,6 +5162,7 @@ export class AgentSession {
 			};
 			await this._extensionRunner.emit(extensionEvent);
 		} else if (event.type === "message_end") {
+			if (event.message.role === "assistant" && this._mistralSettlement.receipt(event.message) !== undefined) return;
 			const extensionEvent: MessageEndEvent = {
 				type: "message_end",
 				message: event.message,
@@ -6486,8 +6507,17 @@ export class AgentSession {
 		}
 	}
 
+	async promptForTextCompletion(text: string, options?: PromptOptions): Promise<MistralEpisodeCompletion> {
+		const work = this.prompt(text, options);
+		const receipt = this._mistralSettlement.episodeReceipt();
+		await work;
+		await this.waitForSettledSessionWork();
+		return receipt();
+	}
+
 	/** A person's input (prompt, steer, follow-up, answer) attends the session and releases what it holds. */
 	private _beginPersonInput(): void {
+		if (!this.isStreaming) this._mistralSettlement.newInput();
 		emitUserActivity(this, "prompt");
 		this._deadlineTracker.clearHold();
 		this._engineResumeWindow = false;

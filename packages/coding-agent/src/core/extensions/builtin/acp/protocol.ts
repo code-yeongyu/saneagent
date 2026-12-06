@@ -1,5 +1,7 @@
 import { createInterface } from "node:readline";
 import { type ChildProcess, spawn } from "node:child_process";
+import { AcpByteFrames } from "./byte-frames.ts";
+import { type AcpClock, atAcpCutoff } from "./settlement-clock.ts";
 
 /** A permission option offered by the agent for a `session/request_permission` request. */
 export interface AcpPermissionOption {
@@ -61,7 +63,8 @@ const TRUNCATION_MARKER = "\n[ACP agent message truncated at 1,000,000 character
 /** One `session/update` body (ACP v1 `SessionUpdate`), as the agent sent it. */
 export interface AcpSessionUpdate {
 	readonly sessionUpdate?: string;
-	readonly content?: { text?: string };
+	readonly content?: { text?: string; type?: unknown };
+	readonly messageId?: unknown;
 	/** ACP v1 `tool_call` / `tool_call_update` fields: the title travels with the call, later updates carry its status. */
 	readonly toolCallId?: string;
 	readonly title?: string;
@@ -87,15 +90,46 @@ export interface AcpClientOptions {
 	readonly promptTimeoutMs?: number;
 	/** Answers agent permission requests; defaults to rejecting them. */
 	readonly permissionPolicy?: AcpPermissionPolicy;
+	readonly settlement?: AcpSettlementOptions;
 }
+
+export interface AcpSettlementOptions {
+	readonly clock: AcpClock;
+	readonly cutoff: number;
+	readonly signal?: AbortSignal;
+	readonly rawFrameLimit?: number;
+	readonly collectGeneric?: boolean;
+	readonly beforeSpawn?: () => void;
+	readonly onSpawn?: () => void;
+	readonly onMatchingUpdate: (update: AcpSessionUpdate) => void;
+	readonly onPromptResult: (stop: string) => void;
+	readonly onFault: (cause: AcpSettlementFault) => void;
+	readonly onWriteFault?: (receipt: { readonly direction: "peer-reply" | "local"; readonly code: string }) => void;
+}
+
+export type AcpSettlementFault =
+	| "wire_corrupt"
+	| "raw_frame_limit"
+	| "malformed_rpc_response"
+	| "observer_failure"
+	| "cleanup_unconfirmed";
 
 interface PendingRequest {
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
-	readonly timer: ReturnType<typeof setTimeout>;
-	/** Runs as the response frame is handled, before the promise settles. */
-	readonly onResponse?: () => void;
+	cancelTimer: () => void;
+	readonly detach?: () => void;
+	readonly method: string;
+	readonly cutoff: number;
+	readonly timeoutMs: number;
+	receiving: boolean;
+	sent: boolean;
+	response?: RpcDisposition;
 }
+
+type RpcDisposition =
+	| { readonly kind: "result"; readonly value: unknown }
+	| { readonly kind: "error"; readonly error: AcpError };
 
 export class AcpError extends Error {
 	readonly code: number | undefined;
@@ -112,11 +146,25 @@ export class AcpTimeoutError extends AcpError {
 	readonly timeoutMs: number;
 
 	constructor(operation: string, timeoutMs: number) {
-		super(`${operation} timed out after ${timeoutMs}ms`, undefined);
+		super(`${operation} timed out after ${Math.round(timeoutMs)}ms`, undefined);
 		this.name = "AcpTimeoutError";
 		this.operation = operation;
 		this.timeoutMs = timeoutMs;
 	}
+}
+
+export class AcpMalformedResponseError extends AcpError {
+	constructor() {
+		super("ACP received a malformed correlated response", undefined);
+		this.name = "AcpMalformedResponseError";
+	}
+}
+
+const retainedChildren = new Set<ChildProcess>();
+const unconfirmedChildren = new Set<ChildProcess>();
+
+export function hasUnconfirmedAcpChild(): boolean {
+	return unconfirmedChildren.size > 0;
 }
 
 /**
@@ -132,6 +180,16 @@ export class AcpClient {
 	#child: ChildProcess | undefined;
 	#nextId = 1;
 	#stopped = false;
+	#stopOperation: Promise<void> | undefined;
+	#exitAt: number | undefined;
+	#exitWaiters = new Set<() => void>();
+	#spawned = false;
+	#promptClosed = false;
+	#writerClosed = false;
+	#writeFault: AcpError | undefined;
+	#taggedWriteFault = false;
+	#writeSequence = 0;
+	#forced = false;
 
 	constructor(options: AcpClientOptions) {
 		this.#options = options;
@@ -142,6 +200,7 @@ export class AcpClient {
 		const [command, ...args] = this.#options.command;
 		if (command === undefined || command.length === 0) throw new AcpError("ACP command is empty", undefined);
 		let child: ChildProcess;
+		this.#options.settlement?.beforeSpawn?.();
 		try {
 			child = spawn(command, args, {
 				cwd: this.#options.cwd,
@@ -155,35 +214,93 @@ export class AcpClient {
 			throw new AcpError(this.#failure, undefined);
 		}
 		this.#child = child;
-		child.once("error", (error) => {
+		const settlement = this.#options.settlement;
+		if (settlement !== undefined && child.pid !== undefined) {
+			this.#spawned = true;
+			retainedChildren.add(child);
+		}
+		child.on("error", (error) => {
+			if (settlement !== undefined && this.#spawned) {
+				this.#recordWriteFault(error);
+				return;
+			}
 			this.#failure = `ACP child failed to start: ${errorMessage(error)}`;
 			this.#failAllPending(new AcpError(this.#failure, undefined));
 		});
 		child.once("exit", (code, signal) => {
+			if (settlement !== undefined) {
+				this.#exitAt = settlement.clock.now();
+				this.#writerClosed = true;
+				retainedChildren.delete(child);
+				unconfirmedChildren.delete(child);
+				for (const waiter of this.#exitWaiters) waiter();
+				return;
+			}
 			// A crash mid-turn must fail pending requests instead of leaving them to time out.
 			this.#failure = `ACP agent exited${code !== null ? ` with code ${code}` : ` on ${signal ?? "unknown signal"}`}`;
 			this.#failAllPending(new AcpError(this.#failure, undefined));
 		});
+		if (this.#spawned) settlement?.onSpawn?.();
 		child.stdin?.on("error", (error) => {
+			if (settlement !== undefined) {
+				this.#recordWriteFault(error);
+				return;
+			}
 			// Broken-pipe failures surface asynchronously on the stdin stream, outside every
 			// try/catch around the write that caused them.
 			this.#failure = `ACP stdin write failed: ${errorMessage(error)}`;
 			this.#failAllPending(new AcpError(this.#failure, undefined));
 		});
-		child.stdout?.setEncoding("utf8");
+		if (settlement !== undefined) {
+			const closeWriter = (): void => {
+				this.#writerClosed = true;
+			};
+			child.stdin?.once("finish", closeWriter);
+			child.stdin?.once("close", closeWriter);
+		}
 		const stdout = child.stdout;
 		if (stdout === null) throw new AcpError("ACP child has no stdout pipe", undefined);
-		const lines = createInterface({ input: stdout });
-		lines.on("line", (line) => this.#handleLine(line));
-		const result = (await this.#request(
+		if (settlement === undefined) {
+			stdout.setEncoding("utf8");
+			const lines = createInterface({ input: stdout });
+			lines.on("line", (line) => this.#handleLine(line));
+		} else {
+			const frames = new AcpByteFrames(
+				{
+					active: () => !this.#forced && !this.#promptClosed,
+					line: (line) => this.#handleLine(line),
+					fault: (fault) => this.#wireFault(fault),
+				},
+				settlement.rawFrameLimit,
+			);
+			stdout.on("data", (bytes: Buffer) => frames.push(bytes));
+			const ended = (error: Error): void => {
+				frames.finish();
+				for (const [id, pending] of this.#pending) {
+					if (pending.receiving && !this.#expire(id, pending)) {
+						const fault =
+							this.#writeFault === undefined
+								? new AcpError(error.message, undefined)
+								: this.#unsentError(pending, this.#writeFault);
+						this.#receive(id, pending, { kind: "error", error: fault });
+					}
+				}
+			};
+			stdout.once("end", () => ended(new Error("ACP stdout ended before a correlated response")));
+			stdout.once("error", (error) => {
+				this.#writerClosed = true;
+				stdout.once("close", () => ended(error));
+			});
+		}
+		const result = await this.#request(
 			"initialize",
 			// Boolean config values are supported; filesystem and terminal capabilities are not.
 			{ protocolVersion: 1, clientCapabilities: { session: { configOptions: { boolean: {} } } } },
 			this.#options.initializeTimeoutMs ?? 10_000,
-		)) as { protocolVersion?: number };
-		if (result.protocolVersion !== 1) {
+		);
+		if (!record(result) || result.protocolVersion !== 1) {
 			throw new AcpError(
-				`ACP agent negotiated protocol version ${String(result.protocolVersion)}; this client implements version 1 only`,
+				`ACP agent negotiated protocol version ${String(record(result) ? result.protocolVersion : undefined)}; this client implements version 1 only`,
 				undefined,
 			);
 		}
@@ -191,10 +308,8 @@ export class AcpClient {
 	}
 
 	async newSession(cwd: string): Promise<{ readonly sessionId: string }> {
-		const result = (await this.#request("session/new", { cwd, mcpServers: [] })) as {
-			sessionId?: string;
-		};
-		if (typeof result.sessionId !== "string" || result.sessionId.length === 0)
+		const result = await this.#request("session/new", { cwd, mcpServers: [] });
+		if (!record(result) || typeof result.sessionId !== "string" || result.sessionId.trim().length === 0)
 			throw new AcpError("session/new returned no sessionId", undefined);
 		return { sessionId: result.sessionId };
 	}
@@ -266,12 +381,19 @@ export class AcpClient {
 				if (meta?.totalTokens !== undefined) usage.totalTokens = meta.totalTokens;
 			}
 		};
-		this.#sessionUpdateCollector = collect;
+		const settlement = this.#options.settlement;
+		const collector = (update: AcpSessionUpdate, envelope: unknown): void => {
+			if (settlement?.collectGeneric !== false || onUpdate !== undefined) collect(update);
+			if (settlement !== undefined && envelope === sessionId && sessionId.trim().length > 0) {
+				settlement.onMatchingUpdate(update);
+			}
+		};
+		this.#sessionUpdateCollector = collector;
 		const detach = (): void => {
-			this.#sessionUpdateCollector = undefined;
+			if (this.#sessionUpdateCollector === collector) this.#sessionUpdateCollector = undefined;
 		};
 		try {
-			const result = (await this.#request(
+			const result = await this.#request(
 				"session/prompt",
 				{ sessionId, prompt: [{ type: "text", text }] },
 				timeoutMs ?? this.#options.promptTimeoutMs ?? 600_000,
@@ -279,10 +401,10 @@ export class AcpClient {
 				// keeps an update the agent writes after it, even in the same stdout chunk, out of
 				// the callback and the reply.
 				detach,
-			)) as { stopReason?: string };
-			return { stopReason: result.stopReason ?? "unknown", content: chunks.join(""), usage };
+			);
+			return { stopReason: promptStop(result), content: chunks.join(""), usage };
 		} finally {
-			detach();
+			if (settlement === undefined) detach();
 		}
 	}
 
@@ -300,6 +422,10 @@ export class AcpClient {
 	 * process so no half-alive agent outlives the client.
 	 */
 	async stop(sessionId?: string, deadline?: AbortSignal): Promise<void> {
+		if (this.#options.settlement !== undefined) {
+			this.#stopOperation ??= this.#stopSettled(this.#options.settlement, sessionId);
+			return this.#stopOperation;
+		}
 		if (this.#stopped) return;
 		this.#stopped = true;
 		for (const pending of this.#pendingPermissions) pending.cancel();
@@ -337,41 +463,242 @@ export class AcpClient {
 		clearTimeout(killTimer);
 	}
 
-	#sessionUpdateCollector: ((update: AcpSessionUpdate) => void) | undefined;
+	async #stopSettled(options: AcpSettlementOptions, sessionId?: string): Promise<void> {
+		this.#stopped = true;
+		for (const pending of this.#pendingPermissions) pending.cancel();
+		const child = this.#child;
+		if (child === undefined || !this.#spawned || this.#exitAt !== undefined) return;
+		const { clock, cutoff, signal } = options;
+		const start = clock.now();
+		const signalChild = (kind: NodeJS.Signals): void => {
+			if (this.#exitAt !== undefined) return;
+			try {
+				child.kill(kind);
+			} catch (error) {
+				this.#recordWriteFault(error);
+			}
+		};
+		if (sessionId !== undefined && !signal?.aborted && !this.#forced && !this.#writerClosed && start < cutoff) {
+			try {
+				this.#send({ jsonrpc: "2.0", method: "session/close", params: { sessionId } }, true);
+			} catch (error) {
+				this.#recordWriteFault(error);
+			}
+		}
+		await new Promise<void>((resolve) => {
+			let hard = Math.min(start + 5000, cutoff);
+			const clear: (() => void)[] = [];
+			let finished = false;
+			const finish = (): void => {
+				if (finished) return;
+				finished = true;
+				this.#exitWaiters.delete(finish);
+				signal?.removeEventListener("abort", abort);
+				for (const cancel of clear) cancel();
+				if (this.#exitAt === undefined || this.#exitAt > hard + 1000) {
+					if (this.#exitAt === undefined) unconfirmedChildren.add(child);
+					options.onFault("cleanup_unconfirmed");
+				}
+				resolve();
+			};
+			const kill = (): void => signalChild("SIGKILL");
+			const abort = (): void => {
+				hard = Math.min(hard, clock.now());
+				kill();
+				clear.push(atAcpCutoff(clock, hard + 1000, finish));
+			};
+			this.#exitWaiters.add(finish);
+			if (signal?.aborted || this.#forced) abort();
+			else {
+				signal?.addEventListener("abort", abort, { once: true });
+				if (start + 1000 <= hard && clock.now() < hard) {
+					clear.push(
+						atAcpCutoff(clock, start + 1000, () => {
+							if (clock.now() < hard) signalChild("SIGTERM");
+						}),
+					);
+				}
+				clear.push(atAcpCutoff(clock, hard, kill), atAcpCutoff(clock, hard + 1000, finish));
+			}
+		});
+	}
+
+	#sessionUpdateCollector: ((update: AcpSessionUpdate, sessionId: unknown) => void) | undefined;
 	#failure: string | undefined;
 
-	/**
-	 * `onResponse`, when given, runs as the response frame is handled, before the returned
-	 * promise settles: readline hands over later lines of the same stdout chunk first.
-	 */
-	async #request(method: string, params: unknown, timeoutMs = 30_000, onResponse?: () => void): Promise<unknown> {
+	async #request(method: string, params: unknown, timeoutMs = 30_000, detach?: () => void): Promise<unknown> {
 		if (this.#child === undefined || this.#child.stdin === undefined)
 			throw new AcpError("ACP client not started", undefined);
 		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
 		const id = this.#nextId++;
+		const settlement = this.#options.settlement;
+		const cutoff =
+			settlement === undefined ? Infinity : Math.min(settlement.cutoff, settlement.clock.now() + timeoutMs);
 		return await new Promise((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.#pending.delete(id);
-				reject(new AcpTimeoutError(method, timeoutMs));
-			}, timeoutMs);
-			this.#pending.set(id, { resolve, reject, timer, onResponse });
-			this.#send({ jsonrpc: "2.0", id, method, params });
+			const pending: PendingRequest = {
+				resolve,
+				reject,
+				cancelTimer: () => {},
+				detach,
+				method,
+				cutoff,
+				timeoutMs,
+				receiving: true,
+				sent: settlement === undefined,
+			};
+			this.#pending.set(id, pending);
+			if (settlement === undefined) {
+				const timer = setTimeout(
+					() => this.#finish(id, pending, new AcpTimeoutError(method, timeoutMs)),
+					timeoutMs,
+				);
+				pending.cancelTimer = () => clearTimeout(timer);
+			} else {
+				pending.cancelTimer = atAcpCutoff(settlement.clock, cutoff, () => this.#expire(id, pending));
+				if (this.#pending.get(id) !== pending) return;
+			}
+			try {
+				this.#send({ jsonrpc: "2.0", id, method, params }, false, (error) => {
+					if (this.#pending.get(id) !== pending || this.#expire(id, pending)) return;
+					if (error !== undefined) {
+						this.#finish(id, pending, this.#unsentError(pending, error));
+						return;
+					}
+					pending.sent = true;
+					this.#complete(id, pending);
+				});
+			} catch (error) {
+				const cause = error instanceof AcpError ? error : new AcpError(errorMessage(error), undefined);
+				this.#finish(id, pending, this.#unsentError(pending, cause));
+			}
 		});
 	}
 
-	#send(message: unknown): void {
+	#send(message: Record<string, unknown>, cleanup = false, completion?: (error?: AcpError) => void): void {
 		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
 		const stdin = this.#child?.stdin;
 		if (stdin === null || stdin === undefined) throw new AcpError("ACP client not started", undefined);
-		stdin.write(`${JSON.stringify(message)}\n`);
+		const frame = `${JSON.stringify(message)}\n`;
+		const settlement = this.#options.settlement;
+		if (settlement === undefined) {
+			stdin.write(frame);
+			return;
+		}
+		if (settlement.clock.now() >= settlement.cutoff) throw new AcpTimeoutError("ACP task", 0);
+		if (
+			(!cleanup && (this.#stopped || settlement.signal?.aborted)) ||
+			this.#writerClosed ||
+			this.#forced ||
+			!stdin.writable
+		) {
+			throw this.#writeFault ?? new AcpError("ACP stdin is unavailable", undefined);
+		}
+		// Numeric IDs in the two directions are independent. A callback closes over its own write.
+		const write = { sequence: ++this.#writeSequence, method: message.method, id: message.id };
+		try {
+			stdin.write(frame, (error) => {
+				const fault = error == null ? undefined : this.#recordWriteFault(error, write);
+				completion?.(fault);
+			});
+		} catch (error) {
+			throw this.#recordWriteFault(error, write);
+		}
+	}
+
+	#recordWriteFault(
+		error: unknown,
+		write?: { readonly sequence: number; readonly method: unknown; readonly id: unknown },
+	): AcpError {
+		this.#writerClosed = true;
+		const code =
+			record(error) && typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,60}$/.test(error.code)
+				? error.code
+				: "transport error";
+		const direction = write === undefined ? "" : write.method === undefined ? " (peer reply)" : " (local frame)";
+		const fault = new AcpError(`ACP stdin write failed: ${code}${direction}`, undefined);
+		if (write !== undefined && !this.#taggedWriteFault) {
+			this.#taggedWriteFault = true;
+			this.#writeFault = fault;
+			this.#options.settlement?.onWriteFault?.({
+				direction: write.method === undefined ? "peer-reply" : "local",
+				code,
+			});
+		} else this.#writeFault ??= fault;
+		return fault;
+	}
+
+	#unsentError(pending: PendingRequest, error: AcpError): AcpError {
+		if (
+			this.#options.settlement === undefined ||
+			pending.method !== "session/prompt" ||
+			error instanceof AcpTimeoutError
+		)
+			return error;
+		return new AcpError(`senpi:no-turn-retry:${error.message}`, error.code);
+	}
+
+	#expire(id: number, pending: PendingRequest): boolean {
+		const settlement = this.#options.settlement;
+		if (settlement === undefined || settlement.clock.now() < pending.cutoff) return false;
+		const error =
+			this.#writeFault ??
+			(!pending.sent
+				? new AcpError("ACP send completion unresolved at cutoff", undefined)
+				: new AcpTimeoutError(pending.method, pending.timeoutMs));
+		this.#finish(id, pending, error instanceof AcpTimeoutError ? error : this.#unsentError(pending, error));
+		return true;
+	}
+
+	#finish(id: number, pending: PendingRequest, error?: AcpError, value?: unknown): void {
+		if (this.#pending.get(id) !== pending) return;
+		this.#pending.delete(id);
+		pending.cancelTimer();
+		pending.detach?.();
+		if (this.#options.settlement !== undefined && pending.method === "session/prompt") this.#promptClosed = true;
+		if (error === undefined) pending.resolve(value);
+		else pending.reject(error);
+	}
+
+	#receive(id: number, pending: PendingRequest, response: RpcDisposition): void {
+		if (!pending.receiving || this.#expire(id, pending)) return;
+		pending.receiving = false;
+		pending.detach?.();
+		const settlement = this.#options.settlement;
+		if (settlement !== undefined && pending.method === "session/prompt") {
+			this.#promptClosed = true;
+			if (response.kind === "result") settlement.onPromptResult(promptStop(response.value));
+			else if (response.error instanceof AcpMalformedResponseError) settlement.onFault("malformed_rpc_response");
+		}
+		pending.response = response;
+		this.#complete(id, pending);
+	}
+
+	#complete(id: number, pending: PendingRequest): void {
+		const response = pending.response;
+		if (!pending.sent || response === undefined) return;
+		if (response.kind === "result") this.#finish(id, pending, undefined, response.value);
+		else this.#finish(id, pending, response.error);
+	}
+
+	#wireFault(fault: "wire_corrupt" | "raw_frame_limit"): void {
+		const settlement = this.#options.settlement;
+		if (settlement === undefined) return;
+		const pendingPrompt = [...this.#pending.values()].some(
+			(request) => request.method === "session/prompt" && request.receiving,
+		);
+		if (fault === "wire_corrupt" && !pendingPrompt && this.#sessionUpdateCollector !== undefined) return;
+		settlement.onFault(fault);
+		if (fault === "raw_frame_limit" || !pendingPrompt) {
+			this.#forced = true;
+			for (const [id, request] of this.#pending) {
+				this.#finish(id, request, new AcpError("ACP stdout framing failed", undefined));
+			}
+		}
 	}
 
 	#failAllPending(error: Error): void {
-		for (const pending of this.#pending.values()) {
-			clearTimeout(pending.timer);
-			pending.reject(error);
-		}
-		this.#pending.clear();
+		const cause = error instanceof AcpError ? error : new AcpError(error.message, undefined);
+		for (const [id, pending] of this.#pending) this.#finish(id, pending, cause);
 	}
 
 	#handleLine(line: string): void {
@@ -380,37 +707,46 @@ export class AcpClient {
 		try {
 			parsed = JSON.parse(line);
 		} catch {
+			if (this.#sessionUpdateCollector !== undefined) this.#wireFault("wire_corrupt");
 			return;
 		}
-		// A JSON line that is not an object (null, a number, a string) is not a message.
-		if (typeof parsed !== "object" || parsed === null) return;
-		const message = parsed as Record<string, unknown>;
-		if ("method" in message && "id" in message) {
+		if (!record(parsed)) return;
+		const message = parsed;
+		const id = message.id;
+		const pending = typeof id === "number" ? this.#pending.get(id) : undefined;
+		const result = Object.hasOwn(message, "result");
+		const refusal = Object.hasOwn(message, "error");
+		const method = Object.hasOwn(message, "method");
+		if (typeof id === "number" && pending !== undefined && (!method || result || refusal)) {
+			this.#receive(id, pending, decodeResponse(message, { result, refusal, method }));
+			return;
+		}
+		if (method && Object.hasOwn(message, "id") && !result && !refusal) {
 			void this.#handleServerRequest(message);
 			return;
 		}
-		if ("method" in message) {
-			if (message.method === "session/update") {
-				const params = message.params as { update?: AcpSessionUpdate } | undefined;
-				const update = params?.update;
-				if (update !== undefined) this.#sessionUpdateCollector?.(update);
-			}
+		const params = message.params;
+		if (
+			message.method !== "session/update" ||
+			Object.hasOwn(message, "id") ||
+			!record(params) ||
+			!Object.hasOwn(params, "update") ||
+			!record(params.update)
+		)
 			return;
+		const settlement = this.#options.settlement;
+		if (settlement !== undefined) {
+			for (const [pendingId, request] of this.#pending) this.#expire(pendingId, request);
 		}
-		const id = message.id;
-		if (typeof id !== "number") return;
-		const pending = this.#pending.get(id);
-		if (pending === undefined) return;
-		this.#pending.delete(id);
-		clearTimeout(pending.timer);
-		// The response frame ends the turn here, synchronously: an update the agent writes after
-		// it, even in the same stdout chunk, belongs to no turn of ours.
-		pending.onResponse?.();
-		const error = message.error as { code?: number; message?: string } | undefined;
-		if (error !== undefined) {
-			pending.reject(new AcpError(error.message ?? "ACP server error", error.code));
-		} else {
-			pending.resolve(message.result);
+		try {
+			this.#sessionUpdateCollector?.(
+				params.update as AcpSessionUpdate,
+				Object.hasOwn(params, "sessionId") ? params.sessionId : undefined,
+			);
+		} catch (error) {
+			if (settlement === undefined) throw error;
+			this.#sessionUpdateCollector = undefined;
+			settlement.onFault("observer_failure");
 		}
 	}
 
@@ -453,6 +789,7 @@ export class AcpClient {
 		} catch (error) {
 			// A throwing policy or a failed send must not become an unhandled rejection; answer
 			// the request with a JSON-RPC error so the agent can settle it.
+			if (this.#options.settlement !== undefined && this.#writerClosed) return;
 			try {
 				this.#send({
 					jsonrpc: "2.0",
@@ -464,6 +801,41 @@ export class AcpClient {
 			}
 		}
 	}
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function promptStop(value: unknown): string {
+	return record(value) && Object.hasOwn(value, "stopReason") && typeof value.stopReason === "string"
+		? value.stopReason
+		: "unknown";
+}
+
+function decodeResponse(
+	message: Record<string, unknown>,
+	members: {
+		readonly result: boolean;
+		readonly refusal: boolean;
+		readonly method: boolean;
+	},
+): RpcDisposition {
+	if (message.jsonrpc === "2.0" && !members.method && members.result !== members.refusal) {
+		if (members.result) return { kind: "result", value: message.result };
+		const error = message.error;
+		if (
+			record(error) &&
+			Object.hasOwn(error, "code") &&
+			Object.hasOwn(error, "message") &&
+			typeof error.code === "number" &&
+			Number.isInteger(error.code) &&
+			typeof error.message === "string"
+		) {
+			return { kind: "error", error: new AcpError(error.message, error.code) };
+		}
+	}
+	return { kind: "error", error: new AcpMalformedResponseError() };
 }
 
 function errorMessage(error: unknown): string {

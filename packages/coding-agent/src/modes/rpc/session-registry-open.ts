@@ -160,7 +160,12 @@ export async function openRegistrySession(
 						host.options.createSlicer?.(),
 					)
 			: options?.speculative || storedProfile.persistence === "none"
-				? SessionManager.inMemory(storedProfile.cwd, newSessionOptions)
+				? SessionManager.inMemory(storedProfile.cwd, {
+						...newSessionOptions,
+						...(storedProfile.persistence === "none" && !options?.speculative
+							? { persistence: "none" as const }
+							: {}),
+					})
 				: SessionManager.create(storedProfile.cwd, undefined, newSessionOptions);
 		timer.mark("session_manager");
 		entry.runtime = await runWithProviderScope(entry.scope, () =>
