@@ -882,7 +882,7 @@
     "senpi-testing/no-literal-catalog-lookup": 6
   },
   "packages/ai/test/opengateway-models.test.ts": {
-    "senpi-testing/no-literal-catalog-lookup": 3
+    "senpi-testing/no-literal-catalog-lookup": 2
   },
   "packages/ai/test/opengateway-runtime-refresh.test.ts": {
     "senpi-testing/no-literal-catalog-lookup": 2
