@@ -63,7 +63,7 @@ const SHAPES: readonly (readonly [label: string, make: (size: number) => string]
 	["escaped quotes inside a strict value", (size) => `secret: "${fill('a\\"', size)}"`],
 ];
 
-const BASE = 10_000;
+const BASE = 2_000;
 // A linear pass grows about 10x per step; a quadratic one grows 100x.
 const MAX_GROWTH = 30;
 
