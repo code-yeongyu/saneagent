@@ -10605,6 +10605,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts#REASONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/senpi-codemode/src/kernels/js/group-signal-notice.js#COMMAND_POSITION": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
