@@ -151,7 +151,9 @@ const DENIAL_NARRATION =
 // Evaluated only on replies with no parsed call: such a line is the normal opener of a reply
 // that does carry TOOL_CALL lines.
 const ANNOUNCEMENT_ONLY =
-	/^(?:I read this as\b|I(?:'ll| wi?ll|’ll) (?:locate|find|read|run|check|look|fix|inspect|open|do|need|have|star?t|confirm|verify|examine|review|identify|gather|lis?t|che?ck)\b|Let me\b|First,? I\b|The (?:bug|fix|answer|next step)\b[^.]*\. (?:I|Let|Fixing|Running|Renaming)\b)/i;
+	/^(?:I read this as\b|I(?:'ll| wi?ll|’ll) (?:locate|find|read|run|check|look|fix|inspect|open|do|need|have|star?t|confirm|verify|examine|review|identify|gather|lis?t|che?ck)\b|First,? I\b|The (?:bug|fix|answer|next step)\b[^.]*\. (?:I|Let|Fixing|Running|Renaming)\b)/i;
+// "Let me explain:" can introduce an answer. Only classify the standalone lead-in.
+const LET_ME_ONLY = /^Let me\b[^.!?:—\n]*[.!?:—]?$/i;
 // Any reply that says TOOL_CALL but produced no parsed call spent the turn without work (a name
 // the host does not have, or arguments that are not JSON).
 const SAYS_TOOL_CALL = /TOOL_CALL/;
@@ -162,7 +164,7 @@ const TASK_RESTATE_WITH_ANNOUNCEMENT =
 // A mid-turn reply after tool results that only announces the next action ("... — I'll read
 // client.py directly") instead of issuing it.
 const CONTINUED_TURN_ONLY =
-	/^(?:[^\n]{0,160}[.—:]\s*)?(?:I(?:'ll| wi?ll|’ll| will now| am now|'m going to| need| want| have to| should)\b|(?:Applying|Reading|Renaming|Fixing|Running|Editing|Retrying|Verifying|Following|Checking|Looking|Opening|Searching|Inspecting|Tracing|Listing|Locating|Finding|Let me)\b)[^\n]*$/i;
+	/^(?:[^\n]{0,160}[.—:]\s*)?(?:I(?:'ll| wi?ll|’ll| will now| am now|'m going to| need| want| have to| should)\b|(?:Applying|Reading|Renaming|Fixing|Running|Editing|Retrying|Verifying|Following|Checking|Looking|Opening|Searching|Inspecting|Tracing|Listing|Locating|Finding)\b)[^\n]*$/i;
 // A reply carrying an answer or a completion word is a finished turn even when it also reads
 // like an announcement ("The value is 4500 ms. I need nothing else.").
 const FINISHED_REPLY =
@@ -195,6 +197,7 @@ export function isWastedReply(reply: string, context: WastedReplyContext): boole
 		(context.agentToolCalls > 0 && !FINISHED_REPLY.test(reply)) ||
 		DENIAL_NARRATION.test(reply) ||
 		ANNOUNCEMENT_ONLY.test(trimmed) ||
+		LET_ME_ONLY.test(trimmed) ||
 		SAYS_TOOL_CALL.test(reply) ||
 		(TASK_RESTATE_WITH_ANNOUNCEMENT.test(trimmed) && !FINISHED_REPLY.test(reply)) ||
 		(context.lastRole === "toolResult" && CONTINUED_TURN_ONLY.test(trimmed) && !FINISHED_REPLY.test(reply))

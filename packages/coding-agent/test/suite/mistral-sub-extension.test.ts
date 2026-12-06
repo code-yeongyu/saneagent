@@ -796,8 +796,11 @@ describe("mistral-sub turn", () => {
 		expect(spawnCount(fake.spawnLog)).toBe(5);
 	});
 
-	it("fails when every correction still returns only a tool denial", async () => {
-		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", "Tool execution denied by approval policy."]));
+	it.each([
+		["a tool denial", "Tool execution denied by approval policy."],
+		["an announcement", "Let me check the tests first."],
+	])("fails when every correction still returns only %s", async (_kind, reply) => {
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", reply]));
 		stubLane(fake);
 		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
 		expect(events.at(-1)?.type).toBe("error");
@@ -814,6 +817,16 @@ describe("mistral-sub turn", () => {
 			/replied 5 times without a usable TOOL_CALL line or an answer \(last reply: ""\)/,
 		);
 		expect(spawnCount(fake.spawnLog)).toBe(5);
+	});
+
+	it("settles a complete explanation on the first attempt even when tools are active", async () => {
+		const answer = "Let me explain: the answer is 42 because 6 times 7 equals 42.";
+		const fake = fakeVibeAcp("scripted", scriptFile(["@reply", answer]));
+		stubLane(fake);
+		const { message } = await collect(streamMistralSub(fakeModel(), userContext("What is 6 times 7?")));
+		expect(message?.stopReason).toBe("stop");
+		expect(message?.content).toContainEqual({ type: "text", text: answer });
+		expect(spawnCount(fake.spawnLog)).toBe(1);
 	});
 
 	it("runs only the calls whose tool is active for the request", async () => {
