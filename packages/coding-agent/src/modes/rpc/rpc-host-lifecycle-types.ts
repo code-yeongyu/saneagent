@@ -11,6 +11,18 @@ export interface RpcHostSupersededEvent {
 }
 
 /**
+ * Sent once to every connection when a generation that handed over (an idle handover, omo#10091) passes its limit: it
+ * takes no new turns from then on (`host_draining` with `errorData.reason: "handover_limit"`). Running turns, queued
+ * input and machine terminals continue; each session parks once its turn ends, for its client to reopen on the successor.
+ */
+export interface RpcHostHandoverLimitEvent {
+	type: "host_handover_limit";
+	instanceId: string;
+	generation: number;
+	limitMs: number;
+}
+
+/**
  * Emitted when the host's event loop was blocked long enough to stall every session it
  * serves, naming the routing handle and tool whose work held it when that can be
  * attributed. Informational: the host never aborts or refuses anything because of it.
@@ -128,6 +140,7 @@ export type RpcHostLifecycleEvent =
 	| RpcHostTelemetryContainmentEvent
 	| RpcSubscriptionLimitsEvent
 	| RpcHostSupersededEvent
+	| RpcHostHandoverLimitEvent
 	| RpcHostStalledEvent
 	| RpcHostMemoryPressureEvent
 	| RpcHostTrimmedEvent;

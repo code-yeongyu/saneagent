@@ -2234,7 +2234,7 @@ asks: neither `host ensure` nor an idle handover moves a host to an install of i
 install is present, and two live installs of one build never hand the host back and forth (senpi#7086). Once the
 serving install is gone (`installPresent: false`), `host ensure --policy upgrade` from a client of the same
 engine whose extension set covers the host's hands it over (`reason: "install_gone"`), and an idle handover to
-the same build is accepted and waits for the host's idle point like any other.
+the same build is accepted and performed like any other.
 
 `host ensure` and `host handoff` also print `clientRuntimeBuildId`: the id a host launched from that launch
 spec by THIS client would report. A client compares it with `runtimeBuildId` to know whether the host serving
@@ -2258,29 +2258,45 @@ owns the operation:
    successor runs) is older than the host's engine by the generation handoff's rule. A request without
    `target_engine` comes from a CLI before senpi#7018, whose engine predates the guard, and is refused
    `older_engine` too. `allow_downgrade: true` (`--allow-downgrade`) skips the check;
-2. it stops admitting new work: `prompt`, `steer`, `follow_up`, `send_custom_message`, `append_user_message`,
-   `bash`, `compact`, `wake` and the two message edits answer `success: false` with an error starting
-   `handover_pending:`. Running turns keep running and keep their control traffic (`abort` included);
-3. it waits for its next safe idle point: no request in flight and no open session busy by the same activity
-   judgement a drain parks by. A retained session with no work is idle. A long turn delays the handover and is
-   never aborted for it, but the wait is bounded at 10 minutes (senpi#7427): a host that finds no idle point by
-   then abandons the operation as `handover_blocked` with a `reason` starting `idle_wait_expired:`, keeps
-   serving and admits work again, so work that never stops cannot keep it refusing everything. A new
-   `host handoff --when idle` may then be asked for;
-4. it hands the socket over through the generation handoff above, launched from the CLI's runtime with the
-   CLI's daemon environment, and drains. The successor is told the target id and exits before it listens when
-   its own runtime digests to another one (its files changed since the request). A successor that never
-   answers is stopped, the host keeps serving and admits work again (`handover_blocked`).
+2. it starts the successor at once (`handover_switching`), whatever its sessions are doing, through the
+   generation handoff above, launched from the CLI's runtime with the CLI's daemon environment. No input is
+   refused for it: every session keeps its prompts, steering, follow-ups and queued input. The successor is told
+   the target id and exits before it listens when its own runtime digests to another one (its files changed
+   since the request). A successor that never answers is stopped and the host keeps serving
+   (`handover_blocked`);
+3. once the successor serves the socket (`handover_completed`), every new connection, and so every new session,
+   lands on it, while this generation drains (omo#10091): each of its sessions finishes its running turn and
+   queued input here and parks as it settles, for its client (or, retained, the successor) to reopen by path. A
+   session the predecessor still runs is served by it alone; the successor reaches it through its generation
+   route, with the connection's delegation grant forwarded unchanged, and takes it over once it parks. The
+   predecessor exits after its last session. The handover never ends a running turn or a live `machine_op`
+   terminal: a drained host waits for both, and its terminals keep answering `write_stdin`,
+   `wait_for_command` and `kill_terminal`. What it bounds is new work: after the limit, 10 minutes by default
+   (senpi#7427; `SENPI_RPC_IDLE_HANDOVER_LIMIT_MS` in the host's environment, a positive integer, clamped to 24
+   hours, any other value ignored), the predecessor holds journaled follow-ups on every open session for its
+   successor, sends every connection `host_handover_limit`, and enforces an exhaustive decision table over every
+   RPC method (`HANDOVER_LIMIT_RULE`): `prompt`, `steer`, `follow_up`, `send_custom_message`, `wake` and
+   `admit_external_message` still pass for a session with a running turn (steering runs on the predecessor;
+   follow-ups and queued prompts receive a host-minted `clientMessageId` when absent so they stay journaled and
+   run on the successor after parking), and are refused on an idle or unreadable session; `resume_for_run`,
+   `resume_session`, `continue_from_leaf`, `extension_request`, `reload`, `bash`, `compact`, `switch_session`,
+   `import_jsonl`, and summarizing `navigate_tree` / message edits are answered `success: false`,
+   `error: "host_draining"`, `errorData: { reason: "handover_limit" }`; `abort` and reads still pass. Each
+   session then parks once its running turn ends, and the successor reopens retained sessions and runs their
+   restored queued follow-ups. Only a predecessor stuck with nothing running (with unreadable session activity
+   counted as running) is ended: past the limit, two checks 30 seconds apart that find no running turn and no
+   live machine work end it through its ordinary shutdown.
 
-The answer is exit 0 `{ action: "handover_completed" | "handover_pending", operationId, handover, ... }`: a host
-idle at once hands over before answering, and a request whose target already serves the socket answers
-`handover_completed` without touching anything. A repeated `operationId` answers with the operation that
-already exists; another id for the same target joins the pending operation (the answer names its id), and
-one for another target while one is pending refuses `handover_in_progress`. A
-blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply exits 1
-`handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
+The answer is exit 0 `{ action: "handover_completed", operationId, handover, ... }` once the successor serves (a
+host before omo#10091 may still answer `handover_pending` while it waits for its idle point), and a request whose
+target already serves the socket answers `handover_completed` without touching anything. A repeated
+`operationId` answers with the operation that already exists; another id for the same target joins it (the
+answer names its id), and one for another target refuses `handover_in_progress` unless the operation is
+blocked. A blocked operation refuses `handover_blocked` with the successor's failure in `detail`; a lost reply
+exits 1 `handover_reply_lost` after checking whether the target now serves the socket. `host status` shows the
 operation as `handover: { operation_id, state, target_runtime_build_id, reason?, successor? }` with `state`
-`handover_pending`, `handover_switching`, `handover_completed` or `handover_blocked`.
+`handover_switching`, `handover_completed` or `handover_blocked` (`handover_pending` from an older host); a
+completed operation also carries `drain_limit_ms`, the limit in effect.
 
 #### Daemon state directory (layout 2)
 
@@ -3978,6 +3994,17 @@ A client may react to `host_superseded` early, but the old generation retains ea
 `session_path_in_use` on the successor remains a retryable response until parking releases that claim. A client
 that ignores the announcement still receives the terminal record and connection close.
 
+An old generation that handed over through an idle handover (`host handoff --when idle`) passes its handover limit
+while still running work sends every connection one more record, once:
+
+```json
+{"type":"host_handover_limit","instanceId":"old-host-uuid","generation":0,"limitMs":600000}
+```
+
+From then on it refuses new turns with `host_draining` and `errorData: { reason: "handover_limit" }`; running turns,
+input already queued and machine terminals continue, and each session still parks when its work settles. Reopen the
+session on the successor after its `session_closed { reason: "handoff_parked" }`. Older clients can ignore the record.
+
 ### Multi-session host occupancy (idle eviction, retention, empty-host exit)
 
 **The daemon does not cap sessions.** On the in-process runtime - the default for a `--listen` socket host, i.e. the
@@ -4520,7 +4547,7 @@ A multi-session host advertising `machine_op_v1` runs the `run` step of one devi
 - `cross_owner` (optional, boolean): set by the relay host only after its own admin verdict on another sender's op or handle; it lifts the owner checks above and on `machine_op_result` / `machine_op_cancel`.
 - `env_overlay` (optional, string values): laid last over a `shell` or `exec_command` child's environment, `args.env` included.
 
-Terminals run on one host-owned terminal manager and outlive the connection that created them; handle ids are the manager's. An `exec_command` whose first wait is aborted (deadline, cancel, shutdown) kills its terminal before answering `cancelled`, so nothing is left running without a handle. A `kill_terminal` waits at most 5 s for the process to end and answers the lifecycle it reached. While an op runs or a machine terminal lives the host is not idle: no idle handover and no empty-host exit. From the idle check that starts a handover's switch, or the empty-host exit, a new `machine_op` is refused `machine_op_unavailable` (retry it) and runs nothing; a blocked handover admits machine ops again. A wait without `last_seq` answers the newest retained page; `lastSeq` and `totalBytes` are byte offsets; a `last_seq` older than the retained output (1 MiB per handle) fails `replay_gap`, and an unknown handle `unknown_handle`. The engine's mesh inbox is `<agentDir>/machine/inbox/<topic>.jsonl`.
+Terminals run on one host-owned terminal manager and outlive the connection that created them; handle ids are the manager's. An `exec_command` whose first wait is aborted (deadline, cancel, shutdown) kills its terminal before answering `cancelled`, so nothing is left running without a handle. A `kill_terminal` waits at most 5 s for the process to end and answers the lifecycle it reached. While an op runs or a machine terminal lives the host is not idle: no empty-host exit, and a drained host (after a handoff or idle handover) does not exit until it ends. From the start of an idle handover's switch, or the empty-host exit, a new `machine_op` that starts work (any op but `write_stdin`, `wait_for_command`, `kill_terminal` and `process.info` on a handle it holds) is refused `machine_op_unavailable` (retry it) and runs nothing; a blocked handover admits machine ops again. A wait without `last_seq` answers the newest retained page; `lastSeq` and `totalBytes` are byte offsets; a `last_seq` older than the retained output (1 MiB per handle) fails `replay_gap`, and an unknown handle `unknown_handle`. The engine's mesh inbox is `<agentDir>/machine/inbox/<topic>.jsonl`.
 
 ```json
 { "id": "r1", "type": "machine_op_result", "op_id": "op-7", "sender": "device-a" }

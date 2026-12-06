@@ -12,6 +12,7 @@ import {
 	ClientMessageIdConflict,
 	clientInputFingerprint,
 	HOST_MINTED_ID_PREFIX,
+	isHostMintedId,
 	type RpcClientInput,
 } from "./client-admission-record.ts";
 import { deliveryUnder, messageDigest, writtenDeliveriesOf } from "./admission-id-book.ts";
@@ -43,10 +44,12 @@ export async function admitClientInput(
 	// Restored input keeps its place ahead of anything delivered after the ledger opened,
 	// including deliveries that reach a freshly rebound session before its bind awaited this.
 	await this.ready;
-	this.hasIdentities ||= command.clientMessageId !== undefined || command.clientTurnId !== undefined;
-	// An id-less steer/follow_up is still made durable under a host-minted id, so a reopen restores it;
-	// that id is never answered back as the client's own. An id-less prompt keeps today's path.
-	const hostMinted = command.clientMessageId === undefined && command.type !== "prompt";
+	const mintedByGate = isHostMintedId(command.clientMessageId);
+	this.hasIdentities ||=
+		(command.clientMessageId !== undefined && !mintedByGate) || command.clientTurnId !== undefined;
+	// An id-less steer/follow_up (or an input whose id the handover gate minted) is made durable under a
+	// host-minted id, so a reopen restores it; that id is never answered back as the client's own.
+	const hostMinted = mintedByGate || (command.clientMessageId === undefined && command.type !== "prompt");
 	if (command.clientMessageId === undefined && !hostMinted) {
 		await invoke({ identity: {}, queued: () => {}, accepted: () => undefined });
 		return undefined;
