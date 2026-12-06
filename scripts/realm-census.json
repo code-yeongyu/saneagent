@@ -2994,6 +2994,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/config.ts#IMAGEGEN_SKILL_ASSET": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/config.ts#INTERACTIVE_ASSETS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
@@ -10601,6 +10605,10 @@
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
 		},
+		"packages/senpi-codemode/src/kernels/js/enforcement-runtime.ts#REASONS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/senpi-codemode/src/kernels/js/group-signal-notice.js#COMMAND_POSITION": {
 			"class": "per-copy-safe",
 			"reason": "kernel-side module evaluated inside the JS kernel worker or child process, not in the engine realm"
@@ -12237,6 +12245,10 @@
 		"packages/ai/src/utils/stop-details.ts#POLICY_REFUSAL_PATTERNS": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
+		},
+		"packages/senpi-codemode/src/interpreters/probe-cache.ts#defaultInterpreterProbeCache": {
+			"class": "per-copy-safe",
+			"reason": "host-process memoized interpreter probe cache keyed by (resolvedPath, args, mtimeMs): a split copy only runs one extra --version probe and never shares mutable session state"
 		}
 	}
 }
