@@ -87,7 +87,7 @@ interface LiveSession {
 /** Watches `pending/` for jobs other processes write; `undefined` when it cannot be watched. */
 export type PendingWatchPort = (dir: string, onChange: () => void) => { close(): void } | undefined;
 
-export function watchPendingDir(dir: string, onChange: () => void): { close(): void } | undefined {
+function watchPendingDir(dir: string, onChange: () => void): { close(): void } | undefined {
 	try {
 		const watcher: FSWatcher = watch(dir, onChange);
 		watcher.on("error", () => watcher.close());
