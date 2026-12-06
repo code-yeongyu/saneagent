@@ -5,13 +5,17 @@
  * config dir spelling the owner's engine uses, not the resolved path (senpi#7968).
  * Security contract: no real Keychain or `~/.claude` is read (the Keychain is the fixture's fake; every dir is a temp dir).
  */
-import { afterEach, describe, expect, it } from "vitest";
+import lockfile from "proper-lockfile";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	overrideAuthLaneBoundary,
 	resetAuthLaneBoundary,
 } from "../../../src/core/extensions/builtin/anthropic-subscription/auth-lane.ts";
-import { loginRefreshLockPath } from "../../../src/core/extensions/builtin/anthropic-subscription/claude-cli-owner-refresh.ts";
-import { lockWithLossHandling } from "../../../src/core/file-lock.ts";
+import {
+	loginRefreshLockPath,
+	refreshOwnerLogin,
+} from "../../../src/core/extensions/builtin/anthropic-subscription/claude-cli-owner-refresh.ts";
+import { FileLockLostError, lockWithLossHandling } from "../../../src/core/file-lock.ts";
 import {
 	drain,
 	linkedAccount,
@@ -21,6 +25,7 @@ import {
 } from "../../support/linked-claude-cli-fixture.ts";
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	resetAuthLaneBoundary();
 	removeLinkedFixtures();
 });
@@ -73,6 +78,62 @@ describe("the owner login refresh's deadline and lock (senpi#8193)", () => {
 		await drained;
 
 		expect(turns.map(({ env }) => env.CLAUDE_CONFIG_DIR)).toEqual([ownerSeat]);
+	});
+});
+
+/** `take()` stands for the holder's lock refresh finding the refresh lock taken: the lock is gone and it is told. */
+function refreshLockHolder(): { readonly take: () => void } {
+	const realLock = lockfile.lock;
+	let take = () => {};
+	vi.spyOn(lockfile, "lock").mockImplementation(async (file, options) => {
+		const release = await realLock(file, options);
+		take = () => {
+			void release().catch(() => undefined);
+			options?.onCompromised?.(Object.assign(new Error("the lock was taken"), { code: "ECOMPROMISED" }));
+		};
+		return release;
+	});
+	return { take: () => take() };
+}
+
+describe("the owner login refresh after its lock is lost (senpi#8193)", () => {
+	it("aborts the refresh in flight and refuses with FileLockLostError", async () => {
+		const { ownerSeat } = ownerAccount();
+		const holder = refreshLockHolder();
+		let refreshSignal: AbortSignal | undefined;
+
+		const refreshing = refreshOwnerLogin({
+			ownerAccountDir: ownerSeat,
+			read: async () => ({ kind: "stale" }),
+			refresh: (signal) => {
+				refreshSignal = signal;
+				holder.take();
+				return new Promise<void>(() => {});
+			},
+			timeoutMs: 60_000,
+		});
+
+		await expect(refreshing).rejects.toBeInstanceOf(FileLockLostError);
+		expect(refreshSignal?.aborted).toBe(true);
+	});
+
+	it("never starts the refresh when the lock is lost before it", async () => {
+		const { ownerSeat } = ownerAccount();
+		const holder = refreshLockHolder();
+		const refresh = vi.fn(async () => {});
+
+		const refreshing = refreshOwnerLogin({
+			ownerAccountDir: ownerSeat,
+			read: async () => {
+				holder.take();
+				return { kind: "stale" };
+			},
+			refresh,
+			timeoutMs: 60_000,
+		});
+
+		await expect(refreshing).rejects.toBeInstanceOf(FileLockLostError);
+		expect(refresh).not.toHaveBeenCalled();
 	});
 });
 

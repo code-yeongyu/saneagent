@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { lockWithLossHandling } from "../../../file-lock.ts";
+import { FileLockLostError, lockWithLossHandling } from "../../../file-lock.ts";
 import {
 	CredentialStoreBusyError,
 	FILE_STORAGE_LOCK_OPTIONS,
@@ -56,12 +56,17 @@ export async function loginRefreshLockPath(accountDir: string): Promise<string> 
 
 const timerWait: LockRetryWait = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function acquireLoginRefreshLock(lockfilePath: string, { signal, wait = timerWait }: LoginRefreshLockWait) {
+/** `onLost` runs when another holder takes the lock while it is held; the holder must stop its work under the lock. */
+async function acquireLoginRefreshLock(
+	lockfilePath: string,
+	{ signal, wait = timerWait }: LoginRefreshLockWait,
+	onLost: (error: Error) => void,
+) {
 	const startedAt = Date.now();
 	for (let attempt = 0; ; attempt += 1) {
 		signal?.throwIfAborted();
 		try {
-			return await lockWithLossHandling(lockfilePath, { ...FILE_STORAGE_LOCK_OPTIONS, lockfilePath });
+			return await lockWithLossHandling(lockfilePath, { ...FILE_STORAGE_LOCK_OPTIONS, lockfilePath, onLost });
 		} catch (error) {
 			if (!isLockError(error)) throw error;
 			const waitedMs = Date.now() - startedAt;
@@ -88,6 +93,7 @@ async function refreshWithin(
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 ): Promise<void> {
+	signal?.throwIfAborted();
 	const deadline = new AbortController();
 	const timer = setTimeout(() => deadline.abort(new OwnerLoginRefreshTimeout(timeoutMs)), timeoutMs);
 	const forward = (): void => deadline.abort(signal?.reason);
@@ -112,16 +118,23 @@ async function refreshWithin(
  * serialized per owner account dir, in this process and across processes, and the login is read again once the lock
  * is held: a login another holder already renewed is used as it is, so the owner's refresh token is never sent twice.
  * Answers the login as it stands after the refresh; a login that is not stale under the lock is never refreshed. A
- * refresh past `timeoutMs` is aborted and throws `OwnerLoginRefreshTimeout` once the lock is released.
+ * refresh past `timeoutMs` is aborted and throws `OwnerLoginRefreshTimeout` once the lock is released. A lock lost
+ * while held aborts the refresh and throws `FileLockLostError`: the new holder may be renewing the same login, and two
+ * runs must never send the owner's refresh token at once.
  */
 export async function refreshOwnerLogin<T extends ClaudeCliLoginRead>(input: OwnerLoginRefresh<T>): Promise<T> {
 	const lockfilePath = await loginRefreshLockPath(input.ownerAccountDir);
 	return serializeByKey(lockfilePath, async () => {
-		const held = await acquireLoginRefreshLock(lockfilePath, input);
+		const lost = new AbortController();
+		const held = await acquireLoginRefreshLock(lockfilePath, input, (error) =>
+			lost.abort(new FileLockLostError(lockfilePath, error)),
+		);
 		try {
 			const current = await input.read();
 			if (current.kind !== "stale") return current;
-			await refreshWithin(input.refresh, input.timeoutMs, input.signal);
+			held.assertHeld();
+			const stop = input.signal ? AbortSignal.any([input.signal, lost.signal]) : lost.signal;
+			await refreshWithin(input.refresh, input.timeoutMs, stop);
 			return await input.read();
 		} finally {
 			await held.release();
@@ -137,6 +150,7 @@ export async function refreshOwnerLogin<T extends ClaudeCliLoginRead>(input: Own
 export async function awaitLoginRefresh(accountDir: string, wait: LoginRefreshLockWait = {}): Promise<void> {
 	const lockfilePath = await loginRefreshLockPath(accountDir);
 	await serializeByKey(lockfilePath, async () => {
-		await (await acquireLoginRefreshLock(lockfilePath, wait)).release();
+		// Released at once with no work under it, so a loss in between has nothing to stop.
+		await (await acquireLoginRefreshLock(lockfilePath, wait, () => {})).release();
 	});
 }
