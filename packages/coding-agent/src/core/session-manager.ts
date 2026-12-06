@@ -1902,6 +1902,18 @@ export class SessionManager {
 		throw new Error("Mistral settlement has no authorized session storage binding");
 	}
 
+	isSettlementEntryOnActiveBranch(id: string, order: number): boolean {
+		let cursor = this.leafId;
+		while (cursor !== null) {
+			const entry = this.byId.get(cursor);
+			const currentOrder = this.entryOrdersById.get(cursor);
+			if (entry === undefined || currentOrder === undefined || currentOrder < order) return false;
+			if (cursor === id) return currentOrder === order;
+			cursor = entry.parentId;
+		}
+		return false;
+	}
+
 	async appendSettlementMessage(message: AssistantMessage | ToolResultMessage): Promise<SettlementEntryReceipt> {
 		const kind = this.settlementBackend();
 		const sessionId = this.getSessionId();

@@ -6511,8 +6511,9 @@ export class AgentSession {
 		const work = this.prompt(text, options);
 		const receipt = this._mistralSettlement.episodeReceipt();
 		await work;
+		if (!receipt.participated()) return { kind: "other" };
 		await this.waitForSettledSessionWork();
-		return receipt();
+		return receipt.completion();
 	}
 
 	/** A person's input (prompt, steer, follow-up, answer) attends the session and releases what it holds. */

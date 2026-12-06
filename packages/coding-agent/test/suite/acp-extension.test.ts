@@ -116,6 +116,77 @@ function settlementFixture(reply: object, overrides?: Partial<AcpSettlementOptio
 }
 
 describe("ACP settlement receive ownership (#8195)", () => {
+	test.each([
+		{ delivery: "wake at cutoff", at: 100, wake: true, success: false },
+		{ delivery: "callback after cutoff before its wake", at: 101, wake: false, success: false },
+		{ delivery: "callback before cutoff", at: 60, wake: false, success: true },
+	])("keeps send evidence independent of a timely response: $delivery", async ({ at, wake, success }) => {
+		let now = 0;
+		const timers = new Set<{ readonly at: number; readonly callback: () => void }>();
+		const clock = {
+			now: () => now,
+			wake(callback: () => void, delay: number) {
+				const timer = { at: now + delay, callback };
+				timers.add(timer);
+				return () => {
+					timers.delete(timer);
+				};
+			},
+		};
+		const spawn = vi.spyOn(childProcess, "spawn");
+		syncBuiltinESMExports();
+		const received = Promise.withResolvers<string>();
+		const writeCompleted = Promise.withResolvers<() => void>();
+		const text = "FINAL_ANSWER\nok";
+		const fx = settlementFixture(
+			{ text },
+			{
+				clock,
+				cutoff: 100,
+				onPromptResult: received.resolve,
+				onSpawn: () => {
+					const child = spawn.mock.results.at(-1)?.value as ReturnType<typeof childProcess.spawn> | undefined;
+					const stdin = child?.stdin;
+					if (stdin == null) throw new Error("fixture has no writable stdin");
+					const original = stdin.write.bind(stdin);
+					vi.spyOn(stdin, "write").mockImplementation((chunk, encodingOrCallback, maybeCallback) => {
+						const callback = typeof encodingOrCallback === "function" ? encodingOrCallback : maybeCallback;
+						if (typeof chunk === "string" && chunk.includes('"method":"session/prompt"')) {
+							return original(chunk, (error) => {
+								writeCompleted.resolve(() => callback?.(error));
+							});
+						}
+						if (typeof encodingOrCallback === "string") return original(chunk, encodingOrCallback, callback);
+						return original(chunk, callback);
+					});
+				},
+			},
+		);
+		const outcome = fx.run().then(
+			(value) => ({ value }),
+			(error: unknown) => ({ error }),
+		);
+		try {
+			const callback = await withinDeadline(writeCompleted.promise, 2_000, "no tagged write completion");
+			now = 40;
+			expect(await withinDeadline(received.promise, 2_000, "no early correlated result")).toBe("end_turn");
+			expect(readFileSync(fx.promptLog, "utf8")).toBe(`${readPid(fx.pidFile)}\n`);
+			now = at;
+			if (wake) for (const timer of [...timers]) if (timer.at <= now) timer.callback();
+			if (!wake) callback();
+			if (success) expect(await outcome).toMatchObject({ value: { stopReason: "end_turn", content: text } });
+			else
+				expect(await outcome).toMatchObject({
+					error: { message: "senpi:no-turn-retry:ACP send completion unresolved at cutoff" },
+				});
+			if (wake) callback();
+			expect(processAlive(readPid(fx.pidFile))).toBe(false);
+		} finally {
+			spawn.mockRestore();
+			syncBuiltinESMExports();
+		}
+	});
+
 	test("keeps generic updates but associates only matching, well-formed pre-response updates", async () => {
 		const later = JSON.stringify({
 			jsonrpc: "2.0",

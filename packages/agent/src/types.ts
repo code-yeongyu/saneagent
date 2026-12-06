@@ -349,6 +349,7 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		readonly protects: (provider: string) => boolean;
 		readonly admit: () => void;
 		readonly commit: (message: AssistantMessage, signal?: AbortSignal) => Promise<AssistantMessage>;
+		readonly takeAction: (message: AssistantMessage) => AssistantMessage;
 		readonly completeBatch: (
 			turn: AgentTurnContext,
 			ending: boolean,

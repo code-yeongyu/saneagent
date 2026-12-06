@@ -51,6 +51,10 @@ function createRuntimeHost(events: AgentSessionEvent[]) {
 				listener?.(event);
 			}
 		}),
+		async promptForTextCompletion() {
+			await this.prompt();
+			return { kind: "other" as const };
+		},
 		reload: vi.fn(async () => {}),
 		waitForSettledSessionWork: vi.fn(async () => {}),
 	};

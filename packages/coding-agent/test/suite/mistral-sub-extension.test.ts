@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
 	chmodSync,
@@ -27,6 +28,8 @@ import {
 } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAgentDir } from "../../src/config.ts";
+import { SessionManager } from "../../src/core/session-manager.ts";
+import { createReadTool } from "../../src/core/tools/read.ts";
 import { AuthStorage } from "../../src/core/auth-storage.ts";
 import {
 	MISTRAL_SUB_AUTH_SOURCE,
@@ -55,6 +58,8 @@ import {
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 import type { ProviderConfigInput } from "../../src/core/provider-composer.ts";
 import { createInMemoryModelRegistry, getModelRuntime } from "../model-runtime-test-utils.ts";
+import { createHarness } from "./harness.ts";
+import { contextHost, responseData } from "./rpc-session-context-support.ts";
 
 const FIXTURE = join(import.meta.dirname, "../fixtures/fake-acp-agent.mjs");
 const MODEL_ID = "mistral-large-4-0";
@@ -544,7 +549,343 @@ describe("mistral-sub settlement declarations", () => {
 	});
 });
 
+describe("mistral-sub headless lifecycle (#8195)", () => {
+	it.each(["unknown memory policy", "wrong manager with the same session ID"])(
+		"does not let %s authorize an action",
+		async (mismatch) => {
+			const cwd = tempDir("mistral-memory-binding-");
+			const authorized = mismatch === "wrong manager with the same session ID";
+			const manager = SessionManager.inMemory(cwd, authorized ? { persistence: "none" } : undefined);
+			const peer = exact([{ text: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}' }]);
+			stubLane(peer);
+			const harness = await createHarness({
+				cwd,
+				sessionManager: manager,
+				provider: "mistral-sub",
+				tools: [createReadTool(cwd)],
+			});
+			try {
+				if (authorized) {
+					const other = SessionManager.inMemory(cwd, { id: manager.getSessionId(), persistence: "none" });
+					const genuine = manager.appendSettlementMessage.bind(manager);
+					vi.spyOn(manager, "appendSettlementMessage").mockImplementation(async (message) => ({
+						...(await genuine(message)),
+						manager: other,
+					}));
+				}
+				await harness.session.bindExtensions({ mode: "json" });
+				harness.agent.streamFunction = streamMistralSub;
+				await expect(harness.session.prompt("Read notes.md.")).rejects.toThrow(
+					authorized ? "could not verify the transcript receipt" : "no authorized session storage binding",
+				);
+				expect(spawnCount(peer.spawnLog)).toBe(authorized ? 1 : 0);
+				expect(harness.eventsOfType("tool_execution_start")).toEqual([]);
+				expect(harness.eventsOfType("message_end").filter((event) => event.message.role === "assistant")).toEqual(
+					[],
+				);
+				expect(manager.getSessionFile()).toBeUndefined();
+			} finally {
+				harness.cleanup();
+			}
+		},
+	);
+
+	it("delivers sealed answers on a live explicit-none RPC session without restoring them on fresh open", async () => {
+		const quote = '<unavailable-tool-call name="gone">x</unavailable-tool-call>';
+		const peer = exact([{ text: FINAL + quote }]);
+		stubLane(peer);
+		await using host = await contextHost();
+		const open = async () =>
+			responseData(
+				await host.send("mistral-rpc", {
+					type: "open_session",
+					cwd: host.cwd,
+					persistence: "none",
+					provider: "mistral-sub",
+					modelId: MODEL_ID,
+				}),
+			);
+		const opened = await open();
+		const sessionId = String(opened.sessionId);
+		const submit = async (message: string) => {
+			const previous = new Set(host.inbox("mistral-rpc"));
+			const idle = host.waitFor(
+				(record) => record.type === "agent_idle" && record.sessionId === sessionId && !previous.has(record),
+				5_000,
+			);
+			const accepted = await host.send("mistral-rpc", { type: "prompt", sessionId, message });
+			if (accepted?.success === false) throw new Error(`RPC prompt refused: ${String(accepted.error)}`);
+			await idle;
+		};
+		await submit("Quote the marker.");
+		await submit("Quote it again.");
+		const history = responseData(await host.send("mistral-rpc", { type: "get_messages", sessionId })).messages;
+		if (!Array.isArray(history)) throw new Error("RPC did not return the conversation");
+		expect(history.filter((message) => message.role !== "custom")).toMatchObject([
+			{ role: "user" },
+			{ role: "assistant", stopReason: "stop", content: [{ type: "thinking" }, { type: "text", text: quote }] },
+			{ role: "user" },
+			{ role: "assistant", stopReason: "stop", content: [{ type: "thinking" }, { type: "text", text: quote }] },
+		]);
+		const state = responseData(await host.send("mistral-rpc", { type: "get_state", sessionId }));
+		expect(state.sessionFile).toBeUndefined();
+		expect(opened.sessionPath).toBeUndefined();
+		expect(spawnCount(peer.spawnLog)).toBe(2);
+		expect((await host.send("mistral-rpc", { type: "close_session", sessionId, retire: true }))?.success).toBe(true);
+		const reopened = await open();
+		const fresh = responseData(
+			await host.send("mistral-rpc", { type: "get_messages", sessionId: String(reopened.sessionId) }),
+		);
+		if (!Array.isArray(fresh.messages)) throw new Error("RPC did not return the fresh conversation");
+		expect(fresh.messages.filter((message) => message.role !== "custom")).toEqual([]);
+		expect(spawnCount(peer.spawnLog)).toBe(2);
+	});
+
+	it.each([
+		{ rejected: "answer", role: "assistant", disposition: FINAL + "ok", committed: ["user"] },
+		{
+			rejected: "action",
+			role: "assistant",
+			disposition: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}',
+			committed: ["user"],
+		},
+		{
+			rejected: "result",
+			role: "toolResult",
+			disposition: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}',
+			committed: ["user", "assistant"],
+		},
+	])("stops on a real memory append refusal of the $rejected", async ({ rejected, role, disposition, committed }) => {
+		const cwd = tempDir("mistral-memory-refusal-");
+		writeFileSync(join(cwd, "notes.md"), "contents");
+		const peer = exact([{ text: disposition }]);
+		stubLane(peer);
+		const manager = SessionManager.inMemory(cwd, { persistence: "none" });
+		const append = manager.appendOwnedMessage.bind(manager);
+		const failure = new Error(`fixture refused ${rejected} before installation`);
+		let refused = 0;
+		vi.spyOn(manager, "appendOwnedMessage").mockImplementation((message, options) => {
+			if (message.role === role) {
+				refused++;
+				throw failure;
+			}
+			return append(message, options);
+		});
+		const harness = await createHarness({
+			cwd,
+			sessionManager: manager,
+			provider: "mistral-sub",
+			tools: [createReadTool(cwd)],
+		});
+		try {
+			await harness.session.bindExtensions({ mode: "json" });
+			harness.agent.streamFunction = streamMistralSub;
+			await expect(harness.session.prompt("Read notes.md.")).rejects.toThrow(failure.message);
+			expect(refused).toBe(1);
+			expect(spawnCount(peer.spawnLog)).toBe(1);
+			expect((await manager.buildSessionContext()).messages.map((message) => message.role)).toEqual(committed);
+			expect(harness.eventsOfType("tool_execution_end")).toHaveLength(rejected === "result" ? 1 : 0);
+			expect(harness.eventsOfType("message_end").filter((event) => event.message.role === "toolResult")).toEqual([]);
+			expect(manager.getSessionFile()).toBeUndefined();
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it.each([
+		{ outcome: "successful read", denied: false, cause: "host_batch_without_answer" },
+		{ outcome: "terminating denial", denied: true, cause: "host_tool_batch_failed" },
+	])("commits one unanswered memory terminal after a $outcome", async ({ denied, cause }) => {
+		const cwd = tempDir("mistral-memory-result-");
+		const nonce = randomBytes(12).toString("hex");
+		writeFileSync(join(cwd, "notes.md"), nonce);
+		stubLane(exact([{ text: ACTIONS + 'TOOL_CALL read {"path":"notes.md"}' }]));
+		const manager = SessionManager.inMemory(cwd, { persistence: "none" });
+		const harness = await createHarness({
+			cwd,
+			sessionManager: manager,
+			provider: "mistral-sub",
+			tools: [createReadTool(cwd)],
+			extensionFactories: denied
+				? [
+						(pi) => {
+							pi.on("tool_call", () => ({ block: true, reason: "fixture denial", terminate: true }));
+						},
+					]
+				: undefined,
+		});
+		const reached = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const phases: string[] = [];
+		try {
+			await harness.session.bindExtensions({ mode: "print" });
+			harness.agent.streamFunction = (model, context, options) => {
+				phases.push("prompt");
+				return streamMistralSub(model, context, options);
+			};
+			if (!denied) {
+				const underlying = harness.agent.afterToolCall;
+				harness.agent.afterToolCall = async (context, signal) => ({
+					...(await underlying?.(context, signal)),
+					terminate: true,
+				});
+			}
+			const append = manager.appendSettlementMessage.bind(manager);
+			vi.spyOn(manager, "appendSettlementMessage").mockImplementation(async (message) => {
+				const terminal = message.role === "assistant" && message.stopReason === "error";
+				if (terminal) {
+					reached.resolve();
+					await release.promise;
+				}
+				const receipt = await append(message);
+				phases.push(`${receipt.kind}:${message.role === "assistant" ? message.stopReason : message.role}`);
+				return receipt;
+			});
+			const handoff = harness.session.promptForTextCompletion("Read notes.md.");
+			try {
+				const milestone = await Promise.race([reached.promise.then(() => "held"), handoff.then(() => "ended")]);
+				expect(milestone).toBe("held");
+				const before = (await manager.buildSessionContext()).messages;
+				expect(before.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
+				const expected =
+					before[1]?.role === "assistant"
+						? before[1].content.find((block) => block.type === "toolCall")
+						: undefined;
+				expect(expected).toMatchObject({ type: "toolCall", name: "read" });
+				expect(before[2]).toMatchObject({
+					role: "toolResult",
+					toolCallId: expected?.id,
+					toolName: "read",
+					isError: denied,
+					content: [{ type: "text", text: denied ? expect.stringContaining("fixture denial") : nonce }],
+				});
+				expect(phases).toEqual(["prompt", "memory:toolUse", "memory:toolResult"]);
+				expect(manager.getSessionFile()).toBeUndefined();
+			} finally {
+				release.resolve();
+			}
+			const settled = await handoff;
+			expect(settled).toMatchObject({
+				kind: "failed",
+				terminal: {
+					stopReason: "error",
+					failureSource: "local",
+					content: [],
+					errorMessage: `senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/${cause}`,
+				},
+			});
+			expect(phases).toEqual(["prompt", "memory:toolUse", "memory:toolResult", "memory:error"]);
+			expect((await manager.buildSessionContext()).messages.map((message) => message.role)).toEqual([
+				"user",
+				"assistant",
+				"toolResult",
+				"assistant",
+			]);
+		} finally {
+			release.resolve();
+			harness.cleanup();
+		}
+	});
+});
+
 describe("mistral-sub turn", () => {
+	const update = (text: string, messageId?: string, sessionId?: string, type = "text") => ({
+		sessionId,
+		messageId,
+		sessionUpdate: "agent_message_chunk",
+		content: { text, type },
+	});
+	const readRecord = 'TOOL_CALL read {"path":"notes.md"}';
+	it.each([
+		{
+			label: "one known contiguous entry",
+			updates: [update("FINAL_", "a"), update("ANSWER\nok", "a")],
+			body: "ok",
+			starts: 1,
+		},
+		{
+			label: "foreign header with the same message ID",
+			updates: [update("TOOL_ACTIONS\n", "a", "foreign"), update(readRecord, "a")],
+			starts: 2,
+		},
+		{ label: "anonymous declaration", updates: [update(FINAL + "ok")], starts: 2 },
+		{
+			label: "anonymous whole JSON data",
+			updates: [update(' {"ok":'), update(" true} \n")],
+			body: ' {"ok": true} \n',
+			starts: 1,
+		},
+		{
+			label: "noncontiguous reuse of an ID",
+			updates: [update("TOOL_", "a"), update("then", "b"), update("ACTIONS\n" + readRecord, "a")],
+			starts: 2,
+		},
+		{
+			label: "nontext barrier with the same ID",
+			updates: [update("FINAL_", "a"), update("", "a", undefined, "image"), update("ANSWER\nok", "a")],
+			starts: 2,
+		},
+		{
+			label: "ordinary narration before an independent terminal frame",
+			updates: [update("Let me check.", "a"), update(FINAL + "ok", "b")],
+			body: "ok",
+			starts: 1,
+		},
+		{
+			label: "foreign text-shaped nontext is not charged to overflow",
+			updates: [update("x".repeat(1_000_001), "a", "foreign", "image"), update(FINAL + "ok", "a")],
+			body: "ok",
+			starts: 1,
+		},
+	])("settles only eligible entry provenance: $label", async ({ updates, body, starts }) => {
+		const peer = exact([{ updates }]);
+		stubLane(peer);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(spawnCount(peer.spawnLog)).toBe(starts);
+		expect(events.filter((event) => event.type === "toolcall_start")).toEqual([]);
+		if (body === undefined) {
+			expect(message).toMatchObject({
+				stopReason: "error",
+				errorMessage: "senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/invalid_reply",
+			});
+			expect(events.filter((event) => event.type === "text_start")).toEqual([]);
+		} else {
+			expect(message?.stopReason).toBe("stop");
+			expect(message?.content.at(-1)).toEqual({ type: "text", text: body });
+		}
+	});
+
+	it.each([
+		{ stop: "max_tokens", cause: "max_tokens" },
+		{ stop: "max_turn_requests", cause: "max_turn_requests" },
+		{ stop: "refusal", cause: "peer_refusal" },
+		{ stop: "cancelled", cause: "cancelled" },
+		{ stop: null, cause: "unknown_stop" },
+		{ stop: "HTTP 503", cause: "unknown_stop" },
+	])("lets $cause veto an otherwise runnable declaration", async ({ stop, cause }) => {
+		const peer = exact([{ text: ACTIONS + readRecord, response: { result: { stopReason: stop } } }]);
+		stubLane(peer);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(spawnCount(peer.spawnLog)).toBe(1);
+		expect(message).toMatchObject({
+			stopReason: cause === "cancelled" ? "aborted" : "error",
+			failureSource: "local",
+			errorMessage: `senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/${cause}`,
+		});
+		expect(events.filter((event) => event.type === "toolcall_start" || event.type === "text_start")).toEqual([]);
+	});
+
+	it("counts direct nontext fields before eligibility and retains no runnable prefix on overflow", async () => {
+		const peer = exact([
+			{ updates: [update("x".repeat(1_000_001), "a", undefined, "image")], text: ACTIONS + readRecord },
+		]);
+		stubLane(peer);
+		const { events, message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+		expect(spawnCount(peer.spawnLog)).toBe(1);
+		expect(message?.errorMessage).toBe("senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/overflow");
+		expect(events.filter((event) => event.type === "toolcall_start")).toEqual([]);
+	});
+
 	it("reaps the child and withholds a host call when aborted during session close", async () => {
 		const dir = tempDir("mistral-sub-close-");
 		const receipt = join(dir, "close");

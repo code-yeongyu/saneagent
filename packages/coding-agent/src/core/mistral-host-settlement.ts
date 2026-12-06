@@ -86,6 +86,7 @@ export class MistralHostSettlement {
 	#episode = newEpisode();
 	readonly #committed = new WeakMap<AssistantMessage | ToolResultMessage, SettlementEntryReceipt>();
 	readonly #refusedResults = new WeakMap<ToolResultMessage, { readonly cause: unknown }>();
+	readonly #consumedActions = new WeakSet<AssistantMessage>();
 
 	constructor(binding: Binding) {
 		this.#binding = binding;
@@ -95,13 +96,16 @@ export class MistralHostSettlement {
 		this.#episode = newEpisode();
 	}
 
-	episodeReceipt(): () => MistralEpisodeCompletion {
+	episodeReceipt(): { readonly participated: () => boolean; readonly completion: () => MistralEpisodeCompletion } {
 		const episode = this.#episode;
-		return () => {
-			if (!episode.participated) return { kind: "other" };
-			const terminal = episode.terminal;
-			if (terminal === undefined) throw new Error("Mistral episode ended without a committed terminal");
-			return terminal.stopReason === "stop" ? { kind: "answered" } : { kind: "failed", terminal };
+		return {
+			participated: () => episode.participated,
+			completion: () => {
+				if (!episode.participated) return { kind: "other" };
+				const terminal = episode.terminal;
+				if (terminal === undefined) throw new Error("Mistral episode ended without a committed terminal");
+				return terminal.stopReason === "stop" ? { kind: "answered" } : { kind: "failed", terminal };
+			},
 		};
 	}
 
@@ -117,6 +121,26 @@ export class MistralHostSettlement {
 				this.#episode.participated = true;
 			},
 			commit: (message, signal) => this.#commitAssistant(message, signal),
+			takeAction: (message) => {
+				const receipt = this.#committed.get(message);
+				const manager = this.#binding.manager();
+				if (
+					!this.#binding.active() ||
+					this.#episode.action !== message ||
+					this.#consumedActions.has(message) ||
+					receipt?.message.role !== "assistant" ||
+					receipt.message.stopReason !== "toolUse" ||
+					receipt.manager !== manager ||
+					receipt.sessionId !== manager.getSessionId() ||
+					receipt.kind !== manager.settlementBackend() ||
+					!manager.isSettlementEntryOnActiveBranch(receipt.entryId, receipt.order) ||
+					!isDeepStrictEqual(message, receipt.message)
+				) {
+					throw new Error("Mistral tool step did not have an unused matching action receipt");
+				}
+				this.#consumedActions.add(message);
+				return structuredClone(receipt.message);
+			},
 			completeBatch: async (turn, ending, signal) => {
 				await this.#binding.progress();
 				const episode = this.#episode;
@@ -124,7 +148,10 @@ export class MistralHostSettlement {
 				if (episode.action !== turn.message || !this.#committed.has(turn.message)) {
 					throw new Error("Mistral tool step has no verified action receipt");
 				}
-				const results = turn.toolResults.filter((result) => this.#committed.has(result));
+				const results = turn.toolResults.flatMap((result) => {
+					const entry = this.#committed.get(result);
+					return entry?.message.role === "toolResult" ? [entry.message] : [];
+				});
 				if (results.length !== turn.toolResults.length) {
 					for (const result of turn.toolResults) {
 						const refusal = this.#refusedResults.get(result);
@@ -164,11 +191,7 @@ export class MistralHostSettlement {
 	}
 
 	protectsResult(message: ToolResultMessage): boolean {
-		return (
-			this.#episode.action?.content.some(
-				(call) => call.type === "toolCall" && call.id === message.toolCallId && call.name === message.toolName,
-			) === true
-		);
+		return this.#episode.action !== undefined && this.#binding.active() && message.role === "toolResult";
 	}
 
 	async commitResult(message: ToolResultMessage): Promise<SettlementEntryReceipt> {
@@ -244,6 +267,7 @@ export class MistralHostSettlement {
 			receipt.parentId !== parentId ||
 			manager.getMessageEntryPosition(fixed)?.entryId !== receipt.entryId ||
 			manager.getEntryOrder(receipt.entryId) !== receipt.order ||
+			!manager.isSettlementEntryOnActiveBranch(receipt.entryId, receipt.order) ||
 			!isDeepStrictEqual(receipt.message, message)
 		) {
 			throw new Error("Mistral settlement could not verify the transcript receipt");

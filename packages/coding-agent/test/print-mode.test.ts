@@ -27,7 +27,8 @@ type FakeSession = {
 	extensionRunner: FakeExtensionRunner;
 	bindExtensions: ReturnType<typeof vi.fn>;
 	subscribe: ReturnType<typeof vi.fn>;
-	prompt: ReturnType<typeof vi.fn>;
+	prompt: ReturnType<typeof vi.fn<(text: string, options?: object) => Promise<void>>>;
+	promptForTextCompletion: (...args: Parameters<FakeSession["prompt"]>) => Promise<{ kind: "other" }>;
 	reload: ReturnType<typeof vi.fn>;
 	waitForSettledSessionWork: ReturnType<typeof vi.fn>;
 };
@@ -93,6 +94,10 @@ function createRuntimeHost(messages: AssistantMessage | Message[]): FakeRuntimeH
 		bindExtensions: vi.fn(async () => {}),
 		subscribe: vi.fn(() => () => {}),
 		prompt: vi.fn(async () => {}),
+		async promptForTextCompletion(...args) {
+			await this.prompt(...args);
+			return { kind: "other" };
+		},
 		reload: vi.fn(async () => {}),
 		waitForSettledSessionWork: vi.fn(async () => {}),
 	};

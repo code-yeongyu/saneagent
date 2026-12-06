@@ -369,14 +369,24 @@ async function runLoop(
 
 			hasMoreToolCalls = false;
 			let toolBatchTerminated = false;
+			const settlement = config.assistantSettlement;
+			const protectedBatch = toolCalls.length > 0 && settlement?.protects(message.provider);
 			if (toolCalls.length > 0) {
+				let toolMessage = message;
+				if (protectedBatch && settlement) {
+					try {
+						toolMessage = settlement.takeAction(message);
+					} catch (error) {
+						throw new AssistantCommitError(error);
+					}
+				}
 				// A "length" stop means the output was cut off by the token limit, so
 				// every tool call in the message may carry truncated arguments. Fail
 				// them all instead of executing potentially borked calls.
 				const executedToolBatch =
 					message.stopReason === "length"
 						? await failToolCallsFromTruncatedMessage(toolCalls, emit)
-						: await executeToolCalls(currentContext, message, config, signal, emit);
+						: await executeToolCalls(currentContext, toolMessage, config, signal, emit);
 				toolResults.push(...executedToolBatch.messages);
 				toolBatchTerminated = executedToolBatch.terminate;
 				hasMoreToolCalls = !executedToolBatch.terminate;
@@ -394,8 +404,6 @@ async function runLoop(
 				newMessages,
 			};
 			const decision = await config.finishTurn?.(nextTurnContext, signal);
-			const settlement = config.assistantSettlement;
-			const protectedBatch = toolCalls.length > 0 && settlement?.protects(message.provider);
 			const batchTerminal = async (ending: boolean): Promise<AssistantMessage | undefined> => {
 				if (!protectedBatch) return undefined;
 				try {
