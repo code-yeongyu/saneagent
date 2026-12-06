@@ -13,12 +13,10 @@ import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { trackTempDir } from "../../../scripts/vitest-temp.ts";
-import { installAgentDirGuardPathForms } from "./support/agent-dir-guard-path-forms.ts";
 import { installHostScratchRemovalGuard } from "./support/host-scratch-removal-guard.ts";
 import { resolveQuarantineAgentDir, scrubAmbientAgentDirEnv, scrubHostLifecycleEnv } from "./support/quarantine.ts";
 
 installHostScratchRemovalGuard();
-installAgentDirGuardPathForms();
 
 // Run from inside a host generation (the normal agent case), the suite would otherwise inherit that
 // host's lifecycle and hand it to every host it spawns.

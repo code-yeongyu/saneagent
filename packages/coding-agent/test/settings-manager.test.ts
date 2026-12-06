@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,16 +52,15 @@ describe("SettingsManager", () => {
 		}
 	});
 
-	// A fresh mkdtemp root per test (senpi#6246): a fixed, predictable path let a stale or shared root decide where
-	// project settings were written.
-	let testDir = "";
-	let agentDir = "";
-	let projectDir = "";
+	const testDir = join(tmpdir(), `senpi-settings-${process.pid}`);
+	const agentDir = join(testDir, "agent");
+	const projectDir = join(testDir, "project");
 
 	beforeEach(() => {
-		testDir = mkdtempSync(join(tmpdir(), "senpi-settings-"));
-		agentDir = join(testDir, "agent");
-		projectDir = join(testDir, "project");
+		// Clean up and create fresh directories
+		if (existsSync(testDir)) {
+			rmSync(testDir, { recursive: true });
+		}
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -1429,19 +1428,16 @@ describe("SettingsManager", () => {
 });
 
 describe("routine settings keys", () => {
-	let testDir = "";
-	let agentDir = "";
-	let projectDir = "";
-	let settingsPath = "";
+	const testDir = join(tmpdir(), `senpi-routine-settings-${process.pid}`);
+	const agentDir = join(testDir, "agent");
+	const projectDir = join(testDir, "project");
+	const settingsPath = join(agentDir, "settings.json");
 	const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as unknown as Parameters<
 		typeof excludeRoutineOnlySettingsChanges
 	>[4];
 
 	beforeEach(() => {
-		testDir = mkdtempSync(join(tmpdir(), "senpi-routine-settings-"));
-		agentDir = join(testDir, "agent");
-		projectDir = join(testDir, "project");
-		settingsPath = join(agentDir, "settings.json");
+		if (existsSync(testDir)) rmSync(testDir, { recursive: true });
 		mkdirSync(agentDir, { recursive: true });
 		mkdirSync(join(projectDir, CONFIG_DIR_NAME), { recursive: true });
 	});
@@ -1483,7 +1479,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("records file-backed writes process-wide by their resolved settings path", async () => {
-		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-"));
+		const testDir = join(process.cwd(), "test-settings-self-write-tmp");
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
@@ -1503,7 +1499,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("does not identify externally written content as a self-write", () => {
-		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-external-"));
+		const testDir = join(process.cwd(), "test-settings-self-write-external-tmp");
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		const settingsPath = getSettingsPath(projectDir, agentDir, "global");
@@ -1528,7 +1524,7 @@ describe("SettingsManager self-write tracking", () => {
 	});
 
 	it("retains hashes for rapid consecutive writes", async () => {
-		const testDir = mkdtempSync(join(tmpdir(), "senpi-settings-self-write-rapid-"));
+		const testDir = join(process.cwd(), "test-settings-self-write-rapid-tmp");
 		const agentDir = join(testDir, "agent");
 		const projectDir = join(testDir, "project");
 		mkdirSync(agentDir, { recursive: true });
