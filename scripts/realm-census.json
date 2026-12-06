@@ -9006,7 +9006,7 @@
 			"class": "constant",
 			"reason": "lookup collection filled at load; never written after load"
 		},
-		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#INTERNAL_KEY_STDIN_ENV": {
+		"packages/coding-agent/src/modes/rpc/host-identity-env.ts#INTERNAL_KEY_FD_ENV": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
 		},
