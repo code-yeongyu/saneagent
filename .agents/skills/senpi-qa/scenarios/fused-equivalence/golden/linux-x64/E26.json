@@ -2612,11 +2612,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -2636,11 +2636,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -2658,11 +2658,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -2733,10 +2733,10 @@
         "totalTokens": 1,
         "cost": {
          "input": 0,
-         "output": 1.5e-05,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.5e-05
+         "total": 0.000015
         }
        },
        "stopReason": "toolUse",
@@ -2780,10 +2780,10 @@
          "totalTokens": 1,
          "cost": {
           "input": 0,
-          "output": 1.5e-05,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.5e-05
+          "total": 0.000015
          }
         },
         "stopReason": "toolUse",
@@ -2968,10 +2968,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:bash-timeout>",
       "startedAt": "<ts:events.startedAt:11>",
       "phase": "start",
-      "statusMessage": "running terminal"
+      "statusMessage": "applying bash timeout"
      },
      {
       "type": "tool_hook_status",
@@ -2979,10 +2979,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:bash-timeout>",
       "startedAt": "<ts:events.startedAt:12>",
       "phase": "end",
-      "statusMessage": "running terminal",
+      "statusMessage": "applying bash timeout",
       "completedAt": "<ts:events.completedAt:6>",
       "status": "completed"
      },
@@ -2992,10 +2992,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:13>",
       "phase": "start",
-      "statusMessage": "checking compaction state"
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3003,10 +3003,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:14>",
       "phase": "end",
-      "statusMessage": "checking compaction state",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:7>",
       "status": "completed"
      },
@@ -3016,10 +3016,10 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:15>",
       "phase": "start",
-      "statusMessage": "running mcp"
+      "statusMessage": "checking compaction state"
      },
      {
       "type": "tool_hook_status",
@@ -3027,34 +3027,34 @@
       "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:mcp>",
+      "extensionPath": "<builtin:compaction>",
       "startedAt": "<ts:events.startedAt:16>",
       "phase": "end",
-      "statusMessage": "running mcp",
+      "statusMessage": "checking compaction state",
       "completedAt": "<ts:events.completedAt:8>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:8",
-      "hookName": "PostToolUse",
+      "hookRunId": "<id:6>:PreToolUse:8",
+      "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:mcp>",
       "startedAt": "<ts:events.startedAt:17>",
       "phase": "start",
-      "statusMessage": "running hooks"
+      "statusMessage": "running mcp"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:8",
-      "hookName": "PostToolUse",
+      "hookRunId": "<id:6>:PreToolUse:8",
+      "hookName": "PreToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:hooks>",
+      "extensionPath": "<builtin:mcp>",
       "startedAt": "<ts:events.startedAt:18>",
       "phase": "end",
-      "statusMessage": "running hooks",
+      "statusMessage": "running mcp",
       "completedAt": "<ts:events.completedAt:9>",
       "status": "completed"
      },
@@ -3064,10 +3064,10 @@
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:19>",
       "phase": "start",
-      "statusMessage": "matching project rules"
+      "statusMessage": "running hooks"
      },
      {
       "type": "tool_hook_status",
@@ -3075,10 +3075,10 @@
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:permission-system>",
+      "extensionPath": "<builtin:hooks>",
       "startedAt": "<ts:events.startedAt:20>",
       "phase": "end",
-      "statusMessage": "matching project rules",
+      "statusMessage": "running hooks",
       "completedAt": "<ts:events.completedAt:10>",
       "status": "completed"
      },
@@ -3088,8 +3088,56 @@
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:nested-agents-md>",
+      "extensionPath": "<builtin:permission-system>",
       "startedAt": "<ts:events.startedAt:21>",
+      "phase": "start",
+      "statusMessage": "matching project rules"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:10",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:permission-system>",
+      "startedAt": "<ts:events.startedAt:22>",
+      "phase": "end",
+      "statusMessage": "matching project rules",
+      "completedAt": "<ts:events.completedAt:11>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:11",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:gpt-apply-patch>",
+      "startedAt": "<ts:events.startedAt:23>",
+      "phase": "start",
+      "statusMessage": "running gpt-apply-patch"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:11",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:gpt-apply-patch>",
+      "startedAt": "<ts:events.startedAt:24>",
+      "phase": "end",
+      "statusMessage": "running gpt-apply-patch",
+      "completedAt": "<ts:events.completedAt:12>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:12",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:nested-agents-md>",
+      "startedAt": "<ts:events.startedAt:25>",
       "phase": "start",
       "statusMessage": "running nested-agents-md"
      },
@@ -3101,39 +3149,63 @@
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:10",
+      "hookRunId": "<id:6>:PostToolUse:12",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:nested-agents-md>",
-      "startedAt": "<ts:events.startedAt:22>",
+      "startedAt": "<ts:events.startedAt:26>",
       "phase": "end",
       "statusMessage": "running nested-agents-md",
-      "completedAt": "<ts:events.completedAt:11>",
+      "completedAt": "<ts:events.completedAt:13>",
       "status": "completed"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:11",
+      "hookRunId": "<id:6>:PostToolUse:13",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:23>",
+      "startedAt": "<ts:events.startedAt:27>",
       "phase": "start",
       "statusMessage": "running rules"
      },
      {
       "type": "tool_hook_status",
-      "hookRunId": "<id:6>:PostToolUse:11",
+      "hookRunId": "<id:6>:PostToolUse:13",
       "hookName": "PostToolUse",
       "toolName": "read",
       "toolCallId": "<id:6>",
       "extensionPath": "<builtin:rules>",
-      "startedAt": "<ts:events.startedAt:24>",
+      "startedAt": "<ts:events.startedAt:28>",
       "phase": "end",
       "statusMessage": "running rules",
-      "completedAt": "<ts:events.completedAt:12>",
+      "completedAt": "<ts:events.completedAt:14>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:14",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:goal>",
+      "startedAt": "<ts:events.startedAt:29>",
+      "phase": "start",
+      "statusMessage": "running goal"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "<id:6>:PostToolUse:14",
+      "hookName": "PostToolUse",
+      "toolName": "read",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:goal>",
+      "startedAt": "<ts:events.startedAt:30>",
+      "phase": "end",
+      "statusMessage": "running goal",
+      "completedAt": "<ts:events.completedAt:15>",
       "status": "completed"
      },
      {
@@ -3258,10 +3330,10 @@
         "totalTokens": 1,
         "cost": {
          "input": 0,
-         "output": 1.5e-05,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.5e-05
+         "total": 0.000015
         }
        },
        "stopReason": "toolUse",
@@ -3362,11 +3434,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -3383,11 +3455,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -3405,11 +3477,11 @@
        "cacheWrite": 0,
        "totalTokens": 1,
        "cost": {
-        "input": 3e-06,
+        "input": 0.000003,
         "output": 0,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 3e-06
+        "total": 0.000003
        }
       },
       "assistantMessageEvent": {
@@ -3469,10 +3541,10 @@
         "totalTokens": 1,
         "cost": {
          "input": 0,
-         "output": 1.5e-05,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.5e-05
+         "total": 0.000015
         }
        },
        "stopReason": "stop",
@@ -3513,10 +3585,10 @@
          "totalTokens": 1,
          "cost": {
           "input": 0,
-          "output": 1.5e-05,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.5e-05
+          "total": 0.000015
          }
         },
         "stopReason": "stop",
@@ -3553,10 +3625,10 @@
         "totalTokens": 1,
         "cost": {
          "input": 0,
-         "output": 1.5e-05,
+         "output": 0.000015,
          "cacheRead": 0,
          "cacheWrite": 0,
-         "total": 1.5e-05
+         "total": 0.000015
         }
        },
        "stopReason": "stop",
@@ -3646,10 +3718,10 @@
          "totalTokens": 1,
          "cost": {
           "input": 0,
-          "output": 1.5e-05,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.5e-05
+          "total": 0.000015
          }
         },
         "stopReason": "toolUse",
@@ -3695,10 +3767,10 @@
          "totalTokens": 1,
          "cost": {
           "input": 0,
-          "output": 1.5e-05,
+          "output": 0.000015,
           "cacheRead": 0,
           "cacheWrite": 0,
-          "total": 1.5e-05
+          "total": 0.000015
          }
         },
         "stopReason": "stop",
@@ -4008,10 +4080,10 @@
        "totalTokens": 1,
        "cost": {
         "input": 0,
-        "output": 1.5e-05,
+        "output": 0.000015,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 1.5e-05
+        "total": 0.000015
        }
       },
       "stopReason": "toolUse",
@@ -4070,10 +4142,10 @@
        "totalTokens": 1,
        "cost": {
         "input": 0,
-        "output": 1.5e-05,
+        "output": 0.000015,
         "cacheRead": 0,
         "cacheWrite": 0,
-        "total": 1.5e-05
+        "total": 0.000015
        }
       },
       "stopReason": "stop",

@@ -3314,10 +3314,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_write",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:bash-timeout>",
       "startedAt": "<ts:events.startedAt:11>",
       "phase": "start",
-      "statusMessage": "running terminal"
+      "statusMessage": "applying bash timeout"
      },
      {
       "type": "tool_hook_status",
@@ -3325,10 +3325,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_write",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:terminal>",
+      "extensionPath": "<builtin:bash-timeout>",
       "startedAt": "<ts:events.startedAt:12>",
       "phase": "end",
-      "statusMessage": "running terminal",
+      "statusMessage": "applying bash timeout",
       "completedAt": "<ts:events.completedAt:6>",
       "status": "completed"
      },
@@ -3338,10 +3338,10 @@
       "hookName": "PreToolUse",
       "toolName": "eq_write",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:13>",
       "phase": "start",
-      "statusMessage": "checking compaction state"
+      "statusMessage": "running terminal"
      },
      {
       "type": "tool_hook_status",
@@ -3349,11 +3349,59 @@
       "hookName": "PreToolUse",
       "toolName": "eq_write",
       "toolCallId": "<id:6>",
-      "extensionPath": "<builtin:compaction>",
+      "extensionPath": "<builtin:terminal>",
       "startedAt": "<ts:events.startedAt:14>",
       "phase": "end",
-      "statusMessage": "checking compaction state",
+      "statusMessage": "running terminal",
       "completedAt": "<ts:events.completedAt:7>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "call_killed:PreToolUse:7",
+      "hookName": "PreToolUse",
+      "toolName": "eq_write",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:compaction>",
+      "startedAt": "<ts:events.startedAt:15>",
+      "phase": "start",
+      "statusMessage": "checking compaction state"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "call_killed:PreToolUse:7",
+      "hookName": "PreToolUse",
+      "toolName": "eq_write",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:compaction>",
+      "startedAt": "<ts:events.startedAt:16>",
+      "phase": "end",
+      "statusMessage": "checking compaction state",
+      "completedAt": "<ts:events.completedAt:8>",
+      "status": "completed"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "call_killed:PreToolUse:8",
+      "hookName": "PreToolUse",
+      "toolName": "eq_write",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:mcp>",
+      "startedAt": "<ts:events.startedAt:17>",
+      "phase": "start",
+      "statusMessage": "running mcp"
+     },
+     {
+      "type": "tool_hook_status",
+      "hookRunId": "call_killed:PreToolUse:8",
+      "hookName": "PreToolUse",
+      "toolName": "eq_write",
+      "toolCallId": "<id:6>",
+      "extensionPath": "<builtin:mcp>",
+      "startedAt": "<ts:events.startedAt:18>",
+      "phase": "end",
+      "statusMessage": "running mcp",
+      "completedAt": "<ts:events.completedAt:9>",
       "status": "completed"
      }
     ],

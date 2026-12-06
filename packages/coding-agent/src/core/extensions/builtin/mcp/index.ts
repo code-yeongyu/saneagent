@@ -78,20 +78,16 @@ export function createMcpExtension(service: McpService, sessionOwned = true): Ex
 			}
 			return undefined;
 		});
-		pi.on(
-			"tool_call",
-			(event, ctx) => {
-				if (event.toolName !== "read") return undefined;
-				const path = (event.input as { path?: string }).path;
-				if (path === undefined) return undefined;
-				const scope = contextKey(ctx);
-				for (const [name, skill] of skillReveal.skills(scope)) {
-					if (path === skill.filePath || path.endsWith(skill.filePath)) skillReveal.reveal(scope, name);
-				}
-				return undefined;
-			},
-			{ tools: ["read"] },
-		);
+		pi.on("tool_call", (event, ctx) => {
+			if (event.toolName !== "read") return undefined;
+			const path = (event.input as { path?: string }).path;
+			if (path === undefined) return undefined;
+			const scope = contextKey(ctx);
+			for (const [name, skill] of skillReveal.skills(scope)) {
+				if (path === skill.filePath || path.endsWith(skill.filePath)) skillReveal.reveal(scope, name);
+			}
+			return undefined;
+		});
 
 		// Attach is single-flight: the prompt uses the original attach's bindings
 		// and known catalog, without waiting for deferred remote discovery.

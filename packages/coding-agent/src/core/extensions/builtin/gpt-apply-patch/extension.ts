@@ -125,16 +125,12 @@ export function registerApplyPatchExtension(pi: ApplyPatchExtensionAPI): void {
 	state.activeVariant = "freeform";
 	pi.registerTool(variants.freeform);
 	registerApplyPatchLazyActivator(pi, state);
-	pi.on(
-		"tool_result",
-		async (event) => {
-			if (event.toolName !== APPLY_PATCH_NAME || event.isError || !hasApplyPatchFailures(event.details)) {
-				return undefined;
-			}
-			return { isError: true };
-		},
-		{ tools: [APPLY_PATCH_NAME] },
-	);
+	pi.on("tool_result", async (event) => {
+		if (event.toolName !== APPLY_PATCH_NAME || event.isError || !hasApplyPatchFailures(event.details)) {
+			return undefined;
+		}
+		return { isError: true };
+	});
 	pi.on("session_start", async (_event, ctx) => {
 		// The active list can survive a reload, but apply_patch can also be activated without a swap. Only the current
 		// branch counts: a sibling branch's record is not this conversation's (senpi#3838 review). The branch is

@@ -335,18 +335,14 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// When the model starts tracking new open todo work while the thread has no
 	// goal (or only a stale, already-complete one), append a system reminder to
 	// the todo result so the model registers the goal when the work warrants it.
-	pi.on(
-		"tool_result",
-		async (event, ctx) => {
-			if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
-			if (!todoResultAddsOpenTasks(event.details)) return undefined;
-			const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
-			if (reminder === undefined) return undefined;
-			staleGoalReminderSentThisTurn = true;
-			return { content: [...event.content, { type: "text" as const, text: reminder }] };
-		},
-		{ tools: ["todo"] },
-	);
+	pi.on("tool_result", async (event, ctx) => {
+		if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
+		if (!todoResultAddsOpenTasks(event.details)) return undefined;
+		const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
+		if (reminder === undefined) return undefined;
+		staleGoalReminderSentThisTurn = true;
+		return { content: [...event.content, { type: "text" as const, text: reminder }] };
+	});
 
 	pi.on("agent_start", async (_event, ctx) => {
 		lastAgentEnd = undefined;

@@ -17,19 +17,15 @@ export default function bashTimeoutExtension(pi: ExtensionAPI): void {
 	const env = typeof process !== "undefined" ? process.env : {};
 	const defaults = resolveBashTimeoutDefaults(env);
 
-	pi.on(
-		"tool_call",
-		async (event) => {
-			if (event.toolName !== "bash") return;
-			const input = event.input as BashToolInputLike;
-			const updated = applyBashTimeout(input, defaults);
-			if (updated !== input) {
-				const timeout = updated.timeout;
-				if (timeout !== undefined) input.timeout = timeout;
-			}
-		},
-		{ tools: ["bash"] },
-	);
+	pi.on("tool_call", async (event) => {
+		if (event.toolName !== "bash") return;
+		const input = event.input as BashToolInputLike;
+		const updated = applyBashTimeout(input, defaults);
+		if (updated !== input) {
+			const timeout = updated.timeout;
+			if (timeout !== undefined) input.timeout = timeout;
+		}
+	});
 
 	/**
 	 * Native Anthropic bash replaces the PTY `bash` tool and the terminal
