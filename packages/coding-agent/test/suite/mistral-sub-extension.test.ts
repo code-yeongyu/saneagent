@@ -857,6 +857,28 @@ describe("mistral-sub turn", () => {
 		expect(thinkingOf(events)).not.toContain("retrying once");
 	});
 
+	it.each([
+		{ mode: "no-init", operation: "initialize", innerTimeout: 10_000 },
+		{ mode: "config-stall", operation: "session/set_config_option", innerTimeout: 30_000 },
+	])("retries a stalled $operation before the default attempt deadline", async ({ mode, operation, innerTimeout }) => {
+		const fake = fakeVibeAcp(mode);
+		stubLane(fake);
+		const nativeSetTimeout = globalThis.setTimeout;
+		const clock = vi
+			.spyOn(globalThis, "setTimeout")
+			.mockImplementation((callback, delay, ...args) =>
+				nativeSetTimeout(callback, delay === innerTimeout ? 300 : delay, ...args),
+			);
+		try {
+			const { message } = await collect(streamMistralSub(fakeModel(), userContext("go")));
+			expect(message?.stopReason).toBe("error");
+			expect(spawnCount(fake.spawnLog)).toBe(2);
+			expect(message?.errorMessage).toBe(`${operation} timed out after ${innerTimeout}ms`);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("defaults to bounds that allow a full attempt and its retry under the host's idle bound", () => {
 		expect(DEFAULT_MISTRAL_SUB_BUDGET).toMatchObject({
 			attemptDeadlineMs: 120_000,

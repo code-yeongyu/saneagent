@@ -12,7 +12,7 @@ import {
 import { existsSync } from "node:fs";
 import { getAgentDir } from "../../../../config.ts";
 import { type AcpConfigOption, runAcpTask, type AcpTaskResult } from "../acp/runner.ts";
-import { AcpError } from "../acp/protocol.ts";
+import { AcpTimeoutError } from "../acp/protocol.ts";
 import { createLiveView } from "./live-view.ts";
 import { activeTools, buildTask, renderConversation } from "./prompt.ts";
 import {
@@ -62,9 +62,6 @@ export const DEFAULT_MISTRAL_SUB_BUDGET: MistralSubBudget = {
  * bash calls in one 420 s turn).
  */
 export const MAX_AGENT_TURNS = 8;
-
-// How the runner reports an attempt that hit its task deadline.
-const ATTEMPT_TIMEOUT_ERROR = /^ACP task timed out after \d+ms$/;
 
 /** Pins the session's model, so an unknown id is refused by the agent instead of silently swapped, and caps its iterations. */
 function configOptionsFor(modelId: string): AcpConfigOption[] {
@@ -161,11 +158,11 @@ export function streamMistralSub(
 			const turnStartedAt = Date.now();
 			const turnBudgetLeft = (): number => budget.turnBudgetMs - (Date.now() - turnStartedAt);
 			const runTurn = async (prompt: string): Promise<AcpTaskResult> => {
-				view.beginAttempt();
 				// A timed-out attempt is cancelled and reaped inside runAcpTask; it gets one fresh
 				// process with the same prompt plus a note about the cut-off, announced only once the
 				// budget check above lets it start. A host abort is not a timeout and propagates at once.
-				for (let attempt = 0; ; attempt++) {
+				let previousTimeout: AcpTimeoutError | undefined;
+				for (;;) {
 					options?.onTransportActivity?.();
 					const left = turnBudgetLeft();
 					if (left < budget.minAttemptMs) {
@@ -173,13 +170,16 @@ export function streamMistralSub(
 							`mistral-sub: the ${String(budget.turnBudgetMs / 1000)} s turn budget is spent (vibe kept stalling or replying without a usable TOOL_CALL line)`,
 						);
 					}
-					if (attempt > 0) {
-						view.note(
-							`\n\n[lane] no reply within ${String(budget.attemptDeadlineMs / 1000)} s; retrying once with a fresh vibe process`,
-						);
+					if (previousTimeout !== undefined) {
+						const detail =
+							previousTimeout.operation === "ACP task"
+								? `no reply within ${String(previousTimeout.timeoutMs / 1000)} s`
+								: previousTimeout.message;
+						view.note(`\n\n[lane] ${detail}; retrying once with a fresh vibe process`);
 					}
+					view.beginAttempt();
 					try {
-						const attemptPrompt = attempt === 0 ? prompt : prompt + ATTEMPT_TIMEOUT_CORRECTION;
+						const attemptPrompt = previousTimeout === undefined ? prompt : prompt + ATTEMPT_TIMEOUT_CORRECTION;
 						const result = await runAcpTask(
 							{
 								prompt: attemptPrompt,
@@ -195,8 +195,9 @@ export function streamMistralSub(
 						);
 						return result;
 					} catch (error) {
-						const timedOut = error instanceof AcpError && ATTEMPT_TIMEOUT_ERROR.test(error.message);
-						if (attempt > 0 || !timedOut || options?.signal?.aborted === true) throw error;
+						if (previousTimeout !== undefined || !(error instanceof AcpTimeoutError) || options?.signal?.aborted)
+							throw error;
+						previousTimeout = error;
 					}
 				}
 			};

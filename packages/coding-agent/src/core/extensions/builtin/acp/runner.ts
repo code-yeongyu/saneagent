@@ -1,6 +1,13 @@
 import type { ExtensionContext } from "../../types.ts";
 import { childEnvFor, type AcpServerConfig } from "./config.ts";
-import { AcpClient, AcpError, type AcpSessionUpdate, allowFirstPolicy, rejectPolicy } from "./protocol.ts";
+import {
+	AcpClient,
+	AcpError,
+	type AcpSessionUpdate,
+	AcpTimeoutError,
+	allowFirstPolicy,
+	rejectPolicy,
+} from "./protocol.ts";
 
 /** One `session/set_config_option` applied to the new session before its prompt. */
 export interface AcpConfigOption {
@@ -90,12 +97,13 @@ export async function runAcpTask(
 	});
 	const timeoutMs = params.timeout_ms ?? server.timeoutMs;
 	const deadline = new AbortController();
-	const timeoutError = new AcpError("ACP task timed out after " + String(timeoutMs) + "ms", undefined);
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let timeoutError: AcpTimeoutError | undefined;
 	let result: AcpTaskResult;
 	const deadlinePromise = new Promise<never>((_resolve, reject) => {
 		if (timeoutMs === undefined) return;
 		timer = setTimeout(() => {
+			timeoutError = new AcpTimeoutError("ACP task", timeoutMs);
 			deadline.abort();
 			reject(timeoutError);
 		}, timeoutMs);
@@ -132,6 +140,6 @@ export async function runAcpTask(
 		await client.stop(sessionId, deadline.signal);
 		clearTimeout(timer);
 	}
-	if (deadline.signal.aborted) throw timeoutError;
+	if (timeoutError !== undefined) throw timeoutError;
 	return result;
 }

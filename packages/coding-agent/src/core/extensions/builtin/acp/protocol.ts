@@ -106,6 +106,19 @@ export class AcpError extends Error {
 	}
 }
 
+/** A deadline observed by the client, not a JSON-RPC error returned by the peer. */
+export class AcpTimeoutError extends AcpError {
+	readonly operation: string;
+	readonly timeoutMs: number;
+
+	constructor(operation: string, timeoutMs: number) {
+		super(`${operation} timed out after ${timeoutMs}ms`, undefined);
+		this.name = "AcpTimeoutError";
+		this.operation = operation;
+		this.timeoutMs = timeoutMs;
+	}
+}
+
 /**
  * One JSON-RPC conversation with an ACP agent process over stdio.
  * Owns the child process for its whole lifetime; `stop()` is the only path that
@@ -331,7 +344,7 @@ export class AcpClient {
 	 * `onResponse`, when given, runs as the response frame is handled, before the returned
 	 * promise settles: readline hands over later lines of the same stdout chunk first.
 	 */
-	async #request(method: string, params: unknown, timeoutMs?: number, onResponse?: () => void): Promise<unknown> {
+	async #request(method: string, params: unknown, timeoutMs = 30_000, onResponse?: () => void): Promise<unknown> {
 		if (this.#child === undefined || this.#child.stdin === undefined)
 			throw new AcpError("ACP client not started", undefined);
 		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
@@ -339,8 +352,8 @@ export class AcpClient {
 		return await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.#pending.delete(id);
-				reject(new AcpError(`${method} timed out after ${String(timeoutMs)}ms`, undefined));
-			}, timeoutMs ?? 30_000);
+				reject(new AcpTimeoutError(method, timeoutMs));
+			}, timeoutMs);
 			this.#pending.set(id, { resolve, reject, timer, onResponse });
 			this.#send({ jsonrpc: "2.0", id, method, params });
 		});
