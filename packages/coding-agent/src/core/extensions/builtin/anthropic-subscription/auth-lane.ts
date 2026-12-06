@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
-import { linkedSignInOwner } from "../../../linked-sign-in.ts";
+import { linkedSignInOwnerDir } from "../../../linked-sign-in.ts";
 import { CredentialStoreBusyError } from "../../../lockfile-policy.ts";
 import { emitProviderAccountFailover, emitProviderAccountsChanged } from "./account-events.ts";
 import { ANTHROPIC_SUBSCRIPTION_PROVIDER_ID } from "./account-management.ts";
@@ -20,10 +20,14 @@ import { type AuthenticatedAttemptInput, createAttemptMessages, type RetainableA
 import { recoverAuthBlockedSlots } from "./auth-block-recovery.ts";
 import { activeBoundary } from "./auth-lane-boundary.ts";
 import { hasRequestOauthToken, mergeRequestAuthEnvironment, stripManagedAuthEnvironment } from "./auth-environment.ts";
-import { accountDirFor, claudeCliSharedRoot, ensureAccountDir } from "./claude-cli-account-dir.ts";
+import {
+	accountDirFor,
+	claudeCliSharedRoot,
+	ensureAccountDir,
+	readClaudeCliAccessToken,
+} from "./claude-cli-account-dir.ts";
+import { readClaudeCliKeychainToken } from "./claude-cli-keychain.ts";
 import { buildClaudeCliEnvironment } from "./claude-cli-environment.ts";
-import { type LinkedOwnerRun, linkedOwnerAccessToken } from "./claude-cli-linked-login.ts";
-import { awaitLoginRefresh } from "./claude-cli-owner-refresh.ts";
 import { profileChanged, verifyClaudeCliInitialization } from "./claude-cli-token-source.ts";
 import { writeConfigDirCredential } from "./config-dir-credentials.ts";
 import {
@@ -58,6 +62,23 @@ const NO_MANAGED_ACCOUNTS_ERROR =
  * hash an undefined name. Refusing here keeps the turn from silently falling back to ambient host credentials
  * (oh-my-openagent#12228).
  */
+const LINKED_SIGN_IN_EXPIRED_ERROR =
+	"authentication_failed: claude_sign_in_required: The Claude sign-in Dori shares on this computer has expired. " +
+	"Open OmO here and send it one message to renew it, or sign in again.";
+
+/** A linked Dori on macOS: why the owner's Claude login in the Keychain could not be used, each told truly. */
+const LINKED_KEYCHAIN_ERRORS = {
+	missing:
+		"authentication_failed: claude_linked_sign_in_missing: There's no Claude sign-in on this computer for Dori " +
+		"to use. Sign in to Claude, here or in OmO.",
+	unreadable:
+		"authentication_failed: claude_linked_sign_in_unreadable: Dori couldn't read your Claude sign-in on this " +
+		"computer. Sign in to Claude for this Dori to keep going.",
+	stale:
+		"authentication_failed: claude_linked_sign_in_stale: Your Claude sign-in on this computer has expired. " +
+		"Open OmO here and send it one message to renew it, then try again.",
+} as const;
+
 const UNUSABLE_STORED_ACCOUNT_ERROR =
 	"claude_account_unusable: a stored Claude account has no name, so no turn can use it; " +
 	"run /login anthropic-subscription to add a named account";
@@ -170,17 +191,6 @@ function laneFor(pool: ManagedPool, slot: AccountSlot): AnthropicSubscriptionAut
 	return slot.store === "claude-cli" ? "claude-cli" : pool.lane;
 }
 
-type PreparedSlot = {
-	env: Record<string, string | undefined>;
-	credentialDigest: string;
-	/** Checks the account the CLI initialized with; absent when this engine chose the token itself. */
-	verifyInitialization?: (initialization: unknown) => Promise<void>;
-};
-
-function configDirDigest(configDir: string): string {
-	return createHash("sha256").update(`claude-cli\0${configDir}`).digest("hex");
-}
-
 /**
  * A claude-cli account turn: no token, only the account's own config dir (its links repaired first, so the
  * transcript lands in the shared root). Every inherited auth variable is stripped, so the CLI can only use
@@ -189,8 +199,7 @@ function configDirDigest(configDir: string): string {
 async function prepareClaudeCliSlot(
 	pool: ManagedPool,
 	slot: ClaudeCliAccountSlot,
-	run: Omit<LinkedOwnerRun, "environment" | "cwd">,
-): Promise<PreparedSlot> {
+): Promise<{ env: Record<string, string | undefined>; credentialDigest: string; linked: boolean }> {
 	const agentDir = activeBoundary.getAgentDir();
 	const accountDir = ensureAccountDir({
 		agentDir,
@@ -198,25 +207,28 @@ async function prepareClaudeCliSlot(
 		sharedRoot: claudeCliSharedRoot(pool.environment),
 	});
 	const env = buildClaudeCliEnvironment(pool.environment, { configDir: accountDir });
-	const owner = await linkedSignInOwner(join(agentDir, "auth.json"));
-	if (owner === undefined) {
-		await awaitLoginRefresh(accountDir, { signal: run.signal, wait: activeBoundary.sleep });
+	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Its current token is read,
+	// never refreshed or copied; the CLI keeps this agent dir's own config dir, so nothing of the owner's is written.
+	const ownerDir = await linkedSignInOwnerDir(join(agentDir, "auth.json"));
+	if (ownerDir !== undefined) {
+		const ownerAccountDir = accountDirFor(ownerDir, slot.dirId);
+		// The file store on Linux and Windows; on macOS the CLI keeps the token in the Keychain (senpi#7837).
+		const fileToken = await readClaudeCliAccessToken(ownerAccountDir, activeBoundary.now());
+		const keychain =
+			fileToken === undefined ? await readClaudeCliKeychainToken(ownerAccountDir, activeBoundary.now()) : undefined;
+		if (keychain !== undefined && keychain.kind !== "token") throw new Error(LINKED_KEYCHAIN_ERRORS[keychain.kind]);
+		const access = fileToken ?? keychain?.accessToken;
+		if (access === undefined) throw new Error(LINKED_SIGN_IN_EXPIRED_ERROR);
 		return {
-			env,
-			credentialDigest: configDirDigest(accountDir),
-			verifyInitialization: claudeCliInitializationCheck(pool, slot),
+			env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: access },
+			credentialDigest: createHash("sha256").update(access).digest("hex"),
+			linked: true,
 		};
 	}
-	// A store linked from the owner's agent dir: the login lives in the owner's account dir. Nothing of the owner's is
-	// written but the login itself, and a live token is read, never copied: the CLI keeps this agent dir's config dir.
-	const accessToken = await linkedOwnerAccessToken(owner, slot.dirId, {
-		...run,
-		environment: pool.environment,
-		cwd: accountDir,
-	});
 	return {
-		env: { ...env, CLAUDE_CODE_OAUTH_TOKEN: accessToken },
-		credentialDigest: createHash("sha256").update(accessToken).digest("hex"),
+		env,
+		credentialDigest: createHash("sha256").update(`claude-cli\0${accountDir}`).digest("hex"),
+		linked: false,
 	};
 }
 
@@ -362,7 +374,7 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 	if (pool.accounts.length === 0) throw new ClaudeSignInRequiredError(signedOut);
 	let askedLegacyLongContext = false;
 	// A linked store is the owner's and never written: its account blocks live for this turn only.
-	const ownStore = linkedSignInOwner(join(activeBoundary.getAgentDir(), "auth.json")).then(
+	const ownStore = linkedSignInOwnerDir(join(activeBoundary.getAgentDir(), "auth.json")).then(
 		(owner) => owner === undefined,
 	);
 	yield* runFailover({
@@ -393,10 +405,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 			const options = buildOptions(authLane);
 			askedLegacyLongContext = asksLegacyLongContext(options.model);
 			const accounts = pool.accounts.map((account) => ({ ...account }));
-			const prepared: PreparedSlot =
+			const prepared =
 				slot.store === "claude-cli"
-					? await prepareClaudeCliSlot(pool, slot, { query: input.query, options, signal: input.signal })
-					: prepareEnvSlot(pool, slot);
+					? await prepareClaudeCliSlot(pool, slot)
+					: { ...prepareEnvSlot(pool, slot), linked: false };
 			options.env = { ...prepared.env, ...options.env };
 			return createAttemptMessages(input, {
 				accountName: slot.name,
@@ -405,9 +417,10 @@ export async function* queryWithAuthLane(input: AuthenticatedQueryInput): AsyncG
 				pinSource: input.pinnedAccount !== undefined ? "cli" : pool.pinSource,
 				options,
 				credentialDigest: prepared.credentialDigest,
-				...(prepared.verifyInitialization === undefined
-					? {}
-					: { verifyInitialization: prepared.verifyInitialization }),
+				// A linked slot runs on a token this engine chose from the owner's own login, so the leak check does not apply.
+				...(slot.store === "claude-cli" && !prepared.linked
+					? { verifyInitialization: claudeCliInitializationCheck(pool, slot) }
+					: {}),
 			});
 		},
 		classify: (error) => classifyForRequest(error, askedLegacyLongContext),

@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
-import { type ClaudeCliLoginRead, parseClaudeCliLogin } from "./claude-cli-account-dir.ts";
 
 /** Runs `security` with the given arguments and resolves its stdout; rejects on a non-zero exit or the timeout. */
 export type SecurityRunner = (args: readonly string[], timeoutMs: number) => Promise<string>;
@@ -21,7 +20,11 @@ const ITEM_NOT_FOUND = 44;
  * process may not read it (a refusal, a locked Keychain, a prompt nobody answered before the timeout, an unparsable
  * value). `stale`: read, and its access token is past its expiry: only the claude CLI refreshes it.
  */
-export type ClaudeCliKeychainRead = ClaudeCliLoginRead;
+export type ClaudeCliKeychainRead =
+	| { readonly kind: "token"; readonly accessToken: string }
+	| { readonly kind: "missing" }
+	| { readonly kind: "unreadable" }
+	| { readonly kind: "stale" };
 
 function isItemNotFound(error: unknown): boolean {
 	const { code, stderr } = error as { code?: unknown; stderr?: unknown };
@@ -99,5 +102,11 @@ export async function readClaudeCliKeychainToken(
 	} catch {
 		return { kind: "unreadable" };
 	}
-	return parseClaudeCliLogin(parsed, now);
+	const oauth =
+		typeof parsed === "object" && parsed !== null ? (parsed as { claudeAiOauth?: unknown }).claudeAiOauth : undefined;
+	if (typeof oauth !== "object" || oauth === null) return { kind: "unreadable" };
+	const { accessToken, expiresAt } = oauth as { accessToken?: unknown; expiresAt?: unknown };
+	if (typeof accessToken !== "string" || accessToken === "") return { kind: "unreadable" };
+	if (typeof expiresAt === "number" && expiresAt <= now) return { kind: "stale" };
+	return { kind: "token", accessToken };
 }
