@@ -27,6 +27,8 @@ import {
 } from "../src/modes/rpc/tool-media-store.ts";
 
 const SESSION_ID = "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001";
+// Windows keeps one read-only attribute per file, not owner/group/other bits (senpi#2628).
+const onWindows = process.platform === "win32";
 let sessionDir: string;
 let scope: ToolMediaScope;
 
@@ -107,9 +109,15 @@ describe("tool image persistence", () => {
 		expect(files).toHaveLength(2);
 	});
 
-	it("makes the stored file read-only and its directories private", async () => {
-		const { block } = png(3);
-		const outcome = await persistToolImage(scope, { toolCallId: "call_3", contentIndex: 0 }, block);
+	it("makes the stored file read-only", async () => {
+		const outcome = await persistToolImage(scope, { toolCallId: "call_3", contentIndex: 0 }, png(3).block);
+
+		const path = "path" in outcome ? outcome.path : "";
+		expect(statSync(path).mode & 0o222).toBe(0);
+	});
+
+	it.skipIf(onWindows)("keeps the stored file owner-only and its directories private", async () => {
+		const outcome = await persistToolImage(scope, { toolCallId: "call_3", contentIndex: 0 }, png(3).block);
 
 		const path = "path" in outcome ? outcome.path : "";
 		expect(statSync(path).mode & 0o777).toBe(0o400);
@@ -345,17 +353,23 @@ describe("tool image persistence", () => {
 
 	describe("removing a session's images never touches what a symlink points at", () => {
 		let outside: string;
+		let keep: string;
+		// Read-only targets: making the tree writable through a link would change them on POSIX and Windows alike.
+		let modesBefore: { folder: number; file: number };
+		const modeOf = (path: string) => statSync(path).mode & 0o777;
 		beforeEach(() => {
 			outside = mkdtempSync(join(tmpdir(), "senpi-outside-target-"));
-			chmodSync(outside, 0o755);
-			writeFileSync(join(outside, "keep.txt"), "keep");
-			chmodSync(join(outside, "keep.txt"), 0o644);
+			keep = join(outside, "keep.txt");
+			writeFileSync(keep, "keep");
+			chmodSync(keep, 0o444);
+			chmodSync(outside, 0o555);
+			modesBefore = { folder: modeOf(outside), file: modeOf(keep) };
 		});
 		afterEach(() => {
+			chmodSync(outside, 0o755);
+			chmodSync(keep, 0o644);
 			rmSync(outside, { recursive: true, force: true });
 		});
-
-		const modeOf = (path: string) => statSync(path).mode & 0o777;
 
 		it("removes a link to an outside folder found inside the media folder and leaves that folder as it was", async () => {
 			await persistToolImage(scope, { toolCallId: "call_a", contentIndex: 0 }, png(1).block);
@@ -364,20 +378,19 @@ describe("tool image persistence", () => {
 			removeToolMedia(scope);
 
 			expect(existsSync(join(sessionDir, "media", SESSION_ID))).toBe(false);
-			expect(modeOf(outside)).toBe(0o755);
-			expect(modeOf(join(outside, "keep.txt"))).toBe(0o644);
-			expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+			expect({ folder: modeOf(outside), file: modeOf(keep) }).toEqual(modesBefore);
+			expect(readFileSync(keep, "utf8")).toBe("keep");
 		});
 
 		it("removes a link to an outside file and leaves that file's mode alone", async () => {
 			await persistToolImage(scope, { toolCallId: "call_b", contentIndex: 0 }, png(2).block);
-			symlinkSync(join(outside, "keep.txt"), join(sessionDir, "media", SESSION_ID, "link-to-file"));
+			symlinkSync(keep, join(sessionDir, "media", SESSION_ID, "link-to-file"));
 
 			removeToolMedia(scope);
 
 			expect(existsSync(join(sessionDir, "media", SESSION_ID))).toBe(false);
-			expect(modeOf(join(outside, "keep.txt"))).toBe(0o644);
-			expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+			expect(modeOf(keep)).toBe(modesBefore.file);
+			expect(readFileSync(keep, "utf8")).toBe("keep");
 		});
 
 		it("removes the media folder itself when it is a link, without touching the folder it names", () => {
@@ -387,9 +400,8 @@ describe("tool image persistence", () => {
 			removeToolMedia(scope);
 
 			expect(existsSync(join(sessionDir, "media", SESSION_ID))).toBe(false);
-			expect(modeOf(outside)).toBe(0o755);
-			expect(modeOf(join(outside, "keep.txt"))).toBe(0o644);
-			expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("keep");
+			expect({ folder: modeOf(outside), file: modeOf(keep) }).toEqual(modesBefore);
+			expect(readFileSync(keep, "utf8")).toBe("keep");
 		});
 	});
 });
