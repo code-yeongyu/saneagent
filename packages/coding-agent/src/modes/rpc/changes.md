@@ -1,3 +1,531 @@
+## 2026-12-05 - One unreadable park no longer fails the listing; a retired park is cleared only while unchanged (senpi#8094 review)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: `parksNotHeld` throws only a `RetirementFault`, and only for the listing; any other failure to read one park's session file logs and leaves that park out of the listing and both wake paths.
+- `packages/coding-agent/src/modes/rpc/host-handover-parked.ts`: new `clearParkedSessionIfUnchanged`, which removes a park inside the record's mutation queue only while the entry on disk is still the one that was read; the retired-park clears use it.
+
+### Why
+
+- senpi#8100 let an unreadable park file (EACCES, ENOTDIR, ELOOP) fail `list_sessions` for every session on the host and block every dormant wake, and its clear could remove the record an explicit reopen of a retired session wrote in between.
+
+### Why an extension could not handle it
+
+- Parks and the dormant listing are the multi-session host's own state.
+
+### Expected merge conflict zones
+
+- LOW: the catch in `parksNotHeld` and the helper after `parkWithoutWork`.
+
+## 2026-12-05 - A retired session leaves the dormant listing, and retire_session clears its park (senpi#8094)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: `parksNotHeld`, the one read of a host's parks behind the listing and both wake paths, drops every park whose session is retired and clears that park file. The id is the session file's header id, else the park's `durableSessionId`, as in the restart restore. A park whose retirement cannot be read throws the `RetirementFault` for the listing and is left out (logged, never woken) on the wake paths. New `clearRetiredParks` clears the park of one retired durable id.
+- `packages/coding-agent/src/modes/rpc/session-router-routing.ts`: a successful `retire_session` calls `clearRetiredParks`.
+- `packages/coding-agent/src/modes/rpc/session-router-host-reads.ts`: `answerListSessions` reads the parks inside its `RetirementFault` handling; `retirementFaultAnswer` builds that refusal for both reads.
+
+### Why
+
+- An unload parks a retained session and the dormant listing (senpi#7609) listed every park without reading its retirement, so a retired session stayed listed open and idle indefinitely, and omo's `thread_close` answered `closed: true` while `thread list` kept it live (oh-my-openagent#16239).
+
+### Why an extension could not handle it
+
+- Parks, the dormant listing and `retire_session` are the multi-session host's own state and commands.
+
+### Expected merge conflict zones
+
+- LOW: `parksNotHeld` and its helpers in `session-router-dormant.ts`, the `retire_session` branch of `dispatch`, and the head of `answerListSessions`.
+
+## 2026-12-04 - A handoff drain fails a prompt preflight that outlives the handoff grace instead of waiting forever (senpi#8061)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/prompt-preflights.ts` (new): `PromptPreflights` keeps one binding's input preflights that have not been answered yet; `abandonAll` cancels each through its prompt signal and fails it with `PreflightAbandonedError` (`errorCode: "handoff_preflight_expired"`).
+- `packages/coding-agent/src/modes/rpc/client-input-handler.ts`: an input that may start a turn (`prompt`, `steer`/`follow_up` with `whenIdle: "start"`) registers with the binding's `PromptPreflights` from its acknowledgement until it is answered, its admission included (the ledger's history read and the session header save). Abandoning it aborts the signal the prompt path passes to `AgentSession.prompt`, answers `success: false` with that `errorCode` at once, settles the call so it leaves `promptCalls`, and an admission that resumes later reaches no session and never answers again. The failure-record mapping moved to `packages/coding-agent/src/modes/rpc/client-input-failure.ts` (new).
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`, `packages/coding-agent/src/modes/rpc/session-binding.ts`: the handler owns one `PromptPreflights` and exposes `abandonPreflights()` on the binding.
+- `packages/coding-agent/src/modes/rpc/session-router-occupancy.ts`: `beginDrain` records `drainStartedAt`; every drain pass past `handoffGraceMs` abandons the unanswered preflights of every binding, so the session parks on a later pass once the failure is answered.
+- `packages/coding-agent/src/modes/rpc/session-router-context.ts`, `packages/coding-agent/src/modes/rpc/session-router-types.ts`: `RpcSessionIdlePolicy.handoffGraceMs` (default `DEFAULT_HANDOFF_GRACE_MS`) and the context's `drainStartedAt`.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-policy.ts`: `handoffGraceMs(env)` is the one reader of `SENPI_RPC_HANDOFF_GRACE_MS`; `packages/coding-agent/src/modes/rpc/host-lifecycle-drain.ts` (the supervisor's grace) and `packages/coding-agent/src/modes/rpc/multi-session-host.ts` (the host child's drain) both use it.
+- `packages/coding-agent/src/modes/rpc/rpc-error-types.ts`: `RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED`.
+
+### Why
+
+- senpi#8058 made the drain wait for a prompt still in preflight, but `promptCalls` holds that call until its turn is admitted: a preflight that never finishes (a hung model, auth or extension step) kept the session open and the superseded generation alive forever, and its client never got an answer. The wait is now bounded by the budget the supervisor already gives a drain, and the prompt ends in an explicit, resendable failure.
+
+### Why an extension could not handle it
+
+- The drain's park decision, the binding's prompt bookkeeping and the RPC answer of a `prompt` are host internals.
+
+### Expected merge conflict zones
+
+- LOW: `drainOnce` in `session-router-occupancy.ts`; the `promptPath` closure in `client-input-handler.ts`.
+
+## 2026-12-04 - A handoff drain keeps a session whose acknowledged prompt is still in preflight (senpi#8057)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-occupancy.ts`: `requestInFlight` is the one in-flight check of the occupancy sweep and the handoff drain: a request in `activeRequests`, or a prompt the session's binding still holds (`pendingPrompts`). The drain used only `activeRequests`, which a `prompt` leaves as soon as its handler returns, before the preflight starts the turn.
+
+### Why
+
+- A drain pass in that window parked the session: the acknowledged prompt never reached the transcript, its answer was dropped as a record for a closed session, and the successor reopened a file without it.
+
+### Why an extension could not handle it
+
+- The drain's park decision and the binding's prompt bookkeeping are host internals.
+
+### Expected merge conflict zones
+
+- LOW: `drainOnce` and `sweepIdleSessionsWith` in `session-router-occupancy.ts`.
+
+## 2026-12-04 - `admit_external_message { deliverAs: "notice" }` (senpi#7964)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/admit-external-message-wire.ts`: `deliverAs` accepts `notice`; a notice naming `expectedTurnId` or `whenIdle` is refused.
+- `packages/coding-agent/src/modes/rpc/method-classes-schema-delivery.ts`: the schema literal adds `notice`.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`: `DELIVERY_NOTICE_CAPABILITY` (`delivery_notice`).
+- `packages/coding-agent/src/modes/rpc/host-capabilities.ts`, `packages/coding-agent/src/modes/rpc/connection-handler.ts`: both advertise it.
+
+### Why
+
+- RPC callers need the same no-turn delivery and a capability to gate on.
+
+### Why an extension could not handle it
+
+- The RPC wire, schema and protocol info are host-owned.
+
+### Expected merge conflict zones
+
+- LOW: the capability lists in `host-capabilities.ts` and the classic `get_protocol_info` list in `connection-handler.ts`.
+
+## 2026-12-03 - Stable ids for RPC login choices (senpi#8048)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/login-prompts.ts` preserves the provider's option ids and accepts either an id or a legacy label.
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts` emits those ids alongside the unchanged labels. `packages/coding-agent/src/modes/rpc/rpc-question-types.ts` declares the optional select field.
+
+### Why
+
+- A client can choose a login method without depending on its wording or position.
+
+### Why an extension could not handle it
+
+- The engine owns the RPC dialog and previously discarded the ids before emitting the frame.
+
+### Expected merge conflict zones
+
+- The select request in the connection handler, the login callback adapter and the select wire type.
+
+## 2026-12-03 - A handoff close answers every routed request it read (senpi#8043)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/route-handoff-close.ts` (new): `closeRouteForHandoff`, the predecessor's close of a successor's route connection once a handoff parked everything it held: stop reading, settle and flush every request already read, write `socket_closing {code: "host_handoff"}`, then half-close (bounded by `PEER_END_REPLY_GRACE_MS`).
+- `packages/coding-agent/src/modes/rpc/multi-session-host.ts`: a `generation-route-*` connection closed with `host_handoff` goes through `closeRouteForHandoff`; every other close is unchanged.
+- `packages/coding-agent/src/modes/rpc/predecessor-peer.ts`: after that record, a request still pending at the close was never read, so it is rejected as not sent (`RouteDisconnected.handedOff`) and the existing switch replays it locally; an abrupt close still reports `predecessor_delivery_outcome_unknown`.
+
+### Why
+
+- A prompt routed while the predecessor parked the session was refused with `predecessor_delivery_outcome_unknown`, so a deliberate handoff was visible to the client (the 1-in-10 senpi#7098 route test failure on main, senpi#8035).
+
+### Why an extension could not handle it
+
+- The route connection and its close are host internals.
+
+### Expected merge conflict zones
+
+- LOW: the connection `close` in `runSocketHost` (`multi-session-host.ts`), the socket close handler in `predecessor-peer.ts`.
+
+## 2026-12-03 - A darwin host appends path_helper's system directories to its PATH (senpi#8027)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-system-path.ts`: `normalizeHostSystemPath` appends the entries of `/etc/paths` and `/etc/paths.d/*` (lexical order) that PATH lacks, after the existing entries and without duplicates, on darwin only; the file reads are injected.
+- `packages/coding-agent/src/modes/rpc/multi-session-host.ts`: `runMultiSessionHost` applies it once before serving any session.
+
+### Why
+
+- A host started by launchd or an app with a hand-built PATH lacked `/usr/sbin` and `/sbin`, so `scutil`, `sysctl` and `lsof` were "command not found" in the bash tool, eval kernels and tool children of every session on it.
+
+### Why an extension could not handle it
+
+- Every child inherits the host process's environment, which is set before any extension loads.
+
+### Expected merge conflict zones
+
+- LOW: the first lines of `runMultiSessionHost`.
+
+## 2026-12-02 - Key-record gc keeps a live host's record whose start time drifted (senpi#8005)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/rpc-public-key.ts`: `gcRpcPublicKeys` no longer unlinks a key record on a start-time mismatch alone. When the recorded pid is alive and the record's endpoint accepts a connection, the record is kept; a dead pid, or a live pid whose endpoint does not answer, is still collected. The liveness and endpoint probes are injectable (`RpcKeyGcProbes`).
+
+### Why
+
+- On Linux `ps lstart` is derived from the boot time and moves with it, so a boot-time drift (seen on WSL2) made a live, serving host read as a reused pid. A new instance's opportunistic gc then deleted the key records of hosts other instances owned, and their clients failed with `host_identity_unproven` ("The task host is unavailable.") until those hosts were killed.
+
+### Why an extension could not handle it
+
+- The key-record gc runs inside the RPC host lifecycle before any extension loads; no extension sees or owns these records.
+
+### Expected merge conflict zones
+
+- LOW: `gcRpcPublicKeys` in `rpc-public-key.ts`.
+
+## 2026-12-01 - A listing during a parked session's open names that session once (senpi#7615)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-dormant.ts`: the dormant listing is split into `listableParks` (the parks not held by a live writer, with their session file read) and a synchronous `dormantRows(host, parks, rows)` that drops a park loaded under the listing's own rows or routed to a predecessor.
+- `packages/coding-agent/src/modes/rpc/session-router-host-reads.ts`: `list_sessions` reads the parks first, then the registry rows, and builds the dormant rows from both with no await in between.
+
+### Why
+
+- The listing read the registry rows before it awaited the park reads, and then dropped every park loaded meanwhile. A session whose open registered in between (a restarted host's restore, a client's wake) was in neither list, so a client listing right after a restart could miss a retained session (`rpc-host-restart-retained` failed intermittently on it).
+
+### Why an extension could not handle it
+
+- `list_sessions` is answered by the RPC host's router.
+
+### Expected merge conflict zones
+
+- LOW: `answerListSessions` in `session-router-host-reads.ts`, the park reads in `session-router-dormant.ts`.
+
+## 2026-12-01 - interrupt { background: "stop" } takes the turn's jobs as the turn stops (senpi#7984)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-control-actions-data.ts`: with `background: "stop"`, the interrupted turn's run jobs are taken (and their stops started) before the turn's abort begins, then both run at once; before, the jobs were stopped after the turn stopped.
+
+### Why
+
+- The turn's abort also ends the eval cells it detached, so a cell it ended first was missing from `background.stopped`.
+
+### Why an extension could not handle it
+
+- The interrupt answer is built by the RPC command handler.
+
+### Expected merge conflict zones
+
+- LOW: the tail of `interruptRunningTurn`.
+
+## 2026-12-01 - `intent: "stop"` takes `keepQueued` (senpi#7983)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/connection-handler.ts`: `abort` and `interrupt` with `intent: "stop"` and `keepQueued: true` keep the person's queued input through the Stop and answer `keptClientMessageIds`; on `interrupt` the kept input is released after the turn and the background stop, before the answer is written. Only `keepQueued` with `clearQueue` is refused (`keep_queued_conflict`, reason `clear_queue`). The classic `get_protocol_info` advertises `stop_keep_person_queued`.
+- `packages/coding-agent/src/modes/rpc/effect-commands.ts`: `runAbort` takes the fields the dispatch decided and adds them to the answer.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `host-capabilities.ts`: capability `stop_keep_person_queued`, advertised by multi-session hosts.
+- `packages/coding-agent/src/modes/rpc/rpc-effect-answer-types.ts`, `rpc-mutation-response-types.ts`, `rpc-session-command-types.ts`: `RpcStopKept` on the abort and interrupt answers; the `keepQueued` field docs.
+
+### Why
+
+- The embedding app's gateway sends a person's Stop that must not swallow the person's own queued messages (senpi#7983).
+
+### Why an extension could not handle it
+
+- The RPC command surface and its answers are owned by the RPC mode.
+
+### Expected merge conflict zones
+
+- LOW: the `abort` / `interrupt` cases in `connection-handler.ts` and `runAbort`'s answer in `effect-commands.ts`.
+
+## 2026-12-01 - session_persona_durable: a persona session's file holds its persona (senpi#7979)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-entry-persona.ts` (new): `adoptRuntimePersona` puts the persona a runtime runs under on its registry entry's profile; `personaRefusal` maps a `SessionPersonaRefusedError` to the registry error (`session_path_in_use` / `persona_mismatch`, else `open_failed` with `reason`, `action` and `recordedCwd`).
+- `packages/coding-agent/src/modes/rpc/session-registry-open.ts`, `session-registry-switch.ts`: the entry adopts the runtime's persona after an open and a switch; a persona refusal reaches the wire typed.
+- `packages/coding-agent/src/modes/rpc/session-worker-protocol.ts`, `session-worker-snapshot.ts`, `worker-session-open.ts`: a worker snapshot carries the isolate session's persona and the host entry adopts it, so the attach check, a hand selection and a park record see it in the worker runtime too.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `host-capabilities.ts`: the host capability `session_persona_durable`.
+
+### Why
+
+- A reopen by path, an idle park's or handoff's restore, a delivery's resume and a fresh host opened a persona session with every tool when the opener named no persona (senpi#7979).
+
+### Why an extension could not handle it
+
+- The registry entry and the capability list are host state no extension reaches.
+
+### Expected merge conflict zones
+
+- LOW: the runtime lines of `openRegistrySession` and its error mapping; the commit lines of `openWorkerSession`; the persona capabilities in `host-capabilities.ts`.
+
+## 2026-12-01 - open_session's reply names the session's durable id (senpi#7974)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-router-open-result.ts`: `replyOpen` writes `durableSessionId` beside the routing `sessionId` in the open, claim and move-import replies.
+- `packages/coding-agent/src/modes/rpc/rpc-host-response-types.ts`: the `open_session` success data declares `durableSessionId: string`.
+- `packages/coding-agent/src/modes/rpc/rpc-mode.ts`: the method table's `open_session` reply column names `durableSessionId`.
+
+### Why
+
+- A remote caller reads the open reply verbatim through the relay. It named only the host-local routing id (`rpc-N`), so the caller could not later address the session by the id a wake takes (oh-my-openagent#13600). `session_opened` and `list_sessions` already carry `durableSessionId`.
+
+### Why an extension could not handle it
+
+- The reply is written by the RPC host's open path; no extension hook shapes it.
+
+### Expected merge conflict zones
+
+- LOW: the `data` literal in `replyOpen` and the `open_session` member of the host response union.
+
+## 2026-12-01 - Revert senpi#7776: a restarted host reopens every retained live park again (senpi#7609 reopened)
+
+### What changed
+
+- Reverts merge `ca92f951e8` (senpi#7776). `host-handover-reopen.ts` reopens every inherited live park again; `session-router-dormant.ts`, `session-dormant-handles.ts`, `session-attach-wake.ts`, `session-router-reopen.ts` and `host-handover-resume-fact.ts` are removed, and `reopenParked` is back in `session-router-open.ts`.
+
+### Why
+
+- With #7776, `rpc-host-restart-retained.test.ts` (both restart cases) and `host-session-park.test.ts` (reopen by path and durable id) fail at its own head and on `main`: an idle live park becomes dormant without a `session_opened` and is not listed before the restore classifies it, and a read no longer loads a parked session. The PR never ran `ci / Check and test`.
+
+### Why an extension could not handle it
+
+- The restore and the session listing run in the RPC host before any extension of the session is bound.
+
+### Expected merge conflict zones
+
+- LOW: none beyond the files of senpi#7776.
+
+## 2026-12-01 - open_session.persona.grants and the session_grants capability (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/method-classes-schema-fields.ts`: `SessionPersona.grants` in the inbound schema.
+- `packages/coding-agent/src/modes/rpc/custom-capability.ts`, `packages/coding-agent/src/modes/rpc/host-capabilities.ts`: `session_grants`, advertised by the multi-session host next to `session_persona`.
+- `packages/coding-agent/src/modes/rpc/rpc-host-command-types.ts`: the `persona` doc names `grants`.
+
+### Why
+
+- A caller that needs a session policy must be able to probe for it and fail closed on a host that would ignore it.
+
+### Why an extension could not handle it
+
+- The open boundary's schema and the host capability list are the host's own.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionPersona` schema object and the multi-session capability list.
+
+## 2026-12-01 - `host status` names each generation's live host child from the supervisor's own spawn (senpi#7925)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-child-identity.ts`: `observeProcess(pid)` is the one bounded, async OS observation of a pid (`present { ppid, osStart }` | `gone` | `unknown`): Linux `/proc/<pid>/stat` start ticks, macOS `ps lstart` under `LC_ALL=C LANG=C TZ=UTC`; a zombie reads as gone. `HostChildIdentity` keeps one `baseline` instead of separate ticks/start-time fields, compares through the same parsers, and adds `osStart()`, the baseline proven by a live presence check.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle-scratch.ts`, `host-lifecycle.ts`: `recordChildPid` takes the start reader and writes `osStart` (or `null`) into `generations/<instanceId>/host-child.pid` beside `pid` and `processStartTime`.
+- `packages/coding-agent/src/modes/rpc/host-generations.ts`, `host-status.ts`: a generation row carries `host: { pid, osStart }` only while the recorded pid is alive, not a zombie, a child of the row's supervisor `pid`, and its live `osStart` equals the recorded one; `HostChildRow` is exported.
+
+### Why
+
+- An embedder grants engine authority to exactly the process its own supervisor spawned; argv or name matching would let any process that looks like an engine (a tool, a kernel, a lookalike) claim it.
+
+### Why an extension could not handle it
+
+- The identity comes from the supervisor's own spawn handle and generation directory (I3), which run before and outside any extension.
+
+### Expected merge conflict zones
+
+- LOW: `HostChildIdentity` in `host-child-identity.ts`, `recordChildPid` in `host-lifecycle-scratch.ts`, `readGenerationRows` in `host-generations.ts`.
+
+## 2026-11-30 - a usage-limit refusal carries the stated reset time (senpi#7870)
+
+### What changed
+
+- `packages/coding-agent/src/core/retry-fallback/usage-limit.ts`: `AccountUsageLimitError` keeps `resetsAt`.
+- `packages/coding-agent/src/modes/rpc/client-input-handler.ts`: the refusal answers `errorData: { resetsAt }` when the provider stated a reset.
+
+### Why
+
+- A client can tell the user when the limit lifts instead of a generic failure.
+
+### Why an extension could not handle it
+
+- The RPC answer is built by the host's input handler.
+
+### Expected merge conflict zones
+
+- LOW: the typed-error spread in the handler's catch.
+
+## 2026-11-30 - `list_background`, the `background_set` event, and `interrupt { background: "stop" }` for the whole set (senpi#7862)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/rpc-client.ts`: `listBackground()`.
+- `packages/coding-agent/src/modes/rpc/rpc-types.ts`: exports `RpcBackgroundItem`, `RpcBackgroundSet`, `RpcBackgroundSetEvent`.
+- `list_background` (observe, attach-gate exempt, no idle renewal) answers `{ items: [{ kind: "eval_cell" | "bash_session", id, description, startedAtMs }], omittedItems? }`; a client that declares `background_set` receives the `background_set` event (snapshot on bind, declaration and shared-host attach, then every change). Hosts advertise `background_set`.
+- `interrupt { background: "stop" }` stops every background bash session and every detached eval cell (codemode's `eval_cells.stop_all`), with or without a running turn, and names them (`kind: "bash" | "eval_cell"`); stopped work never starts a turn.
+
+### Why
+
+A client must show "working in the background" and offer a Stop that works after the turn ended (senpi#7862).
+
+### Why an extension could not handle it
+
+The RPC command surface, its capability list and the `interrupt` answer are owned by the RPC mode.
+
+### Expected merge conflict zones
+
+- LOW: the `get_protocol_info` capability list and the command switch in `connection-handler.ts`, the type unions in `rpc-types.ts`, and the eval-cell methods in `rpc-client.ts`.
+
+## 2026-11-27 - gc collects identity-less endpoint directories, and nothing produces them (senpi#7564)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-generation-paths.ts`: `makeEndpointSubdirectory` (non-recursive, `EEXIST` accepted, a missing parent rejects with `ENOENT`) and `makeGenerationDirectory` (`generations/`, then `<id>`); `createGenerationDirectory` builds on both, so it never creates the endpoint directory itself.
+- `packages/coding-agent/src/modes/rpc/host-reservations.ts`: a session-path claim publish creates `reservations/` only inside an existing endpoint directory; against a collected endpoint the claim fails and its caller reports it.
+- `packages/coding-agent/src/modes/rpc/host-lifecycle.ts`: a direct-launch supervisor registers its endpoint (`createDaemonDirectories`) before its generation; every supervisor makes its generation directory inside a registered endpoint and fails startup instead of recreating a collected one.
+- `packages/coding-agent/src/modes/rpc/host-gc-husk.ts` (new): `reapHusk` removes a directory nothing names only when nothing in it names a socket, its whole tree is older than `HUSK_HORIZON_MS` (14 days), and every process record in it names a process that is not running (an unreadable record counts as running); removal is rename-to-`.reap-<name>-<pid>`, re-read, delete, with a rename back when the tree no longer qualifies. `sweepReapLeftovers` finishes or undoes a dead reaper's leftover.
+- `packages/coding-agent/src/modes/rpc/host-gc.ts`: a `socket: null` endpoint goes through `reapHusk` and is reported as removed with `identity_unknown_expired` (`HostGcRemovedReason`), kept as `unknown_identity`, or `failed`; new `husk` option injects the clock and pid probe.
+- `packages/coding-agent/src/modes/rpc/host-gc-pass.ts`: the budgeted pass judges identity-less directories with the same rule and sweeps reap leftovers and dead writers' staged markers.
+- `packages/coding-agent/src/modes/rpc/host-gc-pass-marker.ts`: the writer unlinks its staged `gc-last-run.json.<pid>.tmp` on exit; `sweepStagedMarkers` removes staged markers whose writer is not running.
+
+### Why
+
+- A directory with no `endpoint.json` or naming `settings.json` cannot be locked (the ensure lock hashes the socket, not the directory name), so gc kept every such directory forever as `unknown_identity`; recursive `mkdir` calls in writers other than the identity writer kept producing them. One long-lived machine held 66 of them out of 78 endpoint rows, plus about 130 leaked staged markers from short-lived processes exiting mid-pass.
+
+### Why an extension could not handle it
+
+- Endpoint directory layout, the gc evidence rules and the supervisor's startup are engine internals under `src/modes/rpc/`; no extension surface writes or judges them.
+
+### Expected merge conflict zones
+
+- LOW: `host-gc.ts` and `host-gc-pass.ts` (the per-endpoint loop), `host-lifecycle.ts` (the generation directory at supervisor start), `host-reservations.ts` (`publish`). All are fork-only RPC host files.
+
+## 2026-11-27 - A startup phase that keeps reporting progress is extended, not cut at its allowance (senpi#7545)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-startup-wire.ts`: `StartupMilestone` gains `progress`, a record that completes nothing; `STARTUP_PROGRESS_INTERVAL_MS` (2 s) is how often a producer checks for progress and `STARTUP_PROGRESS_MIN_CPU_MS` (50 ms) the CPU a tick needs to count. `StartupHandOff.progress: true` is the launcher's statement that it reads `progress` records; `parseStartupHandOff` keeps it only when it is exactly `true`.
+- `packages/coding-agent/src/modes/rpc/host-startup-run.ts`: `beginStartupAttempt` sets `progress: true` in the supervisor's hand-off. The supervisor passes the same hand-off on to its host child.
+- `packages/coding-agent/src/modes/rpc/host-startup-beacon.ts`: `startStartupProgress(handOff, report, cpuMs)` runs only when the hand-off says the launcher reads progress. A launcher built before progress records (for example the old host of a handover) never says so and receives none. Every interval it reports `progress` if the process spent at least 50 ms of CPU since the last tick. It stops at the producer's last milestone (`public_published` for the supervisor, `host_runtime` for the host child) or at the decision budget. Neither timer keeps the process alive.
+- `packages/coding-agent/src/modes/rpc/host-startup-events.ts`: a `progress` record extends the current phase only when it comes from the producer that owns that phase; from the other producer it is `ignored`, not a protocol failure. Progress records keep the strict per-producer sequence and have their own cap (256) apart from the 32-milestone cap.
+- `packages/coding-agent/src/modes/rpc/host-startup-policy.ts`: `StartupController.progress()` moves the phase deadline to `STARTUP_PROGRESS_STALL_MS` (15 s) after the report when that is later. The deadline never moves past twice the phase's allowance from its entry, and stays clipped to `STARTUP_DECISION_BUDGET_MS` (180 s, unchanged). A phase whose deadline progress moved, and that then went a stall bound without a report, times out with `limit: "stall"`. A timeout at the unextended allowance or at the cap stays `limit: "phase"`.
+
+### Why
+
+- On a loaded machine (agents-newyork-1, load average ~35 on 14 cores), ensure stopped host starts that were slow but working, for example `phase=public_published; limit=phase; phase_budget_ms=15000; elapsed_ms=16808`. A fixed per-phase allowance cannot tell a slow start from a stuck one. CPU spent on the start's own work can, and a producer parked on a hung await spends none.
+- Review of senpi#7545: a bare event-loop ticker held a phase stuck on an await until the 180 s budget, and a `progress` record sent to a launcher built before it would have failed a handover's successor as an unknown milestone.
+- Launcher-owned phases (`presenter_resolved`, `public_verified`) are unchanged.
+
+### Why an extension could not handle it
+
+- The startup controller, the startup pipe and the supervisor's beacon run before any extension loads, in the launcher and the supervisor, which run no extensions.
+
+### Expected merge conflict zones
+
+- LOW: `host-startup-policy.ts` `startStartupController` (`enter`/`expire` and the returned controller).
+- LOW: `host-startup-events.ts` `startupEventIngress`, the record dispatch after the sequence checks.
+
+## 2026-11-26 - Refuse an external delivery when custody cannot be persisted (senpi#7513)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/admit-external-message-command.ts` returns `delivery_not_persisted` when the session cannot retain the payload.
+
+### Why
+
+- A positive receipt tells the remote sender it can discard its copy.
+
+### Why an extension could not handle it
+
+- The host and terminal control endpoint share this engine-owned RPC receipt.
+
+### Expected merge conflict zones
+
+- `packages/coding-agent/src/modes/rpc/admit-external-message-command.ts`: admission result mapping.
+
+## 2026-11-26 - unload_session names the child sessions it detached (senpi#7480)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/session-unload.ts`: the `unloaded` answer to `children: "detach"` carries `detached`, read in the step that claims the close (absent without `children: "detach"`, so every other unload answers as before); the port's `openChildSessions` returns ids.
+- `packages/coding-agent/src/modes/rpc/session-router-routing.ts`: `openChildSessions` returns the session ids of the host's child rows instead of their count.
+- `packages/coding-agent/src/modes/rpc/rpc-effect-answer-types.ts`: `RpcUnloadAnswer` gains optional `detached`.
+- `packages/coding-agent/src/modes/rpc/effect-record.ts`, `packages/coding-agent/src/modes/rpc/effect-ledger.ts`: the unload receipt keeps `detached`.
+
+### Why
+
+- A caller could only list the children before an unload, a read a child can start or end around.
+
+### Why an extension could not handle it
+
+- The set is the host registry's at the moment of the close claim, which only the RPC host sees.
+
+### Expected merge conflict zones
+
+- LOW: `claimAndUnload` in `session-unload.ts` and the `openChildSessions` binding in `session-router-routing.ts`.
+
+## 2026-11-26 - One admission id space for prompts and deliveries (senpi#7479)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/admission-id-book.ts`: new; the per-session book of admitted ids keyed by the raw id, with the message digest and the first answer of a delivery. A delivery's note answers only while the engine still holds the delivery; one the engine let go of unwritten is dropped, and its redelivery is admitted fresh.
+- `packages/coding-agent/src/core/external-admission.ts`: `ExternalAdmission.holdsDelivery(id)` answers whether a delivery is still in the engine's live set (pending or emitted).
+- `packages/coding-agent/src/modes/rpc/admit-external-message-command.ts`: a delivery under an id a prompt or another delivery already admitted answers `already_admitted` (same message) or the new `id_conflict` (different message), across origins.
+- `packages/coding-agent/src/modes/rpc/admit-external-message-wire.ts`: the reply type gains `{ kind: "id_conflict", deliveryId }`, and `already_admitted` gets its own member whose `turnId` is optional: a duplicate of a written delivery after a reopen has no turn on record.
+- `packages/coding-agent/src/modes/rpc/client-admission-intake.ts`: a prompt under an id a delivery already admitted is answered as that admission (same message) or refused `client_message_id_conflict` (different message); nothing runs.
+- `packages/coding-agent/src/modes/rpc/client-admission-record.ts`: admission records gain an optional `messageDigest`.
+- `packages/coding-agent/src/modes/rpc/client-admissions.ts`: `ClientAdmissions.admittedUnder` reads a prompt admission without building a ledger.
+- `packages/coding-agent/src/core/engine-turn-hold-notices.ts`: `heldNoticePeerDeliveries(data)` returns the peer deliveries a `session-notice` entry holds; `heldNoticeDeliveryIds` reads through it.
+- `packages/coding-agent/src/modes/rpc/admission-id-book.ts`: the transcript book also reads held notices, so after a reopen a delivery held while paused (senpi#7588) still owns its id against a different message, as a delivery and as a prompt; and `writtenPromptsOf(session)` reads the prompts the transcript records, so a session with no prompt ledger in this process (an interactive terminal's peer delivery) still refuses a different message under a recorded prompt's id. Both are read in the one awaited read before the checks, so the checks and the admission stay one synchronous step.
+- `packages/coding-agent/src/modes/rpc/admit-external-message-command.ts`: a duplicate also answers a delivery's place while it waits (`queuePosition`, `hold`; senpi#7590).
+
+### Why
+
+- One logical send could run twice when it arrived once as a prompt and once as a delivery, or once from each of two devices, and a different message under an admitted delivery id was answered as a duplicate.
+
+### Why an extension could not handle it
+
+- Admission and its replies are the RPC host's own commands; no extension sees them before the engine answers.
+
+### Expected merge conflict zones
+
+- LOW: the duplicate checks at the top of `admitExternalMessage` and in `admitClientInput`.
+
+## 2026-11-24 - A pending idle handover is bounded (senpi#7427)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-idle-handover.ts`: `IDLE_HANDOVER_WAIT_LIMIT_MS` (10 minutes) and the `waitLimitMs` option bound how long an operation stays `handover_pending`. Past the limit it is abandoned as `handover_blocked` with a `reason` starting `idle_wait_expired:`, `admits()` admits new work again, and a new operation may begin. `stopTimer` clears the deadline together with the poll timer, so a switch that started is never cut.
+
+### Why
+
+- The pending wait had no deadline and no cancel verb. A host whose sessions never went idle (monitors waking them) stayed `handover_pending` forever and answered every prompt, steer, wake and peer delivery with `handover_pending:` (observed 2026-11-24).
+
+### Why an extension could not handle it
+
+- The admission gate and the operation state belong to the host core; no extension sees `begin_handover` or the gate.
+
+### Expected merge conflict zones
+
+- LOW: `HostIdleHandover.begin`, `stopTimer` and the module doc in `host-idle-handover.ts`.
+
+## 2026-11-22 - A Windows generation-bound stop proves the target by the generation's registration instant and the answering instance (senpi#4071)
+
+### What changed
+
+- `packages/coding-agent/src/modes/rpc/host-daemon-registration.ts`: `writeGenerationRecord` stamps `registered_at` (epoch ms) on a generation's first write and carries it forward on every later write of the same generation.
+- `packages/coding-agent/src/modes/rpc/host-stop-start-time.ts`: `startedBeforeRegistration` compares the live start time with the record's `registered_at` instead of the file's mtime; a record without it is not proven.
+- `packages/coding-agent/src/modes/rpc/host-stop.ts`: on the bound Windows path, an answering host without an `instanceId` refuses `unknown_owner`.
+
+### Why
+
+- The record is written at spawn and again after adoption (`host-successor.ts`), and every write replaces the file by rename (senpi#3305), so neither its mtime nor its creation time stays at the first registration: a reused pid started later could pass. `docs/rpc.md` also requires an answering host to report the confirmed instance id.
+
+### Why an extension could not handle it
+
+- The proof runs inside the core host-stop path before any signal is sent, and the instant is written by the core registration step.
+
+### Expected merge conflict zones
+
+- LOW: `writeGenerationRecord` in `host-daemon-registration.ts`, `recheckedTarget` in `host-stop.ts` and `startedBeforeRegistration` in `host-stop-start-time.ts`.
+
 ## 2026-11-30 - account_remove names the account that takes over (senpi#7912)
 
 ### What changed

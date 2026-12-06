@@ -22,6 +22,7 @@ import {
 	CONTINUE_FROM_LEAF_CAPABILITY,
 	DELEGATED_CONNECTION_CAPABILITY,
 	DELEGATION_ROLES_CAPABILITY,
+	DELIVERY_NOTICE_CAPABILITY,
 	DETACH_CONNECTION_CAPABILITY,
 	DURABLE_SESSION_ID_CAPABILITY,
 	HOST_TOOLS_CAPABILITY,
@@ -43,7 +44,9 @@ import {
 	RETAIN_ON_DISCONNECT_CAPABILITY,
 	RETRY_FALLBACK_PROFILE_CAPABILITY,
 	SESSION_CONTEXT_CAPABILITY,
+	SESSION_GRANTS_CAPABILITY,
 	SESSION_PERSONA_CAPABILITY,
+	SESSION_PERSONA_DURABLE_CAPABILITY,
 	SESSION_PERSISTENCE_NONE_CAPABILITY,
 	SESSION_TOOLS_NONE_ENFORCED_CAPABILITY,
 	SESSION_RETIREMENT_CAPABILITY,
@@ -54,6 +57,7 @@ import {
 	SESSION_KIND_CAPABILITY,
 	SESSION_RELOCATION_CAPABILITY,
 	SESSION_STATUS_CAPABILITY,
+	STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 	STREAM_START_TIMEOUT_STATE_CAPABILITY,
 	TOOL_BARRIER_CAPABILITY,
 	UNLOAD_GRACEFUL_CAPABILITY,
@@ -137,6 +141,7 @@ export function multiSessionHostCapabilities(options: {
 			STEER_WHEN_IDLE_CAPABILITY,
 			CONTINUE_FROM_LEAF_CAPABILITY,
 			ABORT_KEEP_QUEUED_CAPABILITY,
+			STOP_KEEP_PERSON_QUEUED_CAPABILITY,
 			EVAL_CELLS_CAPABILITY,
 			// `list_background`, the `background_set` event and the whole-set background stop (senpi#7862).
 			BACKGROUND_SET_CAPABILITY,
@@ -151,6 +156,8 @@ export function multiSessionHostCapabilities(options: {
 			SESSION_HELD_CAPABILITY,
 			"session_row_hold",
 			"external_admission_position",
+			// `admit_external_message { deliverAs: "notice" }`: a delivery that never starts or adds a turn (senpi#7964).
+			DELIVERY_NOTICE_CAPABILITY,
 			RESUME_SESSION_CAPABILITY,
 			STREAM_START_TIMEOUT_STATE_CAPABILITY,
 			ATTENDED_CAPABILITY,
@@ -231,6 +238,10 @@ export function multiSessionHostCapabilities(options: {
 			RETRY_FALLBACK_PROFILE_CAPABILITY,
 			// Each session's instructions and tool policy narrow its own runtime, held on its launch profile (omo#13057).
 			SESSION_PERSONA_CAPABILITY,
+			// The persona is recorded in the session file and every reopen runs under it (senpi#7979).
+			SESSION_PERSONA_DURABLE_CAPABILITY,
+			// A persona's grants are that session's own policy, enforced by its runtime and its extensions (senpi#7944).
+			SESSION_GRANTS_CAPABILITY,
 			// A session can be opened in memory only: no file, no record, gone with its last attachment (senpi#7567).
 			SESSION_PERSISTENCE_NONE_CAPABILITY,
 			// A no-tools session's `bash` is refused with `tools_disabled`, not only hidden from its model (senpi#7567).

@@ -84,6 +84,7 @@ export function replyOpen(
 			data: {
 				...beside,
 				sessionId: opened.sessionId,
+				durableSessionId: opened.durableSessionId,
 				state,
 				...(host.writer.currentConnection()?.startsWith("generation-route-") && opened.sessionPath
 					? {

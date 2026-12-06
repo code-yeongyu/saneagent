@@ -21,7 +21,7 @@ import type { RpcProjectMcpServers } from "./project-mcp-commands.ts";
 import type { RpcProjectSkillFile } from "./project-skill-commands.ts";
 import type { RpcUserSkillFile } from "./user-skill-commands.ts";
 import type { RpcProjectSettings, RpcProjectTrust } from "./project-workspace-commands.ts";
-import type { RpcAbortQuiesce, RpcEffectAnswer, RpcQueuedInputChange } from "./rpc-effect-answer-types.ts";
+import type { RpcAbortQuiesce, RpcEffectAnswer, RpcQueuedInputChange, RpcStopKept } from "./rpc-effect-answer-types.ts";
 import type { EditAssistantMessageResult, EditUserMessageResult, NavigateTreeResult } from "./rpc-result-types.ts";
 import type { RpcProviderAccount } from "./rpc-session-state-types.ts";
 import type { RpcMoveSessionResponse } from "./session-move-wire.ts";
@@ -80,7 +80,7 @@ export type RpcMutationResponse =
 			type: "response";
 			command: "abort";
 			success: true;
-			data?: RpcEffectAnswer | (Partial<RpcEffectAnswer> & RpcAbortQuiesce);
+			data?: ((RpcEffectAnswer | (Partial<RpcEffectAnswer> & RpcAbortQuiesce)) & Partial<RpcStopKept>) | RpcStopKept;
 	  }
 	| {
 			id?: string;
@@ -102,7 +102,7 @@ export type RpcMutationResponse =
 			type: "response";
 			command: "interrupt";
 			success: true;
-			data: InterruptOutcome;
+			data: InterruptOutcome & Partial<RpcStopKept>;
 	  }
 	| { id?: string; type: "response"; command: "abort_compaction"; success: true }
 	| { id?: string; type: "response"; command: "reload"; success: true; data: { cancelled: boolean; reason?: string } }

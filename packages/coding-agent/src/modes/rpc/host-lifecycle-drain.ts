@@ -9,7 +9,7 @@ import { readProcessStartTime } from "../../utils/process-identity.ts";
 import { type ChildPresenceProbe, HostChildIdentity, signalProvenChild } from "./host-child-identity.ts";
 import { type HostStopSender, recordHostCrash } from "./host-crash-record.ts";
 import type { HostGenerationPaths } from "./host-daemon-paths.ts";
-import { DEFAULT_HANDOFF_GRACE_MS, HANDOFF_GRACE_MS_ENV, parseIdleExitMs } from "./host-lifecycle-policy.ts";
+import { handoffGraceMs } from "./host-lifecycle-policy.ts";
 import { watchDrainRequest, writeDrainRequest, writeDrainWatch } from "./host-stop-intent.ts";
 import { type SupersessionPointer, watchForSupersession } from "./host-supersession.ts";
 import { errorMessage, supervisorLog } from "./host-supervisor-log.ts";
@@ -60,7 +60,7 @@ export class SupervisorDrain {
 		this.draining = true;
 		this.beginStopping();
 		supervisorLog("draining into the next generation");
-		const graceMs = parseIdleExitMs(process.env[HANDOFF_GRACE_MS_ENV]) ?? DEFAULT_HANDOFF_GRACE_MS;
+		const graceMs = handoffGraceMs(process.env);
 		this.armGrace(graceMs, graceMs);
 		// The listening handle is deliberately NOT closed: libuv unlinks a pipe's bound NAME when it
 		// closes, and after a handoff that name is the successor's entry. Nothing can reach this

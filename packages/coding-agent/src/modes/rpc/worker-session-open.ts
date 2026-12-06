@@ -18,6 +18,7 @@ import {
 	sessionIdentity,
 } from "./session-registry.ts";
 import { releaseWithinGrace } from "./session-teardown.ts";
+import { adoptRuntimePersona } from "./session-entry-persona.ts";
 import type { SessionWorkerClient } from "./session-worker-client.ts";
 import {
 	closedByWorkerDeath,
@@ -197,6 +198,7 @@ export async function openWorkerSession(
 				: new RpcSessionRegistryError("open_failed", workerFailure.replace(/^open_failed: /, ""));
 		entry.durableSessionId = snapshot.state.sessionId;
 		entry.cwd = snapshot.state.cwd;
+		adoptRuntimePersona(entry, snapshot.persona);
 		entry.state = "open";
 		return host.openResult(handle, entry);
 	} catch (cause) {

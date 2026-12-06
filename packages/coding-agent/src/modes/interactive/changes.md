@@ -1,3 +1,40 @@
+## 2026-11-22 - Long ask-user questions stay readable in the widget and the fullscreen dock (senpi#4331)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/components/ask-user-async-widget.ts`: the pending-question widget wraps the question to the terminal width with `wrapTextWithAnsi` instead of cutting it with an ellipsis; every wrapped row keeps the click-to-expand hit.
+- `packages/coding-agent/src/modes/interactive/chat-viewport.ts`: the fullscreen input dock is wrapped in a `ScrollView` (follows its end, chains unused wheel deltas to the transcript, no scrollbar), so a dock taller than the screen scrolls instead of clipping its rows.
+
+### Why
+
+- A long ask-user question ended in an ellipsis in the widget, and in fullscreen mode the expanded question overlay lost its bottom rows (question end, options, hints) when it was taller than the screen, with no way to reach them (senpi#4331).
+
+### Why an extension could not handle it
+
+- The widget and the fullscreen dock layout are core interactive-mode rendering; extensions cannot replace how the built-in ask-user widget renders or how the dock is laid out.
+
+### Expected merge conflict zones
+
+- LOW: `createChatViewport` return block in `chat-viewport.ts`; the question-row block of `AskUserAsyncWidget.render` in `ask-user-async-widget.ts`.
+
+## 2026-12-01 - Fallback notices say a fallback is turn-scoped; a server-fallback abort ends the turn (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/modes/interactive/interactive-mode.ts`: the model-fallback notice adds that the next turn starts on the chosen model again when `scope` is `"turn"`; the server-fallback-abort notice says the turn ends on the decline and the exchange is left out of later requests, instead of promising a chain retry.
+
+### Why
+
+- A policy refusal no longer walks the fallback chain, and every fallback is turn-scoped by default (senpi#7989).
+
+### Why an extension could not handle it
+
+- These notices are the interactive mode's own rendering of core session events.
+
+### Expected merge conflict zones
+
+- LOW: `interactive-mode.ts` `retry_fallback_applied` and `server_fallback_aborted` cases.
+
 ## 2026-11-30 - Terminal control endpoint advertises stream_start_timeout_state (senpi#7889)
 
 ### What changed

@@ -13,8 +13,8 @@ export type SessionRef = string;
 export type SessionRow = Awaited<ReturnType<RpcClient["listSessions"]>>[number];
 
 /**
- * Where a reference points. `parked` is a session the host no longer lists (idle park, handoff)
- * whose transcript still exists; `open_session { sessionPath }` resumes it.
+ * Where a reference points. `parked` is a session the host has not loaded (idle park, handoff, a `dormant` row of
+ * senpi#7609) whose transcript still exists; `open_session { sessionPath }` resumes it, retained.
  */
 export type ResolvedSessionRef =
 	| { readonly kind: "live"; readonly row: SessionRow }
@@ -32,7 +32,7 @@ export async function resolveSessionRef(
 ): Promise<ResolvedSessionRef> {
 	const rows = await client.listSessions();
 	const handle = rows.find((row) => row.sessionId === ref);
-	if (handle) return { kind: "live", row: handle };
+	if (handle) return fromRow(handle);
 	if (isSessionId(ref)) {
 		const byId = await resolveDurableId(ref, rows, agentDir);
 		if (byId) return byId;
@@ -40,8 +40,15 @@ export async function resolveSessionRef(
 	const named = rows.filter((row) => row.name === ref);
 	if (named.length > 1) return { kind: "ambiguous", candidates: named.map((row) => row.sessionId) };
 	const live = named[0] ?? rows.find((row) => row.sessionPath !== undefined && samePath(row.sessionPath, ref));
-	if (live) return { kind: "live", row: live };
+	if (live) return fromRow(live);
 	return looksLikePath(ref) ? parkedByPath(ref) : { kind: "unknown" };
+}
+
+/** A dormant row (senpi#7609) is a parked session the host lists without loading it: it resumes as any park does. */
+function fromRow(row: SessionRow): ResolvedSessionRef {
+	if (Reflect.get(row, "dormant") === true && row.sessionPath !== undefined && row.durableSessionId !== undefined)
+		return parked({ path: row.sessionPath, cwd: row.cwd, id: row.durableSessionId });
+	return { kind: "live", row };
 }
 
 /**
@@ -64,7 +71,7 @@ async function resolveDurableId(
 		...transcripts.map((session) => canonicalSessionPath(session.path, outsideThisMachine)),
 	]);
 	if (files.size > 1) return { kind: "ambiguous", candidates: [...files] };
-	if (liveRows[0]) return { kind: "live", row: liveRows[0] };
+	if (liveRows[0]) return fromRow(liveRows[0]);
 	return transcripts[0] ? parked(transcripts[0]) : undefined;
 }
 

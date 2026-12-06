@@ -1,3 +1,117 @@
+## 2026-12-05 - The CI check step's heap-cap comment describes the current command (senpi#4783)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `Check` step's comment now says `NODE_OPTIONS` caps the heap of each Node process `npm run check` starts, and that the type check runs in `bun check`, outside that cap. The value itself is unchanged.
+
+### Why
+
+- The comment still said it capped "each sequential tsc heap", but the type check moved from Node `tsc` to `bun check` (#4770).
+
+### Why an extension could not handle it
+
+- CI workflow files are repository tooling, outside the extension surface.
+
+### Expected merge conflict zones
+
+- LOW: the `Check` step's `env` comment in `.github/workflows/ci.yml`.
+
+## 2026-12-04 - Branch CI dispatches no longer share the main checkpoint's concurrency group (senpi#8047)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `main-checkpoint` concurrency group now holds the scheduled checkpoint and a `workflow_dispatch` on `main` only; a dispatch on any other ref runs in its own `dispatch-<ref>` group.
+
+### Why
+
+- A branch diagnostic dispatch and the 30-minute checkpoint replaced each other's queued run: on 2026-12-03 dispatches waited a mean 13.1 minutes behind a running checkpoint and three ended cancelled with no job run, and a checkpoint was cancelled by a dispatch.
+
+### Why an extension could not handle it
+
+- CI concurrency is workflow configuration; no runtime extension point reaches it.
+
+### Expected merge conflict zones
+
+- LOW: the `concurrency.group` expression in `.github/workflows/ci.yml`; upstream does not carry the checkpoint group.
+
+## 2026-12-03 - Catalog refresh pull requests run the heavy Linux jobs before they auto-merge (senpi#8035)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` `heavy` output is also true for a pull request whose head branch starts with `automation/`, so the catalog refresh PRs (`automation/model-catalog-refresh`, `automation/opengateway-catalog-refresh`) run `test-workspaces`, `test-coding-agent`, `codemode-tests` and `fused-equivalence` before `ci / Check and test` passes.
+
+### Why
+
+- The refresh PRs enable auto-merge and have no lane run before merge, so after senpi#7904 nothing ran the `packages/ai` catalog tests on them. Three OpenGateway refreshes (#8020-#8022) dropped rows the ai tests pin, merged on the light checks, and main stayed red from 02:11Z on 2026-12-03 until #8036.
+
+### Why an extension could not handle it
+
+- CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the `platform-scope` job outputs in `ci.yml`.
+
+## 2026-12-03 - macOS CI runs the host system PATH regression (senpi#8027)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `macos-combined` job runs `test/suite/regressions/8027-host-system-path.test.ts` in a step "Host system PATH regression" after the supervisor regressions, inside their temp snapshot and check.
+
+### Why
+
+- The darwin case of that test (a host launched with a launchd-style PATH resolves `sysctl` in `tool.bash`) runs only on macOS, and `macos-combined` runs only the test files it names.
+
+### Why an extension could not handle it
+
+- CI workflow configuration, not runtime behavior.
+
+### Expected merge conflict zones
+
+- LOW: the step list of `macos-combined` after "Supervisor owner, normal-stop and compiler regressions".
+
+## 2026-12-01 - The WebView launch suite runs alone, after the other WebView files (senpi#7984)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `macos-combined` and `webview-kernel` jobs no longer list `test/js-kernel-webview-launch.test.ts` in their WebView suites step; a new step, "Run the WebView launch suite alone", identical in both jobs, runs that file by itself right after, writing `vitest-webview-launch.json`. The executed-suites check reads both reports and runs only after both steps passed. Job caps grow by the new step's 5 minutes (`macos-combined` 104, `webview-kernel` 10).
+
+### Why
+
+- The senpi#4174 test names the `code_sign_clone` its Chrome made as the one entry new in the host-wide clone folder across its launch; no process attribute ties a clone to its browser. Run beside the other WebView files, another file's Chrome launch landed in that window on all three attempts (main went red on #7986, reverted by #7991). Its launches need the host to themselves, so the file runs alone.
+
+### Why an extension could not handle it
+
+- CI workflow.
+
+### Expected merge conflict zones
+
+- LOW: the WebView steps of the `macos-combined` and `webview-kernel` jobs in `ci.yml`.
+
+## 2026-12-01 - PR CI green merges; a red main run auto-reverts the culprit merge (senpi#7969)
+
+### What changed
+
+- `.github/workflows/ci.yml`: the `platform-scope` classify step passes only the event; the header comments name `ci-pr.yml` as the pull request caller and `auto-revert.yml` as the red-main follow-up.
+- `.github/workflows/ci-pr.yml` (new): every pull request calls `ci.yml` from a job named `ci`, so the required `ci / Check and test` keeps its name. It replaces `ci-full-label.yml`.
+- `.github/workflows/auto-revert.yml` (new): on a failed `CI` push run on `main` runs `scripts/auto-revert.mjs` with `UPSTREAM_AUTOMATION_TOKEN`.
+- `.github/workflows/native-prebuilds.yml`: the `full_ci` `workflow_call` input is gone; a pull request classifies by its event only.
+- `.github/workflows/read-summary-binary-parity.yml`, `.github/workflows/session-worker-compile.yml`: no `workflow_call` trigger and no label input to the classifier.
+- `.github/workflows/publish-npm.yml`: the `ci_basis_receipt` and `ci_basis_head` inputs and the "Accept or refuse the CI-basis receipt" step are gone; the hotfix admission no longer reads them.
+- Deleted: `review-claims.yml`, `automation-branch-guard.yml`, `ci-full-label.yml`, `platform-red.yml`, `cancel-closed-pr-runs.yml`.
+
+### Why
+
+- The merge rule is now PR CI green -> merge, with the full suite on main after the merge and an automatic revert when it is red. The review-claim gate, the run-full-ci label, platform-red tracking, the CI-basis receipt and the closed-PR run canceller only gated or reported around that rule.
+
+### Why an extension could not handle it
+
+- These are repository CI and release workflows; no extension runs in them.
+
+### Expected merge conflict zones
+
+- LOW: the `on:` and header comments of `ci.yml`, the classify steps of the three platform workflows, the dispatch inputs and release job of `publish-npm.yml`.
+
 ## 2026-12-01 - A release commit cut before senpi#7902 packages the way it shipped (senpi#7920)
 
 ### What changed

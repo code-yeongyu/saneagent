@@ -214,6 +214,12 @@ export interface ProviderRequestOptions<TModel = Model<Api>> {
 	 */
 	affinitySessionId?: string;
 	/**
+	 * The originating session's policy (`open_session.persona.grants`); absent is unrestricted. A subprocess-backed
+	 * provider that loads instruction files, skills or prompt text of its own loads none the grants omit
+	 * (`context.files`, `skills`, `extensions.prompt`). Other providers ignore it.
+	 */
+	sessionGrants?: readonly string[];
+	/**
 	 * Identifies whether the stream belongs to the main agent loop or an auxiliary request.
 	 * An absent value must be treated as auxiliary as a fail-safe.
 	 */
@@ -854,6 +860,11 @@ export interface NestedToolCallRecord {
 	/** `unfinished`: the call was still running when the calling tool finished. */
 	status: "ok" | "error" | "unfinished";
 	durationMs?: number;
+	/** Stage times on instrumented sessions. A call blocked before execution spends all its time in preflight. */
+	preflightMs?: number;
+	executeMs?: number;
+	afterMs?: number;
+	slowestHandlers?: { hookName: "PreToolUse" | "PostToolUse"; extensionPath: string; durationMs: number }[];
 	/** Error text, truncated. */
 	error?: string;
 }

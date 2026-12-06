@@ -44,6 +44,18 @@ import { getSavedProjectTrust, ProjectTrustStore } from "./trust-manager.ts";
 export interface CreateAgentSessionRuntimeResult extends CreateAgentSessionResult {
 	services: AgentSessionServices;
 	diagnostics: AgentSessionRuntimeDiagnostic[];
+	/** The persona the session runs under when its file records one or its opener named one (senpi#7979). */
+	persona?: SessionPersona;
+}
+
+/** The profile with the persona the factory found the session running under; the file's record wins (senpi#7979). */
+function withRuntimePersona(
+	profile: Readonly<AgentSessionLaunchProfile> | undefined,
+	persona: SessionPersona | undefined,
+	cwd: string,
+): Readonly<AgentSessionLaunchProfile> | undefined {
+	if (persona === undefined || persona === profile?.persona) return profile;
+	return Object.freeze({ ...(profile ?? { cwd }), persona });
 }
 
 /** Immutable flags selected when a runtime is first launched. */
@@ -527,7 +539,11 @@ export class AgentSessionRuntime {
 
 	private async apply(result: CreateAgentSessionRuntimeResult, hold?: SessionHold): Promise<void> {
 		// Every apply installs a replacement: from here the runtime's profile no longer carries the opener's label.
-		this._launchProfile = replacementLaunchProfile(this._launchProfile);
+		this._launchProfile = withRuntimePersona(
+			replacementLaunchProfile(this._launchProfile),
+			result.persona,
+			result.session.sessionManager.getCwd(),
+		);
 		this._sessionHold =
 			hold ?? (await holdActiveSession(result.session.sessionManager, false, this._launchProfile?.holderEndpoint));
 		// The replacement was built from the profile read before its runtime was created; an attach
@@ -853,10 +869,13 @@ export class AgentSessionRuntime {
 
 // A persisted session is written to disk with its first assistant message, so one that has an
 // assistant message and no file was moved away after it was read.
+// Streamed, and stopped at the first assistant message: `getEntries()` held every body of the session at once on every
+// open (omo#15434).
 async function wasFlushed(sessionManager: SessionManager): Promise<boolean> {
-	return (await sessionManager.getEntries()).some(
-		(entry) => entry.type === "message" && entry.message.role === "assistant",
-	);
+	for await (const entry of sessionManager.entries()) {
+		if (entry.type === "message" && entry.message.role === "assistant") return true;
+	}
+	return false;
 }
 
 async function holdActiveSession(
@@ -899,7 +918,7 @@ export async function createAgentSessionRuntime(
 			createRuntime,
 			result.diagnostics,
 			result.modelFallbackMessage,
-			options.launchProfile,
+			withRuntimePersona(options.launchProfile, result.persona, options.cwd),
 			hold,
 		);
 	} catch (error) {

@@ -102,7 +102,7 @@ export default function openaiImageGenExtension(pi: ExtensionAPI): void {
 			if (kind !== "native") return undefined;
 			return { systemPrompt: `${event.systemPrompt}\n${OPENAI_IMAGE_GEN_SECTION}` };
 		},
-		{ previewSafe: true },
+		{ previewSafe: true, policySafe: true },
 	);
 
 	// Runs for every assistant message regardless of arbitration state: whichever

@@ -294,6 +294,8 @@ export function createInProcessRig(
 	return {
 		registry,
 		router,
+		/** The host's event writer: a fake binding answers a request after its handler returned through it. */
+		writer,
 		turns,
 		teardown,
 		settle,

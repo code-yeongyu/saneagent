@@ -15,6 +15,7 @@ import type { RpcSessionState } from "./rpc-types.ts";
 import type { SealedAnswer, SealedAnswerReply, SecretInputOutcome } from "./secret-input-requests.ts";
 import type { SessionBootstrap } from "./session-acceptance-lane.ts";
 import type { RpcSessionLaunchProfile } from "./session-registry.ts";
+import type { SessionPersona } from "../../core/session-persona.ts";
 import { RpcSessionRegistryError } from "./session-registry-types.ts";
 
 export const SESSION_WORKER_LIMITS = {
@@ -82,6 +83,8 @@ export interface WorkerSnapshot {
 	streaming: boolean;
 	/** The session file's archived flag, read in the isolate that owns the file. */
 	archived: boolean;
+	/** The persona the isolate's session runs under, its file's record included (senpi#7979). */
+	persona?: SessionPersona;
 	/** The session file's Done flag and how it was reached, read like `archived`. */
 	settled: boolean;
 	settledBy?: ThreadSettledBy;

@@ -25,13 +25,13 @@ export function isExcludedFromTurnRetry(message: AssistantMessage, contextWindow
 /**
  * The turn retry engine's own transient-failure decision (overloaded, rate limit, server errors). The interactive
  * transcript reads the same predicate, so a row is folded into the retry episode only for a failure the engine retries
- * (senpi#6012).
+ * (senpi#6012). A policy refusal is the model's answer, not a failure to recover: it is never retried (senpi#7989).
  */
 export function isTurnRetryableFailure(message: AssistantMessage, contextWindow: number): boolean {
 	const text = fallbackClassificationText(message.errorMessage);
 	const failure = text === message.errorMessage ? message : { ...message, errorMessage: text };
 	if (isExcludedFromTurnRetry(failure, contextWindow)) return false;
-	if (isClassifierRefusal(failure)) return true;
+	if (isClassifierRefusal(failure)) return false;
 	if (!text) return false;
 	if (failure.stopReason === "aborted") return isProviderTimeoutError(failure);
 	return isRetryableAssistantError(failure);

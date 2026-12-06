@@ -90,7 +90,6 @@ describe("runPreflight in hotfix mode", () => {
 		tagExists: () => false,
 		published: () => false,
 		assertPublishSetKnown: () => {},
-		platformBlockers: () => assert.fail("a hotfix does not read main's platform legs"),
 		checkRuns: () => assert.fail("a hotfix does not read main's CI"),
 		hotfix: admissible(),
 		...overrides,

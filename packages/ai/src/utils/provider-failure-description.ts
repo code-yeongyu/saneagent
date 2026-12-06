@@ -60,6 +60,8 @@ const RECOVERY_SENTENCE: Record<NonNullable<ProviderStallDescriptionOptions["rec
 
 const OUT_OF_CREDIT_PATTERN =
 	/credit[- ]balance|insufficient[_ -]quota|purchase credits|credits[-_ ]required|credits are required|out of credits?\b/i;
+const FIXED_OVERHEAD_OVERFLOW_PATTERN = /Fixed request overhead\b.*compaction cannot reduce it/i;
+const BARE_PROMPT_TOO_LONG_PATTERN = /^\s*prompt (?:is )?too long(?:\s*\([^)]*\))?\s*[.!]?\s*$/i;
 
 function transportSymptom(errorMessage: string, subject: string): string | undefined {
 	if (WEBSOCKET_CLOSED_PATTERN.test(errorMessage)) {
@@ -96,6 +98,12 @@ export function describeProviderFailureForUser(
 	if (!message) return undefined;
 	if (isAnthropicThirdPartyBillingMessage(message)) {
 		return describeAnthropicThirdPartyBilling(options.model?.split("/")[0]);
+	}
+	if (FIXED_OVERHEAD_OVERFLOW_PATTERN.test(message)) {
+		return message;
+	}
+	if (BARE_PROMPT_TOO_LONG_PATTERN.test(message)) {
+		return `The request exceeded the model's context window (${message}). Compact the conversation, disable unused tools or connectors, start a new session, or switch to a model with a larger context window.`;
 	}
 	// The sentinel stays on the message for the classifiers that key on it; the reader gets the step (senpi#4329).
 	if (message.startsWith(PROVIDER_NOT_CONFIGURED_PREFIX)) {

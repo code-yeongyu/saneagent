@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { PLATFORM_WORKFLOWS } from "./ci-platform-red.mjs";
-import { classify, FULL_CI_LABEL, HEAVY_JOBS, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
+import { classify, HEAVY_JOBS, PLATFORM_JOBS, verifyNeeds } from "./ci-platform-scope.mjs";
 
 const workflowDir = new URL("../.github/workflows/", import.meta.url);
 const workflow = (file) => parse(readFileSync(new URL(file, workflowDir), "utf8"));
@@ -17,19 +16,26 @@ const script = fileURLToPath(new URL("./ci-platform-scope.mjs", import.meta.url)
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const FULL_IF = "needs.platform-scope.outputs.full == 'true'";
 const CLASSIFY = "ci-platform-scope.mjs classify";
+// The workflows with macOS/Windows legs, by file and workflow name.
+const PLATFORM_WORKFLOWS = {
+	"ci.yml": "CI",
+	"native-prebuilds.yml": "Native Prebuilds",
+	"read-summary-binary-parity.yml": "Read summary binary parity",
+	"session-worker-compile.yml": "Compiled session worker",
+};
 const LINUX_MATRIX = (job) => Array.isArray(job.strategy?.matrix?.os) && job.strategy.matrix.os.every((label) => /^ubuntu-/.test(label));
 
 // Runs a workflow's own classify step (its run text and env expressions) the way the runner would, for one event.
-function decide(file, jobName, { event, labels, prLabels }) {
+function decide(file, jobName, { event }) {
 	const step = workflow(file).jobs[jobName].steps.find((candidate) => candidate.run?.includes(CLASSIFY));
 	assert.ok(step, `${file}: ${jobName} has no classify step`);
 	const dir = mkdtempSync(join(tmpdir(), "ci-platform-scope-"));
 	try {
 		const output = join(dir, "output");
 		writeFileSync(output, "");
-		const env = { ...process.env, GITHUB_OUTPUT: output, EVENT_NAME: event, PR_LABELS: prLabels ?? JSON.stringify(event === "pull_request" ? labels : null) };
+		const env = { ...process.env, GITHUB_OUTPUT: output, EVENT_NAME: event };
 		for (const [name, value] of Object.entries(step.env ?? {})) {
-			if (!["EVENT_NAME", "PR_LABELS"].includes(name)) env[name] = String(value);
+			if (name !== "EVENT_NAME") env[name] = String(value);
 		}
 		const run = spawnSync("bash", ["-c", step.run], { cwd: repoRoot, encoding: "utf8", env });
 		assert.equal(run.status, 0, `${file}: ${run.stderr}`);
@@ -40,18 +46,10 @@ function decide(file, jobName, { event, labels, prLabels }) {
 }
 
 describe("platform scope classifier (senpi#6834)", () => {
-	it("keeps every unlabelled pull request on Linux, whatever its diff", () => {
-		assert.deepEqual(classify({ event: "pull_request", labels: [] }).full, false);
-		assert.deepEqual(classify({ event: "pull_request", labels: ["bug", "needs-review"] }).full, false);
-		// A merge queue run carries no labels; none of these workflows uses one today.
-		assert.deepEqual(classify({ event: "merge_group", labels: [] }).full, false);
-	});
-
-	it("runs the full set for the run-full-ci label and for every event that is not a pull request", () => {
-		assert.equal(classify({ event: "pull_request", labels: ["bug", FULL_CI_LABEL] }).full, true);
-		for (const event of ["push", "workflow_dispatch", "schedule"]) {
-			assert.equal(classify({ event, labels: [] }).full, true, event);
-		}
+	// senpi#7969: the event alone decides; no label turns the platform set on for a pull request.
+	it("keeps every pull request on Linux and runs the full set for every other event", () => {
+		for (const event of ["pull_request", "pull_request_target", "merge_group"]) assert.equal(classify({ event }).full, false, event);
+		for (const event of ["push", "workflow_dispatch", "schedule"]) assert.equal(classify({ event }).full, true, event);
 	});
 
 	it("writes the decision to GITHUB_OUTPUT from the CLI", () => {
@@ -59,13 +57,12 @@ describe("platform scope classifier (senpi#6834)", () => {
 		try {
 			const output = join(dir, "output");
 			writeFileSync(output, "");
-			const run = (event, labels) => spawnSync(process.execPath, [script, "classify", "--event", event, "--labels", labels],
-				{ encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
-			for (const [event, labels] of [["pull_request", "[]"], ["pull_request", JSON.stringify([FULL_CI_LABEL])], ["push", "null"]]) {
-				const result = run(event, labels);
+			for (const event of ["pull_request", "push"]) {
+				const result = spawnSync(process.execPath, [script, "classify", "--event", event],
+					{ encoding: "utf8", env: { ...process.env, GITHUB_OUTPUT: output } });
 				assert.equal(result.status, 0, result.stderr);
 			}
-			assert.equal(readFileSync(output, "utf8"), "full=false\nfull=true\nfull=true\n");
+			assert.equal(readFileSync(output, "utf8"), "full=false\nfull=true\n");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -122,29 +119,15 @@ describe("pull request runners across every workflow (senpi#6834)", () => {
 		});
 	}
 
-	it("decides from the run-full-ci label alone in every workflow that classifies", () => {
+	it("decides from the event alone in every workflow that classifies", () => {
 		const scoped = [["ci.yml", "platform-scope"], ["read-summary-binary-parity.yml", "platform-scope"], ["session-worker-compile.yml", "platform-scope"], ["native-prebuilds.yml", "plan"]];
 		for (const [file, job] of scoped) {
-			assert.equal(decide(file, job, { event: "pull_request", labels: ["bug"] }), "full=false\n", file);
-			assert.equal(decide(file, job, { event: "pull_request", labels: [FULL_CI_LABEL] }), "full=true\n", file);
-			assert.ok(!workflow(file).jobs[job].steps.some((step) => /pulls\/.*\/files/.test(step.run ?? "")), `${file} reads no diff`);
+			assert.equal(decide(file, job, { event: "pull_request" }), "full=false\n", file);
+			const steps = workflow(file).jobs[job].steps;
+			assert.ok(!steps.some((step) => /pulls\/.*\/files/.test(step.run ?? "")), `${file} reads no diff`);
+			assert.ok(!steps.some((step) => /labels/.test(JSON.stringify(step.env ?? {}))), `${file} reads no label`);
 		}
-		for (const [file, job] of scoped.slice(0, 3)) assert.equal(decide(file, job, { event: "push", labels: [] }), "full=true\n", file);
-	});
-
-	it("builds darwin/win32 native targets on a labelled PR only in the label call, never in the PR's own run (review L4)", () => {
-		const scope = workflow("native-prebuilds.yml").jobs.plan.steps.find((step) => step.run?.includes(CLASSIFY));
-		// Evaluates the PR_LABELS expression the way the runner does, for one value of inputs.full_ci.
-		const labelsFor = (fullCi) => String(scope.env.PR_LABELS).replace(/^\$\{\{(.*)\}\}$/, (_, expr) => {
-			const js = expr.replace(/inputs\.full_ci/g, JSON.stringify(fullCi ?? null))
-				.replace("toJSON(github.event.pull_request.labels.*.name)", JSON.stringify(JSON.stringify(["bug", FULL_CI_LABEL])));
-			assert.doesNotMatch(js, /github\.|inputs\./, `unsupported expression: ${expr}`);
-			return String(Function(`return (${js});`)());
-		});
-		const event = "pull_request";
-		assert.equal(decide("native-prebuilds.yml", "plan", { event, prLabels: labelsFor(undefined) }), "full=false\n");
-		assert.equal(decide("native-prebuilds.yml", "plan", { event, prLabels: labelsFor(true) }), "full=true\n");
-		assert.deepEqual(workflow("ci-full-label.yml").jobs["native-prebuilds"].with, { full_ci: true });
+		for (const [file, job] of scoped.slice(0, 3)) assert.equal(decide(file, job, { event: "push" }), "full=true\n", file);
 	});
 });
 
@@ -209,8 +192,8 @@ describe("ci.yml wiring", () => {
 		assert.match(verify.run, /--heavy "\$\{\{ needs\.platform-scope\.outputs\.heavy \}\}"/);
 	});
 
-	it("runs the heavy Linux jobs on every event but a pull request (senpi#7904)", () => {
-		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' }}");
+	it("runs the heavy Linux jobs on every event but a pull request, and on catalog refresh pull requests (senpi#7904, senpi#8035)", () => {
+		assert.equal(jobs["platform-scope"].outputs.heavy, "${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'automation/') }}");
 		for (const name of ["build-coding-agent", "codemode-tests", "fused-equivalence"]) {
 			assert.equal(jobs[name].if, "needs.platform-scope.outputs.heavy == 'true'", name);
 		}
@@ -218,33 +201,22 @@ describe("ci.yml wiring", () => {
 		for (const name of HEAVY_JOBS) assert.ok(jobs["check-and-test"].needs.includes(name), name);
 	});
 
-	it("still runs on main pushes and through the label workflow", () => {
+	it("still runs on main pushes and through the pull request workflow", () => {
 		// senpi#7839: a hotfix branch push runs the full matrix after the hotfix is published.
 		assert.deepEqual(on.push, { branches: ["main", "hotfix/v*"] });
 		assert.ok("workflow_call" in on);
 	});
 });
 
-describe("run-full-ci label workflow", () => {
-	const label = workflow("ci-full-label.yml");
+// senpi#7969: the required "ci / Check and test" reports on every pull request through ci-pr.yml's `ci` job.
+describe("pull request workflow", () => {
+	const pr = workflow("ci-pr.yml");
 
-	it("runs every workflow with macOS/Windows legs in full when the label is added and on every later push of the labelled PR (senpi#4968, senpi#6834)", () => {
-		assert.deepEqual(label.on.pull_request.types, ["labeled", "opened", "synchronize", "reopened"]);
-		const callers = Object.values(label.jobs);
-		assert.deepEqual(callers.map((job) => job.uses.replace("./.github/workflows/", "")).sort(), Object.keys(PLATFORM_WORKFLOWS).sort());
-		for (const [name, job] of Object.entries(label.jobs)) {
-			if (name === "ci") continue;
-			assert.equal(
-				job.if,
-				`contains(github.event.pull_request.labels.*.name, '${FULL_CI_LABEL}') && (github.event.action != 'labeled' || github.event.label.name == '${FULL_CI_LABEL}')`,
-				name,
-			);
-		}
-	});
-
-	// senpi#7904: the required "ci / Check and test" reports on every pull request; only another label never restarts it.
-	it("calls ci.yml on every pull request event, so its fan-in always reports", () => {
-		assert.equal(label.jobs.ci.if, `github.event.action != 'labeled' || github.event.label.name == '${FULL_CI_LABEL}'`);
+	it("calls ci.yml from a job named ci on every pull request push, with no label condition", () => {
+		assert.deepEqual(pr.on.pull_request.types, ["opened", "synchronize", "reopened"]);
+		assert.deepEqual(Object.keys(pr.jobs), ["ci"]);
+		assert.equal(pr.jobs.ci.uses, "./.github/workflows/ci.yml");
+		assert.equal(pr.jobs.ci.if, undefined);
 	});
 });
 
@@ -266,20 +238,6 @@ describe("workflows with macOS/Windows legs", () => {
 		const files = Object.keys(PLATFORM_WORKFLOWS);
 		const pr = (workflowName, sha = "s1") => ({ event: "pull_request", workflow: workflowName, ref: "refs/pull/7/merge", pr: 7, sha });
 		const push = (workflowName, sha) => ({ event: "push", workflow: workflowName, ref: "refs/heads/main", pr: undefined, sha });
-		const LABEL = workflow("ci-full-label.yml").name;
-
-		it("never shares a group between sibling workflows of one label run", () => {
-			const groups = files.map((file) => evaluate(workflow(file).concurrency.group, pr(LABEL)));
-			assert.equal(new Set(groups).size, files.length, groups.join(" | "));
-		});
-
-		it("never shares a group between a label run and the PR's own run", () => {
-			for (const file of files) {
-				const { group } = workflow(file).concurrency;
-				assert.notEqual(evaluate(group, pr(LABEL)), evaluate(group, pr(PLATFORM_WORKFLOWS[file])), file);
-			}
-		});
-
 		// ci.yml shares one main group, so a newer push replaces a main run still queued (senpi#7910); the others keep a
 		// group per commit. No workflow ever cancels a started main run.
 		it("cancels a superseded PR run but never a started main run", () => {

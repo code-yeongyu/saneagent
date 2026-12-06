@@ -1,3 +1,164 @@
+## 2026-12-05 - Reset shutdownStarted and reopen handle ledgers when an active runner restarts via session_start (senpi#8095)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/runner.ts` and `packages/coding-agent/src/core/extensions/extension-handle-ledger.ts`: when an active (non-stale) `ExtensionRunner` dispatches `session_start` (such as failed-reload recovery), reset `shutdownStarted = false` and reopen its non-builtin handle ledgers via `reopenRunnerHandles()` so a subsequent `dispose()` still delivers `session_shutdown { reason: "quit" }` and reclaims recovered resources.
+
+### Why
+
+- senpi#7546 (senpi#8072 K6): `emitSessionShutdownEvent` sets `shutdownStarted = true` and closes handle ledgers on `reason: "reload"`; without resetting on recovery `session_start`, `invalidate()` during a later `dispose()` skipped `startShutdownOnRetirement` and leaked revived kernels and handles.
+
+### Why an extension could not handle it
+
+- `ExtensionRunner.shutdownStarted` and `ExtensionHandleLedger` are private host lifecycle internals.
+
+### Expected merge conflict zones
+
+- LOW: `dispatchEmit` in `packages/coding-agent/src/core/extensions/runner.ts` and `reopenRunnerHandles` in `packages/coding-agent/src/core/extensions/extension-handle-ledger.ts`.
+
+## 2026-12-05 - Session-bound execution attribution (#8086)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/types.ts` describes the optional per-invocation session executor. `packages/coding-agent/src/core/extensions/runner.ts` exposes it with the existing active-runner guard.
+
+### Why
+- A session-wide callback cannot identify which of two overlapping cells requested work.
+
+### Why an extension could not handle it
+- The runner creates trusted invocation contexts; user-supplied arguments must not choose a transcript parent.
+
+### Expected merge conflict zones
+- LOW: tool context construction and its session actions.
+
+## 2026-12-05 - Target tool hook registrations by exact name (#8084)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/types.ts` and `packages/coding-agent/src/core/extensions/loader.ts` accept and retain per-registration tool names. `packages/coding-agent/src/core/extensions/runner.ts` and `packages/coding-agent/src/core/extensions/two-sided-forwarding.ts` select matching handlers before lifecycle, context, or forwarding work.
+
+### Why
+- A handler interested only in writes should incur no hook costs on an unrelated read. Undeclared handlers remain global.
+
+### Why an extension could not handle it
+- A guard inside a handler runs after the host has created its context and announced the handler.
+
+### Expected merge conflict zones
+- LOW: the `pi.on` overloads and loader registration, runner tool dispatch, and forwarding ordinal assignment.
+
+## 2026-11-22 - Let extensions respect defaultTools when enabling tools (senpi#3838)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts` adds the optional `respectDefaultTools` flag to `setActiveTools`. `packages/coding-agent/src/core/extensions/loader.ts` passes it through to the session.
+
+### Why
+
+- An extension restoring a previous toolset needs to respect current settings without changing existing callers of `setActiveTools`.
+
+### Why an extension could not handle it
+
+- The extension API needs to forward the option to the session that owns the effective selection.
+
+### Expected merge conflict zones
+
+- LOW: the `setActiveTools` signature and loader forwarding.
+
+## 2026-12-04 - `ExternalDeliverAs` takes `notice` (senpi#7964)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/session-control-types.ts`: `ExternalDeliverAs` adds `"notice"`, and `isSessionControlDeliveryDetails` accepts it.
+
+### Why
+
+- `pi.session.admitExternalMessage` can deliver a message that never starts or adds a turn.
+
+### Why an extension could not handle it
+
+- The type and predicate are the public admission contract.
+
+### Expected merge conflict zones
+
+- LOW: `ExternalDeliverAs` and `isSessionControlDeliveryDetails`.
+
+## 2026-12-01 - Revert policy `"turn"` on the extension settings surface (senpi#7989)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `RetryFallbackSettings.revertPolicy` and `ExtensionSessionSettings.setFallbackRevertPolicy` accept `"turn"`, the new default; `builtin/model-fallback/ui.ts` offers it in the `/model-fallback` menu.
+
+### Why
+
+- A fallback now ends with its turn unless the settings opt into staying (senpi#7989); extensions that read or set the policy must see the default.
+
+### Why an extension could not handle it
+
+- The type is the public extension contract itself.
+
+### Expected merge conflict zones
+
+- LOW: `types.ts` `RetryFallbackSettings` and `ExtensionSessionSettings`.
+
+## 2026-12-01 - ctx.session.grants and the policySafe declaration (senpi#7944)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionContext.session?: ExtensionSessionFacts` with `grants: ReadonlySet<string> | undefined`; `SystemPromptHandlerOptions.policySafe` (base of `BeforeAgentStartHandlerOptions`, and the `model_select` registration options); `ExtensionContextActions.getSessionGrants`; `Extension.policySafeHandlers`.
+- `packages/coding-agent/src/core/extensions/loader.ts`: records `{ policySafe: true }` registrations of `before_agent_start` and `model_select`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ctx.session` returns a fresh copy of the session's grants on every read; without `extensions.prompt`, `emitBeforeAgentStart` and `emitModelSelect` still run every handler but keep the `systemPrompt` / `message` only of policy-safe ones.
+
+### Why
+
+- Extensions that bind sessions or inject per-user context (memory, instructions) must see the session's policy, and extension prompt text must not reach a session whose policy withholds it.
+
+### Why an extension could not handle it
+
+- The extension context and the composition of handler results belong to the runner.
+
+### Expected merge conflict zones
+
+- LOW: `ExtensionContext` after `sessionEnv`, `BeforeAgentStartHandlerOptions`, the `model_select` overload, `Extension` after `previewSafeHandlers`; the `getSessionEnv` binding and getter in `runner.ts`; the head of `emitModelSelect` and the result branch of `emitBeforeAgentStart`.
+
+## 2026-12-01 - Fill a browser field by secret reference; scrub the resolved value (senpi#7950)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: `ExtensionAPI.registerSecretResolver`, optional `ExtensionContext.resolveSecretForFill` (also in `ExtensionRuntimeContext`), `ExtensionRuntimeState.secretResolvers`, `ExtensionActions.secretScrub`; re-exports of the secret-fill types.
+- `packages/coding-agent/src/core/extensions/loader.ts`: the runtime gets a `SecretResolvers`; `pi.registerSecretResolver` validates at once and stages the registration like providers, so an extension that fails to load leaves no resolver.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `bindCore` copies `secretScrub`; the context's `resolveSecretForFill` resolves through the runtime's resolvers into the session scrub.
+
+### Why
+
+- A local Dori must fill a sign-in form with a mailed one-time code or a vault item without the value entering the model's context (senpi#7945). The model drives the browser from code and could read the field back, so the guarantee needs the session to scrub the value from everything it records.
+
+### Why an extension could not handle it
+
+- It is a new extension API surface: extensions register resolvers, and the eval extension resolves through `ctx`.
+
+### Expected merge conflict zones
+
+- MEDIUM: `types.ts` `ExtensionAPI` (after `registerDeviceMachine`), `ExtensionContext` (after `evalHandleHost`), `ExtensionRuntimeContext` pick list, `ExtensionRuntimeState` head, `ExtensionActions` head. LOW: `loader.ts` runtime literal head and `registerTool` neighbour; `runner.ts` runtime-context member list, `bindCore` head, `evalHandleHost` getter neighbour.
+
+## 2026-11-19 - session_stop: one stop for everything a session owns (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/types.ts`: new `session_stop` event (`SessionStopEvent { requestedBy: "user" | "agent", signal }`), its handler result `SessionStopResult { stopped, failed }` with `SessionStopItem` / `SessionStopFailedItem`, the per-owner `SessionStopOwnerReport` and `SessionStopReport { owners }`, the `pi.on("session_stop", ...)` overload, and the optional `ExtensionContext.stopSession(requestedBy)`.
+- `packages/coding-agent/src/core/extensions/runner.ts`: `ExtensionRunner.emitSessionStop(requestedBy)` runs every `session_stop` handler through `runSessionStopHandlers` (new `session-stop-emit.ts`) under the `session_shutdown` handler budget and reports a handler that throws, answers something that is not a report (every item is checked, and a check that throws counts as not a report), or runs past the hard cap under `failed`; the extension context's `stopSession` calls it. `session_stop` is excluded from the generic `emit()`, so no caller can bypass the budget and the report.
+- `packages/coding-agent/src/core/extensions/index.ts`: re-exports the new `SessionStop*` types.
+- `packages/coding-agent/src/core/extensions/event-placement.ts`: places `session_stop` as `split`.
+
+### Why
+
+A user who said "do this, then stop" still had a goal continuing, persistent monitors that came back after a restart, and children running: stopping took `/goal clear`, `kill_bash` per watch and `/tasks` separately, and nothing removed a persistent monitor's restore record. One event every owner answers lets one command stop everything, with a report of what stopped and what could not.
+
+### Why an extension could not handle it
+
+The work lives in several extensions (goal, terminal, and outside packages such as a task engine); only the runner can reach every loaded extension's handlers and bound each one, and the context capability that starts the stop is created by the runner.
+
+### Expected merge conflict zones
+
+- LOW: the `SessionMoveImportEvent` neighborhood, the `ExtensionEvent` union and the `on(...)` overload list in `types.ts`; the context object in `runner.ts` next to `registerRunBackgroundJob`; the type export list in `index.ts`.
+
 ## 2026-11-30 - an extension can register a handler as an observable read (senpi#7107)
 
 ### What changed

@@ -56,6 +56,11 @@ export interface RpcSessionIdlePolicy {
 	/** Close connections whose last attached session has finished handoff parking. */
 	onHandoffParked?: (connections: readonly string[]) => Promise<void>;
 	/**
+	 * How long a drain waits on a prompt still in preflight before it fails that prompt to its client and parks the
+	 * session (senpi#8061). The host passes the supervisor's handoff grace; absent, `DEFAULT_HANDOFF_GRACE_MS`.
+	 */
+	handoffGraceMs?: number;
+	/**
 	 * Endpoint daemon directory the drain appends the handoff-parked residency record to
 	 * (senpi#3282), so the successor reopens exactly the set this host held resident. Absent,
 	 * the park is not persisted (the old behavior).

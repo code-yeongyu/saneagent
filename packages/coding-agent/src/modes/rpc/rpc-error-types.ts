@@ -233,6 +233,12 @@ export const RPC_ERROR_RELEASE_FAILED = "release_failed";
 /** A draining host parks every session itself; `release_session` and `open_session` are refused meanwhile. */
 export const RPC_ERROR_HOST_DRAINING = "host_draining";
 
+/**
+ * A draining host's `prompt` answer when the prompt was still in preflight as the handoff grace ended: it was cancelled
+ * before its turn started and nothing of it was recorded, so the client sends it again to the successor (senpi#8061).
+ */
+export const RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED = "handoff_preflight_expired";
+
 /** The supervisor has closed admission; a launch-owning caller may ensure a successor. */
 export const RPC_ERROR_HOST_STOPPING = "host_stopping";
 
@@ -304,6 +310,7 @@ export type RpcErrorCode =
 	| typeof RPC_ERROR_RELEASE_UNSUPPORTED
 	| typeof RPC_ERROR_RELEASE_FAILED
 	| typeof RPC_ERROR_HOST_DRAINING
+	| typeof RPC_ERROR_HANDOFF_PREFLIGHT_EXPIRED
 	| typeof RPC_ERROR_RESPONSE_UNWRITABLE
 	| typeof RPC_ERROR_INTERNAL
 	| typeof RPC_ERROR_PROJECT_CWD_MISMATCH;

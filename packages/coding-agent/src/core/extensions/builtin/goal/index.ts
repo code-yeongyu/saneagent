@@ -31,7 +31,7 @@ import {
 } from "./session-start-continuation.ts";
 import { isStaleExtensionContextError } from "./stale-context.ts";
 import { interruptedRunHeld, markStopPaused, markStopResumed, pausedByStop, stopHoldLive } from "./stop-pause.ts";
-import { accountGoalUsage, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
+import { accountGoalUsage, clearGoal, migrateLegacyGoal, readGoal, updateGoal } from "./store.ts";
 import { GOAL_STORE_CHANGED_EVENT, isGoalStoreChangedEvent } from "./store-changed-event.ts";
 import { goalStoreRef as buildGoalStoreRef } from "./store-ref.ts";
 import { staleGoalTodoReminder, todoResultAddsOpenTasks } from "./todo-gate.ts";
@@ -132,6 +132,20 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			void queueGoalContinuationForCurrentSession(extensionApi, commandCtx, goal);
 		},
 		refreshGoalUi,
+	});
+
+	// A full stop (oh-my-openagent#14390) clears the goal rather than pausing it, and cancels any continuation already
+	// scheduled, so nothing resumes the work now or after a reopen. The armed continuation is cancelled before the first
+	// await: a continuation falling due during the store reads, or a handler cut off at its budget, must not resume work.
+	pi.on("session_stop", async (_event, ctx) => {
+		monitorContinuation.syncGoal(null);
+		const goal = await readGoal(goalStoreRef(ctx));
+		if (goal === null) return undefined;
+		await accountCurrentAgentTurn(ctx, "active");
+		await clearGoal(goalStoreRef(ctx));
+		clearAgentGoalAccounting();
+		refreshGoalUiBestEffort(ctx, null);
+		return { stopped: [{ kind: "goal", id: goal.id, label: goal.objective }], failed: [] };
 	});
 
 	const unsubscribeGoalStoreChanged =
@@ -321,14 +335,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// When the model starts tracking new open todo work while the thread has no
 	// goal (or only a stale, already-complete one), append a system reminder to
 	// the todo result so the model registers the goal when the work warrants it.
-	pi.on("tool_result", async (event, ctx) => {
-		if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
-		if (!todoResultAddsOpenTasks(event.details)) return undefined;
-		const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
-		if (reminder === undefined) return undefined;
-		staleGoalReminderSentThisTurn = true;
-		return { content: [...event.content, { type: "text" as const, text: reminder }] };
-	});
+	pi.on(
+		"tool_result",
+		async (event, ctx) => {
+			if (event.toolName !== "todo" || event.isError || staleGoalReminderSentThisTurn) return undefined;
+			if (!todoResultAddsOpenTasks(event.details)) return undefined;
+			const reminder = staleGoalTodoReminder(await readGoal(goalStoreRef(ctx)));
+			if (reminder === undefined) return undefined;
+			staleGoalReminderSentThisTurn = true;
+			return { content: [...event.content, { type: "text" as const, text: reminder }] };
+		},
+		{ tools: ["todo"] },
+	);
 
 	pi.on("agent_start", async (_event, ctx) => {
 		lastAgentEnd = undefined;

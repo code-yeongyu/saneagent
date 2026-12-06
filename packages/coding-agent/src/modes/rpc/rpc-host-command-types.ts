@@ -144,7 +144,9 @@ type RpcCommandBody =
 			/**
 			 * The instructions and tool policy THIS session runs with (e.g. a task child's agent): `appendSystemPrompt` is
 			 * literal text appended to its system prompt, `tools` the only tools it may have (empty = none),
-			 * `excludeTools` tools it never has. It narrows the host's own flags and never widens them, follows the
+			 * `excludeTools` tools it never has, `grants` the session's policy (present: only those grants hold;
+			 * capability `session_grants`, senpi#7944). It narrows the host's own
+			 * flags and never widens them, follows the
 			 * session through a successor's reopen, and an attach naming a different one is refused with
 			 * `session_path_in_use` (`persona_mismatch`). Requires the host capability `session_persona`; a malformed
 			 * value is refused with `invalid_launch_profile`.

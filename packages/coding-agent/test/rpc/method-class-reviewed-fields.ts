@@ -241,6 +241,7 @@ export const REVIEWED_FIELDS = {
 			"permissionPreset",
 			// `persona` (omo#13057) is prompt text and tool names that only narrow the session this open creates (the caller
 			// could open it with every tool): no path, credential or process, class unchanged. Its text is never read as a file.
+			// Its `grants` (senpi#7944) only withhold context and capabilities from that session, so the class stays unchanged.
 			"persona",
 			// `persistence` (senpi#7567) only narrows what the open writes: `none` writes nothing. No path or credential, class unchanged.
 			"persistence",

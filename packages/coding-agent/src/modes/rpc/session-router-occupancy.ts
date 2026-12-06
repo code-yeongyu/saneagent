@@ -19,6 +19,7 @@ const DRAIN_SWEEP_MS = 50;
  */
 export function beginDrain(host: RouterContext): Promise<void> {
 	host.draining = true;
+	host.drainStartedAt ??= host.idleNow();
 	void host.parks
 		.stop()
 		.catch((cause: unknown) => {
@@ -58,6 +59,7 @@ export function sweepDrain(host: RouterContext): Promise<void> {
 }
 
 async function drainOnce(host: RouterContext): Promise<void> {
+	abandonOverduePreflights(host);
 	// An accepted open can still be constructing a runtime or binding.
 	if (host.activeRequests.has(undefined) || host.opensInFlight > 0) return;
 	// Whether a transcript directory is gone is checked off the host thread (senpi#4565). A pass that cannot list the
@@ -73,7 +75,7 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	// A pass that failed as a whole is retried by the drain timer armed before it (senpi#2285).
 	const verdicts = readDrainVerdicts(
 		host.registry,
-		(sessionId) => host.activeRequests.has(sessionId),
+		(sessionId) => requestInFlight(host, sessionId),
 		sessionDirectoryRemovedIn(removed),
 	);
 	if (!verdicts) return;
@@ -89,6 +91,17 @@ async function drainOnce(host: RouterContext): Promise<void> {
 	if (host.drainExitRequested) return;
 	host.drainExitRequested = true;
 	host.onEmptyExit?.();
+}
+
+/**
+ * senpi#8061: a prompt the drain waited on for the whole handoff grace without its preflight answering (a hung model,
+ * auth or extension step) is cancelled and failed to its client, so it can never pin this generation. Its session parks
+ * on a later pass, once that failure is answered and the prompt has left `pendingPrompts`. A prompt whose turn already
+ * started is not a preflight: its run is never cut short.
+ */
+function abandonOverduePreflights(host: RouterContext): void {
+	if (host.drainStartedAt === undefined || host.idleNow() - host.drainStartedAt < host.handoffGraceMs) return;
+	for (const binding of host.bindings.values()) binding.abandonPreflights?.();
 }
 
 function parkForHandoff(
@@ -140,6 +153,14 @@ export function sweepIdleSessions(host: RouterContext): Promise<void> {
 	return sweep;
 }
 
+/**
+ * A request the host still owes `sessionId` an outcome for. A `prompt` leaves `activeRequests` once its handler returns,
+ * before its preflight starts the turn: until then only the binding's unsettled prompts show it (senpi#8057).
+ */
+function requestInFlight(host: RouterContext, sessionId: string): boolean {
+	return host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0;
+}
+
 /** The transcript files of the sessions the registry lists. */
 function openSessionFiles(host: RouterContext): string[] {
 	return host.registry.list().flatMap(({ sessionPath }) => (sessionPath === undefined ? [] : [sessionPath]));
@@ -152,8 +173,7 @@ function sweepIdleSessionsWith(host: RouterContext, directoryRemoved: (sessionFi
 		host.registry,
 		now,
 		idleEvictionMs,
-		(sessionId) =>
-			host.activeRequests.has(sessionId) || (host.bindings.get(sessionId)?.pendingPrompts?.().length ?? 0) > 0,
+		(sessionId) => requestInFlight(host, sessionId),
 		directoryRemoved,
 	);
 	for (const sessionId of verdicts.orphaned) void evictIdleSession(host, sessionId, "session_dir_removed");

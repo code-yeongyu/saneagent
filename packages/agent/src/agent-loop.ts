@@ -1431,6 +1431,8 @@ function abortReleasePromise(signal: AbortSignal | undefined): Promise<typeof AB
 
 /** Options for {@link runToolCall}. */
 export interface RunToolCallOptions extends ToolCallHooks {
+	/** Boundaries for callers recording nested-call stage timings. Immediate outcomes stay in preflight. */
+	onStage?: (stage: "execute" | "after") => void;
 	/** Tools the call resolves against. */
 	tools: readonly AgentTool<any>[];
 	/** Passed to the hooks as the message that issued the call. */
@@ -1457,7 +1459,9 @@ export async function runToolCall(toolCall: AgentToolCall, options: RunToolCallO
 	if (preparation.kind === "immediate") {
 		return { toolCall, result: preparation.result, isError: preparation.isError };
 	}
+	options.onStage?.("execute");
 	const executed = await executePreparedToolCall(preparation, signal, options.onUpdate ?? (() => {}));
+	options.onStage?.("after");
 	return finalizeExecutedToolCall(context, assistantMessage, preparation, executed, options, signal);
 }
 

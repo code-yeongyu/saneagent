@@ -1,3 +1,36 @@
+## 2026-12-05 - Declare the target for todo result reminders (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the todo result reminders hook.
+
+## 2026-11-19 - A session stop clears the goal (oh-my-openagent#14390, senpi#7084)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts`: answers `session_stop` by cancelling the armed continuation (before its first await, so one falling due meanwhile cannot resume work), then clearing the goal (not pausing it) and its accounting, and reporting it as a `goal` item.
+- `packages/coding-agent/src/core/extensions/builtin/goal/prompt.ts`: both continuation prompt variants tell the model to finish the step and call `stop_session` when the user asked to stop after it.
+
+### Why
+
+After "then stop" the goal kept continuing ("continues in 53m") and came back after a restart.
+
+### Why an extension could not handle it
+
+The goal builtin owns the goal store and its continuation timers.
+
+### Expected merge conflict zones
+
+- LOW: the handler block after `registerGoalCommand` in `goal/index.ts`; the stop guidance lines in `goal/prompt.ts`.
+
 ## 2026-11-25 - A restarted goal waits out its provider backoff (senpi#7449)
 
 ### What changed

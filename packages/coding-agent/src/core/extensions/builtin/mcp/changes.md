@@ -1,3 +1,54 @@
+## 2026-12-05 - Declare the target for read-time MCP skill reveal (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/mcp/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the read-time MCP skill reveal hook.
+
+## 2026-12-01 - a server with no catalog logs no filter warning (senpi#7980)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/expose/policy.ts`: `computeMcpExposurePolicy` returns the "0 exposed tools after includeTools/excludeTools filters" warning only when the filters removed every tool of a non-empty catalog, and names the server from that catalog; the `<unknown>` fallback (`serverName`) is gone.
+
+### Why
+
+- An empty catalog (a server that needs `/mcp auth` or has not connected yet) also produced an empty filter result, so every registration pass logged `MCP server <unknown> has 0 exposed tools ...` to that server's log, thousands of lines next to the one needs-auth line that matters.
+
+### Why an extension could not handle it
+
+- This is the builtin MCP client's own exposure policy.
+
+### Expected merge conflict zones
+
+- LOW: the empty-result branch of `computeMcpExposurePolicy` in `expose/policy.ts`.
+
+## 2026-12-01 - Stdio late discovery no longer depends on reply order; a forced 2026-07-28 era is not probed under the 2 s window (senpi#7935)
+
+### What changed
+
+- `packages/coding-agent/src/core/extensions/builtin/mcp/modern/stdio-probe.ts` `awaitLateDiscovery`: an `initialize` error that classifies as -32022 (`UnsupportedProtocolVersionError`) naming 2026-07-28, arriving while the probe's discovery reply is still outstanding, is held instead of delivered. A complete discovery reply naming 2026-07-28 then upgrades the stream to modern exactly as an in-order late reply does; an incomplete discovery reply, the child's exit or error, or the rest of the connect timeout releases the held error unchanged. This amends the stdio probe entry of 2026-10 in this log, which relied on in-order replies.
+- `stdio-probe.ts` `exchange`: when `protocol` forces 2026-07-28 (`requireModern`), discovery gets the whole connect timeout instead of `min(STDIO_PROBE_MS, timeout / 4)`; there is no era to detect, so the short window only failed slow modern servers.
+
+### Why
+
+- A modern-only stdio server that boots slowly (the AWS MCP gateway proxy) answers the SDK's `initialize` with -32022 before its own late `server/discover` reply. The -32022 reached the SDK as a connect failure, so the server could never connect, in the auto era or in the forced modern era.
+
+### Why an extension could not handle it
+
+- The era probe is internal to the builtin MCP client's stdio transport.
+
+### Expected merge conflict zones
+
+- LOW: `awaitLateDiscovery` and the `exchange` probe window in `modern/stdio-probe.ts`.
+
 ## 2026-11-30 - MCP config and command parity with pi: per-entry validation, pi keys, project overrides, shell CLI, resource templates (senpi#7858)
 
 ### What changed
