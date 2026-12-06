@@ -193,12 +193,17 @@ impl NativePtySessionOptions {
         if let Some(cwd) = self.cwd {
             options = options.cwd(PathBuf::from(cwd));
         }
-        for (key, value) in self.env.unwrap_or_default() {
-            options = match value {
-                Some(value) => options.env(key, value),
-                // An `undefined` entry unsets the name, including one this process inherited.
-                None => options.env_remove(key),
-            };
+        // A JS caller's env is the complete child environment: the OS environment of a Bun process still holds
+        // what JS deleted from process.env (omo#12157), and a None value is a deletion, never an inheritance.
+        if let Some(env) = self.env {
+            options = options.exact_env();
+            for (key, value) in env {
+                options = match value {
+                    Some(value) => options.env(key, value),
+                    // An `undefined` entry unsets the name, including one this process inherited.
+                    None => options.env_remove(key),
+                };
+            }
         }
         if let Some(timeout_ms) = self.timeout_ms {
             options = options.timeout(Duration::from_millis(u64::from(timeout_ms)));

@@ -64,7 +64,7 @@ export function createBunTerminalSession(
 	const child = runtime.spawn([options.command, ...options.args], {
 		cwd: options.cwd,
 		// Bun.spawn without `env` passes the startup environment, ignoring variables deleted from process.env since.
-		env: mergeEnvironment(options.env ?? {}),
+		env: mergeEnvironment(options.env),
 		terminal: {
 			cols: options.cols,
 			rows: options.rows,
