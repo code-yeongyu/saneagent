@@ -1843,7 +1843,8 @@ parsing a version string:
     "version": 1,
     "digest": "71d68465…",
     "classes": { "get_state": "observe", "prompt": "dynamic", "...": "..." },
-    "dynamic_versions": { "prompt": 1, "...": 1 }
+    "dynamic_versions": { "prompt": 1, "...": 1 },
+    "rule_data": { "set_model": { "version": 1, "field": "scope", "map": { "session": "drive" }, "default": "device_admin" } }
   }
 }
 ```
@@ -1876,9 +1877,10 @@ parsing a version string:
   record-dependent entry). A client that classifies records with its own copy of the table uses that copy only
   while its digest equals this one, and otherwise treats every record as unclassified. `classes` is the whole
   table as data: each inbound type's class, or `dynamic` when the class depends on the record's fields, with that
-  rule's version in `dynamic_versions` (the rules themselves are never shipped; ask `classify_record`, see
-  "Delegated connections"). Hosts released before the field omit it; hosts released before `classes` send only
-  `version` and `digest`.
+  rule's version in `dynamic_versions`. A rule that is one field lookup is also published in `rule_data` (see
+  "Rule data" under "Delegated connections"); any other rule is not shipped: ask `classify_record`. Hosts released
+  before the field omit it; hosts released before `classes` send only `version` and `digest`, and hosts released
+  before `rule_data` omit that field.
 - `memory_pressure` - multi-session hosts only: `true` while this host's memory sampler reads its memory footprint
   above `SENPI_RPC_HOST_RSS_WARN_MB`, else `false`. Not identity and never an admission signal; `senpi host status`
   reports it per endpoint. Classic hosts and hosts released before the field omit it.
@@ -3328,6 +3330,24 @@ are not role-bound never get `authority`, and `relayExec` is an ignored member t
 `class` is `null` for a record the engine does not classify; `static` says whether the class depends only on the
 type (`rule` is then absent), so a client may cache static answers per `digest`. It is never an authorization: the
 host decides again when the record arrives.
+
+#### Rule data
+
+A record-dependent rule that is a single field lookup is published as data, so a forwarder can classify those records
+itself instead of asking `classify_record` for each one. `classify_record` adds `rule_data` next to `static: false,
+rule: N` for such a type, and `get_protocol_info.method_classes.rule_data` names it per type. The engine's own
+classifier for those types is built from the same data, so the two cannot disagree; the digest does not change,
+because a rule's outputs change only with a `dynamic@<version>` bump.
+
+```json
+{ "version": 1, "field": "scope", "map": { "session": "drive" }, "default": "device_admin" }
+```
+
+Rule-data language version 1: read `record[field]`. When it is a string and an own key of `map`, the class is
+`map[value]`; otherwise it is `default`. Today `set_model` and `set_thinking_level` carry rule data; `prompt`,
+`open_session`, `append_session_entry` and every other rule do not. A client that does not know the rule-data
+`version`, or cannot read its shape, ignores `rule_data` and asks `classify_record`. Rule data is never an
+authorization: the host decides again when the record arrives.
 
 ### Prompt surface
 
