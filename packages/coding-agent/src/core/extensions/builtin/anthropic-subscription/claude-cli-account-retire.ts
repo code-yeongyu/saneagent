@@ -1,6 +1,7 @@
 import type { AccountSlot } from "./accounts.ts";
 import { accountDirFor, removeAccountDir } from "./claude-cli-account-dir.ts";
 import { readAccountLinks } from "./claude-cli-account-link.ts";
+import { reloginPending } from "./claude-cli-relogin-pending.ts";
 import { defaultExecutableDeps, resolveClaudeCodeExecutable } from "./executable.ts";
 
 /**
@@ -34,9 +35,12 @@ export type RetireDuplicateAccountDirsOptions = {
 
 /**
  * Signs out and removes each duplicate account dir (senpi#5600), outside the auth.json lock: the sign-out runs the
- * `claude` CLI, which must not hold the lock across a subprocess. Each dir is checked again against a fresh read
- * right before its removal, so a dir a slot references by then is kept. `removeAccountDir` signs out first and only
- * then removes; a sign-out that cannot run still removes the dir and is reported, as an account removal is.
+ * `claude` CLI, which must not hold the lock across a subprocess. A dir a live re-login may still roll back to is
+ * kept: its marker is checked after the read that listed the dir, and a re-login writes the marker before it publishes
+ * the slot that stops referencing the dir, so a listed dir is seen as pending. Each dir is then checked again against
+ * a fresh read right before its removal, so a dir a slot references by then (a rolled-back re-login clears its marker
+ * only after restoring the slot) is kept. `removeAccountDir` signs out first and only then removes; a sign-out that
+ * cannot run still removes the dir and is reported, as an account removal is.
  */
 export async function retireDuplicateAccountDirs(options: RetireDuplicateAccountDirsOptions): Promise<void> {
 	const { agentDir, readAccounts, env, report } = options;
@@ -49,6 +53,7 @@ export async function retireDuplicateAccountDirs(options: RetireDuplicateAccount
 		executable = undefined;
 	}
 	for (const dirId of candidates) {
+		if (await reloginPending(agentDir, dirId)) continue;
 		if (!(await duplicateAccountDirs(agentDir, await readAccounts())).includes(dirId)) continue;
 		const accountDir = accountDirFor(agentDir, dirId);
 		try {
