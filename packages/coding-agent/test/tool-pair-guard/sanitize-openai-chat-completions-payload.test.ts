@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import toolPairGuardExtension from "../../src/core/extensions/builtin/tool-pair-guard/index.ts";
 import { sanitizeOpenAIChatCompletionsPayload } from "../../src/core/extensions/builtin/tool-pair-guard/sanitize-openai-chat-completions-payload.ts";
+import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
 
 describe("sanitizeOpenAIChatCompletionsPayload", () => {
 	it.each([
@@ -207,5 +209,118 @@ describe("sanitizeOpenAIChatCompletionsPayload", () => {
 
 		expect(result).not.toBe(payload);
 		expect(payload).toEqual(before);
+	});
+
+	// The Mistral adapter (`mistral-conversations`) hands hooks its pre-wire payload with `toolCalls` and
+	// `toolCallId`, and serializes them as `tool_calls` and `tool_call_id`, a present camelCase key replacing
+	// the snake_case one.
+	describe("Mistral pre-wire payload", () => {
+		const read = (id: string) => ({ id, type: "function", function: { name: "read", arguments: "{}" } });
+
+		it("keeps a camelCase tool result paired with its camelCase call", () => {
+			const payload = {
+				messages: [
+					{ role: "user", content: "count the lines" },
+					{ role: "assistant", content: "", toolCalls: [read("abc123def")] },
+					{ role: "tool", toolCallId: "abc123def", name: "read", content: [{ type: "text", text: "45" }] },
+				],
+			};
+
+			expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
+		});
+
+		it("answers a camelCase call without a result in the camelCase form", () => {
+			const payload = {
+				messages: [
+					{ role: "assistant", content: "", toolCalls: [read("abc123def")] },
+					{ role: "user", content: "continue" },
+				],
+			};
+
+			const result = sanitizeOpenAIChatCompletionsPayload(payload) as { messages: unknown[] };
+
+			expect(result.messages).toEqual([
+				payload.messages[0],
+				{ role: "tool", toolCallId: "abc123def", content: "Tool output unavailable (interrupted before result)" },
+				payload.messages[1],
+			]);
+		});
+
+		// A replayed history can declare the same id twice in one assistant message.
+		it("keeps one result per declaration when an assistant message repeats a call id", () => {
+			const payload = {
+				messages: [
+					{ role: "assistant", content: "", toolCalls: [read("abc123def"), read("abc123def")] },
+					{ role: "tool", toolCallId: "abc123def", content: "first" },
+					{ role: "tool", toolCallId: "abc123def", content: "second" },
+				],
+			};
+
+			expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
+		});
+
+		it("pairs against the camelCase calls when an assistant message carries both spellings", () => {
+			const payload = {
+				messages: [
+					{ role: "assistant", content: "", tool_calls: [read("aaa111aaa")], toolCalls: [read("bbb222bbb")] },
+					{ role: "tool", toolCallId: "bbb222bbb", content: "45" },
+				],
+			};
+
+			expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
+		});
+
+		// Compaction can send a session's history to a Mistral model, so the session model does not name the form.
+		it("keeps Mistral tool results when the session model uses another api", () => {
+			type Handler = (event: { payload: unknown }, ctx: unknown) => unknown;
+			const handlers = new Map<string, Handler>();
+			toolPairGuardExtension({
+				on: (event: string, handler: Handler) => handlers.set(event, handler),
+			} as unknown as ExtensionAPI);
+			const beforeProviderRequest = handlers.get("before_provider_request");
+			if (!beforeProviderRequest) throw new Error("tool-pair-guard registered no before_provider_request handler");
+			const payload = {
+				messages: [
+					{ role: "assistant", content: "", toolCalls: [read("abc123def")] },
+					{ role: "tool", toolCallId: "abc123def", content: "45" },
+					{ role: "tool", toolCallId: "orphan0000", content: "stale" },
+				],
+			};
+
+			const result = beforeProviderRequest({ payload }, { model: { api: "openai-completions" } }) as {
+				messages: unknown[];
+			};
+
+			expect(result.messages).toEqual([payload.messages[0], payload.messages[1]]);
+		});
+
+		it("ignores an inherited camelCase id, which the serializer does not copy", () => {
+			const result = Object.assign(Object.create({ toolCallId: "zzz999zzz" }) as Record<string, unknown>, {
+				role: "tool",
+				tool_call_id: "abc123def",
+				content: "45",
+			});
+			const payload = {
+				messages: [{ role: "assistant", content: "", toolCalls: [read("abc123def")] }, result],
+			};
+
+			expect(sanitizeOpenAIChatCompletionsPayload(payload)).toBe(payload);
+		});
+
+		it("reads the camelCase id of a result that carries both spellings", () => {
+			const payload = {
+				messages: [
+					{ role: "assistant", content: "", toolCalls: [read("abc123def")] },
+					{ role: "tool", tool_call_id: "abc123def", toolCallId: null, content: "45" },
+				],
+			};
+
+			const result = sanitizeOpenAIChatCompletionsPayload(payload) as { messages: unknown[] };
+
+			expect(result.messages).toEqual([
+				payload.messages[0],
+				{ role: "tool", toolCallId: "abc123def", content: "Tool output unavailable (interrupted before result)" },
+			]);
+		});
 	});
 });
