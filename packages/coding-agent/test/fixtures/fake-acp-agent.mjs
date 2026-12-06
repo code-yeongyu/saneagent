@@ -15,6 +15,9 @@
 //   flood       - stream three 600k-char chunks to exercise the collection cap
 //   stream      - a thought, a tool call that completes, then the reply chunks and usage
 //   stream-hang - the same updates, then never answer the prompt
+//   coalesced   - reply, response and a stray later update in ONE stdout write
+//   long-stream - five 700-character message chunks, then settle
+//   many-tools  - thirty settled tool calls, then a late failure for the first
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
@@ -70,13 +73,64 @@ function settlePrompt(request) {
 /** The `stream` and `stream-hang` turns: a thought, a tool call that runs to completion, then the reply. */
 function streamTurn(request) {
 	const sessionId = request.params.sessionId;
-	update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "thought", text: "THINK-1 " } });
+	update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "THINK-1 " } });
 	update(sessionId, { sessionUpdate: "tool_call", toolCallId: "tool-1", title: "Read notes.md", status: "pending" });
 	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "in_progress" });
 	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed" });
 	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "FAKE-ACP-OK " } });
 	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: request.params.prompt[0].text } });
 	if (MODE === "stream") settlePrompt(request);
+}
+
+/**
+ * The `coalesced` turn: the reply, the response and a stray later update, in ONE stdout write,
+ * so the client handles all three lines from a single read of its input.
+ */
+function coalescedTurn(request) {
+	const sessionId = request.params.sessionId;
+	const chunk = (text) => ({
+		jsonrpc: "2.0",
+		method: "session/update",
+		params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
+	});
+	const frames = [
+		chunk("answer"),
+		{ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } },
+		chunk("outside-turn"),
+	];
+	process.stdout.write(
+		frames
+			.map((frame) => `${JSON.stringify(frame)}\n`)
+			.join(""),
+	);
+}
+
+/** The `long-stream` turn: five 700-character chunks, more than one live view can hold. */
+function longStreamTurn(request) {
+	for (const letter of "abcde") {
+		update(request.params.sessionId, {
+			sessionUpdate: "agent_message_chunk",
+			content: { type: "text", text: letter.repeat(700) },
+		});
+	}
+	settlePrompt(request);
+}
+
+/** The `many-tools` turn: thirty tool calls that each settle, then the first one fails again. */
+function manyToolsTurn(request) {
+	const sessionId = request.params.sessionId;
+	for (let call = 1; call <= 30; call++) {
+		update(sessionId, {
+			sessionUpdate: "tool_call",
+			toolCallId: `tool-${call}`,
+			title: `Read ${call}.md`,
+			status: "pending",
+		});
+		update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: `tool-${call}`, status: "completed" });
+	}
+	// No title here on purpose: a view that still remembers this call would show it.
+	update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "failed" });
+	settlePrompt(request);
 }
 
 function handleRequest(request) {
@@ -120,6 +174,18 @@ function handleRequest(request) {
 		if (MODE === "hang") return;
 		if (MODE === "stream" || MODE === "stream-hang") {
 			streamTurn(request);
+			return;
+		}
+		if (MODE === "coalesced") {
+			coalescedTurn(request);
+			return;
+		}
+		if (MODE === "long-stream") {
+			longStreamTurn(request);
+			return;
+		}
+		if (MODE === "many-tools") {
+			manyToolsTurn(request);
 			return;
 		}
 		if (MODE === "permission" || MODE === "no-reject") {

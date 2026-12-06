@@ -85,7 +85,15 @@ async function runAcpTaskWithConfig(
 		const hint = config.problems.length > 0 ? ` Config problems: ${config.problems.join("; ")}` : "";
 		throw new Error(`No ACP servers configured. Add an "acp" tool server to acp.json.${hint}`);
 	}
-	return await runAcpTask(params, ctx, config.servers, signal, config.problems, createLiveView(onUpdate));
+	// The view is only worth building for a caller that reads the updates.
+	return await runAcpTask(
+		params,
+		ctx,
+		config.servers,
+		signal,
+		config.problems,
+		onUpdate === undefined ? undefined : createLiveView(onUpdate),
+	);
 }
 
 /**
@@ -95,10 +103,10 @@ async function runAcpTaskWithConfig(
 const MAX_LIVE_VIEW_CHARS = 2_000;
 
 /**
- * Turns the agent's `session/update` notifications into the tool's partial results: text
- * chunks (the agent's thoughts and reply) append as they arrive, and a tool call adds a line
- * when it starts and again when it completes or fails. Within the kept tail the text only
- * grows, so the UI's smooth reveal keeps its place.
+ * Turns the agent's `session/update` notifications into the tool's partial results: a
+ * non-empty text chunk (the agent's thoughts or reply) and a tool call's start or
+ * `completed`/`failed` status each add one. The view is the tail of what the agent produced,
+ * at most `MAX_LIVE_VIEW_CHARS`: it grows until then, and the oldest text drops after.
  */
 function createLiveView(
 	onUpdate: AgentToolUpdateCallback<AcpToolDetails> | undefined,
@@ -122,10 +130,12 @@ function createLiveView(
 			if (kind === "tool_call") text += ownLine(`[tool] ${title}`, text);
 			else if (update.status === "completed" || update.status === "failed") {
 				text += ownLine(`[tool] ${title} (${update.status})`, text);
+				// Settled: the view must not keep one title per call a long turn ever made.
+				toolTitles.delete(toolCallId);
 			} else return;
 			activity = title;
 		} else return;
-		if (text.length > 2 * MAX_LIVE_VIEW_CHARS) text = text.slice(-MAX_LIVE_VIEW_CHARS);
+		if (text.length > MAX_LIVE_VIEW_CHARS) text = text.slice(-MAX_LIVE_VIEW_CHARS);
 		onUpdate?.({ content: [{ type: "text", text }], details: { progress: { activity, startedAt } } });
 	};
 }

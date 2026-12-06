@@ -93,6 +93,8 @@ interface PendingRequest {
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
 	readonly timer: ReturnType<typeof setTimeout>;
+	/** Runs as the response frame is handled, before the promise settles. */
+	readonly onResponse?: () => void;
 }
 
 export class AcpError extends Error {
@@ -234,15 +236,22 @@ export class AcpClient {
 			}
 		};
 		this.#sessionUpdateCollector = collect;
+		const detach = (): void => {
+			this.#sessionUpdateCollector = undefined;
+		};
 		try {
 			const result = (await this.#request(
 				"session/prompt",
 				{ sessionId, prompt: [{ type: "text", text }] },
 				timeoutMs ?? this.#options.promptTimeoutMs ?? 600_000,
+				// The response frame ends the turn. Detaching there, not only in the finally below,
+				// keeps an update the agent writes after it, even in the same stdout chunk, out of
+				// the callback and the reply.
+				detach,
 			)) as { stopReason?: string };
 			return { stopReason: result.stopReason ?? "unknown", content: chunks.join(""), usage };
 		} finally {
-			this.#sessionUpdateCollector = undefined;
+			detach();
 		}
 	}
 
@@ -294,7 +303,11 @@ export class AcpClient {
 	#sessionUpdateCollector: ((update: AcpSessionUpdate) => void) | undefined;
 	#failure: string | undefined;
 
-	async #request(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+	/**
+	 * `onResponse`, when given, runs as the response frame is handled, before the returned
+	 * promise settles: readline hands over later lines of the same stdout chunk first.
+	 */
+	async #request(method: string, params: unknown, timeoutMs?: number, onResponse?: () => void): Promise<unknown> {
 		if (this.#child === undefined || this.#child.stdin === undefined)
 			throw new AcpError("ACP client not started", undefined);
 		if (this.#failure !== undefined) throw new AcpError(this.#failure, undefined);
@@ -304,7 +317,7 @@ export class AcpClient {
 				this.#pending.delete(id);
 				reject(new AcpError(`${method} timed out after ${String(timeoutMs)}ms`, undefined));
 			}, timeoutMs ?? 30_000);
-			this.#pending.set(id, { resolve, reject, timer });
+			this.#pending.set(id, { resolve, reject, timer, onResponse });
 			this.#send({ jsonrpc: "2.0", id, method, params });
 		});
 	}
@@ -353,6 +366,9 @@ export class AcpClient {
 		if (pending === undefined) return;
 		this.#pending.delete(id);
 		clearTimeout(pending.timer);
+		// The response frame ends the turn here, synchronously: an update the agent writes after
+		// it, even in the same stdout chunk, belongs to no turn of ours.
+		pending.onResponse?.();
 		const error = message.error as { code?: number; message?: string } | undefined;
 		if (error !== undefined) {
 			pending.reject(new AcpError(error.message ?? "ACP server error", error.code));

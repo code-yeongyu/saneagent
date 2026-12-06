@@ -106,6 +106,51 @@ function withinDeadline<T>(promise: Promise<T>, deadlineMs: number, message: str
 	});
 }
 
+/**
+ * One `acp` tool call against a fixture mode, with every partial result recorded in arrival
+ * order and checked against the call's end.
+ */
+async function toolTurnWithPartials(
+	harnesses: Harness[],
+	mode: string,
+	prompt: string,
+): Promise<{
+	partials: string[];
+	activities: string[];
+	ended: boolean;
+	result: ReturnType<typeof getToolResult>;
+}> {
+	const harness = await createHarness({ initialActiveToolNames: [], extensionFactories: [acpExtension] });
+	harnesses.push(harness);
+	await harness.session.bindExtensions({});
+	mkdirSync(join(harness.tempDir, "agent"), { recursive: true });
+	writeFileSync(
+		join(harness.tempDir, "agent", "acp.json"),
+		JSON.stringify({
+			servers: { fake: { command: fixtureCommand(), env: { FAKE_ACP_MODE: mode }, permission: "auto-approve" } },
+		}),
+	);
+	const partials: string[] = [];
+	const activities: string[] = [];
+	let ended = false;
+	// Subscribed before the turn starts, so the updates' order against the result is observed.
+	harness.session.subscribe((event) => {
+		if (event.type === "tool_execution_update" && event.toolName === "acp") {
+			expect(ended, "an update arrived after the tool call settled").toBe(false);
+			const block = event.partialResult.content[0];
+			partials.push(typeof block?.text === "string" ? block.text : "");
+			activities.push(String(event.partialResult.details?.progress?.activity));
+		}
+		if (event.type === "tool_execution_end" && event.toolName === "acp") ended = true;
+	});
+	harness.setResponses([
+		fauxAssistantMessage([fauxToolCall("acp", { prompt })], { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await harness.session.prompt("go");
+	return { partials, activities, ended, result: getToolResult(harness, "acp") };
+}
+
 afterEach(() => {
 	// The fixture exits on stdin EOF, so a client a test forgot to stop dies with the test process.
 	// Cleanup removes temp dirs only: never SIGKILL a recorded pid, which the OS may have reused.
@@ -224,7 +269,7 @@ describe("ACP protocol client", () => {
 			// Updates arrive as the agent sent them, tool-call fields included.
 			expect(streamed[0]).toEqual({
 				sessionUpdate: "agent_thought_chunk",
-				content: { type: "thought", text: "THINK-1 " },
+				content: { type: "text", text: "THINK-1 " },
 			});
 			expect(streamed[1]).toEqual({
 				sessionUpdate: "tool_call",
@@ -239,6 +284,24 @@ describe("ACP protocol client", () => {
 			// The turn is pending until the client stops: nothing above waited for it to settle.
 			await client.stop();
 			expect(await outcome).toMatchObject({ message: "ACP client stopped" });
+		} finally {
+			await client.stop();
+		}
+	});
+
+	test("an update the agent writes after its response frame belongs to no turn", async () => {
+		const client = new AcpClient({ command: fixtureCommand(), env: fixtureEnv("coalesced") });
+		const streamed: string[] = [];
+		try {
+			await client.start();
+			const { sessionId } = await client.newSession(tempDir());
+			const outcome = await client.prompt(sessionId, "coalesced", 5_000, (update) => {
+				if (typeof update.content?.text === "string") streamed.push(update.content.text);
+			});
+			// Reply, response and a stray update arrive in one stdout chunk: only what precedes the
+			// response frame is this turn's.
+			expect(outcome.content).toBe("answer");
+			expect(streamed).toEqual(["answer"]);
 		} finally {
 			await client.stop();
 		}
@@ -871,36 +934,7 @@ describe("ACP registered tool", () => {
 	});
 
 	test("the tool streams the agent's activity as partial results before it settles", async () => {
-		const harness = await createHarness({ initialActiveToolNames: [], extensionFactories: [acpExtension] });
-		harnesses.push(harness);
-		await harness.session.bindExtensions({});
-		mkdirSync(join(harness.tempDir, "agent"), { recursive: true });
-		writeFileSync(
-			join(harness.tempDir, "agent", "acp.json"),
-			JSON.stringify({
-				servers: {
-					fake: { command: fixtureCommand(), env: { FAKE_ACP_MODE: "stream" }, permission: "auto-approve" },
-				},
-			}),
-		);
-		const partials: string[] = [];
-		const activities: string[] = [];
-		let ended = false;
-		// Subscribed before the turn starts, so the updates' order against the result is observed.
-		harness.session.subscribe((event) => {
-			if (event.type === "tool_execution_update" && event.toolName === "acp") {
-				expect(ended, "an update arrived after the tool call settled").toBe(false);
-				const block = event.partialResult.content[0];
-				partials.push(typeof block?.text === "string" ? block.text : "");
-				activities.push(String(event.partialResult.details?.progress?.activity));
-			}
-			if (event.type === "tool_execution_end" && event.toolName === "acp") ended = true;
-		});
-		harness.setResponses([
-			fauxAssistantMessage([fauxToolCall("acp", { prompt: "live-view" })], { stopReason: "toolUse" }),
-			fauxAssistantMessage("done"),
-		]);
-		await harness.session.prompt("go");
+		const { partials, activities, ended, result } = await toolTurnWithPartials(harnesses, "stream", "live-view");
 		// Five partials: the thought, the tool call's start and completion, then the reply's two chunks.
 		// The tool's in-progress status adds none.
 		expect(activities).toEqual(["thinking", "Read notes.md", "Read notes.md", "replying", "replying"]);
@@ -908,15 +942,35 @@ describe("ACP registered tool", () => {
 		const positions = ["THINK-1 ", "Read notes.md", "completed", "FAKE-ACP-OK live-view"].map((piece) =>
 			final.indexOf(piece),
 		);
-		// The view shows what the agent did, in the order it did it, and only ever grows.
+		// The view shows what the agent did, in the order it did it, and grows as it goes.
 		expect(positions.every((at) => at >= 0)).toBe(true);
 		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
 		expect(partials.every((text, index) => index === 0 || text.startsWith(partials[index - 1] ?? ""))).toBe(true);
-		const result = getToolResult(harness, "acp");
 		// The settled result is the reply alone: the live view never leaks into it.
 		expect(getMessageText(result)).toBe("FAKE-ACP-OK live-view");
 		expect(result.details).not.toHaveProperty("progress");
 		expect(ended).toBe(true);
+	});
+
+	test("the live view is a bounded tail: no partial exceeds 2,000 characters", async () => {
+		const { partials, result } = await toolTurnWithPartials(harnesses, "long-stream", "long");
+		// Five 700-character chunks: the view rolls its tail instead of growing with the reply.
+		expect(partials).toHaveLength(5);
+		for (const text of partials) expect(text.length).toBeLessThanOrEqual(2_000);
+		expect(partials.at(-1)).toBe("c".repeat(600) + "d".repeat(700) + "e".repeat(700));
+		// The settled result is the whole reply, independent of the view's bound.
+		expect(getMessageText(result)).toHaveLength(3_500);
+	});
+
+	test("a settled tool call's title is forgotten, so a long turn keeps no title per call", async () => {
+		const { partials } = await toolTurnWithPartials(harnesses, "many-tools", "many");
+		const final = partials.at(-1) ?? "";
+		// Thirty settled calls, each shown under its title...
+		for (let call = 1; call <= 30; call++) expect(final).toContain(`Read ${call}.md`);
+		// ...then the first one fails again with no title repeated: the view no longer has it.
+		const lastLine = final.trimEnd().split("\n").at(-1) ?? "";
+		expect(lastLine).toContain("tool-1");
+		expect(lastLine).not.toContain("Read 1.md");
 	});
 
 	test("a server-resolution failure carries the config problems that caused it", async () => {
