@@ -1,7 +1,7 @@
 import type { ExtensionToolContext } from "@code-yeongyu/senpi";
 import { capCodePoints } from "../tool/call-capture.ts";
 import type { ScanFs } from "./workspace-fs.ts";
-import { isSourceText, SOURCE_FILE_MAX_BYTES, SOURCE_FILE_SNIFF_BYTES } from "./source-file.ts";
+import { decodeSourceText, isSourceText, SOURCE_FILE_MAX_BYTES, SOURCE_FILE_SNIFF_BYTES } from "./source-file.ts";
 import {
 	type ChangedFile,
 	type ClaimRelease,
@@ -96,6 +96,12 @@ export async function reportWrittenFiles(
 			else fail(file.path, "the file could not be read back for the hooks");
 			continue;
 		}
+		const content = decodeSourceText(bytes);
+		if (content === undefined) {
+			deps.failed(file.absolutePath);
+			ceded.push(file);
+			continue;
+		}
 		// The one dispatch point: from here the file stays this cell's until its hooks return, even if the cell closes.
 		// `report` is called with no await after `start`, so no model call can take the file in between.
 		const start = deps.start(file.absolutePath);
@@ -106,7 +112,7 @@ export async function reportWrittenFiles(
 		try {
 			const outcome = await report({
 				toolName: "write",
-				input: { path: file.absolutePath, content: new TextDecoder().decode(bytes) },
+				input: { path: file.absolutePath, content },
 				content: [{ type: "text", text: written }],
 			});
 			hooked += 1;

@@ -60,7 +60,8 @@ function isAlive(pid: number): boolean {
 }
 
 describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
-	it.each(["login-auto", "login-auto-inline", "login-auto-terminal", "login-auto-bel"])(
+	// login-auto-split: senpi#7173 / senpi#3789, the 2.1.337 CLI puts the copy-code URL on the next line.
+	it.each(["login-auto", "login-auto-inline", "login-auto-terminal", "login-auto-bel", "login-auto-split"])(
 		"captures both URLs and accepts successful browser login with %s output",
 		async (mode) => {
 			const { options } = setup(mode);
@@ -96,7 +97,7 @@ describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
 		expect(manual).toEqual([]);
 	});
 
-	it.each(["login-paste", "login-paste-terminal"])(
+	it.each(["login-paste", "login-paste-terminal", "login-paste-split"])(
 		"completes %s through the fallback URL and writes the pasted code only to stdin",
 		async (mode) => {
 			const { options, records, configDir } = setup(mode);
@@ -129,10 +130,14 @@ describe("claude auth login through the CLI (fixture 2.1.306 shapes)", () => {
 		},
 	);
 
-	it("maps an org refusal to a typed reason", async () => {
-		const { options } = setup("login-org-denied");
+	it.each([
+		["login-org-denied", "org_not_allowed"],
+		// senpi#8059: the CLI's no-code exit after an error redirect (account_on_hold) is its own reason.
+		["login-no-code", "no_authorization_code"],
+	] as const)("maps %s to the typed reason %s", async (mode, reason) => {
+		const { options } = setup(mode);
 
-		expect(await startClaudeCliLogin(options()).result).toEqual({ outcome: "failed", reason: "org_not_allowed" });
+		expect(await startClaudeCliLogin(options()).result).toEqual({ outcome: "failed", reason });
 	});
 
 	it("copy-code login discards the one-click URL", async () => {

@@ -8,6 +8,7 @@ import { SessionManager } from "../../src/core/session-manager.ts";
 import { SettingsManager } from "../../src/core/settings-manager.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "../utilities.ts";
 import { createHarness, createTestUiContext, type Harness } from "./harness.ts";
+import { registerFallbackModels } from "./fallback-provider-fixture.ts";
 import { model } from "./recommended-models-harness.ts";
 
 describe("extension model window lifecycle", () => {
@@ -190,7 +191,9 @@ describe("extension model window lifecycle", () => {
 	it("preserves an active fallback when reload changes only its window", async () => {
 		let enabled = true;
 		const load = () =>
-			createTestExtensionsResult(enabled ? [(pi) => pi.setModelWindowOverrides("faux", { fallback: 200_000 })] : []);
+			createTestExtensionsResult(
+				enabled ? [(pi) => pi.setModelWindowOverrides("faux-spare", { fallback: 200_000 })] : [],
+			);
 		let extensions = await load();
 		const baseLoader = createTestResourceLoader();
 		const loader = {
@@ -206,16 +209,25 @@ describe("extension model window lifecycle", () => {
 				{ id: "fallback", contextWindow: 128_000 },
 			],
 			fallbackNow: () => 0,
-			settings: { retry: { enabled: true, baseDelayMs: 1, fallbackChains: { "faux/primary": ["faux/fallback"] } } },
+			settings: {
+				retry: {
+					enabled: true,
+					maxRetries: 0,
+					baseDelayMs: 1,
+					fallbackChains: { "faux/primary": ["faux-spare/fallback"] },
+					fallbackRevertPolicy: "cooldown-expiry",
+				},
+			},
 			resourceLoader: loader,
 		});
 		harnesses.push(harness);
+		registerFallbackModels(harness, "faux-spare", ["fallback"]);
 		await harness.session.bindExtensions({});
 		harness.setResponses([
-			fauxAssistantMessage("refusal", {
+			fauxAssistantMessage("", {
 				stopReason: "error",
-				errorMessage: "misleading_success_output",
-				stopDetails: { type: "refusal" },
+				errorMessage:
+					'400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}',
 			}),
 			fauxAssistantMessage("fallback answer"),
 		]);

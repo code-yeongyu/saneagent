@@ -44,7 +44,11 @@ function createController(storage: AuthStorage, provider: string) {
 	const models = [original, fallback];
 	let current: { model: Model<Api> } = { model: original };
 	const controller = new RetryFallbackController({
-		getSettings: () => ({ modelFallback: true, chains: { [`${provider}/original`]: ["kimi-coding/kimi-k3"] } }),
+		getSettings: () => ({
+			modelFallback: true,
+			revertPolicy: "cooldown-expiry",
+			chains: { [`${provider}/original`]: ["kimi-coding/kimi-k3"] },
+		}),
 		registry: {
 			find: (p, id) => models.find((entry) => entry.provider === p && entry.id === id),
 			getAll: () => models,
@@ -200,7 +204,7 @@ describe("every path that adds a signed-in account stamps a login id; refreshes 
 
 		await row.write(storage);
 		const after = storage.get(row.provider)?.loginId ?? "";
-		const released = await controller.maybeRestorePrimary("cooldown-expiry", "turn");
+		const released = await controller.maybeRestorePrimary("turn");
 
 		expect({ minted: after !== "" && after !== before, released }).toEqual({
 			minted: row.signIn,

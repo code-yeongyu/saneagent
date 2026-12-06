@@ -6,6 +6,7 @@ import anthropicWebSearchExtension from "./anthropic-web-search/index.ts";
 import askUserExtension from "./ask-user/index.ts";
 import bashTimeoutExtension from "./bash-timeout/index.ts";
 import btwExtension from "./btw/index.ts";
+import stopExtension from "./stop/index.ts";
 import cacheKeepAliveExtension from "./cache-keepalive/index.ts";
 import chatReplyScrubExtension from "./chat-reply-scrub/index.ts";
 import compactionExtension from "./compaction/index.ts";
@@ -57,6 +58,7 @@ import vertexModelGardenExtension from "./vertex-model-garden/index.ts";
 import videoInExtension from "./video-in/index.ts";
 import webfetchExtension from "./webfetch/index.ts";
 import websearchExtension from "./websearch/index.ts";
+import { globalDefaultExtensionIds } from "./global-default-extension-ids.ts";
 
 export interface BuiltinExtensionFactory {
 	id: string;
@@ -70,7 +72,7 @@ export interface BuiltinExtensionFactory {
 	internal?: true;
 }
 
-export const globalDefaultExtensionIds = ["diff", "files", "prompt-url-widget", "tps"] as const;
+export { globalDefaultExtensionIds };
 
 export const globalDefaultExtensionFactories = {
 	diff: diffExtension,
@@ -133,6 +135,8 @@ export const builtinExtensions: BuiltinExtensionFactory[] = [
 	{ id: "nested-agents-md", factory: nestedAgentsMdExtension },
 	{ id: "rules", factory: piRulesExtension },
 	{ id: "goal", factory: goalExtension },
+	// One stop for everything the session owns (oh-my-openagent#14390); owners answer `session_stop`, so order is not load-bearing.
+	{ id: "stop", factory: stopExtension },
 	{ id: "loop", factory: loopExtension },
 	// Durable counterpart of `loop`: writes job files a separate `senpi schedule run` fires later.
 	{ id: "schedule", factory: scheduleExtension },

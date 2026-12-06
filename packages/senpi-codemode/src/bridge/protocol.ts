@@ -8,6 +8,7 @@ import {
 	kernelMemoryReportSchema,
 	kernelMemoryThresholdsSchema,
 } from "./memory-protocol.ts";
+import { describeBridgeValidationError } from "./protocol-validation.ts";
 
 export const BRIDGE_FRAME_MAX_BYTES = 10 * 1024 * 1024;
 
@@ -123,7 +124,7 @@ const hostToKernelMessageSchema = Type.Union([
  */
 const kernelStateSchema = Type.Union([Type.Literal("lost"), Type.Literal("restarted"), Type.Literal("not-run")]);
 
-/** Python results: the user globals defined after the cell, so a notice can name what a lost kernel took with it. */
+/** Kernel results: the user globals defined after the cell, so a notice can name what a lost kernel took with it. */
 const resultGlobalsSchema = {
 	globalCount: Type.Optional(Type.Integer({ minimum: 0 })),
 	globalNames: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 64 })),
@@ -162,6 +163,8 @@ const kernelToHostMessageSchema = Type.Union([
 		/** Host-set: the bracketed notice that this cell ran on a kernel restarted after its interpreter died. */
 		notice: Type.Optional(Type.String()),
 		kernelState: Type.Optional(kernelStateSchema),
+		/** Host-set: up to 50 user global names lost when the previous kernel ended. */
+		lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
 	}),
 	Type.Object({
 		type: Type.Literal("result"),
@@ -173,9 +176,10 @@ const kernelToHostMessageSchema = Type.Union([
 		...resultGlobalsSchema,
 		notice: Type.Optional(Type.String()),
 		kernelState: Type.Optional(kernelStateSchema),
+		lostGlobals: Type.Optional(Type.Array(Type.String({ minLength: 1 }), { maxItems: 50 })),
 	}),
 	Type.Object({ type: Type.Literal("closed") }),
-	/** JS only: the answer to `retire-offer` when something is still alive in the kernel; it stays, state intact. */
+	/** JS/Python: the answer to `retire-offer` when globals or live work remain in the kernel; it stays, state intact. */
 	Type.Object({ type: Type.Literal("retire-declined") }),
 	Type.Object({ type: Type.Literal("webview-connect"), requestId: Type.String({ minLength: 1 }) }),
 	...kernelToolKernelToHostSchemas,
@@ -278,8 +282,7 @@ export function validateBridgeMessage(value: unknown): BridgeMessageDecodeResult
 	if (Value.Check(bridgeMessageSchema, value)) {
 		return { ok: true, message: value };
 	}
-	const firstError = Value.Errors(bridgeMessageSchema, value)[0];
-	const message = firstError ? `Invalid bridge message: ${firstError.message}` : "Invalid bridge message";
+	const message = describeBridgeValidationError(bridgeMessageSchema, value);
 	return { ok: false, error: { code: "invalid_message", message } };
 }
 

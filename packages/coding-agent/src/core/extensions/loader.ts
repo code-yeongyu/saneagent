@@ -82,6 +82,7 @@ import type {
 	LazyToolActivator,
 	LoadExtensionsResult,
 	ProviderHookOptions,
+	ToolHookOptions,
 	MarkdownTransformer,
 	MemoryReporter,
 	MessageRenderer,
@@ -101,6 +102,11 @@ import type {
 	ToolDefinition,
 } from "./types.ts";
 import type { ToolMachine } from "../tools/machine.ts";
+import {
+	SecretResolverConflictError,
+	type SecretResolverRegistration,
+	SecretResolvers,
+} from "../secret-fill/resolvers.ts";
 import { DEFAULT_EXTENSION_SESSION_PROFILE, DeviceMachineConflictError, EMPTY_SESSION_CONTEXT } from "./types.ts";
 
 /** Per-session extension inputs a caller may name; every absent one takes its classic default. */
@@ -329,6 +335,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 
 	const runtime: ExtensionRuntime = {
 		modelWindowOverlays: new ModelWindowOverlays(),
+		secretResolvers: new SecretResolvers(),
 		deviceMachine: undefined,
 		isLoopRemote: () => false,
 		sendMessage: notInitialized,
@@ -483,12 +490,14 @@ function createExtensionAPI(
 		runtime.assertActive();
 	};
 	let deviceMachineStaged = false;
+	const stagedSecretPrefixes = new Set<string>();
 	const applyRuntimeChange = (change: () => void) => {
 		if (state === "loading") pendingRuntimeChanges.push(change);
 		else change();
 	};
 	const clearPending = () => {
 		deviceMachineStaged = false;
+		stagedSecretPrefixes.clear();
 		pendingFlagValues.clear();
 		pendingRuntimeChanges.length = 0;
 		loadingUnsubscribers.length = 0;
@@ -506,10 +515,21 @@ function createExtensionAPI(
 		on(
 			event: string,
 			handler: HandlerFn,
-			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions,
+			options?: BeforeAgentStartHandlerOptions & ContextHandlerOptions & ProviderHookOptions & ToolHookOptions,
 		): () => void {
 			assertActive();
 			const runs = options?.runs;
+			const tools = options?.tools;
+			if (
+				tools !== undefined &&
+				((event !== "tool_call" && event !== "tool_result") ||
+					!Array.isArray(tools) ||
+					tools.length === 0 ||
+					!tools.every((name) => typeof name === "string" && name.trim().length > 0))
+			)
+				throw new Error(
+					`Extension "${extension.path}": tools must be a non-empty list of tool names on tool_call or tool_result.`,
+				);
 			if (runs !== undefined) assertExtensionSide(extension, runs, `"${event}"`);
 			// Checked on every side, also for a handler this side does not register: a malformed declaration always throws.
 			const providers =
@@ -529,6 +549,10 @@ function createExtensionAPI(
 			const list = extension.handlers.get(event) ?? [];
 			list.push(registeredHandler);
 			extension.handlers.set(event, list);
+			if (tools !== undefined) {
+				extension.handlerTools ??= new WeakMap();
+				extension.handlerTools.set(registeredHandler, new Set(tools));
+			}
 			if (runs !== undefined) {
 				extension.handlerSides ??= new WeakMap();
 				extension.handlerSides.set(registeredHandler, runs);
@@ -540,6 +564,10 @@ function createExtensionAPI(
 			if (event === "before_agent_start" && options?.previewSafe === true) {
 				extension.previewSafeHandlers ??= new WeakSet();
 				extension.previewSafeHandlers.add(registeredHandler);
+			}
+			if ((event === "before_agent_start" || event === "model_select") && options?.policySafe === true) {
+				extension.policySafeHandlers ??= new WeakSet();
+				extension.policySafeHandlers.add(registeredHandler);
 			}
 			if (event === "before_agent_start" && options?.runLast === true) {
 				extension.runLastHandlers ??= new WeakSet();
@@ -571,6 +599,17 @@ function createExtensionAPI(
 			applyRuntimeChange(() => {
 				runtime.deviceMachine = { machine, extensionPath: extension.path };
 			});
+		},
+
+		registerSecretResolver(registration: SecretResolverRegistration): void {
+			runtime.assertActive();
+			runtime.secretResolvers.assertRegistrable(registration, extension.path);
+			if (stagedSecretPrefixes.has(registration.prefix)) {
+				throw new SecretResolverConflictError(registration.prefix, extension.path, extension.path);
+			}
+			// Staged like providers: an extension that fails to load leaves no resolver behind.
+			if (state === "loading") stagedSecretPrefixes.add(registration.prefix);
+			applyRuntimeChange(() => runtime.secretResolvers.register(registration, extension.path));
 		},
 
 		registerTool(tool: ToolDefinition): void {
@@ -894,9 +933,9 @@ function createExtensionAPI(
 			return runtime.getSettings();
 		},
 
-		setActiveTools(toolNames: string[]): void {
+		setActiveTools(toolNames, options): void {
 			assertActive();
-			runtime.setActiveTools(toolNames);
+			runtime.setActiveTools(toolNames, options);
 		},
 
 		getCommands() {
@@ -975,6 +1014,14 @@ function createExtensionAPI(
 				runtime.assertActive();
 				return sessionControlOf(runtime).listAdmittedDeliveries();
 			},
+			reserveTurnsThrough(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).reserveTurnsThrough(epoch);
+			},
+			restoreTurnEpoch(epoch) {
+				runtime.assertActive();
+				sessionControlOf(runtime).restoreTurnEpoch(epoch);
+			},
 			persistHeaderNow() {
 				runtime.assertActive();
 				return sessionControlOf(runtime).persistHeaderNow();
@@ -1003,7 +1050,7 @@ function createExtensionAPI(
 					data,
 				} satisfies ExtensionRpcEvent);
 			},
-			handle(name, handler) {
+			handle(name, handler, options) {
 				runtime.assertActive();
 				const normalizedName = name.trim();
 				if (normalizedName.length === 0) throw new Error("RPC extension request name must not be empty");
@@ -1013,6 +1060,11 @@ function createExtensionAPI(
 				}
 				handlers.set(normalizedName, ownedBy(extension, handler));
 				extension.rpcHandlers = handlers;
+				if (options?.observe !== undefined) {
+					const scopes = extension.rpcObserveScopes ?? new Map();
+					scopes.set(normalizedName, options.observe);
+					extension.rpcObserveScopes = scopes;
+				}
 			},
 		},
 

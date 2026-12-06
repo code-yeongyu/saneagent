@@ -17,12 +17,21 @@ import type {
 	OAuthCredential,
 	OAuthLoginCallbacks,
 } from "@earendil-works/pi-ai";
-import { findEnvKeys, getEnvApiKey, readByProviderId, refreshOAuthCredential } from "@earendil-works/pi-ai";
+import {
+	clearTokens,
+	findEnvKeys,
+	getEnvApiKey,
+	legacyProviderIdsFor,
+	normalizeProviderId,
+	readByProviderId,
+	refreshOAuthCredential,
+} from "@earendil-works/pi-ai";
 import { type CredentialKind, slotKind, unusedSlotKinds } from "@earendil-works/pi-ai/auth/pool/kinds";
 import { stampLogin } from "@earendil-works/pi-ai/auth/pool/login-id";
 import {
 	appendLoginSlot,
 	type CredentialSlot,
+	isSignedOutRegistration,
 	listSlots,
 	type PooledCredential,
 	projectSlot,
@@ -33,9 +42,19 @@ import {
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { realmRegistry } from "@earendil-works/pi-realm-registry";
 import { readFile } from "fs/promises";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import {
+	chmodSync,
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "fs";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve } from "path";
+import { dirname, join, resolve, win32 } from "path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "../config.ts";
 import { raceWithAbortSignal } from "../utils/abort.ts";
@@ -66,6 +85,7 @@ import {
 	signInRequiredMessage,
 } from "./extensions/builtin/anthropic-subscription/sign-in-again.ts";
 import { lockWithLossHandling } from "./file-lock.ts";
+import { isLinkedSignInStore, LinkedSignInError } from "./linked-sign-in.ts";
 import {
 	CredentialStoreBusyError,
 	FILE_STORAGE_LOCK_OPTIONS,
@@ -78,6 +98,57 @@ import {
 } from "./lockfile-policy.ts";
 
 type AuthStorageData = Record<string, Credential>;
+
+/**
+ * Every stored spelling of a provider id: the canonical key and the legacy spellings that normalize
+ * to it. Reads already fall back to the legacy spelling (senpi#1989); removal and lookup reach it
+ * too, so a readable credential can never survive removal (senpi#6644).
+ */
+function providerKeySpellings(provider: string): string[] {
+	const canonical = normalizeProviderId(provider);
+	return [canonical, ...legacyProviderIdsFor(canonical)];
+}
+
+/**
+ * A shadowed duplicate under another spelling of a provider id, after a sign-out of `signedOutAccounts` (all of it
+ * when undefined): cleared exactly as the sign-out clears the stored credential, or dropped when it is not OAuth.
+ */
+function signedOutDuplicate(
+	credential: Credential,
+	signedOutAccounts: ReadonlySet<string> | undefined,
+): Credential | undefined {
+	if (credential.type !== "oauth") return signedOutAccounts === undefined ? undefined : credential;
+	const accounts = Array.isArray(credential.accounts)
+		? credential.accounts.map((account) =>
+				signedOutAccounts === undefined || signedOutAccounts.has(account.name) ? clearTokens(account) : account,
+			)
+		: undefined;
+	const base = signedOutAccounts === undefined ? clearTokens(credential) : credential;
+	return accounts ? { ...base, accounts } : base;
+}
+
+/** The pooled accounts a write signed out: present in `next` signed out, and not signed out before it. */
+function newlySignedOutAccounts(current: Credential | undefined, next: Credential): Set<string> {
+	if (next.type !== "oauth" || !Array.isArray(next.accounts)) return new Set();
+	const before = new Map(
+		current?.type === "oauth" && Array.isArray(current.accounts)
+			? current.accounts.map((account) => [account.name, account.signedOut === true])
+			: [],
+	);
+	return new Set(
+		next.accounts
+			.filter((account) => account.signedOut === true && before.get(account.name) !== true)
+			.map((a) => a.name),
+	);
+}
+
+/** The key a provider's credential is stored under: canonical first, then legacy spellings. */
+function storedProviderKey(data: AuthStorageData, provider: string): string | undefined {
+	for (const key of providerKeySpellings(provider)) {
+		if (data[key] !== undefined) return key;
+	}
+	return undefined;
+}
 
 /**
  * Heals pools poisoned by a shipped build that stored a provider-owned pool's
@@ -235,6 +306,24 @@ export interface AuthStorageBackend extends Pick<CredentialStore, "withRefreshLo
 	): Promise<T>;
 }
 
+/**
+ * Whether a failed rename's `dest` is this store's auth.json as Windows reads paths: a relative store path, either
+ * separator, letter case and the `\\?\` long-path prefix all name the same file (senpi#6860).
+ */
+function isAuthFileRenameTarget(dest: string, authPath: string): boolean {
+	const spelling = (path: string) => win32.resolve(path.replace(/^\\\\\?\\/, "")).toLowerCase();
+	return spelling(dest) === spelling(authPath);
+}
+
+/** The sync twin of `isLinkedSignInStore` for the sync lock path, which already reads and writes synchronously. */
+function isLinkedSignInStoreSync(authPath: string): boolean {
+	try {
+		return lstatSync(authPath).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
 export class FileAuthStorageBackend implements AuthStorageBackend {
 	private authPath: string;
 
@@ -318,7 +407,34 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 			const current = existsSync(this.authPath) ? readFileSync(this.authPath, "utf-8") : undefined;
 			const { result, next } = fn(current);
 			if (next !== undefined) {
-				this.writeAuthFile(next);
+				// A store linked from another agent dir is never written: the rename would replace the link with a copy of
+				// another account's sign-in (senpi#7815). The async paths check the same before their lock.
+				if (isLinkedSignInStoreSync(this.authPath)) throw new LinkedSignInError(this.authPath);
+				try {
+					this.writeAuthFile(next);
+				} catch (error) {
+					// Sync callers cannot wait for an open handle. Do not mislabel a failure to stage the file.
+					if (
+						process.platform === "win32" &&
+						error instanceof Error &&
+						"syscall" in error &&
+						error.syscall === "rename" &&
+						"dest" in error &&
+						typeof error.dest === "string" &&
+						isAuthFileRenameTarget(error.dest, this.authPath) &&
+						"code" in error &&
+						(error.code === "EPERM" || error.code === "EACCES" || error.code === "EBUSY")
+					) {
+						throw Object.assign(
+							new Error(
+								"Could not replace auth.json: it may be in use, so this change was not saved. Retry after closing the file; if the error persists, check write permissions.",
+								{ cause: error },
+							),
+							{ code: error.code },
+						);
+					}
+					throw error;
+				}
 			}
 			return result;
 		} finally {
@@ -376,6 +492,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 		fn: (signal: AbortSignal) => Promise<T>,
 		options?: AuthOperationOptions,
 	): Promise<T> {
+		// Before the lock and the exchange: a refresh on a linked store would rotate the owner's refresh token.
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		this.ensureParentDir();
 		const identity = createHash("sha256")
 			.update(JSON.stringify([providerId, slotName]))
@@ -402,6 +520,8 @@ export class FileAuthStorageBackend implements AuthStorageBackend {
 	 * within the async lock budget (#6849 review L4). Other errors, and every error elsewhere, throw.
 	 */
 	private async writeAuthFileWhenFree(content: string, checkLock: () => void, signal?: AbortSignal): Promise<void> {
+		// A store linked from another agent dir is never written: the rename would replace the link with a fork.
+		if (await isLinkedSignInStore(this.authPath)) throw new LinkedSignInError(this.authPath);
 		const startedAt = Date.now();
 		for (let attempt = 0; ; attempt++) {
 			// Every attempt is made under the lock: one lost during a wait writes nothing (#6849 review L5).
@@ -534,10 +654,9 @@ export class ReadOnlyAuthStorage implements CredentialStore {
 
 	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
 		options?.signal?.throwIfAborted();
-		const credentials = Object.entries(this.load()).map(([providerId, credential]) => ({
-			providerId,
-			type: credential.type,
-		}));
+		const credentials = Object.entries(this.load())
+			.filter(([, credential]) => !isSignedOutRegistration(credential))
+			.map(([providerId, credential]) => ({ providerId, type: credential.type }));
 		options?.signal?.throwIfAborted();
 		return credentials;
 	}
@@ -1039,7 +1158,7 @@ export class AuthStorage implements CredentialStore {
 	remove(provider: string): void {
 		this.writeLocked((content) => {
 			const nextData = { ...this.parseStorageData(content) };
-			delete nextData[provider];
+			for (const key of providerKeySpellings(provider)) delete nextData[key];
 			this.data = nextData;
 			return { result: undefined, next: JSON.stringify(nextData, null, 2) };
 		});
@@ -1066,17 +1185,23 @@ export class AuthStorage implements CredentialStore {
 	removeSlot(provider: string, name: string): void {
 		this.writeLocked((content) => {
 			const currentData = this.parseStorageData(content);
-			const next = removeSlot(currentData[provider] as PooledCredential | undefined, name);
+			const key = storedProviderKey(currentData, provider);
+			const next = key === undefined ? undefined : removeSlot(currentData[key], name);
 			const nextData = { ...currentData };
-			if (next === undefined) delete nextData[provider];
-			else nextData[provider] = next;
+			if (next === undefined) {
+				for (const spelling of providerKeySpellings(provider)) delete nextData[spelling];
+			} else if (key !== undefined) {
+				nextData[key] = next;
+			}
 			this.data = nextData;
 			return { result: undefined, next: JSON.stringify(nextData, null, 2) };
 		});
 	}
 
+	/** A signed-out registration stays stored for re-login but is not a credential the provider has (senpi#6884). */
 	has(provider: string): boolean {
-		return provider in this.data;
+		const credential = readByProviderId(this.data, provider);
+		return credential !== undefined && !isSignedOutRegistration(credential);
 	}
 
 	hasAuth(provider: string): boolean {
@@ -1217,15 +1342,33 @@ export class AuthStorage implements CredentialStore {
 		let revision: string | undefined;
 		const result = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
-			const next = await fn(currentData[provider]);
+			// Read through the same spelling fallback as reads (senpi#6644): a credential an older build stored under a
+			// legacy id is the one this write acts on, and it is written back under the key it was found under, so the
+			// load seam's key migration and its backup stay the only place a legacy key moves.
+			const key = storedProviderKey(currentData, provider) ?? provider;
+			const current = currentData[key];
+			const next = await fn(current);
 			if (next === undefined) {
 				latestData = currentData;
 				revision = this.authPath ? getFileContentRevision(this.authPath) : undefined;
-				return { result: currentData[provider] };
+				return { result: current };
 			}
 
-			this.noteReplacement(provider, currentData[provider], next, content);
-			const merged: AuthStorageData = { ...currentData, [provider]: next };
+			this.noteReplacement(provider, current, next, content);
+			const merged: AuthStorageData = { ...currentData, [key]: next };
+			// A sign-out also signs out a shadowed duplicate under another spelling, so no live session token stays on
+			// disk behind it: all of it after a full sign-out, the same accounts after a one-account sign-out.
+			const fullSignOut = isSignedOutRegistration(next);
+			const accounts = fullSignOut ? undefined : newlySignedOutAccounts(current, next);
+			if (fullSignOut || (accounts !== undefined && accounts.size > 0)) {
+				for (const spelling of providerKeySpellings(provider)) {
+					const shadow = merged[spelling];
+					if (spelling === key || shadow === undefined) continue;
+					const cleared = signedOutDuplicate(shadow, accounts);
+					if (cleared === undefined) delete merged[spelling];
+					else merged[spelling] = cleared;
+				}
+			}
 			latestData = merged;
 			return { result: next, next: JSON.stringify(merged, null, 2) };
 		}, options);
@@ -1239,7 +1382,7 @@ export class AuthStorage implements CredentialStore {
 		let latestData = this.readState.data;
 		await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
-			delete currentData[provider];
+			for (const key of providerKeySpellings(provider)) delete currentData[key];
 			latestData = currentData;
 			return { result: undefined, next: JSON.stringify(currentData, null, 2) };
 		}, options);
@@ -1252,8 +1395,9 @@ export class AuthStorage implements CredentialStore {
 		const deleted = await this.storage.withLockAsync(async (content) => {
 			const currentData = this.parseStorageData(content);
 			latestData = currentData;
-			if (currentData[provider]?.loginId !== loginId) return { result: false };
-			delete currentData[provider];
+			const key = storedProviderKey(currentData, provider);
+			if (key === undefined || currentData[key]?.loginId !== loginId) return { result: false };
+			for (const spelling of providerKeySpellings(provider)) delete currentData[spelling];
 			return { result: true, next: JSON.stringify(currentData, null, 2) };
 		}, options);
 		if (deleted) this.runtimeOverrides.delete(provider);
@@ -1264,10 +1408,9 @@ export class AuthStorage implements CredentialStore {
 	/** List credential metadata without resolving configured key values. */
 	async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
 		const entries = new Map(
-			Object.entries(await this.readLatestData(options)).map(([providerId, credential]) => [
-				providerId,
-				{ providerId, type: credential.type },
-			]),
+			Object.entries(await this.readLatestData(options))
+				.filter(([, credential]) => !isSignedOutRegistration(credential))
+				.map(([providerId, credential]) => [providerId, { providerId, type: credential.type }]),
 		);
 		options?.signal?.throwIfAborted();
 		for (const providerId of this.runtimeOverrides.keys()) {

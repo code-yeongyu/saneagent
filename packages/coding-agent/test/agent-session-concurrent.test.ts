@@ -12,7 +12,6 @@ import {
 	type AssistantMessage,
 	type AssistantMessageEvent,
 	EventStream,
-	getModel,
 	type ImageContent,
 	type TextContent,
 } from "@earendil-works/pi-ai/compat";
@@ -24,6 +23,7 @@ import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
 import type { BuildSystemPromptOptions } from "../src/core/system-prompt.ts";
 import { createTestExtensionsResult, createTestResourceLoader } from "./utilities.ts";
+import { catalogModel } from "../../ai/test/catalog-model.ts";
 
 // Mock stream that mimics AssistantMessageEventStream
 class MockAssistantStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
@@ -77,6 +77,7 @@ type TestExtensionRunner = {
 		systemPromptOptions: BuildSystemPromptOptions,
 	) => Promise<undefined>;
 	invalidate: (message?: string) => void;
+	whenRetired: () => Promise<void>;
 };
 
 function installTestExtensionRunner(session: AgentSession, runner: TestExtensionRunner): void {
@@ -106,7 +107,7 @@ describe("AgentSession concurrent prompt guard", () => {
 	});
 
 	async function createSession() {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const streamStarted = Promise.withResolvers<void>();
 
 		// Use a stream function that responds to abort
@@ -204,7 +205,7 @@ describe("AgentSession concurrent prompt guard", () => {
 	});
 
 	it("should queue extension-origin steering messages while streaming", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const steerText = "Steer from extension";
 		const streamStarted = Promise.withResolvers<void>();
 		const steerQueued = Promise.withResolvers<void>();
@@ -316,7 +317,7 @@ describe("AgentSession concurrent prompt guard", () => {
 
 	it("should allow prompt() after previous completes", async () => {
 		// Create session with a stream that completes immediately
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const agent = new Agent({
 			getApiKey: () => "test-key",
 			initialState: {
@@ -359,7 +360,7 @@ describe("AgentSession concurrent prompt guard", () => {
 	});
 
 	it("should wait for queued agent events before emitting tool_call", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const tool = {
 			name: "dummy",
 			description: "Dummy tool",
@@ -470,6 +471,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 
@@ -483,7 +485,7 @@ describe("AgentSession concurrent prompt guard", () => {
 	});
 
 	it("should persist message_end events in order with slow extension handlers", async () => {
-		const model = getModel("anthropic", "claude-sonnet-4-5")!;
+		const model = catalogModel("anthropic", "anthropic-messages");
 		const tool = {
 			name: "dummy",
 			description: "Dummy tool",
@@ -594,6 +596,7 @@ describe("AgentSession concurrent prompt guard", () => {
 			emitInput: async () => ({ action: "continue" }),
 			emitBeforeAgentStart: async () => undefined,
 			invalidate: () => {},
+			whenRetired: async () => {},
 		};
 		installTestExtensionRunner(session, testRunner);
 

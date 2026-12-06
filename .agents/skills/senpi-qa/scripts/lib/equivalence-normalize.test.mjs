@@ -166,6 +166,21 @@ test("the detached-cell elapsed label in a status text becomes <elapsed>; nothin
 	);
 });
 
+test("nested timing ranks compare their shape, not which handler happened to run slowest", () => {
+	const normalize = createNormalizer();
+	const calls = (ms, extensionPath) => ({
+		nestedCalls: { calls: [{ preflightMs: ms, executeMs: ms, afterMs: ms, slowestHandlers: [
+			{ extensionPath, hookName: "PreToolUse", durationMs: ms },
+		] }] },
+	});
+	const first = calls(1, "first");
+	const second = calls(5, "second");
+	assert.deepEqual(normalize(first), normalize(second));
+	second.nestedCalls.calls[0].slowestHandlers.pop();
+	assert.notDeepEqual(normalize(first), normalize(second));
+	assert.notDeepEqual(normalize({ details: { afterMs: 1 } }), normalize({ details: { afterMs: 2 } }));
+});
+
 test("roots and host facts are replaced longest first; other text is never masked", () => {
 	const normalize = createNormalizer({
 		roots: [

@@ -96,6 +96,8 @@ describe("model usability budget", () => {
 		// schema units. D-15: the adopted structured bash result declares its
 		// `outputSchema` on the tool, which the tool estimate counts (+134 units).
 		// senpi#5998: the corrected grep and read descriptions state their real limits (+141 units).
+		// senpi#7252/#8024/#8025: the grep resume parameter and incomplete-search wording (+90 units, measured
+		// against the grep tool before #8031).
 		// Assert the machine projection rather than pinning the human-readable
 		// error sentence.
 		expect(error.projection).toMatchObject({
@@ -103,14 +105,14 @@ describe("model usability budget", () => {
 			contextWindow: 16_000,
 			liveContextTokens: 0,
 			systemPromptTokens: 1,
-			activeToolSchemaTokens: 1_279,
+			activeToolSchemaTokens: 1_369,
 			outputReserveTokens: 4_000,
 			compactionReserveTokens: 16_384,
 			speculationLeadTokens: 8_192,
 			safetyMarginTokens: 8_192,
 			safetyMarginProfile: "default",
-			requiredTokens: 38_048,
-			shortfallTokens: 22_048,
+			requiredTokens: 38_138,
+			shortfallTokens: 22_138,
 			usable: false,
 		});
 	});

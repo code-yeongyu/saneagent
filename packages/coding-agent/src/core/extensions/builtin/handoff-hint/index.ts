@@ -1,6 +1,7 @@
 import { type AnyModel, resolvePromptCacheTtlSeconds } from "@earendil-works/pi-ai";
 import type { SessionEntry } from "../../../session-manager.ts";
 import { SessionDisposedError } from "../../../session-read-errors.ts";
+import { StaleExtensionContextError } from "../../stale-context-error.ts";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext, ExtensionFactory } from "../../types.ts";
 import { CACHE_WARM_PING_EVENT } from "../cache-keepalive/index.ts";
 import { baseThresholdRatioForWindow } from "../compaction/policy.ts";
@@ -198,8 +199,9 @@ export function createHandoffHintExtension(
 			timer = setTimeout(
 				() =>
 					void showIfDue().catch((error: unknown) => {
-						// The session may close while the hint reads its history; a closed session shows no hint.
-						if (!(error instanceof SessionDisposedError)) throw error;
+						// The session may close, or its generation retire, while the hint reads its history; neither shows a hint.
+						if (!(error instanceof SessionDisposedError || error instanceof StaleExtensionContextError))
+							throw error;
 					}),
 				delayMs,
 			);

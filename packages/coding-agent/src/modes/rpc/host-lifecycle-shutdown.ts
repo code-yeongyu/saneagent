@@ -22,6 +22,7 @@ import {
 	readStopIntent,
 	writeStopIntent,
 } from "./host-stop-intent.ts";
+import { describeSupervisorShutdown, publishHostShutdownReason } from "./host-shutdown-reason.ts";
 import { errorMessage, supervisorLog, writeStderrLine } from "./host-supervisor-log.ts";
 import type { RpcPublicEndpoint } from "./rpc-public-key.ts";
 import { closeShieldedEndpoint, unlinkOwnedEndpoint } from "./host-endpoint-owner.ts";
@@ -74,8 +75,14 @@ function childExited(child: ChildProcess): boolean {
 
 export async function performShutdown(context: SupervisorShutdown, reason: string, exitCode: number): Promise<never> {
 	const { state, child } = context;
+	const draining = context.drain.active;
 	state.shuttingDown = true;
 	state.shutdownReason = reason;
+	// senpi#7806: on record for the embedder before any teardown step can fail or exit. Only a signal reads the intent.
+	const intent = reason.startsWith("signal:")
+		? await readStopIntent(context.generation).catch(() => undefined)
+		: undefined;
+	publishHostShutdownReason(describeSupervisorShutdown(reason, exitCode, { draining, intent, pid: process.pid }));
 	context.admission.stop();
 	let childStopStarted = false;
 	let hardExit: ReturnType<typeof setTimeout> | undefined;
@@ -165,12 +172,16 @@ async function stopChild(context: SupervisorShutdown, reason: string): Promise<v
 		termAttempted = true;
 		if (provenGone(context, await signalProvenChild(child, identity, "SIGTERM"))) return;
 		if (await waitForChildExit(child, CHILD_STOP_TIMEOUT_MS)) return;
-		const stallWaitMs = await waitOutStalledChild({
-			child,
-			generation,
-			signalledAt,
-			waitForExit: waitForChildExit,
-		});
+		// An owner's stop wants the turn ended: it does not wait out a stalled child (senpi#7811).
+		const stallWaitMs =
+			intent.immediate === true
+				? 0
+				: await waitOutStalledChild({
+						child,
+						generation,
+						signalledAt,
+						waitForExit: waitForChildExit,
+					});
 		if (childExited(child)) return;
 		if (stallWaitMs > 0) {
 			const escalated = { ...intent, reason: `${intent.reason}; escalated_after_stall_wait=${stallWaitMs}` };
