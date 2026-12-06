@@ -18,10 +18,14 @@
 //   coalesced   - reply, response and a stray later update in ONE stdout write
 //   long-stream - five 700-character message chunks, then settle
 //   many-tools  - thirty settled tool calls, then a late failure for the first
+//   scripted    - replies from a script file (FAKE_ACP_SCRIPT), one block per prompt,
+//                 chosen by the prompt text; see scriptedReply
+//   config      - answer each prompt with the session/set_config_option values applied so far
+//   config-refuse - refuse every session/set_config_option with -32602, like an unknown model
 // The pid file (FAKE_ACP_PID_FILE or --pid-file) records the process pid plus
 // the child environment's key names, so tests can assert on both.
 
-import { appendFileSync, closeSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, readFileSync, writeFileSync } from "node:fs";
 
 const SESSION_ID = "fake-acp-session-1";
 
@@ -133,6 +137,64 @@ function manyToolsTurn(request) {
 	settlePrompt(request);
 }
 
+/**
+ * A `scripted` reply. The script file holds blocks separated by `@reply` lines; a block opens
+ * with `@when <text>` to apply only to a prompt containing that text, and the first matching
+ * block in file order wins (the block without `@when` is the fallback). Inside a block:
+ * `@thought <text>` streams a thought chunk, `@tool <id> <status> <title>` a tool call (first
+ * sighting of the id) or its status update, `@stop <reason>` sets the stop reason, `@hang` never
+ * answers; any other line is one message chunk.
+ */
+function scriptedReply(promptText) {
+	const blocks = [];
+	for (const line of readFileSync(process.env.FAKE_ACP_SCRIPT, "utf8").split("\n")) {
+		if (line.trim() === "@reply") blocks.push({ when: undefined, lines: [] });
+		else if (blocks.length === 0) continue;
+		else if (line.startsWith("@when ")) blocks.at(-1).when = line.slice(6).trim();
+		else blocks.at(-1).lines.push(line);
+	}
+	const block =
+		blocks.find((candidate) => candidate.when !== undefined && promptText.includes(candidate.when)) ??
+		blocks.find((candidate) => candidate.when === undefined);
+	return block === undefined ? [] : block.lines;
+}
+
+function scriptedTurn(request) {
+	const sessionId = request.params.sessionId;
+	const lines = scriptedReply(request.params.prompt[0].text);
+	const stop = lines.find((line) => line.startsWith("@stop "))?.slice(6).trim() ?? "end_turn";
+	const seen = new Set();
+	for (const line of lines) {
+		if (line === "@hang") return;
+		if (line.startsWith("@thought ")) {
+			update(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: line.slice(9) } });
+		} else if (line.startsWith("@tool ")) {
+			const [, toolCallId, status, title] = /^@tool (\S+) (\S+) (.*)$/.exec(line) ?? [];
+			const kind = seen.has(toolCallId) ? "tool_call_update" : "tool_call";
+			seen.add(toolCallId);
+			update(sessionId, { sessionUpdate: kind, toolCallId, title: title === "-" ? undefined : title, status });
+		} else if (line.startsWith("@stop ") || line.trim().length === 0) {
+			continue;
+		} else {
+			update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${line}\n` } });
+		}
+	}
+	update(sessionId, { sessionUpdate: "usage_update", _meta: { promptTokens: 11, completionTokens: 4, totalTokens: 15 } });
+	send({ jsonrpc: "2.0", id: request.id, result: { stopReason: stop } });
+}
+
+const appliedConfig = [];
+
+/** The `config` turn: every session/set_config_option value this session applied, one line each. */
+function configTurn(request) {
+	const sessionId = request.params.sessionId;
+	const lines = appliedConfig.length === 0 ? ["NO-CONFIG"] : appliedConfig;
+	for (const line of lines) {
+		update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${line}\n` } });
+	}
+	settlePrompt(request);
+}
+
 function handleRequest(request) {
 	if (request.method === "initialize") {
 		if (MODE === "no-init") return;
@@ -159,8 +221,38 @@ function handleRequest(request) {
 		return;
 	}
 	if (request.method === "session/new") {
+		if (MODE === "config") {
+			// Advertises a model option the way an ACP v1 agent does, so a client can pin by id.
+			send({
+				jsonrpc: "2.0",
+				id: request.id,
+				result: {
+					sessionId: SESSION_ID,
+					configOptions: [
+						{ id: "model", name: "Model", category: "model", type: "select", currentValue: "default", options: [{ value: "default", name: "Default" }] },
+					],
+				},
+			});
+			return;
+		}
 		send({ jsonrpc: "2.0", id: request.id, result: { sessionId: SESSION_ID } });
 		return;
+	}
+	if (request.method === "session/set_config_option") {
+		if (MODE === "config-refuse") {
+			send({
+				jsonrpc: "2.0",
+				id: request.id,
+				error: { code: -32602, message: `Unknown model: ${String(request.params.value)}` },
+			});
+			return;
+		}
+		if (MODE === "config") {
+			const { configId, value, type } = request.params;
+			appliedConfig.push(`CONFIG ${configId}=${String(value)} type=${type ?? "-"}`);
+			send({ jsonrpc: "2.0", id: request.id, result: { configOptions: [] } });
+			return;
+		}
 	}
 	if (request.method === "session/prompt") {
 		if (MODE === "dead-stdin") {
@@ -186,6 +278,14 @@ function handleRequest(request) {
 		}
 		if (MODE === "many-tools") {
 			manyToolsTurn(request);
+			return;
+		}
+		if (MODE === "scripted") {
+			scriptedTurn(request);
+			return;
+		}
+		if (MODE === "config") {
+			configTurn(request);
 			return;
 		}
 		if (MODE === "permission" || MODE === "no-reject") {

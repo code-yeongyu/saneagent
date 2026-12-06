@@ -12194,6 +12194,22 @@
 			"class": "constant",
 			"reason": "schema or descriptor built once at load; never written after load"
 		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/models.ts#MISTRAL_SUB_MODELS": {
+			"class": "constant",
+			"reason": "catalog snapshot literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/protocol.ts#ARGUMENT_ALIASES": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/protocol.ts#TOOL_PROTOCOL_CORRECTIONS": {
+			"class": "constant",
+			"reason": "fixed correction texts; never written after load"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/mistral-sub/stream.ts#DEFAULT_MISTRAL_SUB_BUDGET": {
+			"class": "constant",
+			"reason": "fixed time bounds; never written after load"
+		},
 		"packages/coding-agent/src/modes/rpc/receipt-history.ts#effectReceiptHistory": {
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"

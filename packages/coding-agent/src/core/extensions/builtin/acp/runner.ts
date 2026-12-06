@@ -2,9 +2,17 @@ import type { ExtensionContext } from "../../types.ts";
 import { childEnvFor, type AcpServerConfig } from "./config.ts";
 import { AcpClient, AcpError, type AcpSessionUpdate, allowFirstPolicy, rejectPolicy } from "./protocol.ts";
 
+/** One `session/set_config_option` applied to the new session before its prompt. */
+export interface AcpConfigOption {
+	readonly configId: string;
+	readonly value: string | boolean;
+}
+
 export interface AcpTaskParams {
 	readonly prompt: string;
 	readonly server?: string;
+	/** Config options for the session the runner opens, applied in order; an option the agent refuses fails the task. */
+	readonly configOptions?: readonly AcpConfigOption[];
 	readonly timeout_ms?: number;
 }
 
@@ -83,6 +91,9 @@ export async function runAcpTask(
 		const session = await Promise.race([client.newSession(server.cwd ?? ctx.cwd), abortPromise]);
 		sessionId = session.sessionId;
 		if (server.modeId !== undefined) client.setMode(sessionId, server.modeId);
+		for (const option of params.configOptions ?? []) {
+			await Promise.race([client.setConfigOption(sessionId, option.configId, option.value), abortPromise]);
+		}
 		const timeoutMs = params.timeout_ms ?? server.timeoutMs;
 		const outcome = await Promise.race([client.prompt(sessionId, params.prompt, timeoutMs, onUpdate), abortPromise]);
 		return {

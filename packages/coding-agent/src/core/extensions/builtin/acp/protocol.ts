@@ -193,6 +193,25 @@ export class AcpClient {
 	}
 
 	/**
+	 * Sets one option the agent advertised in its `session/new` `configOptions` (ACP v1
+	 * `session/set_config_option`), such as `model`, `thinking` or `max_turns`. Unlike a mode,
+	 * an agent that cannot apply the value answers with a JSON-RPC error, which rejects here.
+	 * A boolean value travels with `type: "boolean"`, as the spec requires of clients.
+	 */
+	async setConfigOption(
+		sessionId: string,
+		configId: string,
+		value: string | boolean,
+		timeoutMs?: number,
+	): Promise<void> {
+		await this.#request(
+			"session/set_config_option",
+			{ sessionId, configId, value, ...(typeof value === "boolean" ? { type: "boolean" as const } : {}) },
+			timeoutMs,
+		);
+	}
+
+	/**
 	 * Runs one prompt turn. `onUpdate`, when given, receives every `session/update` as it
 	 * arrives, while the turn is pending: an agent that works for minutes would otherwise
 	 * show nothing until it settles.
