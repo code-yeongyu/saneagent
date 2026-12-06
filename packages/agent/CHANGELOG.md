@@ -1,14 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.6] - 2026-12-06
 
 ### Breaking Changes
 
 ### Added
 
+- `Agent.removeQueuedMessage` accepts an optional queue (`"steer"` or `"followUp"`) to remove from that queue only ([#7316](https://github.com/code-yeongyu/senpi/pull/7316))
+- `runToolCall` can notify the caller when execution and post-processing begin ([#8073](https://github.com/code-yeongyu/senpi/pull/8073)).
+
 ### Changed
 
 ### Fixed
+
+- Session listing skips a session file that vanishes before its header is read, and `listDir` fails with `not_found` when its directory is removed mid-call ([#5621](https://github.com/code-yeongyu/senpi/issues/5621))
 
 ### Removed
 

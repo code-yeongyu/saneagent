@@ -1,14 +1,44 @@
 # Changelog
 
-## [Unreleased]
+## [2026.12.6] - 2026-12-06
 
 ### Breaking Changes
 
 ### Added
 
+- Session records distinguish nested tool execution from preflight and result hooks and name the five slowest hook runs ([#8073](https://github.com/code-yeongyu/senpi/pull/8073)).
+- Tool hooks can declare exact target names; unrelated calls avoid creating their handler contexts or lifecycle events ([#8084](https://github.com/code-yeongyu/senpi/pull/8084)).
+
 ### Changed
 
+- Exported `resolveToCwd` from `@code-yeongyu/senpi` so extensions share the exact write/edit path resolver ([#8078](https://github.com/code-yeongyu/senpi/pull/8078))
+- Five tool-specific builtin hooks now run only for the tools they handle ([#8087](https://github.com/code-yeongyu/senpi/pull/8087)).
+- Cached builtin hooks configuration and trust state by mtime once per turn so `tool_call` and `tool_result` make zero synchronous filesystem calls within a turn, and ignored missing-source trust entries with a single warning ([#8110](https://github.com/code-yeongyu/senpi/pull/8110))
+
 ### Fixed
+
+- A hand-side note that quotes an html-render page's saved path no longer replaces the page text when the page result is budgeted ([#7072](https://github.com/code-yeongyu/senpi/pull/7072))
+- Compiled binaries ship the bundled gpt-image-gen skill as a real file beside the executable instead of advertising a Bun-locator path (`/$bunfs/…`, `~BUN…`) that no other process can open ([#7225](https://github.com/code-yeongyu/senpi/pull/7225))
+- Subscription skill catalogs use session-scoped opaque locations when the Claude skill link is missing or selects another copy. Reads resolve only an exact loaded skill file before normal permission checks ([#6107](https://github.com/code-yeongyu/senpi/issues/6107)).
+- A bash run with no output gives programmatic callers empty text; the `(no output)` placeholder goes to the model only ([#7227](https://github.com/code-yeongyu/senpi/pull/7227))
+- `/logout` now signs out and removes a credential stored under a legacy provider id like the canonical one, including when both spellings are stored, and signing out clears the slot health of the accounts it ended ([#6644](https://github.com/code-yeongyu/senpi/issues/6644))
+- On Windows, a credential write that cannot replace `auth.json` because another process holds it open now reports that the file may be in use, keeping the original error code, and that the change was not saved, instead of a bare `EPERM ... rename` ([#6860](https://github.com/code-yeongyu/senpi/issues/6860))
+- Long ask-user questions are no longer cut off with an ellipsis: the pending-question widget wraps the whole question (CJK included), and in fullscreen mode a question taller than the screen can be scrolled with the wheel instead of being clipped ([#7351](https://github.com/code-yeongyu/senpi/pull/7351))
+- Switching to GPT keeps `edit` and `write` available if `apply_patch` is blocked. Switching away restores only tools that GPT replaced and that the current tool selection still permits, even after a reload or resume ([#7356](https://github.com/code-yeongyu/senpi/pull/7356)).
+- `webfetch` reports a blocked, bot-challenged, failed or empty fetch as a failed source with its HTTP status, instead of returning the challenge page as content ([#7359](https://github.com/code-yeongyu/senpi/pull/7359)).
+- Resuming a session restores the selected model's own thinking level unless explicitly overridden. Held or rejected favorite cycles keep the active model's thinking level and leave the candidate's level out of the session history ([#3839](https://github.com/code-yeongyu/senpi/issues/3839)).
+- Session results retain the stages and slow handlers of tools called by eval ([#8086](https://github.com/code-yeongyu/senpi/pull/8086)).
+- Disabled `claude.ai` account MCP connectors by default on `anthropic-subscription` (opt in via `anthropicSubscriptionProvider.claudeAiConnectors: true` or `SENPI_CLAUDE_SDK_OAUTH_CLAUDEAI_CONNECTORS=true`), classified `Prompt is too long` as `context_limit`, counted tool schema tokens in fixed-overhead budgets, and failed fast with zero automatic retries and a stated cause when fixed overhead exceeds the context window ([#8093](https://github.com/code-yeongyu/senpi/pull/8093))
+- Re-emit `session_start { reason: "reload" }` on the surviving runner if a reload fails before swapping runtimes, and emit `session_start { reason: "reload" }` on headless reloads without UI bindings ([#8095](https://github.com/code-yeongyu/senpi/pull/8095), fixes [#7546](https://github.com/code-yeongyu/senpi/issues/7546))
+- Sessions and the multi-session host refresh model catalogs from the network in the background, so newly published models appear without /login or /model; `--offline`/`PI_OFFLINE` keep it off ([#8097](https://github.com/code-yeongyu/senpi/pull/8097))
+- Models known only from the cached remote catalog no longer disappear after a release whose bundled catalog is newer than the cache ([#8098](https://github.com/code-yeongyu/senpi/pull/8098))
+- A retired session is no longer listed as a dormant open row, and `retire_session` removes its handover-parked record ([#8100](https://github.com/code-yeongyu/senpi/pull/8100))
+- One unreadable handover-parked session file no longer makes `list_sessions` fail or blocks waking other dormant sessions ([#8102](https://github.com/code-yeongyu/senpi/pull/8102))
+- Return after early CLI exits and restore process output and runtime ownership when main is embedded ([#2955](https://github.com/code-yeongyu/senpi/issues/2955)).
+- Claude subscription sign-in shows the copy-code URL again with Claude Code 2.1.337, which prints it on its own line; the bundled Claude Agent SDK moves to 0.3.337 ([#8141](https://github.com/code-yeongyu/senpi/pull/8141))
+- On the `anthropic-subscription` resident lane, a message sent while a tool runs is labelled as the user's, so Claude no longer reads it as tool output and ignores it ([#8185](https://github.com/code-yeongyu/senpi/pull/8185)).
+- A Claude account shared through a linked sign-in store keeps working after the owner's access token expires: the claude CLI renews the login once, under a lock and without writing a session, instead of the turn failing with a sign-in error. A renewal stuck on an unanswered macOS Keychain prompt stops after 45 seconds with a reason that names the Keychain, and the owner's Keychain sign-in is found when part of the owner's agent dir path is a symlink ([#8194](https://github.com/code-yeongyu/senpi/pull/8194))
+- The renewal of a linked Claude account's expired owner login stops at once when another engine takes over its lock, instead of renewing beside it and sending the owner's refresh token twice ([#8196](https://github.com/code-yeongyu/senpi/pull/8196))
 
 ### Removed
 
