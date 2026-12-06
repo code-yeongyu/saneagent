@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, readFileSync, realpathSync } from "f
 import { homedir, userInfo } from "os";
 import { basename, dirname, join, resolve, sep, win32 } from "path";
 import { fileURLToPath } from "url";
+import { AGENT_DIR_GUARD_PATH_FORMS_KEY } from "./agent-dir-guard-key.ts";
 import { createBunLauncherRepairCommand } from "./bun-global-launcher.ts";
 import { type BrandProfile, brandProfile, envValue } from "./core/brand.ts";
 import { findNearestParentConfigDir } from "./nearest-parent-config.ts";
@@ -726,38 +727,25 @@ function isInRealConfigDirInTests(
 ): boolean {
 	if (!isGuardedTestRun(env) || env.SENPI_TEST_USE_REAL_AGENT_DIR === "1") return false;
 	const home = lookupHome();
-	// Each side is compared as written and through every link it resolves through (a symlinked home or path, a
-	// Windows short name like RUNNER~1), case-folded where the file system is case-insensitive.
-	const targets = canonicalForms(path);
-	const realHome = canonicalForms(home);
+	const targets = guardPathForms(path);
 	for (const configDir of new Set([...KNOWN_BRAND_CONFIG_DIRS, activeConfigDirName])) {
-		for (const homeForm of realHome) {
-			const root = foldCase(join(homeForm, configDir));
+		for (const root of guardPathForms(join(home, configDir))) {
 			if (targets.some((target) => target === root || target.startsWith(root + sep))) return true;
 		}
 	}
 	return false;
 }
 
-function foldCase(value: string): string {
-	return process.platform === "win32" || process.platform === "darwin" ? value.toLowerCase() : value;
+type GuardPathForms = (path: string) => readonly string[];
+
+function isGuardPathForms(value: unknown): value is GuardPathForms {
+	return typeof value === "function";
 }
 
-/** The absolute path as written and with its deepest existing ancestor resolved through links (case-folded). */
-function canonicalForms(path: string): string[] {
-	const absolute = resolve(path);
-	const forms = new Set([foldCase(absolute)]);
-	const rest: string[] = [];
-	for (let current = absolute; ; current = dirname(current)) {
-		try {
-			forms.add(foldCase(join(realpathSync.native(current), ...rest)));
-			break;
-		} catch {
-			if (dirname(current) === current) break;
-			rest.unshift(basename(current));
-		}
-	}
-	return [...forms];
+/** The forms the test preload's canonicalization gives a path; without it, the absolute path as written. */
+function guardPathForms(path: string): readonly string[] {
+	const installed: unknown = Reflect.get(globalThis, AGENT_DIR_GUARD_PATH_FORMS_KEY);
+	return isGuardPathForms(installed) ? installed(path) : [resolve(path)];
 }
 
 /** Get the agent config directory (e.g., ~/.senpi/agent/) */
