@@ -182,6 +182,10 @@ export function buildDeltaPromptBlocks(
 				type: "text",
 				text: `Tool result (${mapPiToolNameToSdk(message.toolName, customToolNameToSdk)}, id=${message.toolCallId}):\n`,
 			});
+		} else if (messages.length > 1) {
+			// A message the user sent mid-turn rides in the same SDK user message as tool output; unlabeled, the model
+			// reads it as the end of that output and refuses it as untrusted text. A lone prompt keeps its bare shape.
+			blocks.push({ type: "text", text: "User message:\n" });
 		}
 		const contentStart = blocks.length;
 		appendContent(blocks, message.content);

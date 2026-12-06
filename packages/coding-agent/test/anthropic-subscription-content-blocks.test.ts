@@ -95,6 +95,16 @@ describe("claude-sdk-oauth content blocks (#7660)", () => {
 		expect(textOf(delta)).toContain("[unsupported content block omitted: text]");
 	});
 
+	it("labels a user message that shares a delta with a tool result, and leaves a lone prompt bare", () => {
+		const delta = buildDeltaPromptBlocks([toolResult("done"), user("use the URL I sent")]);
+
+		expect(delta.slice(-2)).toEqual([
+			{ type: "text", text: "User message:\n" },
+			{ type: "text", text: "use the URL I sent" },
+		]);
+		expect(buildDeltaPromptBlocks([user("hi")])).toEqual([{ type: "text", text: "hi" }]);
+	});
+
 	it("keeps each bridge's historical whole-content empty-string shape", () => {
 		expect(buildDeltaPromptBlocks([user("")])).toEqual([{ type: "text", text: "" }]);
 		// prompt-bridge has always skipped the empty text block (and, with no text, appends its image note)
