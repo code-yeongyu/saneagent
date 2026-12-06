@@ -112,16 +112,16 @@
 		"vitest-evals": {
 			"vitest": "5.0.1"
 		},
-		"ws": "8.21.3",
+		"ws": "8.23.1",
 		"gaxios": {
 			"rimraf": "6.1.3"
 		},
 		"@earendil-works/gondolin": {
-			"node-forge": "1.4.3",
+			"node-forge": "1.4.4",
 			"undici": "6.29.1"
 		},
 		"@anthropic-ai/sandbox-runtime": {
-			"node-forge": "1.4.3"
+			"node-forge": "1.4.4"
 		},
 		"@anthropic-ai/sdk": "0.127.0"
 	},
