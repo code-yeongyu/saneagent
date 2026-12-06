@@ -7,19 +7,41 @@ import { hostSpawnEnv } from "../helpers/rpc-host-spawn-env.ts";
 
 const KEY_FD = 5;
 const children: ChildProcess[] = [];
+const closes = new Map<ChildProcess, Promise<unknown>>();
+// senpi#4839: every key-pipe error is recorded and checked after the child closes, so none escapes the test that caused it.
+const keyPipeErrors = new Map<ChildProcess, { errors: NodeJS.ErrnoException[]; unreadKey: boolean }>();
 
-function keyPipe(child: ChildProcess): Writable {
+// `unreadKey`: the bootstrap refuses before it reads, so it closes the descriptor with the key still queued and the
+// writer's socket ends with ECONNRESET. Only that reset, and only in such a test, is an expected key-pipe error.
+function keyPipe(child: ChildProcess, options: { unreadKey?: boolean } = {}): Writable {
 	const pipe = child.stdio.at(KEY_FD);
 	if (!pipe || !("write" in pipe)) throw new Error("bootstrap child has no key pipe");
+	const watched = keyPipeErrors.get(child);
+	if (watched) {
+		watched.unreadKey ||= options.unreadKey === true;
+	} else {
+		const errors: NodeJS.ErrnoException[] = [];
+		keyPipeErrors.set(child, { errors, unreadKey: options.unreadKey === true });
+		pipe.on("error", (error: NodeJS.ErrnoException) => errors.push(error));
+	}
 	return pipe;
 }
 afterEach(async () => {
 	for (const child of children.splice(0)) {
-		if (child.exitCode !== null || child.signalCode !== null) continue;
-		const exited = once(child, "exit");
-		child.kill("SIGKILL");
-		await exited;
+		if (child.exitCode === null && child.signalCode === null) {
+			const exited = once(child, "exit");
+			child.kill("SIGKILL");
+			await exited;
+		}
+		// close follows every stdio stream's close, so the key pipe has reported any error by now.
+		await closes.get(child);
 	}
+	closes.clear();
+	const unexpected = [...keyPipeErrors.values()].flatMap(({ errors, unreadKey }) =>
+		errors.filter((error) => !(unreadKey && error.code === "ECONNRESET")),
+	);
+	keyPipeErrors.clear();
+	expect(unexpected).toEqual([]);
 });
 
 function start(runtime: string, args: string[] = [], env: Readonly<Record<string, string>> = {}) {
@@ -42,6 +64,7 @@ function start(runtime: string, args: string[] = [], env: Readonly<Record<string
 		},
 	);
 	children.push(child);
+	closes.set(child, once(child, "close"));
 	let stderr = "";
 	child.stderr?.on("data", (data) => {
 		stderr += String(data);
@@ -228,7 +251,7 @@ describe.skipIf(process.platform === "win32")("internal key descriptor bootstrap
 				const { child, stderr } = start(runtime, [`readiness-unready-${result}`]);
 				const report = message(child, stderr);
 				const exit = once(child, "exit", { signal: AbortSignal.timeout(10_000) });
-				keyPipe(child).end(Buffer.alloc(32, 7));
+				keyPipe(child, { unreadKey: true }).end(Buffer.alloc(32, 7));
 				expect(await report).toMatchObject({
 					type: "failure",
 					error: expect.stringContaining("internal_key_unavailable"),
