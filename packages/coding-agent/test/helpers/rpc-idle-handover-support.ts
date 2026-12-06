@@ -51,15 +51,10 @@ async function describeBuild(hostArgs: readonly string[]): Promise<HandoverBuild
 	return { hostArgs, runtimeBuildId: await computeRuntimeBuildId({ profile: profile.core }) };
 }
 
-/** `env` adds to build A's daemon environment (a host tuning variable). */
-export async function startHandoverRig(
-	label: string,
-	modelOrigin?: string,
-	env: Readonly<Record<string, string>> = {},
-): Promise<HandoverRig> {
+export async function startHandoverRig(label: string, modelOrigin?: string): Promise<HandoverRig> {
 	const qa = generationScratch(label);
 	try {
-		return await startRigIn(qa, modelOrigin, env);
+		return await startRigIn(qa, modelOrigin);
 	} catch (error) {
 		await reapProcessesUnder(qa.root);
 		await rm(qa.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
@@ -67,11 +62,7 @@ export async function startHandoverRig(
 	}
 }
 
-async function startRigIn(
-	qa: GenerationScratch,
-	modelOrigin: string | undefined,
-	env: Readonly<Record<string, string>>,
-): Promise<HandoverRig> {
+async function startRigIn(qa: GenerationScratch, modelOrigin: string | undefined): Promise<HandoverRig> {
 	writeRpcModelsJson(qa.agentDir, modelOrigin ?? "http://127.0.0.1:1");
 	const buildA = await describeBuild(pluginBuild(qa, "build-a"));
 	const buildB = await describeBuild(pluginBuild(qa, "build-b"));
@@ -80,7 +71,7 @@ async function startRigIn(
 		agentDir: qa.agentDir,
 		policy: { idleExitMs: 600_000 },
 		hostArgs: [...buildA.hostArgs],
-		env: { ...generationEnv(qa), ...env },
+		env: generationEnv(qa),
 		_test: { readinessTimeoutMs: 60_000, launch: supervisorLaunch },
 	});
 	const host = await probeSandboxHost(qa);

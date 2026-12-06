@@ -10,10 +10,8 @@ import { readLoopState } from "../../core/extensions/builtin/loop/store.ts";
 import { listScheduledJobs, scheduleDir } from "../../core/extensions/builtin/schedule/store.ts";
 import { HOST_DRAIN_HOLD_KEY } from "../../core/host-restart-continuation.ts";
 import { type LifecycleRecord, readLifecycleRecord } from "../../core/lifecycle-record.ts";
-import { PENDING_INPUT_TRANSITION } from "../../core/pending-input-store.ts";
 import { parseSessionEntryLine } from "../../core/session-entry-file.ts";
 import { isRecord } from "../../core/work-custody-record.ts";
-import { CLIENT_ADMISSION_ENTRY } from "./client-admission-record.ts";
 
 /** How much of a session file's end the classification reads; a record older than this is not seen. */
 export const RESUME_FACT_WINDOW_BYTES = 4 * 1024 * 1024;
@@ -25,8 +23,6 @@ export interface ResumeFacts {
 	readonly holds: ReadonlyMap<string, string>;
 	/** `session-notice` ids the window holds and does not consume. */
 	readonly unconsumedNotices: number;
-	/** Pending inputs still queued in the journal or client admission ledger (omo#10091 R1). */
-	readonly queuedInputs?: number;
 	readonly loopActive: boolean;
 	readonly promptScheduled: boolean;
 }
@@ -53,8 +49,7 @@ export function lifecycleNeedsResume(facts: ResumeFacts): boolean {
 	)
 		return true;
 	if (RESUMING_STATES.has(record.state)) return true;
-	if (facts.holds.has(HOST_DRAIN_HOLD_KEY) || facts.unconsumedNotices > 0 || (facts.queuedInputs ?? 0) > 0)
-		return true;
+	if (facts.holds.has(HOST_DRAIN_HOLD_KEY) || facts.unconsumedNotices > 0) return true;
 	// The window can miss an older hold: a `held` it does not explain is doubt. Every unattended-kind key but the
 	// drain's (an unattended open, a close) explains it.
 	if (record.state === "held" && ![...facts.holds.values()].some((kind) => kind === "unattended")) return true;
@@ -65,13 +60,11 @@ export function lifecycleNeedsResume(facts: ResumeFacts): boolean {
 export async function readTailFacts(
 	sessionPath: string,
 	sessionId: string,
-): Promise<Pick<ResumeFacts, "record" | "holds" | "unconsumedNotices" | "queuedInputs">> {
+): Promise<Pick<ResumeFacts, "record" | "holds" | "unconsumedNotices">> {
 	let unreadableRecord = false;
 	let record: LifecycleRecord | undefined;
 	const holds = new Map<string, string>();
 	const notices = new Set<string>();
-	const queuedAdmissions = new Set<string>();
-	const queuedPending = new Set<string>();
 	for (const line of await tailLines(sessionPath)) {
 		const entry = parseSessionEntryLine(line);
 		if (entry?.type !== "custom") continue;
@@ -91,26 +84,9 @@ export async function readTailFacts(
 				if (isRecord(held) && typeof held.noticeId === "string") notices.add(held.noticeId);
 		} else if (entry.customType === "session-notices-consumed" && isRecord(data) && Array.isArray(data.noticeIds)) {
 			for (const id of data.noticeIds) notices.delete(String(id));
-		} else if (entry.customType === CLIENT_ADMISSION_ENTRY && isRecord(data)) {
-			if (data.durableSessionId === sessionId && typeof data.clientMessageId === "string") {
-				if (data.state === "queued") queuedAdmissions.add(data.clientMessageId);
-				else queuedAdmissions.delete(data.clientMessageId);
-			}
-		} else if (entry.customType === PENDING_INPUT_TRANSITION && isRecord(data)) {
-			const items = [data.input, ...(Array.isArray(data.batch) ? data.batch : [])];
-			for (const item of items) {
-				if (!isRecord(item) || typeof item.clientMessageId !== "string") continue;
-				if (item.phase === "queued" || item.phase === "sending") queuedPending.add(item.clientMessageId);
-				else queuedPending.delete(item.clientMessageId);
-			}
 		}
 	}
-	return {
-		record: unreadableRecord ? undefined : record,
-		holds,
-		unconsumedNotices: notices.size,
-		queuedInputs: queuedAdmissions.size + queuedPending.size,
-	};
+	return { record: unreadableRecord ? undefined : record, holds, unconsumedNotices: notices.size };
 }
 
 /** The complete lines of the file's window: a line cut by the window's start is dropped, never parsed. */

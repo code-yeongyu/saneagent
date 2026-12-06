@@ -209,11 +209,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 			const targetResult = await runHostCli(qa, ["ensure", "--policy", "never", "--launch-spec", spec]);
 			expect(targetResult.exitCode, `${targetResult.stdout}${targetResult.stderr}`).toBe(0);
 			const target = onlyJsonLine(targetResult);
-			const successorPrepare = management ? next(management, "mcp_presenter_successor_prepare", signal) : undefined;
-			const superseded = peerRecord(peer, (record) => record.type === "host_superseded", "host_superseded", signal);
-			// omo#10091: the host starts and proves the successor while the turn still runs, so its presenter exchange
-			// happens while the CLI waits for the answer, and the predecessor announces before the turn ends.
-			const handedOver = runHostCli(qa, [
+			const pending = await runHostCli(qa, [
 				"handoff",
 				"--when",
 				"idle",
@@ -229,6 +225,13 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 				spec,
 				"--mcp-presenter-enforcement",
 			]);
+			expect(pending.exitCode, `${pending.stdout}${pending.stderr}`).toBe(0);
+			expect(onlyJsonLine(pending).action).toBe("handover_pending");
+			const successorPrepare = management ? next(management, "mcp_presenter_successor_prepare", signal) : undefined;
+			// The handover was acknowledged (`handover_pending`): the host finishes the turn, starts and proves
+			// the successor within its own budgets, then announces. Read through the peer's own parser.
+			const superseded = peerRecord(peer, (record) => record.type === "host_superseded", "host_superseded", signal);
+			model.release();
 			if (successorPrepare && management && first.enrolled) {
 				const preparation = await successorPrepare;
 				expect(preparation.predecessorHostInstance).toBe(first.enrolled.hostInstance);
@@ -263,11 +266,7 @@ describe.skipIf(process.platform === "win32")("public host presenter deployment 
 				expect(enrollment.launchRequestNonce).toBe(authorization.launchRequestNonce);
 				expect(enrollment.principalId).not.toBe(first.enrolled.principalId);
 			}
-			const completed = await handedOver;
-			expect(completed.exitCode, `${completed.stdout}${completed.stderr}`).toBe(0);
-			expect(onlyJsonLine(completed).action).toBe("handover_completed");
 			await superseded;
-			model.release();
 			const after = onlyJsonLine(await runHostCli(qa, ["status"]));
 			expect(after.capabilities).toContain("mcp_form_presenter_v1");
 			expect(after.runtimeBuildId).toBe(target.clientRuntimeBuildId);

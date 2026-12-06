@@ -118,7 +118,7 @@ describe.skipIf(process.platform === "win32")("conditional idle handover refusal
 		expect(processAlive(host.firstPid)).toBe(true);
 	}, 180_000);
 
-	it("answers a repeated operation id with the operation that already exists and starts no second successor", async () => {
+	it("answers a repeated operation id with the operation that already exists", async () => {
 		const held = await HeldAnthropicModel.start();
 		models.push(held);
 		const host = await rig("ih-repeat", held.origin);
@@ -127,31 +127,29 @@ describe.skipIf(process.platform === "win32")("conditional idle handover refusal
 		const started = worker.waitFor((record) => record.type === "agent_start" && record.sessionId === busy);
 		await worker.request({ id: "prompt", type: "prompt", sessionId: busy, message: "hold" });
 		await started;
-		// Connected before the switch: the predecessor keeps serving them while its held turn runs (omo#10091).
-		const callers = await Promise.all([1, 2, 3, 4, 5].map(() => connect(host, peers)));
-		const ask = (index: number, overrides = {}) =>
-			callers[index].request(beginHandoverCommand(host, { id: `begin-${index}`, ...overrides }), 120_000).then(dataOf);
 
-		const first = await ask(0);
-		const again = await ask(1);
-		const other = await ask(2, { operation_id: "op-2", target_runtime_build_id: `sha256:${"0".repeat(64)}` });
-		const conflicting = await ask(3, { if_generation: host.generation + 1 });
-		const joined = await ask(4, { operation_id: "op-3" });
+		const first = dataOf(await (await connect(host, peers)).request(beginHandoverCommand(host)));
+		const again = dataOf(await (await connect(host, peers)).request(beginHandoverCommand(host)));
+		const other = dataOf(
+			await (await connect(host, peers)).request(
+				beginHandoverCommand(host, { operation_id: "op-2", target_runtime_build_id: `sha256:${"0".repeat(64)}` }),
+			),
+		);
 
-		expect(first).toMatchObject({ operation_id: "op-1", state: "handover_completed" });
-		pids.push((first.successor as { pid: number }).pid);
+		expect(first).toMatchObject({ operation_id: "op-1", state: "handover_pending" });
 		expect(again).toEqual(first);
-		expect(other).toMatchObject({ refused: "handover_in_progress", detail: "op-1" });
+		const conflicting = dataOf(
+			await (await connect(host, peers)).request(beginHandoverCommand(host, { if_generation: host.generation + 1 })),
+		);
+		const joined = dataOf(
+			await (await connect(host, peers)).request(beginHandoverCommand(host, { operation_id: "op-3" })),
+		);
 		expect(conflicting).toMatchObject({ refused: "operation_conflict" });
-		expect(joined).toEqual(first);
+		expect(joined).toMatchObject({ operation_id: "op-1", state: "handover_pending" });
+		expect(other).toMatchObject({ refused: "handover_in_progress", detail: "op-1" });
 		const status = await readHostStatus({ socket: host.qa.socket, agentDir: host.qa.agentDir });
-		expect(status.instanceId).toBe((first.successor as { instanceId: string }).instanceId);
-		expect(
-			status.generations
-				.filter((row) => row.alive)
-				.map((row) => row.instanceId)
-				.sort(),
-		).toEqual([host.instanceId, status.instanceId].sort());
+		expect(status.instanceId).toBe(host.instanceId);
+		expect(status.generations.filter((row) => row.alive)).toHaveLength(1);
 	}, 180_000);
 
 	it("refuses a request about another generation and keeps admitting work", async () => {

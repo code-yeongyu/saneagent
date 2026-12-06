@@ -19,7 +19,6 @@ import { MachineOpAnswerCache } from "./answer-cache.ts";
 import { runMachineOp } from "./executor.ts";
 import type { After } from "./live-handle.ts";
 import { MachineTerminals } from "./machine-terminals.ts";
-import { servedOp } from "./op-registry.ts";
 import { createTerminalOps } from "./terminal-ops.ts";
 import {
 	type Args,
@@ -72,10 +71,7 @@ export class MachineOpHandler {
 			case "machine_op": {
 				const request = parseMachineOp(fields);
 				if (typeof request === "string") return machineOpMalformed(id, command, request);
-				// An op on a handle it already holds (a live terminal's wait, input, kill) still runs: a handed-over host keeps
-				// its terminals until they end (omo#10091).
-				if (this.held && servedOp(request.op)?.handleArg === undefined)
-					return machineOpUnavailable(id, "the engine is handing over or shutting down; retry the op");
+				if (this.held) return machineOpUnavailable(id, "the engine is handing over or shutting down; retry the op");
 				const owner = this.cache.ownerOf(request.opId);
 				if (owner !== undefined && owner !== request.sender) return machineOpConflict(id, command);
 				try {
@@ -128,9 +124,8 @@ export class MachineOpHandler {
 	}
 
 	/**
-	 * The host is ending (a handover switching, an empty exit): from now on a `machine_op` that starts work is refused
-	 * `machine_op_unavailable` and runs nothing; ops on an existing handle still run. Called in the same step as the
-	 * decision, so nothing starts between.
+	 * The host is ending (a handover switching, an empty exit): from now on a new `machine_op` is refused
+	 * `machine_op_unavailable` and runs nothing. Called in the same step as the idle decision, so nothing starts between.
 	 */
 	hold(): void {
 		this.held = true;
