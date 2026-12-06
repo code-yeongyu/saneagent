@@ -95,6 +95,7 @@ describe("claude-sdk-oauth content blocks (#7660)", () => {
 		expect(textOf(delta)).toContain("[unsupported content block omitted: text]");
 	});
 
+	// senpi#8184: a mid-turn user message must not read as the tail of tool output.
 	it("labels only a user message that shares a delta with tool output", () => {
 		expect(buildDeltaPromptBlocks([toolResult("done"), user("use the URL I sent")])).toEqual([
 			{ type: "text", text: "Tool result (Edit, id=call-1):\n" },
