@@ -2,14 +2,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 /** Test-only extension: it delays delivery of actual pipe events, not child exit or the peer's writes. */
-export function acpTimingExtension({ root, peer, trace, releaseAt, configAckAt, promptAt }) {
+export function acpTimingExtension({ root, peer, trace, releaseAt, configAckAt, promptAt, inherited, tickCutoff }) {
 	const acp = "packages/coding-agent/src/core/extensions/builtin/acp/settlement-clock.ts";
 	const protocol = "packages/coding-agent/src/core/extensions/builtin/acp/protocol.ts";
 	const stream = "packages/coding-agent/src/core/extensions/builtin/mistral-sub/stream.ts";
 	const url = (file) => JSON.stringify(pathToFileURL(join(root, file)).href);
 	return `
 		import { ChildProcess } from "node:child_process";
-		import { appendFileSync } from "node:fs";
+		import { appendFileSync, readFileSync } from "node:fs";
 
 		export default (pi) => pi.on("session_start", async () => {
 			const load = new Function("url", "return import(url)");
@@ -21,7 +21,12 @@ export function acpTimingExtension({ root, peer, trace, releaseAt, configAckAt, 
 			Object.assign(DEFAULT_MISTRAL_SUB_BUDGET, { attemptDeadlineMs: 100, turnBudgetMs: 115, minAttemptMs: 20 });
 			acpClock.now = () => now;
 			// Ingress must consult the clock even when no timer callback is delivered.
-			acpClock.wake = () => () => {};
+			const wakes = new Map();
+			acpClock.wake = (callback, delay) => {
+				if (!${Boolean(tickCutoff)}) return () => {};
+				wakes.set(callback, now + delay);
+				return () => wakes.delete(callback);
+			};
 			${configAckAt === undefined ? "" : `
 				const { AcpClient } = await load(${url(protocol)});
 				const config = AcpClient.prototype.setConfigOption;
@@ -87,10 +92,26 @@ export function acpTimingExtension({ root, peer, trace, releaseAt, configAckAt, 
 					this.once("exit", (code, signal) => {
 						record("exit-observed", { pid, code, signal });
 						${releaseAt === undefined ? "" : `
-							now = ${releaseAt};
+								now = ${tickCutoff ? 50 : releaseAt};
 							released = true;
 							held = false;
+								${inherited ? `
+									const holder = Number(readFileSync(${JSON.stringify(inherited)}, "utf8"));
+									process.kill(holder, 0);
+									record("inherited-writer-live", { pid, holder });
+								` : ""}
 							for (const [kind, values] of queued) consume(kind, values);
+								${tickCutoff ? `
+									setImmediate(() => {
+										now = ${releaseAt};
+										process.kill(holder, 0);
+										record("original-cutoff", { pid, holder, scheduled: [...wakes.values()] });
+										for (const [wake, at] of [...wakes]) {
+											if (at > now || !wakes.delete(wake)) continue;
+											wake();
+										}
+									});
+								` : ""}
 						`}
 					});
 				}

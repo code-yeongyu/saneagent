@@ -423,7 +423,12 @@ export class AcpClient {
 	 */
 	async stop(sessionId?: string, deadline?: AbortSignal): Promise<void> {
 		if (this.#options.settlement !== undefined) {
-			this.#stopOperation ??= this.#stopSettled(this.#options.settlement, sessionId);
+			this.#stopOperation ??= this.#stopSettled(this.#options.settlement, sessionId).finally(() => {
+				// Cleanup has settled and no receive still owns these pipes. A descendant can
+				// keep them open after its parent exits; waiting for EOF here defeats the cutoff.
+				this.#child?.stdout?.destroy();
+				this.#child?.stderr?.destroy();
+			});
 			return this.#stopOperation;
 		}
 		if (this.#stopped) return;

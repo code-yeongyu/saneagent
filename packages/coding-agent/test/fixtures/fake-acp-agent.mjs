@@ -30,6 +30,7 @@
 // the child environment's key names, so tests can assert on both.
 
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
@@ -249,6 +250,11 @@ function exactTurn(request) {
 			: reply.exitTail === "unanswered" ? `${lines[0]}\n` : tail;
 		process.stdout.write(bytes, () => {
 			appendFileSync(process.env.FAKE_ACP_TAIL_LOG, JSON.stringify({ pid: process.pid, bytes: Buffer.byteLength(bytes) }) + "\n");
+			if (reply.inheritedStdout) {
+				const holder = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: ["ignore", "inherit", "ignore"] });
+				writeFileSync(process.env.FAKE_ACP_HOLDER_PID, String(holder.pid));
+				holder.unref();
+			}
 			if (reply.signalExit) process.kill(process.pid, "SIGTERM");
 			else process.exit(0);
 		});

@@ -44,6 +44,7 @@ function writeFakeVibeAcp(dir, script, mode = script === undefined ? "config" : 
 	const promptLog = join(dir, "prompts.txt");
 	const tailLog = join(dir, "peer-tail.txt");
 	const configLog = join(dir, "peer-config.txt");
+	const holderFile = join(dir, "holder.pid");
 	writeFileSync(
 		bin,
 		[
@@ -55,13 +56,14 @@ function writeFakeVibeAcp(dir, script, mode = script === undefined ? "config" : 
 			`process.env.FAKE_ACP_PROMPT_LOG = ${JSON.stringify(promptLog)};`,
 			`process.env.FAKE_ACP_TAIL_LOG = ${JSON.stringify(tailLog)};`,
 			`process.env.FAKE_ACP_CONFIG_LOG = ${JSON.stringify(configLog)};`,
+			`process.env.FAKE_ACP_HOLDER_PID = ${JSON.stringify(holderFile)};`,
 			...(script === undefined ? [] : [`process.env.FAKE_ACP_SCRIPT = ${JSON.stringify(script)};`]),
 			`await import(${JSON.stringify(pathToFileURL(fixture).href)});`,
 			"",
 		].join("\n"),
 		{ mode: 0o755 },
 	);
-	return { bin, envLog, startsLog, promptLog, tailLog, configLog };
+	return { bin, envLog, startsLog, promptLog, tailLog, configLog, holderFile };
 }
 
 function laneMessages(sessionDir) {
@@ -556,6 +558,10 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			exitFirst: 50, transport: "ACP stdout ended before a correlated response" },
 		{ name: "exit-first-at-cutoff", replies: [{ text: "FINAL_ANSWER\nok", exitTail: "complete" }], exitFirst: 100,
 			cause: "budget" },
+		{ name: "exit-first-inherited-stdout", replies: [{ text: call, exitTail: "unanswered", inheritedStdout: true }],
+			exitFirst: 100, inherited: true, tickCutoff: true, cause: "budget" },
+		{ name: "exit-first-inherited-stdout-answer", replies: [{ text: "FINAL_ANSWER\nok", exitTail: "complete", inheritedStdout: true }],
+			exitFirst: 50, inherited: true, stdout: "ok\n", reasons: ["stop"], text: "ok" },
 		{ name: "clock-config-ack-late", replies: [{ text: "FINAL_ANSWER\nok" }], clock: { configAckAt: 101 },
 			prompts: 0, cause: "budget" },
 		{ name: "clock-config-ack-on-time-prompt-late", replies: [{ text: "FINAL_ANSWER\nok" }],
@@ -577,6 +583,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 	if (selected.length === 0) throw new Error(`No headless settlement case matches ${casePrefix}`);
 	for (const test of selected) {
 		const box = makeSandbox(`mistral-settlement-${test.name}`);
+		let holderFile;
 		try {
 			const nonce = randomBytes(12).toString("hex");
 			writeFileSync(join(box.cwd, "notes.md"), nonce);
@@ -585,6 +592,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			const script = join(box.dir, "wire.json");
 			writeFileSync(script, JSON.stringify(test.replies));
 			const fake = writeFakeVibeAcp(box.dir, script, "exact");
+			holderFile = test.inherited ? fake.holderFile : undefined;
 			const launch = test.mode === "json" ? [...LANE_ARGS.slice(0, -1), "--mode", "json"] : LANE_ARGS;
 			const args = [...launch, ...(test.noTools ? ["--no-tools"] : ["--tools", "read"])];
 			const exitTrace = join(box.dir, "exit-trace.jsonl");
@@ -593,6 +601,7 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				const extension = join(box.dir, "exit-first.mjs");
 				writeFileSync(extension, acpTimingExtension({
 					root: repoRoot(), peer: fake.bin, trace: exitTrace, releaseAt: test.exitFirst, ...test.clock,
+					inherited: holderFile, tickCutoff: test.tickCutoff,
 				}));
 				writeFileSync(join(box.agentDir, "settings.json"), JSON.stringify({ retry: { enabled: false } }));
 				args.push("-e", extension);
@@ -701,10 +710,25 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 				checks.ok(`${test.name}: actual exit precedes pipe consumption`, parent[0]?.event === "prompt-write"
 					&& parent[0].pid === starts[0] && exit?.pid === starts[0] && exit.now === 40
 					&& (test.signalExit ? exit.signal === "SIGTERM" : exit.code === 0)
-					&& parent.indexOf(exit) < parent.indexOf(first) && first?.now === test.exitFirst
+					&& parent.indexOf(exit) < parent.indexOf(first) && first?.now === (test.tickCutoff ? 50 : test.exitFirst)
 					&& tail?.pid === starts[0]
 					&& parent.reduce((bytes, event) => bytes + (event.bytes ?? 0), 0) === tail?.bytes
 					&& !parent.some((event) => event.event === "post-exit-write"), JSON.stringify(timing));
+				if (test.inherited) {
+					const live = parent.find((event) => event.event === "inherited-writer-live");
+					checks.ok(`${test.name}: a separate live process inherited the receive pipe`,
+						live?.now === 50 && live.pid === starts[0] && Number.isSafeInteger(live.holder)
+						&& live.holder !== starts[0] && parent.indexOf(live) < parent.indexOf(first)
+						&& !parent.some((event) => event.event === "tail-eof"), JSON.stringify(timing));
+				}
+				if (test.tickCutoff) {
+					const cutoff = parent.find((event) => event.event === "original-cutoff");
+					checks.ok(`${test.name}: original timer fires while the inherited writer is still alive and no EOF arrived`,
+						cutoff?.now === 100 && cutoff.pid === starts[0] && cutoff.holder !== starts[0]
+						&& cutoff.scheduled.includes(100) && parent.indexOf(first) < parent.indexOf(cutoff)
+						&& !parent.slice(0, parent.indexOf(cutoff) + 1).some((event) => event.event === "tail-eof"),
+						JSON.stringify(timing));
+				}
 			}
 			if (test.clock !== undefined) {
 				const config = existsSync(fake.configLog) ? JSON.parse(readFileSync(fake.configLog, "utf8")) : undefined;
@@ -796,6 +820,13 @@ async function driveHeadlessSettlement({ evidenceSlug, casePrefix, durableStagin
 			}
 			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed, checkpoint: result.checkpoint, timing });
 		} finally {
+			if (holderFile && existsSync(holderFile)) {
+				try {
+					process.kill(Number(readFileSync(holderFile, "utf8")), "SIGTERM");
+				} catch (error) {
+					if (error.code !== "ESRCH") throw error;
+				}
+			}
 			box.cleanup();
 		}
 	}
