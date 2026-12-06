@@ -42,7 +42,7 @@ export function orderAccounts<T extends { readonly name: string }>(
 }
 
 /** A reading of a window that names no reset stops counting this long after it was reported (senpi#5100). */
-export const READING_WITHOUT_RESET_TTL_MS = 24 * 60 * 60_000;
+const READING_WITHOUT_RESET_TTL_MS = 24 * 60 * 60_000;
 
 function windowStillLive(resetsAt: string | undefined, reportedAt: string, now: number): boolean {
 	if (resetsAt !== undefined) return !(Date.parse(resetsAt) <= now);

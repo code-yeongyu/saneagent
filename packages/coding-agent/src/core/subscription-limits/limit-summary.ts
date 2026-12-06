@@ -11,7 +11,7 @@ export function readingAge(ms: number): string {
 }
 
 /** When a reading was taken, for account lists; a reading time that does not parse says so instead of `NaN`. */
-export function readingUpdated(reportedAt: string, now: number): string {
+function readingUpdated(reportedAt: string, now: number): string {
 	const reported = Date.parse(reportedAt);
 	return Number.isFinite(reported) ? `updated ${readingAge(now - reported)}` : "update time unknown";
 }
