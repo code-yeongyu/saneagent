@@ -11818,6 +11818,10 @@
 			"class": "constant",
 			"reason": "value derived from constants at load; never written after load"
 		},
+		"packages/coding-agent/src/windows-power-throttling-startup.ts#startupPowerThrottlingRecorded": {
+			"class": "per-copy-safe",
+			"reason": "this copy's startup opt-out record, settled once per process; holds no A1-A3 asset"
+		},
 		"packages/coding-agent/src/cli/schedule-command.ts#DEFAULT_POLL_SECONDS": {
 			"class": "constant",
 			"reason": "value read from a frozen defaults literal at load; never written after load"
