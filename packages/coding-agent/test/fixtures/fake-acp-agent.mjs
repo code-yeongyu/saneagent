@@ -201,13 +201,24 @@ function exactTurn(request) {
 		JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: body } }));
 	if (reply.historyResult && result === undefined) throw new Error("fixture did not receive the actual read result");
 	if (reply.text !== undefined || reply.historyResult) {
-		lines.push(JSON.stringify({
+		const text = reply.historyResult ? `FINAL_ANSWER\n${result}` : reply.text;
+		const envelope = {
 			jsonrpc: "2.0", method: "session/update",
 			params: { sessionId: SESSION_ID, update: {
 				sessionUpdate: "agent_message_chunk", messageId: "m",
-				content: { type: "text", text: reply.historyResult ? `FINAL_ANSWER\n${result}` : reply.text },
+				content: { type: "text", text },
 			} },
-		}));
+		};
+		let line = JSON.stringify(envelope);
+		if (reply.escapeText) {
+			let escaped = '"';
+			for (let i = 0; i < text.length; i++) escaped += `\\u${text.charCodeAt(i).toString(16).padStart(4, "0")}`;
+			line = line.replace(JSON.stringify(text), () => `${escaped}"`);
+		}
+		if (reply.frameBytes !== undefined) {
+			line += " ".repeat(reply.frameBytes - Buffer.byteLength(line));
+		}
+		lines.push(line);
 	}
 	if (reply.rawBefore !== undefined) lines.push(reply.rawBefore);
 	if (reply.rawBreach !== undefined) {

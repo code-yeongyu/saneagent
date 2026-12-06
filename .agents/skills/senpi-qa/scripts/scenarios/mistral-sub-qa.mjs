@@ -8,7 +8,7 @@
 // store linked, the pin applied before the prompt, the reply reaching the CLI output, and a
 // clear failure when `vibe-acp` is missing.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -266,16 +266,38 @@ async function driveReplyRegressions({ evidenceSlug }) {
 	return checks.finish();
 }
 
-async function driveHeadlessSettlement({ evidenceSlug }) {
-	const checks = createChecks("mistral-sub-qa.mjs --self-test (headless settlement)");
+async function driveHeadlessSettlement({ evidenceSlug, casePrefix }) {
+	const checks = createChecks("mistral-sub-qa.mjs (headless settlement)");
 	const guard = guardRealAuth();
 	const q = '<unavailable-tool-call name="gone">x</unavailable-tool-call>';
 	const call = 'TOOL_ACTIONS\nTOOL_CALL read {"path":"notes.md"}';
 	const failed = (cause) => `senpi:no-turn-retry:MISTRAL_SUB_SETTLEMENT/${cause}`;
 	const seeSecond = { when: "user: Reply second.", text: "FINAL_ANSWER\nsecond" };
 	const deny = 'export default (pi) => pi.on("tool_call", () => ({block:true, reason:"fixture denial", terminate:true}));';
+	const cap = 1_000_000;
+	const frameCap = 8 * 1024 * 1024;
+	const payload = Array.from({ length: Math.ceil((cap - 13) / 64) }, (_, i) =>
+		createHash("sha256").update(String(i)).digest("hex")).join("").slice(0, cap - 13);
+	const frame = `FINAL_ANSWER\n${payload}`;
+	const catFrame = `${frame.slice(0, -2)}🐈`;
+	const chunk = (text, messageId = "m") => ({
+		sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text },
+	});
+	const onMessageEnd = (body) =>
+		`export default (pi) => pi.on("message_end", ({message}) => { if (message.role !== "assistant") return; ${body} });`;
+	const addedCall = '{type:"toolCall",id:"fixture-extra",name:"read",arguments:{path:"extra.md"}}';
+	const changedAction = (text) => [{ when: "tool result for read:", text: "FINAL_ANSWER\nunexpected continuation" }, { text }];
+	const refusalCases = ["text", "json"].flatMap((mode) =>
+		[
+			{ disposition: "answer", text: "FINAL_ANSWER\nprotected-fixture-answer" },
+			{ disposition: "action", text: call },
+		].map(({ disposition, text }) => ({
+			name: `memory-refused-${mode}-${disposition}`, replies: changedAction(text), none: true, mode, refuse: disposition,
+		})));
 	const cases = [
 		{ name: "sealed-quote", replies: [{ text: `FINAL_ANSWER\n${q}` }], stdout: q + "\n", reasons: ["stop"] },
+		{ name: "sealed-literal", replies: [{ text: `> ${q}` }], stdout: `> ${q}\n`, reasons: ["stop"], text: `> ${q}` },
+		{ name: "sealed-no-tools", replies: [{ text: q }], noTools: true, stdout: q + "\n", reasons: ["stop"], text: q },
 		{ name: "wire-loss", replies: [{ text: "FINAL_ANSWER\npartial", rawBefore: '{"jsonrpc":' }], cause: "wire_corrupt" },
 		{ name: "bad-response", replies: [{ text: call, response: { error: null } }], cause: "malformed_rpc_response" },
 		{ name: "late-line", replies: [{ text: "FINAL_ANSWER\nok", rawAfter: '{"jsonrpc":' }], stdout: "ok\n", reasons: ["stop"] },
@@ -288,6 +310,23 @@ async function driveHeadlessSettlement({ evidenceSlug }) {
 		{ name: "replaced-vector", replies: [{ text: "FINAL_ANSWER\nok" }],
 			hook: 'export default (pi) => pi.on("message_end", ({message}) => message.role === "assistant" ? {message:{...message,content:[...message.content,{type:"providerNative",subtype:"fixture",raw:{text:"unsealed"}}]}} : undefined);',
 			cause: "host_delivery_guard" },
+		{ name: "replaced-answer-with-action", replies: [{ text: "FINAL_ANSWER\nok" }],
+			hook: onMessageEnd(`return {message:{...message,stopReason:"toolUse",content:[message.content[0],${addedCall}]}};`),
+			cause: "host_delivery_guard" },
+		{ name: "replaced-added-call", replies: changedAction(call),
+			hook: onMessageEnd(`message.content.push(${addedCall});`), cause: "host_delivery_guard" },
+		{ name: "replaced-call-id", replies: changedAction(call),
+			hook: onMessageEnd('message.content.find((block) => block.type === "toolCall").id = "replacement";'),
+			cause: "host_delivery_guard" },
+		{ name: "replaced-call-args", replies: changedAction(call),
+			hook: onMessageEnd('message.content.find((block) => block.type === "toolCall").arguments.path = "extra.md";'),
+			cause: "host_delivery_guard" },
+		{ name: "replaced-reversed-calls", replies: changedAction(`${call}\nTOOL_CALL read {"path":"extra.md"}`),
+			hook: onMessageEnd("const [status, first, second] = message.content; message.content = [status, second, first];"),
+			cause: "host_delivery_guard" },
+		{ name: "replaced-answer-with-interruption", replies: [{ text: `FINAL_ANSWER\n${q}` }],
+			hook: onMessageEnd('message.content.splice(1, 1, {type:"text",text:"prefix"}, {type:"text",text:"[output interrupted by stream rule]"});'),
+			cause: "host_delivery_guard" },
 		{ name: "successive-arguments", replies: [seeSecond, { text: "FINAL_ANSWER\nfirst" }], second: true,
 			stdout: "second\n", starts: 2, reasons: ["stop", "stop"] },
 		{ name: "memory-final", replies: [{ text: "FINAL_ANSWER\nok" }], none: true, stdout: "ok\n", reasons: ["stop"] },
@@ -295,20 +334,76 @@ async function driveHeadlessSettlement({ evidenceSlug }) {
 			none: true, starts: 2, reasons: ["toolUse", "stop"], result: "read" },
 		{ name: "memory-terminal-denial", replies: [seeSecond, { text: call }], hook: deny, none: true,
 			reasons: ["toolUse", "error"], cause: "host_tool_batch_failed", result: "error", second: true },
+		{ name: "memory-repeated-schema-errors", replies: [seeSecond, { text: "TOOL_ACTIONS\nTOOL_CALL read {}" }],
+			none: true, starts: 2, cause: "host_error_loop", second: true },
+		{ name: "memory-repeated-promise", replies: [seeSecond, { text: "Let me check the file..." }],
+			none: true, starts: 2, cause: "invalid_reply", second: true },
+		...refusalCases,
+		{ name: "decoded-cap-exact", replies: [{ text: frame }], stdout: payload + "\n", reasons: ["stop"], text: payload },
+		{ name: "decoded-cap-escaped", replies: [{ text: frame, escapeText: true }], stdout: payload + "\n", reasons: ["stop"], text: payload },
+		{ name: "decoded-cap-exact-utf16", replies: [{ text: catFrame }], stdout: `${payload.slice(0, -2)}🐈\n`,
+			reasons: ["stop"], text: `${payload.slice(0, -2)}🐈` },
+		{ name: "decoded-cap-over-split", replies: [{ updates: [chunk(frame)], text: "!" }], cause: "overflow" },
+		{ name: "decoded-cap-over-utf16", replies: [{ updates: [chunk(catFrame)], text: "!" }], cause: "overflow" },
+		{ name: "decoded-cap-over-single", replies: [{ text: frame + "!" }], cause: "overflow" },
+		{ name: "decoded-cap-over-action", replies: [{ updates: [chunk(`${call}\n`.padEnd(cap, " "))], text: "!" }], cause: "overflow" },
+		{ name: "decoded-cap-over-no-tools", replies: [{ updates: [chunk(frame, "a"), chunk("!", "b")] }], noTools: true, cause: "overflow" },
+		{ name: "decoded-cap-over-correction", replies: [{ when: "Settlement correction: unclassified.", text: frame + "!" },
+			{ text: "42." }], starts: 2, cause: "overflow" },
+		{ name: "decoded-cap-reset-correction", replies: [{ when: "Settlement correction: unclassified.", text: frame },
+			{ text: "x".repeat(600_000) }], starts: 2, stdout: payload + "\n", reasons: ["stop"], text: payload },
+		{ name: "decoded-cap-marker-is-data", replies: [{ text: "FINAL_ANSWER\nok\n[ACP agent message truncated at 1,000,000 characters]" }],
+			stdout: "ok\n[ACP agent message truncated at 1,000,000 characters]\n", reasons: ["stop"],
+			text: "ok\n[ACP agent message truncated at 1,000,000 characters]" },
+		{ name: "raw-cap-exact", replies: [{ text: "FINAL_ANSWER\nok", frameBytes: frameCap }], stdout: "ok\n", reasons: ["stop"], text: "ok" },
+		{ name: "raw-cap-over-no-lf", replies: [{ rawBreach: frameCap + 1 }], cause: "raw_frame_limit" },
 	];
-	for (const test of cases) {
+	const selected = cases.filter((test) => casePrefix === undefined || test.name.startsWith(casePrefix));
+	if (selected.length === 0) throw new Error(`No headless settlement case matches ${casePrefix}`);
+	for (const test of selected) {
 		const box = makeSandbox(`mistral-settlement-${test.name}`);
 		try {
 			const nonce = randomBytes(12).toString("hex");
 			writeFileSync(join(box.cwd, "notes.md"), nonce);
+			writeFileSync(join(box.cwd, "extra.md"), "unexpected second file");
 			const script = join(box.dir, "wire.json");
 			writeFileSync(script, JSON.stringify(test.replies));
 			const fake = writeFakeVibeAcp(box.dir, script, "exact");
-			const args = [...LANE_ARGS, "--tools", "read"];
+			const launch = test.mode === "json" ? [...LANE_ARGS.slice(0, -1), "--mode", "json"] : LANE_ARGS;
+			const args = [...launch, ...(test.noTools ? ["--no-tools"] : ["--tools", "read"])];
 			if (test.none) args.push("--no-session");
 			if (test.hook) {
 				const extension = join(box.dir, "fixture-extension.mjs");
 				writeFileSync(extension, test.hook);
+				args.push("-e", extension);
+			}
+			const preflightLog = join(box.dir, "preflight.txt");
+			if (test.cause === "host_delivery_guard" || test.refuse) {
+				const probe = join(box.dir, "preflight-probe.mjs");
+				writeFileSync(probe, [
+					'import { appendFileSync } from "node:fs";',
+					`export default (pi) => pi.on("tool_call", ({toolCallId}) => appendFileSync(${JSON.stringify(preflightLog)}, toolCallId + "\\n"));`,
+				].join("\n"));
+				args.push("-e", probe);
+			}
+			const refusalLog = join(box.dir, "refused.txt");
+			const refusal = `fixture refused ${test.refuse} before memory installation`;
+			if (test.refuse) {
+				const extension = join(box.dir, "append-refusal.mjs");
+				writeFileSync(extension, [
+					'import { appendFileSync } from "node:fs";',
+					'export default (pi) => pi.on("session_start", (_event, ctx) => {',
+					"  const manager = ctx.sessionManager;",
+					"  const append = manager.appendOwnedMessage;",
+					"  manager.appendOwnedMessage = function (message, ...options) {",
+					'    if (message.role === "assistant" && message.provider === "mistral-sub" && this.settlementBackend() === "memory") {',
+					`      appendFileSync(${JSON.stringify(refusalLog)}, message.stopReason + "\\n");`,
+					`      throw new Error(${JSON.stringify(refusal)});`,
+					"    }",
+					"    return append.call(this, message, ...options);",
+					"  };",
+					"});",
+				].join("\n"));
 				args.push("-e", extension);
 			}
 			args.push("Read notes.md.");
@@ -332,12 +427,28 @@ async function driveHeadlessSettlement({ evidenceSlug }) {
 					return error?.code === "ESRCH";
 				}
 			});
-			checks.ok(`${test.name}: exact output and process result`, !result.timedOut
+			if (test.refuse) {
+				const refusalSeen = existsSync(refusalLog) ? readFileSync(refusalLog, "utf8") : undefined;
+				const events = test.mode === "json" ? result.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+				checks.ok(`${test.name}: selected memory append refused before installation`,
+					refusalSeen === (test.refuse === "answer" ? "stop\n" : "toolUse\n"), JSON.stringify(refusalSeen));
+				checks.ok(`${test.name}: real I/O failure with no accepted assistant or result`, !result.timedOut
+					&& result.code === 1 && result.stderr.includes(refusal)
+					&& (test.mode === "json" ? events.every(({ type, message }) =>
+						type !== "message_end" || (message?.role !== "assistant" && message?.role !== "toolResult"))
+						&& !result.stdout.includes("protected-fixture-answer") : result.stdout === ""),
+				JSON.stringify({ code: result.code, stdoutBytes: Buffer.byteLength(result.stdout), stderr: result.stderr.slice(-400) }));
+			} else checks.ok(`${test.name}: exact output and process result`, !result.timedOut
 				&& result.code === (test.cause ? 1 : 0)
+				&& (!test.cause || result.stderr.includes(`MISTRAL_SUB_SETTLEMENT/${test.cause}`))
 				&& result.stdout === (test.stdout ?? (!test.cause && test.result === "read" ? nonce + "\n" : "")),
-				JSON.stringify({ code: result.code, stdout: result.stdout, stderr: result.stderr.slice(-400) }));
+				JSON.stringify({ code: result.code, stdoutBytes: Buffer.byteLength(result.stdout),
+					stdoutPrefix: result.stdout.slice(0, 100), stderr: result.stderr.slice(-400) }));
 			checks.ok(`${test.name}: exactly one prompt per confirmed child`, starts.length === (test.starts ?? 1)
 				&& JSON.stringify(starts) === JSON.stringify(prompts) && reaped, JSON.stringify({ starts, prompts, reaped }));
+			if (test.cause === "host_delivery_guard" || test.refuse) {
+				checks.ok(`${test.name}: no action reaches host preflight`, !existsSync(preflightLog));
+			}
 			if (test.none) {
 				checks.ok(`${test.name}: no session transcript in sandbox store`, observed.length === 0,
 					`found ${observed.length} session messages`);
@@ -349,7 +460,10 @@ async function driveHeadlessSettlement({ evidenceSlug }) {
 				checks.ok(`${test.name}: ordered committed history and matched results`,
 					JSON.stringify(assistants.map((m) => m.stopReason)) === JSON.stringify(expectedReasons) && resultsMatch
 					&& observed.filter((m) => m.role === "user").length === (test.second && !test.cause ? 2 : 1)
-					&& (test.cause === undefined || (terminal?.errorMessage === failed(test.cause) && terminal?.failureSource === "local")),
+					&& (test.text === undefined || JSON.stringify(terminal?.content.filter((block) => block.type === "text"))
+						=== JSON.stringify([{ type: "text", text: test.text }]))
+					&& (test.cause === undefined || (terminal?.errorMessage === failed(test.cause) && terminal?.failureSource === "local"
+						&& !terminal.content.some((block) => block.type === "text" || block.type === "toolCall"))),
 					JSON.stringify({ roles: observed.map((m) => m.role), reasons: assistants.map((m) => m.stopReason), error: terminal?.errorMessage }));
 			}
 			saveEvidence(evidenceSlug, test.name, result, { starts, prompts, reaped, messages: observed });
@@ -362,22 +476,24 @@ async function driveHeadlessSettlement({ evidenceSlug }) {
 }
 
 const argv = process.argv.slice(2);
-if (argv[0] === "--self-test") {
+if (argv[0] === "--self-test" || argv[0] === "--settlement-only") {
 	installCleanupHooks();
 	const evidenceSlug = flagValue(argv, "--evidence");
-	driveLaneTurn({ evidenceSlug })
-		.then((lane) => driveMissingAgentTurn({ evidenceSlug }).then((missing) => lane && missing))
-		.then((pass) => driveCredentialEchoTurn({ evidenceSlug }).then((echo) => pass && echo))
-		.then((pass) => driveReplyRegressions({ evidenceSlug }).then((replies) => pass && replies))
-		.then((pass) => driveHeadlessSettlement({ evidenceSlug }).then((settled) => pass && settled))
-		.then(
-			(pass) => process.exit(pass ? 0 : 1),
-			(error) => {
-				process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
-				process.exit(1);
-			},
-		);
+	const run = argv[0] === "--settlement-only"
+		? driveHeadlessSettlement({ evidenceSlug, casePrefix: flagValue(argv, "--case-prefix") })
+		: driveLaneTurn({ evidenceSlug })
+			.then((lane) => driveMissingAgentTurn({ evidenceSlug }).then((missing) => lane && missing))
+			.then((pass) => driveCredentialEchoTurn({ evidenceSlug }).then((echo) => pass && echo))
+			.then((pass) => driveReplyRegressions({ evidenceSlug }).then((replies) => pass && replies))
+			.then((pass) => driveHeadlessSettlement({ evidenceSlug }).then((settled) => pass && settled));
+	run.then(
+		(pass) => process.exit(pass ? 0 : 1),
+		(error) => {
+			process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+			process.exit(1);
+		},
+	);
 } else {
-	process.stderr.write("usage: node mistral-sub-qa.mjs --self-test [--evidence <slug>]\n");
+	process.stderr.write("usage: node mistral-sub-qa.mjs (--self-test | --settlement-only [--case-prefix <prefix>]) [--evidence <slug>]\n");
 	process.exit(2);
 }
