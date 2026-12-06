@@ -6056,6 +6056,7 @@
       "test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given git log --grep kill foo -1 when scanned then it is not a group signal": "passed",
       "test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given no readable process group when the notice is built then it still carries its tag": "passed",
       "test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given a ps that cannot be spawned when the agent group is read then the lookup returns nothing instead of throwing": "passed",
+      "test/group-signal-notice.test.ts/process-group signal detection (senpi#2995) Given an unquoted heredoc body just under the scan budget when scanned then its body stays masked": "passed",
       "test/handle-control.test.ts/handle(node).control over the host capability cancel-never-touches-successor-epoch: a task resumed between status() and cancel() is refused as stale": "passed",
       "test/handle-control.test.ts/handle(node).control over the host capability output-never-returns-successor-transcript: the same interleaving before control.output() is stale, never the successor's text": "passed",
       "test/handle-control.test.ts/handle(node).control over the host capability send goes through the epoch-fenced host operation and refuses non-agent handles": "passed",
