@@ -3022,6 +3022,10 @@
 			"class": "constant",
 			"reason": "path or version resolved once at load; never written after load"
 		},
+		"packages/coding-agent/src/config.ts#cachedAccountHome": {
+			"class": "per-copy-safe",
+			"reason": "derived-value cache; a split only recomputes or misses"
+		},
 		"packages/coding-agent/src/config.ts#isBunBinary": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"
@@ -3622,6 +3626,10 @@
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/guidance.ts#armedSessions": {
 			"class": "per-copy-safe",
 			"reason": "state keyed by session, conversation, connection or path, written and read by the copy that serves it; a split only loses reuse or a learned fallback"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/history-transcript.ts#SOURCE_COUNT": {
+			"class": "constant",
+			"reason": "unique sentinel symbol, never mutated; compared only by code of the same copy"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/long-context.ts#expiryTimer": {
 			"class": "per-copy-safe",
@@ -5074,6 +5082,14 @@
 		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#EMBEDDED_PATH": {
 			"class": "per-copy-safe",
 			"reason": "g/y regex; lastIndex is reset or consumed by this copy's own callers only"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#LOCAL_ANCHOR": {
+			"class": "per-copy-safe",
+			"reason": "sticky regex; withoutNetworkUrls sets lastIndex before every test, synchronously, so no cursor is shared between calls or copies"
+		},
+		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#NETWORK_URL_START": {
+			"class": "per-copy-safe",
+			"reason": "sticky regex; withoutNetworkUrls sets lastIndex before every test, synchronously, so no cursor is shared between calls or copies"
 		},
 		"packages/coding-agent/src/core/extensions/builtin/moved-path-guard/command-paths.ts#QUOTED": {
 			"class": "per-copy-safe",
