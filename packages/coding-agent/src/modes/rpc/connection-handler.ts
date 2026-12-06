@@ -2652,7 +2652,6 @@ export function createRpcConnectionHandler(
 				const { notices, revocation } = signedOut;
 				if (command.slotId === undefined) session.modelRegistry.authStorage.removeRuntimeApiKey(command.provider);
 				await session.modelRegistry.refresh();
-				emitProviderAccountsChanged(command.provider);
 				const data = {
 					...(notices.length === 0 ? {} : { notices: [...notices] }),
 					...(revocation === undefined ? {} : { status: revocation.status }),

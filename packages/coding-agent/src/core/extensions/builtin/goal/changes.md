@@ -1,3 +1,17 @@
+## 2026-12-05 - Declare the target for todo result reminders (#8087)
+
+### What changed
+- `packages/coding-agent/src/core/extensions/builtin/goal/index.ts` declares the existing tool-name restriction when registering the hook.
+
+### Why
+- Other tools need neither a context nor hook lifecycle events for this handler.
+
+### Why an extension could not handle it
+- The builtin owns this registration; external code cannot safely narrow it.
+
+### Expected merge conflict zones
+- LOW: the registration of the todo result reminders hook.
+
 ## 2026-11-19 - A session stop clears the goal (oh-my-openagent#14390, senpi#7084)
 
 ### What changed
